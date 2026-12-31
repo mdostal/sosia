@@ -1,0 +1,131 @@
+id: rt-54b-papers-held-by-words
+epic: real-twin
+title: Papers held by their words
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-54a-paper-hold-and-gate
+parallel_allowed: false
+description: |-
+  Sosia looks at each paper by its words, without a model, and holds what looks private before anything reads it.
+
+  src/paper-hold.ts:
+  - paperReason(name, text, owners: readonly string[]): Hold["reason"], one of "health", "legal", "tax", "someone_else", "unsure", or null when the paper is free. It uses looksPrivate (src/recordings.ts:39) and the file-name rules of src/load.ts:77 (HEALTH_PATTERN and its neighbours). When unsure, it gives a reason. A paper whose head names another person and none of the owner's names is held.
+  - checkPapers(home): writes a paper_holds row (held by 'words', or free) for every paper without one, with rule = the version of the check.
+  The check runs when a paper is added (addDocumentIn, src/record.ts) and, for papers already there, once at the first start after the upgrade (D69). The missing row marks a paper still to look at. From this story on, toRead and readDocument also pass over a paper with no row.
+  A paper the owner let go stays free, also when a newer rule looks again.
+
+  Do:
+  - the first look goes paper by paper and can be stopped; it goes on at the next start
+  - say how far it is: looked and all, for rt-55
+
+  Do not change:
+  - the owner's own choice is never overwritten
+  - no model and no network
+  - paper_holds columns
+
+  Run:
+  - npx vitest run src/__tests__/paper-reason.test.ts src/__tests__/paper-hold.test.ts src/__tests__/read-all.test.ts src/__tests__/app-add.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: src/paper-hold.ts and record.ts are shared; waits for rt-54a.
+acceptance_criteria:
+- Given a made-up lab result named "scan-004.txt", when checked, then it is held by words with reason health.
+- Given a made-up tax form, when checked, then it is held with reason tax.
+- Given a paper headed with the made-up name "Robin Vale" that never names the owner "Marlo", when checked, then it is held with reason someone_else.
+- Given Marlo's resume that names a made-up hospital as employer, when checked, then it is free, or held with reason unsure and can be let go.
+- Given a paper the owner let go, when checkPapers runs with a newer rule, then it stays free.
+- Given a paper forgotten and added again, when added, then it is checked again.
+- Given a twin just upgraded with three papers and no row, when readAll runs before the first look ends, then no paper without a row is sent.
+- Given the first look stopped after one paper, when the app starts again, then the other two are looked at.
+steps:
+- id: research
+  description: Read looksPrivate and holdReason in src/recordings.ts, the file-name patterns in src/load.ts, addDocumentIn in src/record.ts and where the app and sosia load start work after an upgrade.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/paper-reason.test.ts, one row per case of the outline, with made-up papers only.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write paperReason and checkPapers, call them at add and at first start, and close the gate for papers with no row.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check the check errs towards holding, nothing is logged with a paper's words, and a big twin does not block the server for more than a moment.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request (a security review is flagged).
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/paper-hold.ts
+    purpose: holdPaper, documentHeld (new from rt-54a)
+  - path: src/recordings.ts
+    purpose: looksPrivate
+  - path: src/load.ts
+    purpose: file-name rules
+  - path: src/record.ts
+    purpose: addDocumentIn
+  - path: src/app/server.ts
+    purpose: where work starts when the app opens
+files_to_modify:
+- file: src/paper-hold.ts
+  change: 'from rt-54a: paperReason, checkPapers'
+- file: src/record.ts
+  change: check at add
+- file: src/load.ts
+  change: export the file-name rules
+- file: src/material/read-all.ts
+  change: passes over a paper with no row
+- file: src/material/suggest.ts
+  change: 'no row: not sent'
+- file: src/app/server.ts
+  change: the first look at start
+- file: src/__tests__/paper-reason.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/recordings.ts
+  snippet: 'export const looksPrivate = (text: string): boolean => PRIVATE_SIGNS.test(text);'
+- from: src/load.ts
+  snippet: |-
+    const HEALTH_PATTERN = /(^|[\s._-])(health|medical|patient|diagnosis|prescription|bloodwork|lab[-_ ]?results?|doctor|clinic|hospital|therapy|vaccine|immunization|dental|hipaa)([\s._-]|$)/i;
+    const TRANSCRIPT_NAME_PATTERN = /(^|[\s._-])transcripts?([\s._-]|$)/i;
+- from: src/record.ts
+  snippet: |-
+    export function addDocumentIn(db: DatabaseSync, home: string, input: { name: string; text: string; file?: string }, opts: { now?: string } = {}): { id: number; link: string; added: boolean } {
+      const text = input.text;
+      if (!squeeze(text)) throw new Error("The document is empty");
+      const hash = createHash("sha256").update(text).digest("hex");
+      keptOut(home, "document", [hash]);
+      const added = db
+design_decisions:
+- 'D69: existing papers are looked at once after the upgrade.'
+- 'D78: a paper whose head names another person and none of the owner''s names is held.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "The look by words"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Words alone miss things and hold too much: the owner can let go and can hold by hand.'
+- 'Tests that add a paper and read it at once now need a free row: check the existing read tests.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-54b The look by words, and the first start'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| a paper naming another person, not the owner | held |'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| freed, then checked by a newer `rule` | stays free |'

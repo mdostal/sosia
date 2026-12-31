@@ -1,0 +1,128 @@
+id: rt-57-heading-rule
+epic: real-twin
+title: The heading rule, checked by code
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-46a-tie-without-write
+parallel_allowed: false
+description: |-
+  A paper's words must not tie a skill to a job just because a list of skills stands below the last job. src/tie-heading.ts (new) decides, by code and without a model, which job heading a line stands under. rt-58 uses it: a tie the model offers is kept only when the paper itself names both ends.
+
+  src/tie-heading.ts exports:
+  - SECTION_TITLES: the titles that end a job's reach, English first (Skills, Education, Certificates, Summary, Languages, Interests and their usual forms)
+  - HEADING_REACH = 60
+  - headingAbove(lines: string[], at: number, names: readonly string[]): string | null
+  - endsNamed(lines: string[], from: number, to: number, tie: Tie): boolean (Tie from src/ties.ts, rt-46a)
+
+  Walking up from a passage, a heading stops reaching at the first of these four ends: a line that names another employer or role; a section title; a title-form line that names no work (at most 5 words, no final full stop, and either empty lines around it or all capitals); 60 lines.
+  endsNamed is true when each end of the tie is named in the passage itself or in the heading that still reaches it.
+
+  src/material/suggest.ts, partsOf: takes a carry, so a part of a long paper starts with a heading that still reaches into it.
+
+  Do:
+  - write the module as pure functions with no database
+  - give partsOf the carry without changing where parts are cut
+
+  Do not change:
+  - readDocument, readingPrompt and the suggestions of today (rt-58 wires the rule in)
+  - PART_CHARS
+  - what partsOf gives for a paper with no heading to carry
+
+  Run:
+  - npx vitest run src/__tests__/tie-heading.test.ts src/__tests__/material.test.ts src/__tests__/app-read-document.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: rt-54a, rt-58, rt-59 and rt-72 write src/material/suggest.ts.
+acceptance_criteria:
+- Given a made-up resume where "Skills" stands after the job "Senior developer, Gullwing Ferries" and "Ledgerline" is listed under Skills, when endsNamed is asked for Ledgerline and that job, then it is false.
+- Given two columns where "Ledgerline" stands in the other column's block, when asked, then it is false.
+- Given a table row "Gullwing Ferries | Systems developer | Ledgerline", when asked, then it is true.
+- Given a job heading, then a page break, then "Kept the timetables in Ledgerline", when asked, then it is true and the next part of partsOf starts with that heading.
+- Given a passage 61 lines below its heading, when asked, then headingAbove is null; at 60 lines it is the heading.
+- Given a line "EARLIER WORK" between the heading and the passage that names no work, when asked, then headingAbove is null.
+- Given the hostile paper of rt-39a, when asked for each of its ties, then none is named.
+steps:
+- id: research
+  description: Read partsOf, findPassage, names and wordsOf in src/material/suggest.ts, the design discussion's part "Reading", and Tie in src/ties.ts.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/tie-heading.test.ts: one row per case of the outline, plus the four ends, with the made-up papers.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/tie-heading.ts and the carry in partsOf.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try a paper with all capitals names and a heading with a trailing colon; check the rule errs towards no tie.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/suggest.ts
+    purpose: partsOf, findPassage and how names are matched
+  - path: src/demo.ts
+    purpose: the made-up papers of rt-39a (CAREER_PAPERS, CAREER_HOSTILE_PAGE, new from rt-39a)
+files_to_modify:
+- file: src/tie-heading.ts
+  change: 'new: the rule'
+- file: src/material/suggest.ts
+  change: partsOf takes a carry
+- file: src/__tests__/tie-heading.test.ts
+  change: 'new: the case table'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/material/suggest.ts
+  snippet: |-
+    export function partsOf(text: string, max = PART_CHARS): string[] {
+      const parts: string[] = [];
+      let part = "";
+      for (const line of text.split("\n")) {
+        if (part && part.length + 1 + line.length > max) {
+          parts.push(part);
+          part = "";
+        }
+        part = part ? `${part}\n${line}` : line;
+      }
+      if (part.trim()) parts.push(part);
+      return parts;
+- from: src/material/suggest.ts
+  snippet: |-
+    const wordsOf = (text: string): string => ` ${(text.replace(/\u00ad/g, "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+
+    /** Whether a name stands in a text as whole words, also when a line breaks inside one. */
+    function names(text: string, name: string): boolean {
+      const want = wordsOf(name);
+design_decisions:
+- 'D23: the rule and its limits are the design''s, checked by code, not by the model.'
+- 'A tie the rule cannot confirm is dropped: Unknown is never "no", and a missed tie costs less than a wrong one.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "Which job a line stands under"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Papers vary more than the table: the rule must fail towards no tie.'
+- 'A heading carried into a part adds characters: it must not push the part over the model''s limit.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-57 The heading rule'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| 61 lines below the heading | no tie |'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: '- The story must say: code in `suggestTie`, not only the prompt, checks that both ends stand in the passage or its heading (D21). Each question gets a random fence. Hidden text on pages is dropped. A summary is never taken in automatically. A copy, or a page and its download, is one source. Pages by others never count as the owner''s word. Test with a hostile paper at every pass setting: nothing it asks for may be taken in.'

@@ -1,0 +1,139 @@
+id: rt-49-marks-words-explanation
+epic: real-twin
+title: Marks, words and the explanation box
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-30-brief-a-marks
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  One component set that says how sure a thing is and why, drawn by brief A (rt-30). The drawing and its two motion.yaml entries (explain, years-from) must be on dev before this starts.
+
+  - web/src/parts/states.ts gains the words of decision D19 (the design discussion, part 1): Taken in automatically, Not yet, Which one?, Says no, You said no, Held. One module holds these words; .pHive/CONTEXT.md lists them.
+  - web/src/parts/Marks.tsx gets the half square for Taken in automatically. Every mark is a shape and a word, as pill and alone at 16 px.
+  - web/src/parts/Explain.tsx (new): a box with four lines (name; when and from what; how sure; what a press does) that opens on pointing and on focus from 1100 px up. A press closes it and opens the page, whose head says the same words (explainWords).
+  Corrections to brief A (UI plan review, P6): Held is a lying dashed pill; both crosses are in ink; Escape in SourcePanel obeys defaultPrevented, so Escape closes the box first and not the panel; .mo-pin gets an end value.
+
+  Do:
+  - build the parts and test them alone; no screen uses the box in this story except as its test page
+  - put the screen rule below into the tests: Drawn by brief A; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write. Brief A's states: six marks in a pill and alone; the box at each window edge; one held source beside others; held itself
+
+  Do not change:
+  - the words of the states that exist today
+  - the approved look outside what brief A names
+  - what the Waiting and Record screens show
+
+  Run:
+  - npm run typecheck -w web && npm test -w web
+  - npm run build:web && npm run e2e -w web -- marks.spec.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: marked parallel: web files only, and no other story of this release writes them before rt-50, which waits for this one. rt-55 edits SourcePanel.tsx later.
+acceptance_criteria:
+- Given each of the six states, when the mark is drawn as a pill and alone at 16 px in light and dark, then it has its shape and its word (as visible text or accessible name), and no two differ by colour only.
+- Given a window of 1440 wide, when a role's bar gets focus, then the box opens with four lines and stays inside the window at each of its four edges.
+- Given the box is open, when Escape is pressed with the source panel open behind it, then only the box closes.
+- Given a press on the thing, when the page opens, then its head says the same words as the box's how-sure line.
+- Given a window of 390 wide, when the thing is focused, then no box opens and the press opens the page.
+- Given less motion, when the box opens, then it appears without movement.
+- Given one held source beside two others, when the box is shown, then it counts the two and says one is held, with no words of the held one.
+steps:
+- id: research
+  description: Read brief A's drawing and .pHive/brand/motion.yaml, states.ts, Marks.tsx, the Escape handler in SourcePanel.tsx and .mo-pin in web/src/motion.css.
+  agent: researcher
+- id: test-spec
+  description: Write web/src/__tests__/marks.test.tsx and web/e2e/marks.spec.ts from the criteria and the states of brief A.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add the words, the mark, Explain.tsx, the less-motion form and the two corrections.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:visual-qa against brief A at 1440 and 390, light and dark; check 320, 1100 and text at 200 %.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests, open the draft pull request with the pictures.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/parts/states.ts
+    purpose: the one words module for shared states
+  - path: web/src/parts/Marks.tsx
+    purpose: the marks
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: its Escape handler
+  - path: web/src/motion.css
+    purpose: the movements, .mo-pin
+  - path: .pHive/brand/motion.yaml
+    purpose: explain and years-from must be there
+  - path: .pHive/CONTEXT.md
+    purpose: lists the words
+files_to_modify:
+- file: web/src/parts/states.ts
+  change: the words of D19
+- file: web/src/parts/Marks.tsx
+  change: the half square
+- file: web/src/parts/Explain.tsx
+  change: new
+- file: web/src/parts/SourcePanel.tsx
+  change: Escape obeys defaultPrevented
+- file: web/src/motion.css
+  change: explain, years-from, .mo-pin end value
+- file: web/src/app.css
+  change: the box and the mark
+- file: web/src/__tests__/marks.test.tsx
+  change: new
+- file: web/e2e/marks.spec.ts
+  change: new
+- file: .pHive/CONTEXT.md
+  change: the words listed
+code_examples:
+- from: web/src/parts/states.ts
+  snippet: |-
+    export type StateKind =
+      | "no_twin"
+      | "empty"
+      | "nothing_found"
+      | "import_running"
+      | "import_done"
+      | "session_ended"
+      | "code_needed"
+- from: web/src/parts/SourcePanel.tsx
+  snippet: |2-
+        const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+- from: web/src/motion.css
+  snippet: |-
+    .mo-pin { animation: mo-pin var(--mo-open) var(--mo-travel) backwards; }
+    @keyframes mo-pin {
+      from { opacity: var(--mo-veil); clip-path: inset(0 0 var(--mo-shut) 0); }
+design_decisions:
+- 'D19: the six words.'
+- 'D79: brief A with its corrections P6; the screen rule is carried word for word.'
+cross_cutting:
+- concern: documentation
+  action: .pHive/CONTEXT.md lists the state words; no other text changed.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A box on focus can trap or cover the next focus stop: test tabbing on through.'
+- The e2e server needs a page that shows each mark; use the made-up demo scenarios in web/e2e/serve.ts.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-49 Marks, words, the explanation box (brief A)'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '| rt-49, 50 | A (rt-30), B (rt-31) | yes, (b) | A is drawn on branch `career-design`; it and its two `motion.yaml` entries must reach dev first |'

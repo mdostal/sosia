@@ -1,0 +1,142 @@
+id: rt-54a-paper-hold-and-gate
+epic: real-twin
+title: 'A paper can be held: the hold and its gate'
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-40b-format-10
+- rt-45-marker-word
+parallel_allowed: false
+description: |-
+  The owner can have a paper held: then it is not read, not searched, and nothing from it is shown or used, until it is let go. This story is the hold and the gate, with no screen (rt-55) and no look by words (rt-54b).
+
+  src/paper-hold.ts (new): holdPaper(home, id), releasePaper(home, id) (state 'free'), documentHeld(db, id): string | null, on the table paper_holds of rt-40b.
+  src/recording-hold.ts: sourceHolds also answers for sosia:document/N, with or without #line= or #slide=, through documentHeld. No row is not a hold for readers; it only keeps a paper from being read.
+  src/held.ts: holdEvidence also puts in held_evidence each evidence whose source is a held paper or quotes one, with held_evidence.source. A release deletes those rows and runs holdEvidence again over that evidence, since it may quote another held source. A held paper's find_index rows go.
+  The gate is in two places. toRead (src/material/read-all.ts:49) passes over a held paper (passedOver.held, new). readDocument (src/material/suggest.ts) checks before each part is sent, because POST /api/documents/<id>/read does not go through toRead. Passing over a paper with no row comes with rt-54b, which makes the rows; before that, reading on dev would stop.
+  The marker test gets the two states of papers and the paper places.
+
+  Do:
+  - a held original holds every copy (originalOf)
+  - tie suggestions from a held paper are refused (suggestTie asks sourceHeld, which now answers for papers)
+
+  Do not change:
+  - what holds a recording
+  - a paper with no row is shown as today
+  - no route, no screen, no look by words
+
+  Run:
+  - npx vitest run src/__tests__/paper-hold.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/read-all.test.ts src/__tests__/app-read-document.test.ts src/__tests__/held.test.ts src/__tests__/forget.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: src/material/suggest.ts is queued 54a, 58, 59, 72; recording-hold.ts and held.ts are shared.
+acceptance_criteria:
+- Given a made-up paper "timetable-notes.txt" held by the owner, when readAll runs with a scripted model, then nothing of it is sent and passedOver.held is 1.
+- Given that paper, when readDocument is called for it, then nothing is sent.
+- Given a paper held between part 1 and part 2 of a reading, when the reading goes on, then part 2 is not sent and nothing of the paper is kept.
+- Given evidence that quotes the held paper, when the lists, the resume, a neighbour and the model door are asked, then it is in none.
+- Given the paper let go, when the same are asked, then it is back; evidence that also quotes a held recording stays hidden.
+- Given a held paper, when find searches a word of it, then nothing is found.
+- Given a forgotten held paper, when the tables are read, then its paper_holds row is gone.
+steps:
+- id: research
+  description: Read sourceHolds and sourceHeld in src/recording-hold.ts, holdEvidence and evidenceHolds in src/held.ts, toRead in read-all.ts, the part loop of readDocument, and how find_index is written.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/paper-hold.test.ts and add the two STATES and the paper places to marker-everywhere.test.ts.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/paper-hold.ts and the changes to the hold readers and the two gates.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Check every path that sends a paper''s text to a model: read-all, one paper, the public website pages, find.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request (a security review is flagged).
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/recording-hold.ts
+    purpose: sourceHolds (from pull request 210)
+  - path: src/held.ts
+    purpose: holdEvidence
+  - path: src/material/read-all.ts
+    purpose: toRead, the first gate
+  - path: src/material/suggest.ts
+    purpose: readDocument, the second gate
+  - path: src/__tests__/marker-everywhere.test.ts
+    purpose: PLACES and STATES (new from rt-45)
+files_to_modify:
+- file: src/paper-hold.ts
+  change: new
+- file: src/recording-hold.ts
+  change: 'from 210: sourceHolds answers for papers'
+- file: src/held.ts
+  change: holdEvidence covers held papers; release
+- file: src/material/read-all.ts
+  change: passes over held papers
+- file: src/material/suggest.ts
+  change: checks before each part
+- file: src/__tests__/paper-hold.test.ts
+  change: new
+- file: src/__tests__/marker-everywhere.test.ts
+  change: 'from rt-45: paper states and places'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/material/read-all.ts
+  snippet: |-
+    function toRead(db: DatabaseSync): { waiting: Waiting[]; passedOver: ReadAllReport["passedOver"] } {
+      const rows = db.prepare("SELECT id, hash, name, text FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY id").all() as Array<{ id: number; hash: string; name: string; text: string }>;
+      const passedOver = { readBefore: 0, same: 0, copies: 0, byCode: 0 };
+      const known = new Set<string>();
+      const open: Array<{ row: (typeof rows)[number]; identity: string }> = [];
+      for (const row of rows) {
+        const identity = documentTextIdentity(row.text);
+        if (!identity) continue; // no words in it
+- from: src/material/suggest.ts
+  snippet: |2-
+        if (i > 0 && !stillThere()) throw gone();
+        outcome.asked++;
+        const answer = await reader.ask(readingPrompt(row.name, part, { at: i + 1, of: parts.length }), opts.signal ? { signal: opts.signal } : {});
+- from: src/held.ts
+  snippet: |-
+    export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number {
+      const held = db.prepare("SELECT recording_id FROM held_recordings").all() as Array<{ recording_id: number }>;
+      const heldIds = new Set(held.map((row) => row.recording_id));
+      const heldTurns = (db.prepare("SELECT p.recording_id, p.text FROM passages p JOIN held_recordings h ON h.recording_id = p.recording_id").all() as Array<{ recording_id: number; text: string }>)
+        .map((turn) => ({ id: turn.recording_id, text: squeeze(turn.text) }))
+        .filter((turn) => turn.text.length >= QUOTE_MIN);
+      const insert = db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
+      let count = 0;
+design_decisions:
+- 'D69: papers can be held.'
+- 'D73 and the outline: no row means not looked at, which stops reading (once rows are made) but hides nothing.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "A held paper"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A third way to send a paper''s text would pass the gate: search for reader.ask.'
+- 'Holding must not delete the paper or its suggestions: release brings them back.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-54a A paper can be held, and nothing held is read'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '3. **The gate is in two places.** `toRead` (`src/material/read-all.ts:49`) passes over a held paper (`passedOver.held`, new) and, once rt-54b makes the rows, one with no row (before that, reading on dev would stop). `readDocument` (`src/material/suggest.ts`) checks the same before each part is sent: reading one paper (`POST /api/documents/<id>/read`) does not go through `toRead`. Queue for `suggest.ts`: 54a, 58, 59, 72.'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| `paper_holds` | `document_id`, `state` in held, free, `by` in owner, words, `reason`, `rule` (version of the check), `looked_at` | PK `document_id` | `holdPaper`, `releasePaper`, `checkPapers` | `documentHeld`, `sourceHolds`, `toRead`, `readDocument`, `suggestTie` |'

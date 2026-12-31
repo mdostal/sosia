@@ -1,0 +1,93 @@
+id: rt-32-brief-i-hold-and-way-back
+epic: real-twin
+title: 'Brief I: holding a paper, the way back'
+status: pending
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-30-brief-a-marks
+parallel_allowed: false
+description: |-
+  Brief I: holding a paper, and the way back after an upgrade. rt-55 and rt-44 build it; both are in release (b). It comes after brief A and before brief C.
+
+  The call, word for word:
+
+  /plugin-hive:design "design two small things inside the approved look. FIRST, holding a paper: the control Hold this paper and Let it go on an opened paper (today's source panel) and on its line in Added lately on Add; the count of held papers on Add with their list, each with its reason in plain words (you held it; it looks like health, legal or tax; it seems to be about someone else; Sosia is not sure), ten at a time; and the same line as it will stand in the list before Read my papers: goes to your Claude, or does not. Say what holding does: not read, not searched, nothing from it is shown or used; what was found in it goes, and comes back when it is let go. States: not looked at yet, the first look after the update (38 of 142, reading waits), free, held by the owner, held by its words, unsure, let go, not saved, none held, 40 held, a copy of GigRadar. SECOND, the way back in Settings, under Your records, at this computer only: Go back to how it was before the update, with what would be lost (yeses, things added, papers held since then, places where something was used, what was taken in automatically), that forgotten things stay forgotten, that today's twin is kept aside, and which version to install. States: nothing to go back to, the report, asked once in the page with Cancel first, running, done, failed with the twin as it is now, on another device (one line, no button). After done, the whole window is one page: Your twin is as it was before the update; close Sosia and install version 0.x, this version leaves the twin alone until the owner asks for the update; no menu, no other button that works except Update again. Going back is not an error and not mustard; Held is the dashed pill of career-marks. Use note-saved, row-open and error of motion.yaml; no new movement; Focus after each action. Follow D48, D53, D66 and D69 in .pHive/epics/real-twin/docs/career-request.md, part 5 of career-ui-review.md and part 4 of career-ui-plan-review.md there" --topic career-hold --include-constraints
+
+  Rules for every brief (career-ui-review.md, part 5): start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed in this review. Made-up names of the drawing only. HTML buttons, not SVG shapes (in B today's SVG jobs stay and the new rows are HTML on the same years); 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. Then `/plugin-hive:design-review`. No second yes is awaited (D8).
+
+  Do:
+  - run /plugin-hive:design for real, with the text above; never draw it by hand in its place
+  - then /plugin-hive:design-review; answer each finding or say why not
+  - land the drawing, its motion.yaml entries and its line in .pHive/design/index.yaml on dev through a pull request
+
+  Do not change:
+  - the approved drawing in .pHive/design/real-twin/, except what the brief names
+  - no code under src/ or web/src/
+  - no second yes from the owner is awaited (D8)
+
+  Run:
+  - /plugin-hive:design-review on the new drawing
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it writes .pHive/design/index.yaml like the other briefs, and waits for brief A's pieces.
+acceptance_criteria:
+- 'Given the drawing of holding, then these states are there: not looked at yet; the first look after the update (38 of 142, reading waits); free; held by the owner; held by its words; unsure; let go; not saved; none held; 40 held, ten at a time; a copy of GigRadar.'
+- 'Given the drawing of the way back, then these states are there: nothing to go back to; the report; asked once with Cancel first; running; done; failed with the twin as it is now; on another device.'
+- Given the report state, then it lists what would be lost, held papers among it, that forgotten things stay forgotten, that today's twin is kept aside, and the version to install.
+- Given the closing page, then it says this version leaves the twin alone until the owner asks, and only "Update again" works.
+- Given the drawing, then no new movement is used beyond note-saved, row-open and error, and going back is not mustard.
+steps:
+- id: research
+  description: Read brief A's pieces, the source panel and "Added lately" on Add, Settings, D48, D53, D66 and D69, part 5 of the UI review and part 4 of the UI plan review.
+  agent: ui-designer
+- id: design
+  description: 'Run the call with --topic career-hold. Add one line the call''s list predates: the report also lists held papers (D81).'
+  agent: ui-designer
+  depends_on:
+  - research
+- id: design-review
+  description: 'Run /plugin-hive:design-review: contrast and motion, light and dark, every state of the call present; a second round answers the findings.'
+  agent: reviewer
+  depends_on:
+  - design
+- id: integrate
+  description: Commit the drawing on a branch from dev, open the draft pull request to dev.
+  agent: developer
+  depends_on:
+  - design-review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Add.tsx
+    purpose: where holding shows
+  - path: web/src/screens/Settings.tsx
+    purpose: where the way back goes
+  - path: .pHive/brand/motion.yaml
+    purpose: note-saved, row-open, error
+files_to_modify:
+- file: .pHive/design/career-hold/brief.md
+  change: 'new: the brief and its drawings, written by the design skill'
+- file: .pHive/design/index.yaml
+  change: the entry for career-hold
+- file: .pHive/brand/motion.yaml
+  change: only the entries the call names
+code_examples: []
+design_decisions:
+- 'D66: brief I is drawn before release (b).'
+- 'D81: the way back''s report lists held papers.'
+cross_cutting:
+- concern: accessibility
+  action: Contrast 4.5 for text and 3 for shapes; full use with keys; every movement has a less-motion form.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The report has one line per kind of loss, held papers among them; rt-44 needs each drawn.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '# I. Holding a paper, and the way back after an upgrade (slice 1, before release b; after A)'
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: '- **D66** Brief I: holding a paper (on Add, on an opened paper, in the list before "Read my papers") and the way back after an upgrade in Settings. Drawn before release (b).'

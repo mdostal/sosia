@@ -1,0 +1,139 @@
+id: rt-42-copy-knows-original
+epic: real-twin
+title: A copy knows its original
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-40b-format-10
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  A yes on a job copies its passages onto the employer edge (rt-41, rt-46b). A copy under its own id would not be covered by what the owner chose for the original: a passage marked private, put outside, set aside or held could reach a neighbour through its copy. Make every such question ask about the original.
+
+  src/held.ts: originalOf(db, link): string, new. It follows piece_copy once (a copy always points at the first original) and gives the link back unchanged when there is no row or no table. A choice made on a copy is stored on the original.
+
+  Callers: the seen limit in src/for-others.ts (about lines 59-66), sides and set-aside in src/sides.ts (about 157-166), holdEvidence in src/held.ts, and the reads of evidence_set_aside in src/twin.ts:288, src/skills.ts:63, src/career-cards.ts:205, src/owner.ts:563 and src/interview/session.ts:49.
+
+  Built beside rt-41 and merged first, tested with piece_copy rows made by hand.
+
+  Do:
+  - a held original holds every copy; an original that is gone leaves the copy held
+  - add the copy to the marker test as one more place
+
+  Do not change:
+  - no table or column (rt-40b made piece_copy)
+  - what a choice on an original does today
+  - rt-41's and rt-46b's writing of copies
+
+  Run:
+  - npx vitest run src/__tests__/copy-original.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/sides.test.ts src/__tests__/for-others.test.ts src/__tests__/held.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: marked parallel with rt-41: rt-41 writes upgrade.ts, employer-edges.ts and record.ts, none of which this story touches.
+acceptance_criteria:
+- Given evidence 7 and its copy 12 in piece_copy, when evidence 7 is marked private after the copy exists, then a neighbour is given neither.
+- Given the same, when evidence 7 is put outside, or set aside, then the public copy and each side give nothing of 12.
+- Given the same, when the recording of 7 is held, then 12 is in held_evidence.
+- Given a choice made on 12, when it is stored, then it is stored on 7 and holds for both.
+- Given a copy whose original row is gone, when it is read by a neighbour, then it is not given.
+- Given a twin with no piece_copy rows, when the tests of sides and for-others run, then every answer is as before.
+steps:
+- id: research
+  description: Read the seen limit in src/for-others.ts, the choice lookup in src/sides.ts, holdEvidence in src/held.ts and each read of evidence_set_aside named above.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/copy-original.test.ts: mark the original after the copy exists, then ask as a neighbour, in the public copy and per side.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write originalOf and use it at each caller.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Search for other reads of evidence_set_aside, held_evidence and side choices by evidence id; each must go through originalOf.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request; merge before rt-41.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/held.ts
+    purpose: holdEvidence and the new originalOf
+  - path: src/for-others.ts
+    purpose: the seen limit
+  - path: src/sides.ts
+    purpose: sides and set-aside
+  - path: src/twin.ts
+    purpose: evidence_set_aside read
+  - path: src/owner.ts
+    purpose: evidence_set_aside read
+files_to_modify:
+- file: src/held.ts
+  change: originalOf; holdEvidence asks the original
+- file: src/for-others.ts
+  change: seen limit by original
+- file: src/sides.ts
+  change: choice read and stored by original
+- file: src/twin.ts
+  change: set-aside by original
+- file: src/skills.ts
+  change: set-aside by original
+- file: src/career-cards.ts
+  change: set-aside by original
+- file: src/owner.ts
+  change: set-aside by original
+- file: src/interview/session.ts
+  change: set-aside by original
+- file: src/__tests__/copy-original.test.ts
+  change: new
+- file: src/__tests__/marker-everywhere.test.ts
+  change: 'from rt-45: one more place'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/twin.ts
+  snippet: 'const setAside = (db: DatabaseSync): Set<number> => new Set((db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));'
+- from: src/skills.ts
+  snippet: |2-
+      const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map(row => row.id));
+      const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
+- from: src/career-cards.ts
+  snippet: |2-
+      const out = new Set([...idsOf("held_evidence"), ...idsOf("evidence_set_aside")]);
+      const evidence = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
+- from: src/sides.ts
+  snippet: |-
+    export function sideOf(db: DatabaseSync, choices: DatabaseSync, link: string): SideAnswer {
+      const piece = pieceOf(link);
+      if (!piece) return NONE;
+      return resolve(infoOf(db, piece, fromGigradar(db)), pieceSide(choices, piece), sourceSides(choices));
+    }
+
+    /**
+     * The limit forModel() takes for one side: is this link here, in another
+design_decisions:
+- 'D81 and the security review: a copy must never be freer than its original.'
+- A copy always points at the first original, so one step is enough.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "A copy knows its original"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'One reader left out leaks a private passage: the marker test and a search for the three tables are the guard.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-42 A copy knows its original'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '- `piece_copy` always points at the first original, never at a copy. An original that is gone leaves the copy held.'

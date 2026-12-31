@@ -1,0 +1,162 @@
+id: rt-51-one-state-held-edges-silent
+epic: real-twin
+title: One state; held edges silent in every reader
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-27a-auto-accept-tables
+parallel_allowed: false
+description: |-
+  One place says what state a piece is in, and every reader asks it before it shows an edge. The upgrade (rt-41) makes employer edges from held and unchecked things too, so a held edge must be silent everywhere in the same release. What each door says about a state ("taken in, not checked") is rt-52's and rt-53's; this story only adds the call that hides.
+
+  src/state.ts (new):
+    type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits"
+    interface Stated { state: PieceState; takenIn: boolean }       // takenIn is also true beside "gigradar"
+    type Reader = "owner" | "model" | "neighbour" | "public" | "resume" | "program"
+    stateOf(db, piece: { edgeId } | { nodeId }): Stated
+    edgeShown(db, edgeId, reader): boolean
+    statesFor(db): (piece) => Stated                               // one read per transaction, as sourceHolds (from pull request 210)
+
+  Order, first match: held (all evidence held or set aside, and no owner yes); denied (withdrawn, or the owner's no); yes (owner_confirmed); gigradar (the twin is a mirror, fromGigradar(db) in src/sides.ts:71; or piece_origin for sosia:edge/N or sosia:fact/N with program 'gigradar'); taken_in (an active auto_accepts row on the target, or a yes with accepted_by 'auto' that made it); waits.
+  - An employer edge has the state of the yeses that made it: those whose undo.employerEdges list it, found by undo.nodeId = the edge's from_id. One by the owner: yes. Only automatic ones: taken in.
+  - edgeShown is false for held, for denied, and when either end is not visible to that reader. A stored waiting edge is shown to the owner only. It gives no years and counts nowhere. An edge the owner said yes to with no evidence stays shown.
+  - Only the switch writes piece_origin (src/switch.ts:264), so src/demo.ts notes the plain demo's edges with noteProgram, as rt-39a does for the career. rt-39a's test (src/__tests__/demo-career.test.ts) pins the plain demo at piece_origin: 0 rows (PLAIN_COUNTS). This story changes that number to the number of plain demo edges, 4, and changes nothing else in the counts.
+
+  Add the edgeShown call where each reader takes edges: listFacts piece dates and employersOf (src/owner.ts); src/connections.ts (about lines 442-469); src/review.ts; resumeFacts and open (src/twin.ts); LINK_WORDS lines (src/model/for-model.ts, about 141-145); src/skills.ts (about 75-85); src/for-others.ts (about 276-304); src/public-copy.ts if it reads edges.
+
+  Do:
+  - a test per reader: hold, then release
+  - a test on a made-up switched twin: every door's answer before and after the upgrade is equal except the new employer edges and what edgeShown hides
+  - add the edges as places to the marker test
+
+  Do not change:
+  - what a reader says about a state (rt-52, rt-53)
+  - facts and evidence that are not edges
+  - the public copy's output
+
+  Run:
+  - npx vitest run src/__tests__/state.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/connections.test.ts src/__tests__/for-others.test.ts src/__tests__/for-model.test.ts src/__tests__/owner.test.ts src/__tests__/review.test.ts src/__tests__/demo.test.ts src/__tests__/demo-career.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel. Queue after rt-45, rt-42 and rt-54a; in owner.ts and review.ts after rt-46b; in connections.ts before rt-62. Its test of automatic employer edges needs rt-41 on dev.
+acceptance_criteria:
+- Given an edge whose only evidence is in a held recording, when each reader of the list is asked, then none shows it; when the recording is released, then each shows it again.
+- Given a role_at edge made by the owner's yes, when stateOf is asked, then it is "yes"; made by a yes with accepted_by 'auto', then "taken_in".
+- Given a mirror made from the made-up export, when a proposed edge is asked, then its state is "gigradar" and every door still shows it.
+- Given the plain demo, when piece_origin is counted, then it has one gigradar row for each of its 4 edges, and demo-career.test.ts pins that number.
+- Given the plain demo, when its edges are read, then they are "gigradar" and the demo's screens show what they show today.
+- Given a stored waiting edge, when edgeShown is asked for owner, then true; for model, neighbour, public, resume and program, then false.
+- Given an edge to a private project, when a neighbour asks, then edgeShown is false.
+- Given an owner-confirmed edge with no evidence, when any reader allowed to see both ends asks, then it is shown.
+- Given a switched made-up twin, when every door is read before and after the upgrade, then the only differences are added employer edges and hidden held ones.
+steps:
+- id: research
+  description: Find every SELECT on career_edges in src/ and list the reader it serves; read fromGigradar, pieceOf and infoOf in src/sides.ts, noteProgram, and sourceHolds.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/state.test.ts: one row per state and order, the hold and release per reader, and the before and after on the switched twin.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/state.ts, add the call to each reader, and note the demo's edges.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Search again for edge reads without the call; measure the doors on a twin of full size and report the times (performance audit is flagged for this story).
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request with the list of readers.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/sides.ts
+    purpose: fromGigradar and what a reader may see
+  - path: src/owner.ts
+    purpose: listFacts and employersOf
+  - path: src/connections.ts
+    purpose: edge reasons
+  - path: src/twin.ts
+    purpose: resumeFacts and open
+  - path: src/model/for-model.ts
+    purpose: LINK_WORDS
+  - path: src/for-others.ts
+    purpose: edges for other programs
+  - path: src/demo.ts
+    purpose: notes its edges
+files_to_modify:
+- file: src/state.ts
+  change: 'new: stateOf, edgeShown, statesFor'
+- file: src/owner.ts
+  change: edgeShown call
+- file: src/connections.ts
+  change: edgeShown call
+- file: src/review.ts
+  change: a held edge asks nothing
+- file: src/twin.ts
+  change: edgeShown call
+- file: src/model/for-model.ts
+  change: edgeShown call
+- file: src/skills.ts
+  change: edgeShown call
+- file: src/for-others.ts
+  change: edgeShown call
+- file: src/public-copy.ts
+  change: the call where it reads edges, else only a test
+- file: src/demo.ts
+  change: noteProgram on the plain demo edges
+- file: src/__tests__/state.test.ts
+  change: new
+- file: src/__tests__/demo-career.test.ts
+  change: 'from rt-39a: PLAIN_COUNTS.piece_origin goes from 0 to 4'
+- file: src/__tests__/marker-everywhere.test.ts
+  change: 'from rt-45: edge places'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/sides.ts
+  snippet: 'export const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";'
+- from: src/model/for-model.ts
+  snippet: |-
+    const LINK_WORDS: Readonly<Record<CareerEdgeRelation, string>> = {
+      role_at: "is a role at",
+      client_of: "is a client of",
+      part_of: "is part of",
+      uses_skill: "uses",
+      in_domain: "is in",
+- from: src/__tests__/demo-career.test.ts (new from rt-39a)
+  snippet: |-
+    const PLAIN_COUNTS = {
+      career_edges: 4,
+design_decisions:
+- 'D73: rt-51 puts edgeShown in every reader before release (b); rt-52 and rt-53 follow after.'
+- 'D68: takenIn is also true beside gigradar.'
+- 'D81: mirror and demo proposed edges are from GigRadar; an employer edge has the state of the yes that made it; a waiting edge is shown to the owner only.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "The state of a piece, and which edges a reader sees"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A reader missed shows a held job: search all of src/ for career_edges.'
+- 'Edges are read by many small queries: use statesFor once per transaction and measure.'
+- A security review of the code is flagged.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-51 `stateOf` and `edgeShown`, the second called by every reader'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'Order, first match: held (all evidence held or set aside, and no owner yes); denied (withdrawn, or the owner''s no); yes (`owner_confirmed`); gigradar (the twin is a mirror, `fromGigradar(db)` of `src/sides.ts:71`; or `piece_origin` for `sosia:edge/N` or `sosia:fact/N` with `program = ''gigradar''`); taken_in (`auto_accepts` active on the target, or a yes with `accepted_by = ''auto''` that made it); waits.'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '- **A mirror and the demo (D81).** Only the switch writes `piece_origin` (`src/switch.ts:264`), so a mirror''s `proposed` edges are known by its mode, and rt-51 lets `src/demo.ts` note its edges as rt-39a does. Without this both would lose their edges at every door.'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| neighbour | `src/skills.ts:75-85` | `how: "job"` only from yes or gigradar |'

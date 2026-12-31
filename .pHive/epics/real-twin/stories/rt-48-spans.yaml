@@ -1,0 +1,165 @@
+id: rt-48-spans
+epic: real-twin
+title: Spans
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-46a-tie-without-write
+- rt-51-one-state-held-edges-silent
+- rt-101-routes-and-api-folders
+parallel_allowed: false
+description: |-
+  Work out, for each skill, the stretches of work where it was used, so the timeline can draw bars. Read only: nothing is written, and no years, level or freshness read it.
+
+  src/spans.ts (new):
+    type State = "yes" | "taken_in" | "waits" | "denied" | "held"
+    interface Span { skill: number; from: string | null; to: string | null; end: "known" | "ongoing" | "unknown";
+      draw: "filled" | "outline" | "outline_some" | "none"; work: number; via: string; viaName: string;
+      state: State; fromGigradar: boolean; conflict: boolean; edge: number | null; suggestion: number | null;
+      sources: number; paper: string | null }
+    spans(db): { spans: Span[]; undrawn: Span[]; held: number }    // undrawn: draw "none"; held: edges left out
+    waitingSpans(db): Span[]
+  state is stateOf's and every edge passes edgeShown(db, id, "owner") (rt-51). sources are distinct ones with held left out, counted by today's rule, reader().identityOf (src/career-cards.ts:80), until rt-62 replaces the call. paper is sosia:document/N#line=L of the best passage, or the evidence's own link when it is no paper. suggestion is the oldest waiting one of the pair. A waiting tie has no edge, so its sources and paper come from its suggestions rows.
+
+  waitingSpans groups by the stay a tie names (D82). sameTie is not a grouping: a tie without a start is the same as the one from 2009 and as the one from 2014, which differ. A tie with no start joins a group only when exactly one stay fits; else it is its own line with from and to null, "years not said". The papers of one group are counted together.
+
+  Drawing rules: the design discussion's table "What it holds" and the architect's review, part 4. A role never borrows the employer's dates; a year means the whole year; two works give two spans; a held edge is left out and counted.
+
+  src/app/routes/spans.ts (new), both for the owner:
+    GET /api/spans -> { rows: [{ skill, name, spans }], held, undrawn: number }
+    GET /api/spans/undrawn?after= -> { items: [{ skill, name, work, workName, paper }], next }, ten a page
+  Types in web/src/api/spans.ts.
+
+  Do:
+  - one test row per drawing rule, and the grouping rows of D82
+  - timed tests: 0.2 s on a full-size made-up twin; 0.5 s with waitingSpans at 30,000 waiting rows
+  - each route test sends no key (401), a paired device, a removed device and a mirror
+
+  Do not change:
+  - no write of any kind
+  - years of use, levels and freshness of skills
+  - sameTie and tieKey (frozen)
+  - no trays (rt-05 adds them)
+
+  Run:
+  - npx vitest run src/__tests__/spans.test.ts src/__tests__/app-spans.test.ts src/__tests__/state.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it adds a line to src/app/server.ts. Waits for rt-51 and rt-101.
+acceptance_criteria:
+- Given the made-up skill "Ledgerline" with owner-confirmed ties to the roles "Systems developer" (2009-04 to 2012-08) and "Senior developer" (2012-09 to 2016-02), when spans is asked, then it gives two filled spans with those dates.
+- Given a waiting tie that two papers state, when asked, then there is one span with sources 2, state "waits", drawn outline, and a paper link that opens.
+- Given a title held twice, from 2009 and from 2014, and waiting ties from 2009, from 2014 and with no start, when waitingSpans runs, then there are three lines and the one with no start has no years.
+- Given one stay only, when a tie with no start and a tie from 2009 wait, then they are one line.
+- Given a role with no dates at an employer with dates, when asked, then its span is undrawn and does not take the employer's dates.
+- Given an edge held, when asked, then it is in no list and held is 1.
+- Given a stored waiting edge, when asked, then it is drawn with state "waits".
+- Given 30,000 made-up waiting suggestions, when spans and waitingSpans run, then they take at most 0.5 s.
+steps:
+- id: research
+  description: Read src/state.ts and src/ties.ts (on dev by now), datesOf in src/graph/dates.ts, reader().identityOf in src/career-cards.ts, and the two drawing tables.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/spans.test.ts and app-spans.test.ts from the criteria.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/spans.ts, the route file, the types and the one line in server.ts.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check nothing writes, every edge went through edgeShown, and no span borrows a date.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request with the measured times (performance audit is flagged).
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/state.ts
+    purpose: stateOf and edgeShown (new from rt-51)
+  - path: src/ties.ts
+    purpose: sameTie, relationOf (new from rt-46a)
+  - path: src/graph/dates.ts
+    purpose: datesOf and how a written date is read
+  - path: src/career-cards.ts
+    purpose: reader().identityOf counts distinct sources
+  - path: src/app/http.ts
+    purpose: route helpers (new from rt-101)
+files_to_modify:
+- file: src/spans.ts
+  change: new
+- file: src/app/routes/spans.ts
+  change: new
+- file: web/src/api/spans.ts
+  change: 'new: the types'
+- file: src/app/server.ts
+  change: one line for the route
+- file: src/__tests__/spans.test.ts
+  change: new
+- file: src/__tests__/app-spans.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/ties.ts (new from rt-46a)
+  snippet: |-
+    export function sameTie(a: Tie, b: Tie, facts: FactIdentities): boolean {
+      const nameKey = (kind: CareerNodeKind, name: string): string => {
+        const key = careerNodeKey(kind, name);
+        return kind === "employer" ? facts.employerKeys.get(key) ?? key : key;
+      };
+      const sameEnd = (x: Pick<Tie, "kind" | "name" | "employer">, y: Pick<Tie, "kind" | "name" | "employer">): boolean =>
+        x.kind === y.kind && nameKey(x.kind, x.name) === nameKey(y.kind, y.name)
+        && (x.employer === undefined || y.employer === undefined || nameKey("employer", x.employer) === nameKey("employer", y.employer));
+      // Giver, credential number and start compare as they do for certificates on file; the names were compared above.
+      const details = ({ from, issuer, credentialId }: Tie["to"]) => ({ name: "", ...(from && { from }), ...(issuer && { issuer: fold(issuer) }), ...(credentialId && { credentialId: fold(credentialId) }) });
+- from: src/graph/dates.ts
+  snippet: |-
+    export function datesOf(fact: { kind: CareerNodeKind; validFrom: string | null; validTo: string | null; attributes: Record<string, unknown> }, mixed: () => boolean = () => false): FactDates {
+      const { validFrom, validTo } = fact;
+      const stored: FactDates = { from: validFrom, to: validTo, end: validTo ? "known" : "unknown", read: false };
+      if (!DATED.has(fact.kind) || (validFrom && validTo)) return stored;
+      const start = validFrom ? null : readWrittenDate(fact.attributes.start);
+      const end = validTo ? null : readWrittenDate(fact.attributes.end);
+      const from = validFrom ?? (start && "at" in start ? start.at : null);
+      const to = validTo ?? (end && "at" in end ? end.at : null);
+- from: src/career-cards.ts
+  snippet: |2-
+      function identityOf(db: DatabaseSync, source: string): string {
+        const plain = source.split("#")[0]!;
+        let identity = identities.get(plain);
+        if (identity === undefined) identities.set(plain, identity = contentOf(db, plain));
+        return identity;
+      }
+      function contentOf(db: DatabaseSync, source: string): string {
+        if (source === "linkedin" || source.startsWith("linkedin:")) return "linkedin";
+design_decisions:
+- 'D81: rt-48 waits for rt-51, so state and visibility are decided in one place.'
+- 'D82: waitingSpans groups by the stay a tie names; sameTie is never used to group.'
+- 'D79: sources and paper are filled for waiting ties too.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "Where a skill was used, as spans"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Grouping by sameTie would merge two stays of one title: the three-line test guards it.'
+- A slow spans call freezes the one server process.
+references:
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: '- **D82 The tie''s key and its groups** (found by rt-46a). `tieKey` folds every word of the far end the same way before it is frozen: Unicode NFKC, lower case, runs of white space to one space, ends trimmed. Punctuation stays. Whoever asks "was this refused, undone or already said?" uses `sameTie`, never the key alone (rt-47, rt-66, rt-67). `sameTie` is not a grouping: a tie without a start matches several stays. So `waitingSpans` (rt-48) groups by the stay a tie names; one without a start joins a group only when exactly one fits, else it is its own line, "years not said".'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-48 Spans'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'The drawing rules are the design''s "What it holds" table and the architect''s §4 (role never borrows the employer''s dates; a year means the whole year; two works, two spans; a held edge is left out and counted). `src/app/routes/spans.ts` (new): `GET /api/spans` → `{ rows: [{ skill, name, spans: Span[] }], held, undrawn: number }`; `GET /api/spans/undrawn?after=` → `{ items: [{ skill, name, work, workName, paper }], next }`, ten a page; both owner. rt-05 adds `trays: { undated, untied, projectsFromRepositories }` from `src/untied.ts`.'
