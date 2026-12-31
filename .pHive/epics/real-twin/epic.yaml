@@ -1,6 +1,6 @@
 name: real-twin
 title: A twin that feels like the owner's own
-description: 'What the owner found on first real use: smileys on work messages, a timeline without dates, not everything from GigRadar, layers half filled. Release A is planned here; B follows the drawing, and C, D and E get an outline after the owner''s answers.'
+description: 'What the owner found on first real use: smileys on work messages, a timeline without dates, not everything from GigRadar, layers half filled. rt-01 to rt-08 make today''s copy right. rt-10 to rt-18, after the owner''s yes of 2026-12-30, make the twin its own and bring in the full history.'
 target_codebase: .
 methodology: tdd
 version_bump: minor
@@ -53,3 +53,50 @@ stories:
   complexity: medium
   depends_on:
   - rt-06-marks
+- id: rt-10-gigradar-keeps-collecting
+  title: GigRadar keeps collecting when Sosia owns the records
+  complexity: high
+  depends_on: []
+- id: rt-11-own-now
+  title: The twin becomes its own, in one checked step
+  complexity: high
+  depends_on:
+  - rt-10-gigradar-keeps-collecting
+- id: rt-12-own-button
+  title: The button that makes the twin your own
+  complexity: medium
+  depends_on:
+  - rt-11-own-now
+  - rt-14-backups-by-themselves
+  - rt-04-one-drawing
+- id: rt-13-feed-from-gigradar
+  title: Everything GigRadar gathered comes over
+  complexity: high
+  depends_on:
+  - rt-11-own-now
+- id: rt-14-backups-by-themselves
+  title: Backups that make themselves, and one restore tried
+  complexity: medium
+  depends_on: []
+- id: rt-15-old-documents
+  title: Old Word, OpenDocument, RTF and web pages can be added
+  complexity: medium
+  depends_on: []
+- id: rt-16-certificates
+  title: Certificates, with who gave them and when
+  complexity: medium
+  depends_on:
+  - rt-02-dates-as-written
+- id: rt-17-sound-and-video
+  title: Recordings and video, written out on this computer
+  complexity: high
+  depends_on:
+  - rt-11-own-now
+- id: rt-18-career-cards
+  title: One card per employer, to clean it all up
+  complexity: high
+  depends_on:
+  - rt-13-feed-from-gigradar
+  - rt-15-old-documents
+  - rt-16-certificates
+  - rt-04-one-drawing
