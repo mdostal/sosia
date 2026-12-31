@@ -259,7 +259,17 @@ LinkedIn gives its members a zip of their data. `src/material/linkedin.ts` opens
 - **Mail (`.eml`) goes to `writing.db`** as the owner's own writing, only when the owner sent it (`src/material/mail.ts`, plain text only, quoted replies cut). Mail somebody else sent is counted and left.
 - **A file is read once.** `intake-seen.json` keeps each file's size and time by the hash of its path, so an unchanged file is not read again. It belongs to this computer and is left out of backups: on another one the next sync reads everything again and adds nothing twice.
 
-One file that cannot be read fails by its own name and leaves the others. A mirror refuses before anything is opened. The window uses `GET` and `PUT /api/intake` and `POST /api/intake/sync`.
+One file that cannot be read fails by its own name and leaves the others. A mirror refuses before anything is opened. The window uses `GET` and `PUT /api/intake` and `POST /api/intake/sync` (202, a job started) with `GET /api/intake/status` for progress and the final report.
+
+### Local sound and video (rt-17)
+
+`src/material/sound-worker.ts` owns the local processes, a single in-process queue, and a separate `.sound.lock` shared by app and CLI. A second reader waits. Dead PID locks are recovered. Startup and forget clean dead-process `.decode-<pid>-*` folders. The worker stops children with TERM, then KILL after two seconds, and joins them before close. Startup intake does not use the app's device/desktop mutation chain. While a recording is read, a restore over the twin is refused (the app ends its own reading first). Forgetting something else goes on beside this app's own reading, which asks again what is forgotten before it writes; the recording being read, or a reading by another process, makes it wait.
+
+The worker hashes the source before decoding and again before publication, with size/time checks between chunks. FFmpeg decodes five minutes at a time in a private folder, and whisper.cpp writes timed JSON using `speech.bin`. Content-hash checkpoints and path-hash pending markers are owner-only. Changed, missing, refused, forgotten and permanently invalid files lose their progress. Retryable interruption or missing software preserves pending work; an unchanged permanent failure is reported but not retried. Tool discovery checks the twin's `tools/`, PATH and common macOS locations and reports all missing parts together.
+
+`src/material/sound.ts` publishes only complete transcripts. A Circleback match requires a unique time/duration candidate within one second, no other attached audio, and exact normalized agreement on at least twelve opening words (up to sixty). Doubt keeps two recordings. Attached audio hashes prevent a second sound file from merging into the same episode. Archive copies are staged asynchronously outside the twin lock, then renamed inside it. The source stays in place.
+
+Each anonymous segment needs its own explicit owner choice; aliases never claim local media. Existing holds apply. Add links to the recording page, where twenty passages at a time show text, time and “That is me.” No twin format step is needed. Tools, model, lock, pending work and scratch stay out of backups.
 
 ### Repositories *(built, so-23)*
 

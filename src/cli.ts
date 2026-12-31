@@ -50,7 +50,7 @@ sosia public write <print> [--to <file>]   writes the copy you said yes to, its 
 sosia public name | offers | reach <words>   what the copy says about you: your name, what you offer, how to reach you
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
-sosia intake add <folder> [--kind any|recordings|documents|mail] | remove <folder>   names a folder to read, or stops reading it
+sosia intake add <folder> [--kind any|recordings|archive|documents|mail] | remove <folder>   names a folder to read, or stops reading it
 sosia intake refuse <folder> | allow <folder>   a folder never read, nor anything under it, whatever else is named
 sosia repo list | sync   the repositories the owner's commits are read from; sync suggests the skills their newest commits show
 sosia repo add <folder> [--label <name>] | remove <folder>   names a repository on this computer, and what the twin calls it
@@ -175,7 +175,17 @@ async function check(home: string, casesFile: string | undefined, save: boolean)
 /** The folders new material lands from (so-09). */
 async function intake(home: string, action: string | undefined, folder: string | undefined, kind: string | undefined): Promise<unknown> {
   if (action === "list") return readIntake(home);
-  if (action === "sync") return syncIntake(home);
+  if (action === "sync") {
+    const controller = new AbortController();
+    const interrupt = () => { process.exitCode = 130; controller.abort(); };
+    const terminate = () => { process.exitCode = 143; controller.abort(); };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
+    try { return await syncIntake(home, { signal: controller.signal, retryFailures: true }); }
+    catch (error) { if (!controller.signal.aborted) throw error; }
+    finally { process.off("SIGINT", interrupt); process.off("SIGTERM", terminate); }
+    return;
+  }
   if (!folder) throw new Error(USAGE);
   const whole = path.resolve(folder);
   if (action === "add") {

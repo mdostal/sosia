@@ -10,6 +10,7 @@ import { fakeServer, type Reply } from "./fake-server.ts";
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => vi.unstubAllGlobals());
 
+const IDLE = { running: false, file: null, at: 0, report: null, error: null };
 const REPORT = {
   added: [
     { name: "standup.md", as: "recording", link: "sosia:recording/4", id: 4, added: true, held: null, state: null },
@@ -28,6 +29,7 @@ describe("the folders Sosia reads", () => {
   it("names a folder and refuses one, each kept as the whole lists", async () => {
     let lists = { folders: [] as Array<{ path: string; as: string }>, refuse: [] as string[] };
     const { calls } = fakeServer({
+      "/api/intake/status": { body: IDLE },
       "/api/intake": (_url, init): Reply => {
         if (init.method === "PUT") lists = JSON.parse(String(init.body));
         return { body: lists };
@@ -59,6 +61,7 @@ describe("the folders Sosia reads", () => {
 
   it("says when a path is not a whole one", async () => {
     fakeServer({
+      "/api/intake/status": { body: IDLE },
       "/api/intake": (_url, init): Reply =>
         init.method === "PUT" ? { status: 400, body: { error: { code: "bad_request", message: "Give the folder's whole path, starting at /" } } } : { body: { folders: [], refuse: [] } },
     });
@@ -71,9 +74,11 @@ describe("the folders Sosia reads", () => {
 
   it("reads now and says what came of it, a held recording and a broken file by name", async () => {
     const onRead = vi.fn();
+    let started = false;
     const { calls } = fakeServer({
       "/api/intake": { body: { folders: [{ path: "/made/up/Recordings", as: "any" }], refuse: [] } },
-      "/api/intake/sync": { body: REPORT },
+      "/api/intake/sync": () => { started = true; return { status: 202, body: { ...IDLE, running: true } }; },
+      "/api/intake/status": () => ({ body: { ...IDLE, report: started ? REPORT : null } }),
     });
     render(<Folders onRead={onRead} ended={() => false} />);
     await userEvent.click(await screen.findByRole("button", { name: "Read now" }));
@@ -89,8 +94,21 @@ describe("the folders Sosia reads", () => {
     expect(calls.find((call) => call.url.pathname === "/api/intake/sync")!.init.method).toBe("POST");
   });
 
+  it("shows what a waiting sound file needs", async () => {
+    let started = false;
+    fakeServer({
+      "/api/intake/status": () => ({ body: { ...IDLE, report: started ? { ...REPORT, failed: [{ name: "kiln.wav", why: "Waiting for a local speech model named speech.bin" }] } : null } }),
+      "/api/intake": { body: { folders: [{ path: "/made/up/Calls", as: "archive" }], refuse: [] } },
+      "/api/intake/sync": () => { started = true; return { status: 202, body: { ...IDLE, running: true } }; },
+    });
+    render(<Folders onRead={() => {}} ended={() => false} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read now" }));
+    expect((await screen.findByText("kiln.wav")).closest("li")!.textContent).toContain("speech.bin");
+  });
+
   it("says a mirror is not read into", async () => {
     fakeServer({
+      "/api/intake/status": { body: IDLE },
       "/api/intake": { body: { folders: [{ path: "/made/up/Recordings", as: "any" }], refuse: [] } },
       "/api/intake/sync": { status: 409, body: { error: { code: "mirror", message: "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar." } } },
     });

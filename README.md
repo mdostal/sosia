@@ -142,6 +142,19 @@ sosia intake sync
 sosia intake list
 ```
 
+**Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
+
+- macOS: install FFmpeg and whisper.cpp with `brew install ffmpeg whisper-cpp`.
+- Linux: install FFmpeg through the system package manager (`apt install ffmpeg`, `dnf install ffmpeg`, or `pacman -S ffmpeg`). Put a compatible whisper.cpp release's `whisper-cli` executable in the twin's `tools/` folder.
+- Windows: install FFmpeg with `winget install Gyan.FFmpeg`. Unpack the Windows whisper.cpp release (including its libraries) in the twin's `tools/` folder.
+- Get a GGML `.bin` model from the [whisper.cpp model page](https://github.com/ggml-org/whisper.cpp/tree/master/models), and copy it to the exact `speech.bin` path shown in the app. Models and tools stay out of backups. Sosia downloads nothing.
+
+Only one recording is decoded at a time, including when the app and command line run together. Closing the app stops its local tools; reopening continues completed five-minute chunks. A changed file starts fresh. A permanently unreadable file is reported without retrying on every start.
+
+Choose **Recordings** or **Anything in it** to leave originals in place. **Sound and video — keep an archive copy** (`--kind archive`) also saves a copy under `files/`. These folders accept .opus, .m4a, .mp3, .wav, .mp4, .mov, .mkv and .webm. After an interruption reopen the app or run `sosia intake sync` again.
+
+Open the recording from Add. Check the original at each listed second before choosing **That is me** beside a passage. Twenty passages are shown at a time, with **Show more** for the rest. Each numbered voice is one passage. The model does not identify people. Leave any mixed or uncertain passage unclaimed. Search opens your words at their time once holds clear. A Circleback call is reused only when its time, length and opening words agree and it has no other sound file; uncertain matches stay separate.
+
 **Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
 
 ```sh

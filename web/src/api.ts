@@ -258,7 +258,7 @@ export interface RecordingTurn {
 /** A whole recording. A held one gives no title or words until it is asked for with show. */
 export type Recording =
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
 
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
@@ -689,7 +689,7 @@ export interface AddedRecording {
   name: string;
   addedAt: string;
   held: string | null;
-  speakers: Array<{ name: string; owner: boolean }>;
+  speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
   released: boolean;
   heldByOwner: boolean;
   onTheMap: string[];
@@ -732,7 +732,7 @@ export interface OpenedDocument {
 }
 
 /** The folders Sosia reads new material from, and the folders it never opens (so-09). */
-export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export type FolderKind = "any" | "recordings" | "archive" | "documents" | "mail";
 export interface IntakeLists {
   folders: Array<{ path: string; as: FolderKind }>;
   refuse: string[];
@@ -915,3 +915,11 @@ export type SiteView = { address: string; token: true } | null;
 export type SiteQuestion = { id: string; chat: string | null; question: string; at: string };
 export type SiteMessage = { id: string; chat: string | null; name: string | null; reach: string; text: string; at: string };
 export type SiteWaiting = { questions: SiteQuestion[]; messages: SiteMessage[] };
+
+export interface IntakeStatus {
+  running: boolean;
+  file: string | null;
+  at: number;
+  report: SyncReport | null;
+  error: string | null;
+}

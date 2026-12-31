@@ -1006,7 +1006,7 @@ export function addTranscriptIn(db: DatabaseSync, home: string, input: { name: s
 }
 
 /** A source the owner forgot (so-16) is not taken back, by any of its prints. */
-function keptOut(home: string, what: "document" | "recording", prints: readonly string[]): void {
+export function keptOut(home: string, what: "document" | "recording", prints: readonly string[]): void {
   const forgotten = forgottenIn(home);
   if (prints.some((print) => forgotten.has(print))) throw new ForgottenError(what);
 }
