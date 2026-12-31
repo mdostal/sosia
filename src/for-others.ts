@@ -239,7 +239,7 @@ function hitPassage(hit: Hit): Passage {
   const who = hit.kind === "recording" ? "owner" : hit.kind === "evidence" && OWNER_KINDS.has(hit.standing) ? "owner" : "document";
   if (hit.kind === "fact") {
     const skill = SKILL_KINDS.has(hit.title.split(":")[0]!);
-    return { link: hit.link, text: `${hit.title} (${hit.standing})${hit.text && !skill ? `: ${hit.text}` : ""}`, date: hit.date, who };
+    return { link: hit.link, text: `${hit.title} (${hit.standing})${hit.text && !skill ? `: ${hit.text}` : ""}`, date: hit.date, who, ...(hit.autoAccepted ? { autoAccepted: true as const } : {}) };
   }
   return { link: hit.link, text: hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text, date: hit.date, who };
 }
@@ -284,7 +284,7 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
       if (seen === "private") return none;
       if (seen === "described") return { passages: [], described: [describe(db, result.link)] };
     }
-    passages.push({ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary && !skill ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document" });
+    passages.push({ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary && !skill ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document", ...("autoAccepted" in result && result.autoAccepted ? { autoAccepted: true as const } : {}) });
     const details = certificateDetails(db, node.id);
     if (details?.words) passages[0]!.text += `; ${details.words}`;
     for (const certificate of result.fact.certificates) {

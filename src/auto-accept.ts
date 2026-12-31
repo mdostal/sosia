@@ -1,135 +1,36 @@
-// Automatic acceptance, kept apart from the owner's yes (story rt-27).
-// "Nothing becomes true without the owner's yes" stays: an automatic acceptance
-// puts a suggestion to use, marked as automatic, and never writes owner_yes,
-// owner_confirmed, or confirmation_state = 'owner_confirmed'.
-import fs from "node:fs";
+// Automatic acceptance (rt-27): a pass puts to use what enough sources agree on, marked as automatic.
+// It is never the owner's yes: no owner_yes, no confirmed fact, no level. The log keeps ids only; names are
+// read when they are shown. Passes are shut in every release so far (src/passes-open.ts).
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-import { acceptAutoCareerLineIn, type AutoLineCandidate, careerLinesForAuto, distinctSources } from "./career-cards.ts";
-import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
+import { agreedDate } from "./agreed-date.ts";
+import { readOf, type Said, waitingLines, type WaitingLine } from "./career-cards.ts";
+import { careerNodeKey } from "./graph/index.ts";
 import { getMeta, openTwin, setMeta } from "./home.ts";
-import { sourceHeld } from "./recording-hold.ts";
-import { DecisionError, sayYesIn, takeBackIn, write } from "./record.ts";
+import { alive, BusyError } from "./lock.ts";
+import { PASSES_OPEN } from "./passes-open.ts";
+import { type Holds, sourceHolds } from "./recording-hold.ts";
+import { type Change, DecisionError, indexTakenIn, indexUndone, nextSeq, saidFreely, type SuggestionRow, takeInIn, type TookIn, undoTakenInIn, workedOnSince, write } from "./record.ts";
+import { factIdentities, factMatches, firstDay, lastDay, suggestionKey } from "./suggestion-identity.ts";
+import { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
 
 export const AUTO_LEVELS = ["careful", "wide"] as const;
 export type AutoLevel = (typeof AUTO_LEVELS)[number];
-export const AUTO_RULE_VERSION = "1";
+/** Goes up when the rules below change, so the log says by which ones a line came in. */
+export const RULE_VERSION = "1";
 
-export const AUTO_RATINGS = ["right", "wrong", "not_sure"] as const;
-export type AutoRating = (typeof AUTO_RATINGS)[number];
-
-export const AUTO_REASONS = ["wrong_date", "wrong_employer", "not_me", "doubled", "says_too_much", "other"] as const;
-export type AutoReason = (typeof AUTO_REASONS)[number];
-
-export { distinctSources };
-
-export interface AutoSettings {
-  enabled: boolean;
-  level: AutoLevel;
-  ruleVersion: string;
+/** Passes have no screen yet, so nothing may start, set or undo one. */
+export class NotYetError extends Error {
+  constructor() { super("Not yet: automatic acceptance opens when its switch, log and undo have a screen"); }
 }
+const mustBeOpen = (): void => { if (!PASSES_OPEN) throw new NotYetError(); };
 
-export interface AutoExample {
-  key: string;
-  kind: string;
-  name: string;
-  employer: string;
-  sources: number;
-  from: string | null;
-  to: string | null;
-}
-
-export interface AutoLookResult {
-  enabled: boolean;
-  level: AutoLevel;
-  ruleVersion: string;
-  counts: {
-    eligible: number;
-    conflicts: number;
-    oneSource: number;
-    excluded: number;
-    total: number;
-  };
-  examples: AutoExample[];
-}
-
-export interface AutoRoundResult {
-  roundId: number;
-  level: AutoLevel;
-  ruleVersion: string;
-  accepted: number;
-  skipped: number;
-  stopped: boolean;
-}
-
-export interface AutoUndoKept {
-  id: number;
-  lineKey: string;
-  name: string;
-  nodeId: number;
-  reason: string;
-}
-
-export interface AutoUndoResult {
-  undone: number[];
-  kept: AutoUndoKept[];
-}
-
-export interface AutoLesson {
-  id: number;
-  autoAcceptId: number;
-  lineKey: string;
-  lineKind: string;
-  lineName: string;
-  employer: string | null;
-  sourcesCount: number;
-  level: AutoLevel;
-  ruleVersion: string;
-  rating: AutoRating;
-  reason: AutoReason | null;
-  ratedAt: string;
-  updatedAt: string;
-}
-
-export interface AutoTally {
-  level: AutoLevel;
-  ruleVersion: string;
-  rated: number;
-  right: number;
-  wrong: number;
-  notSure: number;
-  accuracy: number;
-  warn: boolean;
-  suggestion: AutoLevel | null;
-}
-
-export interface AutoLessonsResult {
-  lessons: AutoLesson[];
-  tally: AutoTally[];
-  file: string | null;
-}
-
-const hasTable = (db: DatabaseSync, table: string): boolean =>
-  !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
-
-/** Active in-process rounds per resolved twin home, preventing two rounds at once. */
-const runningHomes = new Set<string>();
-
-/** Current automatic acceptance settings. Default: on, level careful, on every twin. */
-export function autoSettings(db: DatabaseSync): AutoSettings {
-  const rawEnabled = getMeta(db, "auto_enabled");
-  const rawLevel = getMeta(db, "auto_level");
-  const enabled = rawEnabled === null ? true : rawEnabled === "1";
-  const level: AutoLevel = rawLevel === "wide" ? "wide" : "careful";
-  return { enabled, level, ruleVersion: AUTO_RULE_VERSION };
-}
-
-/** Update automatic acceptance settings (on/off and/or level). */
-export function setAuto(home: string, input: { enabled?: boolean; level?: AutoLevel }): AutoSettings {
-  if (input.level !== undefined && !(AUTO_LEVELS as readonly string[]).includes(input.level)) {
-    throw new DecisionError("decided", `Unknown level "${String(input.level)}". Use careful or wide`);
-  }
+export interface AutoSettings { enabled: boolean; level: AutoLevel }
+/** On and careful until the owner says otherwise. */
+export const autoSettings = (db: DatabaseSync): AutoSettings => ({ enabled: getMeta(db, "auto_enabled") !== "0", level: getMeta(db, "auto_level") === "wide" ? "wide" : "careful" });
+export function setAuto(home: string, input: Partial<AutoSettings>): AutoSettings {
+  mustBeOpen();
   return write(home, (db) => {
     if (input.enabled !== undefined) setMeta(db, "auto_enabled", input.enabled ? "1" : "0");
     if (input.level !== undefined) setMeta(db, "auto_level", input.level);
@@ -137,523 +38,349 @@ export function setAuto(home: string, input: { enabled?: boolean; level?: AutoLe
   });
 }
 
-function passageNamesEmployerAndThing(line: AutoLineCandidate): boolean {
-  const emp = line.employer.trim().toLowerCase();
-  const thing = line.name.trim().toLowerCase();
-  if (!emp || !thing) return false;
-  return line.passages.some((p) => {
-    const lower = p.toLowerCase();
-    return lower.includes(emp) && lower.includes(thing);
-  });
-}
+// ---- the rules ----
 
-type LineClass = "eligible" | "conflict" | "one_source" | "excluded";
+const WHY = {
+  against: "a source says it is not so",
+  unplaced: "it could be more than one stay",
+  confirmed: "you said yes to that fact, and a pass never changes it",
+  undone: "you undid it",
+  refused: "you said no to it",
+  on_file: "a fact on file already says this",
+  one_source: "only one source says it",
+  held: "its source is held",
+  gone: "what it was read from is gone",
+  answered: "it has an answer already",
+  changed: "it changed in the meantime",
+} as const;
+type Why = keyof typeof WHY;
+type FactChange = Extract<Change, { do: "fact" }>;
+interface Take { change: FactChange; sources: number; openDates: Array<"from" | "to"> }
 
-function withdrawnFactKeys(db: DatabaseSync): Set<string> {
-  const rows = db.prepare("SELECT kind, name FROM career_nodes WHERE invalidated_at IS NOT NULL").all() as Array<{ kind: CareerNodeKind; name: string }>;
-  return new Set(rows.map((r) => `${r.kind}|${careerNodeKey(r.kind, r.name)}`));
-}
-
-function ratedWrongLineKeys(db: DatabaseSync): Set<string> {
-  if (!hasTable(db, "auto_ratings")) return new Set();
-  const rows = db.prepare("SELECT line_key FROM auto_ratings WHERE rating = 'wrong'").all() as Array<{ line_key: string }>;
-  return new Set(rows.map((r) => r.line_key));
-}
-
-function classifyCandidate(
-  db: DatabaseSync,
-  line: AutoLineCandidate,
-  level: AutoLevel,
-  withdrawn: ReadonlySet<string>,
-  ratedWrong: ReadonlySet<string>,
-): LineClass {
-  // Conflicts always reach the owner.
-  if (line.against || line.unplaced || line.from.length > 1 || line.to.length > 1) return "conflict";
-
-  // Hard exclusions at every level.
-  if (!line.employer.trim()) return "excluded";
-  if (line.fact?.confirmed) return "excluded";
-  if (line.suggestionDos.some((d) => d !== "fact" && d !== "evidence")) return "excluded";
-  if (withdrawn.has(`${line.kind}|${careerNodeKey(line.kind, line.name)}`)) return "excluded";
-  if (ratedWrong.has(line.key)) return "excluded";
-  if (line.rawSources.some((src) => sourceHeld(db, src) !== null)) return "excluded";
-
-  if (line.sources >= 2) return "eligible";
-  if (line.sources === 1) {
-    if (level === "wide" && passageNamesEmployerAndThing(line)) return "eligible";
-    return "one_source";
+/** What the rules ask of the twin, read once for one look or one transaction. */
+function rulesNow(db: DatabaseSync) {
+  const facts = factIdentities(db), refusals = refusalIndex(db);
+  // A no only ever covers its own name, or the name of the fact it was about.
+  const keyOf = (kind: string, name: string): string => `${kind}|${careerNodeKey(kind as Change["kind"], name)}`;
+  const byName = new Map<string, typeof refusals.found>();
+  for (const no of refusals.found) {
+    const about = no.target ? facts.byId.get(Number(no.target.slice(5)))?.[0]?.row : undefined;
+    for (const key of new Set([keyOf(no.change.kind, no.change.name), ...(about ? [keyOf(about.kind, about.name)] : [])])) byName.set(key, [...(byName.get(key) ?? []), no]);
   }
-  return "excluded";
-}
-
-/** Preview what automatic acceptance would do at `level`, storing nothing. */
-export function lookAuto(db: DatabaseSync, level?: AutoLevel): AutoLookResult {
-  const settings = autoSettings(db);
-  const chosenLevel = level ?? settings.level;
-  if (!(AUTO_LEVELS as readonly string[]).includes(chosenLevel)) {
-    throw new DecisionError("decided", `Unknown level "${String(chosenLevel)}". Use careful or wide`);
-  }
-  const candidates = careerLinesForAuto(db);
-  const withdrawn = withdrawnFactKeys(db);
-  const ratedWrong = ratedWrongLineKeys(db);
-
-  let eligible = 0;
-  let conflicts = 0;
-  let oneSource = 0;
-  let excluded = 0;
-  const examples: AutoExample[] = [];
-
-  for (const line of candidates) {
-    const cls = classifyCandidate(db, line, chosenLevel, withdrawn, ratedWrong);
-    if (cls === "eligible") {
-      eligible++;
-      if (examples.length < 10) {
-        examples.push({
-          key: line.key,
-          kind: line.kind,
-          name: line.name,
-          employer: line.employer,
-          sources: line.sources,
-          from: line.from[0]?.at ?? null,
-          to: line.to[0]?.at ?? null,
-        });
-      }
-    } else if (cls === "conflict") {
-      conflicts++;
-    } else if (cls === "one_source") {
-      oneSource++;
-    } else {
-      excluded++;
-    }
-  }
-
-  return {
-    enabled: settings.enabled,
-    level: chosenLevel,
-    ruleVersion: AUTO_RULE_VERSION,
-    counts: { eligible, conflicts, oneSource, excluded, total: candidates.length },
-    examples,
+  // Undone by the owner: known by what the line's suggestions say, not by an id or by who says it.
+  const undone = new Set((db.prepare("SELECT s.what FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id JOIN suggestions s ON s.id = l.suggestion_id WHERE a.state = 'undone'").all() as Array<{ what: string }>).map((row) => suggestionKey(JSON.parse(row.what) as Change)));
+  const refused = (change: Change, source: string): boolean => {
+    const found = byName.get(keyOf(change.kind, change.name));
+    if (!found) return false;
+    // A withdrawn fact counts whatever dates are given now.
+    const { from: _from, to: _to, ...undated } = change as FactChange;
+    return refusedAcross(db, change, { facts, found }, source) || factMatches(undated as Change, facts, { withdrawn: true }).maybe.some((row) => row.invalidated_at);
   };
+  return { facts, undone, refused, holds: sourceHolds(db), seq: nextSeq(db) };
 }
+type Rules = ReturnType<typeof rulesNow>;
 
-/**
- * Run one automatic acceptance round, accepting eligible lines one by one in separate transactions.
- * Can be stopped mid-round via `stop` or `signal`, and guards against concurrent rounds.
- */
-export function runAuto(
-  home: string,
-  opts: { level?: AutoLevel; now?: string; stop?: () => boolean; signal?: AbortSignal; limit?: number } = {},
-): AutoRoundResult {
-  const resolved = path.resolve(home);
-  if (runningHomes.has(resolved)) {
-    throw new DecisionError("decided", "An automatic acceptance round is already running");
-  }
-  runningHomes.add(resolved);
-  try {
-    const now = opts.now ?? new Date().toISOString();
-    // Start the round and collect eligible lines.
-    const { roundId, level, eligible } = write(home, (db) => {
-      const settings = autoSettings(db);
-      if (!settings.enabled) {
-        throw new DecisionError("decided", "Automatic acceptance is turned off");
-      }
-      const running = db.prepare("SELECT id FROM auto_rounds WHERE status = 'running' LIMIT 1").get() as { id: number } | undefined;
-      if (running) {
-        throw new DecisionError("decided", `Automatic acceptance round ${running.id} is already running`);
-      }
-      const chosenLevel = opts.level ?? settings.level;
-      if (!(AUTO_LEVELS as readonly string[]).includes(chosenLevel)) {
-        throw new DecisionError("decided", `Unknown level "${String(chosenLevel)}". Use careful or wide`);
-      }
-      const candidates = careerLinesForAuto(db);
-      const withdrawn = withdrawnFactKeys(db);
-      const ratedWrong = ratedWrongLineKeys(db);
-      const elig = candidates.filter((line) => classifyCandidate(db, line, chosenLevel, withdrawn, ratedWrong) === "eligible");
+/** What a pass would take from a line at this level, or why it leaves it. `again`: the owner asks for a line they undid. */
+function judge(line: Omit<WaitingLine, "fact"> & { fact: { confirmed: boolean; said: readonly Said[] } | null }, level: AutoLevel, rules: Rules, again = false): Take | Why {
+  if (line.against) return "against";
+  if (line.unplaced) return "unplaced";
+  if (line.fact?.confirmed) return "confirmed";
+  if (!again && line.items.some((item) => rules.undone.has(suggestionKey(item.change)))) return "undone";
+  if (line.items.some((item) => item.said.some((one) => rules.refused(item.change, one.source)))) return "refused";
+  const said = [...line.items.flatMap((item) => item.said), ...(line.fact?.said ?? [])], sources = new Set(said.map((one) => one.identity)).size;
+  const names = (passage: string): boolean => [line.employer, line.name].every((word) => passage.toLowerCase().includes(word.trim().toLowerCase()));
+  if (sources < 2 && !(sources === 1 && level === "wide" && said.some((one) => names(one.passage)))) return "one_source";
 
-      const info = db
-        .prepare("INSERT INTO auto_rounds (started_at, level, rule_version, accepted_count, status) VALUES (?, ?, ?, 0, 'running')")
-        .run(now, chosenLevel, AUTO_RULE_VERSION);
-      return { roundId: Number(info.lastInsertRowid), level: chosenLevel, eligible: elig };
-    });
+  const ends = { from: agreedDate(said.map((one) => ({ identity: one.identity, at: one.from })), level === "wide" ? 1 : 2), to: agreedDate(said.map((one) => ({ identity: one.identity, at: one.to })), level === "wide" ? 1 : 2) };
+  if (ends.from.at && ends.to.at && firstDay(ends.from.at) > lastDay(ends.to.at)) ends.from = ends.to = { at: null, open: true };
+  // Never a summary: no two sources say the same one.
+  const change: FactChange = { do: "fact", kind: line.kind, name: line.name, ...(line.kind === "employer" ? {} : { employer: line.employer }), ...(ends.from.at ? { from: ends.from.at } : {}), ...(ends.to.at ? { to: ends.to.at } : {}) };
+  if (!line.fact && factMatches(change, rules.facts).sure.some((row) => line.kind === "employer" || rules.facts.byId.get(row.id)!.some((entry) => entry.identity.employer))) return "on_file";
+  return { change, sources, openDates: (["from", "to"] as const).filter((end) => ends[end].open) };
+}
+const asRead = (line: WaitingLine) => ({ ...line, fact: line.fact && { confirmed: line.fact.row.confirmation_state === "owner_confirmed", said: line.fact.said } });
 
-    let accepted = 0;
-    let skipped = 0;
-    let stopped = false;
+// ---- in small steps, so the app goes on in between ----
 
-    for (const line of eligible) {
-      if (opts.signal?.aborted || opts.stop?.() || (opts.limit !== undefined && accepted >= opts.limit)) {
-        stopped = true;
-        break;
-      }
-      const didAccept = write(home, (db) => {
-        // Re-check held recordings for every line right before accepting.
-        if (line.rawSources.some((src) => sourceHeld(db, src) !== null)) return false;
-        const result = acceptAutoCareerLineIn(db, line.key, now);
-        if (!result) return false;
-        db.prepare(
-          `INSERT INTO auto_accepts (
-            round_id, line_key, line_kind, line_name, employer, node_id,
-            suggestion_ids, take_back_ids, sources_count, level, rule_version, accepted_at, state
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
-        ).run(
-          roundId,
-          line.key,
-          line.kind,
-          line.name,
-          line.employer || null,
-          result.fact,
-          JSON.stringify(line.ids),
-          JSON.stringify(result.takeBack),
-          line.sources,
-          level,
-          AUTO_RULE_VERSION,
-          now,
-        );
-        db.prepare("UPDATE auto_rounds SET accepted_count = accepted_count + 1 WHERE id = ?").run(roundId);
-        return true;
-      });
-      if (didAccept) accepted++;
-      else skipped++;
-    }
+const breathe = (ms = 0): Promise<void> => new Promise((resolve) => (ms ? setTimeout(resolve, ms) : setImmediate(resolve)));
+/** How long one step may keep the app waiting. What a step has to read first comes on top. */
+const STEP_MS = 50;
 
-    const finishedAt = opts.now ?? new Date().toISOString();
-    write(home, (db) => {
-      db.prepare("UPDATE auto_rounds SET status = ?, finished_at = ? WHERE id = ?").run(stopped ? "stopped" : "done", finishedAt, roundId);
-    });
-
-    return { roundId, level, ruleVersion: AUTO_RULE_VERSION, accepted, skipped, stopped };
-  } finally {
-    runningHomes.delete(resolved);
+async function inSteps<T>(steps: Generator<void, T>): Promise<T> {
+  for (let since = performance.now(); ;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (performance.now() - since > STEP_MS) { await breathe(); since = performance.now(); }
   }
 }
-
-interface AutoAcceptRow {
-  id: number;
-  round_id: number;
-  line_key: string;
-  line_kind: string;
-  line_name: string;
-  employer: string | null;
-  node_id: number;
-  suggestion_ids: string;
-  take_back_ids: string;
-  sources_count: number;
-  level: AutoLevel;
-  rule_version: string;
-  accepted_at: string;
-  state: "active" | "undone" | "owner_yes" | "owner_no";
-}
-
-function ownerTouchedReason(db: DatabaseSync, row: AutoAcceptRow): string | null {
-  const node = db
-    .prepare("SELECT id, confirmation_state, updated_at FROM career_nodes WHERE id = ?")
-    .get(row.node_id) as { id: number; confirmation_state: string; updated_at: string } | undefined;
-  if (!node) return null;
-  if (node.confirmation_state === "owner_confirmed") return "confirmed by the owner";
-  const yes = db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ?").get(row.node_id);
-  if (yes) return "confirmed by the owner";
-  if (node.updated_at > row.accepted_at) return "edited by the owner";
-  const takeBackIds = JSON.parse(row.take_back_ids) as number[];
-  if (takeBackIds.length) {
-    const placeholders = takeBackIds.map(() => "?").join(", ");
-    const maxSeq = db
-      .prepare(`SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) AS seq FROM suggestions WHERE id IN (${placeholders})`)
-      .get(...takeBackIds) as { seq: number };
-    const later = db
-      .prepare(
-        `SELECT id FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1`,
-      )
-      .get(row.node_id, maxSeq.seq) as { id: number } | undefined;
-    if (later) return "built on by a later owner yes";
-  }
-  return null;
-}
-
-/**
- * Undo one automatic acceptance line, one round, or all automatic acceptances.
- * Uses `takeBackIn` so every table is restored as before. What the owner has since
- * confirmed, edited, or built on stays and is named in `kept`.
- */
-export function undoAuto(home: string, target: { line: number } | { round: number } | { all: true }): AutoUndoResult {
-  const undone: number[] = [];
-  const kept: AutoUndoKept[] = [];
-  const touchedRounds = new Set<number>();
-
-  write(home, (db) => {
-    let rows: AutoAcceptRow[];
-    if ("line" in target) {
-      rows = db.prepare("SELECT * FROM auto_accepts WHERE id = ? AND state = 'active' ORDER BY id DESC").all(target.line) as unknown as AutoAcceptRow[];
-    } else if ("round" in target) {
-      rows = db.prepare("SELECT * FROM auto_accepts WHERE round_id = ? AND state = 'active' ORDER BY id DESC").all(target.round) as unknown as AutoAcceptRow[];
-    } else {
-      rows = db.prepare("SELECT * FROM auto_accepts WHERE state = 'active' ORDER BY id DESC").all() as unknown as AutoAcceptRow[];
-    }
-
-    for (const row of rows) {
-      touchedRounds.add(row.round_id);
-      const reason = ownerTouchedReason(db, row);
-      if (reason) {
-        kept.push({ id: row.id, lineKey: row.line_key, name: row.line_name, nodeId: row.node_id, reason });
-        continue;
-      }
-      const takeBackIds = JSON.parse(row.take_back_ids) as number[];
-      for (const tid of takeBackIds) {
-        const s = db.prepare("SELECT state, undo FROM suggestions WHERE id = ?").get(tid) as { state: string; undo: string | null } | undefined;
-        if (s?.state === "yes" && s.undo) takeBackIn(db, tid);
-      }
-      db.prepare("UPDATE auto_accepts SET state = 'undone' WHERE id = ?").run(row.id);
-      undone.push(row.id);
-    }
-
-    for (const roundId of touchedRounds) {
-      const remaining = db
-        .prepare("SELECT COUNT(*) AS n FROM auto_accepts WHERE round_id = ? AND state = 'active'")
-        .get(roundId) as { n: number };
-      if (remaining.n === 0) {
-        db.prepare("UPDATE auto_rounds SET status = 'undone' WHERE id = ?").run(roundId);
-      }
-    }
-  });
-
-  return { undone, kept };
-}
-
-/**
- * Rate an automatic acceptance: right, wrong, or not_sure, with an optional reason.
- * - right: promotes to owner-accepted while keeping accepted_by = 'auto' in the log.
- * - wrong: takes it out and marks suggestions as 'no' so it does not come back.
- * - not_sure: changes nothing on the fact or suggestions.
- * Ratings can be changed and outlive undo and new rounds.
- */
-export function rateAuto(
-  home: string,
-  input: { id: number; rating: AutoRating; reason?: AutoReason | null },
-  opts: { now?: string } = {},
-): AutoLesson {
-  if (!(AUTO_RATINGS as readonly string[]).includes(input.rating)) {
-    throw new DecisionError("decided", `Unknown rating "${String(input.rating)}". Use right, wrong, or not_sure`);
-  }
-  if (input.reason !== undefined && input.reason !== null && !(AUTO_REASONS as readonly string[]).includes(input.reason)) {
-    throw new DecisionError("decided", `Unknown reason "${String(input.reason)}"`);
-  }
-  const now = opts.now ?? new Date().toISOString();
-
-  return write(home, (db) => {
-    const row = db.prepare("SELECT * FROM auto_accepts WHERE id = ?").get(input.id) as AutoAcceptRow | undefined;
-    if (!row) throw new DecisionError("not_found", `No automatic acceptance ${input.id}`);
-
-    const suggestionIds = JSON.parse(row.suggestion_ids) as number[];
-    const takeBackIds = JSON.parse(row.take_back_ids) as number[];
-
-    if (input.rating === "right") {
-      const node = db
-        .prepare("SELECT id, confirmation_state, invalidated_at FROM career_nodes WHERE id = ?")
-        .get(row.node_id) as { id: number; confirmation_state: string; invalidated_at: string | null } | undefined;
-      if (node && !node.invalidated_at && node.confirmation_state !== "owner_confirmed") {
-        sayYesIn(db, row.node_id, now);
-      }
-      db.prepare("UPDATE auto_accepts SET state = 'owner_yes' WHERE id = ?").run(row.id);
-    } else if (input.rating === "wrong") {
-      if (row.state === "active") {
-        for (const tid of takeBackIds) {
-          const s = db.prepare("SELECT state, undo FROM suggestions WHERE id = ?").get(tid) as { state: string; undo: string | null } | undefined;
-          if (s?.state === "yes" && s.undo) takeBackIn(db, tid);
-        }
-      } else if (row.state === "owner_yes") {
-        const node = db.prepare("SELECT id FROM career_nodes WHERE id = ?").get(row.node_id) as { id: number } | undefined;
-        if (node) {
-          db.prepare("UPDATE career_nodes SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, row.node_id);
-          db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(row.node_id);
-        }
-      }
-      for (const sid of suggestionIds) {
-        db.prepare("UPDATE suggestions SET state = 'no', decided_at = ?, undo = NULL WHERE id = ?").run(now, sid);
-      }
-      db.prepare("UPDATE auto_accepts SET state = 'owner_no' WHERE id = ?").run(row.id);
-    }
-
-    const existing = db.prepare("SELECT id, rated_at FROM auto_ratings WHERE auto_accept_id = ?").get(row.id) as { id: number; rated_at: string } | undefined;
-    if (existing) {
-      db.prepare("UPDATE auto_ratings SET rating = ?, reason = ?, updated_at = ? WHERE id = ?").run(input.rating, input.reason ?? null, now, existing.id);
-    } else {
-      db.prepare(
-        `INSERT INTO auto_ratings (
-          auto_accept_id, line_key, line_kind, line_name, employer, sources_count,
-          level, rule_version, rating, reason, rated_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        row.id,
-        row.line_key,
-        row.line_kind,
-        row.line_name,
-        row.employer,
-        row.sources_count,
-        row.level,
-        row.rule_version,
-        input.rating,
-        input.reason ?? null,
-        now,
-        now,
-      );
-    }
-
-    const saved = db.prepare("SELECT * FROM auto_ratings WHERE auto_accept_id = ?").get(row.id) as {
-      id: number;
-      auto_accept_id: number;
-      line_key: string;
-      line_kind: string;
-      line_name: string;
-      employer: string | null;
-      sources_count: number;
-      level: AutoLevel;
-      rule_version: string;
-      rating: AutoRating;
-      reason: AutoReason | null;
-      rated_at: string;
-      updated_at: string;
-    };
-    return {
-      id: saved.id,
-      autoAcceptId: saved.auto_accept_id,
-      lineKey: saved.line_key,
-      lineKind: saved.line_kind,
-      lineName: saved.line_name,
-      employer: saved.employer,
-      sourcesCount: saved.sources_count,
-      level: saved.level,
-      ruleVersion: saved.rule_version,
-      rating: saved.rating,
-      reason: saved.reason,
-      ratedAt: saved.rated_at,
-      updatedAt: saved.updated_at,
-    };
-  });
-}
-
-function isLessonHeldOrForgotten(db: DatabaseSync, autoAcceptId: number): boolean {
-  const row = db.prepare("SELECT suggestion_ids FROM auto_accepts WHERE id = ?").get(autoAcceptId) as { suggestion_ids: string } | undefined;
-  if (!row) return true;
-  const sids = JSON.parse(row.suggestion_ids) as number[];
-  for (const sid of sids) {
-    const s = db.prepare("SELECT from_source, undo FROM suggestions WHERE id = ?").get(sid) as { from_source: string; undo: string | null } | undefined;
-    if (!s) continue;
-    if (s.undo) {
-      try {
-        if ((JSON.parse(s.undo) as { forgotten?: boolean }).forgotten) return true;
-      } catch {
-        // ignore
-      }
-    }
-    if (sourceHeld(db, s.from_source) !== null) return true;
-  }
-  return false;
-}
-
-/** Compute tallies per (level, rule_version). A level with >= 20 ratings and < 90% right suggests careful. */
-export function computeTally(lessons: readonly AutoLesson[]): AutoTally[] {
-  const groups = new Map<string, { level: AutoLevel; ruleVersion: string; right: number; wrong: number; notSure: number }>();
-  for (const l of lessons) {
-    const key = `${l.level}|${l.ruleVersion}`;
-    const g = groups.get(key) ?? { level: l.level, ruleVersion: l.ruleVersion, right: 0, wrong: 0, notSure: 0 };
-    if (l.rating === "right") g.right++;
-    else if (l.rating === "wrong") g.wrong++;
-    else g.notSure++;
-    groups.set(key, g);
-  }
-  return [...groups.values()].map((g) => {
-    const rated = g.right + g.wrong + g.notSure;
-    const accuracy = rated > 0 ? g.right / rated : 1;
-    const warn = rated >= 20 && accuracy < 0.9;
-    return {
-      level: g.level,
-      ruleVersion: g.ruleVersion,
-      rated,
-      right: g.right,
-      wrong: g.wrong,
-      notSure: g.notSure,
-      accuracy,
-      warn,
-      suggestion: warn ? "careful" : null,
-    };
-  });
-}
-
-/**
- * Private lessons for training the judge, plus tallies per level and rule version.
- * Excludes held and forgotten material; never goes into voice training.
- */
-export function autoLessons(home: string, opts: { writeFile?: boolean } = {}): AutoLessonsResult {
+/** Everything that waits, each line with what a pass would do with it. Stores nothing. */
+async function judged(home: string, level?: AutoLevel): Promise<{ settings: AutoSettings; level: AutoLevel; lines: Array<{ line: WaitingLine; said: Take | Why }> }> {
   const db = openTwin(home);
   try {
-    const lessons = readLessons(db);
-    const tally = computeTally(lessons);
-    let file: string | null = null;
-    if (opts.writeFile !== false) {
-      file = path.join(home, "auto-lessons.jsonl");
-      const content = lessons.map((l) => JSON.stringify(l)).join("\n") + (lessons.length ? "\n" : "");
-      fs.writeFileSync(file, content, { mode: 0o600 });
-    }
-    return { lessons, tally, file };
+    const settings = autoSettings(db), at = level ?? settings.level;
+    const waiting = await inSteps(waitingLines(db)), rules = rulesNow(db);
+    const lines = await inSteps((function* () {
+      const out: Array<{ line: WaitingLine; said: Take | Why }> = [];
+      for (const line of waiting) { yield; out.push({ line, said: judge(asRead(line), at, rules) }); }
+      return out;
+    })());
+    return { settings, level: at, lines };
   } finally {
     db.close();
   }
 }
 
-export function readLessons(db: DatabaseSync): AutoLesson[] {
-  if (!hasTable(db, "auto_ratings")) return [];
-  const rows = db.prepare("SELECT * FROM auto_ratings ORDER BY id ASC").all() as Array<{
-    id: number;
-    auto_accept_id: number;
-    line_key: string;
-    line_kind: string;
-    line_name: string;
-    employer: string | null;
-    sources_count: number;
-    level: AutoLevel;
-    rule_version: string;
-    rating: AutoRating;
-    reason: AutoReason | null;
-    rated_at: string;
-    updated_at: string;
-  }>;
-  const lessons: AutoLesson[] = [];
-  for (const r of rows) {
-    if (isLessonHeldOrForgotten(db, r.auto_accept_id)) continue;
-    lessons.push({
-      id: r.id,
-      autoAcceptId: r.auto_accept_id,
-      lineKey: r.line_key,
-      lineKind: r.line_kind,
-      lineName: r.line_name,
-      employer: r.employer,
-      sourcesCount: r.sources_count,
-      level: r.level,
-      ruleVersion: r.rule_version,
-      rating: r.rating,
-      reason: r.reason,
-      ratedAt: r.rated_at,
-      updatedAt: r.updated_at,
-    });
+/** write(), but it waits up to a quarter of a minute for a backup or another write to end. */
+async function writeWhenFree<T>(home: string, work: (db: DatabaseSync) => T): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try { return write(home, work); } catch (error) {
+      if (!(error instanceof BusyError) || tries >= 60) throw error;
+      await breathe(250);
+    }
   }
-  return lessons;
 }
 
-/** Overview for GET /api/auto. */
-export function autoOverview(db: DatabaseSync) {
-  const settings = autoSettings(db);
-  const rounds = hasTable(db, "auto_rounds")
-    ? (db.prepare("SELECT id, started_at AS startedAt, finished_at AS finishedAt, level, rule_version AS ruleVersion, accepted_count AS acceptedCount, status FROM auto_rounds ORDER BY id DESC LIMIT 20").all() as Array<Record<string, unknown>>)
-    : [];
-  const active = hasTable(db, "auto_accepts")
-    ? (db.prepare("SELECT id, round_id AS roundId, line_key AS lineKey, line_kind AS lineKind, line_name AS lineName, employer, node_id AS nodeId, sources_count AS sourcesCount, level, rule_version AS ruleVersion, accepted_at AS acceptedAt, state FROM auto_accepts WHERE state = 'active' ORDER BY id DESC LIMIT 100").all() as Array<Record<string, unknown>>)
-    : [];
-  const lessons = readLessons(db);
-  const tally = computeTally(lessons);
-  return { ...settings, rounds, active, tally };
+/** Works through items in short transactions, each whole items only. True when it was stopped. */
+async function inSlices<T, C>(home: string, items: readonly T[], slice: { stop?: (() => boolean) | undefined; open: (db: DatabaseSync) => C; each: (db: DatabaseSync, c: C, item: T) => void; close: (db: DatabaseSync, c: C) => void; saved: (c: C) => void }): Promise<boolean> {
+  for (let at = 0; at < items.length;) {
+    if (slice.stop?.()) return true;
+    const done = await writeWhenFree(home, (db) => {
+      const c = slice.open(db), begun = performance.now();
+      let next = at;
+      do slice.each(db, c, items[next++]!); while (next < items.length && performance.now() - begun < STEP_MS);
+      slice.close(db, c);
+      return { c, next };
+    });
+    at = done.next;
+    slice.saved(done.c);
+    await breathe();
+  }
+  return false;
 }
 
-/** Whether a fact node is currently accepted automatically (and not confirmed by the owner). */
-export function isAutoAcceptedNode(db: DatabaseSync, nodeId: number): boolean {
-  if (!hasTable(db, "auto_accepts")) return false;
-  return !!db.prepare("SELECT 1 FROM auto_accepts WHERE node_id = ? AND state = 'active' LIMIT 1").get(nodeId);
+// ---- look ----
+
+export interface AutoLook extends AutoSettings {
+  open: boolean;
+  /** Lines: what a pass would take; what needs the owner; one source so far; undone by the owner; everything else. `openDates`: of those it would take, how many leave a date open. */
+  counts: { take: number; conflicts: number; oneSource: number; undone: number; other: number; openDates: number };
+  examples: Array<{ kind: string; name: string; employer: string; sources: number; from: string | null; to: string | null }>;
+}
+/** What a pass would do. Stores nothing. */
+export async function lookAuto(home: string, level?: AutoLevel): Promise<AutoLook> {
+  const read = await judged(home, level);
+  const look: AutoLook = { ...read.settings, level: read.level, open: PASSES_OPEN, counts: { take: 0, conflicts: 0, oneSource: 0, undone: 0, other: 0, openDates: 0 }, examples: [] };
+  for (const { line, said } of read.lines) {
+    if (typeof said === "string") {
+      look.counts[said === "against" || said === "unplaced" ? "conflicts" : said === "one_source" ? "oneSource" : said === "undone" ? "undone" : "other"]++;
+      continue;
+    }
+    look.counts.take++;
+    if (said.openDates.length) look.counts.openDates++;
+    if (look.examples.length < 3) look.examples.push({ kind: line.kind, name: line.name, employer: line.employer, sources: said.sources, from: said.change.from ?? null, to: said.change.to ?? null });
+  }
+  return look;
+}
+
+// ---- a pass ----
+
+/** A line to take in. `again`: the line of the log the owner asks for again, and the waiting line it is part of. */
+interface Todo { line: WaitingLine; level: AutoLevel; again?: { accept: number; whole: WaitingLine } }
+interface Left { todo: Todo; why: Why }
+
+/** Takes lines in, each checked again right before it is written: the owner may have answered or held something since they were read. */
+async function takeAll(home: string, todo: readonly Todo[], opts: { pass?: number; stop?: (() => boolean) | undefined; now: string }): Promise<{ taken: number; left: Left[]; stopped: boolean }> {
+  let taken = 0, off = false;
+  const left: Left[] = [];
+  /** Two lines of the log can be one line that waits now: the second goes onto the fact the first made. */
+  let facts = new Map<WaitingLine, { id: number; said: Said[] }>();
+  const stopped = await inSlices(home, todo, {
+    stop: () => off || !!opts.stop?.(),
+    open: (db) => ({ rules: rulesNow(db), on: opts.pass === undefined || autoSettings(db).enabled, took: [] as TookIn[], left: [] as Left[], facts: new Map(facts) }),
+    each: (db, c, one) => {
+      if (!c.on) return;
+      const took = takeOne(db, c.rules, one, c.facts.get(one.again?.whole ?? one.line), opts);
+      if (typeof took === "string") { c.left.push({ todo: one, why: took }); return; }
+      c.took.push(took);
+      if (one.again) c.facts.set(one.again.whole, { id: took.fact, said: [...(c.facts.get(one.again.whole)?.said ?? one.line.fact?.said ?? []), ...one.line.items.flatMap((item) => item.said)] });
+    },
+    close: (db, c) => {
+      indexTakenIn(db, c.took);
+      if (opts.pass !== undefined) db.prepare("UPDATE auto_passes SET accepted_count = accepted_count + ? WHERE id = ?").run(c.took.length, opts.pass);
+    },
+    saved: (c) => { off = !c.on; taken += c.took.length; left.push(...c.left); facts = c.facts; },
+  });
+  return { taken, left, stopped: stopped || off };
+}
+
+function takeOne(db: DatabaseSync, rules: Rules, { line, level, again }: Todo, before: { id: number; said: Said[] } | undefined, opts: { pass?: number; now: string }): TookIn | Why {
+  const rows: SuggestionRow[] = [];
+  for (const item of line.items) {
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(item.id) as SuggestionRow | undefined;
+    if (!row) return "gone";
+    if (row.state !== "waiting") return "answered";
+    if (readOf(row) !== item.read) return "changed";
+    if (item.said.some((one) => rules.holds(one.source) !== null)) return "held";
+    rows.push(row);
+  }
+  const filed = line.fact?.row;
+  if (filed && JSON.stringify(rules.facts.byId.get(filed.id)?.[0]?.row) !== JSON.stringify(filed)) return "changed";
+  const said = judge(before ? { ...line, fact: { confirmed: false, said: before.said } } : asRead(line), level, rules, !!again);
+  if (typeof said === "string") return said;
+  const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { ...rules, now: opts.now });
+  const values = [`node:${took.fact}`, took.made ? 1 : 0, JSON.stringify(took.added), JSON.stringify(said.openDates), said.sources, opts.now];
+  if (again) db.prepare("UPDATE auto_accepts SET target = ?, made = ?, added = ?, open_dates = ?, sources_count = ?, accepted_at = ?, state = 'active' WHERE id = ?").run(...values, again.accept);
+  else {
+    const { lastInsertRowid } = db.prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(...values, opts.pass!, line.kind);
+    for (const row of rows) db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(lastInsertRowid, row.id);
+  }
+  return took;
+}
+
+/** The twins with a pass that runs in this process. */
+const running = new Set<string>();
+
+export interface AutoPass { pass: number; level: AutoLevel; taken: number; stopped: boolean }
+/**
+ * One pass over everything that waits. Each line is whole or not at all, so it can be stopped at any time
+ * and another pass goes on from there. One at a time; one whose process is gone is closed first.
+ */
+export async function runAuto(home: string, opts: { level?: AutoLevel; now?: string; stop?: () => boolean } = {}): Promise<AutoPass> {
+  mustBeOpen();
+  const twin = path.resolve(home), now = opts.now ?? new Date().toISOString();
+  if (running.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
+  running.add(twin);
+  try {
+    const { pass, level } = await writeWhenFree(home, (db) => {
+      for (const { id, pid } of db.prepare("SELECT id, pid FROM auto_passes WHERE status = 'running'").all() as Array<{ id: number; pid: number }>) {
+        if (pid !== process.pid && alive(pid)) throw new DecisionError("decided", "An automatic pass runs already");
+        db.prepare("UPDATE auto_passes SET status = 'stopped', finished_at = ? WHERE id = ?").run(now, id);
+      }
+      const settings = autoSettings(db);
+      if (!settings.enabled) throw new DecisionError("decided", "Automatic acceptance is off");
+      const at = opts.level ?? settings.level;
+      return { level: at, pass: Number(db.prepare("INSERT INTO auto_passes (started_at, level, rule_version, pid) VALUES (?, ?, ?, ?)").run(now, at, RULE_VERSION, process.pid).lastInsertRowid) };
+    });
+    const todo = (await judged(home, level)).lines.flatMap(({ line, said }) => (typeof said === "string" ? [] : [{ line, level }]));
+    const { taken, stopped } = await takeAll(home, todo, { pass, stop: opts.stop, now });
+    await writeWhenFree(home, (db) => db.prepare("UPDATE auto_passes SET status = ?, finished_at = ? WHERE id = ?").run(stopped ? "stopped" : "done", opts.now ?? new Date().toISOString(), pass));
+    return { pass, level, taken, stopped };
+  } finally {
+    running.delete(twin);
+  }
+}
+
+// ---- undo, and take in again ----
+
+/** Which lines of the log: one, those of one pass, or all. */
+export type AutoWhich = { line: number } | { pass: number } | { all: true };
+interface Logged { id: number; target: string; made: number; added: string }
+const LOGGED = "SELECT id, target, made, added FROM auto_accepts";
+const factOf = (row: Pick<Logged, "target">): number => Number(row.target.slice("node:".length));
+const suggestionsOf = (db: DatabaseSync, accept: number): number[] => (db.prepare("SELECT suggestion_id AS id FROM auto_accept_suggestions WHERE accept_id = ? ORDER BY suggestion_id").all(accept) as Array<{ id: number }>).map((row) => row.id);
+function chosen(db: DatabaseSync, which: AutoWhich, state: "active" | "undone"): Logged[] {
+  const [where, args] = "line" in which ? ["id = ?", [which.line]] as const : "pass" in which ? ["pass_id = ?", [which.pass]] as const : ["1", []] as const;
+  return db.prepare(`${LOGGED} WHERE ${where} AND state = ? ORDER BY id DESC`).all(...args, state) as unknown as Logged[];
+}
+/** Several reads of a twin that need no write. */
+function reading<T>(home: string, work: (db: DatabaseSync) => T): T {
+  const db = openTwin(home);
+  try { return work(db); } finally { db.close(); }
+}
+
+export interface LeftLine { id: number; name: string | null; reason: string }
+export interface AutoUndo { undone: number[]; kept: LeftLine[]; stopped: boolean }
+/**
+ * Takes back what passes took in; later passes leave it alone until takeAgain(). A fact a pass made goes in
+ * one press, with every later line that rests on it. What the owner has worked on since stays, and is named.
+ */
+export async function undoAuto(home: string, which: AutoWhich, opts: { stop?: () => boolean } = {}): Promise<AutoUndo> {
+  mustBeOpen();
+  const undone: number[] = [], kept: LeftLine[] = [];
+  const stopped = await inSlices(home, reading(home, (db) => chosen(db, which, "active").map((row) => row.id)), {
+    stop: opts.stop,
+    open: (db) => ({ holds: sourceHolds(db), took: [] as TookIn[], undone: [] as number[], kept: [] as LeftLine[] }),
+    each: (db, c, id) => {
+      const row = db.prepare(`${LOGGED} WHERE id = ? AND state = 'active'`).get(id) as Logged | undefined;
+      if (!row) return; // It went with a line it rested on.
+      const lines = row.made ? (db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`).all(row.target) as unknown as Logged[]) : [row];
+      const took: TookIn = { fact: factOf(row), made: !!row.made, added: lines.flatMap((line) => JSON.parse(line.added) as number[]) };
+      const reason = workedOnSince(db, took);
+      if (reason) { c.kept.push({ id, name: nameOf(db, c.holds, id), reason }); return; }
+      undoTakenInIn(db, took, lines.flatMap((line) => suggestionsOf(db, line.id)));
+      for (const line of lines) db.prepare("UPDATE auto_accepts SET state = 'undone' WHERE id = ?").run(line.id);
+      c.took.push(took);
+      c.undone.push(...lines.map((line) => line.id));
+    },
+    close: (db, c) => indexUndone(db, c.took),
+    saved: (c) => { undone.push(...c.undone); kept.push(...c.kept); },
+  });
+  return { undone, kept, stopped };
+}
+
+export interface AutoAgain { taken: number; left: LeftLine[]; stopped: boolean }
+/**
+ * The owner asks for undone lines again: the same set, and everything is checked anew. What is held, forgotten,
+ * refused or no longer has enough sources stays out, and is named.
+ */
+export async function takeAgain(home: string, which: AutoWhich, opts: { now?: string; stop?: () => boolean } = {}): Promise<AutoAgain> {
+  mustBeOpen();
+  const asked = reading(home, (db) => {
+    const targets = [...new Set(chosen(db, which, "undone").map((row) => row.target))];
+    // What went in one press comes back in one.
+    const rows = db.prepare("SELECT a.id, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.state = 'undone' AND a.target IN (SELECT value FROM json_each(?)) ORDER BY a.id").all(JSON.stringify(targets)) as Array<{ id: number; level: AutoLevel }>;
+    return rows.map((row) => ({ ...row, ids: new Set(suggestionsOf(db, row.id)) }));
+  });
+  if (!asked.length) return { taken: 0, left: [], stopped: false };
+  const waiting = new Map<number, WaitingLine>();
+  for (const { line } of (await judged(home)).lines) for (const item of line.items) waiting.set(item.id, line);
+  const todo: Todo[] = [], out: Array<{ id: number; why: Why }> = [];
+  reading(home, (db) => {
+    for (const { id, level, ids } of asked) {
+      const whole = [...ids].map((one) => waiting.get(one)).find((line) => line !== undefined);
+      if (whole) { todo.push({ line: { ...whole, items: whole.items.filter((item) => ids.has(item.id)) }, level, again: { accept: id, whole } }); continue; }
+      const states = (db.prepare("SELECT state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...ids])) as Array<{ state: string }>).map((row) => row.state);
+      out.push({ id, why: !states.length ? "gone" : states.includes("no") ? "refused" : states.includes("yes") ? "answered" : "held" });
+    }
+  });
+  const { taken, left, stopped } = await takeAll(home, todo, { stop: opts.stop, now: opts.now ?? new Date().toISOString() });
+  out.push(...left.map(({ todo: one, why }) => ({ id: one.again!.accept, why })));
+  return { taken, stopped, left: reading(home, (db) => { const holds = sourceHolds(db); return out.map(({ id, why }) => ({ id, name: nameOf(db, holds, id), reason: WHY[why] })); }) };
+}
+
+// ---- the log ----
+
+/** What a line of the log says, read now from its suggestions. Null when all of them are held or gone. */
+function sayOf(db: DatabaseSync, holds: Holds, accept: number): Change | null {
+  for (const row of db.prepare("SELECT s.* FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ? ORDER BY s.id").all(accept) as unknown as SuggestionRow[]) {
+    const said = saidFreely(row, holds);
+    if (said) return said.change;
+  }
+  return null;
+}
+const nameOf = (db: DatabaseSync, holds: Holds, accept: number): string | null => sayOf(db, holds, accept)?.name ?? null;
+
+export interface AutoLogLine { id: number; pass: number; kind: string; state: "active" | "undone"; link: string | null; name: string | null; employer: string | null; sources: number; openDates: string[]; at: string }
+export interface AutoLog extends AutoSettings {
+  /** Whether passes may run in this release. */
+  open: boolean;
+  passes: Array<{ id: number; startedAt: string; finishedAt: string | null; level: AutoLevel; ruleVersion: string; accepted: number; inUse: number; status: "running" | "done" | "stopped" }>;
+  lines: AutoLogLine[];
+  /** Give it back as `before` for the next page. */
+  next: number | null;
+}
+/** The switch and the log, newest first, a page of lines at a time. */
+export function autoLog(db: DatabaseSync, opts: { before?: number; limit?: number } = {}): AutoLog {
+  const limit = opts.limit ?? 50, holds = sourceHolds(db);
+  const rows = db.prepare("SELECT id, pass_id, line_kind, state, target, sources_count, open_dates, accepted_at FROM auto_accepts WHERE id < ? ORDER BY id DESC LIMIT ?").all(opts.before ?? Number.MAX_SAFE_INTEGER, limit + 1) as Array<{ id: number; pass_id: number; line_kind: string; state: "active" | "undone"; target: string; sources_count: number; open_dates: string; accepted_at: string }>;
+  const lines = rows.slice(0, limit).map((row): AutoLogLine => {
+    const said = sayOf(db, holds, row.id);
+    return {
+      id: row.id, pass: row.pass_id, kind: row.line_kind, state: row.state, link: row.state === "active" ? `sosia:fact/${factOf(row)}` : null, name: said?.name ?? null,
+      employer: said?.do === "fact" ? said.employer ?? null : null, sources: row.sources_count, openDates: JSON.parse(row.open_dates) as string[], at: row.accepted_at,
+    };
+  });
+  const passes = db.prepare(`SELECT id, started_at AS startedAt, finished_at AS finishedAt, level, rule_version AS ruleVersion, accepted_count AS accepted, status,
+    (SELECT count(*) FROM auto_accepts a WHERE a.pass_id = p.id AND a.state = 'active') AS inUse FROM auto_passes p ORDER BY id DESC LIMIT 50`).all() as unknown as AutoLog["passes"];
+  return { ...autoSettings(db), open: PASSES_OPEN, passes: passes.map((pass) => ({ ...pass })), lines, next: rows.length > limit ? lines.at(-1)!.id : null };
 }

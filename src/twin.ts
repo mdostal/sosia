@@ -3,7 +3,7 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
-import { isAutoAcceptedNode } from "./auto-accept.ts";
+import { takenIn } from "./taken-in.ts";
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
 import { slideNumbers } from "./material/slides.ts";
 import { documentCopyOf, documentPageUrl } from "./material/text-identity.ts";
@@ -70,7 +70,7 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
   if (kind === "fact") {
     const node = getCareerNode(id, { db });
     if (node?.invalidatedAt) return null;
-    const autoAccepted = node && node.confirmationState !== "owner_confirmed" && isAutoAcceptedNode(db, node.id);
+    const autoAccepted = node && takenIn(db, node.id);
     return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}), ...(autoAccepted ? { autoAccepted: true as const } : {}) };
   }
   if (evidenceHold(db, id) !== null) return null;
@@ -159,7 +159,7 @@ export function open(db: DatabaseSync, link: string) {
       edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence, holds) })),
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
-    const autoAccepted = detail.node.confirmationState !== "owner_confirmed" && isAutoAcceptedNode(db, detail.node.id);
+    const autoAccepted = takenIn(db, detail.node.id);
     return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, ...(autoAccepted ? { autoAccepted: true as const } : {}), fact };
   }
   if (kind === "evidence") {

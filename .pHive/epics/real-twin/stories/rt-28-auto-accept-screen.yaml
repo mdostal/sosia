@@ -1,6 +1,6 @@
 id: rt-28-auto-accept-screen
 epic: real-twin
-title: Automatic acceptance screen, rating and undo
+title: Automatic acceptance on the screen
 status: backlog
 complexity: medium
 methodology: tdd
@@ -8,8 +8,13 @@ repo: sosia
 depends_on:
 - rt-27-auto-accept
 description: |-
-  The window UI for automatic acceptance: on/off switch, level picker (careful/wide), preview counts, running and undoing rounds, and rating automatically accepted lines (right, wrong, not sure, with reason).
+  The window for automatic acceptance: the switch, the level, what a pass would take in, the log, undo and take in again. It is on by default, at the level careful. With this screen in place, and only then, passes are opened (src/passes-open.ts, rt-28b).
+
+  Rating a line is rt-86.
 acceptance_criteria:
-- Owner can toggle automatic acceptance on/off and switch between careful and wide.
-- Owner can preview what a round would take in, run a round, and undo a line, a round, or all automatic acceptances.
-- Owner can rate automatically accepted lines and see tally warnings when a level falls below 90% right over 20+ ratings.
+- Given a new or an upgraded twin, when Settings opens, then automatic acceptance is on at the level careful, and one switch turns it off.
+- Given the switch, when the owner looks first, then they see how many lines a pass would take in, how many need them, and examples.
+- Given a pass that runs, when the owner presses stop, then it stops with whole lines only.
+- Given the log, when the owner undoes a line, a pass or everything, then they see what stayed and why, and can take it in again.
+- Given a line whose sources are held, when the log is shown, then its name is not.
+- Given a release without this screen, when anything asks for a pass, then the answer is still "not yet".

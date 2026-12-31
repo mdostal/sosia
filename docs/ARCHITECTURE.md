@@ -11,13 +11,20 @@ A working model of one person: their data, what they know, how it hangs together
 
 Making resumes is not one of them. GigRadar does that, and may ask Sosia for the facts.
 
-### Automatic acceptance *(built, rt-27)*
+### Automatic acceptance *(built and shut, rt-27)*
 
-"Nothing becomes true without the owner's yes" stays. An automatic acceptance is **not** the owner's yes: it puts a suggestion to use, marked as automatic, and never writes `owner_yes`, `owner_confirmed`, or `confirmation_state = 'owner_confirmed'`. Facts taken in automatically stay `proposed` in `career_nodes` and are tracked in `auto_accepts` (twin format 9), so older readers can never mistake them for confirmed, while Waiting and career cards do not re-ask them.
+"Nothing becomes true without the owner's yes" stays. An automatic acceptance is **not** the owner's yes: a *pass* puts a suggestion to use, marked as automatic. It never writes `owner_yes`, `owner_confirmed`, a level or a test. The fact stays `proposed`, so an older reader cannot mistake it for confirmed; Waiting and the career cards do not ask for it again.
 
-- **On by default, on every twin, and one switch turns it off.** Default level is `careful` (at least 2 distinct sources, known employer, no date disagreement); `wide` also takes 1-source lines whose passage names both the employer and the thing. Never taken in: conflicts, held recordings, refused or withdrawn facts, lines that would change an owner-confirmed fact, unclear matches, other people, facets, levels, or tests.
-- **Reversible and rateable.** `lookAuto` previews counts and examples without writing. `runAuto` accepts line by line in separate transactions and can stop mid-round. `undoAuto` undoes one line, one round, or all automatic acceptances using `takeBack`'s undo, keeping anything the owner has since confirmed, edited, or built on. `rateAuto` marks each line `right` (promotes to owner-accepted while keeping the automatic log), `wrong` (undoes and refuses), or `not_sure`, with an optional reason. `sosia auto lessons` exports private ratings and tallies, excluding held and forgotten material, and suggests `careful` when a level has at least 20 ratings and under 90% right.
-- **What others see.** Chat answers resting on an automatic fact say "taken in automatically, you have not checked it". Automatic facts never go to `public.db`. Connected programs receive them only with an added `autoAccepted` mark. MCP agents can look (`twin_auto_look`) and never set, run, undo, or rate.
+- **Shut until it has a screen.** `src/passes-open.ts` holds one constant, and it is `false`. Running, undoing, taking in again and changing the switch all answer "not yet", in the function itself, and so on every route, command and tool. No setting, flag or variable opens it; tests replace the module. Looking and reading the log work.
+- **What a pass takes** (`src/auto-accept.ts`). The same lines as the career cards, grouped once per pass. `careful` needs two distinct sources; `wide` also takes one whose words name both the employer and the thing. It leaves out what a source denies, what could be more than one stay, what is held, refused, withdrawn or undone, and any fact the owner said yes to. A fact already on file keeps its row as it is and only gets the new sources, so what came from GigRadar loses nothing and waits as before.
+- **Dates** (`src/agreed-date.ts`). Stored is what every source that gives a date shares: March and May 2019 give `2019`. A year they dispute stays out and is noted in the log, while employer and title come in. Two titles one after the other are two lines, not a conflict. A summary is never stored.
+- **Small steps.** Reading gives way to the app about every 50 ms, and lines are written in short transactions of whole lines, each checked again right before. A pass can be stopped at any time. One runs at a time; one whose process is gone is closed at the next start.
+- **Undo** takes back a line, a pass or everything, and puts every table back as it was. A fact a pass made goes in one press with the later lines that rest on it. What the owner worked on since stays and is named. A later pass leaves an undone line alone, by what it says and not by its id, also when another paper says it.
+- **Take in again** is the owner's way back: the same lines, checked anew. What is held, forgotten, refused or has too few sources now stays out and is named.
+- **Names** are never in the log. They are read when they are shown, so a hold hides them and forgetting takes them away.
+- **What others see.** The chat says "taken in automatically, you have not checked it". Automatic facts never go to `public.db`. Connected programs get them only with `autoAccepted`. `twin_auto_look` gives counts and no names, since a line can belong to a side the program may not see.
+
+`GET /api/auto?before=` is the switch and the log, a page at a time; `POST /api/auto/look`, `set`, `run`, `undo`, `again` (409 `not_yet` while shut). `sosia auto look|log|on|off|run|undo|again`. Rating a line and the lessons from it are rt-86.
 
 ## One owner, one twin
 
@@ -483,12 +490,12 @@ A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (
 
 ### The log of automatic acceptances (rt-27a)
 
-Four tables in `src/home.ts` (`AUTO_TABLES`). Nothing writes to them yet; rt-27b does. An automatic acceptance is never the owner's yes: `suggestions.accepted_by` says whose a yes is (`owner` or `auto`), and the fact itself stays unconfirmed.
+Four tables in `src/home.ts` (`AUTO_TABLES`). `src/auto-accept.ts` writes them (rt-27b); passes are shut in every release so far. An automatic acceptance is never the owner's yes: `suggestions.accepted_by` says whose a yes is (`owner` or `auto`), and the fact itself stays unconfirmed.
 
 - `auto_passes`: one automatic run, called a *pass*: when, which level (`careful` or `wide`), which version of the rules, how many lines, and whether it is running, done or stopped. `pid` tells one that stopped half way from one that still runs.
 - `auto_accepts`: one line a pass took in. `target` is `node:<id>` or `edge:<id>`, as in `career_evidence`. `made` and `added` (ids of evidence) are what undoing it takes away; `open_dates` says which dates its sources disagree on; `state` is `active` or `undone`.
 - `auto_accept_suggestions`: the suggestions of a line. A table and not a list in a column, because SQLite can give a deleted suggestion's id to a new one: the link goes with the suggestion.
-- `auto_ratings`: what the owner says of a line.
+- `auto_ratings`: what the owner says of a line. Empty until rt-86.
 
 **It holds ids, never a name or a passage.** Whoever shows the log reads the names from the record at that moment, so a hold hides them and forgetting removes them. Forgetting a source takes its suggestions out of the log, in snapshots and backups too. A line goes with its fact, or with its last suggestion, and its rating goes with it. A line the owner undid is remembered by what its suggestions say: when the last of them is forgotten, another paper that says the same takes its place, else the line goes too.
 

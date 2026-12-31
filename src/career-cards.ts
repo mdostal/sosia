@@ -13,6 +13,7 @@ import { type EvidenceHolds, evidenceHolds, originOf } from "./held.ts";
 import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
 import { sourceNameOf } from "./owner.ts";
 import { sourceHolds } from "./recording-hold.ts";
+import { answeredByPass } from "./taken-in.ts";
 import { acceptLineIn, type Change, DecisionError, DOCUMENT, refuseLineIn, saidFreely, sourcesOf, type SuggestionRow, write } from "./record.ts";
 import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, startsMeet } from "./suggestion-identity.ts";
 
@@ -48,8 +49,8 @@ export interface CareerCards { cards: CareerCard[]; /** True when more unseen ca
 
 interface Dates { from: string | null; to: string | null }
 /** One source saying one thing. */
-interface Said extends Dates { source: string; identity: string; passage: string; link: string }
-interface Item extends Dates { id: number; change: Change; employer: string; name: string; print: string; said: Array<Said & { name: string; employer: string | null }> }
+export interface Said extends Dates { source: string; identity: string; passage: string; link: string }
+interface Item extends Dates { id: number; read: string; change: Change; employer: string; name: string; print: string; said: Array<Said & { name: string; employer: string | null }> }
 interface Filed extends Dates { row: FactRow; confirmed: boolean; employer: string | null; said: Said[]; denied: Said[] }
 interface Slot extends Dates { kind: LineKind; fact: Filed | null; items: Item[]; unplaced: boolean }
 interface Line extends Slot { key: string; name: string; sources: Set<string>; denied: Said[]; employer: string }
@@ -111,7 +112,7 @@ function reader() {
 
   /** A waiting suggestion as a card reads it, with what held recordings say still in it. */
   function itemOf(db: DatabaseSync, row: SuggestionRow, change: Change, employer: string): Item {
-    const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
+    const print = `${readOf(row)}\n${JSON.stringify(change)}`;
     const known = items.get(row.id);
     if (known?.print === print) return known;
     const dates = (said: Change): Dates => { const read = normalizedDates(said); return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null }; };
@@ -119,7 +120,7 @@ function reader() {
       const own = source.change ?? change;
       return { source: source.source, identity: identityOf(db, source.source), passage: source.passage, link: /^(?:sosia:|https?:)/.test(source.source) ? source.source : `sosia:suggestion/${row.id}`, name: own.name, employer: own.do === "fact" && own.kind !== "employer" ? own.employer ?? null : null, ...dates(own) };
     });
-    const item: Item = { id: row.id, change, employer, name: change.name, print, said, ...dates(change) };
+    const item: Item = { id: row.id, read: readOf(row), change, employer, name: change.name, print, said, ...dates(change) };
     items.set(row.id, item);
     return item;
   }
@@ -129,6 +130,12 @@ type Reader = ReturnType<typeof reader>;
 
 /** Everything that waits, as employers and their lines. */
 function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = factIdentities(db)): Group[] {
+  const steps = groupSteps(db, read, facts);
+  for (;;) { const step = steps.next(); if (step.done) return step.value; }
+}
+
+/** groupLines() in small steps, so a pass can let the app go on in between. What it read may have changed by the end: a pass asks again before it writes. */
+function* groupSteps(db: DatabaseSync, read: Reader, facts: FactIdentities): Generator<void, Group[]> {
   const holds = sourceHolds(db);
   const itemOf = (row: SuggestionRow, change: Change, employer: string): Item => { const item = read.itemOf(db, row, change, employer); return { ...item, said: item.said.filter((one) => holds(one.source) === null) }; };
   const groupOf = memo((name: string) => { const key = careerNodeKey("employer", name); return facts.employerKeys.get(key) ?? key; });
@@ -139,6 +146,7 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
   const items = new Map<string, Map<string, Item[]>>(), denials = new Map<string, Said[]>();
   const claims = new Map<string, Set<string>>();
   for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]) {
+    yield;
     const change = saidFreely(row, holds)?.change;
     if (!change || !isLineKind(change.kind)) continue;
     if (change.do === "evidence" && change.stance === "denies") {
@@ -157,18 +165,23 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
 
   // What is on file: every fact that waits for a yes, and the ones a suggestion could be about.
   const filed = filedFacts(db, facts, read, evidenceHolds(db, holds));
+  // One a pass took in has its answer, though not the owner's.
+  const answered = answeredByPass(db);
+  const open = (fact: FactRow): boolean => fact.confirmation_state !== "owner_confirmed" && !answered.has(fact.id);
   const onFile = new Map<string, Map<string, Filed[]>>();
   const put = (group: string, line: string, fact: Filed): void => {
     const lines = onFile.get(group) ?? new Map<string, Filed[]>();
     onFile.set(group, lines.set(line, [...(lines.get(line) ?? []), fact]));
   };
-  for (const { row } of facts.entries.filter((entry, at, all) => all.findIndex((other) => other.row.id === entry.row.id) === at)) {
+  for (const [first] of facts.byId.values()) {
+    yield;
+    const { row } = first!;
     if (row.invalidated_at || !isLineKind(row.kind)) continue;
     const identity = facts.byId.get(row.id)![0]!.identity;
     const group = row.kind === "employer" ? `node:${row.id}` : identity.employer;
     if (group) {
       const line = `${row.kind}|${nameKey(row.kind, row.name, group)}`;
-      if (row.confirmation_state !== "owner_confirmed" || items.get(group)?.has(line)) put(group, line, filed(row));
+      if (open(row) || items.get(group)?.has(line)) put(group, line, filed(row));
       continue;
     }
     // No employer on file: it is this line only when one employer claims it and its details say so for certain.
@@ -188,9 +201,10 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
     const aliases = node && !node.invalidated_at ? (JSON.parse(node.attributes) as { aliases?: unknown }).aliases : [];
     const lines: Line[] = [];
     for (const name of new Set([...said.keys(), ...known.keys()])) {
+      yield;
       const kind = name.slice(0, name.indexOf("|")) as LineKind;
       for (const slot of slotsOf(kind, said.get(name) ?? [], known.get(name) ?? [])) {
-        if (slot.items.length || (slot.fact && !slot.fact.confirmed)) lines.push(lineOf(slot, employer, denials.get(name) ?? []));
+        if (slot.items.length || (slot.fact && open(slot.fact.row))) lines.push(lineOf(slot, employer, denials.get(name) ?? []));
       }
     }
     if (!lines.length) continue;
@@ -370,6 +384,31 @@ function shown(db: DatabaseSync, line: Line): CareerLine {
     sources: line.sources.size, ticked: line.sources.size >= 2 && !against && !line.unplaced, against, unplaced: line.unplaced,
     from: countDates(line, "from"), to: countDates(line, "to"), places: [...places.values()],
   };
+}
+
+/** A line that waits, as a pass reads it: what it says and who says it. A line of another kind can have the same shape. */
+export interface WaitingLine {
+  kind: LineKind;
+  name: string;
+  employer: string;
+  /** Its suggestions, each as it was read. */
+  items: Array<{ id: number; change: Change; read: string; said: Said[] }>;
+  /** The fact on file it is about, and the sources behind that. */
+  fact: { row: FactRow; said: Said[] } | null;
+  against: boolean;
+  unplaced: boolean;
+}
+/** What a suggestion holds, to see later whether it is still the same. */
+export const readOf = (row: Pick<SuggestionRow, "what" | "sources">): string => `${row.what}\n${row.sources ?? ""}`;
+
+/** Every line with something that waits, in small steps. Reads only. */
+export function* waitingLines(db: DatabaseSync): Generator<void, WaitingLine[]> {
+  const groups = yield* groupSteps(db, reader(), factIdentities(db));
+  return groups.flatMap((group) => group.lines).filter((line) => line.items.length).map((line) => ({
+    kind: line.kind, name: line.name, employer: line.employer, against: line.denied.length > 0, unplaced: line.unplaced,
+    items: line.items.map((item) => ({ id: item.id, change: item.change, read: item.read, said: item.said })),
+    fact: line.fact && { row: line.fact.row, said: line.fact.said },
+  }));
 }
 
 /** A date the owner typed that the record can store (same reader as `normalizedDates`). */

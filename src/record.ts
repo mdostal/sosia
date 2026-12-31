@@ -378,7 +378,7 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
 }
 
 /** A row of the suggestions table, as src/career-cards.ts reads it too. */
-export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
+export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string; accepted_by?: "owner" | "auto" | null };
 export interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
 export function sourcesOf(row: SuggestionRow): SuggestionSource[] {
   const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
@@ -538,19 +538,22 @@ function sourceKindOf(db: DatabaseSync, target: string, source: string): CareerE
 }
 
 /** Puts one fact and its evidence back in the index by the rules of indexFacts (import-gigradar.ts). */
-function reindex(db: DatabaseSync, nodeId: number, evidenceIds: Iterable<number>): void {
-  const links = [`sosia:fact/${nodeId}`, ...[...evidenceIds].map((id) => `sosia:evidence/${id}`)];
+const reindex = (db: DatabaseSync, nodeId: number, evidenceIds: Iterable<number>): void => reindexFacts(db, [nodeId], evidenceIds);
+/** reindex() for several facts at once. `evidenceIds`: evidence that may have gone since. */
+function reindexFacts(db: DatabaseSync, nodeIds: Iterable<number>, evidenceIds: Iterable<number>): void {
+  const nodes = JSON.stringify([...nodeIds]);
+  const evidence = db.prepare("SELECT id, source FROM career_evidence WHERE target IN (SELECT 'node:' || value FROM json_each(?)) ORDER BY id").all(nodes) as Array<{ id: number; source: string }>;
+  const links = [...(JSON.parse(nodes) as number[]).map((id) => `sosia:fact/${id}`), ...new Set([...evidenceIds, ...evidence.map((item) => item.id)].map((id) => `sosia:evidence/${id}`))];
   // In one pass: a link has no index here, so each one on its own would read the whole table.
   db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(links));
-  db.prepare("INSERT INTO find_index (text, link, kind) SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END, 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE id = ? AND invalidated_at IS NULL").run(nodeId);
+  db.prepare("INSERT INTO find_index (text, link, kind) SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END, 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE id IN (SELECT value FROM json_each(?)) AND invalidated_at IS NULL").run(nodes);
   const holds = evidenceHolds(db);
-  const free = (db.prepare("SELECT id, source FROM career_evidence WHERE target = ?").all(`node:${nodeId}`) as Array<{ id: number; source: string }>).filter((item) => holds(item) === null).map((item) => item.id);
   db.prepare(
     `INSERT INTO find_index (text, link, kind)
        SELECT e.passage, 'sosia:evidence/' || e.id, 'evidence' FROM career_evidence e
        WHERE e.id IN (SELECT value FROM json_each(?))
-         AND NOT EXISTS (SELECT 1 FROM career_nodes n WHERE n.id = ? AND n.invalidated_at IS NOT NULL)`,
-  ).run(JSON.stringify(free), nodeId);
+         AND NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL)`,
+  ).run(JSON.stringify(evidence.filter((item) => holds(item) === null).map((item) => item.id)));
 }
 
 const said = (change: Change): string => {
@@ -591,10 +594,10 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
 function indexYeses(db: DatabaseSync, ids: readonly number[]): void {
   const undos = (db.prepare("SELECT undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ undo: string }>).map((row) => JSON.parse(row.undo) as Undo);
   holdEvidence(db, undos.flatMap((undo) => undo.added ?? []));
-  for (const nodeId of new Set(undos.map((undo) => undo.nodeId))) reindex(db, nodeId, many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id)));
+  reindexFacts(db, new Set(undos.map((undo) => undo.nodeId)), []);
 }
 
-const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
+export const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
 
 /** Whether a fact would end before it starts, compared at the precision both dates have. */
 function backwards(change: Change): boolean {
@@ -1041,6 +1044,7 @@ export function takeBack(home: string, id: number): void {
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
     if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
     if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
+    if (row.accepted_by === "auto") throw new DecisionError("decided", "That was taken in automatically. Undo it in the log of automatic acceptances");
     const undo = JSON.parse(row.undo) as Undo;
     if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
     const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, undo.nodeId, undo.seq) as { id: number } | undefined;
@@ -1326,3 +1330,83 @@ export function suggestFromLines(home: string, input: { document: number; from: 
   const { at, place } = placeOf(row.name, lines, from, to);
   return suggest(home, { source: `sosia:document/${input.document}${at}`, change: input.change, passage, place }, opts);
 }
+
+// ---- taken in without the owner's yes (rt-27) ----
+
+/** One line a pass takes in: its waiting suggestions, and the fact on file it is about or null. */
+export interface AutoLine { rows: readonly SuggestionRow[]; fact: number | null; change: Extract<Change, { do: "fact" }> }
+/** What a pass did, and what undoing it takes away. */
+export interface TookIn { fact: number; made: boolean; added: number[] }
+
+/**
+ * Puts one line to use, inside a write that is running, and marks it as automatic. It never writes
+ * the owner's yes or a level. A fact that is on file keeps its row as it is and only gets the sources.
+ * The caller ends with indexTakenIn().
+ */
+export function takeInIn(db: DatabaseSync, line: AutoLine, { now, holds, facts, seq }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number }): TookIn {
+  const { change } = line, made = line.fact === null;
+  const employer = change.employer ? facts.employerKeys.get(careerNodeKey("employer", change.employer)) : undefined;
+  const fact = line.fact ?? upsertCareerNode({
+    kind: change.kind, name: change.name, identityKey: freeKey(change, db), validFrom: change.from ?? null, validTo: change.to ?? null, confirmationState: "proposed",
+    ...(change.employer ? { attributes: { suggestionEmployer: change.employer, ...(employer?.startsWith("node:") ? { suggestionEmployerId: Number(employer.slice(5)) } : {}) } } : {}),
+  }, { db, now }).id;
+  // The lines after this one find an employer that was just taken in.
+  if (made && change.kind === "employer") facts.employerKeys.set(careerNodeKey("employer", change.name), `node:${fact}`);
+  const target = `node:${fact}`, added: number[] = [];
+  const known = db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND source = ? AND passage = ?");
+  for (const row of line.rows) {
+    const said = JSON.parse(row.what) as Change;
+    const origin = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(row.from_source);
+    if (made && origin) noteProgram(db, `sosia:fact/${fact}`, origin);
+    for (const source of sourcesOf(row)) {
+      if (holds(source.source) !== null || known.get(target, source.source, source.passage.trim())) continue;
+      const evidence = addCareerEvidence({ nodeId: fact }, { sourceKind: sourceKindOf(db, target, source.source), source: source.source, passage: source.passage, stance: said.do === "evidence" ? said.stance : null }, { db, now });
+      added.push(evidence.id);
+      const program = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : origin);
+      if (program) noteProgram(db, `sosia:evidence/${evidence.id}`, program);
+    }
+    db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'auto' WHERE id = ?").run(now, JSON.stringify({ seq, nodeId: fact }), row.id);
+  }
+  return { fact, made, added };
+}
+
+/** After the lines of one transaction, once for all of them: what they added is held or not, and their facts are in the index. */
+export function indexTakenIn(db: DatabaseSync, took: readonly TookIn[]): void {
+  holdEvidence(db, took.flatMap((one) => one.added));
+  reindexFacts(db, new Set(took.map((one) => one.fact)), []);
+}
+
+/** Why what a pass did to a fact has to stay: the owner has worked on it since. Upgrades and other passes are not the owner. */
+export function workedOnSince(db: DatabaseSync, took: TookIn): string | null {
+  const node = db.prepare("SELECT confirmation_state, invalidated_at, attributes FROM career_nodes WHERE id = ?").get(took.fact) as { confirmation_state: string; invalidated_at: string | null; attributes: string } | undefined;
+  if (!node) return null;
+  if (node.confirmation_state === "owner_confirmed") return "you said yes to it since";
+  if (node.invalidated_at) return "you said no to it since";
+  if (!took.made) return null;
+  const { fact } = took, target = `node:${fact}`, attributes = JSON.parse(node.attributes) as Record<string, unknown>;
+  const more = LIFE_KEYS.some((key) => key in attributes)
+    || db.prepare("SELECT 1 FROM career_facets WHERE node_id = ?").get(fact)
+    || db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? OR to_id = ?").get(fact, fact)
+    || db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ?").get(fact)
+    || db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?))").get(target, JSON.stringify(took.added));
+  return more ? "something was added to it since" : null;
+}
+
+/** Undoes what passes did to one fact, inside a write that is running: every table is as it was before, and its suggestions wait again. The caller ends with indexUndone(). */
+export function undoTakenInIn(db: DatabaseSync, { fact, made, added }: TookIn, suggestions: readonly number[]): void {
+  for (const id of added) {
+    db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?").run(id, `node:${fact}`);
+    db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(id);
+    db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${id}`);
+  }
+  if (made) {
+    db.prepare("DELETE FROM career_nodes WHERE id = ?").run(fact);
+    db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${fact}`);
+  }
+  for (const id of suggestions) {
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ? AND state = 'yes' AND accepted_by = 'auto'").get(id) as SuggestionRow | undefined;
+    if (row) waitAgain(db, row);
+  }
+}
+/** After the undos of one transaction, once for all of them: their facts and evidence are in the index as they stand now. */
+export const indexUndone = (db: DatabaseSync, took: readonly TookIn[]): void => reindexFacts(db, new Set(took.map((one) => one.fact)), took.flatMap((one) => one.added));

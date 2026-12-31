@@ -146,3 +146,13 @@ stories:
   complexity: low
   depends_on:
   - rt-25-career-cards-data
+- id: rt-27-auto-accept
+  title: Automatic acceptance, shut until it has a screen (rt-27b)
+  complexity: high
+  depends_on:
+  - rt-27a-auto-tables
+- id: rt-28-auto-accept-screen
+  title: Automatic acceptance on the screen
+  complexity: medium
+  depends_on:
+  - rt-27-auto-accept

@@ -1,25 +1,27 @@
 id: rt-27-auto-accept
 epic: real-twin
-title: Automatic acceptance, kept apart from the owner's yes
-status: in_progress
+title: Automatic acceptance, shut until it has a screen (rt-27b)
+status: in_review
 complexity: high
 methodology: tdd
 repo: sosia
 depends_on:
-- rt-25-career-cards-data
+- rt-27a-auto-tables
 description: |-
-  Automatic acceptance of well-supported lines, kept strictly apart from the owner's yes.
-  "Nothing becomes true without the owner's yes" stays: an automatic acceptance puts a suggestion to use, marked as automatic, never writing owner_yes, owner_confirmed, or confirmation_state = 'owner_confirmed'.
-  On by default (level careful) on every twin, and one switch turns it off. Supports look, run, undo (one line, one round, or all), rating (right, wrong, not_sure with optional reason), private lessons export, HTTP routes, CLI commands, and read-only MCP look.
+  The second half of rt-27 (PANT-4792): the engine, its routes and its command. A pass puts to use what enough sources agree on, marked as automatic and never as the owner's yes. Nothing can start one in a release until rt-28 gives it a switch, a log and an undo on the screen.
+
+  Ratings and the lessons from them are left to rt-86, with their rule: "wrong" never overwrites the owner's later work and keeps the undo record.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Nothing becomes true without the owner's yes.
 acceptance_criteria:
-- Twin format 9 adds accepted_by on suggestions (defaulting existing yeses to owner) and auto_rounds, auto_accepts, auto_ratings tables.
-- Automatic acceptance never writes owner_yes, owner_confirmed, or confirmation_state = 'owner_confirmed'.
-- Careful level requires >= 2 distinct sources, known employer, no date disagreement; wide also allows 1 source when passage names employer and thing.
-- Never accepts lines with something against them, held recordings, refused/withdrawn facts, lines changing owner-confirmed facts, unclear matches, other people, facets, levels, or tests.
-- lookAuto(level) returns counts and examples without storing anything, and handles 6,000 suggestions in under 2 seconds.
-- runAuto accepts line by line in separate transactions, supports stopping mid-round, and guards against concurrent rounds.
-- undoAuto restores every table for one line, one round, or all automatic acceptances, keeping what the owner confirmed, edited, or built on since.
-- rateAuto records right (promotes to owner-accepted while keeping auto log), wrong (undoes and refuses), or not_sure; ratings can be changed and outlive undo/new rounds.
-- sosia auto lessons outputs private lessons and tallies per level/rule version, excluding held and forgotten material, and suggests careful when >= 20 ratings and < 90% right.
-- Chat answers resting on an automatic fact say "taken in automatically, you have not checked it"; automatic facts never go to public.db; connected programs get them only with the mark.
-- Routes GET /api/auto, POST /api/auto/{look,set,run,undo,rate}; CLI sosia auto look|on|off|run|undo|lessons; MCP can look only.
+- Given a release, when a pass is run, undone, asked for again or switched by function, route, command or MCP, then the answer is "not yet" and the twin is unchanged; looking and the log work.
+- Given two distinct sources (careful), or one whose words name employer and thing (wide), when a pass runs, then the line is in use and marked as automatic, with no owner_yes, no owner_confirmed and no level.
+- Given a line that is denied, unclear, held, refused, withdrawn, undone or about a fact the owner confirmed, when a pass runs, then it stays out.
+- Given sources that say March and May 2019, when the line comes in, then "2019" is stored; given 2019 and 2020, then employer and title come in and the year stays out.
+- Given a promotion, when a pass runs, then it is two jobs and no conflict. A summary is never stored.
+- Given the log, when it is read, then names come from the record at that moment; a hold hides them, forgetting removes them.
+- Given an undone line, when another paper says the same, then it stays out until the owner takes it in again; that checks everything anew and names what it leaves out.
+- Given a fact that later lines rest on, when its line is undone, then one press takes all of it back and every table is as it was; what the owner worked on since stays and is named.
+- Given a pass whose process died, when the next one starts, then the old one is closed; a pass or an undo that is stopped leaves whole lines only.
+- Given 30,000 waiting rows, when 1,000 lines are taken in, then it takes under 1 minute and the app never waits over 0.5 s; undoing them takes under 10 s.
+- Given a fact from GigRadar, when a pass finds another source for it, then its row and its evidence are as they were and it still waits for the owner.

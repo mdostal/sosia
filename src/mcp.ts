@@ -27,7 +27,8 @@ import { sideLimit } from "./sides.ts";
 import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
-import { AUTO_LEVELS, lookAuto } from "./auto-accept.ts";
+import { AUTO_LEVELS, lookAuto, NotYetError } from "./auto-accept.ts";
+import { PASSES_OPEN } from "./passes-open.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
 import { open, prove, status, statusWithin } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
@@ -179,11 +180,16 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     { description: `${HARDLY_SHOWN} ${PRIVATE}`, inputSchema: {}, annotations },
     () => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? hardlyShownFor(home, nameless(home)) : answer((db, side) => hardlyShown(db, readHardlyShown(home), side ? { side } : {}))),
   );
-  // Read-only preview of automatic acceptance (rt-27). Agents over MCP can look and never set, run, undo, or rate.
+  // A program may see how much a pass would take in: counts only, since its lines can belong to a side it may not see. It never sets, runs or undoes one.
   server.registerTool(
     "twin_auto_look",
-    { description: `Preview what automatic acceptance would take in at a level (careful or wide), storing nothing. ${PRIVATE}`, inputSchema: { level: z.enum(AUTO_LEVELS).optional() }, annotations },
-    ({ level }) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? asText({ error: "Only the owner's own programs may inspect automatic acceptance" }) : answer((db) => lookAuto(db, level))),
+    { description: `How many lines automatic acceptance would take in at a level, how many need the owner and how many have one source so far. Stores nothing. ${PRIVATE}`, inputSchema: { level: z.enum(AUTO_LEVELS).optional() }, annotations },
+    async ({ level }) => {
+      if (!PASSES_OPEN) return asText({ error: new NotYetError().message });
+      if (namesOn(home) && !isOwnerToken(home, opts.ownerToken)) return asText({ error: "Only the owner's own programs may ask this" });
+      const { examples: _names, ...look } = await lookAuto(home, level);
+      return asText(look);
+    },
   );
   return server;
 }
