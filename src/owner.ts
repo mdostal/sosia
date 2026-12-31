@@ -4,7 +4,7 @@
 // back only when the owner asks for them on purpose (`show`).
 import type { DatabaseSync } from "node:sqlite";
 
-import { careerNodeDates, careerNodeKey, computeFreshness, getCareerNode, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
+import { careerNodeKey, computeFreshness, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES } from "./index-recordings.ts";
@@ -126,13 +126,14 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     shown: number;
     held: number;
   }>;
-  const nodes = rows.slice(0, limit).flatMap((row) => getCareerNode(row.id, { db }) ?? []) as CareerNode[];
+  const nodes = getCareerNodes(rows.slice(0, limit).map((row) => row.id), { db });
+  const nodeOf = new Map(nodes.map((node) => [node.id, node]));
   const standing = standings(db, nodes);
   const now = new Date();
-  const employers = employersOf(db, rows.map((row) => row.id));
+  const employers = employersOf(db, nodes.map((node) => node.id));
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
-    const dates = careerNodeDates(row.id, { db })!;
+    const node = nodeOf.get(row.id);
     const proof = stands?.proof ?? 0;
     return {
       link: `sosia:fact/${row.id}`,
@@ -143,16 +144,16 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
       withdrawn: row.invalidated_at !== null,
-      validFrom: dates.from,
-      validTo: dates.to,
-      end: dates.end,
-      datesRead: dates.read,
+      validFrom: node?.validFrom ?? null,
+      validTo: node?.validTo ?? null,
+      end: node?.end ?? "unknown",
+      datesRead: node?.datesRead ?? false,
       employers: employers.get(row.id) ?? [],
       lastPracticedAt: row.last_practiced_at,
       proof,
       proofMeans: PROOF_MEANS[proof],
       answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
-      fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: dates.to }, now),
+      fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
       evidence: Number(row.shown),
       held: Number(row.held),
     };

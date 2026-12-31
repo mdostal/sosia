@@ -66,6 +66,16 @@ export const VOICE_STEPS: readonly string[] = [
   -- The owner's choice in Settings: one of the three ways, or mix (another way each round).
   CREATE TABLE style (id INTEGER PRIMARY KEY CHECK (id = 1), way TEXT NOT NULL CHECK (way IN ('hand', 'both', 'one', 'mix')));
   `,
+  `
+  -- Audience marks are independent of answers. Withdrawal adds a row; the latest id counts.
+  CREATE TABLE fits (
+    id INTEGER PRIMARY KEY, card INTEGER NOT NULL REFERENCES cards (n) ON DELETE CASCADE,
+    half INTEGER NOT NULL CHECK (half IN (0, 1)),
+    audience TEXT NOT NULL CHECK (audience IN ('work', 'friends')),
+    marked INTEGER NOT NULL CHECK (marked IN (0, 1)), at TEXT NOT NULL
+  );
+  CREATE INDEX fits_by_card ON fits (card, half, audience, id);
+  `,
 ];
 
 export class VoiceStoreError extends Error {

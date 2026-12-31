@@ -104,7 +104,7 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   // What still goes on first, then the newest.
   const listed = kinds
     .flatMap((each) => listCareerNodes({ kind: each, current: true }, { db }))
-    .sort((a, b) => Number(a.validTo !== null) - Number(b.validTo !== null) || (b.validFrom ?? "").localeCompare(a.validFrom ?? "") || a.id - b.id)
+    .sort((a, b) => Number(b.end === "ongoing") - Number(a.end === "ongoing") || (b.validFrom ?? "").localeCompare(a.validFrom ?? "") || a.id - b.id)
     .slice(0, limit);
   const facts = listed.map((row) => readHit(db, `sosia:fact/${row.id}`, "fact")).filter((hit) => hit !== null);
   const seen = new Set(facts.map((hit) => hit.link));

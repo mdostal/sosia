@@ -336,6 +336,22 @@ describe("the timeline on a phone", () => {
     expect(document.body.textContent).not.toMatch(/gap|unemploy|out of work|between jobs|no job/i);
   });
 
+  it("says Title, Employer and still going in the list too, and drops an employer only when the title names it", async () => {
+    phone();
+    show({
+      "/api/facts": (url) => ({
+        body: {
+          items: url.searchParams.get("kind") === "role" ? [fact(56, "Lead architect", { kind: "role", validFrom: "2024", end: "ongoing", employers: ["Arc"] }), fact(57, "Printer at Pine Street Press", { kind: "role", validFrom: "2024", employers: ["Pine Street Press"] })] : [],
+          next: null,
+        },
+      }),
+    });
+    const y2024 = within(await list()).getByRole("heading", { level: 2, name: "2024" }).closest("li")!;
+    expect(within(y2024).getByText("Lead architect, Arc")).toBeTruthy();
+    expect(within(y2024).getByText("from 2024, still going")).toBeTruthy();
+    expect(within(y2024).getByText("Printer at Pine Street Press")).toBeTruthy();
+  });
+
   it("a theme opens its moments, and a moment shows its words", async () => {
     const user = userEvent.setup();
     phone();
