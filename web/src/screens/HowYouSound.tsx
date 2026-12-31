@@ -647,6 +647,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                 : "← version 1 forward, → version 2 forward, ↑ the front one is me, Ctrl Z undo"}
           </p>
         )}
+        {card && !ended && <p className="vc-fine">New work cards: no smileys by rule, not learned style.</p>}
       </div>
 
       <aside id="vc-earlier" className={`vc-earlier${listOpen ? " vc-open" : ""}`} aria-labelledby="vc-earlier-h">
