@@ -46,8 +46,9 @@ Input: `{ "since": "<mark or null>", "page": "<cursor or null>" }`
 ```
 
 - `state` is `present` or `withdrawn`. Withdrawn carries only the link, whatever the reason: removed, refused, joined to another or made private.
+- One exception: when the owner joined two skills, the withdrawn one may carry `joinedInto`, the link of the one that stays, only if this neighbour may see that one.
 - `kind`: `skill`, `concept`, `method`. `life`: `work`, `outside`, `both` or null (not said).
 - `how`: any of `job`, `project`, `course`, `certificate`, `self-taught`, `hobby`, `talk`. Empty means not on file.
 - `level`, `proof`, `proofMeans`, `lastUsed`, `confirmed` are what `twin_prove` gives. Unknown is null.
 - `usedWith` holds links only, from pieces this neighbour may see.
-- An unknown `since` gives `{ "error": "mark_unknown" }`. The caller asks again with null and treats what is missing as withdrawn.
+- An unknown `since` gives `{ "error": "mark_unknown" }`. The caller asks again with null and treats what is missing as withdrawn, only after every page came without an error.

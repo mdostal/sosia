@@ -7,15 +7,14 @@ methodology: tdd
 repo: sosia
 depends_on:
 - rt-11-own-now
-- rt-21-life-outside-work
-description: 'PANT-4334, asked for by the owner on 2026-12-31: Kuebiko loads from Sosia. An exception to D6 ("the door answers questions and does not list") for one read, twin_skills, format sosia.skills/1, under --as only, with its own permission `skills` that is off until the owner turns it on. The agreed shape is in docs/full-load.md. Pages, and changes since a mark.
+description: 'PANT-4334, asked for by the owner on 2026-12-31: Kuebiko loads from Sosia. An exception to D6 ("the door answers questions and does not list") for one read, twin_skills, format sosia.skills/1, under --as only, with its own permission `skills` that is off until the owner turns it on. The agreed shape is in docs/full-load.md. Pages, and changes since a mark. `life` is null until rt-21 is in; this story does not wait for it, because Kuebiko''s first public release waits for this one.
 
 
   Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner''s yes.'
 acceptance_criteria:
 - Given a neighbour without the permission, when it asks, then it gets nothing and is told why.
 - Given a neighbour with it, when it asks, then it gets only skills its side may see, with the level, proof, last use and yes that twin_prove gives.
-- Given a skill that was removed, refused, joined or made private since the mark, when asked with that mark, then it comes as its link and `withdrawn`, with no name and no reason.
+- Given a skill that was removed, refused, joined or made private since the mark, when asked with that mark, then it comes as its link and `withdrawn`, with no name and no reason; only a skill the owner joined to one this neighbour may see also carries `joinedInto`.
 - Given a renamed skill, when asked, then its link is the same.
 - Given two skills used in one piece the neighbour may not see, when asked, then usedWith does not name them.
 - Given a suggestion the owner has not answered, when asked, then it is not in the list.

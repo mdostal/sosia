@@ -121,7 +121,6 @@ stories:
   complexity: medium
   depends_on:
   - rt-11-own-now
-  - rt-21-life-outside-work
 - id: rt-23-the-first-load
   title: Everything goes in, and the owner sees what came
   complexity: medium
