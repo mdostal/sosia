@@ -1,0 +1,10 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31T18:25:15Z"
+artifacts:
+  - src/app/http.ts
+  - src/app/routes/hardly-shown.ts
+  - src/app/server.ts
+  - web/src/api/hardly-shown.ts
+  - web/src/api.ts
+  - docs/ARCHITECTURE.md

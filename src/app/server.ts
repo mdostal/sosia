@@ -49,7 +49,6 @@ import { addPage, type PageRequest, type PageLookup } from "../material/page.ts"
 import { stopSound } from "../material/sound-worker.ts";
 import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../material/speech-setup.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
-import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readAnswers } from "../interview/read.ts";
 import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInterview, openInterview, pauseInterview, questionsView, resumeInterview, skipChapter, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
@@ -90,9 +89,11 @@ import {
   verifyDeviceKey,
 } from "./devices.ts";
 import { checkKey, checkPlace } from "./guard.ts";
+import { AppError, badRequest, decisionError, fail, json, notFound, openForRequest, readBody, readJson, SAFETY_HEADERS, send, withTwin, type ErrorCode } from "./http.ts";
 import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
+import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
 import { formatTailscaleCommand, inspectTailscale, parseServeStatus, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
 
@@ -100,32 +101,8 @@ export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
 export const WINDOW_FILES = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 
-/** On every answer, refusals and errors included. */
-export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
-  "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "Cache-Control": "no-store",
-  "Referrer-Policy": "no-referrer",
-  "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY",
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
-
-/** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
-
-class AppError extends Error {
-  readonly status: number;
-  readonly code: ErrorCode;
-  constructor(status: number, code: ErrorCode, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-const badRequest = (message = "That request is not one Sosia understands.") => new AppError(400, "bad_request", message);
-const notFound = (message = "Nothing is stored there.") => new AppError(404, "not_found", message);
+export { SAFETY_HEADERS };
+export type { ErrorCode };
 
 const NOT_HERE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Sosia</title></head>
@@ -144,37 +121,6 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
 };
-
-function send(res: ServerResponse, status: number, body: string | Buffer, type: string, extra: Record<string, string> = {}): void {
-  res.writeHead(status, { ...SAFETY_HEADERS, "Content-Type": type, "Content-Length": String(Buffer.byteLength(body)), ...extra });
-  res.end(body);
-}
-const json = (res: ServerResponse, status: number, value: unknown, extra: Record<string, string> = {}) => send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
-const fail = (res: ServerResponse, status: number, code: ErrorCode, message: string) => json(res, status, { error: { code, message } });
-
-/** Opens the twin for one request. Errors carry a code and never the folder's path. */
-function openForRequest(home: string): DatabaseSync {
-  if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  try {
-    return openTwin(home);
-  } catch (error) {
-    if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
-    if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
-    if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
-    throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
-  }
-}
-
-function withTwin<T>(home: string, read: (db: DatabaseSync) => T): { value: T; importedAt: string | null } {
-  const db = openForRequest(home);
-  try {
-    return { value: read(db), importedAt: getMeta(db, "imported_at") };
-  } finally {
-    db.close();
-  }
-}
 
 /** The same for a read that waits, as search does for the meaning instance. */
 async function withTwinAsync<T>(home: string, read: (db: DatabaseSync) => Promise<T>): Promise<{ value: T; importedAt: string | null }> {
@@ -268,21 +214,6 @@ function serveWindowFile(res: ServerResponse, files: string, pathname: string): 
     return fail(res, 404, "not_found", "Nothing is here.");
   }
   send(res, 200, fs.readFileSync(real), TYPES[path.extname(real).toLowerCase()] ?? "application/octet-stream");
-}
-
-function readBody(req: IncomingMessage, max: number): Promise<string | null> {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks: Buffer[] = [];
-    let tooBig = false;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > max) tooBig = true;
-      else chunks.push(chunk);
-    });
-    req.on("end", () => resolve(tooBig ? null : Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
 }
 
 async function trade(req: IncomingMessage, res: ServerResponse, session: Session, onTraded?: (which: "page" | "typed") => void): Promise<void> {
@@ -401,18 +332,6 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 /** The client for one call to the owner's chosen model: the owner's claude command, or the `ai` package. */
 const clientFor = (opts: ServerOptions, setting: ModelSetting): ModelClient =>
   (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
-
-/** Reads a JSON body of at most `max` bytes. Errors are said in Sosia's words, never zod's or JSON's: they may repeat what was sent. */
-async function readJson(req: IncomingMessage, max: number, what: string): Promise<unknown> {
-  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) throw new AppError(415, "bad_request", `Send ${what} as JSON.`);
-  const body = await readBody(req, max);
-  if (body === null) throw new AppError(413, "bad_request", `That is too long for ${what}.`);
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw badRequest(`That is not ${what}.`);
-  }
-}
 
 /** Opens choices.db for one request; a file Sosia cannot use is told, never thrown at the window with its path. */
 function openChoicesForRequest(home: string): DatabaseSync {
@@ -1096,19 +1015,6 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   }
 }
 
-function decisionError(error: unknown): AppError {
-  if (error instanceof Error && /Start must not be after end|validFrom .* is after validTo|earned date must not be after/.test(error.message)) return new AppError(400, "bad_request", "Start must not be after end. Nothing was changed.");
-  if (error instanceof z.ZodError) return badRequest();
-  if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
-  if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
-  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
-  if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
-  if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
-  if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
-  if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();
-  return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
-}
-
 const ForgetInput = z.object({ link: z.string().trim().min(1).max(200) }).strict();
 
 /**
@@ -1416,50 +1322,6 @@ async function speechSetupRoute(req: IncomingMessage, res: ServerResponse, opts:
     const status = startSpeechSetup(opts.home, { signal: opts.soundSignal });
     return json(res, status.running ? 202 : 200, status);
   }
-  return fail(res, 404, "not_found", "Nothing is here.");
-}
-
-const HardlyShownWord = z.object({ word: z.string().trim().min(1).max(100) }).strict();
-const HardlyShownFact = z.object({ link: z.string().trim().regex(/^sosia:fact\/\d+$/) }).strict();
-const HardlyShownPublic = z.object({ document: z.string().trim().regex(/^sosia:document\/\d+$/), as: z.enum(["site", "resume"]).nullable() }).strict();
-
-/**
- * Story ap-29, strong but hardly shown. The owner's choices sit beside the twin, never in twin.db:
- * - GET /api/hardly-shown: strong skills public sources leave out, and words the owner says often.
- * - POST /api/hardly-shown/suggest {word}: the word becomes a waiting suggestion, true only after the yes.
- * - POST /api/hardly-shown/refuse {word}: the word is never offered again.
- * - POST /api/hardly-shown/shown {link}: the profile names this skill in other words; it leaves the list.
- * - PUT /api/hardly-shown/public {document, as}: a document is (or, with null, is no longer) a website or resume.
- */
-async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
-  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  // The owner's own screen also gets the documents that could be marked as a resume or a website.
-  const list = () =>
-    withTwin(opts.home, (db) => {
-      const choices = readHardlyShown(opts.home);
-      return { ...hardlyShown(db, choices), documents: markableDocuments(db, choices) };
-    });
-  if (pathname === "/api/hardly-shown" && req.method === "GET") {
-    const { value, importedAt } = list();
-    return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
-  }
-  const write = async <T extends z.ZodType>(schema: T, what: string, change: (input: z.infer<T>) => unknown): Promise<void> => {
-    const input = schema.safeParse(await readJson(req, 4096, what));
-    if (!input.success) return fail(res, 400, "bad_request", `That is not ${what}.`);
-    try {
-      // A mirror is never changed here, its choices included: GigRadar owns it.
-      if (withTwin(opts.home, (db) => getMeta(db, "mode")).value !== "own") throw new MirrorError();
-      const said = change(input.data);
-      return json(res, 200, { ...(typeof said === "string" && { suggestion: said }), ...list().value });
-    } catch (error) {
-      if (error instanceof HardlyShownError) return fail(res, 400, "bad_request", error.message);
-      throw error instanceof AppError ? error : decisionError(error);
-    }
-  };
-  if (pathname === "/api/hardly-shown/suggest" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => withTwin(opts.home, (db) => suggestWord(opts.home, db, word)).value);
-  if (pathname === "/api/hardly-shown/refuse" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => refuseWord(opts.home, word));
-  if (pathname === "/api/hardly-shown/shown" && req.method === "POST") return write(HardlyShownFact, "a fact's link", ({ link }) => withTwin(opts.home, (db) => sayNamedOtherwise(opts.home, db, link)));
-  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => withTwin(opts.home, (db) => markPublic(opts.home, db, document, as)));
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 

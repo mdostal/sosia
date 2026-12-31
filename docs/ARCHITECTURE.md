@@ -446,6 +446,10 @@ The local server reads them at `GET /api/themes?until=` and `GET /api/connection
 
 What the guard does not stop: another program the owner runs can read `twin.db` anyway, as it can read any of the owner's files. The guard is for web pages and other users of this computer.
 
+## Routes
+
+A new group of routes gets a file of its own in `src/app/routes/` (the first is `hardly-shown.ts`) and one line in `server.ts` that sends its paths there. What a route needs is in `src/app/http.ts`, and a route file never imports `server.ts`. The types its answers carry go in `web/src/api/`, under the same name. Without a twin a route answers 409 `no_twin`. A read opens the twin through `openForRequest` (or `withTwin`); the twin is written only through `write()` in `src/record.ts`; on a mirror a change is refused with `MirrorError` (409 `mirror`), choices kept beside the twin included. A body is read with `readJson` under a size cap and checked by a strict zod object. Each route is tested with five cases: no key (401), a paired device, a removed device (401), a mirror (409) and a body that is too long (413); `src/__tests__/routes-folder.test.ts` is the example.
+
 ## Recordings
 
 A recording is searchable at once, without review, because a search result claims nothing. It is held back when it may be private, when no speaker carries the owner's name, or when there is no transcript. Saying something *about* the owner still needs the owner's yes, once per claim.
