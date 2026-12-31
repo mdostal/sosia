@@ -15,7 +15,7 @@ import path from "node:path";
 
 import { getMeta, openTwin } from "./home.ts";
 import { ForgottenError } from "./choices.ts";
-import { checkSoundStop, cancelSoundFile, cleanSoundScratch, dropProgress, privateJson, soundQueue, soundStatus, SoundChanged, SoundError } from "./material/sound-worker.ts";
+import { checkSoundStop, cancelSoundFile, discardSound, readPending, unreadableSound, SoundRefused, cleanSoundScratch, dropProgress, privateJson, soundQueue, soundStatus, SoundChanged, SoundError } from "./material/sound-worker.ts";
 import { SEEN_FILE } from "./intake-constants.ts";
 export { SEEN_FILE } from "./intake-constants.ts";
 import { addSound, SOUND } from "./material/sound.ts";
@@ -124,12 +124,12 @@ export function saveIntake(home: string, lists: IntakeLists): IntakeLists {
   // The owner's new refusal takes effect now, including unfinished words.
   for (const name of fs.readdirSync(home).filter(n => /^\.pending-sound-[a-f0-9]{64}$/.test(n))) {
     const marker = path.join(home, name);
-    const state = readJson(marker) as { file?: string; hash?: string } | null;
+    const state = readPending(marker);
     const file = state?.file;
     const real = file ? realOrResolved(file) : null;
     if (!real || refuse.some(r => within(real, realOrResolved(r)))
       || !folders.some(f => within(real, realOrResolved(f.path)) && kindFor(path.basename(real), f.as) === "sound")) {
-      cancelSoundFile(home, file);
+      void cancelSoundFile(home, file);
       dropProgress(home, state?.hash);
       fs.rmSync(marker, { force: true });
     }
@@ -163,13 +163,14 @@ export function allowFolder(home: string, folder: string): IntakeLists {
   return saveIntake(home, { ...lists, refuse: lists.refuse.filter((f) => f !== whole) });
 }
 
-type Seen = Record<string, { size: number; mtimeMs: number; archived?: boolean; failed?: string }>;
+type Seen = Record<string, { size: number; mtimeMs: number; mode?: number; ctimeMs?: number; archived?: boolean; failed?: string }>;
+const stampOf = (stat: fs.Stats) => ({ size: stat.size, mtimeMs: stat.mtimeMs, mode: stat.mode, ctimeMs: stat.ctimeMs });
 const pending = (home: string, key: string) => path.join(home, ".pending-sound-" + key);
 
 /** Only resume files the owner already started, through the current refusal list. */
 export async function resumeSound(home: string, signal?: AbortSignal) {
   cleanSoundScratch(home);
-  if (fs.existsSync(home) && fs.readdirSync(home).some(name => /^\.pending-sound-[a-f0-9]{64}$/.test(name))) {
+  if (fs.existsSync(home)) {
     return await syncIntake(home, { resume: true, signal });
   }
 }
@@ -214,10 +215,11 @@ const whyNot = (error: unknown): string => (error instanceof ReadError ? error.m
  * seen before and not changed since is not read again. A file that cannot
  * be read fails alone. Throws MirrorError on a mirror, before anything is read.
  */
-export function syncIntake(home: string, opts: { now?: string; resume?: boolean; signal?: AbortSignal } = {}): Promise<SyncReport> {
+export function syncIntake(home: string, opts: { now?: string; resume?: boolean; retryFailures?: boolean; signal?: AbortSignal } = {}): Promise<SyncReport> {
+  home = path.resolve(home);
   return soundQueue(home, () => syncFolders(home, opts), opts.signal);
 }
-async function syncFolders(home: string, opts: { now?: string; resume?: boolean; signal?: AbortSignal }): Promise<SyncReport> {
+async function syncFolders(home: string, opts: { now?: string; resume?: boolean; retryFailures?: boolean; signal?: AbortSignal }): Promise<SyncReport> {
   const db = openTwin(home);
   let ownerNames: string[];
   try {
@@ -235,11 +237,7 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
   const report: SyncReport = { added: [], unchanged: 0, refused: 0, links: 0, notFromOwner: 0, skipped: 0, failed: [], missing: 0 };
   const walked = new Set<string>();
   const pendingSeen = new Set<string>();
-  const discard = (marker: string) => {
-    const old = readJson(marker) as { hash?: string } | null;
-    dropProgress(home, old?.hash);
-    fs.rmSync(marker, { force: true });
-  };
+  const discard = (marker: string) => discardSound(home, marker);
   const now = opts.now ?? new Date().toISOString();
 
   const take = async (file: string, name: string, folder: FolderKind) => {
@@ -249,22 +247,31 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
     const key = keyOf(file);
     const marker = pending(home, key);
     pendingSeen.add(marker);
-    if (opts.resume && (kind !== "sound" || !fs.existsSync(marker))) return;
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile()) return;
-    const archive = folder === "archive";
     const before = seen[key];
-    if (before && before.size === stat.size && before.mtimeMs === stat.mtimeMs && (!archive || before.archived || before.failed)) {
-      if (before.failed) report.failed.push({ name, why: before.failed });
-      if (fs.existsSync(marker)) discard(marker);
-      return void (report.unchanged += 1);
-    }
+    if (opts.resume && (kind !== "sound" || (!fs.existsSync(marker) && !before?.failed))) return;
+    const archive = folder === "archive";
+    let stat: fs.Stats | undefined;
     try {
+      stat = fs.lstatSync(file);
+      if (!stat.isFile()) { if (kind === "sound") discard(marker); return; }
+      const same = before && before.size === stat.size && before.mtimeMs === stat.mtimeMs
+        && (!before.failed || (before.mode === stat.mode && before.ctimeMs === stat.ctimeMs));
+      if (same && (!archive || before.archived || before.failed) && !(before.failed && opts.retryFailures)) {
+        if (fs.existsSync(marker)) discard(marker);
+        return void (report.unchanged += 1);
+      }
       if (kind === "sound") {
-        const stamp = { size: stat.size, mtimeMs: stat.mtimeMs, archived: archive };
-        const old = readJson(marker) as { size?: number; mtimeMs?: number; hash?: string } | null;
-        if (old && (old.size !== stat.size || old.mtimeMs !== stat.mtimeMs)) discard(marker);
-        writeJson(marker, { ...stamp, file, hash: old?.hash });
+        const stamp = { ...stampOf(stat), archived: archive };
+        let old = readPending(marker);
+        if (old && (old.size !== stat.size || old.mtimeMs !== stat.mtimeMs)) { discard(marker); old = null; }
+        // Only startup resumes consume the automatic retry budget. Read now resets it.
+        const attempts = opts.retryFailures ? 0 : (old?.attempts ?? 0);
+        if (opts.resume && attempts >= 3) {
+          seen[key] = { ...stamp, failed: "Reading stopped after three automatic tries. Read now to try again." };
+          discard(marker);
+          return void (report.unchanged += 1);
+        }
+        writeJson(marker, { ...stamp, file, hash: old?.hash, attempts: attempts + (opts.resume ? 1 : 0) });
         const result = await addSound(home, file, stat, archive, now, {
           allowed: () => {
             const current = readIntake(home);
@@ -303,10 +310,15 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
     } catch (error) {
       if (error instanceof MirrorError) throw error;
       if (kind === "sound") {
-        const permanent = error instanceof ForgottenError || (error instanceof SoundError && !error.retryable)
-          || (error as NodeJS.ErrnoException).code === "ENOENT";
+        const refused = error instanceof SoundRefused;
+        const permanent = error instanceof ForgottenError || (error instanceof SoundError && !error.retryable) || unreadableSound(error);
         if (permanent || error instanceof SoundChanged) discard(marker);
-        if (permanent) seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs, failed: whyNot(error) };
+        if (refused) { delete seen[key]; return; }
+        if (permanent) {
+          const why = whyNot(error);
+          seen[key] = { ...(stat ? stampOf(stat) : before ?? { size: -1, mtimeMs: -1 }), failed: why };
+          if (!stat && before?.failed === why && !opts.retryFailures) return;
+        }
       }
       checkSoundStop();
       report.failed.push({ name, why: whyNot(error) });
@@ -358,7 +370,7 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
       }
     }
     const hashes = new Set(fs.readdirSync(home).filter(n => /^\.pending-sound-[a-f0-9]{64}$/.test(n))
-      .map(n => (readJson(path.join(home, n)) as { hash?: string })?.hash));
+      .map(n => readPending(path.join(home, n))?.hash));
     for (const name of fs.readdirSync(home)) {
       const match = /^\.speech-([a-f0-9]{64})\.json$/.exec(name);
       if (match && !hashes.has(match[1])) dropProgress(home, match[1]);
@@ -375,18 +387,32 @@ export interface IntakeStatus {
   report: SyncReport | null;
   error: string | null;
 }
-const reads = new Map<string, { done: Promise<void>; report: SyncReport | null; error: string | null; running: boolean }>();
+const reads = new Map<string, { done: Promise<void>; report: SyncReport | null; error: string | null; running: boolean; resume: boolean; fullRequested: boolean }>();
 export function intakeStatus(home: string): IntakeStatus {
+  home = path.resolve(home);
   const read = reads.get(home);
-  return { ...soundStatus(home), report: read?.report ?? null, error: read?.error ?? null };
+  const status = soundStatus(home);
+  return { ...status, running: status.running || !!read?.running, report: read?.report ?? null, error: read?.error ?? null };
 }
 export function startIntakeRead(home: string, opts: { resume?: boolean; signal?: AbortSignal } = {}): IntakeStatus {
-  if (reads.get(home)?.running) return intakeStatus(home);
-  const read = { done: Promise.resolve(), report: null as SyncReport | null, error: null as string | null, running: true };
+  home = path.resolve(home);
+  const current = reads.get(home);
+  if (current?.running) {
+    if (!opts.resume && current.resume) current.fullRequested = true;
+    return intakeStatus(home);
+  }
+  const read = { done: Promise.resolve(), report: null as SyncReport | null, error: null as string | null, running: true, resume: !!opts.resume, fullRequested: false };
   reads.set(home, read);
-  read.done = syncIntake(home, opts).then(report => { read.report = report; }, error => {
-    if (!opts.signal?.aborted) read.error = whyNot(error);
-  }).finally(() => { read.running = false; });
+  read.done = (async () => {
+    try {
+      read.report = await syncIntake(home, { ...opts, retryFailures: !opts.resume });
+      if (read.fullRequested && !opts.signal?.aborted) {
+        read.resume = false;
+        read.report = await syncIntake(home, { signal: opts.signal, retryFailures: true });
+      }
+    } catch (error) { if (!opts.signal?.aborted) read.error = whyNot(error); }
+    finally { read.running = false; }
+  })();
   return intakeStatus(home);
 }
-export async function finishIntakeRead(home: string) { await reads.get(home)?.done; }
+export async function finishIntakeRead(home: string) { await reads.get(path.resolve(home))?.done; }

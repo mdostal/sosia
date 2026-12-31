@@ -7,13 +7,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as pause } from "node:timers/promises";
-import type { Turn } from "../recordings.ts";
+import { recordingPrint, type Turn } from "../recordings.ts";
 import { ReadError } from "./read.ts";
 
 export class SoundError extends ReadError {
   readonly retryable: boolean;
   constructor(message: string, retryable = false) { super(message); this.retryable = retryable; }
 }
+export class SoundRefused extends SoundError {
+  constructor() { super("This folder is no longer allowed."); }
+}
+export const unreadableSound = (error: unknown) => ["ENOENT", "EACCES", "EPERM", "EISDIR"].includes((error as NodeJS.ErrnoException)?.code ?? "");
 export class SoundChanged extends SoundError {
   constructor() { super("Recording changed. Read again.", true); }
 }
@@ -76,11 +80,21 @@ export function soundPosition(file: string, at: number) {
   const work = scope.getStore();
   if (work) { work.file = path.resolve(file); work.at = at; }
 }
-export function cancelSoundFile(home: string, file?: string) {
-  if (active?.home !== path.resolve(home) || (file && active.file !== path.resolve(file))) return;
-  for (const job of jobs) if (job.home === path.resolve(home)) {
-    job.controller.abort(new SoundError("Folder choices changed. Read now to continue.", true));
+export async function cancelSoundFile(home: string, file?: string) {
+  const work = active;
+  if (work?.home !== path.resolve(home) || (file && work.file !== path.resolve(file))) return;
+  const job = [...jobs].find(j => j.controller.signal === work.signal);
+  if (job) {
+    job.controller.abort(new SoundRefused());
+    await Promise.allSettled([job.done]);
   }
+}
+// A pending marker identifies the source without reading or retaining its words.
+export async function cancelSoundPrints(home: string, prints: ReadonlySet<string>) {
+  const work = active;
+  if (work?.home !== path.resolve(home) || !work.file) return;
+  const hash = readPending(pendingSound(home, work.file))?.hash;
+  if (hash && (prints.has(hash) || prints.has(recordingPrint("transcript", hash)))) await cancelSoundFile(home, work.file);
 }
 export function checkSoundStop() { scope.getStore()?.signal.throwIfAborted(); }
 
@@ -105,18 +119,28 @@ async function takeSoundLock(home: string, signal: AbortSignal): Promise<() => v
       }
       try {
         const old = fs.readFileSync(file, "utf8");
-        const owner = JSON.parse(old);
-        if (Number.isSafeInteger(owner.pid) && owner.pid > 0 && !alive(owner.pid)) {
+        const snapshot = fs.statSync(file);
+        let owner: { pid?: number } = {};
+        try { owner = JSON.parse(old) ?? {}; } catch {}
+        const valid = Number.isSafeInteger(owner.pid) && owner.pid! > 0;
+        if (valid ? !alive(owner.pid!) : Date.now() - snapshot.mtimeMs > 5000) {
           // All contenders for the same stale lock use the same exclusive claim.
-          const reclaim = file + ".reap-" + owner.pid;
+          const reclaim = file + ".reap-" + (valid ? owner.pid : "invalid");
           try {
             fs.linkSync(ticket, reclaim);
-            try { if (fs.readFileSync(file, "utf8") === old) fs.unlinkSync(file); }
+            try {
+              const current = fs.statSync(file);
+              if (current.ino === snapshot.ino && current.mtimeMs === snapshot.mtimeMs && fs.readFileSync(file, "utf8") === old) fs.unlinkSync(file);
+            }
             finally { fs.rmSync(reclaim, { force: true }); }
           } catch {
             try {
-              const reaper = JSON.parse(fs.readFileSync(reclaim, "utf8")).pid;
-              if (reaper > 0 && !alive(reaper)) fs.rmSync(reclaim, { force: true });
+              const raw = fs.readFileSync(reclaim, "utf8"), stat = fs.statSync(reclaim);
+              let reaper: number | undefined;
+              try { reaper = JSON.parse(raw)?.pid; } catch {}
+              const valid = Number.isSafeInteger(reaper) && reaper! > 0;
+              if ((valid ? !alive(reaper!) : Date.now() - stat.mtimeMs > 5000)
+                && fs.statSync(reclaim).ino === stat.ino && fs.readFileSync(reclaim, "utf8") === raw) fs.rmSync(reclaim, { force: true });
             } catch {}
           }
         }
@@ -126,32 +150,13 @@ async function takeSoundLock(home: string, signal: AbortSignal): Promise<() => v
   } finally { fs.rmSync(claim, { recursive: true, force: true }); }
 }
 
-let signalsInstalled = false;
-function onSignal(signal: NodeJS.Signals) {
-  const standalone = process.listenerCount(signal) === 1;
-  for (const job of jobs) job.controller.abort();
-  if (standalone) {
-    void Promise.allSettled([...jobs].map(job => job.done)).then(() => {
-      process.off("SIGINT", onInt); process.off("SIGTERM", onTerm);
-      signalsInstalled = false;
-      // Restore the OS signal behaviour only after private work and children are gone.
-      if (!process.listenerCount(signal)) process.kill(process.pid, signal);
-    });
-  }
-}
-const onInt = () => onSignal("SIGINT");
-const onTerm = () => onSignal("SIGTERM");
-
 export function soundQueue<T>(home: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   home = path.resolve(home);
   if (scope.getStore()?.home === home) return run();
   const controller = new AbortController();
-  const abort = () => controller.abort();
+  const abort = () => controller.abort(signal?.reason);
   if (signal?.aborted) abort();
   signal?.addEventListener("abort", abort, { once: true });
-  if (!signalsInstalled) {
-    process.on("SIGINT", onInt); process.on("SIGTERM", onTerm); signalsInstalled = true;
-  }
   const job = { home, controller, source: signal, done: Promise.resolve() as Promise<unknown> };
   const result = queue.catch(() => {}).then(async () => {
     controller.signal.throwIfAborted();
@@ -168,9 +173,6 @@ export function soundQueue<T>(home: string, run: () => Promise<T>, signal?: Abor
   void result.finally(() => {
     jobs.delete(job);
     signal?.removeEventListener("abort", abort);
-    if (!jobs.size) {
-      process.off("SIGINT", onInt); process.off("SIGTERM", onTerm); signalsInstalled = false;
-    }
   }).catch(() => {});
   return result;
 }
@@ -231,17 +233,18 @@ function executable(home: string, name: string): string | null {
 export function speechTools(home: string) {
   const ffprobe = executable(home, "ffprobe"), ffmpeg = executable(home, "ffmpeg"), whisper = executable(home, "whisper-cli");
   const model = path.join(home, "speech.bin");
+  const hasModel = fs.statSync(model, { throwIfNoEntry: false })?.isFile();
   const missing = [
     ...(!ffprobe || !ffmpeg ? ["FFmpeg (includes the sound reader)"] : []),
     ...(!whisper ? ["whisper.cpp (the local speech reader)"] : []),
-    ...(!fs.statSync(model, { throwIfNoEntry: false })?.isFile() ? ["a local speech model at " + model] : []),
+    ...(!hasModel ? ["a local speech model at " + model] : []),
   ];
   if (missing.length) {
     const setup = process.platform === "darwin" ? "On macOS, install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp."
       : process.platform === "win32" ? "On Windows, install FFmpeg with winget install Gyan.FFmpeg, and unpack the Windows whisper.cpp release into the tools folder."
       : "On Linux, install FFmpeg with your system's package manager (apt install ffmpeg, dnf install ffmpeg, or pacman -S ffmpeg), and unpack a compatible whisper.cpp release into the tools folder.";
     throw new SoundError("Waiting for: " + missing.join("; ") + ". " + setup
-      + " Local tool folder: " + path.join(home, "tools") + ". Get a GGML .bin speech model from whisper.cpp's model page (https://github.com/ggml-org/whisper.cpp/tree/master/models), and save it as " + model + ". Nothing is downloaded by Sosia.", true);
+      + " Local tool folder: " + path.join(home, "tools") + "." + (hasModel ? "" : " Get a GGML .bin speech model from whisper.cpp's model page (https://github.com/ggml-org/whisper.cpp/tree/master/models), and save it as " + model + ".") + " Nothing is downloaded by Sosia.", true);
   }
   return { ffprobe: ffprobe!, ffmpeg: ffmpeg!, whisper: whisper!, model };
 }
@@ -252,8 +255,9 @@ export interface Media { date: string; duration: number; hash: string }
 type Tools = ReturnType<typeof speechTools>;
 
 export async function inspectSound(file: string, stat: fs.Stats, hash: string, tools: Tools): Promise<Media> {
-  const info = JSON.parse(await local(tools.ffprobe, [...input, "-select_streams", "a:0", "-show_entries", "stream=codec_type,duration:format=duration:format_tags=creation_time", "-of", "json", file], 20000));
-  if (!info.streams?.some((s: { codec_type: string }) => s.codec_type === "audio")) throw new SoundError("This file has no sound track.");
+  const info = toolJson(await local(tools.ffprobe, [...input, "-select_streams", "a:0", "-show_entries", "stream=codec_type,duration:format=duration:format_tags=creation_time", "-of", "json", file], 20000));
+  if (!Array.isArray(info?.streams) || !info.streams.every((s: { codec_type?: unknown } | null) => s && typeof s.codec_type === "string")) throw new SoundError("Invalid sound reader output.");
+  if (!info.streams.some((s: { codec_type: string }) => s.codec_type === "audio")) throw new SoundError("This file has no sound track.");
   const format = info.format;
   const duration = Number(format?.duration);
   if (!Number.isFinite(duration) || duration <= 0) throw new SoundError("Cannot tell how long this recording is.");
@@ -262,8 +266,13 @@ export async function inspectSound(file: string, stat: fs.Stats, hash: string, t
 }
 export async function transcribeSound(home: string, file: string, stat: fs.Stats, media: Media, work: string, tools: Tools, validate: () => void): Promise<Turn[]> {
   const progress = speechPath(home, media.hash);
-  const state: { next: number; turns: Turn[] } = fs.existsSync(progress)
-    ? JSON.parse(fs.readFileSync(progress, "utf8")) : { next: 0, turns: [] };
+  let state: { next: number; turns: Turn[] } = { next: 0, turns: [] };
+  try {
+    const saved = JSON.parse(fs.readFileSync(progress, "utf8"));
+    if (Number.isFinite(saved.next) && saved.next >= 0 && Array.isArray(saved.turns)
+      && saved.turns.every((t: Turn) => typeof t.text === "string" && typeof t.speaker === "string" && Number.isFinite(t.atSeconds))) state = saved;
+    else dropProgress(home, media.hash);
+  } catch { dropProgress(home, media.hash); }
   const wav = path.join(work, "audio.wav"), out = path.join(work, "words");
   for (let at = state.next; at < media.duration; at += chunk) {
     checkSoundStop();
@@ -272,9 +281,11 @@ export async function transcribeSound(home: string, file: string, stat: fs.Stats
     await local(tools.ffmpeg, [...input, "-nostdin", "-y", "-ss", String(at), "-i", file, "-t", String(chunk), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav]);
     if (fs.statSync(wav).size > 44) {
       await local(tools.whisper, ["-m", tools.model, "-f", wav, "-l", "auto", "-t", "2", "-np", "-oj", "-of", out]);
-      const result = JSON.parse(fs.readFileSync(out + ".json", "utf8"));
+      const result = toolJson(fs.readFileSync(out + ".json", "utf8"));
+      if (!Array.isArray(result?.transcription)) throw new SoundError("Invalid speech reader output.");
       fs.unlinkSync(out + ".json");
       for (const segment of result.transcription) {
+        if (typeof segment?.text !== "string" || !Number.isFinite(segment?.offsets?.from)) throw new SoundError("Invalid speech reader output.");
         const ms = segment.offsets.from, text = segment.text.trim();
         if (!text) continue;
         if (!Number.isFinite(ms) || ms < 0 || ms > chunk * 1000) throw new SoundError("Missing or invalid speech time.");
@@ -292,14 +303,36 @@ export async function transcribeSound(home: string, file: string, stat: fs.Stats
 }
 
 
-export function trackSound(home: string, file: string, stat: fs.Stats, archive: boolean, hash: string): string {
-  const marker = path.join(home, ".pending-sound-" + createHash("sha256").update(file).digest("hex"));
+export const pendingSound = (home: string, file: string) => path.join(home, ".pending-sound-" + createHash("sha256").update(path.resolve(file)).digest("hex"));
+export interface PendingSound { file?: string; hash?: string; size?: number; mtimeMs?: number; archived?: boolean; attempts?: number; }
+/** Recovery files are expendable; damage must never prevent a new read. */
+export function readPending(marker: string): PendingSound | null {
   try {
-    const old = JSON.parse(fs.readFileSync(marker, "utf8"));
-    if (old.hash !== hash) dropProgress(home, old.hash);
-  } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  privateJson(marker, { file, size: stat.size, mtimeMs: stat.mtimeMs, archived: archive, hash });
+    const raw = JSON.parse(fs.readFileSync(marker, "utf8"));
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)
+      || (raw.hash !== undefined && (typeof raw.hash !== "string" || !/^[a-f0-9]{64}$/.test(raw.hash)))
+      || (raw.file !== undefined && typeof raw.file !== "string")
+      || (raw.attempts !== undefined && (!Number.isSafeInteger(raw.attempts) || raw.attempts < 0))) throw new Error("invalid marker");
+    return raw;
+  } catch {
+    fs.rmSync(marker, { force: true });
+    return null;
+  }
+}
+export function discardSound(home: string, marker: string) {
+  dropProgress(home, readPending(marker)?.hash);
+  fs.rmSync(marker, { force: true });
+}
+export function trackSound(home: string, file: string, stat: fs.Stats, archive: boolean, hash: string): string {
+  const marker = pendingSound(home, file);
+  const old = readPending(marker);
+  if (old?.hash !== hash) dropProgress(home, old?.hash);
+  privateJson(marker, { file, size: stat.size, mtimeMs: stat.mtimeMs, archived: archive, hash, attempts: old?.attempts ?? 0 });
   return marker;
+}
+function toolJson(raw: string) {
+  try { return JSON.parse(raw); }
+  catch { throw new SoundError("Invalid local reader output."); }
 }
 export async function stageSoundArchive(file: string, work: string): Promise<string> {
   const staged = path.join(work, "archive");

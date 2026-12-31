@@ -13,7 +13,7 @@
 //! When the window is closed the server gets SIGTERM and a short grace, then a kill. When the
 //! shell dies without exiting (a crash, SIGKILL) the server leaves on its own: on Linux the kernel
 //! sends it SIGTERM (PR_SET_PDEATHSIG), and everywhere it watches SOSIA_PARENT_PID
-//! (`src/app/parent.ts`), stopping local speech children before it exits.
+//! (`src/app/parent.ts`) and ends within a second.
 //!
 //! For scripts/package's smoke test, `--no-window` starts the server without any display and
 //! prints `SOSIA_DESKTOP_CHILD <pid>`, then `SOSIA_DESKTOP_URL <address>#<code>`, and
@@ -176,7 +176,7 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
         .env("SOSIA_PARENT_PID", std::process::id().to_string())
         .env("SOSIA_BROWSER", "none")
         .envs(package_env())
-        .stdin(Stdio::piped())
+        .stdin(if handle.is_some() && restart_package().is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(log);
 
@@ -278,24 +278,19 @@ fn stop_server(child: &mut Child) {
     if let Ok(Some(_)) = child.try_wait() {
         return;
     }
-    // A control message works on Windows too, where killing Node is immediate.
-    if let Some(stdin) = child.stdin.as_mut() {
-        let _ = writeln!(stdin, "SOSIA_DESKTOP_CLOSE");
-        let _ = stdin.flush();
-    }
     #[cfg(unix)]
     {
         // SAFETY: plain kill(2) on our own child.
         unsafe {
             libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
         }
-    }
-    let deadline = Instant::now() + STOP_GRACE;
-    while Instant::now() < deadline {
-        if let Ok(Some(_)) = child.try_wait() {
-            return;
+        let deadline = Instant::now() + STOP_GRACE;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(25));
         }
-        thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
     let _ = child.wait();

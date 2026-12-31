@@ -27,7 +27,7 @@ for (const training of [false, true]) it(`forgets ${training ? "approved trainin
   await makeBackup({ home });
   const link = training ? `sosia:writing/${piece}` : `sosia:draft/${id}`;
   expect(whatGoes(home, link).kind).toBe(training ? "writing" : "draft");
-  forget(home, link);
+  await forget(home, link);
   const clean = openWriting(home);
   try {
     expect(clean.prepare("SELECT * FROM draft_pairs").all()).toEqual([]);
@@ -62,7 +62,7 @@ for (const backupOnly of [false, true]) it(`forgets shared draft pairs and train
     }
     live.exec("VACUUM");
   } finally { live.close(); }
-  forget(home, `sosia:draft/${id}`);
+  await forget(home, `sosia:draft/${id}`);
   for (const file of [path.join(home, "writing.db"), ...fs.readdirSync(path.join(home, "backups")).map(name => path.join(home, "backups", name))]) {
     const bytes = fs.readFileSync(file);
     for (const marker of ["draftquartzmarker", "approvedquartzmarker", "otherquartzmarker"]) expect(bytes.includes(marker)).toBe(false);

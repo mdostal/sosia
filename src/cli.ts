@@ -172,7 +172,17 @@ async function check(home: string, casesFile: string | undefined, save: boolean)
 /** The folders new material lands from (so-09). */
 async function intake(home: string, action: string | undefined, folder: string | undefined, kind: string | undefined): Promise<unknown> {
   if (action === "list") return readIntake(home);
-  if (action === "sync") return syncIntake(home);
+  if (action === "sync") {
+    const controller = new AbortController();
+    const interrupt = () => { process.exitCode = 130; controller.abort(); };
+    const terminate = () => { process.exitCode = 143; controller.abort(); };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
+    try { return await syncIntake(home, { signal: controller.signal, retryFailures: true }); }
+    catch (error) { if (!controller.signal.aborted) throw error; }
+    finally { process.off("SIGINT", interrupt); process.off("SIGTERM", terminate); }
+    return;
+  }
   if (!folder) throw new Error(USAGE);
   const whole = path.resolve(folder);
   if (action === "add") {
@@ -265,7 +275,7 @@ async function main(): Promise<unknown> {
   if (command === "forget" && rest[0]) {
     // Said first, done only with --yes: forgetting cannot be undone.
     if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
-    return { goes: forget(home, rest[0]), forgotten: true };
+    return { goes: await forget(home, rest[0]), forgotten: true };
   }
   if (command === "public") return publicCopy(home, rest, values.to);
   if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false);

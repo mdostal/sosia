@@ -82,7 +82,7 @@ describe("forgetting a document", () => {
     await makeBackup({ home, now: new Date(NOW) });
 
     expect(holding(home, MARKER).length).toBeGreaterThanOrEqual(5);
-    forget(home, notes.link, { now: NOW });
+    await forget(home, notes.link, { now: NOW });
     expect(holding(home, MARKER)).toEqual([]);
     expect(holding(home, "raku-notes")).toEqual([]);
     // The rest of the twin is still there.
@@ -95,7 +95,7 @@ describe("forgetting a document", () => {
   it("is refused when the same words are added again, as text or as a file", async () => {
     const home = twin();
     const notes = await rakuNotes(home);
-    forget(home, notes.link, { now: NOW });
+    await forget(home, notes.link, { now: NOW });
     expect(() => addText(home, { name: "again", text: NOTES })).toThrow(ForgottenError);
     await expect(addFile(home, { name: "copy.md", bytes: Buffer.from(NOTES) })).rejects.toThrow(ForgottenError);
     // Other documents still come in.
@@ -108,7 +108,7 @@ describe("a skill whose only proof is forgotten", () => {
     const home = twin();
     const notes = await rakuNotes(home);
     expect(read(home, (db) => prove(db, "Raku firing").answer)).toBe("proven");
-    forget(home, notes.link, { now: NOW });
+    await forget(home, notes.link, { now: NOW });
     expect(read(home, (db) => prove(db, "Raku firing").answer)).not.toBe("proven");
     expect(read(home, (db) => find(db, "raku"))).toEqual([]);
     // The owner's yes went with it: nothing is left that could prove it.
@@ -141,7 +141,7 @@ describe("a yes said to a waiting fact itself (PANT-4410)", () => {
     const doc = addText(home, { name: "frame notes", text: "Frame notes\nBrazed lugs for a touring frame." });
     const id = await saidYes(home, [[doc.link, "Brazed lugs for a touring frame."]]);
     expect(state(home, id)).toMatchObject({ node: { state: "owner_confirmed" }, yes: true, owner: 1 });
-    forget(home, doc.link, { now: NOW });
+    await forget(home, doc.link, { now: NOW });
     expect(state(home, id)).toEqual({ node: undefined, yes: false, owner: 0 });
   });
 
@@ -150,7 +150,7 @@ describe("a yes said to a waiting fact itself (PANT-4410)", () => {
     const one = addText(home, { name: "frame notes", text: "Frame notes\nBrazed lugs for a touring frame." });
     const two = addText(home, { name: "shop log", text: "Shop log\nBrazed lugs again, a randonneur this time." });
     const id = await saidYes(home, [[one.link, "Brazed lugs for a touring frame."], [two.link, "Brazed lugs again, a randonneur this time."]]);
-    forget(home, one.link, { now: NOW });
+    await forget(home, one.link, { now: NOW });
     expect(state(home, id)).toEqual({ node: { state: "inferred" }, yes: false, owner: 0 });
   });
 });
@@ -162,15 +162,15 @@ describe("forgetting a recording", () => {
     "[00:21] Speaker 1: About eleven hours with the salt glaze cone ten schedule.",
   ].join("\n");
 
-  it("keeps an added transcript out when it is added again", () => {
+  it("keeps an added transcript out when it is added again", async () => {
     const home = twin();
     const added = addTranscript(home, { name: "kiln-walkthrough.txt", text: KILN_TALK, date: "2026-06-01" });
-    forget(home, added.link, { now: NOW });
+    await forget(home, added.link, { now: NOW });
     expect(read(home, (db) => db.prepare("SELECT count(*) AS n FROM episodes WHERE source = 'transcript'").get())).toEqual({ n: 0 });
     expect(() => addTranscript(home, { name: "again.txt", text: KILN_TALK })).toThrow(ForgottenError);
   });
 
-  it("stays out of a mirror when GigRadar is imported again, and the app says it is still in GigRadar", () => {
+  it("stays out of a mirror when GigRadar is imported again, and the app says it is still in GigRadar", async () => {
     const source = path.join(root, "gigradar.db");
     gigradarDb(source);
     const home = path.join(root, "mirror");
@@ -179,7 +179,7 @@ describe("forgetting a recording", () => {
     const link = `sosia:recording/${id}`;
     expect(whatGoes(home, link)).toMatchObject({ link, stillIn: "GigRadar" });
 
-    forget(home, link, { now: NOW });
+    await forget(home, link, { now: NOW });
     importGigradar({ source, home, ownerNames: [OWNER], now: NOW });
     read(home, (db) => {
       expect(db.prepare("SELECT count(*) AS n FROM episodes WHERE external_id = 'markerexternal'").get()).toEqual({ n: 0 });
@@ -194,7 +194,7 @@ describe("forgetting a recording", () => {
 });
 
 describe("the training set", () => {
-  it("no longer lists a piece once it is forgotten, and does not take it back", () => {
+  it("no longer lists a piece once it is forgotten, and does not take it back", async () => {
     const home = twin();
     const db = openWriting(home);
     const piece = { source: "mail", id: "m-1", kind: "email" as const, writtenAt: "2019-03-02", text: `Dear Ada,\n\nThe ${MARKER} kiln is free on Thursday if you want to bring your bisque ware over.\n\nMarlo` };
@@ -202,7 +202,7 @@ describe("the training set", () => {
     const listed = listWriting(db).find((p) => p.source === "mail")!;
     db.close();
 
-    forget(home, listed.link, { now: NOW });
+    await forget(home, listed.link, { now: NOW });
     const again = openWriting(home);
     try {
       expect(listWriting(again).map((p) => p.link)).not.toContain(listed.link);

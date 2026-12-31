@@ -180,7 +180,7 @@ describe("evidence that quotes a recording by its link", () => {
 });
 
 describe("forgetting an interview", () => {
-  it("takes its words out of the twin, the voice's store and every file, and leaves what came from elsewhere", () => {
+  it("takes its words out of the twin, the voice's store and every file, and leaves what came from elsewhere", async () => {
     const home = weaver(root);
     const recording = start(home);
     say(home, "We chose persimmon wood.");
@@ -193,7 +193,7 @@ describe("forgetting an interview", () => {
     say(home, "Something from another day.");
     const link = `sosia:recording/${recording}`;
     expect(whatGoes(home, link)).toBeTruthy();
-    forget(home, link, at);
+    await forget(home, link, at);
     read(home, (db) => {
       expect(db.prepare("SELECT recording_id FROM interviews").all().map((one) => Number(one.recording_id))).toEqual([second]);
       const node = (db.prepare("SELECT id FROM career_nodes WHERE name = 'Loom board'").get() as { id: number }).id;
@@ -281,10 +281,10 @@ describe("a question about sources that disagree", () => {
     expect(body(home, second)).not.toMatch(/never used/);
   });
 
-  it("forgetting the interview leaves what the question was about", () => {
+  it("forgetting the interview leaves what the question was about", async () => {
     const home = disputed("letter");
     const recording = start(home);
-    forget(home, `sosia:recording/${recording}`, at);
+    await forget(home, `sosia:recording/${recording}`, at);
     expect(read(home, (db) => db.prepare("SELECT passage FROM career_evidence ORDER BY id").all().map((row) => row.passage))).toEqual([DOCUMENT, DOUBT]);
     expect(read(home, (db) => Number(db.prepare("SELECT count(*) AS n FROM career_nodes").get()!.n))).toBe(1);
   });

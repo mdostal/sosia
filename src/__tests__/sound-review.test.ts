@@ -169,9 +169,7 @@ it("removes obsolete progress when the pending file is gone", async () => {
 });
 
 function readerProcess() {
-  const intake = pathToFileURL(path.resolve("src/intake.ts")).href;
-  const child = spawn(process.execPath, ["--input-type=module", "-e",
-    `import { syncIntake } from ${JSON.stringify(intake)}; try { console.log(JSON.stringify(await syncIntake(${JSON.stringify(home)}))); } catch { process.exitCode = 1; }`],
+  const child = spawn(process.execPath, ["src/cli.ts", "intake", "sync", "--home", home],
     { env: { ...process.env }, stdio: ["ignore", "pipe", "pipe"] });
   let output = "", errors = "";
   child.stdout.on("data", b => { output += b; });
@@ -206,7 +204,7 @@ it("SIGTERM joins a child that ignores TERM before exiting and removes scratch",
     await vi.waitFor(() => expect(fs.existsSync(path.join(root, "child"))).toBe(true), { timeout: 5000 });
     const pid = Number(fs.readFileSync(path.join(root, "child"), "utf8"));
     reader.child.kill("SIGTERM");
-    await reader.done;
+    expect((await reader.done).code).toBe(143);
     expect(() => process.kill(pid, 0)).toThrow();
     expect(fs.readdirSync(home).filter(n => n.startsWith(".decode-"))).toEqual([]);
   } finally { reader.child.kill("SIGKILL"); await reader.done; }
@@ -228,7 +226,7 @@ it("desktop close gives a stubborn speech child time to stop", async () => {
   try {
     await vi.waitFor(() => expect(fs.existsSync(path.join(root, "child"))).toBe(true), { timeout: 5000 });
     pid = Number(fs.readFileSync(path.join(root, "child"), "utf8"));
-    app.stdin.end("SOSIA_DESKTOP_CLOSE\n");
+    app.kill("SIGTERM");
     await vi.waitFor(() => expect(app.exitCode !== null || app.signalCode !== null).toBe(true), { timeout: 4000 });
     expect(() => process.kill(pid!, 0)).toThrow();
     expect(fs.readdirSync(home).filter(n => n.startsWith(".decode-"))).toEqual([]);
@@ -267,7 +265,7 @@ it("forget removes pending work and rejects the original even without an archive
   const marker = path.join(home, ".pending-sound-" + createHash("sha256").update(path.join(folder, "call.mov")).digest("hex"));
   fs.writeFileSync(marker, JSON.stringify({ hash }));
   fs.writeFileSync(path.join(home, ".speech-" + hash + ".json"), '{"next":300,"turns":[]}');
-  forget(home, one!.link!);
+  await forget(home, one!.link!);
   expect(fs.readdirSync(home).filter(n => /^\.(speech|pending-sound)-/.test(n))).toEqual([]);
   fs.utimesSync(path.join(folder, "call.mov"), new Date(), new Date());
   expect((await syncIntake(home)).added).toEqual([]);

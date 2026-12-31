@@ -8,7 +8,7 @@ import { metadataOf, reindexRecording } from "../index-recordings.ts";
 import { keptOut, namesOf, write } from "../record.ts";
 import { ForgottenError } from "../choices.ts";
 import { parseTranscript, recordingPrint, sameCall, writeTranscript, type Turn } from "../recordings.ts";
-import { checkSoundStop, soundPosition, dropProgress, soundHash, soundQueue, SoundChanged, SoundError, speechTools, unchanged, inspectSound, transcribeSound, type Media, trackSound, stageSoundArchive } from "./sound-worker.ts";
+import { checkSoundStop, soundPosition, pendingSound, discardSound, unreadableSound, SoundRefused, dropProgress, soundHash, soundQueue, SoundChanged, SoundError, speechTools, unchanged, inspectSound, transcribeSound, type Media, trackSound, stageSoundArchive } from "./sound-worker.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 export const SOUND = new Set([".opus", ".m4a", ".mp3", ".wav", ".mp4", ".mov", ".mkv", ".webm"]);
@@ -43,14 +43,14 @@ export function addSound(home: string, file: string, stat: fs.Stats, archive: bo
   return soundQueue(home, async () => {
     let hash: string | undefined;
     let work: string | undefined;
-    let marker: string | undefined;
-    const allowed = () => { if (opts.allowed && !opts.allowed()) throw new SoundError("This folder is no longer allowed."); };
+    const marker = pendingSound(home, file);
+    const allowed = () => { if (opts.allowed && !opts.allowed()) throw new SoundRefused(); };
     try {
       allowed();
       soundPosition(file, 0);
       unchanged(file, stat);
       hash = await soundHash(file);
-      marker = trackSound(home, file, stat, archive, hash);
+      trackSound(home, file, stat, archive, hash);
       keptOut(home, "recording", [hash, recordingPrint("transcript", hash)]);
       const tools = speechTools(home);
       const media = await inspectSound(file, stat, hash, tools);
@@ -73,6 +73,8 @@ export function addSound(home: string, file: string, stat: fs.Stats, archive: bo
       allowed();
       keptOut(home, "recording", [hash, content, recordingPrint("transcript", hash)]);
       const result = write(home, db => {
+        keptOut(home, "recording", [hash!, content, recordingPrint("transcript", hash!)]);
+        allowed();
         const found = existing(db, media, turns);
         if (!found && !turns.length) throw new SoundChanged();
         const id = found ?? Number(db.prepare(`INSERT INTO episodes
@@ -92,14 +94,14 @@ export function addSound(home: string, file: string, stat: fs.Stats, archive: bo
         return { id, added: !found, held, link: "sosia:recording/" + id };
       });
       dropProgress(home, hash);
-      if (marker) fs.rmSync(marker, { force: true });
+      fs.rmSync(marker, { force: true });
       return result;
     } catch (error) {
       if (error instanceof SoundChanged || error instanceof ForgottenError
         || (error instanceof SoundError && !error.retryable)
-        || (error as NodeJS.ErrnoException).code === "ENOENT") {
+        || unreadableSound(error)) {
         dropProgress(home, hash);
-        if (marker) fs.rmSync(marker, { force: true });
+        discardSound(home, marker);
       }
       throw error;
     } finally {

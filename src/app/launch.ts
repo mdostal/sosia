@@ -110,12 +110,9 @@ export async function launch(input: { home: string; background?: boolean; env?: 
   const port = restartPort(env);
   let visible = true;
   let finishRestart: ((accepted: boolean) => void) | undefined;
-  let stopFromShell: (() => void) | undefined;
-  let closeRequested = false;
-  const presence = desktop ? createInterface({ input: process.stdin }) : undefined;
+  const presence = restartSupported ? createInterface({ input: process.stdin }) : undefined;
   presence?.on("line", (line) => {
-    if (line === "SOSIA_DESKTOP_CLOSE") { closeRequested = true; stopFromShell?.(); }
-    else if (line === "SOSIA_DESKTOP_RESTART_ACCEPTED") finishRestart?.(true);
+    if (line === "SOSIA_DESKTOP_RESTART_ACCEPTED") finishRestart?.(true);
     else if (line === "SOSIA_DESKTOP_RESTART_REJECTED") finishRestart?.(false);
     else visible = windowVisible(line);
   });
@@ -167,7 +164,8 @@ export async function launch(input: { home: string; background?: boolean; env?: 
       page?.remove();
       // Begin close now, but give local sound children their TERM/KILL grace
       // before the desktop's short last-resort process exit can orphan them.
-      const closed = server.close().then(resolve, resolve);
+      const finished = () => { process.off("SIGINT", stop); process.off("SIGTERM", stop); resolve(); };
+      const closed = server.close().then(finished, finished);
       void stopSound().then(() => {
         if (desktop) setTimeout(() => process.exit(0), HARD_STOP_MS).unref();
         return closed;
@@ -176,7 +174,5 @@ export async function launch(input: { home: string; background?: boolean; env?: 
     const unwatch = exitWithParent(env, stop);
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
-    stopFromShell = stop;
-    if (closeRequested) stop();
   });
 }
