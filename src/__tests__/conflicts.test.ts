@@ -94,13 +94,12 @@ describe("two titles for one stay", () => {
     ["Engineer", "Software engineer"],
     ["Co-founder and CTO", "Chief technology officer"],
     // a rank said by one side only
-    ["Senior developer", "Software developer"],
-    ["Senior front-end developer", "Frontend dev"],
-    ["Staff engineer", "Software engineer"],
+    ["Senior Software Engineer", "Software Engineer"],
+    ["Head chef", "Chef"],
     // the few synonyms
     ["Software developer", "Software engineer"],
     ["Programmer", "Software engineer"],
-    ["Programmer", "Senior developer"],
+    ["Senior developer", "Senior software engineer"],
     ["Embedded software developer", "Embedded software engineer"],
   ])("%s and %s are two wordings of one job", (a, b) => {
     expect(byWords(a, b)).toBe("one_name");
@@ -207,10 +206,7 @@ describe("two titles for one stay", () => {
     ["Research Assistant", "Graduate Research Assistant"],
     ["Software Engineering Intern", "Software Developer Intern"],
     ["Intern", "Marketing Intern"],
-    ["Founder", "Co-Founder & CEO"],
-    ["Systems Administrator", "System Administrator"],
     ["DevOps Engineer", "Dev Ops Engineer"],
-    ["Solutions Architect", "Solution Architect"],
     // the same rules, further
     ["Web programmer", "Web engineer"],
     ["Frontend developer", "Front-end engineer"],
@@ -234,6 +230,9 @@ describe("two titles for one stay", () => {
     ["Freelance Designer", "Graphic Designer"],
     ["Teaching Assistant", "TA"],
     ["CTO", "Chief Technical Officer"],
+    ["Systems Administrator", "System Administrator"],
+    ["Solutions Architect", "Solution Architect"],
+    ["Founder", "Co-Founder & CEO"],
     // two jobs
     ["Waiter", "Kitchen Porter"],
     ["Data Engineer", "Data Analyst"],
@@ -253,13 +252,64 @@ describe("two titles for one stay", () => {
   });
 
   it.each([
-    ["Systems administrator", "System administrator"],
-    ["Head of studies", "Head of study"],
-    ["Coach for classes", "Coach for class"],
+    ["Software engineers", "Software engineer"],
+    ["Sales coaches", "Sales coach"],
+    ["Medical secretaries", "Medical secretary"],
+    ["Director, sales", "Sales director"],
+    ["Co-founder", "Cofounder"],
     ["QA lead", "Quality assurance lead"],
     ["UX designer", "User experience designer"],
   ])("%s and %s are one spelling, even in one paper", (a, b) => {
     expect(inOnePaper(a, b)).toBe("one_name");
+  });
+
+  // The second review of pull request 218: what one title has and the other lacks is never dropped.
+  it.each([
+    // each has a rank, a level or a kind the other lacks
+    ["Senior Software Engineer", "Entry-Level Software Engineer"],
+    ["Senior Software Engineer", "Software Engineer I"],
+    ["Junior Developer", "Developer III"],
+    ["Principal Engineer", "Associate Engineer"],
+    ["Senior Director", "Associate Director"],
+    ["Senior Consultant", "Associate Consultant"],
+    ["Lead Developer", "Graduate Developer"],
+    ["Senior Analyst", "Summer Analyst"],
+    ["Senior Associate", "Summer Associate"],
+    ["Junior Director", "Managing Director"],
+    ["Junior Director", "Executive Director"],
+    ["Junior Manager", "General Manager"],
+    ["Junior Partner", "Managing Partner"],
+    ["Senior Vice President", "Executive Vice President"],
+    ["Head Chef", "Sous Chef"],
+    ["Head Chef", "Pastry Chef"],
+    ["Head Teacher", "Substitute Teacher"],
+    ["Chief Editor", "Copy Editor"],
+    ["Lead Actor", "Supporting Actor"],
+    ["Lead Singer", "Backup Singer"],
+    ["Head Nurse", "Volunteer Nurse"],
+    ["Engineer II", "Engineer III"],
+    // a plural is folded only at the end, and not in what somebody is the head of
+    ["Securities Analyst", "Security Analyst"],
+    ["Securities Officer", "Security Officer"],
+    ["Head of Securities", "Head of Security"],
+    ["Rails Engineer", "Rail Engineer"],
+    ["Windows Installer", "Window Installer"],
+    ["Windows Technician", "Window Technician"],
+    ["Equities Director", "Equity Director"],
+    ["Accounts Manager", "Account Manager"],
+    ["Customs Inspector", "Custom Inspector"],
+    ["News Editor", "New Editor"],
+    ["Canvas Administrator", "Canva Administrator"],
+    ["Pilot", "Co-Pilot"],
+    // needless, and the price of keeping every rank
+    ["Senior developer", "Software developer"],
+    ["Staff engineer", "Software engineer"],
+    ["Programmer", "Senior developer"],
+    ["Senior front-end developer", "Frontend dev"],
+    ["Marketing", "Marketing interns"],
+  ])("keeps %s and %s apart", (a, b) => {
+    expect(byWords(a, b)).toBe("one_or_two");
+    expect(inOnePaper(a, b)).toBe("promotion");
   });
 
   it("counts single letters", () => {
