@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BUSY_WAIT_MS } from "./home.ts";
 
 export const CHOICES_APPLICATION_ID = 0x534f5343; // "SOSC"
-export const CHOICES_FORMAT = 4;
+export const CHOICES_FORMAT = 5;
 
 /** A choice the owner cannot make as asked: a name taken, a side that is not there. Its message is for the owner. */
 export class ChoiceError extends Error {}
@@ -20,7 +20,10 @@ export interface Side {
   name: string;
   /** The owner's own written rules for how answers in this side sound. */
   tone: string;
+  /** What the owner said the side is about; null while not said. Never read from its name. */
+  asks: SideAsks | null;
 }
+export type SideAsks = "work" | "outside";
 
 export const choicesPath = (home: string): string => path.join(home, "choices.db");
 
@@ -67,6 +70,13 @@ const PUBLIC_SCHEMA = `
   );
 `;
 
+/** Added in format 5 (rt-21). The owner says a side is about work or life outside it. No row means not said; a name is never a guess. */
+const ASKS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS side_asks (
+    side_id INTEGER PRIMARY KEY REFERENCES sides (id) ON DELETE CASCADE, asks TEXT NOT NULL CHECK (asks IN ('work', 'outside'))
+  );
+`;
+
 const SCHEMA = `
   PRAGMA application_id = ${CHOICES_APPLICATION_ID}; PRAGMA user_version = ${CHOICES_FORMAT};
   CREATE TABLE sides (
@@ -88,6 +98,7 @@ const SCHEMA = `
   ${SEEN_SCHEMA}
   ${FORGOTTEN_SCHEMA}
   ${PUBLIC_SCHEMA}
+  ${ASKS_SCHEMA}
 `;
 
 /** Opens choices.db in the twin's folder, making it the first time. A newer or a foreign file is refused and left as it is. */
@@ -110,7 +121,7 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
   if (version > CHOICES_FORMAT) throw new ChoiceError(`${file} was written by a newer Sosia; update Sosia to use it. Nothing was changed`);
   const open = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
   // An older file only gains empty tables, so even a reader may bring it forward: every choice in it stays.
-  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} ${PUBLIC_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
+  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} ${PUBLIC_SCHEMA} ${ASKS_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
   if (opts.readOnly) {
     open.close();
     return new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
@@ -120,14 +131,16 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
 }
 
 const now = (): string => new Date().toISOString();
-const rowToSide = (row: { id: number; name: string; tone: string }): Side => ({ id: Number(row.id), name: row.name, tone: row.tone });
+type SideRow = { id: number; name: string; tone: string; asks: SideAsks | null };
+const rowToSide = (row: SideRow): Side => ({ id: Number(row.id), name: row.name, tone: row.tone, asks: row.asks });
+const SIDE_ROWS = "SELECT s.id, s.name, s.tone, a.asks FROM sides s LEFT JOIN side_asks a ON a.side_id = s.id";
 
 export function listSides(db: DatabaseSync): Side[] {
-  return (db.prepare("SELECT id, name, tone FROM sides ORDER BY name COLLATE NOCASE").all() as Array<{ id: number; name: string; tone: string }>).map(rowToSide);
+  return (db.prepare(`${SIDE_ROWS} ORDER BY s.name COLLATE NOCASE`).all() as SideRow[]).map(rowToSide);
 }
 
 export function getSide(db: DatabaseSync, id: number): Side | null {
-  const row = db.prepare("SELECT id, name, tone FROM sides WHERE id = ?").get(id) as { id: number; name: string; tone: string } | undefined;
+  const row = db.prepare(`${SIDE_ROWS} WHERE s.id = ?`).get(id) as SideRow | undefined;
   return row ? rowToSide(row) : null;
 }
 
@@ -151,13 +164,14 @@ export function addSide(db: DatabaseSync, input: { name: string; tone: string })
   return getSide(db, id)!;
 }
 
-/** Renames a side or rewrites its tone rules. Null when there is no such side. */
-export function changeSide(db: DatabaseSync, id: number, input: { name?: string; tone?: string }): Side | null {
+/** Renames a side, rewrites its tone rules or says what it is about. Null when there is no such side. */
+export function changeSide(db: DatabaseSync, id: number, input: { name?: string; tone?: string; asks?: SideAsks | null }): Side | null {
   const side = getSide(db, id);
   if (!side) return null;
   const name = input.name === undefined ? side.name : cleanName(input.name);
   if (taken(db, name, id)) throw new ChoiceError(`There is a side called ${name} already.`);
   db.prepare("UPDATE sides SET name = ?, tone = ? WHERE id = ?").run(name, input.tone === undefined ? side.tone : cleanTone(input.tone), id);
+  if (input.asks !== undefined) setSideAsks(db, id, input.asks);
   return getSide(db, id);
 }
 
@@ -169,6 +183,16 @@ export function removeSide(db: DatabaseSync, id: number): boolean {
 const mustExist = (db: DatabaseSync, id: number): void => {
   if (!getSide(db, id)) throw new ChoiceError("That side is not there any more.");
 };
+
+/** The owner says this side is about work, or about life outside it. Null takes that back. */
+export function setSideAsks(db: DatabaseSync, id: number, asks: SideAsks | null): void {
+  mustExist(db, id);
+  if (asks === null) {
+    db.prepare("DELETE FROM side_asks WHERE side_id = ?").run(id);
+    return;
+  }
+  db.prepare("INSERT INTO side_asks (side_id, asks) VALUES (?, ?) ON CONFLICT (side_id) DO UPDATE SET asks = excluded.asks").run(id, asks);
+}
 
 /** Gives a whole source a side, or takes it away with null. */
 export function setSourceSide(db: DatabaseSync, source: string, sideId: number | null): void {

@@ -4,7 +4,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
-import { documentCopyOf } from "./material/text-identity.ts";
+import { slideNumbers } from "./material/slides.ts";
+import { documentCopyOf, documentPageUrl } from "./material/text-identity.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
   backsDirectly,
@@ -23,6 +24,8 @@ import {
   type CareerNodeKind,
   type FluencyTier,
 } from "./graph/index.ts";
+import type { SideOf } from "./model/for-model.ts";
+import { factsHiddenFromWork } from "./sides.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -113,12 +116,12 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   return [...facts, ...hits.filter((hit) => !seen.has(hit.link))].slice(0, limit);
 }
 
-const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line)=(\d+))?$/;
+const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line|slide)=(\d+))?$/;
 
 /**
  * The full record behind a link. A recording opens at the turn (or second),
- * and a document at the line, with the two around it on each side, each
- * with its own link.
+ * and a document at the line (or slide, for presentations), with the two around
+ * it on each side, each with its own link.
  */
 export function open(db: DatabaseSync, link: string) {
   const commit = COMMIT.exec(link.trim());
@@ -129,11 +132,11 @@ export function open(db: DatabaseSync, link: string) {
     return opened && { ...opened, kind: "commit" as const };
   }
   const match = LINK.exec(link.trim());
-  const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line"] };
+  const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line", "slide"] };
   if (!match || !units[match[1]!]!.includes(match[3])) throw new Error(`Not a twin link: ${link}`);
   const [, kind, rawId, unit, place] = match;
   const id = Number(rawId);
-  if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place));
+  if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place), `sosia:document/${id}`, unit === "slide" ? "slide" : "line");
   if (kind === "fact") {
     const detail = getCareerNodeDetail(id, { db });
     if (!detail) return null;
@@ -175,18 +178,38 @@ export function open(db: DatabaseSync, link: string) {
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
 }
 
-/** A document the owner added, at one line (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
-function openDocument(db: DatabaseSync, link: string, id: number, line: number, at = `sosia:document/${id}`) {
+/** A document the owner added, at one line or slide (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
+function openDocument(db: DatabaseSync, link: string, id: number, place: number, at = `sosia:document/${id}`, unit: "line" | "slide" = "line") {
   const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
   const copyOf = documentCopyOf(db, row.hash);
-  const base = { ...(copyOf ? { copyOf } : {}), link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
-  if (!row.text.trim()) return line === 1 ? { ...base, note: row.read_note ?? ("no text" as const), lineCount: 0, lines: [] } : null;
+  const url = documentPageUrl(db, row.hash);
+  const base = { ...(copyOf ? { copyOf } : {}), ...(url ? { url } : {}), link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
+  if (!row.text.trim()) return unit === "line" && place === 1 ? { ...base, note: row.read_note ?? ("no text" as const), lineCount: 0, lines: [] } : null;
   const all = row.text.split("\n");
+  const slides = slideNumbers(row.name, all);
+  if (unit === "slide") {
+    if (!slides || place < 1) return null;
+    const start = slides.findIndex((s) => s === place);
+    if (start < 0) return null;
+    let end = start;
+    while (end + 1 < slides.length && slides[end + 1] === place) end += 1;
+    while (end > start && !all[end]!.trim()) end -= 1;
+    const lines = [];
+    for (let i = start; i <= end; i += 1) {
+      lines.push({ link: `${at}#slide=${place}`, line: i + 1, slide: place, here: i === start, text: all[i]! });
+    }
+    return { ...base, note: null, slide: place, lineCount: all.length, lines };
+  }
+  const line = place;
   if (line < 1 || line > all.length) return null;
   const lines = [];
-  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) lines.push({ link: `${at}#line=${n}`, line: n, here: n === line, text: all[n - 1]! });
-  return { ...base, note: null, lineCount: all.length, lines };
+  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) {
+    const slide = slides ? slides[n - 1]! : undefined;
+    lines.push({ link: slide ? `${at}#slide=${slide}` : `${at}#line=${n}`, line: n, ...(slide ? { slide } : {}), here: n === line, text: all[n - 1]! });
+  }
+  const slide = slides ? slides[line - 1]! : undefined;
+  return { ...base, note: null, ...(slide ? { slide } : {}), lineCount: all.length, lines };
 }
 
 /** The most lines one read of a whole document gives. */
@@ -196,17 +219,23 @@ export function readDocument(db: DatabaseSync, id: number) {
   const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
   const copyOf = documentCopyOf(db, row.hash);
+  const url = documentPageUrl(db, row.hash);
   const all = row.text.trim() ? row.text.split("\n") : [];
+  const slides = slideNumbers(row.name, all);
   const shown = all.slice(0, DOCUMENT_LINES_MAX);
   return {
     ...(copyOf ? { copyOf } : {}),
+    ...(url ? { url } : {}),
     link: `sosia:document/${id}`,
     name: row.name,
     date: row.added_at,
     file: row.file !== null,
     note: all.length === 0 ? row.read_note ?? ("no text" as const) : null,
     lineCount: all.length,
-    lines: shown.map((text, i) => ({ link: `sosia:document/${id}#line=${i + 1}`, line: i + 1, here: false, text })),
+    lines: shown.map((text, i) => {
+      const slide = slides ? slides[i]! : undefined;
+      return { link: slide ? `sosia:document/${id}#slide=${slide}` : `sosia:document/${id}#line=${i + 1}`, line: i + 1, ...(slide ? { slide } : {}), here: false, text };
+    }),
   };
 }
 
@@ -219,9 +248,11 @@ export const PROOF_MEANS: Record<Proof, string> = { 0: "only mentioned", 1: "on 
 export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin: 1, document: 1, answer: 2, owner: 2, site: 3, repo: 3, test: 3 };
 
 const SKILL_KINDS = ["skill", "methodology", "concept"] as const;
-/** The skill under this name, a current one before a withdrawn one. */
-function findSkill(db: DatabaseSync, name: string): CareerNode | null {
-  const hits = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+/** The skill under this name, a current one before a withdrawn one. One hidden from the side never stands before one it may see. */
+function findSkill(db: DatabaseSync, name: string, side?: SideOf): CareerNode | null {
+  const all = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+  const seen = side ? all.filter((node) => side(`sosia:fact/${node.id}`) !== "hidden") : all;
+  const hits = seen.length ? seen : all;
   return hits.find((node) => !node.invalidatedAt) ?? hits[0] ?? null;
 }
 
@@ -310,8 +341,8 @@ export function deniedFacts(db: DatabaseSync): Set<number> {
  * A skill that is not on file is "unknown", which never means "no". The
  * wording is left to the caller (the chat's is NOT_ON_FILE in model/for-model.ts).
  */
-export function prove(db: DatabaseSync, name: string) {
-  return proveNode(db, name, findSkill(db, name));
+export function prove(db: DatabaseSync, name: string, side?: SideOf) {
+  return proveNode(db, name, findSkill(db, name, side));
 }
 
 /** The same proof for an already-resolved identity, so a rename never changes an export link. */
@@ -355,19 +386,21 @@ const asWords = (text: string): string => ` ${keyTokens(foldText(text.replace(/-
  * given and lists nothing else: a skill shows only when the text already has
  * its whole name. Names shorter than 3 characters ("Go", "R") would match
  * ordinary words and are left out; prove() still answers them by name.
- * GigRadar asks this once Sosia owns the records (so-25).
+ * What the owner marked outside work is left out, unless they let it into a
+ * side about work. GigRadar asks this once Sosia owns the records (so-25).
  */
 export function named(db: DatabaseSync, text: string) {
   const haystack = asWords(text);
-  const names = new Map<string, string>();
+  const names = new Map<string, CareerNode>();
+  const outside = factsHiddenFromWork(db);
   for (const kind of SKILL_KINDS) {
     for (const node of listCareerNodes({ kind }, { db })) {
       const key = asWords(node.name);
-      if (!node.invalidatedAt && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
+      if (!node.invalidatedAt && !outside.has(node.id) && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node);
     }
   }
-  return [...names.values()].map((name) => {
-    const { mentions: _mentions, ...answer } = prove(db, name);
+  return [...names.values()].map((node) => {
+    const { mentions: _mentions, ...answer } = proveNode(db, node.name, node);
     return answer;
   });
 }
@@ -390,12 +423,14 @@ const RESUME_PASSAGE = 2000;
  *   evidence left out;
  * - `edges`: the links between those facts.
  * Withdrawn facts, and facts the owner denied or that stand disputed, are
- * left out: they back nothing. Cross-knowledge is not carried. GigRadar's
+ * left out: they back nothing. So is what the owner marked outside work and
+ * let into no side about work. Cross-knowledge is not carried. GigRadar's
  * tailored resume asks this once Sosia owns the records (so-25, PANT-4258).
  */
 export function resumeFacts(db: DatabaseSync, text: string) {
   const haystack = asWords(text);
-  const current = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt);
+  const outside = factsHiddenFromWork(db);
+  const current = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt && !outside.has(node.id));
   const stand = standings(db, current);
   const usable = current.filter((node) => {
     const answer = stand.get(node.id)?.answer;
@@ -434,7 +469,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   return {
     requirements: asked.map((node) => {
       if (SKILL_KINDS.includes(node.kind as (typeof SKILL_KINDS)[number])) {
-        const { mentions: _mentions, evidence: _evidence, ...answer } = prove(db, node.name);
+        const { mentions: _mentions, evidence: _evidence, ...answer } = proveNode(db, node.name, node);
         return { ...answer, kind: node.kind };
       }
       return { skill: node.name, link: `sosia:fact/${node.id}`, kind: node.kind, ...stand.get(node.id)! };
@@ -484,6 +519,26 @@ export function status(db: DatabaseSync) {
   };
 }
 
+/** status() from one side: only what that side sees is counted. What is held is in no side, so only the owner hears of it. */
+export function statusWithin(db: DatabaseSync, side: SideOf): ReturnType<typeof status> {
+  const here = (kind: string, rows: Iterable<unknown>): number[] => [...(rows as Iterable<{ id: number }>)].map((row) => Number(row.id)).filter((id) => side(`sosia:${kind}/${id}`) === "here");
+  const facts = new Set(here("fact", db.prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL").iterate()));
+  const nodes = (db.prepare("SELECT id, kind, fluency_tier AS level, confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ id: number; kind: string; level: string | null; state: string }>).filter((row) => facts.has(Number(row.id)));
+  const skills = nodes.filter((row) => row.kind === "skill");
+  return {
+    ...status(db),
+    skills: skills.length,
+    skillsWithLevel: skills.filter((row) => row.level !== null && row.level !== "rusty").length,
+    facts: nodes.length,
+    factsConfirmed: nodes.filter((row) => row.state === "owner_confirmed").length,
+    factsDenied: [...deniedFacts(db)].filter((id) => facts.has(id)).length,
+    evidence: here("evidence", db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence)").iterate()).length,
+    ownPassages: (db.prepare("SELECT link FROM find_index WHERE kind = 'recording'").all() as Array<{ link: string }>).filter((row) => side(row.link) === "here").length,
+    heldEvidence: 0,
+    held: {},
+  };
+}
+
 /** The most transfers one bears() answer gives, the strongest first: an answer, not a list. */
 export const BEARS_AT_MOST = 5;
 /** What a listing asks for by name: a skill, a domain or a way of deploying. Projects, employers and roles are what the owner did. */
@@ -497,18 +552,20 @@ const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
  * by its whole key as prove() does, and gives at most BEARS_AT_MOST, those
  * with the owner's yes first. A transfer is never direct experience: the
  * caller frames it as related work. An edge whose every piece of evidence is
- * held is left out and only counted. Nothing bears is "unknown", never "no".
+ * held is left out and only counted; one with an end the owner marked outside
+ * work is left out and not counted. Nothing bears is "unknown", never "no".
  * GigRadar asks it for a draft's requirements (PANT-4259).
  */
 export function bears(db: DatabaseSync, name: string) {
-  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+  const outside = factsHiddenFromWork(db);
+  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name) && !outside.has(node.id)));
   let held = 0;
   const transfers: Array<{ from: string; fromKind: CareerNode["kind"]; link: string; fromAnswer: Standing["answer"]; to: string; edge: number; relation: string; rationale: string; confirmed: boolean }> = [];
   for (const target of targets) {
     for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
       if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;
       const from = getCareerNode(edge.fromId, { db });
-      if (!from || from.invalidatedAt) continue;
+      if (!from || from.invalidatedAt || outside.has(from.id)) continue;
       const attached = listCareerEvidence({ edgeId: edge.id }, { db });
       const evidence = shown(db, attached);
       if (attached.length && !evidence.length) {

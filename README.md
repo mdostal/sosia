@@ -43,6 +43,8 @@ node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin
 
 The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
 
+On **Add**, you can also open a folder of Markdown notes from another program (such as Mnemosyne): Sosia lists only titles and dates, stores nothing until you tick which notes are about you, respects folders marked never read with zero trace, and shows corrections beside the piece they correct.
+
 To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
 
 
@@ -123,7 +125,11 @@ To have the window judged the way release judges it, start it with the made-up d
 
 ### Adding documents and recordings
 
-**Add** in the window takes files you drop or choose: PDF, Word (`.doc` and `.docx`), OpenDocument (`.odt`), RTF, saved HTML pages or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. Different files with the same extracted words are both kept, but they count as one source on the map and in frequent-word suggestions. A PDF with pictures and no readable words is kept and says **Pictures only**; a blank PDF says **No text**. Old Word body text, headers, footers and textboxes are read; RTF and OpenDocument headers and footers are kept too. No outside program is needed, macros never run, and links in saved pages are never fetched. Locked, damaged, overly large or deeply nested files are refused; older Word variants outside the supported Word 97–2007 format need to be saved as `.docx` or PDF. **Paste text** takes a document or a transcript you paste.
+**Add** in the window takes files you drop or choose: PDF, Word (`.doc` and `.docx`), OpenDocument (`.odt`), slides (`.pptx` and `.odp`), RTF, saved HTML pages or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. Different files with the same extracted words are both kept, but they count as one source on the map and in frequent-word suggestions. A PDF with pictures and no readable words is kept and says **Pictures only**; a blank PDF says **No text**. Old Word body text, headers, footers and textboxes are read; RTF and OpenDocument headers and footers are kept too. No outside program is needed, macros never run, and links in saved pages are never fetched. Locked, damaged, overly large or deeply nested files are refused; older Word variants outside the supported Word 97–2007 format need to be saved as `.docx` or PDF. **Paste text** takes a document or a transcript you paste.
+
+Slides come in with their speaker's notes, and a line of them opens at its slide (`#slide=<n>`). A slide or shape hidden in the presentation, and reviewers' remarks, are not read; a hidden slide keeps its number and says it was left out. A presentation with macros is refused.
+
+**Add a web page** fetches one public page of yours by the `https://` address you type, and shows you the text it got. It asks that address and nothing else: no links, pictures or scripts, no proxy, and never an address inside your own network. **Fetch again** keeps a changed page beside the old one; both count as one source.
 
 Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
 
@@ -144,10 +150,9 @@ sosia intake list
 
 **Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
 
-- macOS: install FFmpeg and whisper.cpp with `brew install ffmpeg whisper-cpp`.
-- Linux: install FFmpeg through the system package manager (`apt install ffmpeg`, `dnf install ffmpeg`, or `pacman -S ffmpeg`). Put a compatible whisper.cpp release's `whisper-cli` executable in the twin's `tools/` folder.
-- Windows: install FFmpeg with `winget install Gyan.FFmpeg`. Unpack the Windows whisper.cpp release (including its libraries) in the twin's `tools/` folder.
-- Get a GGML `.bin` model from the [whisper.cpp model page](https://github.com/ggml-org/whisper.cpp/tree/master/models), and copy it to the exact `speech.bin` path shown in the app. Models and tools stay out of backups. Sosia downloads nothing.
+- On **Add**, click **Set up writing out recordings** to download the pinned CPU-only `whisper.cpp`, the `ggml-small.bin` multilingual speech model (MIT, ~465 MB), and LGPL-2.1+ FFmpeg into the twin's `tools/` folder (checked against pinned SHA-256 and left out of backups). Nothing is downloaded until you click.
+- **macOS**: the button downloads the speech model; FFmpeg and `whisper.cpp` currently require plain steps with Homebrew (`brew install ffmpeg whisper-cpp`).
+- **Linux / Windows**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL FFmpeg automatically. Models and tools stay out of backups.
 
 Only one recording is decoded at a time, including when the app and command line run together. Closing the app stops its local tools; reopening continues completed five-minute chunks. A changed file starts fresh. A permanently unreadable file is reported without retrying on every start.
 
@@ -283,7 +288,7 @@ Import, restore, backup and upgrade take one lock on the folder (`sosia.lock`), 
 
 Work, a hobby and private life are **sides** of the same twin, never twins of their own. **Settings → Your sides** lists them; **Change your sides** opens the Sides screen, where you name a side, write its tone rules, give a whole source its side (old and new pieces from it land there) and give a side to the pieces that wait for one.
 
-- **Skills cross.** What you can do is one record, so work can use what a hobby taught you. When the proof sits in another side, the answer says so and names no piece.
+- **Skills cross.** What you can do is one record, so work can use what a hobby taught you, unless you mark it. Open a skill or a project and choose **Work**, **Outside work** or **Both**. **This side is about**, on the Sides screen, says which sides are about work. What you marked outside work then stays out of a side about work, and out of a side that has not said what it is about, until you let it in there. It also stays out of resumes, job answers and your public copy. Asked from such a side, your twin answers as if it had never heard of it, and says so to nobody, not even as a count. No mark means that has not been said. When the proof sits in another side, the answer says so and names no piece. Years come from what you did, or from your own word ("since 2009"), never from a job title.
 - **Pieces only with your yes.** A piece stays in the side it came from. Another side sees it only after you say yes there, and its link still shows where it came from. A piece with no side stays out of every side until you give it one.
 - **Look again.** When an import changes a piece's words, its side and every yes for it stop counting until you choose again.
 

@@ -28,6 +28,7 @@ import { neighbourForToken, noteAsked } from "../neighbours.ts";
 import { findKeys, letKeyGo, portunusCommand, PortunusError } from "../portunus.ts";
 
 import { connections, themes } from "../connections.ts";
+import { LIFE_MARKS } from "../graph/life.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
@@ -38,10 +39,13 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
+import { addPage, type PageRequest, type PageLookup } from "../material/page.ts";
 import { stopSound } from "../material/sound-worker.ts";
+import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../material/speech-setup.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
@@ -421,7 +425,7 @@ function openChoicesForRequest(home: string): DatabaseSync {
 const sideId = z.number().int().positive();
 const SIDE_INPUT = {
   add: z.object({ name: z.string().max(200), tone: z.string().max(4000).optional() }),
-  change: z.object({ name: z.string().max(200).optional(), tone: z.string().max(4000).optional() }),
+  change: z.object({ name: z.string().max(200).optional(), tone: z.string().max(4000).optional(), asks: z.enum(["work", "outside"]).nullable().optional() }),
   source: z.object({ source: z.string().max(40), side: sideId.nullable() }),
   piece: z.object({ link: z.string().max(500), side: sideId.nullable() }),
   cross: z.object({ link: z.string().max(500), side: sideId, yes: z.boolean() }),
@@ -454,7 +458,7 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       db.close();
     }
   };
-  const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
+  const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], letIn: [], again: [] });
   try {
     if (pathname === "/api/sides" && req.method === "GET") return json(res, 200, view());
     if (pathname === "/api/sides/piece" && req.method === "GET") {
@@ -948,16 +952,29 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 }
 
 const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+/** What is left out stays as it is; null takes it back to not said. */
+const FactMark = z.object({ id: z.number().int().positive(), life: z.enum(LIFE_MARKS).nullable().optional(), since: z.string().trim().min(1).max(200).nullable().optional() }).strict();
 
 /**
  * POST /api/facts/{yes,no} (PANT-4410): the owner's yes or no to one fact that
  * waits, through record.ts only. A yes confirms it as it stands; a no
- * withdraws it, and it never comes back. A mirror is never written to.
+ * withdraws it, and it never comes back. POST /api/facts/life (rt-21): the
+ * owner's mark on a skill or a project, and since when they do it. A mirror is never written to.
  */
 async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
   const which = pathname.slice("/api/facts/".length);
-  if (req.method !== "POST" || (which !== "yes" && which !== "no")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (req.method !== "POST" || (which !== "yes" && which !== "no" && which !== "life")) return fail(res, 404, "not_found", "Nothing is here.");
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (which === "life") {
+    const said = FactMark.safeParse(await readJson(req, 4096, "a mark"));
+    if (!said.success) return fail(res, 400, "bad_request", "That is not a mark.");
+    const { id, ...says } = said.data;
+    try {
+      return json(res, 200, sayOfFact(opts.home, id, defined(says)));
+    } catch (error) {
+      throw decisionError(error);
+    }
+  }
   const parsed = FactDecision.safeParse(await readJson(req, 4096, "a decision"));
   if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one fact.");
   const { id } = parsed.data;
@@ -1068,6 +1085,7 @@ async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
 
 const AddQuery = z.object({ name: z.string().trim().min(1).max(400), as: z.enum(["document", "transcript"]).optional() });
 const TextInput = z.object({ name: z.string().max(400).optional(), text: z.string().min(1).max(2_000_000), as: z.enum(["document", "transcript"]).optional() }).strict();
+const PageInput = z.object({ url: z.string().trim().min(1).max(2048) }).strict();
 const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().int().positive().optional(), change: ChangeSchema }).strict();
 const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
 const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
@@ -1126,6 +1144,11 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       const name = input.data.name?.trim() || (input.data.as === "transcript" ? "Pasted transcript" : "Pasted text");
       return json(res, 200, input.data.as === "transcript" ? addTranscript(opts.home, { name, text: input.data.text }) : addText(opts.home, { name, text: input.data.text }));
     }
+    if (pathname === "/api/documents/page") {
+      const input = PageInput.safeParse(await readJson(req, 16 * 1024, "a web address"));
+      if (!input.success) return fail(res, 400, "bad_request", "Type a web address starting with https://.");
+      return json(res, 200, await addPage(opts.home, input.data.url, { ...(opts.pageRequest ? { request: opts.pageRequest } : {}), ...(opts.pageLookup ? { lookup: opts.pageLookup } : {}) }));
+    }
     const lines = DOCUMENT_LINES.exec(pathname);
     if (lines) {
       const input = LinesInput.safeParse(await readJson(req, 16 * 1024, "marked lines"));
@@ -1168,7 +1191,7 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
 }
 
 const QUESTION_STEPS = {
-  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional() }).strict(),
+  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional(), topic: z.enum(["outside"]).optional() }).strict(),
   answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
   skip: z.object({}).strict(),
   "skip-chapter": z.object({}).strict(),
@@ -1214,8 +1237,8 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
   };
   try {
     if (which === "start") {
-      const { depth } = input.data as z.infer<typeof QUESTION_STEPS.start>;
-      return json(res, 200, view(startInterview(opts.home, depth ? { depth } : {})));
+      const { depth, topic } = input.data as z.infer<typeof QUESTION_STEPS.start>;
+      return json(res, 200, view(startInterview(opts.home, { ...(depth ? { depth } : {}), ...(topic ? { topic } : {}) })));
     }
     if (which === "read") {
       const recording = (input.data as z.infer<typeof QUESTION_STEPS.read>).recording ?? current();
@@ -1287,6 +1310,61 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     } catch (error) {
       throw error instanceof AppError ? error : decisionError(error);
     }
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+const NotesListInput = z.object({ folder: z.string().trim().min(1).max(4096) }).strict();
+const NotesReadInput = z.object({ folder: z.string().trim().min(1).max(4096), notes: z.array(z.string().trim().min(1).max(4096)).max(500), program: z.string().trim().min(1).max(100).optional() }).strict();
+
+/**
+ * Story rt-20, notes other programs keep about the owner:
+ * - POST /api/notes/list {folder}: lists only titles and dates, storing nothing.
+ * - POST /api/notes/read {folder, notes, program?}: keeps ticked notes as documents and suggests what is new.
+ */
+async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (pathname === "/api/notes/list" && req.method === "POST") {
+    const input = NotesListInput.safeParse(await readJson(req, 64 * 1024, "the notes folder"));
+    if (!input.success) return fail(res, 400, "bad_request", "Give the notes folder's whole path.");
+    try {
+      return json(res, 200, listNotesFolder(opts.home, input.data.folder));
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
+      if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
+      return fail(res, 400, "bad_request", "That notes folder could not be opened.");
+    }
+  }
+  if (pathname === "/api/notes/read" && req.method === "POST") {
+    const input = NotesReadInput.safeParse(await readJson(req, 256 * 1024, "the ticked notes"));
+    if (!input.success) return fail(res, 400, "bad_request", "Choose the notes to read.");
+    try {
+      return json(res, 200, readTickedNotes(opts.home, input.data));
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof ForgottenError) return fail(res, 409, "forgotten", error.message);
+      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
+      if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
+      return fail(res, 400, "bad_request", "Those notes could not be read.");
+    }
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+/**
+ * Story rt-24, one-click setup for local speech transcription tools:
+ * - GET /api/speech/setup: what is installed, what will be downloaded, from where, size, licences.
+ * - POST /api/speech/setup: starts downloading and verifying pinned tools into tools/.
+ */
+async function speechSetupRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (req.method === "GET") return json(res, 200, speechSetupStatus(opts.home));
+  if (req.method === "POST") {
+    const db = openTwin(opts.home);
+    try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
+    const status = startSpeechSetup(opts.home, { signal: opts.soundSignal });
+    return json(res, status.running ? 202 : 200, status);
   }
   return fail(res, 404, "not_found", "Nothing is here.");
 }
@@ -2119,10 +2197,12 @@ async function handle(
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
   if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);
-  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
+  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);
+  if (pathname === "/api/notes/list" || pathname === "/api/notes/read") return notesRoute(req, res, opts, pathname);
+  if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
@@ -2177,6 +2257,9 @@ export interface ServerOptions {
   heimdallAddress?: string;
   /** In place of the global fetch for the owner's website (ap-31), for tests. */
   siteFetch?: typeof globalThis.fetch;
+  /** In place of global fetch/lookup for the owner's own web pages (rt-19), for tests. */
+  pageRequest?: PageRequest;
+  pageLookup?: PageLookup;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */
@@ -2410,6 +2493,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
       await stopSound(opts.home, stopReading.signal);
+      await stopSpeechSetup(opts.home);
       await finishIntakeRead(opts.home);
       await mutations;
       await opts.tailnetNode?.stop();

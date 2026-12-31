@@ -398,7 +398,7 @@ export function askForOthers(db: DatabaseSync, choices: DatabaseSync, ask: Other
     }
     case "prove":
       if (namesUnnamedClient(db, choices, ask.skill)) return { answer: { skill: scrubText(ask.skill, unnamedClients(db, choices)), answer: "unknown", say: NOT_KNOWN }, passages: [], described: [] };
-      return forOthers(db, choices, { tool: "prove", result: prove(db, ask.skill), requestedSkill: ask.skill }, side);
+      return forOthers(db, choices, { tool: "prove", result: prove(db, ask.skill, side), requestedSkill: ask.skill }, side);
     case "status":
       return forOthers(db, choices, { tool: "status", result: status(db) }, side);
   }

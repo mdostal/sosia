@@ -1,5 +1,5 @@
 import { certificateNameKey } from "./certificates.ts";
-import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact } from "./suggestion-identity.ts";
+import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact, sameSuggestionIdentity } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
 // owner's eyes only. Never offered through src/mcp.ts or to a model. All of
 // it only reads. A held piece shows its link, date and reason. Its words come
@@ -7,7 +7,7 @@ import { certificateIdentity, employerOf, factChoices, factIdentities, factMatch
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
-import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
+import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES, metadataOf } from "./index-recordings.ts";
@@ -78,6 +78,12 @@ export interface FactRow {
   /** Evidence on the fact itself that may be shown, and how many pieces are held. */
   evidence: number;
   held: number;
+  /** The owner's mark, or null when not said. Never guessed. */
+  life: LifeMark | null;
+  lifeWords: string;
+  /** Years from what was done, or the owner's own word. Null when not on file. A job title does not set this. */
+  years: number | null;
+  practiceWords: string | null;
 }
 
 /** The employers of each fact, in one read. A withdrawn link or employer names nobody. */
@@ -139,6 +145,17 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   const now = new Date();
   const employers = employersOf(db, nodes.map((node) => node.id));
   const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
+  const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
+  if (nodes.length) {
+    const ids = JSON.stringify(nodes.map(n => n.id));
+    const dated = [
+      ...db.prepare(`SELECT e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
+        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
+        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
+    ];
+    for (const row of dated) pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
+  }
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
     const node = nodeOf.get(row.id);
@@ -167,6 +184,9 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
       evidence: Number(row.shown) + (certificates.get(row.id) ?? []).length,
       held: Number(row.held),
+      life: lifeOf(node?.attributes),
+      lifeWords: lifeWords(lifeOf(node?.attributes)),
+      ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(row.id) ?? [], now.toISOString())),
     };
   });
   return page(facts, limit, (fact) => Number(fact.link.split("/")[1]));
@@ -398,13 +418,13 @@ export interface WaitingRow {
 
 const RECORDING_SOURCE = /^sosia:recording\/(\d+)/;
 
-/** A document source by its name and line, as the owner reads it; null for anything else, or a document no longer here. */
+/** A document source by its name and line, or slide, as the owner reads it; null for anything else, or a document no longer here. */
 function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
   const document = source === null ? null : DOCUMENT.exec(source);
   if (!document || !hasTable(db, "documents")) return null;
   const row = db.prepare("SELECT name FROM documents WHERE id = ?").get(Number(document[1])) as { name: string } | undefined;
   if (!row) return null;
-  return document[2] === undefined ? row.name : `${row.name}, line ${document[2]}`;
+  return document[2] === undefined ? row.name : `${row.name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
 }
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
 const wording = (change: Change): string =>
@@ -489,7 +509,20 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         passage: held ? null : row.passage,
         place: held ? null : row.place,
         change: held ? null : change,
-        against: held || key === null || opts.against === false ? [] : againstOf(db, row.id, row.from_source, change, nodesOf(db, change, key, facts), (waitingByName.get(nameKey(change)) ?? []).filter(other => scopeless(change) || scopeless(other.change) || other.key === key)),
+        against: held || opts.against === false || (key === null && change.kind !== "certification")
+          ? []
+          : againstOf(
+              db,
+              row.id,
+              row.from_source,
+              change,
+              key === null ? [] : nodesOf(db, change, key, facts),
+              (waitingByName.get(nameKey(change)) ?? []).filter((other) =>
+                change.kind === "certification"
+                  ? sameSuggestionIdentity(change, other.change, facts)
+                  : scopeless(change) || scopeless(other.change) || other.key === key,
+              ),
+            ),
       });
     }
     if (items.length > limit) return { items: items.slice(0, limit), next: `s${items[limit - 1]!.id}` };

@@ -18,6 +18,7 @@ import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError,
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
+import { letGoOfMarks } from "./hardly-shown.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
@@ -488,6 +489,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
         const check = new DatabaseSync(twinFile, { readOnly: true });
         try {
           assertTwin(check, twinFile);
+          letGoOfMarks(home, check, work.links);
         } finally {
           check.close();
         }

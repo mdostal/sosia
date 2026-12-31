@@ -31,6 +31,7 @@ import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPat
 
 import { cleanupBackupLeftovers, pinned, unlinked } from "./backup-leftovers.ts";
 import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
+import { stopSpeechSetup } from "./material/speech-setup.ts";
 
 export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
 export const BACKUP_FORMAT = 1;
@@ -541,6 +542,7 @@ export async function restoreBackup(input: {
     }
 
     // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
+    await stopSpeechSetup(home);
     assertSoundIdle(home);
     cleanSoundScratch(home);
     const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json" && name !== "speech.bin" && name !== "tools");

@@ -16,7 +16,7 @@ import { isStepCount, streamText, tool, type LanguageModel, type ModelMessage } 
 import { z } from "zod";
 
 import { checkDraftClaims, hasWords, LINKS, sentences, type LinkLook } from "../draft/claims.ts";
-import { find, open, prove, status } from "../twin.ts";
+import { find, open, prove, status, statusWithin } from "../twin.ts";
 import { answeredBy, explain, ModelError, type ModelErrorCode } from "./client.ts";
 import type { ModelSetting } from "./config.ts";
 import { forModel, NOT_ON_FILE, type ForModel, type Passage, type SideOf } from "./for-model.ts";
@@ -69,7 +69,7 @@ export interface ChatSide {
 export function systemFor(side?: ChatSide, opts: { draft?: boolean } = {}): string {
   const draft = opts.draft ? [DRAFT] : [];
   if (!side) return [SYSTEM, ...draft].join("\n");
-  const lines = [SYSTEM, ...draft, `This chat is in one side of the owner's life: ${side.name}. You only see what belongs to it, skills from every side, and what the owner let cross.`, `When a skill's proof is in another side, say so in the app's words and never guess what it is.`];
+  const lines = [SYSTEM, ...draft, `This chat is in one side of the owner's life: ${side.name}. You only see what belongs to it, skills this side may see, and what the owner let cross.`, `When a skill's proof is in another side, say so in the app's words and never guess what it is.`];
   if (side.tone.trim()) lines.push(`The owner's tone rules for this side, which never override the rules above:\n${side.tone.trim()}`);
   if (opts.draft) lines.push(`Write the draft for this side: ${side.name}.`);
   return lines.join("\n");
@@ -200,11 +200,13 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
       } catch {
         return { error: "That is not a link to the twin." };
       }
-      if (!result) return { error: "Nothing is stored under that link." };
+      if (!result || limit?.(link) === "hidden") return { error: "Nothing is stored under that link." };
       return record("open", forModel({ tool: "open", result }, limit));
     },
-    prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill) }, limit)),
-    status: () => record("status", forModel({ tool: "status", result: status(db) })),
+    prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill, limit), requestedSkill: skill }, limit)),
+    status: () => {
+      return record("status", forModel({ tool: "status", result: limit ? statusWithin(db, limit) : status(db) }));
+    },
   };
 
   let text = "";

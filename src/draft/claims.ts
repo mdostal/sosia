@@ -126,6 +126,7 @@ export function lookInTwin(db: DatabaseSync, limit?: SideOf): (link: string) => 
     const where = limit?.(link);
     if (where === "elsewhere") return { state: "elsewhere" };
     if (where === "unsided") return { state: "waiting" };
+    if (where === "hidden") return { state: "unknown" };
     let result: ReturnType<typeof open>;
     try {
       result = open(db, link);

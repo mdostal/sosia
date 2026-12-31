@@ -26,7 +26,7 @@ const squeeze = (text: string): string => ` ${keyTokens(foldText(text)).join(" "
 const QUOTE_MIN = 24;
 
 export interface Plan {
-  documents: Array<{ id: number; file: string | null; text: string }>;
+  documents: Array<{ id: number; hash: string; file: string | null; text: string }>;
   episodes: Array<{ id: number; file: string | null; body: string }>;
   /** The source links, here: `sosia:document/<id>`, `sosia:recording/<id>`. */
   links: string[];
@@ -57,7 +57,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   const links = [...documents.map((row) => `sosia:document/${row.id}`), ...episodes.map((row) => `sosia:recording/${row.id}`)];
   const episodeSources = new Set(episodes.map((row) => `episode:${row.source}:${row.external_id}`));
   const result: Plan = {
-    documents: documents.map((row) => ({ id: Number(row.id), file: row.file, text: row.text })),
+    documents: documents.map((row) => ({ id: Number(row.id), hash: row.hash, file: row.file, text: row.text })),
     episodes: episodes.map((row) => ({ id: Number(row.id), file: row.file_path ?? null, body: row.body })),
     links,
     evidence: new Set(),
@@ -205,7 +205,11 @@ export function apply(db: DatabaseSync, p: Plan): void {
     if (hasTable(db, "consolidation_proposals") && hasColumn(db, "consolidation_proposals", "episode_id")) run("DELETE FROM consolidation_proposals WHERE episode_id = ?", episode.id);
     run("DELETE FROM episodes WHERE id = ?", episode.id);
   }
-  for (const document of p.documents) run("DELETE FROM documents WHERE id = ?", document.id);
+  for (const document of p.documents) {
+    // A page's address and a copy's mark are kept under the document's hash: they go with it.
+    for (const mark of ["page-url:", "gigradar-copy:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
+    run("DELETE FROM documents WHERE id = ?", document.id);
+  }
   if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) for (const link of p.links) run("DELETE FROM career_facets WHERE source = ? OR substr(source, 1, ?) = ?", link, link.length + 1, `${link}#`);
   if (hasTable(db, "find_index")) {
     const drop = db.prepare("DELETE FROM find_index WHERE link = ?");

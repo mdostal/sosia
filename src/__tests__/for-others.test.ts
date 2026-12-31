@@ -317,8 +317,9 @@ describe("choices.db, format 2", () => {
     expect((read.prepare("SELECT name FROM sides").all() as Array<{ name: string }>).map((row) => row.name)).toEqual(["Work"]);
     expect(read.prepare("SELECT count(*) AS n FROM source_seen").get()).toEqual({ n: 0 });
     expect(read.prepare("SELECT count(*) AS n FROM public_copies").get()).toEqual({ n: 0 });
+    expect(read.prepare("SELECT count(*) AS n FROM side_asks").get()).toEqual({ n: 0 });
     read.close();
-    expect(CHOICES_FORMAT).toBe(4);
+    expect(CHOICES_FORMAT).toBe(5);
   });
 });
 

@@ -181,6 +181,10 @@ export interface FactRow {
   fresh: Freshness;
   evidence: number;
   held: number;
+  life?: "work" | "outside" | "both" | null;
+  lifeWords?: string;
+  years?: number | null;
+  practiceWords?: string | null;
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */
@@ -356,7 +360,7 @@ export interface Opened {
   name?: string;
   note?: string | null;
   lineCount?: number;
-  lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
+  lines?: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
 }
 
 /** What forgetting a source takes with it (so-16), shown before anything goes. */
@@ -558,6 +562,8 @@ export interface Side {
   id: number;
   name: string;
   tone: string;
+  /** What the owner said the side is about; null or left out while not said. */
+  asks?: "work" | "outside" | null;
 }
 
 /** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
@@ -609,6 +615,8 @@ export interface SidesView {
   waiting: number;
   waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
   pieces: Array<{ link: string; title: string; side: number; from: "piece" | "source"; crosses: number[] }>;
+  /** Marked skills and projects let into a side their mark keeps them out of. */
+  letIn?: Array<{ link: string; title: string; life: "work" | "outside" | "both"; crosses: number[] }>;
   again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
 }
 
@@ -623,6 +631,9 @@ export interface PieceSide {
   again: boolean;
   skill: boolean;
   crosses: number[];
+  life?: "work" | "outside" | "both" | null;
+  /** The sides its mark keeps it out of, unless the owner lets it in. */
+  keptOutOf?: number[];
 }
 
 /** GET /api/sides/sources/:source: a page of one source's pieces. */
@@ -676,6 +687,7 @@ export interface AddedDocument {
   link: string;
   id: number;
   name: string;
+  url?: string | null;
   addedAt: string;
   note: "no text" | "pictures only" | null;
   lineCount: number;
@@ -695,6 +707,20 @@ export interface AddedRecording {
   onTheMap: string[];
 }
 export type AddedItem = AddedDocument | AddedRecording;
+
+export type AddedPage = {
+  as: "document";
+  link: string;
+  id: number;
+  name: string;
+  url: string;
+  fetchedAt: string;
+  added: boolean;
+  lines: number;
+  pages: null;
+  note: null;
+  text: string;
+};
 
 /** What adding one file or one paste gave back. */
 export type Added =
@@ -728,7 +754,7 @@ export interface OpenedDocument {
   date: string;
   note: string | null;
   lineCount: number;
-  lines: Array<{ link: string; line: number; here: boolean; text: string }>;
+  lines: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
 }
 
 /** The folders Sosia reads new material from, and the folders it never opens (so-09). */
@@ -747,6 +773,23 @@ export interface SyncReport {
   skipped: number;
   failed: Array<{ name: string; why: string }>;
   missing: number;
+}
+
+/** Notes from another program (story rt-20): opaque IDs, titles and dates only until ticked. */
+export interface NoteListing {
+  id: string;
+  title: string;
+  date: string;
+}
+export interface NotesFolderList {
+  notes: NoteListing[];
+}
+export interface ReadNotesOutcome {
+  program: string;
+  read: Array<{ id: string; title: string; link: string; documentId: number; added: boolean; suggested: number; seen: number }>;
+  skipped: Array<{ id: string; title: string; reason: string }>;
+  suggested: number;
+  seen: number;
 }
 
 /** GET /api/public (src/public-copy.ts): what a public copy would hold, what stays out, and the copies already made (ap-30). */
@@ -802,7 +845,7 @@ export interface PublicPlan {
   about: PublicAbout;
   skills: PublicSkill[];
   pieces: PublicPiece[];
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number; outsideWork?: number };
   /** Skills and facts that would go once the owner says yes to them. */
   waiting: PublicItem[];
   changes: {
@@ -921,5 +964,29 @@ export interface IntakeStatus {
   file: string | null;
   at: number;
   report: SyncReport | null;
+  error: string | null;
+}
+
+export interface SpeechSetupItem {
+  id: "whisper" | "model" | "ffmpeg";
+  name: string;
+  url: string;
+  source: string;
+  sizeBytes: number;
+  licence: string;
+  sha256: string;
+  installed: boolean;
+}
+
+export interface SpeechSetupStatus {
+  ready: boolean;
+  platform: string;
+  arch: string;
+  toolsDir: string;
+  items: SpeechSetupItem[];
+  totalBytes: number;
+  manualSteps: string[];
+  running: boolean;
+  stage: string | null;
   error: string | null;
 }

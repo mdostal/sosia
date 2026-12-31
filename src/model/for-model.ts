@@ -28,7 +28,8 @@ type StatusResult = ReturnType<typeof status>;
 export type DoorCall =
   | { tool: "find"; result: readonly Hit[] }
   | { tool: "open"; result: OpenResult }
-  | { tool: "prove"; result: ProveResult }
+  /** `requestedSkill`: the name as it was asked, given back when the skill itself may not be told. */
+  | { tool: "prove"; result: ProveResult; requestedSkill?: string }
   | { tool: "status"; result: StatusResult };
 
 /** prove() as a model sees it: the four separate values and the counts, never mixed. Its words come as passages. */
@@ -60,10 +61,11 @@ export interface ForModel {
 
 /**
  * Where a link stands for the side a chat is in (so-17): here, in another
- * side, or waiting for a side. Kept as a plain function so this file stays
- * free of any store; `sideLimit()` in sides.ts makes one.
+ * side, waiting for a side, or hidden: the owner marked it as another part of
+ * life (rt-21), so nothing says it is there, not even a count. Kept as a
+ * plain function so this file stays free of any store; `sideLimit()` in sides.ts makes one.
  */
-export type SideOf = (link: string) => "here" | "elsewhere" | "unsided";
+export type SideOf = (link: string) => "here" | "elsewhere" | "unsided" | "hidden";
 
 /** The app's words for a skill whose proof is in another side. They never name the piece. */
 export const IN_ANOTHER_SIDE = "Its proof is in another side of your life.";
@@ -218,6 +220,8 @@ export function forModel(call: DoorCall, limit?: SideOf): ForModel {
     return counted.get(piece)!;
   };
   const answer = all.answer;
+  // The same answer as for a skill nobody ever told Sosia about, in the asker's own words. A withdrawn one has its link only in the result.
+  if (call.tool === "prove" && call.result.answer !== "unknown" && limit(call.result.link) === "hidden") return { answer: { skill: call.requestedSkill ?? "", answer: "unknown", say: NOT_ON_FILE }, passages: [], left };
   if (answer?.evidence) {
     const before = left.elsewhere;
     answer.evidence = answer.evidence.filter((item) => once(item.link));
