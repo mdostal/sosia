@@ -20,10 +20,14 @@ export function lifeWords(mark: LifeMark | null): string {
   return NOT_SAID;
 }
 
-/** A work or outside ask leaves out only an explicit other mark. No mark is not a no. Both is on either side. */
+/**
+ * Whether something with this mark shows where `asks` is what the owner said the place is about.
+ * No mark is not a no, and both shows anywhere. While the owner has not said what a place is about,
+ * it may be work, so what is marked outside work only stays out of it.
+ */
 export function shownOn(mark: LifeMark | null, asks: "work" | "outside" | null): boolean {
-  if (!asks || !mark || mark === "both") return true;
-  return mark === asks;
+  if (!mark || mark === "both") return true;
+  return mark === (asks ?? "work");
 }
 
 const yearOf = (text: string | null | undefined): number | null => {
@@ -38,10 +42,6 @@ export interface Practice {
   words: string | null;
 }
 
-/**
- * Years and last use from what was done. `pieces` are projects, courses and the like, never roles or employers.
- * A job's dates passed in by mistake are ignored: this function does not read titles or roles.
- */
 /** A checked calendar date, or a year. Invalid months and days are refused. */
 export function checkedDate(text: string): string | null {
   const year = /^(\d{4})$/.exec(text.trim());
@@ -54,6 +54,7 @@ export function checkedDate(text: string): string | null {
   return at.getUTCFullYear() === Number(day[1]) && at.getUTCMonth() === Number(day[2]) - 1 && at.getUTCDate() === Number(day[3]) ? `${day[1]}-${day[2]}-${day[3]}` : null;
 }
 
+/** Years and last use from what was done. `pieces` are projects, courses and the like: the caller never passes a role or an employer. */
 export function practiceSpan(
   node: { validFrom: string | null; validTo: string | null; lastPracticedAt: string | null; attributes: Record<string, unknown> },
   pieces: ReadonlyArray<{ from: string | null; to: string | null }>,

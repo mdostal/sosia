@@ -117,7 +117,7 @@ export interface Plan {
   skills: PublicSkill[];
   pieces: PublicPiece[];
   /** How many pieces stay out, and why. Only numbers. */
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number; outsideWork: number };
   /** Skills and facts that would go once the owner says yes to them. */
   waiting: PlanItem[];
   /** What differs from the last copy made; null before the first. */
@@ -230,7 +230,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const unnamed = unnamedClients(db, choices);
   const scrub = (text: string): string => scrubText(text, unnamed);
   const owner = ownerNames(db);
-  const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0 };
+  const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0, outsideWork: 0 };
   const waiting: PlanItem[] = [];
   out.held =
     Number((db.prepare("SELECT count(*) AS n FROM held_evidence").get() as { n: number }).n) +
@@ -245,7 +245,12 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const marked = new Map<string, PieceInfo>();
   for (const link of allPieces(db)) {
     const info = infoOf(db, link, mirror);
-    if (!info || hiddenFromWork(db, choices, link)) continue;
+    if (!info) continue;
+    // Whoever reads the copy may ask for work: what is marked outside work goes only when the owner let it into a side about work.
+    if (hiddenFromWork(db, choices, link)) {
+      out.outsideWork += 1;
+      continue;
+    }
     const mark = markOf(info, pieceSeen(choices, link), bySource);
     if (mark === "public") marked.set(link, info);
     else out[mark] += 1;
@@ -318,7 +323,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const nodes = db.prepare(`SELECT id, kind, name FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${SKILL_KINDS.map(() => "?").join(", ")}) ORDER BY name, id`).all(...SKILL_KINDS) as Array<{ id: number; kind: string; name: string }>;
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
-    if (visible(link) === "private") continue;
+    if (visible(link) === "private" || hiddenFromWork(db, choices, link)) continue;
     const r = prove(db, node.name);
     if (r.answer !== "proven" && r.answer !== "not proven yet") continue;
     if (r.link !== link) continue;

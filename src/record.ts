@@ -20,7 +20,7 @@ import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
-import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
@@ -816,45 +816,40 @@ function waitingFact(db: DatabaseSync, nodeId: number): { id: number; name: stri
   return { id: Number(node.id), name: node.name };
 }
 
+const MARKED = new Set(["skill", "project", "concept", "methodology"]);
+const LIFE_KEYS = ["life", "since", "sinceOwn", "sinceWords"] as const;
+
+/**
+ * What the owner says of one skill or project, in one write: its mark (null: not said), and since when they do it
+ * (null: not said). Their words and the date read from them are kept apart, and are no last use.
+ */
+export function sayOfFact(home: string, nodeId: number, says: { life?: LifeMark | null; since?: string | null }, opts: { now?: string } = {}): { link: string } {
+  const said = says.since?.trim();
+  const today = (opts.now ?? new Date().toISOString()).slice(0, 10);
+  let since: Record<string, unknown> = {};
+  if (says.since !== undefined && says.since !== null) {
+    const date = checkedDate(/(?<![\d-])\d{4}(?:-\d{2}(?:-\d{2})?)?(?![\d-])/.exec(said!)?.[0] ?? "");
+    if (!date || date < "1900" || date > today) throw new DecisionError("decided", "Say a year that has begun, such as 2009");
+    since = { since: date, sinceOwn: true, sinceWords: said };
+  }
+  return write(home, (db) => {
+    const node = getCareerNode(nodeId, { db });
+    if (!node || node.invalidatedAt) throw new DecisionError("not_found", "That fact is not here");
+    if (!MARKED.has(node.kind)) throw new DecisionError("decided", "Only a skill or a project takes this mark");
+    const gone = [...(says.life !== undefined ? ["life"] : []), ...(says.since !== undefined ? ["since", "sinceOwn", "sinceWords"] : [])];
+    const attributes = { ...Object.fromEntries(Object.entries(node.attributes).filter(([key]) => !gone.includes(key))), ...(says.life ? { life: says.life } : {}), ...since };
+    db.prepare("UPDATE career_nodes SET attributes = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(attributes), new Date().toISOString(), node.id);
+    return { link: `sosia:fact/${node.id}` };
+  });
+}
+export const setLifeMark = (home: string, nodeId: number, life: LifeMark | null): { link: string } => sayOfFact(home, nodeId, { life });
+export const saySince = (home: string, nodeId: number, since: string | null): { link: string } => sayOfFact(home, nodeId, { since });
+
 /**
  * The owner's yes to a fact that waits (one a document or an import put in
  * the record without their yes). It covers the fact as it stands: its level
  * and the evidence attached. "The owner said it" is added with the date.
  */
-const MARKED = new Set(["skill", "project", "concept", "methodology"]);
-const LIFE_KEYS = ["life", "since", "sinceOwn", "sinceWords"] as const;
-
-function writeAttributes(db: DatabaseSync, id: number, attributes: Record<string, unknown>): void {
-  db.prepare("UPDATE career_nodes SET attributes = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(attributes), new Date().toISOString(), id);
-}
-
-/** The owner's mark on the node that was given. Null means not said. Never by name, never a second node. */
-export function setLifeMark(home: string, nodeId: number, life: "work" | "outside" | "both" | null): { link: string } {
-  return write(home, (db) => {
-    const node = getCareerNode(nodeId, { db });
-    if (!node || node.invalidatedAt) throw new DecisionError("not_found", "That fact is not here.");
-    if (!MARKED.has(node.kind)) throw new DecisionError("decided", "Only a skill or a project takes this mark.");
-    const attributes = { ...node.attributes };
-    if (life === null) delete attributes.life;
-    else attributes.life = life;
-    writeAttributes(db, node.id, attributes);
-    return { link: `sosia:fact/${node.id}` };
-  });
-}
-
-/** The owner's own words, and the checked date, kept apart. Not a last use. An unknown end is not today. */
-export function saySince(home: string, nodeId: number, words: string): { link: string } {
-  const said = words.trim();
-  const date = checkedDate(said) ?? checkedDate((/\b(\d{4}(?:-\d{2}(?:-\d{2})?)?)\b/.exec(said) ?? [])[1] ?? "");
-  if (!date) throw new DecisionError("decided", "Say a year, such as 2009.");
-  return write(home, (db) => {
-    const node = getCareerNode(nodeId, { db });
-    if (!node || node.invalidatedAt) throw new DecisionError("not_found", "That fact is not here.");
-    writeAttributes(db, node.id, { ...node.attributes, sinceWords: said, since: date, sinceOwn: true });
-    return { link: `sosia:fact/${node.id}` };
-  });
-}
-
 export function sayYesToFact(home: string, nodeId: number, opts: { now?: string } = {}): { link: string } {
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {

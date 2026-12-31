@@ -8,7 +8,6 @@
 // The reading is plain words, not a model: a level word next to a name, or
 // "all of them". Whatever it cannot read for sure stays waiting, and the
 // read-back shows the owner exactly what it understood.
-import { OUTSIDE_QUESTIONS } from "./interview/next.ts";
 import { factIdentities } from "./suggestion-identity.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -150,19 +149,7 @@ const QUESTION: Record<Asks, string> = {
 };
 
 /** The talk at `skip` (0 is the first), or null when nothing waits there. Reads only. */
-export function outsideTalk(): Talk {
-  return {
-    asks: "yes",
-    question: OUTSIDE_QUESTIONS.join(" "),
-    items: OUTSIDE_QUESTIONS.map((name, index) => ({ kind: "skill", name, ids: [-(index + 1)], suggested: [], passages: [] })),
-    skip: 0,
-    talks: 1,
-    left: OUTSIDE_QUESTIONS.length,
-  };
-}
-
-export function nextTalk(db: DatabaseSync, opts: { skip?: number; topic?: "outside" } = {}): Talk | null {
-  if (opts.topic === "outside") return outsideTalk();
+export function nextTalk(db: DatabaseSync, opts: { skip?: number } = {}): Talk | null {
   const groups = waitingGroups(db);
   const all = talks(groups);
   const skip = Math.max(0, Math.trunc(opts.skip ?? 0));

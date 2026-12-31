@@ -23,11 +23,9 @@ import {
   type CareerNode,
   type CareerNodeKind,
   type FluencyTier,
-  lifeOf,
 } from "./graph/index.ts";
-import { hiddenFromWork } from "./sides.ts";
-import { openChoices } from "./choices.ts";
-import path from "node:path";
+import type { SideOf } from "./model/for-model.ts";
+import { factsHiddenFromWork } from "./sides.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -380,37 +378,23 @@ export function proveNode(db: DatabaseSync, name: string, node: CareerNode | nul
 /** A text as padded words, so a name only matches whole words: " c++ and node.js ". */
 const asWords = (text: string): string => ` ${keyTokens(foldText(text.replace(/-/g, " "))).join(" ")} `;
 
-/** A work reader leaves out an outside-only mark unless the owner let it cross onto a work side. */
-function shownToWork(db: DatabaseSync, link: string, attributes: Record<string, unknown> | undefined): boolean {
-  if (lifeOf(attributes) !== "outside") return true;
-  const file = (db.prepare("PRAGMA database_list").all() as Array<{ file: string }>)[0]?.file;
-  if (!file) return false;
-  let choices: ReturnType<typeof openChoices> | undefined;
-  try {
-    choices = openChoices(path.dirname(file));
-    return !hiddenFromWork(db, choices, link);
-  } catch {
-    return false;
-  } finally {
-    choices?.close();
-  }
-}
-
 /**
  * The owner's skills a text names (a job listing, a question), each with what
  * prove() says about it, without its mentions. It answers about the text it is
  * given and lists nothing else: a skill shows only when the text already has
  * its whole name. Names shorter than 3 characters ("Go", "R") would match
  * ordinary words and are left out; prove() still answers them by name.
- * GigRadar asks this once Sosia owns the records (so-25).
+ * What the owner marked outside work is left out, unless they let it into a
+ * side about work. GigRadar asks this once Sosia owns the records (so-25).
  */
 export function named(db: DatabaseSync, text: string) {
   const haystack = asWords(text);
   const names = new Map<string, string>();
+  const outside = factsHiddenFromWork(db);
   for (const kind of SKILL_KINDS) {
     for (const node of listCareerNodes({ kind }, { db })) {
       const key = asWords(node.name);
-      if (!node.invalidatedAt && shownToWork(db, `sosia:fact/${node.id}`, node.attributes) && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
+      if (!node.invalidatedAt && !outside.has(node.id) && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
     }
   }
   return [...names.values()].map((name) => {
@@ -437,12 +421,14 @@ const RESUME_PASSAGE = 2000;
  *   evidence left out;
  * - `edges`: the links between those facts.
  * Withdrawn facts, and facts the owner denied or that stand disputed, are
- * left out: they back nothing. Cross-knowledge is not carried. GigRadar's
+ * left out: they back nothing. So is what the owner marked outside work and
+ * let into no side about work. Cross-knowledge is not carried. GigRadar's
  * tailored resume asks this once Sosia owns the records (so-25, PANT-4258).
  */
 export function resumeFacts(db: DatabaseSync, text: string) {
   const haystack = asWords(text);
-  const current = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt);
+  const outside = factsHiddenFromWork(db);
+  const current = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt && !outside.has(node.id));
   const stand = standings(db, current);
   const usable = current.filter((node) => {
     const answer = stand.get(node.id)?.answer;
@@ -453,13 +439,13 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   const aside = setAside(db);
   const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db })).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
 
-  const asked = usable.filter((node) => shownToWork(db, `sosia:fact/${node.id}`, node.attributes) && ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
+  const asked = usable.filter((node) => ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
   const askedIds = new Set(asked.map(({ id }) => id));
   const askedNames = asked.map(({ name }) => asWords(name));
   const linked = (id: number, to: ReadonlySet<number>) => edges.some((edge) => (edge.fromId === id && to.has(edge.toId)) || (edge.toId === id && to.has(edge.fromId)));
   const work = new Set(
     usable
-      .filter((node) => WORK_KINDS.includes(node.kind) && shownToWork(db, `sosia:fact/${node.id}`, node.attributes))
+      .filter((node) => WORK_KINDS.includes(node.kind))
       .filter((node) => linked(node.id, askedIds) || evidence.get(node.id)!.some((item) => askedNames.some((name) => asWords(item.passage).includes(name))))
       .map(({ id }) => id),
   );
@@ -474,7 +460,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   for (const edge of edges) {
     if (!work.has(edge.fromId)) continue;
     const to = byId.get(edge.toId)!;
-    if (((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) && shownToWork(db, `sosia:fact/${to.id}`, to.attributes)) facts.add(to.id);
+    if ((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) facts.add(to.id);
   }
 
   const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -531,6 +517,26 @@ export function status(db: DatabaseSync) {
   };
 }
 
+/** status() from one side: only what that side sees is counted. What is held is in no side, so only the owner hears of it. */
+export function statusWithin(db: DatabaseSync, side: SideOf): ReturnType<typeof status> {
+  const here = (kind: string, rows: Iterable<unknown>): number[] => [...(rows as Iterable<{ id: number }>)].map((row) => Number(row.id)).filter((id) => side(`sosia:${kind}/${id}`) === "here");
+  const facts = new Set(here("fact", db.prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL").iterate()));
+  const nodes = (db.prepare("SELECT id, kind, fluency_tier AS level, confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ id: number; kind: string; level: string | null; state: string }>).filter((row) => facts.has(Number(row.id)));
+  const skills = nodes.filter((row) => row.kind === "skill");
+  return {
+    ...status(db),
+    skills: skills.length,
+    skillsWithLevel: skills.filter((row) => row.level !== null && row.level !== "rusty").length,
+    facts: nodes.length,
+    factsConfirmed: nodes.filter((row) => row.state === "owner_confirmed").length,
+    factsDenied: [...deniedFacts(db)].filter((id) => facts.has(id)).length,
+    evidence: here("evidence", db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence)").iterate()).length,
+    ownPassages: (db.prepare("SELECT link FROM find_index WHERE kind = 'recording'").all() as Array<{ link: string }>).filter((row) => side(row.link) === "here").length,
+    heldEvidence: 0,
+    held: {},
+  };
+}
+
 /** The most transfers one bears() answer gives, the strongest first: an answer, not a list. */
 export const BEARS_AT_MOST = 5;
 /** What a listing asks for by name: a skill, a domain or a way of deploying. Projects, employers and roles are what the owner did. */
@@ -544,18 +550,20 @@ const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
  * by its whole key as prove() does, and gives at most BEARS_AT_MOST, those
  * with the owner's yes first. A transfer is never direct experience: the
  * caller frames it as related work. An edge whose every piece of evidence is
- * held is left out and only counted. Nothing bears is "unknown", never "no".
+ * held is left out and only counted; one with an end the owner marked outside
+ * work is left out and not counted. Nothing bears is "unknown", never "no".
  * GigRadar asks it for a draft's requirements (PANT-4259).
  */
 export function bears(db: DatabaseSync, name: string) {
-  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+  const outside = factsHiddenFromWork(db);
+  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name) && !outside.has(node.id)));
   let held = 0;
   const transfers: Array<{ from: string; fromKind: CareerNode["kind"]; link: string; fromAnswer: Standing["answer"]; to: string; edge: number; relation: string; rationale: string; confirmed: boolean }> = [];
   for (const target of targets) {
     for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
       if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;
       const from = getCareerNode(edge.fromId, { db });
-      if (!from || from.invalidatedAt || !shownToWork(db, `sosia:fact/${from.id}`, from.attributes)) continue;
+      if (!from || from.invalidatedAt || outside.has(from.id)) continue;
       const attached = listCareerEvidence({ edgeId: edge.id }, { db });
       const evidence = shown(db, attached);
       if (attached.length && !evidence.length) {

@@ -28,7 +28,7 @@ import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
-import { open, prove, status } from "./twin.ts";
+import { open, prove, status, statusWithin } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
 import { BusyError } from "./lock.ts";
 import { installedVersion } from "./app/update.ts";
@@ -135,21 +135,17 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
       ownerOr({ tool: "open", link }, () =>
         answer((db, side) => {
           const result = open(db, link);
-          return result ? forModel({ tool: "open", result }, side) : { error: "Nothing is stored under that link" };
+          return result && side?.(link) !== "hidden" ? forModel({ tool: "open", result }, side) : { error: "Nothing is stored under that link" };
         }),
       ),
   );
   server.registerTool(
     "twin_prove",
     { description: `What can be proven about one skill: level, proof 0 to 3, freshness, whether the owner confirmed it, and the evidence. "unknown" never means no. ${PRIVATE}`, inputSchema: { skill: z.string().min(1) }, annotations },
-    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill) }, side))),
+    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill), requestedSkill: skill }, side))),
   );
   server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db, side) => {
-    const raw = status(db);
-    if (!side) return forModel({ tool: "status", result: raw });
-    const rows = db.prepare("SELECT id, fluency_tier FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number; fluency_tier: string | null }>;
-    const seen = rows.filter((row) => side(`sosia:fact/${row.id}`) === "here");
-    return forModel({ tool: "status", result: { ...raw, skills: seen.length, skillsWithLevel: seen.filter((row) => row.fluency_tier !== null && row.fluency_tier !== "rusty").length } });
+    return forModel({ tool: "status", result: side ? statusWithin(db, side) : status(db) });
   })));
   // The chat's own model only answers: it gets the four reads (claude-here.ts stops at any other tool).
   if (opts.readsOnly) return server;

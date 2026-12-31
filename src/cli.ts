@@ -38,8 +38,8 @@ sosia resume <text>    the facts behind a resume for a text (a job listing): wha
 sosia bears <skill>    the transferable experience that bears on one skill or domain, with the owner's reason; never direct
 sosia status
 sosia life <id> work|outside|both|clear   the owner's mark on that fact, never guessed
-sosia since <id> <words>   the owner's own words for since when, with the date checked apart from last use
-sosia side-asks <id> work|outside|clear   what a side asks; a name is not a mark
+sosia since <id> <words>|clear   the owner's own words for since when, with the date checked apart from last use
+sosia side-asks <id> work|outside|clear   what a side is about; its name says nothing. While not said, what is outside work only stays out
 sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
@@ -302,7 +302,7 @@ async function main(): Promise<unknown> {
     if (mark !== "work" && mark !== "outside" && mark !== "both" && mark !== "clear") throw new Error("Say work, outside, both or clear.");
     return setLifeMark(home, Number(rest[0]), mark === "clear" ? null : mark);
   }
-  if (command === "since" && rest[0] && rest[1]) return saySince(home, Number(rest[0]), rest.slice(1).join(" "));
+  if (command === "since" && rest[0] && rest[1]) return saySince(home, Number(rest[0]), rest[1] === "clear" ? null : rest.slice(1).join(" "));
   if (command === "side-asks" && rest[0]) {
     const asks = rest[1];
     if (asks !== "work" && asks !== "outside" && asks !== "clear") throw new Error("Say work, outside or clear.");

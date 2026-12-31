@@ -7,35 +7,38 @@ export const sideName = (sides: Side[], id: number | null): string => (id === nu
 
 /** Where the piece is now, and why, in a few words. */
 export function pieceWhere(sides: Side[], piece: PieceSide): string {
-  if (piece.skill) return "A skill belongs to every side.";
+  if (piece.skill) {
+    const out = sides.filter((s) => piece.keptOutOf?.includes(s.id));
+    if (!out.length) return "A skill belongs to every side.";
+    return `Its mark keeps it out of ${out.map((s) => s.name).join(", ")}, unless you let it in.`;
+  }
   if (piece.again) return "It changed since you chose. Until you choose again, no side sees it.";
   if (piece.side === null) return "It waits for a side. Until then no side sees it.";
   return piece.from === "piece" ? `In ${sideName(sides, piece.side)}, its own side.` : `In ${sideName(sides, piece.side)}, as its source.`;
 }
 
 export function PieceSideChoice({ piece, label, sides, onSide, onCross }: { piece: PieceSide; label?: string; sides: Side[]; onSide: (side: number | null) => void; onCross: (side: Side, yes: boolean) => void }) {
-  if (piece.skill) return null;
+  /** A side the owner may let it into: another than its own, or one its mark keeps it out of. */
+  const others = sides.filter((s) => piece.keptOutOf?.includes(s.id) || (!piece.skill && piece.side !== null && s.id !== piece.side));
+  if (piece.skill && !others.length) return null;
   return (
     <span className="rw-do">
-      <select aria-label={label ?? `Side for ${piece.title}`} value={piece.from === "piece" && piece.side !== null ? String(piece.side) : ""} onChange={(event) => onSide(event.target.value === "" ? null : Number(event.target.value))}>
+      {!piece.skill && <select aria-label={label ?? `Side for ${piece.title}`} value={piece.from === "piece" && piece.side !== null ? String(piece.side) : ""} onChange={(event) => onSide(event.target.value === "" ? null : Number(event.target.value))}>
         <option value="">{piece.sourceSide === null ? "No side" : `As its source: ${sideName(sides, piece.sourceSide)}`}</option>
         {sides.map((s) => (
           <option key={s.id} value={s.id}>
             {s.name}
           </option>
         ))}
-      </select>
-      {piece.side !== null &&
-        sides
-          .filter((s) => s.id !== piece.side)
-          .map((s) => {
-            const yes = piece.crosses.includes(s.id);
-            return (
-              <button key={s.id} type="button" className={`o mo-press${yes ? " on" : ""}`} aria-pressed={yes} aria-label={`${s.name} may see ${piece.title}`} onClick={() => onCross(s, !yes)}>
-                {s.name} may see it
-              </button>
-            );
-          })}
+      </select>}
+      {others.map((s) => {
+        const yes = piece.crosses.includes(s.id);
+        return (
+          <button key={s.id} type="button" className={`o mo-press${yes ? " on" : ""}`} aria-pressed={yes} aria-label={`${s.name} may see ${piece.title}`} onClick={() => onCross(s, !yes)}>
+            {s.name} may see it
+          </button>
+        );
+      })}
     </span>
   );
 }

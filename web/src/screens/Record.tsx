@@ -203,7 +203,7 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
-      {open && <SourcePanel link={open} onForgotten={refresh} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} onForgotten={refresh} onChanged={refresh} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
@@ -347,12 +347,15 @@ const ProofCell = ({ fact }: { fact: FactRow }) => (
   </td>
 );
 
+/** The kinds that may be work, outside work or both. */
+const LIVED = new Set(["skill", "concept", "methodology", "project"]);
+
 const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
   <th scope="row">
     <button type="button" className="cell-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
       {fact.name}
     </button>
-    {(fact.kind === "skill" || fact.kind === "project") && fact.lifeWords && <p>{fact.lifeWords}{fact.years != null ? ` ${fact.years} years.` : ""}{fact.practiceWords ? ` ${fact.practiceWords}` : ""}</p>}
+    {LIVED.has(fact.kind) && fact.lifeWords && <p className="soft">{fact.lifeWords}{fact.years != null ? ` ${fact.years} ${fact.years === 1 ? "year" : "years"}.` : ""}{fact.practiceWords ? ` ${fact.practiceWords}` : ""}</p>}
   </th>
 );
 

@@ -28,6 +28,7 @@ import { neighbourForToken, noteAsked } from "../neighbours.ts";
 import { findKeys, letKeyGo, portunusCommand, PortunusError } from "../portunus.ts";
 
 import { connections, themes } from "../connections.ts";
+import { LIFE_MARKS } from "../graph/life.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
@@ -38,7 +39,7 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, saySince, sayYesToFact, setLifeMark, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { addPage, type PageRequest, type PageLookup } from "../material/page.ts";
@@ -423,7 +424,7 @@ function openChoicesForRequest(home: string): DatabaseSync {
 const sideId = z.number().int().positive();
 const SIDE_INPUT = {
   add: z.object({ name: z.string().max(200), tone: z.string().max(4000).optional() }),
-  change: z.object({ name: z.string().max(200).optional(), tone: z.string().max(4000).optional() }),
+  change: z.object({ name: z.string().max(200).optional(), tone: z.string().max(4000).optional(), asks: z.enum(["work", "outside"]).nullable().optional() }),
   source: z.object({ source: z.string().max(40), side: sideId.nullable() }),
   piece: z.object({ link: z.string().max(500), side: sideId.nullable() }),
   cross: z.object({ link: z.string().max(500), side: sideId, yes: z.boolean() }),
@@ -456,7 +457,7 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       db.close();
     }
   };
-  const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
+  const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], letIn: [], again: [] });
   try {
     if (pathname === "/api/sides" && req.method === "GET") return json(res, 200, view());
     if (pathname === "/api/sides/piece" && req.method === "GET") {
@@ -950,27 +951,29 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 }
 
 const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+/** What is left out stays as it is; null takes it back to not said. */
+const FactMark = z.object({ id: z.number().int().positive(), life: z.enum(LIFE_MARKS).nullable().optional(), since: z.string().trim().min(1).max(200).nullable().optional() }).strict();
 
 /**
  * POST /api/facts/{yes,no} (PANT-4410): the owner's yes or no to one fact that
  * waits, through record.ts only. A yes confirms it as it stands; a no
- * withdraws it, and it never comes back. A mirror is never written to.
+ * withdraws it, and it never comes back. POST /api/facts/life (rt-21): the
+ * owner's mark on a skill or a project, and since when they do it. A mirror is never written to.
  */
 async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
   const which = pathname.slice("/api/facts/".length);
   if (req.method !== "POST" || (which !== "yes" && which !== "no" && which !== "life")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   if (which === "life") {
-    const parsed = z.object({ id: z.number().int().positive(), life: z.enum(["work", "outside", "both"]).nullable(), since: z.string().max(200).optional() }).strict().safeParse(await readJson(req, 4096, "a mark"));
-    if (!parsed.success) return fail(res, 400, "bad_request", "That is not a mark.");
+    const said = FactMark.safeParse(await readJson(req, 4096, "a mark"));
+    if (!said.success) return fail(res, 400, "bad_request", "That is not a mark.");
+    const { id, ...says } = said.data;
     try {
-      const life = setLifeMark(opts.home, parsed.data.id, parsed.data.life);
-      const since = parsed.data.since ? saySince(opts.home, parsed.data.id, parsed.data.since) : undefined;
-      return json(res, 200, { ...life, since: since?.link ?? null });
+      return json(res, 200, sayOfFact(opts.home, id, defined(says)));
     } catch (error) {
       throw decisionError(error);
     }
   }
-  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   const parsed = FactDecision.safeParse(await readJson(req, 4096, "a decision"));
   if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one fact.");
   const { id } = parsed.data;
@@ -983,7 +986,7 @@ async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional(), topic: z.enum(["outside"]).optional() }).strict();
+const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
 
 /**
  * Story so-05, review by talking:
@@ -1009,9 +1012,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (!Number.isInteger(skip) || skip < 0) return fail(res, 400, "bad_request", "skip is a whole number from 0.");
     const db = openTwin(opts.home);
     try {
-      const topic = searchParams.get("topic");
-      if (topic !== null && topic !== "outside") return fail(res, 400, "bad_request", "topic is outside, or left out.");
-      return json(res, 200, { talk: nextTalk(db, { skip, ...(topic === "outside" ? { topic } : {}) }) });
+      return json(res, 200, { talk: nextTalk(db, { skip }) });
     } finally {
       db.close();
     }
@@ -1020,8 +1021,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   const parsed = ReviewInput.safeParse(await readJson(req, 32 * 1024, "an answer"));
   if (!parsed.success) return fail(res, 400, "bad_request", `That is not an answer: an answer is at most ${ANSWER_MAX} characters.`);
   if (mirrored()) throw decisionError(new MirrorError());
-  const { answer, skip = 0, yes, topic } = parsed.data;
-  if (topic === "outside") return json(res, 200, { readBack: { answer, store: [], unclear: [], said: "These questions are about what you do outside work. Nothing else is stored from them.", token: "" }, talk: null });
+  const { answer, skip = 0, yes } = parsed.data;
   if (yes === undefined) {
     const db = openTwin(opts.home);
     try {
@@ -2158,7 +2158,7 @@ async function handle(
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
   if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);
-  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
+  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);
