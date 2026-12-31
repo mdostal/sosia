@@ -10,7 +10,8 @@ import { startServer } from "../app/server.ts";
 const roots: string[] = [];
 afterEach(() => { for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "installed-"));
+  // Keep exact path assertions portable when the OS temp directory is an alias.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "installed-")));
   roots.push(root);
   const home = path.join(root, "empty");
   const other = path.join(root, "another folder");
