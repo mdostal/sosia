@@ -78,11 +78,16 @@ const PLAIN_COUNTS = {
   held_evidence: 2,
   held_recordings: 2,
   interviews: 0,
+  // Format 10 added these four, empty.
   owner_yes: 4,
+  paper_holds: 0,
   passages: 11,
+  piece_copy: 0,
   piece_origin: 4,
+  question_answers: 0,
   suggestions: 0,
   twin_meta: 3,
+  undone: 0,
 };
 /** The words, dates and states of the plain demo, taken at the same moment. */
 const PLAIN_WORDS = "a2fe86a7d71ee7eb5ff1070cff468069b49b90714a85fe19af11bc948c1b7a9b";
