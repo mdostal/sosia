@@ -102,7 +102,10 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   const hits = rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
   if (!kinds.length) return hits;
   // What still goes on first, then the newest.
-  const listed = db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY valid_to IS NOT NULL, valid_from DESC, id LIMIT ?`).all(...kinds, limit) as Array<{ id: number }>;
+  const listed = kinds
+    .flatMap((each) => listCareerNodes({ kind: each, current: true }, { db }))
+    .sort((a, b) => Number(a.validTo !== null) - Number(b.validTo !== null) || (b.validFrom ?? "").localeCompare(a.validFrom ?? "") || a.id - b.id)
+    .slice(0, limit);
   const facts = listed.map((row) => readHit(db, `sosia:fact/${row.id}`, "fact")).filter((hit) => hit !== null);
   const seen = new Set(facts.map((hit) => hit.link));
   return [...facts, ...hits.filter((hit) => !seen.has(hit.link))].slice(0, limit);

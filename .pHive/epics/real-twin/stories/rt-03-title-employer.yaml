@@ -1,7 +1,7 @@
 id: rt-03-title-employer
 epic: real-twin
 title: '"Title, Employer" on the timeline'
-status: pending
+status: in_review
 complexity: low
 methodology: tdd
 repo: sosia

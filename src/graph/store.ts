@@ -28,6 +28,7 @@
 // owner's database.
 import type { DatabaseSync } from "node:sqlite";
 
+import { datesOf, type FactDates } from "./dates.ts";
 import { computeFreshness, type Freshness } from "./freshness.ts";
 import {
   CONFIRMATION_STATES,
@@ -199,19 +200,39 @@ const toTemporal = (row: TemporalRow & { created_at: string }): CareerTemporal =
   confidence: row.confidence,
   confirmationState: row.confirmation_state,
 });
-const toNode = (row: NodeRow): CareerNode => ({
-  id: row.id,
-  kind: row.kind,
-  key: row.key,
-  name: row.name,
-  summary: row.summary,
-  attributes: parseAttributes(row.attributes),
-  ...toTemporal(row),
-  fluencyTier: row.fluency_tier,
-  lastPracticedAt: row.last_practiced_at,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-});
+/** A role that is linked to two or more employers may carry the words of more than one job. */
+const atSeveral = (db: DatabaseSync, id: number): boolean =>
+  Number(
+    (
+      db
+        .prepare(
+          `SELECT count(DISTINCT e.to_id) AS n FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+           WHERE e.from_id = ? AND e.relation = 'role_at' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL`,
+        )
+        .get(id) as { n: number }
+    ).n,
+  ) > 1;
+const nodeDates = (row: NodeRow, db: DatabaseSync): FactDates =>
+  datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttributes(row.attributes) }, () => row.kind === "role" && atSeveral(db, row.id));
+/** Its valid time is the stored one, or else what its source wrote (./dates.ts). The row is never changed by that. */
+const toNode = (row: NodeRow, db: DatabaseSync): CareerNode => {
+  const { from, to } = nodeDates(row, db);
+  return {
+    id: row.id,
+    kind: row.kind,
+    key: row.key,
+    name: row.name,
+    summary: row.summary,
+    attributes: parseAttributes(row.attributes),
+    ...toTemporal(row),
+    validFrom: from,
+    validTo: to,
+    fluencyTier: row.fluency_tier,
+    lastPracticedAt: row.last_practiced_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
 const toEdge = (row: EdgeRow): CareerEdge => ({
   id: row.id,
   fromId: row.from_id,
@@ -367,7 +388,7 @@ export function upsertCareerNode(input: CareerNodeInput, opts: WriteOpts = {}): 
         )
         .get(input.kind, key, name, fields.summary, fields.attributes, fields.valid_from, fields.valid_to, fields.evidence_refs, fields.confidence,
           fields.confirmation_state, fields.fluency_tier, fields.last_practiced_at, now, now, now) as NodeRow;
-      return toNode(row);
+      return toNode(row, db);
     }
     const row = db
       .prepare(
@@ -376,18 +397,27 @@ export function upsertCareerNode(input: CareerNodeInput, opts: WriteOpts = {}): 
       )
       .get(fields.summary, fields.attributes, fields.valid_from, fields.valid_to, fields.evidence_refs, fields.confidence, fields.confirmation_state,
         fields.fluency_tier, fields.last_practiced_at, now, existing.id) as NodeRow;
-    return toNode(row);
+    return toNode(row, db);
   });
 }
 
 export function getCareerNode(id: number, opts: DbOption = {}): CareerNode | null {
-  const row = open(opts).prepare("SELECT * FROM career_nodes WHERE id = ?").get(id) as NodeRow | undefined;
-  return row ? toNode(row) : null;
+  const db = open(opts);
+  const row = db.prepare("SELECT * FROM career_nodes WHERE id = ?").get(id) as NodeRow | undefined;
+  return row ? toNode(row, db) : null;
+}
+
+/** When a node was true, whether it goes on, and whether that was read from the source's own words. */
+export function careerNodeDates(id: number, opts: DbOption = {}): FactDates | null {
+  const db = open(opts);
+  const row = db.prepare("SELECT * FROM career_nodes WHERE id = ?").get(id) as NodeRow | undefined;
+  return row ? nodeDates(row, db) : null;
 }
 
 export function findCareerNode(kind: CareerNodeKind, name: string, opts: DbOption = {}): CareerNode | null {
-  const row = open(opts).prepare("SELECT * FROM career_nodes WHERE kind = ? AND key = ?").get(kind, careerNodeKey(kind, name)) as NodeRow | undefined;
-  return row ? toNode(row) : null;
+  const db = open(opts);
+  const row = db.prepare("SELECT * FROM career_nodes WHERE kind = ? AND key = ?").get(kind, careerNodeKey(kind, name)) as NodeRow | undefined;
+  return row ? toNode(row, db) : null;
 }
 
 /**
@@ -421,7 +451,7 @@ export function listCareerNodes(filter: { kind?: CareerNodeKind } & TemporalFilt
   const rows = (filter.kind
     ? db.prepare("SELECT * FROM career_nodes WHERE kind = ? ORDER BY name COLLATE NOCASE").all(filter.kind)
     : db.prepare("SELECT * FROM career_nodes ORDER BY kind, name COLLATE NOCASE").all()) as unknown as NodeRow[];
-  return rows.map(toNode).filter((node) => matchesTemporal(node, filter));
+  return rows.map((row) => toNode(row, db)).filter((node) => matchesTemporal(node, filter));
 }
 
 /**
@@ -442,7 +472,7 @@ export function invalidateCareerNode(id: number, input: { supersededBy?: number 
       .prepare("UPDATE career_nodes SET invalidated_at = COALESCE(invalidated_at, ?), updated_at = ? WHERE id = ? RETURNING *")
       .get(now, now, id) as NodeRow | undefined;
     if (!row) throw new Error(`No career node with id ${id}`);
-    return toNode(row);
+    return toNode(row, db);
   });
 }
 

@@ -66,7 +66,13 @@ const longDay = (iso: string) => {
   if (w.known === 2) return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 };
-const rangeOf = (fact: FactRow) => `from ${longDay(fact.validFrom!)}${fact.validTo ? ` to ${longDay(fact.validTo)}` : "; the end is not on file"}`;
+const rangeOf = (fact: FactRow) => `from ${longDay(fact.validFrom!)}${fact.validTo ? ` to ${longDay(fact.validTo)}` : fact.end === "ongoing" ? ", still going" : "; the end is not on file"}`;
+/** "Title, Employer", as drawn. The title alone when no employer is on file, or when it names the employer itself. */
+function nameOf(fact: FactRow): string {
+  const said = fact.name.toLowerCase();
+  const at = fact.kind === "role" ? fact.employers.filter((name) => !said.includes(name.toLowerCase())) : [];
+  return [fact.name, ...at].join(", ");
+}
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const sourceSays = (m: Moment) => (m.source.startsWith("sosia:recording/") ? "a recording" : m.source);
 
@@ -115,10 +121,13 @@ function step(scale: Scale, focus: number, by: number): number {
 interface Bar {
   fact: FactRow;
   start: number;
-  /** Null when the end is not on file: the bar runs to the edge and says so. */
+  /** Null when it still goes on, or when the end is not on file: the bar runs to the edge and says which. */
   end: number | null;
   lane: number;
 }
+
+/** No end on file. A bar the source calls current has a plain edge instead. */
+const openEnd = (bar: Bar) => bar.end === null && bar.fact.end !== "ongoing";
 
 function barsOf(did: FactRow[]): { bars: Bar[]; undated: FactRow[] } {
   const undated: FactRow[] = [];
@@ -335,7 +344,7 @@ function Drawn(props: DrawnProps) {
       )}
       {notDrawn.length > 0 && (
         <p className="soft">
-          {notDrawn.length.toLocaleString("en")} of what you did has no date, so it is not drawn: {notDrawn.map((f) => f.name).join(", ")}.
+          {notDrawn.length.toLocaleString("en")} of what you did has no date, so it is not drawn: {notDrawn.map(nameOf).join("; ")}.
         </p>
       )}
       <div className="tl-below">
@@ -484,14 +493,14 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
             const id = `tl-bar-${bar.fact.link.replace(/\W/g, "-")}`;
             const range = rangeOf(bar.fact);
             return (
-              <g key={bar.fact.link} className={bar.end === null ? "tl-bar tl-open" : "tl-bar"}>
-                <title>{`${bar.fact.name}, ${range}`}</title>
+              <g key={bar.fact.link} className={openEnd(bar) ? "tl-bar tl-open" : "tl-bar"}>
+                <title>{`${nameOf(bar.fact)}, ${range}`}</title>
                 <clipPath id={id}>
                   <rect x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} />
                 </clipPath>
                 <rect className="job" x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} rx="4" />
                 <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={`url(#${id})`}>
-                  {bar.fact.name}
+                  {nameOf(bar.fact)}
                 </text>
               </g>
             );
@@ -590,8 +599,8 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
                 <td>
                   {bars
                     .filter((b) => b.start < p.end && (b.end === null || b.end > p.start))
-                    .map((b) => b.fact.name)
-                    .join(", ")}
+                    .map((b) => nameOf(b.fact))
+                    .join("; ")}
                 </td>
                 {counts.map((c, row) => (
                   <td key={ribbons[row]!.link}>{c[i]}</td>
@@ -647,8 +656,8 @@ function PeriodList({ ribbons, bars, win, scale, units, theme, picked, onTheme, 
                   <h3 className="tl-list-lab">What you did</h3>
                   <ul className="tl-list-did">
                     {did.map((b) => (
-                      <li key={b.fact.link} className={b.end === null ? "tl-open" : undefined}>
-                        <span className="fact-name">{b.fact.name}</span> <span className="soft">{rangeOf(b.fact)}</span>
+                      <li key={b.fact.link} className={openEnd(b) ? "tl-open" : undefined}>
+                        <span className="fact-name">{nameOf(b.fact)}</span> <span className="soft">{rangeOf(b.fact)}</span>
                       </li>
                     ))}
                   </ul>

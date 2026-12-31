@@ -455,7 +455,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
   );
 }
 
-const span = (fact: FactRow): string => (fact.validFrom || fact.validTo ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? "now"}` : "Not on file");
+const span = (fact: FactRow): string => (fact.validFrom || fact.validTo ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? (fact.end === "ongoing" ? "still going" : "end not on file")}` : "Not on file");
 
 function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
   const { rows, more, arranged } = useFacts(kind, tools, failed);

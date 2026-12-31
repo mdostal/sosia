@@ -241,3 +241,16 @@ SCALE ASSESSMENT:
 ```
 
 SCOPE_CLASS: multi-epic
+
+## 9. The Owner's Answers (2026-12-30)
+
+1. **Yes**, the twin owns its records now, with 14 days to go back.
+2. **Yes**, GigRadar's marks say "GigRadar says you confirmed this" until the owner taps yes.
+3. **Yes**, readable copies of the resumes.
+
+And more than was asked: everything the owner has is to go in, for the full history. A large folder of old resumes and job history beside GigRadar, recordings with their sound, video, documents, and old certificates. This adds to C and D:
+
+- **The folder beside GigRadar is a source of its own.** An intake reads it directly, old Word and OpenDocument files too. The same content in two places counts once. Resumes that a program tailored are kept apart: they repeat a base and are no new source.
+- **A certificate is its own dated thing**: its name, who gave it, when, and when it ran out. It backs a skill as evidence and never sets the skill's age. Today certificates are lost inside skills.
+- **Sound and video** are kept in the archive and written out on this computer. Other people's words in them follow the rules for recordings.
+- **The owner cleans up afterwards.** So D's cards come right after the intake, employers first.

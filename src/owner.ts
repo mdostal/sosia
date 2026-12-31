@@ -4,7 +4,7 @@
 // back only when the owner asks for them on purpose (`show`).
 import type { DatabaseSync } from "node:sqlite";
 
-import { careerNodeKey, computeFreshness, getCareerNode, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type Freshness } from "./graph/index.ts";
+import { careerNodeDates, careerNodeKey, computeFreshness, getCareerNode, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES } from "./index-recordings.ts";
@@ -55,6 +55,12 @@ export interface FactRow {
   withdrawn: boolean;
   validFrom: string | null;
   validTo: string | null;
+  /** "ongoing" only when the source says so; "unknown" when no end is on file. */
+  end: FactDates["end"];
+  /** True when a date here was read from the source's own words ("Mar 2019"), not stored. */
+  datesRead: boolean;
+  /** The employers this role was at or this project belongs to, by links that still hold. */
+  employers: string[];
   lastPracticedAt: string | null;
   /** How far it stands, as prove() says it: proof, what that proof means and the answer. Never one number. */
   proof: Proof;
@@ -65,6 +71,20 @@ export interface FactRow {
   /** Evidence on the fact itself that may be shown, and how many pieces are held. */
   evidence: number;
   held: number;
+}
+
+/** The employers of each fact, in one read. A withdrawn link or employer names nobody. */
+function employersOf(db: DatabaseSync, ids: number[]): Map<number, string[]> {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+       WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL
+       ORDER BY e.id`,
+    )
+    .all(JSON.stringify(ids)) as Array<{ id: number; name: string }>;
+  const found = new Map<number, string[]>();
+  for (const { id, name } of rows) found.set(id, [...(found.get(id) ?? []), name]);
+  return found;
 }
 
 /** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes that the owner has not denied. `text`: in the name or summary. */
@@ -89,7 +109,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   }
   const rows = db
     .prepare(
-      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.valid_from, n.valid_to, n.last_practiced_at,
+      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at,
          (SELECT count(*) FROM career_evidence e WHERE e.target = 'node:' || n.id AND e.id NOT IN (SELECT evidence_id FROM held_evidence)) AS shown,
          (SELECT count(*) FROM career_evidence e WHERE e.target = 'node:' || n.id AND e.id IN (SELECT evidence_id FROM held_evidence)) AS held
        FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id LIMIT ?`,
@@ -102,8 +122,6 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     fluency_tier: FluencyTier | null;
     confirmation_state: ConfirmationState;
     invalidated_at: string | null;
-    valid_from: string | null;
-    valid_to: string | null;
     last_practiced_at: string | null;
     shown: number;
     held: number;
@@ -111,8 +129,10 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   const nodes = rows.slice(0, limit).flatMap((row) => getCareerNode(row.id, { db }) ?? []) as CareerNode[];
   const standing = standings(db, nodes);
   const now = new Date();
+  const employers = employersOf(db, rows.map((row) => row.id));
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
+    const dates = careerNodeDates(row.id, { db })!;
     const proof = stands?.proof ?? 0;
     return {
       link: `sosia:fact/${row.id}`,
@@ -123,13 +143,16 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
       withdrawn: row.invalidated_at !== null,
-      validFrom: row.valid_from,
-      validTo: row.valid_to,
+      validFrom: dates.from,
+      validTo: dates.to,
+      end: dates.end,
+      datesRead: dates.read,
+      employers: employers.get(row.id) ?? [],
       lastPracticedAt: row.last_practiced_at,
       proof,
       proofMeans: PROOF_MEANS[proof],
       answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
-      fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: row.valid_to }, now),
+      fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: dates.to }, now),
       evidence: Number(row.shown),
       held: Number(row.held),
     };
