@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { CAREER_EVIDENCE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
-import { assertTwin, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, AUTO_TABLES, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
@@ -79,6 +79,14 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record
       setMeta(db, "twin_id", randomBytes(16).toString("hex"));
       return {twin_meta: 1};
     }
+  },
+  // 9 (rt-27): automatic acceptance log, rounds and ratings. Existing yeses stay the owner's.
+  8: (db) => {
+    if (!(db.prepare("PRAGMA table_info(suggestions)").all() as Array<{ name: string }>).some((column) => column.name === "accepted_by")) {
+      db.exec("ALTER TABLE suggestions ADD COLUMN accepted_by TEXT CHECK (accepted_by IS NULL OR accepted_by IN ('owner', 'auto'))");
+    }
+    db.exec("UPDATE suggestions SET accepted_by = 'owner' WHERE state = 'yes' AND accepted_by IS NULL");
+    db.exec(AUTO_TABLES);
   },
 };
 

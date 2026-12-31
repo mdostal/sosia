@@ -3,7 +3,7 @@
 Read `docs/ARCHITECTURE.md` before changing anything under `src/`.
 
 - **No personal data here.** No real names, companies, transcripts or counts from anybody's twin: not in code, tests, docs, commits or issues. A twin lives in `SOSIA_HOME`, outside the repo.
-- **Nothing becomes true without the owner's yes.** Tools may suggest.
+- **Nothing becomes true without the owner's yes.** Tools may suggest. An automatic acceptance is **not** the owner's yes: it puts a suggestion to use, marked as automatic, never confirmed, and one switch turns it off (on by default, level `careful`).
 - **Unknown is never "no".**
 - **A program that plugs in goes through an adapter.** Sosia never opens another program's database except in `import-gigradar.ts`, read-only, until the switch.
 - `src/graph/` came from GigRadar's `src/lib/experience-graph`, and `src/interview/next.ts` and `follow-up.ts` from its `src/lib/career-graph/live-interview.ts`. Until the switch, fix a bug in both.

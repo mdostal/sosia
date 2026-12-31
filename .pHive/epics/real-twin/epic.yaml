@@ -141,3 +141,13 @@ stories:
   - rt-15-old-documents
   - rt-16-certificates
   - rt-23-the-first-load
+- id: rt-27-auto-accept
+  title: Automatic acceptance, kept apart from the owner's yes
+  complexity: high
+  depends_on:
+  - rt-25-career-cards-data
+- id: rt-28-auto-accept-screen
+  title: Automatic acceptance screen, rating and undo
+  complexity: medium
+  depends_on:
+  - rt-27-auto-accept

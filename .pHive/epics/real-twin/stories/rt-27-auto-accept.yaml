@@ -1,0 +1,25 @@
+id: rt-27-auto-accept
+epic: real-twin
+title: Automatic acceptance, kept apart from the owner's yes
+status: in_progress
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-25-career-cards-data
+description: |-
+  Automatic acceptance of well-supported lines, kept strictly apart from the owner's yes.
+  "Nothing becomes true without the owner's yes" stays: an automatic acceptance puts a suggestion to use, marked as automatic, never writing owner_yes, owner_confirmed, or confirmation_state = 'owner_confirmed'.
+  On by default (level careful) on every twin, and one switch turns it off. Supports look, run, undo (one line, one round, or all), rating (right, wrong, not_sure with optional reason), private lessons export, HTTP routes, CLI commands, and read-only MCP look.
+acceptance_criteria:
+- Twin format 9 adds accepted_by on suggestions (defaulting existing yeses to owner) and auto_rounds, auto_accepts, auto_ratings tables.
+- Automatic acceptance never writes owner_yes, owner_confirmed, or confirmation_state = 'owner_confirmed'.
+- Careful level requires >= 2 distinct sources, known employer, no date disagreement; wide also allows 1 source when passage names employer and thing.
+- Never accepts lines with something against them, held recordings, refused/withdrawn facts, lines changing owner-confirmed facts, unclear matches, other people, facets, levels, or tests.
+- lookAuto(level) returns counts and examples without storing anything, and handles 6,000 suggestions in under 2 seconds.
+- runAuto accepts line by line in separate transactions, supports stopping mid-round, and guards against concurrent rounds.
+- undoAuto restores every table for one line, one round, or all automatic acceptances, keeping what the owner confirmed, edited, or built on since.
+- rateAuto records right (promotes to owner-accepted while keeping auto log), wrong (undoes and refuses), or not_sure; ratings can be changed and outlive undo/new rounds.
+- sosia auto lessons outputs private lessons and tallies per level/rule version, excluding held and forgotten material, and suggests careful when >= 20 ratings and < 90% right.
+- Chat answers resting on an automatic fact say "taken in automatically, you have not checked it"; automatic facts never go to public.db; connected programs get them only with the mark.
+- Routes GET /api/auto, POST /api/auto/{look,set,run,undo,rate}; CLI sosia auto look|on|off|run|undo|lessons; MCP can look only.

@@ -1,0 +1,15 @@
+id: rt-28-auto-accept-screen
+epic: real-twin
+title: Automatic acceptance screen, rating and undo
+status: backlog
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-27-auto-accept
+description: |-
+  The window UI for automatic acceptance: on/off switch, level picker (careful/wide), preview counts, running and undoing rounds, and rating automatically accepted lines (right, wrong, not sure, with reason).
+acceptance_criteria:
+- Owner can toggle automatic acceptance on/off and switch between careful and wide.
+- Owner can preview what a round would take in, run a round, and undo a line, a round, or all automatic acceptances.
+- Owner can rate automatically accepted lines and see tally warnings when a level falls below 90% right over 20+ ratings.

@@ -14,9 +14,58 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). */
-export const TWIN_FORMAT = 8;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). 9: automatic acceptance log, rounds and ratings (rt-27). */
+export const TWIN_FORMAT = 9;
 export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
+
+/**
+ * Automatic acceptance log, rounds and ratings (story rt-27), as format 9 adds them.
+ * Automatic acceptances never write owner_yes, owner_confirmed, or confirmation_state = 'owner_confirmed'.
+ */
+export const AUTO_TABLES = `
+  CREATE TABLE IF NOT EXISTS auto_rounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    level TEXT NOT NULL CHECK (level IN ('careful', 'wide')),
+    rule_version TEXT NOT NULL,
+    accepted_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'stopped', 'undone'))
+  );
+  CREATE TABLE IF NOT EXISTS auto_accepts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_id INTEGER NOT NULL REFERENCES auto_rounds(id),
+    line_key TEXT NOT NULL,
+    line_kind TEXT NOT NULL,
+    line_name TEXT NOT NULL,
+    employer TEXT,
+    node_id INTEGER NOT NULL,
+    suggestion_ids TEXT NOT NULL,
+    take_back_ids TEXT NOT NULL,
+    sources_count INTEGER NOT NULL,
+    level TEXT NOT NULL CHECK (level IN ('careful', 'wide')),
+    rule_version TEXT NOT NULL,
+    accepted_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'undone', 'owner_yes', 'owner_no'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_auto_accepts_node ON auto_accepts(node_id, state);
+  CREATE INDEX IF NOT EXISTS idx_auto_accepts_round ON auto_accepts(round_id);
+  CREATE TABLE IF NOT EXISTS auto_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    auto_accept_id INTEGER NOT NULL UNIQUE REFERENCES auto_accepts(id),
+    line_key TEXT NOT NULL,
+    line_kind TEXT NOT NULL,
+    line_name TEXT NOT NULL,
+    employer TEXT,
+    sources_count INTEGER NOT NULL,
+    level TEXT NOT NULL CHECK (level IN ('careful', 'wide')),
+    rule_version TEXT NOT NULL,
+    rating TEXT NOT NULL CHECK (rating IN ('right', 'wrong', 'not_sure')),
+    reason TEXT CHECK (reason IS NULL OR reason IN ('wrong_date', 'wrong_employer', 'not_me', 'doubled', 'says_too_much', 'other')),
+    rated_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+`;
 
 /**
  * What others suggest and the owner decides (story so-06), as format 3 adds
@@ -30,7 +79,8 @@ export const SUGGESTION_TABLES = `
   CREATE TABLE IF NOT EXISTS suggestions (
     id INTEGER PRIMARY KEY, from_source TEXT NOT NULL, what TEXT NOT NULL, passage TEXT NOT NULL, place TEXT,
     fingerprint TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'yes', 'no')),
-    undo TEXT, made_at TEXT NOT NULL, decided_at TEXT, sources TEXT NOT NULL DEFAULT '[]'
+    undo TEXT, made_at TEXT NOT NULL, decided_at TEXT, sources TEXT NOT NULL DEFAULT '[]',
+    accepted_by TEXT CHECK (accepted_by IS NULL OR accepted_by IN ('owner', 'auto'))
   );
   -- A document the owner brought, kept word for word so a passage taken from it can be checked.
   CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL, read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only'));
@@ -134,6 +184,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
     db.exec(SUGGESTION_TABLES);
     db.exec(INTERVIEW_TABLES);
     db.exec(ORIGIN_TABLE);
+    db.exec(AUTO_TABLES);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
     setMeta(db, "twin_id", randomBytes(16).toString("hex"));

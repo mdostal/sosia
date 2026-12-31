@@ -11,6 +11,14 @@ A working model of one person: their data, what they know, how it hangs together
 
 Making resumes is not one of them. GigRadar does that, and may ask Sosia for the facts.
 
+### Automatic acceptance *(built, rt-27)*
+
+"Nothing becomes true without the owner's yes" stays. An automatic acceptance is **not** the owner's yes: it puts a suggestion to use, marked as automatic, and never writes `owner_yes`, `owner_confirmed`, or `confirmation_state = 'owner_confirmed'`. Facts taken in automatically stay `proposed` in `career_nodes` and are tracked in `auto_accepts` (twin format 9), so older readers can never mistake them for confirmed, while Waiting and career cards do not re-ask them.
+
+- **On by default, on every twin, and one switch turns it off.** Default level is `careful` (at least 2 distinct sources, known employer, no date disagreement); `wide` also takes 1-source lines whose passage names both the employer and the thing. Never taken in: conflicts, held recordings, refused or withdrawn facts, lines that would change an owner-confirmed fact, unclear matches, other people, facets, levels, or tests.
+- **Reversible and rateable.** `lookAuto` previews counts and examples without writing. `runAuto` accepts line by line in separate transactions and can stop mid-round. `undoAuto` undoes one line, one round, or all automatic acceptances using `takeBack`'s undo, keeping anything the owner has since confirmed, edited, or built on. `rateAuto` marks each line `right` (promotes to owner-accepted while keeping the automatic log), `wrong` (undoes and refuses), or `not_sure`, with an optional reason. `sosia auto lessons` exports private ratings and tallies, excluding held and forgotten material, and suggests `careful` when a level has at least 20 ratings and under 90% right.
+- **What others see.** Chat answers resting on an automatic fact say "taken in automatically, you have not checked it". Automatic facts never go to `public.db`. Connected programs receive them only with an added `autoAccepted` mark. MCP agents can look (`twin_auto_look`) and never set, run, undo, or rate.
+
 ## One owner, one twin
 
 An install holds one twin, and a twin has one owner. There is never a second one, and nothing in Sosia knows about accounts or sign-in.
