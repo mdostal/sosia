@@ -14,6 +14,5 @@ after_review:
   - The years of the two claims are compared across ends too.
   - Comparing is linear in the number of words.
 limitations:
-  - Of 32 made-up pairs that mean one job, 17 are asked; the pull request report lists them.
-  - Student and other words outside the D84 list of ranks do not make another job ("Nurse", "Student nurse" is one name).
+  - Of 32 made-up pairs that mean one job, 11 are asked; they are rows of the test.
   - The full gate runs on the integration host; no result is claimed here.

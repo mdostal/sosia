@@ -30,6 +30,7 @@ export interface TitleClaim { title: string; source: string; from?: string; to?:
 /** Short forms with one meaning. "PM" has two, so it is not here. */
 const SHORT = new Map(Object.entries({
   sr: "senior", jr: "junior", mgr: "manager", vp: "vice president", sre: "site reliability engineer", dba: "database administrator",
+  qa: "quality assurance", ux: "user experience",
   ceo: "chief executive officer", cfo: "chief financial officer", cto: "chief technology officer",
 }));
 /** Short for a person, or for the field when somebody runs it: "Software eng.", "Eng. manager", "Head of dev". */
@@ -39,7 +40,14 @@ const RUNS_A_FIELD = new Set(["manager", "director", "lead", "head", "team"]);
 const SMALL = new Set(["an", "and", "the", "of", "for", "to", "in", "at", "on", "by", "with"]);
 const RANKS = new Set(["senior", "junior", "lead", "principal", "staff", "head", "chief"]);
 /** Ranks that make it another job: an assistant manager is no manager. */
-const OTHER_JOB = new Set(["intern", "trainee", "apprentice", "assistant", "assistant-", "deputy", "vice"]);
+const OTHER_JOB = new Set(["intern", "trainee", "apprentice", "student", "assistant", "assistant-", "deputy", "vice"]);
+
+/** "Systems" and "system" are one word. Short words, "business" and names like node.js keep their s. */
+function singular(word: string): string {
+  if (!/^\p{L}{4,}$/u.test(word) || /(?:ss|us|is|ops)$/.test(word)) return word;
+  if (/(?:ch|sh|ss|x)es$/.test(word)) return word.slice(0, -2);
+  return word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.replace(/s$/, "");
+}
 
 interface Title {
   /** Every word that counts. */
@@ -60,7 +68,7 @@ function readTitle(title: string): Title {
     .replace(/(?<![\p{L}\p{N}])(sr|jr|mgr|dev|eng)\./giu, "$1 ")
     // "Lead, engineering" is the lead of engineering.
     .replace(/[,;:()|\u2013\u2014]|\s-\s/g, " of ");
-  const all = careerNodeKey("role", opened).split(" ").flatMap((word) => (SHORT.get(word) ?? word).split(" "));
+  const all = careerNodeKey("role", opened).split(" ").map(singular).flatMap((word) => (SHORT.get(word) ?? word).split(" "));
   let leading = true;
   all.forEach((said, i) => {
     if (SMALL.has(said)) return;
@@ -82,10 +90,18 @@ function readTitle(title: string): Title {
   return read;
 }
 
-/** A few true synonyms: software developer, software engineer, programmer. Any other engineer stays one. */
+const MAKES_SOFTWARE = new Set(["developer", "engineer", "programmer"]);
+/** After these, and only these, a developer, an engineer and a programmer are the same. */
+const SOFTWARE = new Set(["software", "web", "mobile", "fullstack", "full stack", "frontend", "front end", "backend", "back end"]);
+
+/** A few true synonyms: "Web engineer" is a web developer, and a programmer alone makes software. Any other engineer stays one. */
 function plainJob(job: string[]): string[] {
   if (job.length === 1 && job[0] === "programmer") return ["software", "developer"];
-  return job.map((word, i) => (job[i - 1] === "software" && (word === "engineer" || word === "programmer") ? "developer" : word));
+  return job.map((word, i) => {
+    if (!SOFTWARE.has(job[i - 1] ?? "") && !SOFTWARE.has(job.slice(Math.max(0, i - 2), i).join(" "))) return word;
+    const interns = job[i + 1] === "intern" && (word === "engineering" || word === "development");
+    return MAKES_SOFTWARE.has(word) || interns ? "developer" : word;
+  });
 }
 
 const within = (a: Iterable<string>, b: Iterable<string>): boolean => {

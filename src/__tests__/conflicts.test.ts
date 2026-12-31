@@ -188,6 +188,80 @@ describe("two titles for one stay", () => {
     expect(inOnePaper(a, b)).toBe("promotion");
   });
 
+  // Forty lifelike pairs, for how often the owner is asked.
+  it.each([
+    ["Software Engineer II", "Software Engineer"],
+    ["Full Stack Developer", "Full-stack Engineer"],
+    ["Web Developer", "Front-end Web Developer"],
+    ["Senior Software Engineer", "Sr. Software Developer"],
+    ["Engineering Manager", "Software Engineering Manager"],
+    ["QA Engineer", "Quality Assurance Engineer"],
+    ["UX Designer", "User Experience Designer"],
+    ["UX/UI Designer", "UI/UX Designer"],
+    ["Data Analyst", "Senior Data Analyst"],
+    ["Business Analyst", "IT Business Analyst"],
+    ["Project Manager", "IT Project Manager"],
+    ["Barista", "Barista and Shift Lead"],
+    ["Independent Consultant", "Consultant"],
+    ["Teacher", "Maths Teacher"],
+    ["Research Assistant", "Graduate Research Assistant"],
+    ["Software Engineering Intern", "Software Developer Intern"],
+    ["Intern", "Marketing Intern"],
+    ["Founder", "Co-Founder & CEO"],
+    ["Systems Administrator", "System Administrator"],
+    ["DevOps Engineer", "Dev Ops Engineer"],
+    ["Solutions Architect", "Solution Architect"],
+    // the same rules, further
+    ["Web programmer", "Web engineer"],
+    ["Frontend developer", "Front-end engineer"],
+    ["Back end developer", "Backend programmer"],
+    ["Mobile developer", "Mobile engineer"],
+    ["Software development intern", "Software engineering intern"],
+  ])("does not ask about %s and %s", (a, b) => {
+    expect(byWords(a, b)).toBe("one_name");
+  });
+
+  it.each([
+    // one job, and asked all the same: a needless question is better than a hidden contradiction
+    ["Web Developer", "Software Developer"],
+    ["Lead Developer", "Development Lead"],
+    ["Tech Lead", "Lead Software Engineer"],
+    ["Head of Engineering", "Engineering Director"],
+    ["QA Tester", "Software Tester"],
+    ["Customer Support Agent", "Customer Service Representative"],
+    ["Shop Assistant", "Sales Assistant"],
+    ["Store Manager", "Shop Manager"],
+    ["Freelance Designer", "Graphic Designer"],
+    ["Teaching Assistant", "TA"],
+    ["CTO", "Chief Technical Officer"],
+    // two jobs
+    ["Waiter", "Kitchen Porter"],
+    ["Data Engineer", "Data Analyst"],
+    ["Account Manager", "Account Executive"],
+    ["Nurse", "Student Nurse"],
+    ["Product Owner", "Scrum Master"],
+    ["Editor", "Assistant Editor"],
+    ["Warehouse Lead", "Warehouse Clerk"],
+    ["Sales Engineer", "Software Engineer"],
+    // the synonyms and plurals stay narrow
+    ["Developer", "Engineer"],
+    ["Civil engineer", "Civil developer"],
+    ["Web developer", "Mobile developer"],
+    ["Software engineering manager", "Software developer"],
+  ])("asks about %s and %s", (a, b) => {
+    expect(byWords(a, b)).toBe("one_or_two");
+  });
+
+  it.each([
+    ["Systems administrator", "System administrator"],
+    ["Head of studies", "Head of study"],
+    ["Coach for classes", "Coach for class"],
+    ["QA lead", "Quality assurance lead"],
+    ["UX designer", "User experience designer"],
+  ])("%s and %s are one spelling, even in one paper", (a, b) => {
+    expect(inOnePaper(a, b)).toBe("one_name");
+  });
+
   it("counts single letters", () => {
     expect(inOnePaper("A/B Testing Manager", "B Testing Manager")).toBe("promotion");
     // from two sources the second only says less
