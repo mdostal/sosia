@@ -696,11 +696,13 @@ export interface AddedDocument {
   kind: "document";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its name can be the private part. */
+  name: string | null;
   url?: string | null;
   addedAt: string;
   note: "no text" | "pictures only" | null;
   lineCount: number;
+  held?: string | null;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -758,11 +760,12 @@ export type ReadByModel =
   | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; dropped: number; repeats: number; unreadable: number; asked: number }
   | { ok: false; error: { code: string; message: string } };
 
-/** An opened document (GET /api/open with a sosia:document link). */
+/** An opened document (GET /api/documents/<id> or GET /api/open with a sosia:document link). */
 export interface OpenedDocument {
   link: string;
-  name: string;
+  name: string | null;
   date: string;
+  held?: string | null;
   note: string | null;
   lineCount: number;
   lines: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;

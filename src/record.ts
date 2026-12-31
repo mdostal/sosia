@@ -209,7 +209,7 @@ export function suggestionBatch(db: DatabaseSync) {
   for(const row of db.prepare("SELECT s.* FROM suggestions s WHERE EXISTS (SELECT 1 FROM piece_origin p WHERE p.piece='sosia:suggestion/' || s.id AND p.program='gigradar') OR s.from_source LIKE 'gigradar:%' OR EXISTS (SELECT 1 FROM json_each(s.sources) WHERE json_extract(value,'$.program')='gigradar')").all() as SuggestionRow[]) {
     const key=suggestionBucket(KeptChangeSchema.parse(JSON.parse(row.what)),refusals.facts), list=waves.get(key)??[]; list.push(row); waves.set(key,list);
   }
-  return { certificates, waves, refusals };
+  return { certificates, waves, refusals, holds: sourceHolds(db) };
 }
 
 /** A document, or one line or slide of it (1 is the first). */
@@ -357,7 +357,8 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   }
   if (doc) {
     const row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(Number(doc[1])) as { name: string; text: string } | undefined;
-    if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
+    // Nothing is taken from a held paper: nobody reads it.
+    if (!row || (opts.batch?.holds ?? sourceHolds(db))(s.source.trim()) !== null || !squeeze(row.text).includes(squeeze(passage))) return "refused";
     if (doc[2]) {
       // The place must be one that opens: a slide of a presentation, or a line of any document.
       const lines = row.text.split("\n");

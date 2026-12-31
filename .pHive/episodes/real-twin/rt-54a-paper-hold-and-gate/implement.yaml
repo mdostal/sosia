@@ -1,0 +1,29 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/paper-hold.ts
+  - src/paper-held.ts
+  - src/recording-hold.ts
+  - src/held.ts
+  - src/material/read-all.ts
+  - src/material/suggest.ts
+  - src/record.ts
+  - src/owner.ts
+  - src/twin.ts
+  - src/added.ts
+  - src/hardly-shown.ts
+  - src/sides.ts
+  - src/forget.ts
+  - web/src/api.ts
+  - web/src/screens/Add.tsx
+  - src/__tests__/paper-hold.test.ts
+  - src/__tests__/marker-everywhere.test.ts
+  - src/__tests__/app-read-document.test.ts
+  - src/__tests__/first-loaded.test.ts
+  - web/src/__tests__/add.test.tsx
+  - docs/ARCHITECTURE.md
+notes: |-
+  Split paper-held.ts from paper-hold.ts so recording-hold.ts avoids a circular dependency through record.ts.
+  Transitive copy closure in paper-held.ts covers both gigradar-copy chains and same-text-identity originals, so heldPapers and quote matching catch copies of same-words files too.
+  Audit added direct find_index checks, held page-url checks, frequentWords exclusion checks, pieceSideView document checks, copy-ring checks, and web Add screen open-lines checks.

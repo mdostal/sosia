@@ -12,6 +12,7 @@ import { startServer, type AppServer } from "../app/server.ts";
 import { makeDemo } from "../demo.ts";
 import { saveModel } from "../model/config.ts";
 import { fakeModel, type Line } from "../model/fake.ts";
+import { holdPaper } from "../paper-hold.ts";
 
 let dir: string;
 let server: AppServer | null = null;
@@ -93,6 +94,16 @@ describe("POST /api/documents/<id>/read", () => {
     const read = await post(`/api/documents/${added.id}/read`);
     expect(read.status).toBe(200);
     expect(read.json).toMatchObject({ ok: false, error: { code: "offline" } });
+  });
+
+  it("sends nothing of a held paper, and says that it is held", async () => {
+    const { post } = await start({ model: [answer([])] });
+    const added = (await post("/api/documents/text", { name: "notes", text: NOTES })).json;
+    holdPaper(path.join(dir, "twin-own"), added.id);
+    const read = await post(`/api/documents/${added.id}/read`);
+    expect(read.status).toBe(409);
+    expect(read.json.error.message).toBe("This paper is held. Nothing was changed.");
+    expect(JSON.stringify(read.json)).not.toContain("kilns");
   });
 
   it("refuses a mirror and a document that is not there", async () => {

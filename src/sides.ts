@@ -113,7 +113,7 @@ export function heldBack(db: DatabaseSync): (piece: string, info: PieceInfo) => 
   const held = pieceHeld(db);
   return (piece, info) => (held(piece) ? { ...info, title: "Held until you let it in", text: "" } : info);
 }
-/** Whether evidence, a recording or a suggestion waits (or hangs on a held, denied, or set-aside edge). */
+/** Whether evidence, a recording, a paper or a suggestion waits (or hangs on a held, denied, or set-aside edge). */
 function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
   const holds = sourceHolds(db), evidence = evidenceHolds(db, holds);
   const evStmt = db.prepare("SELECT source, target FROM career_evidence WHERE id = ?");
@@ -121,7 +121,7 @@ function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
   let aside: Set<number> | undefined;
   return (piece) => {
     const [, kind, raw] = PIECE.exec(piece) ?? [], id = Number(raw);
-    if (kind === "recording") return holds(`sosia:recording/${id}`) !== null;
+    if (kind === "recording" || kind === "document") return holds(`sosia:${kind}/${id}`) !== null;
     if (kind === "evidence") {
       const row = evStmt.get(id) as { source: string; target: string } | undefined;
       if (!row) return false;
@@ -259,10 +259,10 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
   };
 }
 
-/** Every piece a side could hold: evidence and recordings that are not held, and facts that are not skills or withdrawn. */
+/** Every piece a side could hold: evidence, recordings and papers that are not held, and facts that are not skills or withdrawn. */
 export function* pieces(db: DatabaseSync): Generator<string> {
   const held = pieceHeld(db);
-  for (const row of db.prepare("SELECT d.id FROM documents d JOIN piece_origin o ON o.piece = 'sosia:document/' || d.id WHERE o.program = 'gigradar' ORDER BY d.id").iterate() as Iterable<{ id: number }>) yield `sosia:document/${row.id}`;
+  for (const row of db.prepare("SELECT d.id FROM documents d JOIN piece_origin o ON o.piece = 'sosia:document/' || d.id WHERE o.program = 'gigradar' ORDER BY d.id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:document/${row.id}`)) yield `sosia:document/${row.id}`;
   for (const row of db.prepare("SELECT s.id FROM suggestions s JOIN piece_origin o ON o.piece = 'sosia:suggestion/' || s.id WHERE o.program = 'gigradar' AND s.state = 'waiting' ORDER BY s.id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:suggestion/${row.id}`)) yield `sosia:suggestion/${row.id}`;
 
   for (const row of db.prepare("SELECT id FROM career_evidence ORDER BY id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:evidence/${row.id}`)) yield `sosia:evidence/${row.id}`;

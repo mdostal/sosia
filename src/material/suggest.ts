@@ -17,6 +17,7 @@ import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin, setMeta } from "../home.ts";
+import { documentHeld } from "../paper-held.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, suggestionBatch, type Change, write } from "../record.ts";
 import { dateAmong, datesInText } from "./dates-in-text.ts";
@@ -288,7 +289,7 @@ export const wasRead = (db: DatabaseSync, hash: string): boolean => getMeta(db, 
 
 /**
  * The owner's model reads one document and suggests. Throws a DecisionError
- * when there is no such document, a MirrorError on a mirror (before anything
+ * when there is no such document or it is held, a MirrorError on a mirror (before anything
  * is sent), and the model's own ModelError when it cannot answer.
  */
 export async function readDocument(home: string, document: number, reader: ModelClient, opts: { signal?: AbortSignal; now?: string } = {}): Promise<ReadOutcome> {
@@ -304,8 +305,11 @@ export async function readDocument(home: string, document: number, reader: Model
   if (!row) throw gone();
   const { hash } = row;
   // By its content: a forgotten document's number can be given to the next one.
-  const isThere = (twin: DatabaseSync): boolean => twin.prepare("SELECT 1 FROM documents WHERE id = ? AND hash = ?").get(document, hash) !== undefined;
-  const stillThere = (): boolean => { const twin = openTwin(home); try { return isThere(twin); } finally { twin.close(); } };
+  const mayRead = (twin: DatabaseSync): void => {
+    if (!twin.prepare("SELECT 1 FROM documents WHERE id = ? AND hash = ?").get(document, hash)) throw gone();
+    if (documentHeld(twin, document) !== null) throw new DecisionError("decided", "This paper is held");
+  };
+  const askWhether = (): void => { const twin = openTwin(home); try { mayRead(twin); } finally { twin.close(); } };
   const outcome: ReadOutcome = { document, suggestions: [], dropped: 0, repeats: 0, unreadable: 0, asked: 0 };
   // Other people's words are not read for what they say about the owner.
   const text = ownDocumentText(row.text);
@@ -314,7 +318,8 @@ export async function readDocument(home: string, document: number, reader: Model
   const found: Array<{ change: Change; passage: string; from: number; to: number }> = [];
   for (const [i, part] of parts.entries()) {
     if (opts.signal?.aborted) throw new ModelError("failed", "The reading was stopped.");
-    if (i > 0 && !stillThere()) throw gone();
+    // The gate: before every part, the first one too. The owner can hold it, or forget it, while the model reads.
+    askWhether();
     outcome.asked++;
     const answer = await reader.ask(readingPrompt(row.name, part, { at: i + 1, of: parts.length }), opts.signal ? { signal: opts.signal } : {});
     const read = readAnswer(answer);
@@ -333,9 +338,9 @@ export async function readDocument(home: string, document: number, reader: Model
   const order = found.map((item, i) => ({ item, i })).sort((a, b) => b.item.passage.length - a.item.passage.length || a.i - b.i);
   const base = `sosia:document/${document}`;
   const kept: Array<{ i: number; s: Suggested }> = [];
-  // All in one step with the look whether the document is still there: nothing of a forgotten one is written, and a stop leaves all or nothing.
+  // All in one step with the look whether it may still be read: nothing of a forgotten or a held one is written, and a stop leaves all or nothing.
   write(home, (twin) => {
-    if (!isThere(twin)) throw gone();
+    mayRead(twin);
     const before = suggestedBeforeIn(twin, base), batch = order.length ? suggestionBatch(twin) : undefined;
     for (const { item, i } of order) {
       const print = fingerprint({ source: base, change: item.change });

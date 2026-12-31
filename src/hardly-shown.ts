@@ -20,6 +20,7 @@ import { isSlideMark, slideNumbers } from "./material/slides.ts";
 import { LINKEDIN_TEXT } from "./material/linkedin.ts";
 import { documentCopyOf, documentPageUrl, documentSourceIdentity, ownDocumentText } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
+import { documentHolds } from "./paper-held.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -184,7 +185,7 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: Sid
   const olderPages = new Map<number, number>();
   let newest: { id: number; source: PublicSource } | undefined;
   if (hasTable(db, "documents")) {
-    const pages = pageVersions(db);
+    const pages = pageVersions(db), held = documentHolds(db);
     for (const row of db.prepare("SELECT id, name, hash, text, added_at FROM documents ORDER BY added_at, id").all() as Array<{ id: number; name: string; hash: string; text: string; added_at: string }>) {
       if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
       const link = `sosia:document/${row.id}`;
@@ -195,21 +196,24 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: Sid
       }
       const kind: PublicKind | undefined = !versions && LINKEDIN_TEXT.test(row.text) ? "linkedin" : markOf(choices, row.id, versions);
       if (!kind) continue;
-      const text = ownDocumentText(row.text);
+      // A held one shows nothing, and no older export stands in for it. An older version of a page never does.
+      const waits = held(row.id) !== null;
+      if (waits && kind !== "linkedin") continue;
+      const text = waits ? "" : ownDocumentText(row.text);
       // An export holding only other people's words shows nothing of the owner's, and takes no export's place.
-      if (kind === "linkedin" && !text) continue;
+      if (kind === "linkedin" && !text && !waits) continue;
       const source = { link, kind, name: row.name, nodes: new Set<number>(), text };
-      byDocument.set(row.id, source);
+      if (!waits) byDocument.set(row.id, source);
       if (kind === "linkedin") {
         // Oldest first: each export takes the place of the one before.
         if (newest) {
           olderExports.add(newest.id);
           byDocument.delete(newest.id);
-          found.splice(found.indexOf(newest.source), 1);
+          if (found.includes(newest.source)) found.splice(found.indexOf(newest.source), 1);
         }
         newest = { id: row.id, source };
       }
-      found.push(source);
+      if (!waits) found.push(source);
     }
   }
   const words = new Map<PublicSource, string[]>();
@@ -267,9 +271,9 @@ export interface MarkableDocument {
 
 export function markableDocuments(db: DatabaseSync, choices: HardlyShownChoices): MarkableDocument[] {
   if (!hasTable(db, "documents")) return [];
-  const pages = pageVersions(db);
+  const pages = pageVersions(db), held = documentHolds(db);
   return (db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").all() as Array<{ id: number; name: string; hash: string; text: string }>)
-    .filter((row) => !row.hash.startsWith("commit:") && !documentCopyOf(db, row.hash) && (pages.has(row.id) ? pages.get(row.id)!.at(-1) === row.id : !LINKEDIN_TEXT.test(row.text)))
+    .filter((row) => !row.hash.startsWith("commit:") && held(row.id) === null && !documentCopyOf(db, row.hash) && (pages.has(row.id) ? pages.get(row.id)!.at(-1) === row.id : !LINKEDIN_TEXT.test(row.text)))
     .map((row) => ({ link: `sosia:document/${row.id}`, name: row.name, as: markOf(choices, row.id, pages.get(row.id)) ?? null }));
 }
 
@@ -359,7 +363,7 @@ interface WordSource {
   text: string;
 }
 
-/** The owner's own sources: their turns in recordings that are not held, and documents (not commits). */
+/** The owner's own sources: their turns in recordings that are not held, and documents that are not held (not commits). */
 function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }): Generator<WordSource> {
   const ok = (link: string) => (!opts.seen || opts.seen(link) === "public") && (!opts.side || inSight(opts.side(link)));
   if (hasTable(db, "passages")) {
@@ -371,8 +375,9 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
   }
   // A document is never a piece another may see: it counts for the owner only.
   if (!opts.seen && hasTable(db, "documents")) {
+    const held = documentHolds(db);
     for (const row of db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; name: string; hash: string; text: string }>) {
-      if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
+      if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash) || held(row.id) !== null) continue;
       const key = documentSourceIdentity(db, row.hash, row.text);
       if (!key) continue;
       const lines = ownDocumentText(row.text).split("\n");

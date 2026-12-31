@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
 import { slideNumbers } from "./material/slides.ts";
 import { documentCopyOf, documentPageUrl } from "./material/text-identity.ts";
+import { documentHeld } from "./paper-held.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
   backsDirectly,
@@ -228,6 +229,8 @@ export function open(db: DatabaseSync, link: string) {
 function openDocument(db: DatabaseSync, link: string, id: number, place: number, at = `sosia:document/${id}`, unit: "line" | "slide" = "line") {
   const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
+  const held = documentHeld(db, id);
+  if (held) return { link, visibility: "private" as const, date: row.added_at, held };
   const copyOf = documentCopyOf(db, row.hash);
   const url = documentPageUrl(db, row.hash);
   const base = { ...(copyOf ? { copyOf } : {}), ...(url ? { url } : {}), link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
@@ -264,6 +267,8 @@ export const DOCUMENT_LINES_MAX = 20_000;
 export function readDocument(db: DatabaseSync, id: number) {
   const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
+  const held = documentHeld(db, id);
+  if (held) return { link: `sosia:document/${id}`, name: null, date: row.added_at, file: row.file !== null, held, note: null, lineCount: 0, lines: [] };
   const copyOf = documentCopyOf(db, row.hash);
   const url = documentPageUrl(db, row.hash);
   const all = row.text.trim() ? row.text.split("\n") : [];

@@ -341,7 +341,7 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
   };
   return (
     <li className="f">
-      <b>{item.name}</b>
+      <b>{item.name ?? "A held paper"}</b>
       <span>
         {item.note ? (
           <>
@@ -373,7 +373,7 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
       </span>
       {reading.said && <p role={reading.failed ? "alert" : "status"}>{reading.said}</p>}
       {fetched && <FetchedText page={fetched} />}
-      {open && <Lines id={item.id} name={item.name} ended={ended} />}
+      {open && <Lines id={item.id} name={item.name ?? "A held paper"} ended={ended} />}
     </li>
   );
 }
