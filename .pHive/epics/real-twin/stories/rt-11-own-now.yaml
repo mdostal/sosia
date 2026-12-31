@@ -1,0 +1,79 @@
+id: rt-11-own-now
+epic: real-twin
+title: The twin becomes its own, in one checked step
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-10-gigradar-keeps-collecting
+description: |-
+  `sosia switch now --solid`, beside the existing `go`. The owner said yes on 2026-12-30: own now, with 14 days to go back. Under one folder lock: the owner's word, a backup less than an hour old, GigRadar's sign that it keeps collecting, or refuse. Import once more, check every link, take the snapshot, then in one transaction fill piece_origin (piece, program, said_yes; twin format 6), lower every confirmed mark that came from GigRadar to proposed with said_yes = 1, and set mode own. The two quiet weeks are skipped by name; every other check stays. fromGigradar becomes: a mirror, or a piece with an origin row. An import refuses an own twin already; the hourly job must stop by itself.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers.
+- Given no backup, an old one, no sign, or no word from the owner, when asked, then it refuses, says which, and nothing changed.
+- Given a fact GigRadar marked confirmed, when the twin is own, then it is not confirmed, and says "GigRadar says you confirmed this"; one tap makes it confirmed.
+- Given a crash at any point, when opened again, then the twin is wholly a mirror or wholly own.
+- Given 14 days have not passed, when the owner goes back, then the mirror is as it was and what was written since is named and kept.
+- Given a format 5 twin, when opened, then it steps to 6 with a copy kept.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/switch.ts
+    purpose: switchOver and the way back.
+  - path: src/import-gigradar.ts
+    purpose: readForSwitch.
+files_to_modify:
+- file: src/switch.ts
+  change: the early step
+- file: src/home.ts
+  change: format 6
+- file: src/held.ts
+  change: fromGigradar by origin
+- file: src/owner.ts
+  change: saidByGigradar on a fact
+- file: src/yes.ts
+  change: one tap
+- file: docs/ARCHITECTURE.md
+  change: Moving out of GigRadar, rewritten
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: Under one lock, the button checks the owner's word, a fresh backup and GigRadar's sign that it keeps collecting.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
