@@ -159,27 +159,14 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
 /** The column a part's header must have; LinkedIn may put notes above it. */
 const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name", "Certifications.csv": "name" };
 
-/**
- * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
- * zip is not read. Throws a ReadError when the zip has none of them.
- */
-export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
-  if (bytes.length > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
-  const found = isZip(bytes) ? partsOf(bytes) : new Map<Part, string>();
+function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
   if (!found.size) throw new ReadError(`This is not a LinkedIn export: it has none of ${LINKEDIN_PARTS.join(", ")}.`);
   const out: string[] = [];
   const items: LinkedInItem[] = [];
   const parts: Part[] = [];
   for (const part of LINKEDIN_PARTS) {
-    const entry = found.get(part);
-    if (!entry) continue;
-    let packed: Buffer | null;
-    try {
-      packed = unzip(bytes, entry);
-    } catch {
-      packed = null;
-    }
-    if (!packed) throw new ReadError(`${part} in this export could not be opened. It may be damaged.`);
+    const packed = found.get(part);
+    if (!packed) continue;
     const decoded = packed.toString("utf8");
     const text = part === "Certifications.csv" ? decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") : tidy(decoded);
     parts.push(part);
@@ -217,6 +204,53 @@ export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
   return { parts, text: out.join("\n"), items };
 }
 
+/**
+ * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
+ * zip is not read. Throws a ReadError when the zip has none of them.
+ */
+export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
+  if (bytes.length > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+  const found = isZip(bytes) ? partsOf(bytes) : new Map<Part, string>();
+  if (!found.size) throw new ReadError(`This is not a LinkedIn export: it has none of ${LINKEDIN_PARTS.join(", ")}.`);
+  const unpacked = new Map<Part, Buffer>();
+  for (const part of LINKEDIN_PARTS) {
+    const entry = found.get(part);
+    if (!entry) continue;
+    let packed: Buffer | null;
+    try {
+      packed = unzip(bytes, entry);
+    } catch {
+      packed = null;
+    }
+    if (!packed) throw new ReadError(`${part} in this export could not be opened. It may be damaged.`);
+    unpacked.set(part, packed);
+  }
+  return readLinkedInParts(unpacked);
+}
+
+/** Matches a loose CSV filename to one of the five LinkedIn export parts, or null. */
+export function linkedInPartFor(name: string): Part | null {
+  const base = baseName(name).toLowerCase();
+  return LINKEDIN_PARTS.find((one) => one.toLowerCase() === base) ?? null;
+}
+
+/**
+ * Reads loose LinkedIn CSV files from one folder as one export, using the same
+ * reader as a LinkedIn zip.
+ */
+export function readLinkedInLoose(files: ReadonlyArray<{ name: string; bytes: Uint8Array }>): LinkedInRead {
+  const unpacked = new Map<Part, Buffer>();
+  let total = 0;
+  for (const file of files) {
+    const part = linkedInPartFor(file.name);
+    if (!part || unpacked.has(part)) continue;
+    total += file.bytes.length;
+    if (total > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+    unpacked.set(part, Buffer.from(file.bytes));
+  }
+  return readLinkedInParts(unpacked);
+}
+
 export interface AddedLinkedIn {
   as: "linkedin";
   link: string;
@@ -235,15 +269,7 @@ const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The same thing from the same words: what it is, its key, and the row. The document it came from is left out, so a newer export does not suggest it again. */
 const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
 
-/**
- * Adds a LinkedIn export: keeps the five parts as one document (never the
- * zip) and suggests each role, skill, education, publication and certificate from its
- * line. What an earlier export suggested, whatever the owner said, is not
- * suggested again. Nothing here makes a fact.
- */
-export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Array }, opts: { now?: string } = {}): AddedLinkedIn {
-  const name = fileName(input.name);
-  const read = readLinkedIn(input.bytes);
+function storeLinkedInRead(home: string, name: string, read: LinkedInRead, opts: { now?: string } = {}): AddedLinkedIn {
   const doc = addDocument(home, { name, text: read.text }, opts);
   const db = openTwin(home);
   let before: Set<string>;
@@ -270,4 +296,26 @@ export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Arr
     else if (said === "seen") seen += 1;
   }
   return { as: "linkedin", link: doc.link, id: doc.id, name, added: doc.added, lines: read.text.split("\n").length, suggested, seen };
+}
+
+/**
+ * Adds a LinkedIn export: keeps the five parts as one document (never the
+ * zip) and suggests each role, skill, education, publication and certificate from its
+ * line. What an earlier export suggested, whatever the owner said, is not
+ * suggested again. Nothing here makes a fact.
+ */
+export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Array }, opts: { now?: string } = {}): AddedLinkedIn {
+  const name = fileName(input.name);
+  const read = readLinkedIn(input.bytes);
+  return storeLinkedInRead(home, name, read, opts);
+}
+
+/**
+ * Adds loose LinkedIn CSV files from one folder as one export, using the same
+ * reader and suggestion rules as a LinkedIn zip.
+ */
+export function addLinkedInLoose(home: string, input: { name: string; files: ReadonlyArray<{ name: string; bytes: Uint8Array }> }, opts: { now?: string } = {}): AddedLinkedIn {
+  const name = fileName(input.name);
+  const read = readLinkedInLoose(input.files);
+  return storeLinkedInRead(home, name, read, opts);
 }
