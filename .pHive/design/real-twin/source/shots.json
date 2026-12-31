@@ -1,0 +1,23 @@
+[
+  {"what": "timeline", "file": "timeline"},
+  {"what": "timeline-open", "file": "timeline", "q": "&row=0,2,3"},
+  {"what": "timeline-months", "file": "timeline", "q": "&scale=months", "widths": [1440]},
+  {"what": "timeline-days", "file": "timeline", "q": "&scale=days", "widths": [1440]},
+  {"what": "timeline-picked", "file": "timeline", "q": "&pick=Senior%20software%20developer", "widths": [1440]},
+  {"what": "tray-open", "file": "timeline", "q": "&tray=work,repos,moments"},
+  {"what": "tray-own", "file": "timeline", "q": "&tray=work&own"},
+  {"what": "timeline-empty", "file": "timeline", "q": "&state=empty"},
+  {"what": "timeline-few", "file": "timeline", "q": "&state=few"},
+  {"what": "timeline-many", "file": "timeline", "q": "&state=many"},
+  {"what": "cards-hand", "file": "cards", "q": "&way=hand", "full": false},
+  {"what": "cards-hand-work", "file": "cards", "q": "&way=hand&on=1w", "full": false},
+  {"what": "cards-both", "file": "cards", "q": "&way=both&on=1f,2w", "full": false},
+  {"what": "cards-one", "file": "cards", "q": "&way=one&on=1w,1f", "full": false},
+  {"what": "cards-marks", "file": "cards", "q": "&way=marks", "full": true},
+  {"what": "cards-earlier", "file": "cards", "q": "&earlier", "widths": [390], "full": false},
+  {"what": "record", "file": "record"},
+  {"what": "settings", "file": "settings"},
+  {"what": "settings-own", "file": "settings", "q": "&group=records"},
+  {"what": "settings-own-stopped", "file": "settings", "q": "&group=records&own=stopped", "themes": ["light"]},
+  {"what": "settings-own-after", "file": "settings", "q": "&group=records&own=after", "themes": ["light"]}
+]

@@ -1,0 +1,33 @@
+<!-- screen: Record | Record -->
+<style>
+.find{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:end;margin:16px 0 14px}.find label{display:block;font-size:var(--text-xs);margin-bottom:3px}.find input,.find select{width:100%;min-height:44px;padding:0 12px;border:1.5px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift)}
+.bar2>.btn{white-space:nowrap}.bar2{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}.bar2 .tabs button{padding:0 13px}.bar2 .tabs [aria-pressed=true]{padding:0 12px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:0 32px}
+table{width:100%;border-collapse:collapse;align-self:start}th{font-weight:400;color:var(--soft);font-size:var(--text-xs);text-align:left}th,td{padding:0 12px;height:52px;border-bottom:1px solid var(--line)}th{height:36px}td:first-child button{font:700 1.125rem/1.25 var(--font-heading);border:0;background:none;padding:0;min-height:44px;text-decoration:underline;text-underline-offset:4px}
+tr[aria-current] td{background:var(--lift)}tr[aria-current] td:first-child{box-shadow:inset 4px 0 0 var(--ink)}
+.panel{border-left:1px solid var(--line);padding-left:28px}.panel dl{margin:14px 0}.panel dl div{padding:9px 0;border-top:1px solid var(--line)}.panel dt{font-size:var(--text-xs);color:var(--soft)}.panel .fr{margin-bottom:16px}
+.more1{display:none}
+@media(max-width:1279px){.two{display:block}.panel{border-left:0;padding:20px 0 0}}
+@media(max-width:760px){.find{grid-template-columns:1fr auto}.find .only{display:none}.bar2{display:block}.bar2 .tabs{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:3px 16px 6px}  .bar2>.btn{margin-top:8px}
+.two{display:block}table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid var(--line);padding:8px 0}td{height:auto;padding:1px 0;border:0;display:grid;grid-template-columns:96px 1fr;font-size:var(--text-sm)}td::before{content:attr(data-label);color:var(--soft);font-size:var(--text-xs)}td:first-child{display:block}td:first-child::before{display:none}tr[aria-current] td{background:none}tr[aria-current] td:first-child{box-shadow:none}
+.panel{border-left:4px solid var(--ink);background:var(--lift);padding:14px 16px;margin:4px 0 12px}.panel h2,.panel .fr{display:none}.panel dl{margin-top:0}.panel dl div:first-child{border-top:0}}
+</style>
+<main><div id="page"></div></main>
+<script>
+const CERTS = [
+  ["First aid", "Red Lantern Training", "Nov 2023", "Nov 2028", "In a document", "Yes"],
+  ["Brazing level 2", "Guild of Small Forges", "Mar 2019", "past", "In a document", "Yes"],
+  ["Wheel truing", "Saddler’s Lane Bike Kitchen", "2017", "Not on file", "On a profile", "Not yet"],
+  ["Web accessibility", "Ostler & Finch", "Oct 2015", "Does not run out", "On a profile", "Yes"],
+  ["Lathe safety", "Not on file", "Not on file", "Not on file", "In a document", "Not yet"],
+];
+const panel = `<aside class="panel" aria-labelledby="ph"><h2 id="ph">Brazing level 2</h2><p class="fr">Given by the Guild of Small Forges</p><dl><div><dt>Earned</dt><dd>14 Mar 2019</dd></div><div><dt>Ran out</dt><dd>14 Mar 2024. It still counts as earned.</dd></div><div><dt>Number</dt><dd>GSF-0419</dd></div><div><dt>Shows that you know</dt><dd><a class="lk src" href="#">Brazing</a><br><span class="soft sm">How fresh Brazing is comes from when you last did it, not from this date.</span></dd></div><div><dt>Where it is written</dt><dd><a class="lk src" href="#">brazing-certificate.pdf, page 1</a></dd></div></dl><button type="button" class="btn">Close</button></aside>`;
+const phone = PHONE.matches, TABS = ["Skills", "Roles", "Employers", "Projects", "Certificates", "Other", "All facts", "Evidence", "Recordings", "Held"];
+const row = ([n, by, at, end, proof, yes]) => `<tr${n === "Brazing level 2" ? ' aria-current="true"' : ""}><td><button type="button" aria-expanded="${n === "Brazing level 2"}">${n}</button></td><td data-label="Given by">${esc(by)}</td><td data-label="Earned">${at}</td><td data-label="Runs out">${end === "past" ? '<span><span class="mark past">Ran out</span> Mar 2024</span>' : end}</td><td data-label="Proof">${proof}</td><td data-label="Your yes">${yes}</td></tr>`;
+const body = phone ? CERTS.map((c) => `<table aria-label="${c[0]}"><tbody>${row(c)}</tbody></table>${c[0] === "Brazing level 2" ? panel : ""}`).join("") : `<table aria-label="Certificates"><thead><tr>${["Certificate", "Given by", "Earned", "Runs out", "Proof", "Your yes"].map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${CERTS.map(row).join("")}</tbody></table>${panel}`;
+document.getElementById("page").innerHTML = `<h1>Everything on file</h1><form class="find" role="search" onsubmit="return false"><div><label for="q">Search the twin</label><input id="q" type="search"></div><div class="only"><label for="k">Only</label><select id="k"><option>Everything</option></select></div><button class="btn">Search</button></form>
+<div class="bar2"><div class="tabs" role="group" aria-label="Show" data-clamp="1">${TABS.map((t) => `<button type="button" aria-pressed="${t === "Certificates"}">${t}</button>`).join("")}</div><button type="button" class="btn" style="font-weight:400" aria-pressed="false">Only not yet</button></div>
+<div class="two">${phone ? `<div>${body}</div>` : body}</div><p class="soft" style="margin-top:16px">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>`;
+if (phone) document.querySelector(".tabs [aria-pressed=true]").scrollIntoView({ inline: "center", block: "nearest" });
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>

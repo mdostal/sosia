@@ -1,0 +1,32 @@
+<!-- screen: Settings | Settings -->
+<style>
+.set{display:grid;grid-template-columns:220px minmax(0,1fr);gap:0 40px;margin-top:18px}
+.groups a{display:block;padding:10px 12px;min-height:44px;color:var(--ink);text-decoration:none;border-left:4px solid var(--line)}.groups a small{display:block;color:var(--soft)}.groups [aria-current]{border-left-color:var(--ink);background:var(--lift)}.groups [aria-current] b{font-weight:700}.groups b{font-weight:400}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));gap:32px 40px;align-items:start}.cols h2+p{color:var(--soft);margin:2px 0 12px}
+.opt{display:block;width:100%;padding:11px 15px;margin-bottom:10px;border:1.5px solid var(--edge);border-radius:10px;background:var(--lift)}.opt[aria-pressed=true]{border:3px solid var(--ink);padding:9.5px 13.5px}.opt span{display:flex;justify-content:space-between;gap:10px}.opt small{color:var(--soft);display:block}
+.flow li{padding:12px 0;border-top:1px solid var(--line)}.flow b{display:block}
+.chg{margin:14px 0 18px}.chg li{display:grid;grid-template-columns:22px 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--line)}.chg .ic{margin-top:3px}
+.stop{color:var(--stopped)}.box{padding:14px 16px;margin:14px 0;border-radius:8px;background:var(--stopped-pale);color:var(--stopped)}.box.good{background:var(--done-pale);color:var(--done)}
+.kv{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:52px;border-top:1px solid var(--line)}
+@media(max-width:760px){.set{display:block;margin-top:10px}.groups a{border-left:0;border-top:1px solid var(--line);min-height:60px;padding:10px 0}.cols{display:block}.cols section+section{margin-top:28px}}
+</style>
+<main><div id="page"></div></main>
+<script>
+const G = { who: ["Who thinks", "Claude, on this computer"], you: ["You", "Your sides, how cards are shown"], see: ["Who may see it", "Other programs, devices, a public copy"], records: ["Your records", "Where they are, backups"], app: ["This app", "Light and dark, updates, the film"] };
+const phone = PHONE.matches, group = ask.get("group") ?? (phone ? "" : "who"), own = ask.get("own") ?? "before";
+const li = (ic, h, cls = "") => `<li class="${cls}">${icon(ic)}<span>${h}</span></li>`;
+const OWN = {
+  before: `<h2>Make your twin hold its own records</h2><p>Today it is a copy of what GigRadar holds, so nothing you change here would last.</p><h3>What changes</h3><ul class="chg">${li("tick", "You can add documents, give dates and put things right here.")}${li("tick", "GigRadar keeps collecting for you. It no longer decides what is true about you.")}${li("down", "Some lists get shorter at first. What only GigRadar marked as confirmed waits for your own yes.")}${li("undo", "You can go back for 14 days.")}</ul><button type="button" class="btn yes">Make it my own</button><p class="soft sm" style="margin-top:8px">First Sosia makes a backup and checks every link. If a check fails, nothing changes.</p>`,
+  stopped: `<h2>Make your twin hold its own records</h2><p>Sosia stopped before changing anything.</p><ul class="chg" aria-label="The checks">${li("tick", "Your yes")}${li("tick", "A fresh backup, made just now")}${li("cross", "<b>GigRadar has not said that it keeps collecting</b>", "stop")}</ul><div class="box" role="alert"><b>What to do:</b> update GigRadar on this computer, open it once, then try again here. Your twin is as it was.</div><button type="button" class="btn yes">Try again</button>`,
+  after: `<h2>Your twin holds its own records</h2><p>Since 30 December 2026.</p><div class="box good">${icon("tick")} Every link was checked, and none is broken.</div><p>Some lists are shorter now. They grow again with each yes you give in Waiting.</p><h3 style="margin-top:20px">Going back</h3><p style="margin:4px 0 12px">You can go back until 13 January 2027. What you changed here since then would be lost; Sosia shows you the list first.</p><button type="button" class="btn">Go back to the copy</button>`,
+};
+const opt = (n, about, on) => `<button type="button" class="opt" aria-pressed="${!!on}"><span><b>${n}</b>${on ? `<span class="mark ok">${icon("tick")}In use</span>` : ""}</span><small>${about}</small></button>`;
+const BODY = {
+  who: `<section><h2>Who thinks with your twin</h2><p>What the twin finds for a question is sent to the one you pick. Held pieces never are.</p>${opt("Claude on this computer", "You are signed in already. No key needed.", true)}${opt("Ollama", "Found, 3 models. Nothing leaves this computer.")}${opt("Your own key", "Anthropic, OpenAI, Google or another address")}<p class="soft" style="margin:6px 0 10px">Trying asks it one short question that holds nothing from your twin.</p><button type="button" class="btn">Try it</button></section>
+<section><h2>Where your twin’s data goes</h2><p>Nothing here is sent by itself.</p><ul class="flow"><li><b>Stays on this computer</b>Your records, documents, recordings, chats, your own writing and the model key.</li><li><b>To the one who thinks, when you ask</b>What the twin finds for that question, a draft you check, or a document you let it read.</li><li><b>To other programs</b>Only what you said they may see. New pieces are private. <a class="lk" href="#">Who may see it</a></li></ul></section>`,
+  records: `<section>${OWN[own]}</section><section><h2>Back up and move</h2><p>Everything your twin holds goes in one file, to keep or to open on another computer.</p><div class="kv"><span>Last backup: today, 09:12</span><button type="button" class="btn">Back up now</button></div><div class="kv"><span>From a backup file</span><button type="button" class="btn">Restore</button></div><p class="soft sm" style="border-top:1px solid var(--line);padding-top:10px">The model key is never in it; you give it again there.</p></section>`,
+};
+const groups = `<nav class="groups" aria-label="Settings">${Object.entries(G).map(([k, [n, about]]) => `<a href="#"${k === group ? ' aria-current="page"' : ""}><b>${n}</b><small>${about}</small></a>`).join("")}</nav>`;
+document.getElementById("page").innerHTML = phone ? (group ? `<a class="lk" href="#">${icon("left")}Settings</a><h1>${G[group][0]}</h1><div class="cols" style="margin-top:14px">${BODY[group]}</div>` : `<h1>Settings</h1><div class="set">${groups}</div>`) : `<h1>Settings</h1><div class="set">${groups}<div class="cols">${BODY[group]}</div></div>`;
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>

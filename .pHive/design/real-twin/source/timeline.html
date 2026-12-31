@@ -1,0 +1,256 @@
+<!-- screen: Timeline | Timeline -->
+<style>
+.say{margin:6px 0 0;font-size:var(--text-base);line-height:1.4;max-width:660px}
+.jump{display:inline-block;padding:2px 0;white-space:nowrap}
+.head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between;margin-bottom:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}.win{font-weight:700}
+/* the chart: names on the left, years on the right, a gutter for the words after today */
+.tl{--names:236px;--gut:104px;position:relative}
+.axis{position:sticky;top:0;z-index:4;display:grid;grid-template-columns:var(--names) 1fr;background:var(--paper);border-bottom:1.5px solid var(--edge);height:32px;align-items:end}
+.axis .plot{height:30px}.axis b{position:absolute;bottom:4px;transform:translateX(4px);font:400 var(--text-xs)/1.3 var(--font-body);color:var(--soft)}.axis b.now{color:var(--ink);font-weight:700}
+.plot{position:relative;margin-right:var(--gut)}
+.grid{position:absolute;inset:32px var(--gut) 0 var(--names);pointer-events:none}.grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}.grid i.now{width:2px;background:var(--edge)}
+.sect{position:relative;padding:14px 0 4px;font:700 var(--text-sm)/1.4 var(--font-body)}.sect span{background:var(--paper);padding-right:8px}
+.row{position:relative;display:grid;grid-template-columns:var(--names) 1fr;border-bottom:1px solid var(--line);padding:5px 0}
+.nm{padding-right:14px;min-width:0}.nm button,.nm .fix{display:flex;gap:6px;width:100%;min-height:44px;align-items:flex-start;padding:2px 0;border:0;background:none;text-align:left}.nm .fix{padding-left:20px}
+.nm .ic{width:14px;height:14px;margin-top:5px;stroke-width:3}.nm [aria-expanded=true] .ic{transform:rotate(90deg)}
+.nm b{display:block;font:700 1.125rem/1.25 var(--font-heading)}.nm small{display:block;font-weight:400;color:var(--soft);line-height:1.3}
+@media(hover:hover){.nm button:hover b{text-decoration:underline;text-underline-offset:3px}}
+.lanes{position:relative;min-height:44px}
+.it{position:absolute;height:30px;border:0;background:none;padding:0;white-space:nowrap}
+.it .shape{position:absolute;top:1px;height:28px;box-sizing:border-box}
+.solid{background:var(--lift);border:1.5px solid var(--edge);border-radius:4px}
+.fuzzy{border:1.5px dashed var(--edge);border-radius:4px;background:var(--paper)}
+.goes{border-right:0;border-radius:4px 0 0 4px}.goes::before,.goes::after{content:"";position:absolute;clip-path:polygon(0 0,100% 50%,0 100%)}.goes::before{left:100%;top:-1.5px;width:12px;height:28px;background:var(--edge)}.goes::after{left:calc(100% - .5px);top:.3px;width:10.2px;height:24.4px;background:var(--lift)}
+.open{border:1.5px dashed var(--edge);border-left:4px solid var(--edge);border-right:0;background:linear-gradient(90deg,var(--lift),var(--paper))}
+.it .t{position:absolute;top:1px;line-height:28px;font:500 var(--text-sm)/28px var(--font-heading);z-index:1}
+.it .t i{font:400 var(--text-xs)/28px var(--font-body);color:var(--soft)}
+.it .t.out,.it .t.halo{background:var(--paper);padding:0 4px;border-radius:4px}
+.it .t.under{top:29px}
+.end{position:absolute;top:1px;line-height:28px;font:700 var(--text-xs)/28px var(--font-body);white-space:nowrap}
+@media(hover:hover){.it:hover .solid,.it:hover .open,.it:hover .fuzzy{border-color:var(--ink)}.it:hover .t{text-decoration:underline;text-underline-offset:4px}}
+.it[aria-pressed=true] .solid,.it[aria-pressed=true] .open{border-color:var(--ink);box-shadow:0 0 0 1.5px var(--ink)}.it[aria-pressed=true] .t{font-weight:700}
+.it.pj .shape{top:9px;height:12px}.it.pj .solid{background:var(--edge);border-radius:3px}.it.pj .t{font:400 var(--text-sm)/28px var(--font-body)}
+.it .pt{position:absolute;top:8px;width:13px;height:13px;transform:rotate(45deg);border:2px solid var(--ink);background:var(--ink)}.it .pt.school{transform:none}.it .pt.past{background:var(--paper)}
+.none{position:relative;z-index:1;padding:11px 8px 0;font-size:var(--text-xs);color:var(--soft)}.none span{background:var(--paper);padding:0 4px}
+.key{display:flex;flex-wrap:wrap;gap:4px 26px;margin:12px 0 0;color:var(--soft);font-size:var(--text-xs)}.key span{display:inline-flex;align-items:center;gap:8px}.key .s{position:relative;display:inline-block;width:34px;height:16px}.key .goes::before{width:8px;height:16px}.key .goes::after{width:6.2px;height:12.4px}.key .goes{margin-right:5px}.key .d{width:11px;height:11px;transform:rotate(45deg);border:2px solid var(--ink);background:var(--ink)}.key .d.h{background:none}
+.rib{position:absolute;left:0;top:0;width:100%;height:44px;overflow:visible}.rib path{fill:var(--twin-field);stroke:var(--twin-text);stroke-width:1.25;vector-effect:non-scaling-stroke}
+.dot{position:absolute;top:10px;width:24px;height:24px;margin-left:-12px;border:0;padding:0;background:none}.dot::after{content:"";position:absolute;inset:8px;border-radius:9px;background:var(--ink)}
+/* what is not on the chart: every piece is counted here */
+.off{margin-top:36px}.off>p{margin-top:4px;color:var(--soft)}
+.warn{margin:12px 0 0!important;padding:10px 14px;border-left:4px solid var(--edge);background:var(--lift);color:var(--ink)!important;max-width:86ch}
+.tray{border-top:1.5px solid var(--edge);margin-top:16px}.tray>div{border-bottom:1.5px solid var(--edge)}
+.tray h3 button{display:grid;grid-template-columns:18px auto minmax(0,1fr);gap:4px 12px;align-items:center;width:100%;min-height:56px;padding:8px 4px;border:0;background:none;font:400 var(--text-sm)/1.35 var(--font-body)}
+.tray h3 b{font:700 1.1875rem/1.3 var(--font-heading)}.tray h3 .n{display:inline-block;flex:none;white-space:nowrap;min-width:26px;margin-left:8px;padding:0 7px;border:1.5px solid var(--edge);border-radius:99px;font:700 var(--text-xs)/22px var(--font-body);text-align:center}
+.tray h3 .ic{width:16px;height:16px}.tray [aria-expanded=true] .ic{transform:rotate(90deg)}
+.pieces{padding:0 4px 14px 34px}.pieces li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:4px 24px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.pieces b{display:block;font:500 1.125rem/1.3 var(--font-heading)}.pieces small{display:block}.acts{display:flex;gap:8px 18px;align-items:center}
+.repos{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0 24px;padding:4px 4px 14px 34px}.repos li{border-top:1px solid var(--line)}.repos a{display:flex;justify-content:space-between;gap:12px;min-height:44px;align-items:center}.repos small{color:var(--soft)}
+.blank{max-width:66ch;padding:22px 24px;border:1.5px dashed var(--edge);border-radius:var(--radius-large);margin:8px 0 0}.blank p+p{margin-top:8px}.blank .ctl{margin-top:16px}
+/* the source panel, as it opens today: beside the chart, which redraws for the room that is left */
+.with{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:0 32px}.panel{border-left:1px solid var(--line);padding-left:24px}.panel>div{position:sticky;top:16px}.panel h2{margin-bottom:4px}.panel dl{margin:16px 0}.panel dl div{padding:8px 0;border-top:1px solid var(--line)}.panel dt{font-size:var(--text-xs);color:var(--soft)}
+/* phone: a list, not a chart */
+.ph{display:none}
+@media(max-width:1099px){.wide{display:none!important}.ph{display:block}.say{font-size:var(--text-sm)}.head{display:block;margin-bottom:0}
+.scale{position:sticky;top:0;z-index:4;display:flex;justify-content:space-between;background:var(--paper);padding:12px 0 4px;font-size:var(--text-xs);color:var(--soft);border-bottom:1.5px solid var(--edge)}
+.emh{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px}.em{padding:4px 0 8px;border-bottom:1px solid var(--line)}.em h3{font:700 1.1875rem/1.25 var(--font-heading)}
+.em .strip{position:relative;height:8px;margin:0 0 6px;background:linear-gradient(var(--line),var(--line)) 0 50%/100% 1px no-repeat}
+.em .strip i{position:absolute;top:0;height:8px;background:var(--edge);border-radius:2px;min-width:4px}.em .strip i.go{border-radius:2px 0 0 2px}.em .strip i.go::after{content:"";position:absolute;right:-5px;top:-2px;border:6px solid transparent;border-left-color:var(--edge);border-right:0}.em .strip i.un{width:24px;background:linear-gradient(90deg,var(--edge) 5px,var(--paper) 5px 9px,var(--edge) 9px 12px,var(--paper) 12px 16px,var(--edge) 16px 19px,var(--paper) 19px);border-radius:0}.em .strip i.fz{background:none;border:1.5px dashed var(--edge)}
+.em a.role{display:block;color:var(--ink);text-decoration:none;padding:5px 0;min-height:44px}.em .role b{display:block;font-weight:400;line-height:1.3;text-decoration:underline;text-decoration-color:var(--edge);text-decoration-thickness:1.5px;text-underline-offset:3px}.em .role small{color:var(--soft)}
+.em .more{margin-top:0}.em .more[aria-expanded=true] .ic{transform:rotate(90deg)}.em .more .ic{width:14px;height:14px}
+.em .in{border-left:4px solid var(--line);padding-left:12px}
+.ph h2{margin:28px 0 2px}.em.th{display:grid;grid-template-columns:1fr auto;align-items:center}
+.off{margin-top:28px}.tray h3 button{grid-template-columns:18px minmax(0,1fr)}.tray h3 button>span:last-child{grid-column:2}.tray h3 button>span:first-of-type{display:flex;justify-content:space-between;align-items:center}.jump{display:flex;align-items:center;min-height:44px;padding:0}
+.pieces{padding-left:4px}.pieces li{grid-template-columns:minmax(0,1fr) auto;padding:8px 0}.pieces li>:nth-child(1){grid-column:1}.pieces li>:nth-child(2){grid-column:1}.pieces li>.acts{grid-column:2;grid-row:1/3}.pieces li.two>.acts{grid-column:1/-1;grid-row:auto}.repos{padding-left:4px}
+.blank{padding:18px 16px}
+}
+@media(max-width:1279px){.with{display:block}.panel{border-left:0;border-top:1.5px solid var(--edge);padding:16px 0;margin-top:16px}}
+@media(forced-colors:active){.solid,.pj .solid,.it .pt,.dot::after{background:CanvasText}.solid{background:Canvas}}
+</style>
+<main><div id="page"></div></main>
+<script>
+// ---- made-up life. The names are the demo twin's (src/demo.ts) and a few more of the same kind.
+const R = (t, from, to, more = {}) => ({ t, from, to, ...more }); // to: a date, "going" or null (not on file)
+const FULL = {
+  jobs: [
+    { name: "Bramblewick Cycles", roles: [R("Frame builder and tools developer", "2018-03", "going")], projects: [R("Jig planner", "2022-01", null), R("Cut list printer", "2024-03", "2024-09"), R("Order book", "2019", "2020-05")] },
+    { name: "Hollowbrook College", roles: [R("Evening class teacher", "2021-01", "going")], projects: [] },
+    { name: "Freelance", free: true, roles: [R("Web developer", "2016-04", "2018-02", { clients: [R("Dovecote Ferries", "2016-04", "2016-10"), R("Tansy & Rook", "2017-01", "2017-05"), R("Hobnail Bakery", "2017-06", "2018-02")] })], projects: [] },
+    { name: "Larkspur Maps", roles: [R("Software developer", "2012-09", "2014-05"), R("Senior software developer", "2014-06", "2018-02"), R("Interim operations lead for order systems and print automation", "2017-02", "2017-08")], projects: [R("Map tile service", "2013-03", "2015-10"), R("Print orders", "2016-02", "2017-08")] },
+    { name: "Thistledown Tools", roles: [R("Workshop manager", "2012-05", null)], projects: [] },
+    { name: "Corrigan & Vale Print", roles: [R("Software developer", "2009-03", "2012-08")], projects: [R("Print queue", "2010-04", "2012-07")] },
+  ],
+  learned: [
+    { t: "Metalwork diploma, Hollowbrook College", at: "2008", school: true },
+    { t: "Web accessibility, Ostler & Finch", at: "2015-10" },
+    { t: "Wheel truing, Bike Kitchen", at: "2017" },
+    { t: "Brazing level 2, Guild of Small Forges", at: "2019-03", past: "2024-03" },
+    { t: "First aid, Red Lantern", at: "2023-11" },
+  ],
+  themes: [{ t: "TypeScript", at: ["2016-05", "2018-09", "2019-04", "2020-06", "2020-11", "2021-08", "2022-02", "2022-10", "2023-03", "2023-09", "2024-04", "2025-01", "2025-09"] }, { t: "Brazing", at: ["2018-06", "2019-02", "2021-05", "2023-06", "2025-03"] }],
+  undated: [
+    { t: "Consultant", who: "Pennywhistle Labs; Ostler & Finch", why: "It belongs to two employers, and its dates may mix two jobs. So Sosia uses none of them.", two: true },
+    { t: "Volunteer mechanic", who: "Saddler’s Lane Bike Kitchen", why: "Nothing on file says when." },
+    { t: "Board treasurer", who: "Copperbeech Allotments", why: "Nothing on file says when." },
+    { t: "Guest lecturer", who: "Employer not on file", why: "Nothing on file says when, or for whom." },
+    { t: "Lathe safety", who: "A certificate; who gave it is not on file", why: "A resume names it without a date." },
+  ],
+  repos: [["tube-miter-core", "2019 to 2021"], ["jig-planner-cli", "2022 to 2023"], ["print-queue-worker", "2010 to 2012"], ["map-tiles-proxy", "2013 to 2015"], ["orders-sync-api-v2", "from 2020"], ["frame-geometry-wasm", "2023"], ["react-spoke-calc", "2021"], ["eslint-config-bench", "no date"], ["parts-db-migrations", "no date"], ["shop-site-next", "no date"], ["dotfiles", "no date"], ["tmp-cutlist-test-2", "no date"]],
+  moments: [["Kubernetes", "I have read about Kubernetes but never ran it."], ["Perl", "Perl scripts for a print shop’s order queue"], ["SQL", "I keep the shop’s orders and parts in SQLite and write the reports by hand."]],
+  momentCount: 28,
+};
+const FEW = { jobs: [{ name: "Bramblewick Cycles", roles: [R("Frame builder and tools developer", "2018-03", "going")], projects: [R("Jig planner", "2022-01", null)] }], learned: [], themes: [{ t: "TypeScript", at: ["2025-09"] }], undated: [], repos: [], moments: [["Kubernetes", "I have read about Kubernetes but never ran it."]], momentCount: 3 };
+const EMPTY = { jobs: [], learned: [], themes: [], undated: FULL.undated.slice(1, 4), repos: [], moments: FULL.moments, momentCount: 3 };
+const more = [["Marrow Lane Press", "Typesetter", "2007-02", "2009-01"], ["Quillfeather Books", "Shop assistant", "2005-09", "2007-01"], ["Tidewater Clocks", "Apprentice clock repairer", "2003-06", "2005-08"], ["Osprey Yard", "Boatyard hand", "2001-05", "2003-05"], ["Fernhollow Radio", "Sound assistant", "2000", "2001-03"], ["Gristmill Theatre", "Stage hand", "1999-01", "1999-11"], ["Applecart Deliveries", "Driver", "1998-02", "1998-12"], ["Nettlebed Farm", "Farm hand", "1997", "1997"]];
+const PJ = ["Ledger", "Stock count", "Name plates", "Price list", "Spare parts", "Autumn issue", "Tool wall", "Route book", "Night shift plan", "Spring catalogue"];
+const MANY = { ...FULL, jobs: [...FULL.jobs, ...more.map(([name, t, from, to]) => ({ name, roles: [R(t, from, to)], projects: [] }))].map((j, i) => ({ ...j, projects: Array.from({ length: i < 12 ? 3 : 2 }, (_, k) => j.projects[k] ?? R(PJ[(i * 3 + k) % 10], j.roles[0].from, j.roles[0].to)) })) };
+
+const state = { data: { few: FEW, empty: EMPTY, many: MANY }[ask.get("state")] ?? FULL, scale: ask.get("scale") ?? "years", year: 2017, month: 1,
+  open: new Set((ask.get("row") ?? "").split(",").filter(Boolean).map(Number)), tray: new Set((ask.get("tray") ?? "").split(",").filter(Boolean)), pick: ask.get("pick"), own: ask.has("own") };
+if (ask.get("state") === "empty") state.tray.add("work");
+
+// ---- dates: as written, never filled in
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const NOW = 2027; // the end of December 2026, in years
+const known = (d) => d.length;                        // 4: only the year
+const from = (d) => (known(d) === 4 ? +d : +d.slice(0, 4) + (+d.slice(5) - 1) / 12);
+const till = (d) => (known(d) === 4 ? +d + 1 : +d.slice(0, 4) + +d.slice(5) / 12);
+const say = (d) => (known(d) === 4 ? d : `${MON[+d.slice(5) - 1]} ${d.slice(0, 4)}`);
+const span = (r) => (r.from === r.to ? `${r.from}, month not on file` : `${say(r.from)}${r.to === "going" ? ", still going" : r.to === null ? ", end not on file" : ` to ${say(r.to)}`}`);
+const jobSpan = (j) => { const first = j.roles.reduce((a, b) => (from(a.from) <= from(b.from) ? a : b)).from; const going = j.roles.some((r) => r.to === "going"), open = j.roles.some((r) => r.to === null);
+  const last = j.roles.filter((r) => r.to && r.to !== "going").sort((a, b) => till(b.to) - till(a.to))[0]?.to; return span({ from: first, to: going ? "going" : open ? null : last }); };
+const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+const inside = (j) => [...(j.roles.some((r) => r.clients) ? [plural(j.roles.flatMap((r) => r.clients ?? []).length, "client", "clients")] : []), ...(j.projects.length ? [plural(j.projects.length, "project", "projects")] : [])].join(", ");
+const list = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
+const words = (r) => r.t + (r.clients ? `, for ${list(r.clients.map((c) => c.t))}` : "");
+
+// ---- the text ruler
+const ruler = document.createElement("canvas").getContext("2d");
+const wide = (text, font) => { ruler.font = font; return Math.ceil(ruler.measureText(text).width) + 4; };
+const F = { role: '500 17px "Alegreya"', small: '400 15px "Alegreya Sans"', pj: '400 17px "Alegreya Sans"', bold: '700 15px "Alegreya Sans"' };
+
+function frame(W = 852) {
+  const d = state.data, all = [...d.jobs.flatMap((j) => [...j.roles, ...j.projects]).map((r) => from(r.from)), ...d.learned.map((l) => from(l.at))];
+  if (state.scale === "years") { const a = Math.floor(Math.min(...all, 2025)); const n = NOW - a, step = [1, 2, 5].find((s) => (W / n) * s >= 46) ?? 10;
+    return { gut: 104, a, b: NOW, label: `${a} to 2026`, need: 4, ticks: Array.from({ length: n }, (_, i) => ({ at: a + i, text: (a + i) % step === 0 && ((NOW - a - i) * W) / n >= 42 ? String(a + i) : "" })) }; }
+  if (state.scale === "months") return { gut: 24, a: state.year, b: state.year + 1, label: String(state.year), need: 7, ticks: MON.map((m, i) => ({ at: state.year + i / 12, text: m })) };
+  const a = state.year + state.month / 12, n = new Date(state.year, state.month + 1, 0).getDate();
+  return { gut: 24, a, b: a + 1 / 12, label: `${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][state.month]} ${state.year}`, need: 10, ticks: Array.from({ length: n }, (_, i) => ({ at: a + i / n / 12, text: String(i + 1) })) };
+}
+
+/** Puts pieces on lanes. A name goes in its bar if it fits, else right of it, else left; it is never cut. */
+function lay(items, win, W, kind) {
+  const x = (t) => ((Math.min(Math.max(t, win.a), win.b) - win.a) / (win.b - win.a)) * W, lanes = [], out = [], H = kind === "role" ? 34 : 30, room = W + win.gut - 8;
+  for (const it of items) {
+    const point = "at" in it, f = from(point ? it.at : it.from), unknown = !point && it.to === null, going = it.to === "going";
+    const t = point ? till(it.at) : going ? NOW : unknown ? f : till(it.to);
+    if (!unknown && (t <= win.a || f >= win.b)) continue;
+    if (unknown && (f < win.a || f >= win.b)) { out.push({ off: it }); continue; }
+    const font = kind === "pj" ? F.pj : F.role, text = kind === "role" ? words(it) : it.t;
+    const extra = unknown ? "end not on file" : point && it.past ? `ran out ${say(it.past)}` : "";
+    const yearOnly = (point ? known(it.at) : 0) === 4 || (!point && known(it.from) === 4 && it.from === it.to);
+    const vague = win.need > 4 && yearOnly, note = vague ? `some time in ${point ? it.at : it.from}, month not on file` : "";
+    let x0 = x(f), x1 = Math.max(x(t), x0 + (unknown ? 0 : 5));
+    if (unknown) x1 = x0 + (kind === "role" ? 44 : 30);
+    if (point && !yearOnly) x1 = x0 + 14;
+    if (going && kind === "role") x1 -= 12;
+    const tw = wide(text, font) + (extra || note ? wide(` ${extra || note}`, F.small) + 6 : 0);
+    let where = "in", tx;
+    if (point && !yearOnly) { where = "out"; tx = x1 + 6; if (tx + tw > room) tx = x0 - tw - 8; }
+    else if (kind === "role" && !unknown && x1 - x0 >= tw + 18) tx = Math.min(x0 + 10, x1 - tw);
+    else if (vague) tx = x0 + 10;
+    else { where = "out"; tx = x1 + 6; if (tx + tw > room || (going && kind === "role")) tx = x0 - tw - 10; if (tx < 0) { tx = Math.max(0, Math.min(x0, room - tw)); where = "out under"; } }
+    const l = Math.min(x0, tx) - 4, r = Math.max(x1 + (going ? 100 : 0), tx + tw) + 12;
+    const under = where.endsWith("under"); let lane = lanes.findIndex((z) => !under && !z.under && z.every((q) => r <= q.l || l >= q.r)); if (lane < 0) lane = lanes.push(Object.assign([], { under })) - 1; lanes[lane].push({ l, r });
+    let shape = "";
+    const box = (cls, a, b) => `<span class="shape ${cls}" style="left:${(a - x0).toFixed(1)}px;width:${Math.max(4, b - a).toFixed(1)}px"></span>`;
+    if (point && !yearOnly) shape = `<span class="pt${it.school ? " school" : ""}${it.past ? " past" : ""}" style="left:0"></span>`;
+    else if (point || yearOnly) shape = box("fuzzy", x0, x1);
+    else if (unknown) shape = box("open", x0, x1);
+    else { const s0 = known(it.from) === 4 ? x(+it.from + 1) : x0, s1 = !going && known(it.to) === 4 ? x(+it.to) : x1;
+      if (s0 > x0) shape += box("fuzzy", x0, s0); if (s1 < x1) shape += box("fuzzy", s1, x1); shape += box(`solid${going && kind === "role" ? " goes" : ""}`, s0, s1); }
+    const top = lanes.slice(0, lane).reduce((a, z) => a + H + (z.under ? 26 : 0), 0) + (kind === "role" ? 6 : 2);
+    out.push({ html: `<button type="button" class="it ${kind === "pj" ? "pj" : ""}" data-pick="${esc(it.t)}" aria-pressed="${state.pick === it.t}" aria-label="${esc(aria(it))}" style="left:${x0.toFixed(1)}px;top:${top}px;width:${Math.max(24, x1 - x0).toFixed(1)}px">${shape}<span class="t ${where}" style="left:${(tx - x0).toFixed(1)}px">${esc(text)}${extra || note ? ` <i>${extra || note}</i>` : ""}</span>${going && win.b === NOW ? `<span class="end" style="left:${(x1 - x0 + 18).toFixed(1)}px">still going</span>` : ""}</button>` });
+  }
+  return { html: out.map((o) => o.html ?? "").join(""), off: out.filter((o) => o.off).map((o) => o.off), rows: lanes.length, h: lanes.reduce((a, z) => a + H + (z.under ? 26 : 0), 0) + 8 };
+}
+const aria = (it) => ("at" in it ? `${it.t}, ${it.school ? "school" : "certificate"}, ${known(it.at) === 4 ? `${it.at}, month not on file` : say(it.at)}${it.past ? `, ran out ${say(it.past)}, still earned` : ""}` : `${words(it)}${it.who ? `, ${it.who}` : ""}, ${span(it)}`);
+
+function ribbon(th, win, W) {
+  const x = (t) => ((t - win.a) / (win.b - win.a)) * W, n = 60, at = th.at.map((m) => from(m) + 1 / 24), pts = [];
+  for (let i = 0; i <= n; i++) { const t = win.a + ((win.b - win.a) * i) / n; const s = (win.b - win.a) / 26; pts.push([x(t), Math.min(15, 5.5 * at.reduce((a, m) => a + Math.exp(-(((t - m) / s) ** 2)), 0))]); }
+  const d = `M${pts.map(([a, h]) => `${a.toFixed(1)},${(22 - h).toFixed(1)}`).join("L")}L${pts.reverse().map(([a, h]) => `${a.toFixed(1)},${(22 + h).toFixed(1)}`).join("L")}Z`;
+  return `<svg class="rib" aria-hidden="true"><path d="${d}"/></svg>${th.at.filter((m) => from(m) >= win.a && from(m) < win.b).map((m) => `<button type="button" class="dot" style="left:${x(from(m) + 1 / 24).toFixed(1)}px" aria-label="${th.t}, ${say(m)}"></button>`).join("")}`;
+}
+
+function chart(full) {
+  const d = state.data, gut = frame().gut, W = full - 236 - gut, win = frame(W), px = (t) => ((t - win.a) / (win.b - win.a)) * W;
+  const past = win.b < NOW, quiet = [];
+  const rows = d.jobs.map((j, i) => {
+    const roles = j.roles.map((r) => ({ ...r, who: j.free ? "freelance" : j.name })), a = lay(roles, win, W, "role"), has = inside(j), on = state.open.has(i);
+    if (!a.html && !a.off.length) { quiet.push(j.name); return ""; }
+    const kids = on ? lay([...j.roles.flatMap((r) => r.clients ?? []).map((c) => ({ ...c, t: `For ${c.t}` })), ...j.projects].map((p) => ({ ...p, who: j.name })), win, W, "pj") : null;
+    const name = `<span><b>${esc(j.name)}</b><small>${jobSpan(j)}</small>${has ? `<small>${has}</small>` : ""}</span>`;
+    const none = a.off.length && !a.html ? `<p class="none"><span>${esc(a.off[0].t)} began in ${say(a.off[0].from)}. If it was still going ${win.need === 7 ? "in" : "in"} ${win.label} is not on file.</span></p>` : "";
+    return `<li class="row"><h3 class="nm">${has ? `<button type="button" data-row="${i}" aria-expanded="${on}">${icon("open")}${name}</button>` : `<span class="fix">${name}</span>`}</h3><div class="plot"><div class="lanes" style="height:${Math.max(44, a.h)}px">${a.html}${none}</div>${kids?.html ? `<div class="lanes mo-appear" role="group" aria-label="Inside ${esc(j.name)}" style="min-height:0;height:${kids.h}px">${kids.html}</div>` : ""}</div></li>`;
+  }).join("");
+  const learned = lay(d.learned, win, W, "point");
+  const lrow = learned.html ? `<h2 class="sect"><span>What you learned</span></h2><ul><li class="row"><h3 class="nm"><span class="fix"><span><b>School and certificates</b><small>${plural(d.learned.length, "piece", "pieces")} with a date</small></span></span></h3><div class="plot"><div class="lanes" style="height:${learned.h}px">${learned.html}</div></div></li></ul>` : "";
+  const themes = d.themes.filter((t) => t.at.some((m) => from(m) >= win.a && from(m) < win.b));
+  const trow = themes.length ? `<h2 class="sect"><span>What came up in your recordings and files</span></h2><ul>${themes.map((t) => `<li class="row"><h3 class="nm"><span class="fix"><span><b>${t.t}</b><small>${plural(t.at.length, "moment", "moments")}</small></span></span></h3><div class="plot"><div class="lanes" style="height:44px">${ribbon(t, win, W)}</div></div></li>`).join("")}</ul>` : "";
+  return `<div class="tl" style="--gut:${gut}px"><div class="grid" aria-hidden="true">${win.ticks.map((t) => `<i style="left:${px(t.at).toFixed(1)}px"></i>`).join("")}${past ? `<i style="left:${W}px"></i>` : `<i class="now" style="left:${W}px"></i>`}</div>
+<div class="axis" aria-hidden="true"><span></span><div class="plot">${win.ticks.map((t) => (t.text ? `<b style="left:${px(t.at).toFixed(1)}px">${t.text}</b>` : "")).join("")}${past ? "" : `<b class="now" style="left:${W}px">today</b>`}</div></div>
+<h2 class="sect"><span>Where you worked</span></h2><ul aria-label="Where you worked, newest first">${rows}</ul>${quiet.length ? `<p class="none" style="padding:10px 16px"><span>Nothing on file for ${win.label}: ${list(quiet.map(esc))}.</span></p>` : ""}${lrow}${trow}</div>
+<div class="key" aria-hidden="true">${[["ended", "s solid", "It ended"], ["goes\"", "s solid goes", "Still going: a source says so"], ["shape open", "s open", "The end is not on file: it may have ended or not"], ["shape fuzzy", "s fuzzy", "Only the year is on file"], ["pt\"", "d", "Certificate"], ["pt past", "d h", "Certificate that ran out"]].filter(([mark]) => (mark === "ended" ? /shape solid"/.test(rows) : (rows + lrow).includes(mark))).map(([, c, say]) => `<span><i class="${c}"></i>${say}</span>`).join("")}</div>`;
+}
+
+const summary = (d) => {
+  if (!d.jobs.length) return "";
+  const now = d.jobs.flatMap((j) => j.roles.filter((r) => r.to === "going").map((r) => `${r.t.charAt(0).toLowerCase()}${r.t.slice(1)} at ${j.name}`));
+  const n = d.jobs.filter((j) => !j.free).length, since = Math.floor(Math.min(...d.jobs.flatMap((j) => j.roles).map((r) => from(r.from))));
+  return `<p class="say">${n === 1 ? "One employer" : `${n} employers`} since ${since}${d.jobs.some((j) => j.free) ? ", and a freelance time" : ""}. ${now.length ? `Still going: ${esc(list(now))}.` : ""}${d.undated.length ? ` <a class="jump" href="#off-h">${plural(d.undated.length, "more piece has", "more pieces have")} no date</a>` : ""}</p>`;
+};
+const drawer = (id, name, n, about, body) => `<div><h3><button type="button" data-tray="${id}" aria-expanded="${state.tray.has(id)}">${icon("open")}<span><b>${name}</b><span class="n">${n}</span></span><span class="soft">${about}</span></button></h3>${state.tray.has(id) ? `<div class="mo-appear">${body}</div>` : ""}</div>`;
+function off(d) {
+  const work = d.undated.map((u) => `<li${state.own ? ' class="two"' : ""}><div><b>${esc(u.t)}</b><small class="soft">${esc(u.who)}</small></div><small>${u.why}</small><div class="acts">${state.own ? `<button type="button" class="btn" aria-label="Say when, ${esc(u.t)}">Say when</button>` : ""}<a class="lk src" href="#" aria-label="Open ${esc(u.t)}">Open</a></div></li>`).join("");
+  const moments = d.moments.map(([t, q]) => `<li><div><b>${t}</b></div><small class="serif" style="font-size:17px">“${q}”</small><div class="acts"><a class="lk src" href="#" aria-label="Open the moment about ${t}">Open</a></div></li>`).join("");
+  const repos = d.repos.map(([n, y]) => `<li><a class="src" href="#">${n}<small>${y}</small></a></li>`).join("");
+  const mirror = state.own ? "" : `<p class="warn">You can open every piece here, but not give it a date yet. Your twin is still a copy of what GigRadar holds, and the next copy would undo your change.</p>`;
+  return `<section class="off" aria-labelledby="off-h"><h2 id="off-h">On file, but not on the timeline</h2><p class="read">Nothing is left out without a word: what is not drawn above is counted here.</p>${mirror}<div class="tray">
+${d.undated.length ? drawer("work", "Work without dates", d.undated.length, "On file, but not when.", `<ul class="pieces">${work}</ul>`) : ""}
+${d.repos.length ? drawer("repos", "Projects known only from a repository", d.repos.length, "Not shown: a code folder alone does not say what you made, or for whom.", `<ul class="repos">${repos}</ul>`) : ""}
+${d.momentCount ? drawer("moments", "Moments without a date", d.momentCount, "Things that came up in your recordings and files, but not when.", `<ul class="pieces">${moments}</ul>${d.momentCount > d.moments.length ? `<p style="padding:0 4px 14px 34px"><button type="button" class="btn">Show ${d.momentCount - d.moments.length} more</button></p>` : ""}`) : ""}
+</div>${state.own ? "" : `<p style="margin-top:12px">Not in your twin yet: the documents and resumes that GigRadar holds.</p>`}</section>`;
+}
+
+function phone(d) {
+  const all = [...d.jobs.flatMap((j) => j.roles).map((r) => from(r.from)), ...d.learned.map((l) => from(l.at))], a = Math.floor(Math.min(...all)), pc = (t) => (((t - a) / (NOW - a)) * 100).toFixed(2);
+  const bit = (r) => { const vague = r.from.length === 4 && r.from === r.to; return `<i class="${r.to === "going" ? "go" : r.to === null ? "un" : vague ? "fz" : ""}" style="left:${pc(from(r.from))}%;${r.to === null ? "" : `width:${r.to === "going" ? `calc(${100 - pc(from(r.from))}% - 5px)` : `${pc(till(r.to)) - pc(from(r.from))}%`}`}"></i>`; };
+  const jobs = d.jobs.map((j, i) => { const has = inside(j), on = state.open.has(i), kids = [...j.roles.flatMap((r) => r.clients ?? []).map((c) => ({ ...c, t: `For ${c.t}` })), ...j.projects];
+    return `<li class="em"><div class="emh"><h3>${esc(j.name)}</h3>${has ? `<button type="button" class="lk more" data-row="${i}" aria-expanded="${on}">${icon("open")}${has}<span class="vh"> at ${esc(j.name)}</span></button>` : ""}</div><div class="strip" aria-hidden="true">${j.roles.map(bit).join("")}</div>${[...j.roles].sort((p, q) => from(q.from) - from(p.from)).map((r) => `<a class="role" href="#"><b>${esc(r.t)}</b><small>${span(r)}${r.clients ? `. For ${esc(list(r.clients.map((c) => c.t)))}` : ""}</small></a>`).join("")}${on ? `<div class="in mo-appear">${kids.map((k) => `<a class="role" href="#"><b>${esc(k.t)}</b><small>${span(k)}</small></a>`).join("")}</div>` : ""}</li>`; }).join("");
+  const learned = [...d.learned].reverse().map((l) => `<a class="role" href="#"><b>${esc(l.t)}</b><small>${known(l.at) === 4 ? `${l.at}, month not on file` : say(l.at)}${l.past ? `. Ran out ${say(l.past)}, still earned` : ""}</small></a>`).join("");
+  return `<div class="ph"><div class="scale" aria-hidden="true"><span>${a}</span><span>today</span></div><h2 class="vh">Where you worked</h2><ul aria-label="Where you worked, newest first">${jobs}</ul>${learned ? `<h2>School and certificates</h2><div class="em" style="padding-top:8px">${learned}</div>` : ""}${d.themes.length ? `<h2>What came up</h2><p class="soft sm">In your recordings and files.</p>${d.themes.map((t) => `<div class="em" style="padding:2px 0"><a class="role" href="#"><b>${t.t}</b><small>${plural(t.at.length, "moment", "moments")}, last in ${say(t.at.at(-1))}</small></a></div>`).join("")}` : ""}</div>`;
+}
+
+const page = document.getElementById("page");
+function draw() {
+  const d = state.data, win = frame(), step = state.scale !== "years";
+  const tabs = (label, all, on, key) => `<div class="tabs" role="group" aria-label="${label}">${all.map((s) => `<button type="button" data-${key}="${s}" aria-pressed="${on === s}">${s.charAt(0).toUpperCase()}${s.slice(1)}</button>`).join("")}</div>`;
+  const controls = d.jobs.length ? `<div class="ctl wide">${step ? `<button type="button" class="btn" data-step="-1">${icon("left")}Earlier</button>` : ""}<span class="win" aria-live="polite">${win.label}</span>${step ? `<button type="button" class="btn" data-step="1">Later${icon("right")}</button>` : ""}${tabs("How close", ["years", "months", "days"], state.scale, "scale")}${tabs("Show", ["chart", "list"], "chart", "show")}</div>` : "";
+  const role = state.pick && d.jobs.flatMap((j) => j.roles.map((r) => ({ ...r, who: j.name }))).find((r) => r.t === state.pick);
+  const panel = role ? `<aside class="panel wide" aria-labelledby="pn"><div><h2 id="pn">${esc(role.t)}</h2><p>${esc(role.who)}</p><dl><div><dt>When</dt><dd>${span(role)}</dd></div><div><dt>Where it is written</dt><dd><a class="src lk" href="#">Your profile on LinkedIn</a></dd></div><div><dt>Your yes</dt><dd>Yes</dd></div></dl><button type="button" class="btn" data-close>Close</button></div></aside>` : "";
+  page.innerHTML = `<div class="head"><div><h1>Your life, and what keeps coming back</h1>${summary(d)}</div>${controls}</div>${d.jobs.length ? `<div class="${panel ? "with" : ""}"><div class="wide" id="chart"></div>${panel}</div>${phone(d)}` : `<div class="blank"><h2>No work with a date yet</h2><p>Nothing on file says when you worked, so there are no years to draw. That does not mean nothing happened.</p><p>A resume or your LinkedIn export usually has the dates.</p><div class="ctl"><a class="btn tw" href="#">Add a file</a><a class="btn" href="#">Tell your twin about it</a></div></div>`}${off(d)}`;
+  const box = document.getElementById("chart");
+  if (box && innerWidth >= 1100) box.innerHTML = chart(box.clientWidth);
+}
+document.fonts.load(F.role).then(() => Promise.all(Object.values(F).map((f) => document.fonts.load(f)))).then(() => { draw(); document.body.dataset.ready = "1"; });
+let w = innerWidth; addEventListener("resize", () => { if (innerWidth !== w) { w = innerWidth; draw(); } });
+page.addEventListener("click", (e) => {
+  const b = e.target.closest("button, a"); if (!b) return; if (b.tagName === "A" && !b.matches(".jump")) e.preventDefault();
+  const flip = (set, v) => (set.has(v) ? set.delete(v) : set.add(v)), key = Object.entries(b.dataset)[0]; if (!key) return;
+  const [k, v] = key;
+  if (k === "row") flip(state.open, +v); else if (k === "tray") flip(state.tray, v); else if (k === "scale") state.scale = v; else if (k === "pick") state.pick = state.pick === v ? null : v; else if (k === "close") state.pick = null;
+  else if (k === "step") { if (state.scale === "months") state.year += +v; else { state.month += +v; if (state.month < 0) { state.month = 11; state.year--; } if (state.month > 11) { state.month = 0; state.year++; } } } else return;
+  const y = scrollY; draw(); scrollTo(0, y); page.querySelector(`[data-${k}="${CSS.escape(v)}"]`)?.focus({ preventScroll: true });
+});
+</script>
