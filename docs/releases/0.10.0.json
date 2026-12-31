@@ -1,0 +1,14 @@
+{
+  "summary": "Sosia reads slides, your own web pages and notes other programs keep about you, and knows life outside work.",
+  "changes": [
+    "Slides (PowerPoint and OpenDocument) come in with their speaker's notes, and a line of them opens at its slide. What the presentation hides is not read.",
+    "Add a web page of your own by its address. Sosia fetches that one page, shows you the text, and can fetch it again later.",
+    "Choose a folder of notes that another program keeps about you, tick the ones you want, and each fact in them waits for your yes.",
+    "Mark a skill or a project as work, outside work or both. What is outside work stays out of resumes, job answers, your public copy and every side about work, unless you let it in.",
+    "Say since when you do something, in your own words. Sosia never reads that from a job title.",
+    "The parts that turn recordings into words can be set up with one button on Linux."
+  ],
+  "breaks": [
+    "Your choices about sides are kept in a new format. Once this version has opened your twin, an older Sosia will not open it. A side now says what it is about: open Settings, Your sides, and say which one is work."
+  ]
+}
