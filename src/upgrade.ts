@@ -17,7 +17,7 @@ import { assertTwin, AUTO_TABLES, BUSY_WAIT_MS, CAREER_TABLES, isBusy, ORIGIN_TA
 import { indexFacts } from "./import-gigradar.ts";
 import { alive, takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
-import { releaseUpgradeHeld, upgradeHeld, UpgradeHeldError } from "./upgrade-held.ts";
+import { releaseUpgradeHeld, UPGRADE_HELD_FILE, upgradeHeld, UpgradeHeldError, type UpgradeHeld } from "./upgrade-held.ts";
 
 /** Where an upgrade can be stopped, for tests: once there is room and before the copy, after the copy, after the steps ran, after the check, after the snapshot. */
 export type UpgradeStop = "planned" | "copied" | "upgraded" | "checked" | "snapshot";
@@ -341,6 +341,16 @@ export function twinFormat(home: string): number {
     return formatOf(db);
   } finally {
     db.close();
+  }
+}
+
+/** The hold mark when this folder's twin is held before an update; null when there is no twin, no mark, or the mark is for another format. */
+export function twinUpgradeHeld(home: string): UpgradeHeld | null {
+  if (!fs.existsSync(path.join(home, UPGRADE_HELD_FILE)) || !fs.existsSync(twinDbPath(home))) return null;
+  try {
+    return upgradeHeld(home, twinFormat(home));
+  } catch {
+    return null;
   }
 }
 

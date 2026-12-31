@@ -2,14 +2,15 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, getKey, start, takeCodeFromAddress, type Page } from "./api.ts";
+import { ApiError, get, getKey, onGoneBack, start, takeCodeFromAddress, type Page } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
-import { Frame, type NavId } from "./parts/Frame.tsx";
+import { Brand, Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
 import { Update } from "./parts/Update.tsx";
+import { GoneBack } from "./parts/WayBack.tsx";
 import { useRoute, type Route } from "./route.ts";
 import { Add } from "./screens/Add.tsx";
 import { Chat } from "./screens/Chat.tsx";
@@ -26,14 +27,15 @@ import { WhoMaySee } from "./screens/WhoMaySee.tsx";
 import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
-/** ended: a key stopped working. code_needed: no key and no code. code_used: the code in the address was refused. */
-type Phase = "starting" | "ready" | "ended" | "code_needed" | "code_used";
+/** checking: key in hand, checking status before mounting the frame (so a gone-back twin never flashes it). ended: a key stopped working. code_needed: no key and no code. code_used: the code in the address was refused. */
+type Phase = "starting" | "checking" | "ready" | "ended" | "code_needed" | "code_used";
 /** As many as the Waiting screen reads of each list. */
 const WAITING_LIMIT = 100;
 
 export function App() {
   const [phase, setPhase] = useState<Phase>("starting");
   const [round, setRound] = useState(0);
+  const [goneBack, setGoneBack] = useState(false);
   const begun = useRef(false);
   const route = useRoute();
 
@@ -42,11 +44,31 @@ export function App() {
     if (begun.current) return;
     begun.current = true;
     const code = takeCodeFromAddress();
-    if (!code) return setPhase(getKey() ? "ready" : "code_needed");
+    if (!code) return setPhase(getKey() ? "checking" : "code_needed");
     start(code)
-      .then(() => setPhase("ready"))
-      .catch((failure) => setPhase(getKey() ? "ready" : failure instanceof ApiError ? "code_used" : "code_needed"));
+      .then(() => setPhase("checking"))
+      .catch((failure) => setPhase(getKey() ? "checking" : failure instanceof ApiError ? "code_used" : "code_needed"));
   }, []);
+
+  // Check whether the twin went back before showing the normal window or running screen requests.
+  useEffect(() => {
+    if (phase !== "checking") return;
+    let live = true;
+    get<{ twin: unknown }>("/api/status")
+      .then(() => live && setPhase("ready"))
+      .catch((error: unknown) => {
+        if (!live) return;
+        if (error instanceof ApiError && error.code === "session_ended") return setPhase("ended");
+        if (error instanceof ApiError && error.code === "gone_back") {
+          setGoneBack(true);
+          return setPhase("ready");
+        }
+        setPhase("ready");
+      });
+    return () => {
+      live = false;
+    };
+  }, [phase, round]);
 
   // Light or dark as chosen in Settings, kept in the twin's folder; until it is read, the computer's.
   useEffect(() => {
@@ -59,7 +81,7 @@ export function App() {
   // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
   const [voice, setVoice] = useState(false);
   useEffect(() => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || goneBack) return;
     let live = true;
     get<{ round: unknown; waiting: number }>("/api/voice/round")
       .then((r) => live && setVoice(r.round !== null || r.waiting > 0))
@@ -67,13 +89,13 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [phase, round, route.screen]);
+  }, [phase, goneBack, round, route.screen]);
 
   // More carries the count of what waits for the owner's yes, as the Waiting screen counts it: facts and
   // suggestions, read again on every screen. A full page of either shows as "100+".
   const [waiting, setWaiting] = useState({ n: 0, more: false });
   useEffect(() => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || goneBack) return;
     let live = true;
     // With no twin yet (first run, a restore under way) there is nothing to count, and nothing is asked.
     get<{ twin: unknown }>("/api/status")
@@ -86,12 +108,12 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [phase, round, route.screen]);
+  }, [phase, goneBack, round, route.screen]);
 
   const ended = useCallback(() => setPhase("ended"), []);
   const started = useCallback(() => {
     setRound((r) => r + 1);
-    setPhase("ready");
+    setPhase("checking");
   }, []);
   // The twin the window shows is another now (the made-up one looked at, or left): start over at Home.
   const changed = useCallback(() => {
@@ -99,17 +121,33 @@ export function App() {
     started();
   }, [started]);
 
-  return (
-    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
-      {phase === "starting" && (
-        <>
+  // The owner took the update back (rt-44): every route says so, and the window is one page until the update is asked for.
+  const wentBack = useCallback(() => setGoneBack(true), []);
+  useEffect(() => onGoneBack(wentBack), [wentBack]);
+  const updated = useCallback(() => {
+    setGoneBack(false);
+    setRound((r) => r + 1);
+    setPhase("ready");
+    focusTitle();
+  }, []);
+
+  if (goneBack && (phase === "ready" || phase === "checking")) return <GoneBack onUpdated={updated} onSessionEnded={ended} />;
+  if (phase === "starting" || phase === "checking") {
+    return (
+      <div className="gone-back">
+        <main id="main">
+          <Brand />
           <h1>Your twin</h1>
           <p role="status">Opening…</p>
-        </>
-      )}
+        </main>
+      </div>
+    );
+  }
+  return (
+    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
       {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
       {phase === "ready" && <Update />}
-      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} />}
+      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />}
       {(phase === "ended" || phase === "code_needed" || phase === "code_used") && (
         <>
           <h1>Your twin</h1>
@@ -122,9 +160,23 @@ export function App() {
   );
 }
 
+/** The focus on the title of the page that opens. A screen that is still being read has its title made again: then once more. */
+function focusTitle(): void {
+  const put = () => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const title = document.querySelector<HTMLElement>("#main h1");
+    if (!title) return;
+    title.tabIndex = -1;
+    title.focus({ focusVisible: false } as FocusOptions);
+  };
+  const seen = new MutationObserver(put);
+  seen.observe(document.body, { childList: true, subtree: true });
+  setTimeout(() => seen.disconnect(), 3000);
+}
+
 const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "public" || route.screen === "neighbours" ? "settings" : route.screen);
 
-function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionEnded: () => void; onChanged: () => void }) {
+function Screen({ route, onSessionEnded, onChanged, onGoneBack: wentBack }: { route: Route; onSessionEnded: () => void; onChanged: () => void; onGoneBack: () => void }) {
   if (route.screen === "record") return <Record open={route.open} view={route.view} sort={route.sort} only={route.only} onSessionEnded={onSessionEnded} />;
   if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
@@ -132,7 +184,7 @@ function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionE
   if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
   if (route.screen === "voice") return <HowYouSound onSessionEnded={onSessionEnded} />;
   if (route.screen === "timeline") return <Timeline at={route.at} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
+  if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} onGoneBack={wentBack} />;
   if (route.screen === "sides") return <Sides onSessionEnded={onSessionEnded} />;
   if (route.screen === "seen") return <WhoMaySee onSessionEnded={onSessionEnded} />;
   if (route.screen === "public") return <Public onSessionEnded={onSessionEnded} />;

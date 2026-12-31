@@ -1,0 +1,12 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T20:32:26Z"
+artifacts:
+  - .pHive/design/career-hold/brief.md
+  - src/upgrade-back.ts
+  - src/twin-problem.ts
+  - web/src/App.tsx
+notes: |-
+  Stands on train/1 (PR 232), with rt-40a, rt-43 and the routes folder in it.
+  Which Sosia changed the format is not recorded, so the first sentence says "An update of Sosia" and not a version.
+  Noes and recordings can be counted from the two files; other changes cannot be told apart and stay named as not counted.

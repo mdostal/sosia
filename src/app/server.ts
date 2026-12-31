@@ -38,6 +38,8 @@ import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, o
 import { getMeta, isBusy, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { knownProblem } from "../twin-problem.ts";
+import { twinUpgradeHeld } from "../upgrade.ts";
+import { UpgradeHeldError } from "../upgrade-held.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
@@ -95,6 +97,7 @@ import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
+import { upgradeRoute } from "./routes/upgrade.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
 import { formatTailscaleCommand, inspectTailscale, parseServeStatus, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
 
@@ -360,6 +363,7 @@ const SIDE_INPUT = {
  * is opened read-only, to know the pieces.
  */
 async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
+  if (fs.existsSync(twinDbPath(opts.home))) openForRequest(opts.home).close();
   const one = /^\/api\/sides\/(\d+)$/.exec(pathname);
   const ofSource = /^\/api\/sides\/sources\/([a-z]{1,40})$/.exec(pathname);
   const choices = openChoicesForRequest(opts.home);
@@ -617,6 +621,7 @@ async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (pathname === "/api/public/about" && req.method === "PUT") {
       const input = PublicAboutInput.safeParse(await readJson(req, 8192, "what the copy says about you"));
       if (!input.success) return fail(res, 400, "bad_request", "Say your name, what you offer or how to reach you, in fewer words.");
+      openForRequest(opts.home).close();
       setAbout(opts.home, input.data);
       return json(res, 200, planCopy(opts.home));
     }
@@ -628,6 +633,7 @@ async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     }
     return fail(res, 404, "not_found", "Nothing is here.");
   } catch (error) {
+    if (error instanceof AppError) throw error;
     if (error instanceof PublicCopyError) return fail(res, 409, error.code, error.message);
     if (error instanceof ChoiceError) return fail(res, 400, "bad_request", error.message);
     throw decisionError(error);
@@ -1296,7 +1302,7 @@ async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       return json(res, 200, listNotesFolder(opts.home, input.data.folder));
     } catch (error) {
       if (error instanceof AppError) throw error;
-      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
+      if (error instanceof MirrorError || error instanceof BusyError || knownProblem(error)) throw decisionError(error);
       if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
       return fail(res, 400, "bad_request", "That notes folder could not be opened.");
     }
@@ -1309,7 +1315,7 @@ async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     } catch (error) {
       if (error instanceof AppError) throw error;
       if (error instanceof ForgottenError) return fail(res, 409, "forgotten", error.message);
-      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
+      if (error instanceof MirrorError || error instanceof BusyError || knownProblem(error)) throw decisionError(error);
       if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
       return fail(res, 400, "bad_request", "Those notes could not be read.");
     }
@@ -1342,6 +1348,7 @@ export const MAX_RESTORE_BYTES = 8 * 1024 ** 3;
 const SAYABLE = [/^This folder already holds a twin/, /^This file is not a Sosia backup/, /^This backup (is damaged|holds no twin|was made by a newer Sosia)/, /^The backup did not read back whole/, /^There is no twin here/];
 function backupError(error: unknown): AppError {
   if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  if (error instanceof UpgradeHeldError) return new AppError(409, "gone_back", error.message);
   const message = error instanceof Error ? error.message : "";
   if (!SAYABLE.some((said) => said.test(message))) return new AppError(500, "internal", "The backup or restore did not finish. Nothing was changed.");
   const words = message.endsWith(".") ? message : `${message}.`;
@@ -1382,7 +1389,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
   const schedule: ReturnType<typeof updateSchedule<Record<string, unknown>>> = updateSchedule({
     home: opts.home,
     automatic: kind !== "none" && !process.env.SOSIA_UPDATE_PROBE,
-    enabled: () => !installed && updatesOn(opts.home),
+    enabled: () => !installed && updatesOn(opts.home) && !twinUpgradeHeld(opts.home),
     check: async (manual): Promise<Record<string, unknown>> => {
       const version = installedVersion();
       const base = { on: updatesOn(opts.home), package: kind };
@@ -1412,7 +1419,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         }
         if ((kind === "appimage" || kind === "app") && (approval || found.offer.kind === "easy")) notice = { state: "getting", version: release };
         const outcome = await installRelease({
-          offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed,
+          offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed && !twinUpgradeHeld(opts.home),
         });
         installed = outcome.installed;
         // Turned off while it was being looked at.
@@ -1462,7 +1469,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
     else route.close();
   };
   const quiet = setInterval(() => {
-    if (installed && updatesOn(opts.home) && opts.onUpdateRestart && opts.updateWindowVisible?.() === false && Date.now() >= presentUntil && !busy(0)) {
+    if (installed && updatesOn(opts.home) && !twinUpgradeHeld(opts.home) && opts.onUpdateRestart && opts.updateWindowVisible?.() === false && Date.now() >= presentUntil && !busy(0)) {
       void restart(true);
     }
   }, 30_000);
@@ -1554,6 +1561,7 @@ function bodyToFile(req: IncomingMessage, file: string, max: number): Promise<bo
 
 /** POST /api/restore[?replace=1]: the backup's bytes in, the folder put back from them. The twin there is kept aside, whole. */
 async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
   if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the backup file as it is.");
   const holder = lockHolder(opts.home);
   if (holder) throw new AppError(409, "busy", new BusyError(holder).message);
@@ -1561,6 +1569,7 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
   fs.mkdirSync(path.dirname(incoming), { recursive: true, mode: 0o700 });
   try {
     if (!(await bodyToFile(req, incoming, MAX_RESTORE_BYTES))) return fail(res, 413, "bad_request", "That file is too big to be a Sosia backup.");
+    if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
     let report: Awaited<ReturnType<typeof restoreBackup>>;
     try {
       letKeyGo();
@@ -2053,6 +2062,7 @@ async function handle(
     try {
       read = withTwin(opts.home, withWaiting);
     } catch (error) {
+      if (error instanceof AppError && error.code === "gone_back") throw error;
       // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
       if (busy) return json(res, 200, { twin: null, busy, ...extra });
       if (stopped.length) return json(res, 200, { twin: null, busy, ...extra });
@@ -2062,6 +2072,7 @@ async function handle(
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
+  if (pathname.startsWith("/api/upgrade/")) return upgradeRoute(req, res, opts, pathname, Boolean(remote));
   if (pathname === "/api/backup/automatic" && (req.method === "GET" || req.method === "PUT")) {
     if (remote) return fail(res, 403, "forbidden", "Choose the backup folder on this computer.");
     if (req.method === "GET") return json(res, 200, readAutomaticBackup(opts.home));
@@ -2380,7 +2391,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let backupFlight: Promise<unknown> = Promise.resolve();
   let backingUp = false;
   const backUpAutomatically = () => {
-    if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1") return backupFlight;
+    if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1" || twinUpgradeHeld(opts.home)) return backupFlight;
     backingUp = true;
     backupFlight = runAutomaticBackup({ home: opts.home, signal: stopBackingUp.signal }).finally(() => { backingUp = false; });
     return backupFlight;

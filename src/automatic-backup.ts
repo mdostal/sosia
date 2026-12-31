@@ -9,6 +9,8 @@ import { BusyError, withLock, withLockAsync } from "./lock.ts";
 import { privateFolder, renameLocked } from "./private-folder.ts";
 
 import { BACKUP_PRIVACY_WARNING, backupDiskHasNoPermissions, checkBackupParent, privateBackupFolder, privateBackupFile } from "./backup-privacy.ts";
+import { twinUpgradeHeld } from "./upgrade.ts";
+import { UpgradeHeldError } from "./upgrade-held.ts";
 
 import { cleanupBackupLeftovers, unlinked } from "./backup-leftovers.ts";
 
@@ -197,7 +199,7 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
   const run = async () => {
     const now = input.now ?? new Date();
     const state = read(home);
-    if (input.signal?.aborted || !fs.existsSync(twinDbPath(home)) || recently(state.lastSuccess, now, DAY) || recently(state.attempted, now, 60 * 60 * 1000)) return readAutomaticBackup(home);
+    if (input.signal?.aborted || !fs.existsSync(twinDbPath(home)) || twinUpgradeHeld(home) || recently(state.lastSuccess, now, DAY) || recently(state.attempted, now, 60 * 60 * 1000)) return readAutomaticBackup(home);
     let scratch: string | undefined;
     let checkScratch: (() => void) | undefined;
     let part: string | undefined;
@@ -205,6 +207,7 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
     try {
       const capture = async () => {
         input.signal?.throwIfAborted();
+        if (twinUpgradeHeld(home)) return null;
         cleanupBackupLeftovers(home);
         const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
         try { if (getMeta(db, "mode") !== "own") return null; } finally { db.close(); }
@@ -273,6 +276,7 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
         save(home, latest);
       });
     } catch (error) {
+      if (error instanceof UpgradeHeldError) return readAutomaticBackup(home);
       const retry = error instanceof SourceChanged || error instanceof DestinationChanged || error instanceof BusyError || isBusy(error);
       if (error instanceof SourceChanged) changedAttempts.set(home, (changedAttempts.get(home) ?? 0) + 1);
       else changedAttempts.delete(home);
