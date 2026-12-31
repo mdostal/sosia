@@ -43,6 +43,7 @@ import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
+import { startPaperLook } from "../paper-hold.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
@@ -1553,7 +1554,7 @@ function bodyToFile(req: IncomingMessage, file: string, max: number): Promise<bo
 }
 
 /** POST /api/restore[?replace=1]: the backup's bytes in, the folder put back from them. The twin there is kept aside, whole. */
-async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams, paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> }): Promise<void> {
   if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the backup file as it is.");
   const holder = lockHolder(opts.home);
   if (holder) throw new AppError(409, "busy", new BusyError(holder).message);
@@ -1566,8 +1567,12 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
       letKeyGo();
       const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
       // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
-      if (replace) await stopIntakeRead(opts.home);
+      if (replace) {
+        await stopIntakeRead(opts.home);
+        await paperLook.stop();
+      }
       report = await restoreBackup({ file: incoming, home: opts.home, replace });
+      await paperLook.restart(opts.home);
     } catch (error) {
       throw backupError(error);
     }
@@ -1850,6 +1855,7 @@ async function handle(
   localName: string | null,
   updateRoute: ReturnType<typeof desktopUpdates>,
   pairing: PairingManager,
+  paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> },
 ): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
   // Requests already in progress keep their original folder across a change.
@@ -2016,6 +2022,7 @@ async function handle(
         setTailnetConfig(current.home, { enabled: false });
         current.tailnetNode = new TailnetNode({ directory: path.join(home, TAILNET_NODE_DIR), name: "sosia" });
         current.home = home;
+        await paperLook.restart(home);
         letKeyGo();
         if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
@@ -2076,7 +2083,7 @@ async function handle(
     }
   }
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
-  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
+  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams, paperLook);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
@@ -2290,6 +2297,18 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const stopReconnecting = new AbortController();
   const stopReading = new AbortController();
   opts.soundSignal = stopReading.signal;
+  let paperLookHandle: { stop: () => Promise<void> } | null = null;
+  const paperLook = {
+    stop: async () => {
+      const active = paperLookHandle;
+      paperLookHandle = null;
+      await active?.stop();
+    },
+    restart: async (home: string) => {
+      await paperLook.stop();
+      if (!closing && process.env.SOSIA_UPDATE_PROBE !== "1") paperLookHandle = startPaperLook(home);
+    },
+  };
   let mutations: Promise<void> = Promise.resolve();
   let lastChange = Date.now();
   let quietSince = lastChange;
@@ -2302,7 +2321,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     // The owner's tap waits for the moment a backup holds the folder; it is never answered with "busy" by our own backup.
     const run = async () => {
       if (changes) await backupLetsGo(opts.home);
-      return handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+      return handle(req, res, opts, port, looking, activeName, updateRoute, pairing, paperLook);
     };
     const serial = req.method !== "GET" && /^\/api\/(devices|desktop)(?:\/|$)/.test(req.url ?? "");
     const result = serial ? mutations.then(run) : run();
@@ -2341,6 +2360,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (process.env.SOSIA_UPDATE_PROBE !== "1" && fs.existsSync(opts.home)
     && fs.readdirSync(opts.home).some(name => /^\.pending-sound-[a-f0-9]{64}$/.test(name))) {
     startIntakeRead(opts.home, { resume: true, signal: stopReading.signal });
+  }
+  if (process.env.SOSIA_UPDATE_PROBE !== "1") {
+    paperLookHandle = startPaperLook(opts.home);
   }
   const address = server.address() as AddressInfo;
   port = address.port;
@@ -2420,6 +2442,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       await stopSound(opts.home, stopReading.signal);
       await stopSpeechSetup(opts.home);
       await finishIntakeRead(opts.home);
+      await paperLook.stop();
       await mutations;
       await opts.tailnetNode?.stop();
       await reconnecting;

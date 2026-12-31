@@ -9,6 +9,10 @@ import { documentCopyOf, documentTextIdentity } from "./material/text-identity.t
 /** A document, or a line or a slide of it. */
 export const DOCUMENT_SOURCE = /^sosia:document\/(\d+)(?:#|$)/;
 
+/** File-name rules shared by bulk load (`src/load.ts`) and the words check (`src/paper-hold.ts`). */
+export const HEALTH_PATTERN = /(^|[\s._-])(health|medical|patient|diagnosis|prescription|bloodwork|lab[-_ ]?results?|doctor|clinic|hospital|therapy|vaccine|immunization|dental|hipaa)([\s._-]|$)/i;
+export const TRANSCRIPT_NAME_PATTERN = /(^|[\s._-])transcripts?([\s._-]|$)/i;
+
 const hasTable = (db: DatabaseSync, table: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
 const formatOf = (db: DatabaseSync): number => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 /** Never what it is about: the reason itself (health, tax) would say too much. */
@@ -111,3 +115,24 @@ export function documentHolds(db: DatabaseSync): (id: number) => string | null {
 export const documentHeld = (db: DatabaseSync, id: number): string | null => documentHolds(db)(id);
 /** The words that wait, for finding who quotes them. */
 export const heldPapers = (db: DatabaseSync): Asked["papers"] => askedOf(db).papers;
+
+/**
+ * Whether a paper has a row in `paper_holds` (looked at by its words or decided by the owner).
+ * Fails closed: without `paper_holds` on a format-10 twin this throws, and on an older twin returns false.
+ */
+export function documentLookedAt(db: DatabaseSync, id: number): boolean {
+  if (!hasTable(db, "paper_holds")) {
+    if (formatOf(db) < 10) return false;
+    throw new Error("paper_holds table is missing");
+  }
+  return !!db.prepare("SELECT 1 FROM paper_holds WHERE document_id = ?").get(id);
+}
+
+/** Ids of every paper that has a row in `paper_holds`. Fails closed if the table is missing on format-10. */
+export function lookedAtDocuments(db: DatabaseSync): Set<number> {
+  if (!hasTable(db, "paper_holds")) {
+    if (formatOf(db) < 10) return new Set();
+    throw new Error("paper_holds table is missing");
+  }
+  return new Set((db.prepare("SELECT document_id FROM paper_holds").all() as Array<{ document_id: number }>).map((row) => Number(row.document_id)));
+}

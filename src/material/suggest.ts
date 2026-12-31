@@ -17,7 +17,7 @@ import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin, setMeta } from "../home.ts";
-import { documentHeld } from "../paper-held.ts";
+import { documentHeld, documentLookedAt } from "../paper-held.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, suggestionBatch, type Change, write } from "../record.ts";
 import { dateAmong, datesInText } from "./dates-in-text.ts";
@@ -308,6 +308,7 @@ export async function readDocument(home: string, document: number, reader: Model
   const mayRead = (twin: DatabaseSync): void => {
     if (!twin.prepare("SELECT 1 FROM documents WHERE id = ? AND hash = ?").get(document, hash)) throw gone();
     if (documentHeld(twin, document) !== null) throw new DecisionError("decided", "This paper is held");
+    if (!documentLookedAt(twin, document)) throw new DecisionError("decided", "This paper has not been looked at yet");
   };
   const askWhether = (): void => { const twin = openTwin(home); try { mayRead(twin); } finally { twin.close(); } };
   const outcome: ReadOutcome = { document, suggestions: [], dropped: 0, repeats: 0, unreadable: 0, asked: 0 };

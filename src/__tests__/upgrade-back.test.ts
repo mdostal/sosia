@@ -75,7 +75,7 @@ function lived(): void {
   const waiting = listSuggestions(db, "waiting").find((s) => s.change.name === "Raku firing")!;
   db.close();
   accept(home, [waiting.id]);
-  run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) SELECT id, CASE id WHEN ${added.id} THEN 'held' ELSE 'free' END, 'owner', '2026-07-01' FROM documents`));
+  run(file(), (d) => d.exec(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) SELECT id, CASE id WHEN ${added.id} THEN 'held' ELSE 'free' END, 'owner', '2026-07-01' FROM documents`));
 }
 function wentBack(): void {
   upgraded();

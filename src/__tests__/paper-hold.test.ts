@@ -236,21 +236,21 @@ describe("the paper itself", () => {
   });
 
   it("stays out of frequent words when held", () => {
-    const first = paper("w1.txt", "First note with keelhauling in it");
-    for (let n = 2; n <= 5; n += 1) paper(`w${n}.txt`, `Note ${n} mentions keelhauling again`);
+    const first = paper("note1.txt", "First note with keelhauling in it");
+    for (let n = 2; n <= 5; n += 1) paper(`note${n}.txt`, `Note ${n} mentions keelhauling again`);
     const words = () => read((db) => hardlyShown(db, readHardlyShown(home)).words);
     expect(words().map((w) => w.word)).toContain("keelhauling");
     holdPaper(home, first);
     expect(words().map((w) => w.word)).not.toContain("keelhauling");
     // Even with five other papers, the held first one is never the passage shown.
-    paper("w6.txt", "Note 6 mentions keelhauling too");
+    paper("note6.txt", "Note 6 mentions keelhauling too");
     expect(words().find((w) => w.word === "keelhauling")?.from.link).not.toContain(`sosia:document/${first}`);
     expect(JSON.stringify(words())).not.toContain("First note");
   });
 
   it("says why without a word about what is in it", () => {
     const id = paper();
-    write(home, (db) => { db.prepare(`INSERT INTO paper_holds (document_id, state, "by", reason, rule, looked_at) VALUES (?, 'held', 'words', 'health', '1', ?)`).run(id, at.now); });
+    write(home, (db) => { db.prepare(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", reason, rule, looked_at) VALUES (?, 'held', 'words', 'health', '1', ?)`).run(id, at.now); });
     expect(held(id)).toBe("may be private");
     // The owner's word takes the place of what the words said.
     releasePaper(home, id);

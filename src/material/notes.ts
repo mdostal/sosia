@@ -15,6 +15,7 @@ import { CAREER_NODE_KINDS, type CareerNodeKind } from "../graph/schema.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { readIntake } from "../intake.ts";
+import { checkPaperIn } from "../paper-hold.ts";
 import { ChangeSchema, fileName, keptOut, listSuggestions, MirrorError, noteProgram, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
 import { activeCertificates, factIdentities, sameSuggestionIdentity, SCOPED, suggestionIdentity, type FactIdentities } from "../suggestion-identity.ts";
 import { MAX_FILE_BYTES, tidy } from "./read.ts";
@@ -703,6 +704,7 @@ export function readTickedNotes(
         .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
         .run(docName, hash, null, note.text, now);
       const { id: documentId } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
+      checkPaperIn(db, Number(documentId), docName, note.text, { now });
       const docLink = `sosia:document/${documentId}`;
       // Never overwrite an existing document's origin when re-reading an unchanged note.
       if (Number(inserted.changes) > 0 || !db.prepare("SELECT 1 FROM piece_origin WHERE piece = ?").get(docLink)) {

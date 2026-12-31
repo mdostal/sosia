@@ -146,6 +146,7 @@ describe("the tables of format 10", () => {
 
   it("take only the words they know", () => {
     const { doc, id } = paper("one");
+    write(home, (db) => { db.exec("DELETE FROM paper_holds"); });
     const hold = { document_id: doc, state: "held", by: "words", reason: "health", rule: "1", looked_at: at.now };
     const undo = { suggestion_id: id, print: "p", press: "x", by: "auto", undone_at: at.now };
     const answer = { question: "q", kind: "dates", about: "node:12", answer: `s${id}`, suggestion_ids: `[${id}]`, state: "answered", answered_at: at.now };
@@ -169,6 +170,7 @@ describe("the tables of format 10", () => {
 
   it("let go of a suggestion or a paper that is deleted, since its number can be given again", () => {
     const { doc, id } = paper("one");
+    write(home, (db) => { db.exec("DELETE FROM paper_holds"); });
     insert("paper_holds", { document_id: doc, state: "free", by: "owner", looked_at: at.now });
     undone(id, "print-1");
     write(home, (db) => { db.prepare("DELETE FROM suggestions WHERE id = ?").run(id); db.prepare("DELETE FROM documents WHERE id = ?").run(doc); });
@@ -259,6 +261,7 @@ describe("forgetting, in the twin, its snapshot and its backup", () => {
 
   it("takes the hold on a paper with the paper", async () => {
     const gone = paper("one"), stays = paper("two");
+    write(home, (db) => { db.exec("DELETE FROM paper_holds"); });
     for (const { doc } of [gone, stays]) insert("paper_holds", { document_id: doc, state: "held", by: "owner", looked_at: at.now });
     for (const file of await afterForgetting(gone.link)) expect(all("SELECT document_id FROM paper_holds", file), file).toEqual([{ document_id: stays.doc }]);
   });
