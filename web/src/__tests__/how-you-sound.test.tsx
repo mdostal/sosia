@@ -51,10 +51,23 @@ describe("How you sound", () => {
     render(<HowYouSound onSessionEnded={() => {}} />);
     expect(await screen.findByText("Version one of note 1.")).toBeTruthy();
     expect(screen.getByText("Card 1 of 5")).toBeTruthy();
+    const rule = screen.getByText("New work cards: no smileys by rule, not learned style.");
+    expect(rule.className).toBe("vc-fine");
+    expect(rule.closest(".vc-main")).toBeTruthy();
+    expect(rule.closest("header")).toBeNull();
+    expect(screen.getByRole("button", { name: "Later" }).compareDocumentPosition(rule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.keyboard("{ArrowRight}");
     expect(screen.getByText("Version 2, in front")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Version 2 is me" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Version 1\s*bring it to the front$/ })).toBeTruthy();
+  });
+
+  it("shows no rule while loading or when loading fails", async () => {
+    fakeServer({ "/api/voice/round": { status: 500, body: { error: { code: "internal", message: "No." } } }, "/api/voice/earlier": { body: { items: [] } } });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    expect(screen.queryByText(/smileys/)).toBeNull();
+    await screen.findByRole("alert");
+    expect(screen.queryByText(/smileys/)).toBeNull();
   });
 
   it("deals a round when none is open yet", async () => {
