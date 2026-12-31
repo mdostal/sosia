@@ -13,6 +13,8 @@ import { addCareerEvidence, invalidateCareerNode, linkCareerNodes, upsertCareerN
 import { holdEvidence } from "./held.ts";
 import { createTwin, setMeta, twinDbPath, twinHome, type TwinMode } from "./home.ts";
 import { indexFacts, indexRecordings } from "./import-gigradar.ts";
+import { addDeck, type DeckCard } from "./voice/cards.ts";
+import { openVoice, voicePath } from "./voice/store.ts";
 import { sayYes } from "./yes.ts";
 
 /** The made-up owner. */
@@ -175,6 +177,99 @@ function writeRecords(db: DatabaseSync, mode: TwinMode): void {
   ).run(planning.id, JSON.stringify({ kind: "skill", name: "Laser cutting" }), JSON.stringify({ episode: "demo-planning", turn: 3 }), MADE_AT);
 }
 
+// The faults a real life brings (rt-01), all made up. `makeDemo({ faults: true })` adds them, so the plain
+// demo keeps the counts its tests and the answer check rely on.
+
+interface FaultyRole {
+  name: string;
+  employers: string[];
+  validFrom?: string;
+  validTo?: string;
+  /** Dates as LinkedIn writes them: text in the attributes, which no date field takes. */
+  start?: string;
+  end?: string;
+}
+const FAULTY_ROLES: FaultyRole[] = [
+  // Dates as text only, so today they are called undated.
+  { name: "Software developer", employers: ["Corrigan & Vale Print"], start: "Mar 2009", end: "Aug 2012" },
+  { name: "Senior software developer", employers: ["Larkspur Maps"], start: "Sep 2012", end: "Feb 2018" },
+  { name: "Evening class teacher", employers: ["Hollowbrook College"], start: "Jan 2021", end: "Present" },
+  // One title at two employers: one fact, and its text may mix two jobs.
+  { name: "Consultant", employers: ["Pennywhistle Labs", "Ostler & Finch"], start: "Jun 2014", end: "Nov 2016" },
+  // Dated, with no end on file: that is not "still going".
+  { name: "Workshop manager", employers: ["Thistledown Tools"], validFrom: "2012-05" },
+  // A short job with a long title: its bar is narrower than its name.
+  { name: "Interim operations lead for order systems and print automation", employers: ["Larkspur Maps"], validFrom: "2017-02", validTo: "2017-08" },
+  // No date of any kind.
+  { name: "Volunteer mechanic", employers: ["Saddler's Lane Bike Kitchen"] },
+  { name: "Board treasurer", employers: ["Copperbeech Allotments"] },
+  { name: "Guest lecturer", employers: [] },
+];
+
+/** Projects known only from a repository: the name of a code folder, sometimes the year of its first commit. */
+const REPOSITORY_PROJECTS: Array<{ name: string; validFrom?: string; validTo?: string }> = [
+  { name: "tube-miter-core", validFrom: "2019-06", validTo: "2021-02" },
+  { name: "jig-planner-cli", validFrom: "2022-02", validTo: "2023-01" },
+  { name: "print-queue-worker", validFrom: "2010-04", validTo: "2012-07" },
+  { name: "map-tiles-proxy", validFrom: "2013-03", validTo: "2015-10" },
+  { name: "orders-sync-api-v2", validFrom: "2020-09" },
+  { name: "frame-geometry-wasm", validFrom: "2023-05", validTo: "2023-11" },
+  { name: "react-spoke-calc", validFrom: "2021-04", validTo: "2021-06" },
+  { name: "eslint-config-bench" },
+  { name: "parts-db-migrations" },
+  { name: "shop-site-next" },
+  { name: "dotfiles" },
+  { name: "tmp-cutlist-test-2" },
+];
+
+/** Voice cards for work and for friends, where some versions carry smileys that do not suit whom they are for. */
+export const FAULTY_DECK: DeckCard[] = (
+  [
+    ["To a client, about a late frame", "The frame will be ready on Thursday, two days late. The paint needed a second coat. Sorry about that.", "Hi there! 😊 Tiny delay on your frame, it will be with you on Thursday! 🙏 The paint wanted one more coat 🎨"],
+    ["To a close friend, about Saturday", "Saturday works. I will bring the bread. You bring the stories.", "Saturday it is!! 🎉🎉 I will bring bread, you bring the gossip 😂"],
+    ["To a supplier, about a wrong delivery", "You sent 28 mm tubes. We ordered 25.4. Can you swap them this week?", "Hello! 🙂 I think there was a little mix-up with the tubes 😅 We ordered 25.4 mm. Could you swap them this week?"],
+    ["To a new customer, about a price", "A frame like that is 1,900. That includes the fork and one fitting. Painting is extra.", "Great question! 🚲✨ A frame like that comes to 1,900, fork and one fitting included! 💪 Painting is a bit extra 🙂"],
+    ["To a brother, about a borrowed drill", "I still have your drill. It has made eleven holes and one mistake. Back on Sunday.", "Oops, I still have your drill 🙈 Will bring it back on Sunday, promise! 😇"],
+    ["To a colleague, about a review", "I read it. The second part is the good one. Start there and cut the first page.", "I loved reading this! 👏 The second part is so strong 🔥 Maybe start there? 😊"],
+    ["To the bank, about a missing payment", "A payment of 420 from 3 May has not arrived. Can you see where it is?", "Good morning! 🌞 A payment of 420 from 3 May seems to be hiding somewhere 🕵️ Could you have a look?"],
+    ["To the group chat, about a birthday", "Cake at six. Nobody tell her about the hat.", "Cake at six!! 🎂🥳 And shhh about the hat 🤫🎩"],
+  ] as const
+).map(([to, plain, warm], k) => ({
+  id: `demo-fault-${k + 1}`,
+  to,
+  about: `made-up moment ${k + 1}`,
+  plain,
+  versions: [
+    { voice: "made-up-plain", text: plain },
+    { voice: "made-up-warm", text: warm },
+  ],
+  teaches: true,
+}));
+
+function writeFaults(db: DatabaseSync): void {
+  const at = { db, now: MADE_AT };
+  for (const { name, employers, validFrom, validTo, start, end } of FAULTY_ROLES) {
+    const role = upsertCareerNode({ kind: "role", name, ...(validFrom && { validFrom }), ...(validTo && { validTo }), attributes: { ...(start && { start }), ...(end && { end }) } }, at);
+    addCareerEvidence({ nodeId: role.id }, { sourceKind: "linkedin", source: "profile", passage: [name, ...employers, [start, end].filter(Boolean).join(" - ")].filter(Boolean).join(", ") }, at);
+    for (const employer of employers) linkCareerNodes({ fromId: role.id, toId: upsertCareerNode({ kind: "employer", name: employer }, at).id, relation: "role_at" }, at);
+  }
+  for (const project of REPOSITORY_PROJECTS) {
+    const node = upsertCareerNode({ kind: "project", ...project }, at);
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "repo", source: `https://code.example/marlo/${project.name}`, passage: `Repository ${project.name}` }, at);
+  }
+}
+
+function writeFaultyCards(home: string): void {
+  const voice = openVoice(home);
+  try {
+    addDeck(voice, Buffer.from(JSON.stringify(FAULTY_DECK)), new Date(MADE_AT));
+    // Which version comes first is drawn at random when a deck comes in; here it alternates, so two demos are the same.
+    voice.exec("UPDATE cards SET flip = n % 2");
+  } finally {
+    voice.close();
+  }
+}
+
 export interface DemoReport {
   home: string;
   file: string;
@@ -182,8 +277,12 @@ export interface DemoReport {
   owner: string;
 }
 
-/** Makes the demo twin in `home`, which must be empty or not exist yet. Nothing already there is touched. */
-export function makeDemo(input: { home: string; mode?: TwinMode }): DemoReport {
+/**
+ * Makes the demo twin in `home`, which must be empty or not exist yet. Nothing already there is touched.
+ * `faults` adds what a real life brings: dates as text, a title at two employers, projects known only from
+ * a repository, and voice cards with smileys.
+ */
+export function makeDemo(input: { home: string; mode?: TwinMode; faults?: boolean }): DemoReport {
   const home = path.resolve(input.home);
   const mode = input.mode ?? "own";
   if (mode !== "own" && mode !== "mirror") throw new Error(`Unknown mode: ${String(mode)}; use own or mirror`);
@@ -194,18 +293,20 @@ export function makeDemo(input: { home: string; mode?: TwinMode }): DemoReport {
   try {
     db.exec("BEGIN IMMEDIATE");
     writeRecords(db, mode);
+    if (input.faults) writeFaults(db);
     indexRecordings(db, [DEMO_OWNER]);
     holdEvidence(db);
     indexFacts(db);
     setMeta(db, "owner_names", JSON.stringify([DEMO_OWNER]));
     setMeta(db, "demo", "made-up");
     db.exec("COMMIT");
+    if (input.faults) writeFaultyCards(home);
     ok = true;
   } finally {
     if (db.isTransaction) db.exec("ROLLBACK");
     db.close();
-    // Only this demo's own file: the folder was empty when it started.
-    if (!ok) fs.rmSync(file, { force: true });
+    // Only this demo's own files: the folder was empty when it started.
+    if (!ok) for (const made of [file, voicePath(home)]) fs.rmSync(made, { force: true });
   }
   return { home, file, mode, owner: DEMO_OWNER };
 }
