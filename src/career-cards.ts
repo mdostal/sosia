@@ -10,7 +10,7 @@ import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
 import { LINKEDIN_TEXT } from "./hardly-shown.ts";
 import { type EvidenceHolds, evidenceHolds, originOf } from "./held.ts";
-import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
+import { documentTextIdentity } from "./material/text-identity.ts";
 import { sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
 import { acceptLineIn, type Change, DecisionError, DOCUMENT, refuseLineIn, type Said, saidFreely, type SuggestionRow, writer } from "./record.ts";
@@ -82,12 +82,34 @@ const ordered = ({ from, to }: Dates): boolean => !from || !to || firstDay(from)
  * Looks up sources. What it read stays good between the lines of one answer: a document's words
  * never change. Whether a recording is held can, so that is never kept here: groupLines asks it.
  */
-function reader() {
+export function reader() {
   const identities = new Map<string, string>();
+  type Doc = { hash: string; text: string };
+  let metaDb: DatabaseSync | undefined;
+  let byId: ReturnType<DatabaseSync["prepare"]> | undefined;
+  let byHash: ReturnType<DatabaseSync["prepare"]> | undefined;
+  let copies = new Map<string, string>();
+  let pageUrls = new Map<string, string>();
+
+  function loadMeta(db: DatabaseSync): void {
+    if (metaDb === db) return;
+    metaDb = db;
+    byId = db.prepare("SELECT hash, text FROM documents WHERE id = ?");
+    byHash = db.prepare("SELECT hash, text FROM documents WHERE hash = ?");
+    copies = new Map();
+    pageUrls = new Map();
+    if (hasTable(db, "twin_meta")) {
+      for (const row of db.prepare("SELECT key, value FROM twin_meta WHERE (key >= 'gigradar-copy:' AND key < 'gigradar-copy;') OR (key >= 'page-url:' AND key < 'page-url;')").all() as Array<{ key: string; value: string }>) {
+        if (row.key.startsWith("gigradar-copy:")) copies.set(row.key.slice(14), row.value);
+        else if (row.key.startsWith("page-url:")) pageUrls.set(row.key.slice(9), row.value);
+      }
+    }
+  }
 
   /** What tells one source from another: contents, not files (rt-25, rule 3). */
   function identityOf(db: DatabaseSync, source: string): string {
-    const plain = source.split("#")[0]!;
+    const cut = source.indexOf("#");
+    const plain = cut < 0 ? source : source.slice(0, cut);
     let identity = identities.get(plain);
     if (identity === undefined) identities.set(plain, identity = contentOf(db, plain));
     return identity;
@@ -99,18 +121,20 @@ function reader() {
       const origin = originOf(db, { source, sourceKind: "document" });
       return origin.from === "recording" ? (origin as { link: string }).link : source;
     }
-    type Doc = { hash: string; text: string };
-    let row = db.prepare("SELECT hash, text FROM documents WHERE id = ?").get(Number(document[1])) as Doc | undefined;
+    loadMeta(db);
+    let row = byId!.get(Number(document[1])) as Doc | undefined;
     if (!row) return source;
     for (const seen = new Set<string>(); !seen.has(row.hash);) {
       seen.add(row.hash);
-      const original = documentCopyOf(db, row.hash);
+      const original = copies.get(row.hash);
       if (!original) break;
-      const file = db.prepare("SELECT hash, text FROM documents WHERE hash = ?").get(original) as Doc | undefined;
+      const file = byHash!.get(original) as Doc | undefined;
       if (!file) return `document:${original}`;
       row = file;
     }
-    return LINKEDIN_TEXT.test(row.text) ? "linkedin" : documentSourceIdentity(db, row.hash, row.text) ?? `document:${row.hash}`;
+    if (LINKEDIN_TEXT.test(row.text)) return "linkedin";
+    const pageUrl = pageUrls.get(row.hash);
+    return (pageUrl ? `page:${pageUrl}` : null) ?? documentTextIdentity(row.text) ?? `document:${row.hash}`;
   }
 
   /** A waiting suggestion as a card reads it: what its free sources say. */
