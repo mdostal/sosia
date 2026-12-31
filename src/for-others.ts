@@ -55,6 +55,7 @@ interface Resolved {
 }
 
 function resolve(info: PieceInfo, own: { seen: Seen; print: string } | null, bySource: Map<string, Seen>): Resolved {
+  if (info.ownerOnly) return { seen: "private", from: "first read", again: false };
   if (info.skill) return { seen: "described", from: "skill", again: false };
   if (own) return own.print === info.print ? { seen: own.seen, from: "piece", again: false } : { seen: "private", from: "piece", again: true };
   for (const source of [...info.sources].reverse()) {
@@ -107,6 +108,7 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync): SeenLimit {
 /** Says who may see one piece, as its words are now; null lets it follow its source again. A skill has no level of its own. */
 export function chooseSeen(db: DatabaseSync, choices: DatabaseSync, link: string, seen: Seen | null): void {
   const { piece, info } = pieceFor(db, link);
+  if (info.ownerOnly) throw new ChoiceError("Original documents and pending suggestions stay private.");
   if (info.skill) throw new ChoiceError("A skill's name and proof may always be told; each of its pieces has its own choice.");
   setPieceSeen(choices, piece, seen, info.print);
 }
