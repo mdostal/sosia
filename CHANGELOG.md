@@ -3,6 +3,7 @@
 ## Unreleased
 
 - On a phone, the first tap after swiping a voice card is no longer lost.
+- A program you connected is told only of the tools you let it use, not of all of them. Change what it may do and its list follows.
 
 ## 0.7.3: your work, with its dates
 

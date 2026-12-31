@@ -14,11 +14,12 @@ In Sosia's window, under **Settings → Neighbours**, the owner adds the program
 | --- | --- |
 | `find` | look for skills and pieces by a word (`twin_find`) |
 | `open` | open one piece it was given a link to (`twin_open`) |
-| `prove` | ask what can be proven about one skill (`twin_prove`) |
+| `prove` | ask what can be proven about one skill (`twin_prove`), and what is hardly shown (`twin_hardly_shown`) |
 | `status` | ask how many skills there are (`twin_status`) |
 | `skills` | load shared skills and changes (`twin_skills`); off until explicitly chosen |
 | `words` | quote the words of pieces others may see; without it, a piece comes back as what it is about |
 | `suggest` | suggest a passed test as proof of a skill (`twin_suggest_test`) |
+| `draft` | ask for a reply draft and hand back the approved text (`twin_draft`, `twin_draft_result`) |
 
 Sosia shows the program's token once. The owner may also give the program **one side** of their life, such as "Front desk". It then answers from that side only, and every answer says how that side sounds.
 
@@ -42,11 +43,13 @@ A download has no `sosia` command. There the command is the app's own file, whic
 
 Each call is checked again: an unknown name and a wrong token get the same answer, and a program switched off, or asking for what it was not given, gets nothing and is told why.
 
+`tools/list` names only the tools the program may use at that moment, read again each time. With no rights, switched off, or with an unknown name or a wrong token the list is empty; `words` adds no tool. A side that is gone takes no tool off the list: the call says what the owner has to choose again. A call to a tool that is not named is refused with the same words as ever. Over standard input and output, a program that has read its list gets `notifications/tools/list_changed` within a few seconds when the owner changes it. The network door keeps no connection open to send that on: ask for the list again.
+
 ### From another computer
 
 Keep Sosia running. In **Settings → Neighbours**, copy the MCP address and the setup for Claude Code, Codex or a plain MCP client. Turn on **On my other devices** to get the tailnet HTTPS address. The local `http://127.0.0.1:<port>/mcp` address works on Sosia's computer only. Tailscale Serve forwards the tailnet address to the same loopback listener; Funnel requests are refused.
 
-HTTP uses `Authorization: Bearer <neighbour token>`. No name parameter or new account is needed: the token identifies the neighbour. An absent or invalid token, a switched-off neighbour, the start key and a paired device key all get HTTP 401. This applies even when “Every program gives a name” is off. A rotated token invalidates the old token immediately. Read permissions, side and visibility are the same as stdio and are checked for each tool call.
+HTTP uses `Authorization: Bearer <neighbour token>`. No name parameter or new account is needed: the token identifies the neighbour. An absent or invalid token, a switched-off neighbour, the start key and a paired device key all get HTTP 401. This applies even when “Every program gives a name” is off. A rotated token invalidates the old token immediately. Read permissions, side and visibility are the same as stdio and are checked for each tool call and each `tools/list`.
 
 The copied Claude Code configuration belongs in `.mcp.json`; set `SOSIA_TOKEN` in Claude Code's environment. The Codex snippet belongs in `~/.codex/config.toml` and reads the same environment variable. Plain clients must replace `YOUR_NEIGHBOUR_TOKEN` themselves. Setup snippets do not contain saved tokens. See the [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp) and [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 
