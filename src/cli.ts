@@ -66,7 +66,7 @@ sosia restore <file> [--replace]   puts a backup back, on this computer or anoth
 sosia switch [state]     whether the twin owns its records, and until when the way back is open
 sosia switch check --db <gigs.db>   compares every count and link with GigRadar and reads its two quiet weeks; changes nothing
 sosia switch now --db <gigs.db> --solid [--backup <destination>] --gigradar <directory> | --gigradar-never-asked   become own now, skipping two quiet weeks; fourteen days to go back;
-                         never-asked is for an older GigRadar whose log shows no question to Sosia: it does not notice the switch and keeps collecting
+                         never-asked is for an older GigRadar whose database shows it never asked Sosia anything (no question, no difference, not who owns the records): it does not notice the switch and keeps collecting
 sosia switch go --db <gigs.db> --solid   the twin owns its records from now on; only when the owner calls Sosia solid and the check passes
 sosia switch back [--yes]   within two weeks: names everything written since the switch; --yes keeps it aside and GigRadar owns again
 sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
@@ -232,7 +232,7 @@ async function switchCommand(home: string, action = "state", db: string | undefi
   if (action === "back") return switchBack({ home, yes });
   if (!db) throw new Error(USAGE);
   if (action === "now") {
-    if (!gigradar === !neverAsked) throw new Error("Name either the --gigradar program directory or --gigradar-never-asked; --backup optionally names the new backup destination");
+    if ((gigradar !== undefined) === neverAsked) throw new Error("Name either the --gigradar program directory or --gigradar-never-asked; --backup optionally names the new backup destination");
     return switchNow({home, source: db, solid, backup, gigradar, neverAsked});
   }
   if (action === "go") return switchOver({ home, source: db, solid });

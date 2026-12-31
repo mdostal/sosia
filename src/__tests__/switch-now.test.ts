@@ -260,6 +260,14 @@ describe('rt-11 own now', () => {
     expect(state(f.home)).toEqual(before);
   });
 
+  it('still refuses a link GigRadar holds that opens nothing, broken before or not', async () => {
+    const f = await fixture(); const source = new DatabaseSync(f.source);
+    source.exec("CREATE TABLE sosia_differences (id INTEGER PRIMARY KEY, matters INTEGER, asked_at TEXT, sosia_link TEXT); INSERT INTO sosia_differences VALUES (1,0,'2026-12-01T00:00:00Z','sosia:fact/999')"); source.close();
+    const twin = new DatabaseSync(join(f.home,'twin.db')); twin.exec("INSERT INTO find_index (text, link, kind) VALUES ('ghost','sosia:fact/999','fact')"); twin.close();
+    await expect(switchNow({...f,solid:true,now})).rejects.toThrow(/Links do not open: .*sosia:fact\/999/);
+    expect(state(f.home).mode).toBe('mirror');
+  });
+
   it('names evidence GigRadar left pointing at nothing and switches; a newly broken one refuses', async () => {
     const orphan = (f: {source: string}) => { const db = new DatabaseSync(f.source); db.exec('PRAGMA foreign_keys=OFF');
       db.exec("INSERT INTO career_evidence (target, source_kind, source, passage, created_at) SELECT 'edge:900', source_kind, 'old note', 'Said once', created_at FROM career_evidence LIMIT 1"); db.close(); };
@@ -281,13 +289,17 @@ describe('rt-11 own now', () => {
     expect(state(f.home).mode).toBe('own');
   });
 
-  it.each(['asks','differences','both ways','neither way'])('refuses never-asked for %s and changes nothing', async (reason) => {
+  it.each(['asks','differences','switch state','both ways','an empty program','neither way'])('refuses never-asked for %s and changes nothing', async (reason) => {
     const f = await fixture(); const bytes = activeBytes(f.home); const db = new DatabaseSync(f.source);
     if (reason === 'asks') db.exec("CREATE TABLE sosia_asks (id INTEGER PRIMARY KEY, asked INTEGER, answered INTEGER, asked_at TEXT); INSERT INTO sosia_asks VALUES (1,1,0,'2026-12-01T00:00:00Z')");
     if (reason === 'differences') db.exec("CREATE TABLE sosia_differences (id INTEGER PRIMARY KEY, matters INTEGER, asked_at TEXT, sosia_link TEXT); INSERT INTO sosia_differences VALUES (1,0,'2026-12-01T00:00:00Z',NULL)");
+    if (reason === 'switch state') db.exec("CREATE TABLE sosia_switch (id INTEGER PRIMARY KEY, mode TEXT, checked_at TEXT)");
     db.close();
-    await expect(switchNow({...f,gigradar:reason === 'both ways' ? f.gigradar : undefined,neverAsked:reason !== 'neither way',solid:true,now})).rejects.toThrow(/nothing was changed/);
+    const files = readdirSync(f.home).sort(); const backup = join(f.root,'never-made');
+    await expect(switchNow({...f,gigradar:reason === 'both ways' ? f.gigradar : reason === 'an empty program' ? '' : undefined,neverAsked:reason !== 'neither way',backup,solid:true,now})).rejects.toThrow(/nothing was changed/);
     expect(activeBytes(f.home)).toEqual(bytes);
+    expect(readdirSync(f.home).sort()).toEqual(files);
+    expect(readdirSync(f.root)).not.toContain('never-made');
   });
 
   it('lowers imported confirmation, retains its provenance, and accepts one owner yes', async () => {

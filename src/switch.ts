@@ -10,7 +10,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, busyAsBusyErrorAsync, getMeta, openTwin, setMeta, twinDbPath, type TwinMode } from "./home.ts";
-import { buildForSwitch, readForSwitch, type TableMatch } from "./import-gigradar.ts";
+import { buildForSwitch, gigradarEverAsked, readForSwitch, type TableMatch } from "./import-gigradar.ts";
 import { makeVerifiedBackupLocked } from "./backup.ts";
 import { withLock, withLockAsync } from "./lock.ts";
 import { open } from "./twin.ts";
@@ -183,6 +183,9 @@ export async function switchOver(input: { home: string; source: string; solid: b
 
 export type SwitchNowStage = "imported" | "checked" | "snapshot-created" | "snapshot" | "origins" | "downgraded" | "mode" | "committed" | "renamed" | "published" | `write:${number}`;
 
+const ASKED_BEFORE = "GigRadar has asked Sosia before, so it must say itself that it keeps collecting (--gigradar); nothing was changed";
+const EVIDENCE_WITHOUT_TARGET = /^sosia:evidence\/\d+ → (?:node|edge|version):\d+$/;
+
 /** The explicitly early switch. All checks and publication share one folder lock. */
 export async function switchNow(input: {
   home: string; source: string; solid: boolean; backup?: string;
@@ -212,10 +215,11 @@ export async function switchNow(input: {
       ownerNames = names as string[];
       if (current.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete") throw new Error("The twin needs DELETE journal mode before switching; nothing was changed");
       oldLinks = openingLinks(current);
-      brokenInMirror = new Set(brokenLinks(current, []).broken);
+      brokenInMirror = new Set(brokenLinks(current, []).broken.filter((one) => EVIDENCE_WITHOUT_TARGET.test(one)));
     } finally { current.close(); }
-    if (!input.gigradar === !input.neverAsked) throw new Error("Name either GigRadar's program or say it never asked Sosia; nothing was changed");
-    if (input.gigradar) try {
+    if (input.gigradar !== undefined && !input.gigradar.trim() || (input.gigradar !== undefined) === (input.neverAsked === true)) throw new Error("Name either GigRadar's program or say it never asked Sosia; nothing was changed");
+    if (input.neverAsked && gigradarEverAsked(input.source)) throw new Error(ASKED_BEFORE);
+    if (input.gigradar !== undefined) try {
       const stdout = execFileSync(process.platform === "win32" ? "cmd.exe" : "npm", process.platform === "win32" ? ["/d", "/c", "npm", "run", "--silent", "sosia:capabilities"] : ["run", "--silent", "sosia:capabilities"], {
         cwd: input.gigradar, encoding: "utf8", timeout: 5000, maxBuffer: 4096, stdio: ["ignore", "pipe", "pipe"],
       });
@@ -233,7 +237,8 @@ export async function switchNow(input: {
         input.stop?.("imported");
         const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
         try {
-          if (input.neverAsked && (read.asks?.length || read.differences?.length)) throw new Error("GigRadar has asked Sosia before, so it must say itself that it keeps collecting (--gigradar); nothing was changed");
+          // Again on what is imported: it may have asked while the backup was made.
+          if (input.neverAsked && read.everAsked) throw new Error(ASKED_BEFORE);
           if (read.interviews.openProposals) throw new Error("GigRadar still holds open interview proposals; finish them first");
           const links = brokenLinks(db, [...oldLinks, ...(read.differences ?? []).map(d => d.link)]);
           // What GigRadar itself left pointing at nothing (it removed the target, not the evidence) is
