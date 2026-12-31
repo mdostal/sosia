@@ -1,5 +1,5 @@
 """Checks of the parts that need no model. Run: python3 -m unittest discover training"""
-import contextlib, hashlib, io, json, os, sqlite3, subprocess, sys, tempfile, types, unittest
+import contextlib, hashlib, importlib.util, io, json, marshal, os, sqlite3, subprocess, sys, tempfile, types, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
@@ -243,9 +243,74 @@ class VoiceFile(unittest.TestCase):
         self.assertFalse((self.base / "trapped").exists())
         self.assertIsNone(json.loads((self.base / "called.json").read_text())["no_local"])
 
+    def no_trap_runs(self, **env):
+        """The converter runs as if this environment were not there. `self.trap` leaves a mark when Python runs it."""
+        with patch.dict(os.environ, env): stopped = self.run_gguf()[1]
+        self.assertFalse((self.base / "trapped").exists()); self.assertIsNone(stopped)
+
+    def trapped(self, *names):
+        folder = self.top / "traps"; self.trap = f"open({str(self.base / 'trapped')!r}, 'w').close()\n"
+        for name in names: (folder / name).parent.mkdir(parents=True, exist_ok=True); (folder / name).write_text(self.trap)
+        return folder
+
+    def test_code_on_pythonpath_does_not_run(self):
+        for name in ("json.py", "sitecustomize.py"):
+            with self.subTest(name=name): self.no_trap_runs(PYTHONPATH=str(self.trapped(name)))
+
+    def test_code_in_the_current_folder_does_not_run(self):
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(self.trapped("json.py", "sitecustomize.py", "torch.py"))
+        self.no_trap_runs(PYTHONPATH=".")
+        self.no_trap_runs()
+
+    def test_code_in_the_users_own_packages_does_not_run(self):
+        # Python started in a venv never looks there, so this only bites with a plain Python.
+        home = self.top / "traps"
+        for env in ({"PYTHONUSERBASE": str(home)}, {"HOME": str(home), "APPDATA": str(home)}):
+            where = subprocess.run([sys.executable, "-c", "import site; print(site.getusersitepackages())"], env={**os.environ, **env}, capture_output=True, text=True).stdout.strip()
+            self.assertTrue(Path(where).is_relative_to(home))
+            self.trapped(Path(where).relative_to(home) / "usercustomize.py"); (Path(where) / "made_up.pth").write_text("import sys; " + self.trap)
+            with self.subTest(env=list(env)): self.no_trap_runs(**env)
+
+    def test_a_forged_compiled_module_does_not_run(self):
+        import json as real
+        folder = self.trapped("unused.py"); source = Path(real.__file__); stat = source.stat()
+        with patch.object(sys, "pycache_prefix", str(folder)): forged = Path(importlib.util.cache_from_source(str(source)))
+        forged.parent.mkdir(parents=True)
+        forged.write_bytes(importlib.util.MAGIC_NUMBER + b"".join((n & 0xFFFFFFFF).to_bytes(4, "little") for n in (0, int(stat.st_mtime), stat.st_size)) + marshal.dumps(compile(self.trap, str(source), "exec")))
+        self.no_trap_runs(PYTHONPYCACHEPREFIX=str(folder))
+
+    def test_no_python_variable_reaches_the_converter(self):
+        self.pin(CONVERT + "(base / 'env.json').write_text(json.dumps([sorted(k for k in os.environ if k.startswith('PYTHON') or k == 'NO_LOCAL_GGUF'), os.getcwd(), str(Path(__file__).parent)]))\n")
+        with patch.dict(os.environ, {"PYTHONMADEUP": "1", "PYTHONWARNINGS": "default", "NO_LOCAL_GGUF": "1"}): self.assertIsNone(self.run_gguf()[1])
+        names, here, copy = json.loads((self.base / "env.json").read_text())
+        self.assertEqual(names, []); self.assertEqual(os.path.realpath(here), os.path.realpath(copy))
+
+    @unittest.skipIf(os.name == "nt", "links and pipes")
+    def test_links_and_pipes_in_the_converter_are_refused(self):
+        def swap(name, make):
+            file = self.converter / name; aside = self.top / "aside"
+            os.replace(file, aside); make(file, aside); self.stops("b-made-up"); file.unlink(); os.replace(aside, file)
+        for name in ("convert_lora_to_gguf.py", "conversion/base.py", "conversion", "gguf-py", "gguf-py/gguf"):
+            with self.subTest(link=name): swap(name, lambda file, aside: file.symlink_to(aside))
+        for name in ("convert_hf_to_gguf.py", "conversion/base.py"):
+            with self.subTest(pipe=name): swap(name, lambda file, aside: os.mkfifo(file))
+        for make in (lambda p: p.symlink_to(self.base), os.mkfifo):
+            extra = self.converter / "conversion" / "extra"; make(extra); self.stops("b-made-up"); extra.unlink()
+        self.assertIsNone(self.run_gguf()[1])
+
+    def test_a_name_that_is_no_plain_name_is_refused_and_not_repeated(self):
+        for name in ("..", ".", "", "a\\b", "a/b", "/bar", "foo/", "../other", ".hidden", "a..b", "a b", "robin\n", "r\u00f6bin", "x" * 41):
+            with self.subTest(name=name):
+                (self.out / f"voice-{name.strip('/')}").mkdir(parents=True, exist_ok=True)
+                self.stops("--name", name=name)
+                if len(name) > 2: self.assertNotIn(name.strip(), self.run_gguf(name=name)[1])
+        for name in ("A-b_9", "x" * 40):
+            self.adapter(name); self.assertIsNone(self.run_gguf(name=name)[1])
+
     def test_the_file_and_its_paper_are_written(self):
-        old = os.umask(0o077); self.addCleanup(os.umask, old)
+        old = os.umask(0o022); self.addCleanup(os.umask, old)
         printed, stopped = self.run_gguf(); self.assertIsNone(stopped)
+        if os.name != "nt": self.assertEqual(os.umask(0o022), 0o022)
         file, paper = self.out / "voice-robin.gguf", self.out / "voice-robin.gguf.json"
         self.assertEqual(file.read_bytes(), b"GGUF made-up add-on")
         said = json.loads(paper.read_text()); total = hashlib.sha256(file.read_bytes()).hexdigest()
@@ -282,7 +347,6 @@ class VoiceFile(unittest.TestCase):
     def test_a_missing_adapter_is_named(self):
         self.stops("sam", name="sam")
         (self.out / "voice-sam").mkdir(); self.stops("sam", name="sam")
-        self.stops("name", name=str(self.out / "voice-robin"))
 
     def test_an_adapter_of_another_model_stops_it(self):
         (self.out / "voice-robin" / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": "made-up/other-model"}))
@@ -296,6 +360,9 @@ class VoiceFile(unittest.TestCase):
 
     def test_a_missing_package_or_model_is_said_plainly(self):
         with patch.object(voice, "NEEDS", ("json", "made_up_package")): self.stops("made_up_package")
+        # Here for this Python, but not for the converter, which sees installed packages only.
+        elsewhere = str(self.trapped("elsewhere.py"))
+        with patch.object(voice, "NEEDS", ("elsewhere",)), patch.object(sys, "path", [*sys.path, elsewhere]), patch.dict(os.environ, {"PYTHONPATH": elsewhere}): self.stops("elsewhere")
         with patch.object(sys.modules["huggingface_hub"], "hf_hub_download", side_effect=OSError(f"not in {self.base}")): self.stops(voice.MODEL)
 
     def test_the_command_line_knows_gguf_and_makes_no_folder(self):

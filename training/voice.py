@@ -8,7 +8,7 @@ Everything stays on this computer. No command prints the owner's words: only cou
   voice.py cards   --out <folder> --voices a,b             a deck of invented messages, each written by two voices
   voice.py gguf    --out <folder> --name <voice> --converter <llama.cpp checkout>   the add-on as one file for llama-server
 """
-import argparse, contextlib, ctypes, hashlib, importlib.util, json, math, os, random, re, sqlite3, subprocess, sys, tempfile, time
+import argparse, contextlib, ctypes, hashlib, json, math, os, random, re, sqlite3, stat, subprocess, sys, tempfile, time
 from collections import Counter
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -331,13 +331,24 @@ class Stopped(Exception):
 def sha256(data: bytes): return hashlib.sha256(data).hexdigest()
 
 
+def read_plain(path: Path):
+    """The bytes of an ordinary file. A link, a pipe or a device is refused before a byte is read, and never waited for."""
+    if path.is_symlink(): raise OSError("a link")
+    with open(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)), "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode): raise OSError("not a file")
+        return f.read()
+
+
 def check_converter(folder):
-    """The converter's files by name, as they were read for the check, or a stop."""
+    """The converter's files by name, as they were read for the check, or a stop. What it imports holds only files and folders, no links."""
     if not folder: raise Stopped(f"Say where the converter is: --converter <folder of a llama.cpp {CONVERTER['tag']} checkout>.")
     root = Path(folder); wrong = Stopped(f"The converter is not llama.cpp {CONVERTER['tag']} as published, so nothing was run.")
     try:
-        files = {name: (root / name).read_bytes() for name in CONVERTER["files"]}
-        package = {p.relative_to(root).as_posix(): p.read_bytes() for part in ("conversion", "gguf-py/gguf") for p in (root / part).rglob("*.py")}
+        files = {name: read_plain(root / name) for name in CONVERTER["files"]}; package = {}
+        if any((root / part).is_symlink() for part in ("conversion", "gguf-py", "gguf-py/gguf")): raise wrong
+        for p in (p for part in ("conversion", "gguf-py/gguf") for p in (root / part).rglob("*")):
+            if p.is_symlink() or not (p.is_dir() or p.is_file()): raise wrong
+            if p.suffix == ".py" and not p.is_dir(): package[p.relative_to(root).as_posix()] = read_plain(p)
     except OSError:
         raise wrong from None
     if any(sha256(files[name]) != own for name, own in CONVERTER["files"].items()): raise wrong
@@ -347,6 +358,7 @@ def check_converter(folder):
 
 def gguf(a):
     """The converter and the model libraries can log paths; only the file's name, size and sum leave this command."""
+    before = os.umask(0o077)  # here too, for a caller that does not come through the command line
     try:
         with quiet_generation():
             made = make_gguf(a)
@@ -354,33 +366,38 @@ def gguf(a):
         raise SystemExit(str(why)) from None
     except (Exception, SystemExit):
         raise SystemExit("The voice file could not be written.") from None
+    finally:
+        os.umask(before)
     print(*made, flush=True)
 
 
 def make_gguf(a):
     """Turns <out>/voice-<name> into <out>/voice-<name>.gguf, with a .json beside it that says what it is."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", a.name): raise Stopped("--name takes 1 to 40 letters (A to Z), digits, - and _, nothing else.")
     files = check_converter(a.converter)
-    if Path(a.name).name != a.name: raise Stopped("--name is the name of a voice, not a folder.")
     out = Path(a.out).absolute(); adapter = out / f"voice-{a.name}"; config = adapter / "adapter_config.json"
     if not config.is_file(): raise Stopped(f"There is no trained voice named {a.name} in this folder.")
     if json.loads(config.read_text()).get("base_model_name_or_path", MODEL) != MODEL: raise Stopped(f"The voice {a.name} was trained on another model than {MODEL}.")
-    missing = [n for n in NEEDS if importlib.util.find_spec(n) is None]
-    if missing: raise Stopped(f"The converter needs Python packages that are not installed here: {', '.join(missing)}.")
-    from huggingface_hub import hf_hub_download
-    # The snapshot's folder, by the one file the converter needs. Asking for the whole snapshot fails where only the files training uses are here.
-    try: base = Path(hf_hub_download(MODEL, "config.json", revision=REVISION, local_files_only=True)).parent
-    except Exception: raise Stopped(f"The model {MODEL} is not on this computer at the version the voice was trained on. Nothing was downloaded.") from None
     scores = out / f"scores-{a.name}.json"; scores = json.loads(scores.read_text()) if scores.exists() else {}
     # Everything unfinished lives in one folder that goes away, so a half file never has the final name.
     with tempfile.TemporaryDirectory(prefix=".gguf-", dir=out) as work:
         work = Path(work); half, paper = work / "voice.gguf", work / "voice.json"
         # Only the bytes that were checked are run: a json.py lying in the checkout would otherwise be imported as Python's own.
+        copy = work / "converter"
         for name, data in files.items():
-            file = work / "converter" / name; file.parent.mkdir(parents=True, exist_ok=True); file.write_bytes(data)
-        # Both variables would make the script import another gguf or conversion than the checked one.
-        env = {k: v for k, v in os.environ.items() if k not in ("NO_LOCAL_GGUF", "PYTHONSAFEPATH")} | {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
-        done = subprocess.run([sys.executable, "-B", str(work / "converter" / "convert_lora_to_gguf.py"), "--base", str(base), "--outtype", "f16", "--outfile", str(half), str(adapter)],
-                              env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            file = copy / name; file.parent.mkdir(parents=True, exist_ok=True); file.write_bytes(data)
+        # The same Python, with its installed packages and nothing else: no PYTHON* variable, no package of the user's own, no other current folder.
+        # Each of those can put code in front of the checked files. NO_LOCAL_GGUF would swap the checked gguf for an installed one.
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON") and k != "NO_LOCAL_GGUF"} | {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+        run = lambda *ask, out=subprocess.DEVNULL: subprocess.run([sys.executable, "-E", "-s", "-B", *ask], cwd=copy, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, text=True)
+        here = run("-c", "import sys, importlib.util as u; print(*(n for n in sys.argv[1:] if u.find_spec(n)))", *NEEDS, out=subprocess.PIPE)
+        missing = [n for n in NEEDS if n not in here.stdout.split()]
+        if missing: raise Stopped(f"The converter needs packages that are not installed in this Python itself: {', '.join(missing)}. A user's own packages and PYTHONPATH do not count.")
+        from huggingface_hub import hf_hub_download
+        # The snapshot's folder, by the one file the converter needs. Asking for the whole snapshot fails where only the files training uses are here.
+        try: base = Path(hf_hub_download(MODEL, "config.json", revision=REVISION, local_files_only=True)).parent.absolute()
+        except Exception: raise Stopped(f"The model {MODEL} is not on this computer at the version the voice was trained on. Nothing was downloaded.") from None
+        done = run(str(copy / "convert_lora_to_gguf.py"), "--base", str(base), "--outtype", "f16", "--outfile", str(half), str(adapter))
         if done.returncode: raise Stopped(f"The converter failed (code {done.returncode}). No voice file was written.")
         if not half.is_file() or not half.stat().st_size: raise Stopped("The converter wrote no voice file.")
         with half.open("rb") as f: total = hashlib.file_digest(f, "sha256").hexdigest()
