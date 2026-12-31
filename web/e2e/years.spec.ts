@@ -373,4 +373,20 @@ test("holding a paper from a Timeline bar SourcePanel refreshes bars and undrawn
   await panel.getByRole("button", { name: /Let it go/i }).click();
   await expect(group.getByRole("button", { name: "All 34 technologies" })).toBeVisible();
   await expect(group.getByRole("button", { name: "Show their names" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+
+  // Opening SourcePanel from an undrawn tie and holding its paper must keep SourcePanel open and return focus to #yu-h on Escape.
+  await group.getByRole("button", { name: "Show their names" }).click();
+  await expect(group.locator(".names li")).toHaveCount(10);
+  await group.locator(".names li button").first().click();
+  await expect(panel).toBeVisible();
+  await page.waitForTimeout(450);
+  await panel.getByRole("button", { name: /Hold this paper/i }).click();
+  await expect(group.locator(".names")).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Let it go/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#yu-h")).toBeFocused();
 });

@@ -195,6 +195,16 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
   const [open, setOpen] = useState<OpenSource | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const openerId = useRef<string | null>(null);
+  const loadSeq = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      loadSeq.current += 1;
+    };
+  }, []);
 
   const fetchSpans = useCallback(async (): Promise<SpansLoaded> => {
     try {
@@ -231,10 +241,11 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
   }, []);
 
   useEffect(() => {
-    let live = true;
+    const seq = ++loadSeq.current;
     (async () => {
       const { twin } = await getStatus();
-      if (!twin) return live && setLoaded({ state: "none" });
+      if (!mounted.current || loadSeq.current !== seq) return;
+      if (!twin) return setLoaded({ state: "none" });
       const all = async (kind: string) => {
         const items: FactRow[] = [];
         let after: string | undefined;
@@ -246,25 +257,27 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
         return items;
       };
       const [themes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID.map(all)]);
-      if (!live) return;
+      if (!mounted.current || loadSeq.current !== seq) return;
       const isTied = tiedCheck(spansRes);
       setSpansLoaded(spansRes);
       setShown(themes.filter((t) => ribbonFor(t) && !isTied(t)).slice(0, SHOWN).map((t) => t.link));
       setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !f.withdrawn) });
     })().catch((error: unknown) => {
-      if (!live) return;
+      if (!mounted.current || loadSeq.current !== seq) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
       if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none" });
       setLoaded({ state: "failed", why: whyNotOpen(error) });
     });
     return () => {
-      live = false;
+      if (loadSeq.current === seq) loadSeq.current += 1;
     };
   }, [fetchSpans, onSessionEnded, tiedCheck]);
 
   const retrySpans = useCallback(async (): Promise<boolean> => {
+    const seq = ++loadSeq.current;
     const res = await fetchSpans();
+    if (!mounted.current || loadSeq.current !== seq) return false;
     setSpansLoaded(res);
     if (res.state === "ready" && loaded.state === "ready") {
       const isTied = tiedCheck(res);
@@ -338,8 +351,10 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
   };
 
   const refreshTimeline = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const { twin } = await getStatus();
+      if (!mounted.current || loadSeq.current !== seq) return;
       if (!twin) return setLoaded({ state: "none" });
       const all = async (kind: string) => {
         const items: FactRow[] = [];
@@ -352,6 +367,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
         return items;
       };
       const [themes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID.map(all)]);
+      if (!mounted.current || loadSeq.current !== seq) return;
       const isTied = tiedCheck(spansRes);
       setSpansLoaded(spansRes);
       setShown((current) => {
@@ -365,7 +381,9 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
       });
       setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !f.withdrawn) });
     } catch (error: unknown) {
+      if (!mounted.current || loadSeq.current !== seq) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setSpansLoaded({ state: "error" });
     }
   }, [fetchSpans, onSessionEnded, tiedCheck]);
 

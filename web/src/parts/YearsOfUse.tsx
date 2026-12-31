@@ -505,6 +505,16 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
   const [undrawnError, setUndrawnError] = useState(false);
   const focusUndrawnIndex = useRef<number | null>(null);
   const undrawnBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const undrawnSeq = useRef(0);
+  const undrawnMounted = useRef(true);
+
+  useEffect(() => {
+    undrawnMounted.current = true;
+    return () => {
+      undrawnMounted.current = false;
+      undrawnSeq.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (focusUndrawnIndex.current === null) return;
@@ -515,10 +525,13 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
 
   const loadUndrawn = useCallback(
     async (after?: string) => {
+      const seq = ++undrawnSeq.current;
       setUndrawnLoading(true);
       setUndrawnError(false);
+      if (!after) setUndrawnNext(null);
       try {
         const res = await get<UndrawnAnswer>("/api/spans/undrawn", after ? { after } : {});
+        if (!undrawnMounted.current || undrawnSeq.current !== seq) return;
         setUndrawnItems((prev) => {
           const nextList = after ? [...prev, ...res.items] : res.items;
           setUndrawnFreshFrom(after ? prev.length : 0);
@@ -527,10 +540,11 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
         });
         setUndrawnNext(res.next);
       } catch (error) {
+        if (!undrawnMounted.current || undrawnSeq.current !== seq) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         setUndrawnError(true);
       } finally {
-        setUndrawnLoading(false);
+        if (undrawnMounted.current && undrawnSeq.current === seq) setUndrawnLoading(false);
       }
     },
     [onSessionEnded],
@@ -553,6 +567,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
   };
 
   // Keep cached undrawn ties in sync whenever /api/spans refreshes (e.g. after holding or releasing a paper in SourcePanel).
+  // Do not force-close SourcePanel here so the user keeps Hold/Let go/Forgotten controls, announcements, and focus return.
   const lastSpansData = useRef(loaded.state === "ready" ? loaded.data : null);
   useEffect(() => {
     if (loaded.state !== "ready") return;
@@ -560,18 +575,25 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
     lastSpansData.current = loaded.data;
     if (undrawnOpen) {
       if (loaded.data.undrawn === 0) {
-        if (openId && undrawnIds.has(openId)) onCloseOpen?.(undrawnToggleRef.current);
+        undrawnSeq.current += 1;
+        setUndrawnLoading(false);
+        setUndrawnError(false);
         setUndrawnItems([]);
         setUndrawnNext(null);
         setUndrawnOpen(false);
       } else {
         void loadUndrawn();
       }
-    } else if (undrawnItems.length > 0 || undrawnNext !== null) {
-      setUndrawnItems([]);
-      setUndrawnNext(null);
+    } else {
+      undrawnSeq.current += 1;
+      setUndrawnLoading(false);
+      setUndrawnError(false);
+      if (undrawnItems.length > 0 || undrawnNext !== null) {
+        setUndrawnItems([]);
+        setUndrawnNext(null);
+      }
     }
-  }, [loaded, undrawnOpen, undrawnItems.length, undrawnNext, openId, undrawnIds, onCloseOpen, loadUndrawn]);
+  }, [loaded, undrawnOpen, undrawnItems.length, undrawnNext, loadUndrawn]);
 
   // Measure plot width & root font size for exact bar alignment and 200% text stacking.
   useLayoutEffect(() => {
