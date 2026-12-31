@@ -63,6 +63,9 @@ async function mouseDrag(page: Page, dx: number, dy: number): Promise<void> {
 }
 async function touchDrag(page: Page, dx: number, dy: number): Promise<void> {
   const { x, y } = await strip(page);
+  await touchLine(page, x, y, dx, dy);
+}
+async function touchLine(page: Page, x: number, y: number, dx: number, dy: number): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   for (let i = 1; i <= 12; i += 1) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / 12, y: y + (dy * i) / 12 }] });
@@ -155,6 +158,64 @@ test.describe("by touch", () => {
     await voiceAs(page, "both");
     const kept = await bothRound(page, "touch");
     expect((await rows(page)).map((r) => r.answer)).toEqual(kept.map((k) => (k === 1 ? "first" : "second")));
+  });
+  // Chrome ran a flick after a swipe and spent the next tap on stopping it (no click at all). With less motion
+  // nothing has to settle first, so the taps here come while that flick would still run.
+  test("the first tap after a swipe acts once, on and under the card", async ({ page, serve }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, "both");
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      Object.assign(window, { seen });
+      window.addEventListener("click", (e) => seen.push((e.target as Element).closest("button")?.textContent ?? "no button"), true);
+    });
+    const clicks = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen.splice(0));
+    for (const card of [1, 2, 3]) {
+      await expect(pos(page)).toHaveText(`Card ${card} of 5`);
+      await touchDrag(page, -220, 0);
+      await expect(pos(page)).toHaveText(`Card ${card + 1} of 5`);
+      await page.getByRole("button", { name: "Version 2", exact: true }).tap();
+      await expect(page.getByRole("button", { name: "Version 2 shown" })).toBeVisible();
+      expect(await clicks()).toEqual(["Version 2"]);
+    }
+    await touchDrag(page, 220, 0);
+    await expect(pos(page)).toHaveText("Card 5 of 5");
+    await page.getByRole("button", { name: "Keep version 1" }).tap();
+    await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
+    expect(await clicks()).toEqual(["Keep version 1"]);
+    // Card 1 was thrown with version 1 shown, cards 2 to 4 with version 2 shown.
+    expect((await rows(page)).map((r) => r.answer)).toEqual(["second", "first", "first", "first", "first"]);
+  });
+
+  test("a swipe that begins on a button does not press it, and the next tap does", async ({ page, serve }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, "both");
+    const other = page.getByRole("button", { name: "Version 2", exact: true });
+    for (const [dx, dy] of [[-150, 0], [0, 150]] as const) {
+      const box = (await other.boundingBox())!;
+      await touchLine(page, box.x + box.width / 2, box.y + box.height / 2, dx, dy);
+      await expect(page.getByRole("button", { name: "Version 1 shown" })).toBeVisible();
+      await other.tap();
+      await expect(page.getByRole("button", { name: "Version 2 shown" })).toBeVisible();
+      await page.getByRole("button", { name: "Version 1", exact: true }).tap();
+      await expect(page.getByRole("button", { name: "Version 1 shown" })).toBeVisible();
+    }
+    await expect(pos(page)).toHaveText("Card 1 of 5");
+  });
+
+  test("a finger moving up on the card's words still scrolls the page", async ({ page, serve }) => {
+    await page.setViewportSize({ width: 390, height: 480 });
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, "both");
+    await still(page);
+    await page.evaluate(() => document.getElementById("vc-msg")!.scrollIntoView({ block: "center" }));
+    const before = await page.evaluate(() => window.scrollY);
+    const box = (await page.locator("#vc-msg").boundingBox())!;
+    await touchLine(page, box.x + box.width / 2, box.y + box.height / 2, 0, -150);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 50);
+    await expect(pos(page)).toHaveText("Card 1 of 5");
   });
   test("one card yes or no by touch", async ({ page, serve }) => {
     await openWindow(page, await serve("voice"));

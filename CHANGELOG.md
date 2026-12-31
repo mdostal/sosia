@@ -1,5 +1,9 @@
 # What changed
 
+## Unreleased
+
+- On a phone, the first tap after swiping a voice card is no longer lost.
+
 ## 0.7.3: your work, with its dates
 
 - The timeline reads dates the way your sources write them, such as "Mar 2019" or "03/2019". Roles that had such a date were called undated before. The words on file stay as they are.
