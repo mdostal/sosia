@@ -238,7 +238,7 @@ export function rtfText(bytes: Uint8Array): string {
     if (ignored.has(word)) { state.skip = true; continue; }
     if (word === "v") { state.hidden = number !== 0; continue; }
     if (word === "deleted") { state.deleted = number !== 0; continue; }
-    if (word === "plain") { state.hidden = false; continue; }
+    if (word === "plain") { state.hidden = state.deleted = false; continue; }
     if (stories.has(word)) state.story = collector();
     if (word === "uc") { if (number === undefined || number < 0 || number > 16) bad(); state.uc = number; }
     else if (word === "u") {

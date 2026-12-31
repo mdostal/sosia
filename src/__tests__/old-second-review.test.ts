@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { readFile } from "../material/read.ts";
+import { readTranscript } from "../recordings.ts";
 import { makeZip } from "./material/make.ts";
 import { makeOdt } from "./material/old-make.ts";
 
@@ -22,8 +23,10 @@ it("text cleanup handles a long nontrailing whitespace run promptly", async () =
   expect(await bounded('console.log((await readFile("x.txt", Buffer.from("a" + " ".repeat(150000) + "b"))).text.length)')).toBe("150002");
 });
 it.each(["<w:p >", "<w:t >"])("DOCX handles repeated unclosed %s promptly", async (tag) => {
-  const xml = tag === "<w:p >" ? tag.repeat(30000) : `<w:p>${tag.repeat(30000)}</w:p>`;
-  expect(await bounded(`try { await readFile("x.docx", makeZip({"word/document.xml": ${JSON.stringify(xml)}})); } catch {} console.log("finished");`)).toBe("finished");
+  // Repeated in the child: Linux refuses a single argument over 128 KiB.
+  const many = `${JSON.stringify(tag)}.repeat(30000)`;
+  const xml = tag === "<w:p >" ? many : `"<w:p>" + ${many} + "</w:p>"`;
+  expect(await bounded(`try { await readFile("x.docx", makeZip({"word/document.xml": ${xml}})); } catch {} console.log("finished");`)).toBe("finished");
 });
 it.each([
   ['<!-- <meta charset="windows-1252"> --><meta charset="utf-8">', "Café — 陶芸"],
@@ -91,4 +94,13 @@ it.each(["v", "deleted"])("RTF consumes Unicode replacement characters while %s 
 });
 it.each(["~", "{", "\\"])("RTF consumes escaped Unicode fallback %s inside hidden text", async (symbol) => {
   expect(await rtf(`{\\rtf1\\ansi Caf\\u233\\v \\${symbol}\\v0 Kept}`)).toBe("CaféKept");
+});
+it.each([
+  [String.raw`{\rtf1\ansi \pard\plain Kept \deleted\revauthdel1 removed \plain kept2}`, "Kept kept2"],
+  [String.raw`{\rtf1\ansi \deleted old words\plain new words}`, "new words"],
+])("RTF: \\plain ends a tracked deletion: %s", async (body, text) => {
+  expect(await rtf(body)).toBe(text);
+});
+it.each(["Latency < 10ms", "if x < y"])("a caption keeps the words after a lone <: %s", (words) => {
+  expect(readTranscript(`WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<v Dana>${words}</v>`)).toEqual([{ atSeconds: 1, speaker: "Dana", text: words }]);
 });

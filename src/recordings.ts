@@ -54,7 +54,7 @@ const STAMP = String.raw`(\d{1,2}(?::\d{2}){1,2})(?:[.,]\d+)?`;
 const PLAIN_TURN = new RegExp(String.raw`^(?:\[?${STAMP}\]?\s+)?([\p{L}\p{N}][\p{L}\p{N} .'’()-]{0,39}?):\s+(.+)$`, "u");
 /** A WebVTT or SRT cue's times. */
 const CUE = new RegExp(String.raw`^${STAMP}\s+-->\s+${STAMP}`);
-/** A WebVTT voice: `<v Speaker>words`. */
+/** A WebVTT voice: `<v Speaker>words`, with or without `</v>` at its end. */
 const VOICE_START = /^<v(?:\.[^\s>]+)?\s/;
 function voiceOf(line: string): { speaker: string; text: string } | null {
   const start = VOICE_START.exec(line);
@@ -62,7 +62,7 @@ function voiceOf(line: string): { speaker: string; text: string } | null {
   const end = line.indexOf(">", start[0].length);
   if (end < 0) return null;
   const speaker = line.slice(start[0].length, end).trim();
-  return speaker ? { speaker, text: line.slice(end + 1) } : null;
+  return speaker ? { speaker, text: line.slice(end + 1).replace(/<\/v>$/, "") } : null;
 }
 
 function stripTags(text: string): string {
