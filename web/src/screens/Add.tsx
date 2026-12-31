@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedRecording, type OpenedDocument, type ReadByModel } from "../api.ts";
 import { Folders } from "../parts/Folders.tsx";
+import { SpeechSetup } from "../parts/SpeechSetup.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { openHref, recordingHref } from "../route.ts";
 import { heldSays } from "../parts/Turns.tsx";
@@ -163,6 +164,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
       </div>
       {pasting && <Paste onAdded={load} ended={ended} />}
 
+      <SpeechSetup ended={ended} />
       <Folders onRead={load} ended={ended} />
 
       <h2>Added lately</h2>

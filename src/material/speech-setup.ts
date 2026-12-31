@@ -1,0 +1,532 @@
+// One-click setup for local speech transcription tools (story rt-24, PANT-4741).
+// Downloads pinned, CPU-only whisper.cpp, a small GGML speech model, and LGPL
+// FFmpeg (where available) into the twin's tools/ folder (which backups leave out).
+// Nothing is ever downloaded without the owner's click. Every download is
+// verified against its pinned SHA-256 before anything is moved into tools/;
+// a wrong checksum or broken connection leaves nothing half-made behind.
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+export type SpeechItemId = "whisper" | "model" | "ffmpeg";
+export type SpeechArchiveFormat = "file" | "tar.gz" | "tar.xz" | "zip";
+
+export interface SpeechExtractRule {
+  /** Base filename to match inside the archive (e.g. "whisper-cli", "ffmpeg"). */
+  match: string;
+  /** Filename to write inside tools/. */
+  target: string;
+  executable?: boolean;
+}
+
+export interface SpeechManifestEntry {
+  id: SpeechItemId;
+  name: string;
+  url: string;
+  source: string;
+  sizeBytes: number;
+  licence: string;
+  sha256: string;
+  format: SpeechArchiveFormat;
+  /** For format === "file": target filename inside tools/. */
+  target?: string;
+  executable?: boolean;
+  /** For archive formats: files to extract into tools/. */
+  extract?: SpeechExtractRule[];
+}
+
+export interface SpeechManifest {
+  /** Keyed by `${platform}-${arch}` (e.g. "linux-x64", "darwin-arm64", "win32-x64"). */
+  platforms: Record<string, SpeechManifestEntry[]>;
+  /** Plain-language steps for parts that cannot be downloaded automatically on a platform. */
+  manualSteps?: Record<string, string[]>;
+}
+
+export interface SpeechSetupItem {
+  id: SpeechItemId;
+  name: string;
+  url: string;
+  source: string;
+  sizeBytes: number;
+  licence: string;
+  sha256: string;
+  installed: boolean;
+}
+
+export interface SpeechSetupStatus {
+  ready: boolean;
+  platform: string;
+  arch: string;
+  toolsDir: string;
+  items: SpeechSetupItem[];
+  totalBytes: number;
+  manualSteps: string[];
+  running: boolean;
+  stage: string | null;
+  error: string | null;
+}
+
+export class SpeechSetupError extends Error {
+  readonly code: "checksum" | "network" | "extract" | "unsupported" | "busy";
+  constructor(code: SpeechSetupError["code"], message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const GGML_TINY_MODEL: SpeechManifestEntry = {
+  id: "model",
+  name: "Whisper tiny speech model (ggml-tiny.bin)",
+  url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+  source: "huggingface.co/ggerganov/whisper.cpp",
+  sizeBytes: 77691713,
+  licence: "MIT",
+  sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+  format: "file",
+  target: "speech.bin",
+  executable: false,
+};
+
+/**
+ * Default pinned releases (CPU-only, no NVIDIA, no CUDA).
+ * FFmpeg uses LGPL-2.1+ static builds where available; macOS uses plain steps.
+ */
+export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
+  platforms: {
+    "linux-x64": [
+      {
+        id: "whisper",
+        name: "whisper.cpp (b5907, Linux x64 CPU)",
+        url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz",
+        source: "github.com/ggml-org/whisper.cpp",
+        sizeBytes: 10413708,
+        licence: "MIT",
+        sha256: "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd",
+        format: "tar.gz",
+        extract: [{ match: "whisper-cli", target: "whisper-cli", executable: true }],
+      },
+      GGML_TINY_MODEL,
+      {
+        id: "ffmpeg",
+        name: "FFmpeg (LGPL static build, Linux x64)",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-linux64-lgpl.tar.xz",
+        source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
+        sizeBytes: 59637424,
+        licence: "LGPL-2.1+",
+        sha256: "b024b47b43278a461f17012cc539702bd69ecc597001033ecb839f05ea3eafed",
+        format: "tar.xz",
+        extract: [
+          { match: "ffmpeg", target: "ffmpeg", executable: true },
+          { match: "ffprobe", target: "ffprobe", executable: true },
+        ],
+      },
+    ],
+    "linux-arm64": [
+      {
+        id: "whisper",
+        name: "whisper.cpp (b5907, Linux ARM64 CPU)",
+        url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-arm64.tar.gz",
+        source: "github.com/ggml-org/whisper.cpp",
+        sizeBytes: 4623550,
+        licence: "MIT",
+        sha256: "da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef",
+        format: "tar.gz",
+        extract: [{ match: "whisper-cli", target: "whisper-cli", executable: true }],
+      },
+      GGML_TINY_MODEL,
+      {
+        id: "ffmpeg",
+        name: "FFmpeg (LGPL static build, Linux ARM64)",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-linuxarm64-lgpl.tar.xz",
+        source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
+        sizeBytes: 51078188,
+        licence: "LGPL-2.1+",
+        sha256: "9b671d3cad4fd35a0b543c2a142581a6f6044f69aa7b5d9711f9ef8056f75304",
+        format: "tar.xz",
+        extract: [
+          { match: "ffmpeg", target: "ffmpeg", executable: true },
+          { match: "ffprobe", target: "ffprobe", executable: true },
+        ],
+      },
+    ],
+    "darwin-arm64": [GGML_TINY_MODEL],
+    "darwin-x64": [GGML_TINY_MODEL],
+    "win32-x64": [
+      {
+        id: "whisper",
+        name: "whisper.cpp (b5907, Windows x64 CPU)",
+        url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+        source: "github.com/ggml-org/whisper.cpp",
+        sizeBytes: 9168428,
+        licence: "MIT",
+        sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+        format: "zip",
+        extract: [{ match: "whisper-cli.exe", target: "whisper-cli.exe", executable: true }],
+      },
+      GGML_TINY_MODEL,
+      {
+        id: "ffmpeg",
+        name: "FFmpeg (LGPL static build, Windows x64)",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-win64-lgpl.zip",
+        source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
+        sizeBytes: 181121921,
+        licence: "LGPL-2.1+",
+        sha256: "b397dbe4b7cdbb4437a45cb8ec0ed2b8c0acd5da17d0bdc055085aca0baa2a27",
+        format: "zip",
+        extract: [
+          { match: "ffmpeg.exe", target: "ffmpeg.exe", executable: true },
+          { match: "ffprobe.exe", target: "ffprobe.exe", executable: true },
+        ],
+      },
+    ],
+    "win32-arm64": [
+      {
+        id: "whisper",
+        name: "whisper.cpp (b5907, Windows ARM64 CPU)",
+        url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cpu-arm64.zip",
+        source: "github.com/ggml-org/whisper.cpp",
+        sizeBytes: 4379517,
+        licence: "MIT",
+        sha256: "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd",
+        format: "zip",
+        extract: [{ match: "whisper-cli.exe", target: "whisper-cli.exe", executable: true }],
+      },
+      GGML_TINY_MODEL,
+      {
+        id: "ffmpeg",
+        name: "FFmpeg (LGPL static build, Windows ARM64)",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-winarm64-lgpl.zip",
+        source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
+        sizeBytes: 127161647,
+        licence: "LGPL-2.1+",
+        sha256: "f101b017f03e159454dd735accb67a4b703c3ad89a208d2e28fb25185de2374a",
+        format: "zip",
+        extract: [
+          { match: "ffmpeg.exe", target: "ffmpeg.exe", executable: true },
+          { match: "ffprobe.exe", target: "ffprobe.exe", executable: true },
+        ],
+      },
+    ],
+  },
+  manualSteps: {
+    "darwin-arm64": ["Install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp"],
+    "darwin-x64": ["Install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp"],
+  },
+};
+
+function resolveManifest(override?: SpeechManifest): SpeechManifest {
+  if (override) return override;
+  const fromEnv = process.env.SOSIA_SPEECH_MANIFEST;
+  if (fromEnv && fs.existsSync(fromEnv)) {
+    return JSON.parse(fs.readFileSync(fromEnv, "utf8")) as SpeechManifest;
+  }
+  return DEFAULT_SPEECH_MANIFEST;
+}
+
+function hasExecutable(home: string, name: string, platform: string = process.platform): boolean {
+  const names = platform === "win32" ? [name + ".exe", name] : [name];
+  const dirs = [
+    path.join(home, "tools"),
+    ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
+  for (const dir of dirs) {
+    for (const base of names) {
+      const file = path.resolve(dir, base);
+      try {
+        if (fs.statSync(file).isFile()) {
+          if (platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
+          return true;
+        }
+      } catch {}
+    }
+  }
+  return false;
+}
+
+function hasModel(home: string): boolean {
+  return Boolean(
+    fs.statSync(path.join(home, "tools", "speech.bin"), { throwIfNoEntry: false })?.isFile()
+      || fs.statSync(path.join(home, "speech.bin"), { throwIfNoEntry: false })?.isFile(),
+  );
+}
+
+function isItemInstalled(home: string, id: SpeechItemId, platform: string = process.platform): boolean {
+  if (id === "whisper") return hasExecutable(home, "whisper-cli", platform);
+  if (id === "ffmpeg") return hasExecutable(home, "ffmpeg", platform) && hasExecutable(home, "ffprobe", platform);
+  return hasModel(home);
+}
+
+interface SetupState {
+  running: boolean;
+  stage: string | null;
+  error: string | null;
+  promise?: Promise<SpeechSetupStatus>;
+}
+
+const states = new Map<string, SetupState>();
+
+function stateFor(home: string): SetupState {
+  const key = path.resolve(home);
+  let state = states.get(key);
+  if (!state) {
+    state = { running: false, stage: null, error: null };
+    states.set(key, state);
+  }
+  return state;
+}
+
+export interface SpeechSetupOptions {
+  platform?: string;
+  arch?: string;
+  manifest?: SpeechManifest;
+  signal?: AbortSignal;
+}
+
+/**
+ * Returns what is installed, what will be downloaded, from where, how big it
+ * is, and the licences. Never downloads anything.
+ */
+export function speechSetupStatus(home: string, opts: SpeechSetupOptions = {}): SpeechSetupStatus {
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const key = `${platform}-${arch}`;
+  const manifest = resolveManifest(opts.manifest);
+  const entries = manifest.platforms[key] ?? [];
+  const state = stateFor(home);
+
+  const items: SpeechSetupItem[] = entries.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    url: entry.url,
+    source: entry.source,
+    sizeBytes: entry.sizeBytes,
+    licence: entry.licence,
+    sha256: entry.sha256,
+    installed: isItemInstalled(home, entry.id, platform),
+  }));
+
+  const hasWhisper = isItemInstalled(home, "whisper", platform);
+  const hasFfmpeg = isItemInstalled(home, "ffmpeg", platform);
+  const modelReady = isItemInstalled(home, "model", platform);
+  const ready = hasWhisper && hasFfmpeg && modelReady;
+
+  const missingManual: string[] = [];
+  if (!ready) {
+    const manual = manifest.manualSteps?.[key] ?? [];
+    for (const step of manual) {
+      if (!hasWhisper || !hasFfmpeg) missingManual.push(step);
+    }
+    if (!entries.length && !manual.length) {
+      missingManual.push(`No automatic download is listed for ${key}. Install FFmpeg, whisper-cli, and a GGML speech model into ${path.join(home, "tools")}.`);
+    }
+  }
+
+  const totalBytes = items.filter((item) => !item.installed).reduce((sum, item) => sum + item.sizeBytes, 0);
+
+  return {
+    ready,
+    platform,
+    arch,
+    toolsDir: path.join(home, "tools"),
+    items,
+    totalBytes,
+    manualSteps: missingManual,
+    running: state.running,
+    stage: state.stage,
+    error: state.error,
+  };
+}
+
+function allowedUrl(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new SpeechSetupError("network", "The download address is not valid.");
+  }
+  const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "::1";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    throw new SpeechSetupError("network", "Sosia only downloads tools over HTTPS.");
+  }
+  return url;
+}
+
+async function downloadAndVerify(entry: SpeechManifestEntry, dest: string, signal?: AbortSignal): Promise<void> {
+  const url = allowedUrl(entry.url);
+  let response: Response;
+  try {
+    response = await fetch(url, { signal, redirect: "follow" });
+  } catch {
+    throw new SpeechSetupError("network", `Could not reach ${entry.source}. Check your connection and try again. Nothing was kept.`);
+  }
+  if (!response.ok || !response.body) {
+    throw new SpeechSetupError("network", `Download failed from ${entry.source} (status ${response.status}). Nothing was kept.`);
+  }
+
+  const hash = createHash("sha256");
+  const out = fs.createWriteStream(dest, { flags: "wx", mode: 0o600 });
+  try {
+    const body = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
+    body.on("data", (chunk: Buffer) => hash.update(chunk));
+    await pipeline(body, out, { signal });
+  } catch {
+    throw new SpeechSetupError("network", `The connection broke while downloading ${entry.name}. Nothing was kept.`);
+  }
+
+  const actual = hash.digest("hex").toLowerCase();
+  if (actual !== entry.sha256.toLowerCase()) {
+    throw new SpeechSetupError("checksum", `The download for ${entry.name} did not match its expected checksum. Nothing was kept.`);
+  }
+}
+
+function runCommand(cmd: string, args: string[], cwd: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4096) stderr += chunk.toString(); });
+    child.on("error", (err) => reject(err));
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `${cmd} exited with code ${code}`));
+    });
+  });
+}
+
+function findRegularFile(root: string, baseName: string): string | null {
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) stack.push(full);
+      else if (entry.isFile() && entry.name === baseName) return full;
+    }
+  }
+  return null;
+}
+
+async function unpackEntry(entry: SpeechManifestEntry, downloaded: string, unpackDir: string, outDir: string): Promise<void> {
+  if (entry.format === "file") {
+    const target = entry.target ?? path.basename(entry.url);
+    const dest = path.join(outDir, target);
+    fs.renameSync(downloaded, dest);
+    fs.chmodSync(dest, entry.executable ? 0o755 : 0o600);
+    return;
+  }
+
+  const extractDir = path.join(unpackDir, entry.id);
+  fs.mkdirSync(extractDir, { recursive: true, mode: 0o700 });
+
+  try {
+    if (entry.format === "tar.gz") {
+      await runCommand("tar", ["-xzf", downloaded, "-C", extractDir], extractDir);
+    } else if (entry.format === "tar.xz") {
+      await runCommand("tar", ["-xJf", downloaded, "-C", extractDir], extractDir);
+    } else if (entry.format === "zip") {
+      if (process.platform === "win32") {
+        await runCommand("tar", ["-xf", downloaded, "-C", extractDir], extractDir);
+      } else {
+        await runCommand("unzip", ["-q", "-o", downloaded, "-d", extractDir], extractDir);
+      }
+    }
+  } catch {
+    throw new SpeechSetupError("extract", `Could not unpack ${entry.name}. Nothing was kept.`);
+  }
+
+  for (const rule of entry.extract ?? []) {
+    const found = findRegularFile(extractDir, rule.match);
+    if (!found) {
+      throw new SpeechSetupError("extract", `Expected ${rule.match} inside ${entry.name}, but it was not there. Nothing was kept.`);
+    }
+    const dest = path.join(outDir, rule.target);
+    fs.copyFileSync(found, dest);
+    fs.chmodSync(dest, rule.executable ? 0o755 : 0o600);
+  }
+}
+
+/**
+ * Starts downloading, verifying, and installing the missing speech tools into
+ * `home/tools/`. Only called on the owner's explicit click.
+ */
+export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): SpeechSetupStatus {
+  const state = stateFor(home);
+  if (state.running) return speechSetupStatus(home, opts);
+
+  const current = speechSetupStatus(home, opts);
+  if (current.ready) {
+    state.error = null;
+    state.stage = null;
+    return current;
+  }
+
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const key = `${platform}-${arch}`;
+  const manifest = resolveManifest(opts.manifest);
+  const entries = (manifest.platforms[key] ?? []).filter((entry) => !isItemInstalled(home, entry.id, platform));
+
+  if (!entries.length) {
+    state.error = current.manualSteps[0] ?? "No automatic download is available for this system.";
+    state.stage = null;
+    return speechSetupStatus(home, opts);
+  }
+
+  state.running = true;
+  state.error = null;
+  state.stage = "Starting setup…";
+
+  const run = (async (): Promise<SpeechSetupStatus> => {
+    const staging = path.join(home, `tools.making-${process.pid}-${randomBytes(4).toString("hex")}`);
+    const outDir = path.join(staging, "out");
+    const unpackDir = path.join(staging, "unpack");
+    try {
+      fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(unpackDir, { recursive: true, mode: 0o700 });
+
+      for (const entry of entries) {
+        state.stage = `Downloading ${entry.name}…`;
+        const downloaded = path.join(staging, `${entry.id}.download`);
+        await downloadAndVerify(entry, downloaded, opts.signal);
+        state.stage = `Unpacking ${entry.name}…`;
+        await unpackEntry(entry, downloaded, unpackDir, outDir);
+      }
+
+      state.stage = "Installing into tools/…";
+      const toolsDir = path.join(home, "tools");
+      fs.mkdirSync(toolsDir, { recursive: true, mode: 0o700 });
+      for (const name of fs.readdirSync(outDir)) {
+        const src = path.join(outDir, name);
+        const dest = path.join(toolsDir, name);
+        fs.renameSync(src, dest);
+      }
+      state.stage = null;
+      state.error = null;
+    } catch (error) {
+      state.error = error instanceof SpeechSetupError
+        ? error.message
+        : "Setup could not finish. Nothing was kept.";
+      state.stage = null;
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+      state.running = false;
+      state.promise = undefined;
+    }
+    return speechSetupStatus(home, opts);
+  })();
+
+  state.promise = run;
+  return speechSetupStatus(home, opts);
+}
+
+/** Awaits any in-flight setup for `home` (useful in tests and shutdown). */
+export async function waitForSpeechSetup(home: string): Promise<SpeechSetupStatus> {
+  const state = stateFor(home);
+  if (state.promise) return state.promise;
+  return speechSetupStatus(home);
+}

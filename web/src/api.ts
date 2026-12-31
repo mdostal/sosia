@@ -920,3 +920,27 @@ export interface IntakeStatus {
   report: SyncReport | null;
   error: string | null;
 }
+
+export interface SpeechSetupItem {
+  id: "whisper" | "model" | "ffmpeg";
+  name: string;
+  url: string;
+  source: string;
+  sizeBytes: number;
+  licence: string;
+  sha256: string;
+  installed: boolean;
+}
+
+export interface SpeechSetupStatus {
+  ready: boolean;
+  platform: string;
+  arch: string;
+  toolsDir: string;
+  items: SpeechSetupItem[];
+  totalBytes: number;
+  manualSteps: string[];
+  running: boolean;
+  stage: string | null;
+  error: string | null;
+}
