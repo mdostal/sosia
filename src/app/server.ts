@@ -40,7 +40,7 @@ import { countWaiting, listEvidence, listFacts, listRecordings, listWaiting, rea
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
-import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
+import { FOLDER_KINDS, readIntake, resumeSound, saveIntake, syncIntake } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readAnswers } from "../interview/read.ts";
@@ -2253,7 +2253,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const pairing = opts.pairing ?? new PairingManager();
   let closing = false;
   const stopReconnecting = new AbortController();
-  let mutations: Promise<void> = Promise.resolve();
+  let mutations: Promise<void> = process.env.SOSIA_UPDATE_PROBE === "1" ? Promise.resolve() : resumeSound(opts.home).catch(() => {});
   const server = http.createServer((req, res) => {
     if (closing) { res.writeHead(503); res.end(); return; }
     if (restarting) return fail(res, 503, "busy", "Sosia is restarting.");

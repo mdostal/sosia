@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { getMeta, openTwin } from "./home.ts";
+import { addSound, SOUND } from "./material/sound.ts";
 import { readMail } from "./material/mail.ts";
 import { MAX_FILE_BYTES, ReadError } from "./material/read.ts";
 import { addFile, MirrorError, namesOf } from "./record.ts";
@@ -24,7 +25,7 @@ export const INTAKE_FILE = "intake.json";
 export const SEEN_FILE = "intake-seen.json";
 
 /** What a folder holds: anything (decided file by file), only recordings, only documents, or only mail. */
-export const FOLDER_KINDS = ["any", "recordings", "documents", "mail"] as const;
+export const FOLDER_KINDS = ["any", "recordings", "archive", "documents", "mail"] as const;
 export type FolderKind = (typeof FOLDER_KINDS)[number];
 export interface IntakeFolder {
   path: string;
@@ -146,7 +147,15 @@ export function allowFolder(home: string, folder: string): IntakeLists {
   return saveIntake(home, { ...lists, refuse: lists.refuse.filter((f) => f !== whole) });
 }
 
-type Seen = Record<string, { size: number; mtimeMs: number }>;
+type Seen = Record<string, { size: number; mtimeMs: number; archived?: boolean }>;
+const pending = (home: string, key: string) => path.join(home, ".pending-sound-" + key);
+
+/** Only resume files the owner already started, through the current refusal list. */
+export async function resumeSound(home: string) {
+  if (fs.existsSync(home) && fs.readdirSync(home).some(name => /^\.pending-sound-[a-f0-9]{64}$/.test(name))) {
+    await syncIntake(home, { resume: true });
+  }
+}
 const keyOf = (file: string): string => createHash("sha256").update(file).digest("hex");
 
 /** A folder's real path, or its whole path when it is not there. */
@@ -161,8 +170,10 @@ export const realOrResolved = (folder: string): string => {
 export const within = (folder: string, under: string): boolean => folder === under || folder.startsWith(under.endsWith(path.sep) ? under : `${under}${path.sep}`);
 
 /** What a file is, by its name, its folder and, for plain text, its first lines. Null when Sosia does not take it from this folder. */
-function kindFor(name: string, folder: FolderKind): "transcript" | "document" | "mail" | "text" | null {
+function kindFor(name: string, folder: FolderKind): "sound" | "transcript" | "document" | "mail" | "text" | null {
   const ext = path.extname(name).toLowerCase();
+  if (SOUND.has(ext)) return folder === "documents" || folder === "mail" ? null : "sound";
+  if (folder === "archive") return null;
   if (ext === ".eml") return folder === "any" || folder === "mail" ? "mail" : null;
   if (folder === "mail") return null;
   if (!TEXT_TYPES.has(ext) && !CAPTIONS.has(ext) && !DOCUMENT_TYPES.has(ext)) return null;
@@ -186,7 +197,7 @@ const whyNot = (error: unknown): string => (error instanceof ReadError ? error.m
  * seen before and not changed since is not read again. A file that cannot
  * be read fails alone. Throws MirrorError on a mirror, before anything is read.
  */
-export async function syncIntake(home: string, opts: { now?: string } = {}): Promise<SyncReport> {
+export async function syncIntake(home: string, opts: { now?: string; resume?: boolean } = {}): Promise<SyncReport> {
   const db = openTwin(home);
   let ownerNames: string[];
   try {
@@ -198,7 +209,7 @@ export async function syncIntake(home: string, opts: { now?: string } = {}): Pro
 
   const lists = readIntake(home);
   const refused = lists.refuse.map(realOrResolved);
-  const isRefused = (real: string) => refused.some((r) => within(real, r));
+  const isRefused = (real: string) => within(real, realOrResolved(home)) || refused.some((r) => within(real, r));
   const seenFile = path.join(home, SEEN_FILE);
   const seen = ((readJson(seenFile) as Seen | null) ?? {}) satisfies Seen;
   const report: SyncReport = { added: [], unchanged: 0, refused: 0, links: 0, notFromOwner: 0, skipped: 0, failed: [], missing: 0 };
@@ -208,12 +219,27 @@ export async function syncIntake(home: string, opts: { now?: string } = {}): Pro
   const take = async (file: string, name: string, folder: FolderKind) => {
     const kind = kindFor(name, folder);
     if (kind === null) return void (report.skipped += 1);
-    const stat = fs.lstatSync(file);
     const key = keyOf(file);
+    const marker = pending(home, key);
+    if (opts.resume && (kind !== "sound" || !fs.existsSync(marker))) return;
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile()) return;
+    const archive = folder === "archive";
     const before = seen[key];
-    if (before && before.size === stat.size && before.mtimeMs === stat.mtimeMs) return void (report.unchanged += 1);
-    seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
+    if (before && before.size === stat.size && before.mtimeMs === stat.mtimeMs && (!archive || before.archived)) return void (report.unchanged += 1);
     try {
+      if (kind === "sound") {
+        const stamp = { size: stat.size, mtimeMs: stat.mtimeMs, archived: archive };
+        if (opts.resume && JSON.stringify(readJson(marker)) !== JSON.stringify(stamp)) return;
+        writeJson(marker, stamp);
+        const result = await addSound(home, file, stat, archive, now);
+        seen[key] = stamp;
+        writeJson(seenFile, seen);
+        fs.unlinkSync(marker);
+        report.added.push({ name, as: "recording", ...result, state: null });
+        return;
+      }
+      seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
       if (stat.size > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
       const bytes = fs.readFileSync(file);
       if (kind === "mail") {

@@ -11,6 +11,7 @@ import { heldSays } from "./Turns.tsx";
 const KINDS: Array<{ as: FolderKind; says: string }> = [
   { as: "any", says: "Anything in it" },
   { as: "recordings", says: "Recordings" },
+  { as: "archive", says: "Sound and video — keep an archive copy" },
   { as: "documents", says: "Documents" },
   { as: "mail", says: "Mail" },
 ];

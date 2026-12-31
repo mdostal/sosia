@@ -720,7 +720,7 @@ export interface OpenedDocument {
 }
 
 /** The folders Sosia reads new material from, and the folders it never opens (so-09). */
-export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export type FolderKind = "any" | "recordings" | "archive" | "documents" | "mail";
 export interface IntakeLists {
   folders: Array<{ path: string; as: FolderKind }>;
   refuse: string[];
