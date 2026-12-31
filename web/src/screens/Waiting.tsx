@@ -321,6 +321,9 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                       {row.type === "proposal" ? "Came with the import" : "Suggested"} · {row.kind} · {day(row.date)}
                     </p>
                   </div>
+                  {!row.held && row.change?.do === "fact" && row.change.kind === "certification" && (
+                    <p>Giver: {row.change.issuer ?? "not on file"} · Number: {row.change.credentialId ?? "not on file"} · Earned: {row.change.from ?? "not on file"} · Expiry: {row.change.to ?? "not on file"}{row.change.skills?.length ? ` · Backs: ${row.change.skills.join(", ")}` : ""}</p>
+                  )}
                   {row.held && (
                     <p>
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.
@@ -479,12 +482,21 @@ function Source({ from, name, of, onOpen }: { from: string | null; name: string 
 function Words({ row, of, onOpen }: { row: WaitingRow; of: string; onOpen: Opener }) {
   return (
     <div className="ask-words">
+      {row.sources?.length ? row.sources.map((source, index) => (
+        <div key={`${source.source}:${index}`}>
+          {source.held ? <p className="soft">Source held: {source.held}</p> : <>
+            {source.passage && <blockquote>“{source.passage}”{source.place && <small className="soft"> {source.place}</small>}</blockquote>}
+            <Source from={source.source} name={source.sourceName} of={of} onOpen={onOpen} />
+          </>}
+        </div>
+      )) : <>
       {row.passage && (
         <blockquote>
           “{row.passage}”{row.place && <small className="soft"> {row.place}</small>}
         </blockquote>
       )}
       <Source from={row.from} name={row.fromName} of={of} onOpen={onOpen} />
+      </>}
     </div>
   );
 }

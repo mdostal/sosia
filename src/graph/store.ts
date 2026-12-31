@@ -325,6 +325,8 @@ export interface CareerTemporalInput {
 }
 
 export interface CareerNodeInput extends CareerTemporalInput {
+  /** Certificate identity includes its giver, credential and earned date. Other kinds use their name. */
+  identityKey?: string;
   kind: CareerNodeKind;
   name: string;
   summary?: string | null;
@@ -366,7 +368,8 @@ export function upsertCareerNode(input: CareerNodeInput, opts: WriteOpts = {}): 
   const name = input.name.trim();
   if (!name) throw new Error("A career node needs a name");
   checkTemporal(input);
-  const key = careerNodeKey(input.kind, name);
+  if (input.identityKey !== undefined && (input.kind !== "certification" || !input.identityKey.trim())) throw new Error("Only a certificate may provide a nonempty identity key");
+  const key = input.identityKey ?? careerNodeKey(input.kind, name);
   const givenFrom = readDate(input.validFrom, "validFrom");
   const givenTo = readDate(input.validTo, "validTo");
   const givenPractice = readDate(input.lastPracticedAt, "lastPracticedAt");

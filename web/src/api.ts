@@ -151,7 +151,11 @@ export interface Freshness {
 
 export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
 
+export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
 export interface FactRow {
+  certificates?: LinkedCertificate[];
+  /** Present only for a certificate; missing metadata remains unknown. */
+  certificate?: { issuer: string | null; credentialId: string | null };
   link: string;
   kind: string;
   name: string;
@@ -257,7 +261,7 @@ export type Recording =
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
 export type Change =
-  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
+  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
   | { do: "level"; kind: string; name: string; level: Level }
   | { do: "test"; kind: string; name: string; level: Level; test: string }
   | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" }
@@ -277,6 +281,7 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
+  sources?: Array<{ source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
   type: "suggestion" | "proposal";
@@ -331,7 +336,9 @@ export interface Opened {
   answer?: Answer;
   held?: string | null;
   fact?: {
-    node: { id: number; kind: string; name: string; summary: string | null };
+    certificate?: { issuer: string | null; credentialId: string | null };
+    node: { id: number; kind: string; name: string; summary: string | null; validFrom?: string | null; validTo?: string | null; attributes?: Record<string, unknown> };
+    certificates?: LinkedCertificate[];
     evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
@@ -806,6 +813,8 @@ export interface PublicPlan {
 
 /** A card in the hand of How you sound (src/voice/cards.ts OpenCard). */
 export interface VoiceCard {
+  /** Missing or null on old decks means unknown. */
+  audience?: "work" | "friends" | null;
   card: number;
   to: string;
   about: string;

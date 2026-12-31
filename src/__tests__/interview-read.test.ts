@@ -216,6 +216,7 @@ describe("format 5", () => {
     db.close();
     expect(twinFormat(home)).toBe(4);
     expect(upgradeTwin(home, { now: new Date(NOW) })).toMatchObject({ from: 4, to: TWIN_FORMAT });
+    expect(TWIN_FORMAT).toBe(7);
     expect(read(home, (twin) => JSON.stringify(twin.prepare("SELECT * FROM career_nodes").all()))).toBe(before);
     expect(view(home, start(home)).question).not.toBeNull();
   });

@@ -410,6 +410,24 @@ describe("the owner's yes and no (ap-23)", () => {
     expect(ids(home).Fortran!.state).toBe("no");
   });
 
+  it.each(["role", "project", "education", "certification"] as const)("Change it preserves legacy dates for %s but rejects newly written invalid dates", async (kind) => {
+    const home = demoHome();
+    const db = new DatabaseSync(twinDbPath(home));
+    const change = {do: "fact", kind, name: `Legacy ${kind}`, from: "Mar 2019", to: "Present"};
+    const id = Number(db.prepare("INSERT INTO suggestions (from_source,what,passage,fingerprint,made_at) VALUES (?,?,?,?,?)").run("legacy:document", JSON.stringify(change), "original words", `legacy-${kind}`, "2020-01-01").lastInsertRowid);
+    db.close();
+    const {server, key} = await start(home);
+    for (const from of ["last spring", "2019-02-30", "Mar 2020"]) {
+      expect((await decide(server.port, key, "accept", {id, change: {...change, from}})).status).toBe(400);
+    }
+    expect((await decide(server.port, key, "accept", {id, change: {...change, summary: "Owner clarified the work"}})).status).toBe(200);
+    const checked = openTwin(home);
+    try {
+      expect(checked.prepare("SELECT valid_from,valid_to FROM career_nodes WHERE name = ?").get(change.name)).toEqual({valid_from: "2019-03", valid_to: null});
+      expect(listSuggestions(checked).find(row => row.id === id)?.state).toBe("yes");
+    } finally { checked.close(); }
+  });
+
   it("takes the owner's own wording", async () => {
     const home = suggested();
     const { server, key } = await start(home);

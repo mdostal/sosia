@@ -1,0 +1,10 @@
+step_id: research
+status: completed
+persona: backend-developer
+findings:
+  - Existing certification kind and evidenced_by relation need no schema migration.
+  - Certificate issuer and credential number belong in attributes; earned and expiry dates belong only on the certificate.
+  - Reuse readWrittenDate and datesOf, preserving partial precision and unknown dates.
+  - Deduplicate conservative certificate identities across sources, retaining issuer, number and renewal distinctions.
+  - Owner acceptance and undo must cover evidence links without modifying skill dates or ownership.
+validation_scope: Focused tests on made-up twins; full scripts/verify delegated to the integration host.
