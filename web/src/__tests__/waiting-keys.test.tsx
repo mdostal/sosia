@@ -106,6 +106,20 @@ describe("keys on Waiting", () => {
     expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
   });
 
+  it("offers yes and no on the owner's own answer, and nothing to reword (so-24)", async () => {
+    serve({ "/api/waiting": page([suggestion(5, "Loom board, outcomes", { change: { do: "facet", kind: "project", name: "Loom board", facet: "outcomes", value: "It saved 3 hours." }, passage: "It saved 3 hours." })]) });
+    render(<Waiting onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "One thing waits for your yes" });
+    const card = within(item("Loom board, outcomes"));
+    expect(card.getByText(/It saved 3 hours/)).toBeTruthy();
+    card.getByRole("button", { name: "Yes, Loom board, outcomes" }).focus();
+    expect(card.queryByRole("button", { name: /Change it first/ })).toBeNull();
+    await userEvent.keyboard("c");
+    expect(screen.queryByRole("form")).toBeNull();
+    await userEvent.keyboard("y");
+    expect(await card.findByText(/on your record now/)).toBeTruthy();
+  });
+
   it("ignores a key with Ctrl or Meta held", async () => {
     const { calls } = serve();
     render(<Waiting onSessionEnded={() => {}} />);

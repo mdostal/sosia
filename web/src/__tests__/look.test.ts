@@ -25,6 +25,15 @@ describe("the window's look", () => {
     for (const [copy, master] of pairs) expect(read(path.join(web, copy)), copy).toBe(read(path.join(repo, master)));
   });
 
+  it("shows a suggestion from an answer as words that appear, never as a yes", () => {
+    const yaml = read(path.join(repo, ".pHive", "brand", "motion.yaml"));
+    const moment = (id: string) => yaml.split(/^  - id: /m).find((part) => part.startsWith(`${id}\n`)) ?? "";
+    expect(moment("suggestion-arrives")).toMatch(/^    class: mo-appear$/m);
+    expect(moment("suggestion-arrives")).toMatch(/No half, no tick.*mo-still/);
+    expect(moment("waiting-yes")).toMatch(/^    trigger: "Yes"$/m);
+    expect(moment("waiting-yes")).toMatch(/class: \[mo-meet, mo-tick\]/);
+  });
+
   it("moves nothing outside motion.css", () => {
     for (const file of ofType(".css").filter((f) => !f.endsWith("motion.css"))) {
       expect(read(file), file).not.toMatch(/transition|animation|@keyframes/);

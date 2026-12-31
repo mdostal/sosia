@@ -43,6 +43,8 @@ import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
+import { readAnswers } from "../interview/read.ts";
+import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInterview, openInterview, pauseInterview, questionsView, resumeInterview, skipChapter, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
@@ -1141,7 +1143,12 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
     if (choice) {
       const id = Number(choice[1]);
       const which = choice[2]!;
-      if (which === "release") return json(res, 200, releaseRecording(opts.home, id));
+      if (which === "release") {
+        const released = releaseRecording(opts.home, id);
+        // Answers given while an interview was held get their suggestions now (so-24).
+        catchUp(opts.home, id);
+        return json(res, 200, released);
+      }
       if (which === "hold") return json(res, 200, holdRecording(opts.home, id));
       const input = SpeakerInput.safeParse(await readJson(req, 4096, "a speaker"));
       if (!input.success) return fail(res, 400, "bad_request", "Say which speaker.");
@@ -1151,6 +1158,91 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
     throw error instanceof AppError ? error : addError(error);
   }
   return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+const QUESTION_STEPS = {
+  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional() }).strict(),
+  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
+  skip: z.object({}).strict(),
+  "skip-chapter": z.object({}).strict(),
+  "keep-going": z.object({}).strict(),
+  pause: z.object({}).strict(),
+  resume: z.object({}).strict(),
+  "wrap-up": z.object({}).strict(),
+  "take-back": z.object({}).strict(),
+  read: z.object({ recording: z.number().int().positive().optional() }).strict(),
+} as const;
+const QUESTIONS_HERE = /^\/api\/questions\/(gigradar\/)?(\d+)$/;
+/** Twins whose answers are being read right now: one reading at a time, so no answer is sent twice. */
+const readingAnswers = new Set<string>();
+
+/**
+ * Story so-24, the career interview. Code asks; what an answer shows waits for the owner's yes.
+ * - GET /api/questions: the depth guessed, the interview that goes on or is paused, and past ones.
+ * - GET /api/questions/<recording>, /api/questions/gigradar/<id>: one interview, to read.
+ * - POST /api/questions/{start,answer,skip,skip-chapter,keep-going,pause,resume,wrap-up,take-back}: one step; gives the
+ *   same view back, with `yes` (suggestions the owner said yes to from an answer now taken back) or `waiting`.
+ * - POST /api/questions/read {recording?}: the owner's model reads the answers nobody read, of a finished interview too; `{ ok: false, error }` when it cannot.
+ * A mirror only shows: GigRadar asks until the switch.
+ */
+async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const look = <T>(work: (db: DatabaseSync) => T): T => withTwin(opts.home, work).value;
+  if (req.method === "GET") {
+    if (pathname === "/api/questions") return json(res, 200, { ...look((db) => questionsView(db)), model: savedModel(opts.home).setting !== null });
+    const one = QUESTIONS_HERE.exec(pathname);
+    const shown = one && look((db) => (one[1] ? openGigradarInterview(db, Number(one[2])) : viewInterview(db, Number(one[2]))));
+    return shown ? json(res, 200, shown) : fail(res, 404, "not_found", "That interview is not here.");
+  }
+  const which = pathname.slice("/api/questions/".length) as keyof typeof QUESTION_STEPS;
+  if (req.method !== "POST" || !Object.hasOwn(QUESTION_STEPS, which)) return fail(res, 404, "not_found", "Nothing is here.");
+  const input = QUESTION_STEPS[which].safeParse(await readJson(req, 128 * 1024, "an answer"));
+  if (!input.success) return fail(res, 400, "bad_request", which === "answer" ? `That is not an answer: send its words, up to ${ANSWER_MAX_CHARS} characters.` : "That is not a step of an interview.");
+  if (look((db) => getMeta(db, "mode")) !== "own") throw new AppError(409, "mirror", "This twin is a mirror: GigRadar asks until the switch, so no interview starts here.");
+  const view = (recording: number) => ({ interview: look((db) => viewInterview(db, recording)) });
+  const current = (): number => {
+    const open = look((db) => openInterview(db));
+    if (!open) throw new AppError(404, "not_found", "No interview is going. Start one first.");
+    return open.recording;
+  };
+  try {
+    if (which === "start") {
+      const { depth } = input.data as z.infer<typeof QUESTION_STEPS.start>;
+      return json(res, 200, view(startInterview(opts.home, depth ? { depth } : {})));
+    }
+    if (which === "read") {
+      const recording = (input.data as z.infer<typeof QUESTION_STEPS.read>).recording ?? current();
+      if (!look((db) => viewInterview(db, recording))) return fail(res, 404, "not_found", "That interview is not here.");
+      const { setting, problem } = savedModel(opts.home);
+      if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "Reading an answer needs a model. Your answers are kept, and can be searched." }, ...view(recording) });
+      if (readingAnswers.has(opts.home)) return fail(res, 409, "busy", "Your model is still reading. Wait for it to finish.");
+      readingAnswers.add(opts.home);
+      try {
+        // The owner's own words, in their own window, so the owner's claude command may read them.
+        return json(res, 200, { ok: true, ...(await readAnswers(opts.home, recording, clientFor(opts, setting))), ...view(recording) });
+      } catch (error) {
+        if (!(error instanceof ModelError)) throw error;
+        return json(res, 200, { ok: false, error: await heimdallElse({ code: error.code, message: error.message }, setting, opts), ...view(recording) });
+      } finally {
+        readingAnswers.delete(opts.home);
+      }
+    }
+    const recording = current();
+    let also: { yes?: number[]; waiting?: number } = {};
+    if (which === "answer") {
+      const { text, pasted, moveOn, about } = input.data as z.infer<typeof QUESTION_STEPS.answer>;
+      answerQuestion(opts.home, { text, ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
+    } else if (which === "skip") skipQuestion(opts.home);
+    else if (which === "skip-chapter") skipChapter(opts.home);
+    else if (which === "keep-going") keepGoing(opts.home);
+    else if (which === "pause") pauseInterview(opts.home);
+    else if (which === "resume") resumeInterview(opts.home);
+    else if (which === "wrap-up") also = wrapUp(opts.home);
+    else also = { yes: takeBackAnswer(opts.home).yes };
+    return json(res, 200, { ...view(recording), ...also });
+  } catch (error) {
+    throw error instanceof AppError ? error : decisionError(error);
+  }
 }
 
 const IntakeInput = z
@@ -1257,8 +1349,13 @@ function updateSay(found: Look | { looked: false; why: "unreachable" }, version:
   return { looked: true, upToDate: false, version, say: offer.kind === "breaking" ? `Sosia ${offer.version} changes how things work.` : `Sosia ${offer.version} is out.`, offer: { version: offer.version, kind: offer.kind, summary: offer.summary, changes: offer.changes, breaks: offer.breaks.map((b) => ({ plain: b.plain })) } };
 }
 
+const HOUR = 60 * 60 * 1000;
+
+/** What the window tells on every screen: a release being fetched, ready, or waiting for the owner. */
+type UpdateNotice = { state: "getting" | "ready" | "reopen" | "asks" | "shown"; version: string };
+
 /** The result and the work in flight are separate: a failed look can be tried
- * tomorrow, while an installed release stays visible until this process ends. */
+ * later, while an installed release stays visible until this process ends. */
 function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean, beginRestart: (value: boolean) => void) {
   const current = opts.updates?.current ?? process.env.SOSIA_PACKAGE;
   const kind = packageKindOf(current, process.env.SOSIA_PACKAGE_KIND);
@@ -1267,38 +1364,80 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
   let pending: Offer | undefined;
   let approved: Offer | undefined;
   let installed = false;
+  let notice: UpdateNotice | undefined;
+  /** What was said of the release set aside, said again while it is. */
+  let failed: { version: string; view: Record<string, unknown> } | undefined;
   let latest: Record<string, unknown> | undefined;
   let closed = false;
   let presentUntil = 0;
-  const schedule = updateSchedule({
+  const schedule: ReturnType<typeof updateSchedule<Record<string, unknown>>> = updateSchedule({
     home: opts.home,
     automatic: kind !== "none" && !process.env.SOSIA_UPDATE_PROBE,
     enabled: () => !installed && updatesOn(opts.home),
-    check: async () => {
+    check: async (manual): Promise<Record<string, unknown>> => {
       const version = installedVersion();
       const base = { on: updatesOn(opts.home), package: kind };
       const approval = approved;
       approved = undefined;
+      let offered: string | undefined;
       try {
         const found: Look = approval && base.on ? { looked: true, upToDate: false, offer: approval }
           : await lookForRelease({ installed: version, on: base.on, key: opts.updates?.key ?? readUpdateKey(), get, address });
         const view = { ...base, ...updateSay(found, version) };
-        if (!found.looked || found.upToDate || closed || !updatesOn(opts.home)) return latest = view;
+        if (!found.looked || found.upToDate || closed || !updatesOn(opts.home)) {
+          notice = pending = undefined;
+          return latest = view;
+        }
+        const release = offered = found.offer.version;
+        // It did not go in a while ago, and was told then. The same file would do the same.
+        if (!manual && schedule.isAside(release)) {
+          notice = pending = undefined;
+          return latest = failed?.version === release ? failed.view : { ...view, say: `Sosia ${release} is out, but could not be installed. It will try again later.` };
+        }
+        // Its copy of the data needs the folder: nothing large is fetched before that is free.
+        if ((kind === "appimage" || kind === "app") && lockHolder(opts.home)) {
+          const asks = found.offer.kind === "breaking";
+          pending = asks ? found.offer : undefined;
+          notice = asks ? { state: "asks", version: release } : undefined;
+          return latest = { ...view, waiting: asks, say: `Sosia ${release} is out. It can be installed when what runs in your twin's folder is done.` };
+        }
+        if ((kind === "appimage" || kind === "app") && (approval || found.offer.kind === "easy")) notice = { state: "getting", version: release };
         const outcome = await installRelease({
           offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed,
         });
-        pending = outcome.waiting ? found.offer : undefined;
         installed = outcome.installed;
+        // Turned off while it was being looked at.
+        if (!installed && !updatesOn(opts.home)) {
+          notice = pending = undefined;
+          return latest = view;
+        }
+        pending = outcome.waiting ? found.offer : undefined;
+        notice = installed ? { state: opts.onUpdateRestart ? "ready" : "reopen", version: release }
+          : outcome.waiting ? { state: "asks", version: release }
+          : outcome.shown ? { state: "shown", version: release } : undefined;
+        if (outcome.returned) {
+          schedule.setAside(release, 24 * HOUR);
+          failed = { version: release, view: { ...view, ...outcome } };
+        }
         return latest = { ...view, ...outcome, ...(installed ? {
           say: `Restart to use ${found.offer.version}`,
           restartAvailable: !!opts.onUpdateRestart,
           ...(!opts.onUpdateRestart ? { how: "Quit Sosia and open the installed copy to use this version. This process cannot restart itself." } : {}),
         } : {}) };
       } catch (error) {
-        if (error instanceof UpdateError && error.code === "unreachable") {
-          return latest = { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+        notice = pending = undefined;
+        // A folder in use, a closing app or a switch turned off says nothing about the release.
+        if (offered && !(error instanceof BusyError) && !(error instanceof UpdateError && error.code === "not_accepted")) {
+          schedule.setAside(offered, error instanceof UpdateError && error.code === "unreachable" ? HOUR : 24 * HOUR);
         }
-        return latest = { ...base, version, say: "Sosia could not install this release. It will try again later." };
+        if (error instanceof UpdateError && error.code === "unreachable") {
+          latest = { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+          if (offered) failed = { version: offered, view: latest };
+          return latest;
+        }
+        latest = { ...base, version, say: "Sosia could not install this release. It will try again later." };
+        if (offered) failed = { version: offered, view: latest };
+        return latest;
       }
     },
   });
@@ -1319,18 +1458,20 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
     }
   }, 30_000);
   quiet.unref();
-  const route = async (req: IncomingMessage, res: ServerResponse) => {
+  const route = async (req: IncomingMessage, res: ServerResponse, remote: boolean) => {
     if (req.method === "PUT") {
       const body = await readJson(req, 200, "the update switch") as { on?: unknown } | null;
       if (typeof body?.on !== "boolean") return fail(res, 400, "bad_request", "Say on, true or false.");
       setUpdates(opts.home, body.on);
-      pending = undefined;
+      pending = approved = undefined;
+      if (!installed) notice = undefined;
       if (body.on) await schedule.run();
     } else if (req.method === "POST") {
       const body = await readJson(req, 200, "the update action") as { agree?: unknown; version?: unknown; look?: unknown; restart?: unknown; present?: unknown } | null;
       if (body?.present === true) {
         presentUntil = Date.now() + 90_000;
-        return json(res, 200, { present: true });
+        // Another device of the owner's does not restart this computer's app from a notice.
+        return json(res, 200, { present: true, ...(notice && !remote && (installed || updatesOn(opts.home)) ? { update: notice } : {}) });
       }
       if (body?.restart === true) {
         if (!installed || !opts.onUpdateRestart) return fail(res, 409, "bad_request", "This copy cannot restart itself.");
@@ -1349,18 +1490,20 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         return json(res, 200, { ...latest, say: "Restarting Sosia…", how: undefined });
       }
       if (pending && body?.agree === true && body.version === pending.version) {
-        const accepted = pending;
         await schedule.run();
-        approved = accepted;
-        pending = undefined;
-        await schedule.run(true);
+        // Still the release that was agreed to, and updates still on. The yes is for this one try and is never kept.
+        if (pending?.version === body.version && updatesOn(opts.home)) {
+          approved = pending;
+          pending = undefined;
+          try { await schedule.run(true); } finally { approved = undefined; }
+        }
       } else if (body?.look === true) await schedule.run(true);
     }
     if (req.method === "GET" && kind !== "none") await schedule.run();
     const on = updatesOn(opts.home);
     return json(res, 200, { ...(latest ?? {
       looked: false, version: installedVersion(),
-      say: kind === "none" ? "This copy runs from the command line or a checkout. Look now to see releases; install and restart it yourself." : "The next automatic release check is due within a day.",
+      say: kind === "none" ? "This copy runs from the command line or a checkout. Look now to see releases; install and restart it yourself." : "Sosia looks for a new release every five minutes while it is open.",
     }), ...(!on && !installed ? { say: "Updates are off.", offer: undefined, waiting: false } : {}), on, package: kind });
   };
   route.close = () => { closed = true; schedule.stop(); clearInterval(quiet); };
@@ -1899,7 +2042,7 @@ async function handle(
     return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
-  if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res);
+  if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
@@ -1942,6 +2085,7 @@ async function handle(
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);

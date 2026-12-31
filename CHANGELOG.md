@@ -1,5 +1,13 @@
 # What changed
 
+## 0.7.2: updates as soon as they are out
+
+- Sosia looks for a new release every five minutes while it is open, not once a day. Every screen says "Update available" while it is fetched and when it is ready, with "Restart now" beside it. Nothing restarts while you are looking at it. With the window hidden and nothing running, a Linux AppImage restarts by itself.
+- A release that would not start on your computer is not fetched again by itself for a day. "Look now" in Settings still tries at once.
+- A change that breaks something still waits for your yes, and the notice leads to what changes.
+- Groundwork for the career interview: Sosia can ask you questions about your work and keep your answers as suggestions for your yes. There is no screen for it yet. Your twin is upgraded once at the first start, with a copy kept beside it.
+- Something held back also holds back what names its recording by a link.
+
 ## 0.7.1: keys from Portunus
 
 Your model's key can stay in Portunus, and only what you said yes to goes public.

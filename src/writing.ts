@@ -17,6 +17,8 @@ export const WRITING_APPLICATION_ID = 0x534f5357; // "SOSW"
 
 /** Words the owner typed into Sosia's own chat (ap-18). They are the owner's, whatever the date. */
 export const SOSIA_CHAT = "sosia-chat";
+/** Answers the owner typed to Sosia's questions (so-24). Judged as the chat is. */
+export const SOSIA_INTERVIEW = "sosia-interview";
 
 export const KINDS = ["email", "poem", "post", "chat", "document"] as const;
 export type WritingKind = (typeof KINDS)[number];
@@ -100,7 +102,7 @@ const lastDay = (date: string): string => date.length === 4 ? `${date}-12-31` : 
 export function judge(input: WritingInput, typed: string): { state: WritingState; reason: string | null } {
   if (input.kind === "email" && FORWARD_TITLE.test(input.title ?? "")) return { state: "left out", reason: "forwarded" };
   if (input.kind === "email" && AUTOMATIC_TITLE.test(input.title ?? "")) return { state: "left out", reason: "automatic" };
-  const localChat = input.source === SOSIA_CHAT && input.kind === "chat";
+  const localChat = (input.source === SOSIA_CHAT || input.source === SOSIA_INTERVIEW) && input.kind === "chat";
   if (!typed || (!localChat && countWords(typed) < (input.pasted ? 1 : MIN_WORDS[input.kind]))) return { state: "left out", reason: "too short" };
   if (SECRET.test(typed)) return { state: "held", reason: "may hold a secret" };
   if (looksPrivate(input.title ?? "") || looksPrivate(typed)) return { state: "held", reason: "may be private" };
@@ -188,6 +190,12 @@ export function dropWriting(db: DatabaseSync, source: string, thread: string): n
   db.exec("PRAGMA secure_delete = ON");
   const prefix = `${thread}/`;
   return Number(db.prepare("DELETE FROM pieces WHERE source = ? AND substr(external_id, 1, ?) = ?").run(source, prefix.length, prefix).changes);
+}
+
+/** Leaves one piece out, whatever state it had: the owner took it back. Its words are overwritten on disk, and it is not added again. */
+export function leaveOut(db: DatabaseSync, source: string, id: string): boolean {
+  db.exec("PRAGMA secure_delete = ON");
+  return Number(db.prepare("UPDATE pieces SET state = 'left out', reason = 'taken back', owner_said = 1, title = NULL, text = '', words = 0, fingerprint = ? WHERE source = ? AND external_id = ?").run(createHash("sha256").update(`taken back\0${source}\0${id}`).digest("hex"), source, id).changes) > 0;
 }
 
 /**

@@ -22,7 +22,7 @@ import {
   type FluencyTier,
 } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
+import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
@@ -136,6 +136,7 @@ export function open(db: DatabaseSync, link: string) {
     const fact = {
       ...detail,
       evidence: shown(db, detail.evidence),
+      facets: facetsShown(db, id, detail.facets),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
       edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence) })),
     };
@@ -158,6 +159,8 @@ export function open(db: DatabaseSync, link: string) {
   let seq = 0;
   if (unit === "turn") seq = Number(place);
   else if (unit === "t") seq = (db.prepare("SELECT max(seq) AS seq FROM passages WHERE recording_id = ? AND at_seconds <= ?").get(id, Number(place)) as { seq: number | null }).seq ?? 0;
+  // The first turn that is there: an interview can begin with one the owner took back.
+  else seq = Number((db.prepare("SELECT min(seq) AS seq FROM passages WHERE recording_id = ?").get(id) as { seq: number | null }).seq ?? 0);
   const turns = db.prepare(`${PASSAGE} WHERE p.recording_id = ? AND p.seq BETWEEN ? AND ? ORDER BY p.seq`).all(id, seq - 2, seq + 2) as unknown as PassageRow[];
   if (!turns.some((turn) => turn.seq === seq)) return null;
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };

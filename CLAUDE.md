@@ -6,7 +6,7 @@ Read `docs/ARCHITECTURE.md` before changing anything under `src/`.
 - **Nothing becomes true without the owner's yes.** Tools may suggest.
 - **Unknown is never "no".**
 - **A program that plugs in goes through an adapter.** Sosia never opens another program's database except in `import-gigradar.ts`, read-only, until the switch.
-- `src/graph/` came from GigRadar's `src/lib/experience-graph`. Until the switch, fix a bug in both.
+- `src/graph/` came from GigRadar's `src/lib/experience-graph`, and `src/interview/next.ts` and `follow-up.ts` from its `src/lib/career-graph/live-interview.ts`. Until the switch, fix a bug in both.
 - **One twin per install, one owner per twin.** No accounts, no sign-in, no second twin. Parts of a life are sides of the same twin.
 - **No agent opens a real twin.** Never read `SOSIA_HOME`; tests make their own.
 - **Work runs through the hive.** Use the `plugin-hive` skill for the job (table in `.claude/rules/pantheon-ways-of-working.md`, "Use the hive's skills, by name"), never your own version of it.

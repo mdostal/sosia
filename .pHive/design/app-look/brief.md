@@ -15,6 +15,7 @@ Story ap-01. The owner saw three directions on 2026-12-28 and took all three, ea
 | `9-settings` | Settings: model, sides, other programs, backup | |
 | `10-first-run` | Make your twin: where the opening film comes to rest, so the logo leads | |
 | `11-states` | What each screen says when something is missing | |
+| `12-questions` | Questions: Sosia asks, you type, and what your answer shows waits under it as suggestions. Its states are below the page (`-full-` pictures). Story so-24; waits for the owner's yes | |
 
 Each has four pictures: `-light.png` and `-dark.png` (1200 by 780), `-phone-light.png` and `-phone-dark.png` (390 wide, the whole page, at double size). They come from one html file; `data-dark` on the root turns it dark. `a-edition`, `b-double` and `c-ribbon` are the first three directions in their old colours, kept as history.
 
