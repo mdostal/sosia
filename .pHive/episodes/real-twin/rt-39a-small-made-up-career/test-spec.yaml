@@ -1,0 +1,6 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/demo-career.test.ts
+notes: Run before the change, 10 of 11 tests failed; the plain demo test passed, with its counts and digest taken from the unchanged code.
