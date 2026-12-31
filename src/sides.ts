@@ -34,6 +34,13 @@ export type Source = keyof typeof SOURCES;
 export const isSource = (value: string): value is Source => Object.hasOwn(SOURCES, value);
 
 const SKILL_KINDS = new Set(["skill", "methodology", "concept"]);
+
+/** A piece the feed marked as GigRadar's, on a twin that owns its records. */
+function programMarked(db: DatabaseSync, piece: string): string | null {
+  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_program'").get();
+  if (!table) return null;
+  return (db.prepare("SELECT program FROM piece_program WHERE piece = ?").get(piece) as { program: string } | undefined)?.program ?? null;
+}
 const PIECE = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(?:turn|t)=\d+)?$/;
 
 /** The piece a link points into: a recording's turn belongs to its recording. Null for anything that is not a twin link. */
@@ -63,7 +70,8 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
   if (!match) return null;
   const [, kind, raw] = match;
   const id = Number(raw);
-  const wide: Source[] = mirror ? ["gigradar"] : [];
+  const marked = programMarked(db, piece);
+  const wide: Source[] = mirror || marked === "gigradar" ? ["gigradar"] : [];
   if (kind === "fact") {
     const row = db.prepare("SELECT kind, name, summary FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null } | undefined;
     if (!row) return null;

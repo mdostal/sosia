@@ -460,6 +460,10 @@ Routes: `GET /api/forget?link=` (what goes) and `POST /api/forget` `{ link }`. T
 
 `src/lock.ts`. Import, restore, upgrade, backup, forget, a write from `src/record.ts` and the switch (both ways) take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
 
+## The feed from GigRadar (rt-13)
+
+Once the twin owns its records, GigRadar does not write them. It writes a folder (`gigradar export --for-sosia DIR`, mode 0700, files 0600): the profile by employer, dates with the passage they were read from, originals by hash, new recordings, and resumes already opened with GigRadar's own key. `src/material/gigradar-profile.ts` reads that folder and suggests. Nothing in it is confirmed. The same passage in several files is one source. A resume marked as a copy of its base is kept and is not a new source. A fact the owner refused, from any source, is not asked again. The folder is emptied after the read. Each piece keeps the program it came from, so GigRadar's side still applies.
+
 ## Moving out of GigRadar
 
 Slowly, with GigRadar working at every step.

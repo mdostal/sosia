@@ -40,6 +40,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
 - **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
+- **Feed** — a folder GigRadar writes and Sosia reads. Nothing in it is confirmed. The folder is emptied after the read.
 - **Moment** — one source at one time where something came up. Ten mentions in one call are one moment.
 - **Theme** — a skill, subject or project and its moments over the years.
 - **Connection** — two things that belong together, with the reasons why.

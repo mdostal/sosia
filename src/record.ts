@@ -57,6 +57,8 @@ export interface NewSuggestion {
   passage: string;
   /** Where in the source, when it is known. */
   place?: string;
+  /** The program that offered it. A GigRadar feed refuses a fact once, for every source. */
+  program?: "gigradar";
 }
 
 export type SuggestionState = "waiting" | "yes" | "no";
@@ -95,10 +97,39 @@ export class DecisionError extends Error {
  * fact's key and, for a level, a piece of evidence or a facet, its value. The passage
  * is left out, so the same thing said in other words is the same suggestion.
  */
-export function fingerprint(s: Pick<NewSuggestion, "source" | "change">): string {
+export function fingerprint(s: Pick<NewSuggestion, "source" | "change" | "program">): string {
   const c = s.change;
   const value = c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
-  return createHash("sha256").update(JSON.stringify([s.source.trim(), c.do, c.kind, careerNodeKey(c.kind, c.name), value])).digest("hex");
+  // A feed suggestion is the fact, not the file it was copied into, so one refusal covers every source.
+  const source = s.program === "gigradar" ? "gigradar" : s.source.trim();
+  return createHash("sha256").update(JSON.stringify([source, c.do, c.kind, careerNodeKey(c.kind, c.name), value])).digest("hex");
+}
+
+/** The program a suggestion came from, when one was kept. */
+export function programOf(source: string): "gigradar" | null {
+  return source.trim().startsWith("gigradar:") ? "gigradar" : null;
+}
+
+const PIECE_PROGRAM = `CREATE TABLE IF NOT EXISTS piece_program (piece TEXT PRIMARY KEY, program TEXT NOT NULL)`;
+
+/** Remembers which program a piece came from, so its side still works after the twin owns its records. */
+export function noteProgram(db: DatabaseSync, piece: string, program: string): void {
+  db.exec(PIECE_PROGRAM);
+  db.prepare("INSERT INTO piece_program (piece, program) VALUES (?, ?) ON CONFLICT (piece) DO UPDATE SET program = excluded.program").run(piece, program);
+}
+
+/** True when the owner already said no to this fact, from any source. */
+export function refusedAcross(db: DatabaseSync, change: Change): boolean {
+  const key = careerNodeKey(change.kind, change.name);
+  const rows = db.prepare("SELECT what FROM suggestions WHERE state = 'no'").all() as Array<{ what: string }>;
+  return rows.some((row) => {
+    try {
+      const kept = JSON.parse(row.what) as Change;
+      return kept.do === change.do && kept.kind === change.kind && careerNodeKey(kept.kind, kept.name) === key;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** A document, or one line of it (1 is the first). */
@@ -189,7 +220,8 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   const change = KeptChangeSchema.parse(s.change);
   const passage = s.passage.trim();
   if (!passage || !s.source.trim()) return "refused";
-  const print = fingerprint({ source: s.source, change });
+  const print = fingerprint({ source: s.source, change, program: s.program });
+  if (s.program === "gigradar" && refusedAcross(db, change)) return "seen";
   if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
   const turn = RECORDING_TURN.exec(s.source.trim());
   if (turn) {
@@ -375,6 +407,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   db.prepare("UPDATE career_nodes SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, node.id);
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
+  if (programOf(row.from_source)) noteProgram(db, `sosia:fact/${node.id}`, programOf(row.from_source)!);
   addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, row.from_source), source: row.from_source, passage: row.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
   addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")

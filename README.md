@@ -34,6 +34,7 @@ The tests make up their own people and twins in temporary folders. [CONTRIBUTING
 ```sh
 export SOSIA_HOME=/path/to/a/private/folder
 node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
+node src/cli.ts feed /path/to/gigradar-export   # after the twin owns its records; nothing in the folder is confirmed
 node src/cli.ts find "kiln controller"
 node src/cli.ts open "sosia:recording/1#turn=1"
 node src/cli.ts prove Soldering
