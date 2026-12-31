@@ -8,15 +8,16 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { forget, whatGoes } from "../forget.ts";
-import { listCareerFacets } from "../graph/index.ts";
+import { addCareerEvidence, listCareerFacets, saveCareerFacet } from "../graph/index.ts";
 import { TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { readAnswers } from "../interview/read.ts";
 import { answerQuestion, catchUp, keepGoing, startInterview, takeBackAnswer, turnLink } from "../interview/session.ts";
 import { readDocument } from "../material/suggest.ts";
 import type { ModelClient } from "../model/client.ts";
 import { fakeModel } from "../model/fake.ts";
-import { accept, addDocument, holdRecording, refuse, releaseRecording, suggest } from "../record.ts";
-import { find } from "../twin.ts";
+import { accept, addDocument, holdRecording, refuse, releaseRecording, suggest, takeBack, write } from "../record.ts";
+import { readRecording } from "../owner.ts";
+import { find, open } from "../twin.ts";
 import { twinFormat, upgradeTwin } from "../upgrade.ts";
 import { all, NOW, read, view, waiting, weaver, writings } from "./interview-fixture.ts";
 
@@ -218,5 +219,162 @@ describe("format 5", () => {
     expect(TWIN_FORMAT).toBe(5);
     expect(read(home, (twin) => JSON.stringify(twin.prepare("SELECT * FROM career_nodes").all()))).toBe(before);
     expect(view(home, start(home)).question).not.toBeNull();
+  });
+});
+
+// What the review of #163 found, each as it was shown to fail.
+describe("a yes given while the interview is held", () => {
+  it("shows none of its words until the interview is let go, and leaves no hold behind when taken back", () => {
+    const home = weaver(root);
+    const recording = start(home);
+    say(home, "Cut latency 40 percent on the loom.");
+    suggest(home, { source: turnLink(recording, 1), change: { do: "fact", kind: "skill", name: "Warping" }, passage: "Cut latency 40 percent" }, at);
+    const ids = waiting(home).map((row) => row.id);
+    holdRecording(home, recording);
+    accept(home, ids, at);
+    const seen = () => read(home, (db) => find(db, "latency").length + db.prepare("SELECT id FROM career_nodes").all().filter((row) => /latency/.test(JSON.stringify(open(db, `sosia:fact/${row.id}`)))).length);
+    expect(seen()).toBe(0);
+    releaseRecording(home, recording);
+    expect(seen()).toBeGreaterThan(1);
+    holdRecording(home, recording);
+    for (const id of [...ids].reverse()) takeBack(home, id);
+    expect(read(home, (db) => db.prepare("SELECT h.evidence_id FROM held_evidence h LEFT JOIN career_evidence e ON e.id = h.evidence_id WHERE e.id IS NULL").all())).toEqual([]);
+  });
+});
+
+describe("a question about sources that disagree", () => {
+  const DOCUMENT = "Built the loom board with a pipeline for 12 looms";
+  const DOUBT = "I only looked at the plans for the loom board";
+  const disputed = (source: string) => {
+    const home = weaver(root);
+    write(home, (db) => {
+      const nodeId = (db.prepare("SELECT id FROM career_nodes").get() as { id: number }).id;
+      db.prepare("DELETE FROM career_evidence").run();
+      addCareerEvidence({ nodeId }, { sourceKind: "document", source: "plans.pdf", passage: DOCUMENT }, { db, now: NOW });
+      addCareerEvidence({ nodeId }, { sourceKind: "answer", source, passage: DOUBT, stance: "denies" }, { db, now: NOW });
+    });
+    return home;
+  };
+  const body = (home: string, recording: number) => read(home, (db) => JSON.stringify([db.prepare("SELECT body FROM episodes WHERE id = ?").get(recording), db.prepare("SELECT progress FROM interviews WHERE recording_id = ?").get(recording)]));
+
+  it("shows the owner both, and keeps neither in the interview nor sends it to the model", async () => {
+    const home = disputed("letter");
+    const recording = start(home);
+    expect(view(home, recording).question).toMatchObject({ about: "Loom board", choices: [DOCUMENT, DOUBT], text: expect.stringContaining(DOUBT) });
+    expect(body(home, recording)).not.toMatch(/pipeline|looked at the plans/);
+    say(home, "The first one.");
+    const model = fakeModel([json()]);
+    await readAnswers(home, recording, model, at);
+    expect(model.asked[0]).toMatch(/Two of your sources disagree about Loom board/);
+    expect(model.asked[0]).not.toMatch(/pipeline|looked at the plans/);
+  });
+
+  it("does not ask with the words of a held recording", () => {
+    const home = weaver(root);
+    const first = start(home);
+    say(home, "Private note: I never used the loom board.");
+    suggest(home, { source: turnLink(first, 1), change: { do: "evidence", kind: "project", name: "Loom board", stance: "denies" }, passage: "I never used the loom board" }, at);
+    accept(home, [waiting(home).find((row) => row.change.do === "evidence")!.id], at);
+    holdRecording(home, first);
+    const second = start(home);
+    for (; view(home, second).question; keepGoing(home, at)) expect(JSON.stringify(view(home, second).question)).not.toMatch(/never used/);
+    expect(body(home, second)).not.toMatch(/never used/);
+  });
+
+  it("forgetting the interview leaves what the question was about", () => {
+    const home = disputed("letter");
+    const recording = start(home);
+    forget(home, `sosia:recording/${recording}`, at);
+    expect(read(home, (db) => db.prepare("SELECT passage FROM career_evidence ORDER BY id").all().map((row) => row.passage))).toEqual([DOCUMENT, DOUBT]);
+    expect(read(home, (db) => Number(db.prepare("SELECT count(*) AS n FROM career_nodes").get()!.n))).toBe(1);
+  });
+
+  it("keeps no summary either, when it asks whether that is right", () => {
+    const home = weaver(root, [{ kind: "project", name: "Loom board", summary: "A board that plans a warp for persimmon looms." }]);
+    const recording = start(home);
+    let shown = false;
+    for (; view(home, recording).question; keepGoing(home, at)) shown ||= view(home, recording).question!.text.includes("persimmon");
+    expect(shown).toBe(true);
+    expect(body(home, recording)).not.toMatch(/persimmon/);
+  });
+});
+
+describe("taking back a yes to words, when the facet changed since", () => {
+  const facetNow = (home: string) => read(home, (db) => listCareerFacets((db.prepare("SELECT id FROM career_nodes").get() as { id: number }).id, { db }).find((facet) => facet.facet === "outcomes") ?? null);
+  const put = (home: string, status: "answered" | "skipped", value: string | null) => write(home, (db) => saveCareerFacet({ nodeId: (db.prepare("SELECT id FROM career_nodes").get() as { id: number }).id, facet: "outcomes", status, value, source: "elsewhere" }, { db, now: NOW }));
+  const yes = (home: string) => {
+    start(home);
+    say(home, "Cut waste 40 percent.");
+    const { id } = waiting(home)[0]!;
+    return id;
+  };
+
+  it("keeps what was added after it", () => {
+    const home = weaver(root);
+    const id = yes(home);
+    accept(home, [id], at);
+    put(home, "answered", "Cut waste 40 percent.\n\nHandled 50 looms.");
+    takeBack(home, id);
+    expect(facetNow(home)).toMatchObject({ status: "answered", value: "Handled 50 looms.", source: "elsewhere" });
+  });
+
+  it("a facet once skipped is answered while words are left, and skipped again when none are", () => {
+    for (const more of [true, false]) {
+      const home = weaver(fs.mkdtempSync(path.join(root, "t-")));
+      const id = yes(home);
+      put(home, "skipped", null);
+      accept(home, [id], at);
+      if (more) put(home, "answered", "Cut waste 40 percent.\n\nHandled 50 looms.");
+      takeBack(home, id);
+      expect(facetNow(home)).toMatchObject(more ? { status: "answered", value: "Handled 50 looms." } : { status: "skipped", value: null });
+    }
+  });
+});
+
+describe("stopped half way", () => {
+  it("taking an answer back changes nothing in the twin when the voice's store cannot be written, and can be done again", () => {
+    const home = weaver(root);
+    const recording = start(home);
+    say(home, "Cut waste 40 percent.");
+    const file = path.join(home, "writing.db");
+    fs.renameSync(file, `${file}.away`);
+    fs.writeFileSync(file, "not a store");
+    expect(() => takeBackAnswer(home, at)).toThrow();
+    expect(view(home, recording).answers).toBe(1);
+    expect(() => say(home, "More words.")).toThrow();
+    expect(view(home, recording).answers).toBe(1);
+    fs.rmSync(file);
+    fs.renameSync(`${file}.away`, file);
+    takeBackAnswer(home, at);
+    expect(view(home, recording).answers).toBe(0);
+    expect(writings(home).map((piece) => piece.state)).toEqual(["left out"]);
+  });
+});
+
+describe("links in an interview whose first answer was taken back", () => {
+  it("open what they stand beside", () => {
+    const home = weaver(root);
+    const recording = start(home);
+    say(home, "Marzipan.");
+    takeBackAnswer(home, at);
+    say(home, "Cut waste 40 percent.");
+    read(home, (db) => {
+      const { turns } = readRecording(db, recording)!;
+      expect(turns!.length).toBeGreaterThan(1);
+      for (const turn of turns!) {
+        const opened = open(db, turn.link) as { turns: Array<{ here: boolean; text: string }> };
+        expect(opened.turns.find((one) => one.here)!.text).toBe(turn.text);
+      }
+      expect(open(db, `sosia:recording/${recording}`)).not.toBeNull();
+    });
+  });
+});
+
+describe("two suggestions of the same thing in one reading", () => {
+  it("keeps the one whose words are in the answer", async () => {
+    const home = weaver(root);
+    const recording = start(home);
+    say(home, ANSWER);
+    expect(await readAnswers(home, recording, fakeModel([json(fact("Warping", "I do warps"), fact("Warping", "I warped it with linen"))]), at)).toMatchObject({ suggested: 1, dropped: 1, repeats: 0 });
   });
 });

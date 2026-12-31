@@ -57,8 +57,9 @@ const squeeze = (text: string): string => ` ${keyTokens(foldText(text)).join(" "
  * recordings are held. Evidence is held when its source is a held recording,
  * a recording that is not here (it may have been held, or private, before it
  * went), or when its passage quotes a held recording word for word.
+ * `only`: just this evidence, as a yes adds it.
  */
-export function holdEvidence(db: DatabaseSync): number {
+export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number {
   const held = db.prepare("SELECT recording_id FROM held_recordings").all() as Array<{ recording_id: number }>;
   const heldIds = new Set(held.map((row) => row.recording_id));
   const heldTurns = (db.prepare("SELECT p.recording_id, p.text FROM passages p JOIN held_recordings h ON h.recording_id = p.recording_id").all() as Array<{ recording_id: number; text: string }>)
@@ -66,7 +67,7 @@ export function holdEvidence(db: DatabaseSync): number {
     .filter((turn) => turn.text.length >= QUOTE_MIN);
   const insert = db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
   let count = 0;
-  for (const row of db.prepare("SELECT id, source, source_kind, passage FROM career_evidence").iterate() as Iterable<{ id: number; source: string; source_kind: CareerEvidence["sourceKind"]; passage: string }>) {
+  for (const row of db.prepare(`SELECT id, source, source_kind, passage FROM career_evidence${only ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(only ? [JSON.stringify(only)] : [])) as Iterable<{ id: number; source: string; source_kind: CareerEvidence["sourceKind"]; passage: string }>) {
     const origin = originOf(db, { source: row.source, sourceKind: row.source_kind });
     let hold: [number | null, string] | null = null;
     if (origin.from === "recording that cannot be found") hold = [null, "its recording cannot be found"];

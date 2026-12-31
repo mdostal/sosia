@@ -232,8 +232,9 @@ const ownerNames = (db: DatabaseSync): string[] => {
  * their passages and their hold stored. Any other source is checked here, on
  * reading, by the same rules, so every source counts and none slips past.
  */
-function recordingOf(db: DatabaseSync, row: EpisodeRow, names: () => string[]): { turns: Array<Turn & { own: boolean }>; held: string | null } {
+function recordingOf(db: DatabaseSync, row: EpisodeRow, names: () => string[]): { turns: Array<Turn & { seq: number; own: boolean }>; held: string | null } {
   const stored = db.prepare("SELECT seq, at_seconds, speaker, text, own FROM passages WHERE recording_id = ? ORDER BY seq").all(row.id) as Array<{
+    seq: number;
     at_seconds: number | null;
     speaker: string;
     text: string;
@@ -241,11 +242,11 @@ function recordingOf(db: DatabaseSync, row: EpisodeRow, names: () => string[]): 
   }>;
   const checked = (CHECKED_SOURCES as readonly string[]).includes(row.source);
   if (checked) {
-    return { turns: stored.map((turn) => ({ atSeconds: turn.at_seconds, speaker: turn.speaker, text: turn.text, own: turn.own === 1 })), held: recordingHold(db, row.id) ?? (stored.length ? null : "no transcript") };
+    return { turns: stored.map((turn) => ({ seq: Number(turn.seq), atSeconds: turn.at_seconds, speaker: turn.speaker, text: turn.text, own: turn.own === 1 })), held: recordingHold(db, row.id) ?? (stored.length ? null : "no transcript") };
   }
   const owners = names();
   const turns = parseTranscript(row.body);
-  return { turns: turns.map((turn) => ({ ...turn, own: isOwner(turn.speaker, owners) })), held: recordingHold(db, row.id) ?? holdReason(row.title, turns, owners) };
+  return { turns: turns.map((turn, seq) => ({ ...turn, seq, own: isOwner(turn.speaker, owners) })), held: recordingHold(db, row.id) ?? holdReason(row.title, turns, owners) };
 }
 
 const urlOf = (metadata: string): string | null => {
@@ -314,7 +315,7 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
     held,
     title: row.title,
     url: urlOf(row.metadata),
-    turns: turns.map((turn, seq) => ({ link: `${link}#turn=${seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
+    turns: turns.map((turn) => ({ link: `${link}#turn=${turn.seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
     ...(turns.length ? {} : { text: row.body }),
   };
 }

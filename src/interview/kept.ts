@@ -8,6 +8,8 @@ import type { CareerFacet, CareerNodeKind } from "../graph/schema.ts";
 
 /** The source of a recording that is an interview Sosia led. */
 export const INTERVIEW = "interview";
+/** Who the questions are under in the transcript. The owner is never under this name. */
+export const ASKER = "Sosia";
 
 /** A chapter and how far it got. */
 export interface ChapterProgress extends InterviewChapter {
@@ -25,6 +27,7 @@ export interface Asked {
   probe: InterviewProbeKind;
   chapter: string;
   intro: string | null;
+  /** As kept: without words of other sources (session.ts, withoutQuotes). */
   text: string;
   choices?: string[];
   followUp?: true;

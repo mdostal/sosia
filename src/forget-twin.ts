@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { withoutWords } from "./facet-words.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
+import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 
 export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -68,8 +69,10 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   if (!links.length || !hasTable(db, "career_evidence")) return result;
 
   // The words of the source, line by line and turn by turn, to find evidence that quotes it without naming it.
-  const wholes = [...documents.map((row) => row.text), ...episodes.map((row) => parseTranscript(row.body).map((turn) => turn.text).join("\n"))].map(squeeze);
-  const units = [...documents.flatMap((row) => row.text.split("\n")), ...episodes.flatMap((row) => parseTranscript(row.body).map((turn) => turn.text))]
+  // In an interview only the answers are its own words: a question can name what another source says.
+  const turnsOf = (row: (typeof episodes)[number]): string[] => parseTranscript(row.body).filter((turn) => row.source !== INTERVIEW || turn.speaker !== ASKER).map((turn) => turn.text);
+  const wholes = [...documents.map((row) => row.text), ...episodes.map((row) => turnsOf(row).join("\n"))].map(squeeze);
+  const units = [...documents.flatMap((row) => row.text.split("\n")), ...episodes.flatMap(turnsOf)]
     .map(squeeze)
     .filter((unit) => unit.length >= QUOTE_MIN);
   const quotes = (passage: string): boolean => {

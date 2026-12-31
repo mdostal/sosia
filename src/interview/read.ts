@@ -112,9 +112,14 @@ export async function readAnswers(home: string, recording: number, reader: Model
         outcome.repeats++;
         continue;
       }
+      // Another suggestion of the same, with words that are there, may still come.
+      if (!findPassage(item.answer, passage)) {
+        outcome.dropped++;
+        continue;
+      }
       before.add(print);
       // suggest() looks at the turn again: an answer taken back, or held, while the model read it takes no suggestion.
-      const kept = findPassage(item.answer, passage) ? suggest(home, { source: turnLink(recording, item.turn), change, passage }, opts.now ? { now: opts.now } : {}) : "refused";
+      const kept = suggest(home, { source: turnLink(recording, item.turn), change, passage }, opts.now ? { now: opts.now } : {});
       if (kept === "added") outcome.suggested++;
       else if (kept === "seen") outcome.repeats++;
       else outcome.dropped++;

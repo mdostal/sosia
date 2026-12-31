@@ -21,6 +21,7 @@ import { COMMIT, commitKey } from "./commit-link.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
 import { addCareerEvidence, careerNodeKey, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
+import { holdEvidence } from "./held.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
@@ -336,6 +337,8 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
   saveCareerFacet({ nodeId, facet: change.facet, status: "answered", value: joinWords(before?.value, change.value), source: row.from_source }, { db, now });
   addCareerEvidence({ nodeId }, { sourceKind: "owner", source: row.from_source, passage: row.passage }, { db, now });
   const after = many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id));
+  // A yes given while the recording is held (a page opened before) shows none of its words.
+  holdEvidence(db, after.filter((id) => !had.has(id)));
   reindex(db, nodeId, after);
   const undo: Undo = { seq: nextSeq(db), nodeId, node, yes: null, added: after.filter((id) => !had.has(id)), marked: [], setAside: [], change, facet: { had: before && { status: before.status, source: before.source, updatedAt: before.updatedAt } } };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
@@ -385,6 +388,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   for (const id of against) aside.run(id, row.id, now);
 
   const after = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(nodeTarget) as Array<{ id: number }>).map((item) => item.id);
+  const already = new Set(evidenceBefore.map((item) => Number(item.id)));
+  holdEvidence(db, after.filter((item) => !already.has(Number(item))));
   reindex(db, node.id, after);
 
   const seq = nextSeq(db);
@@ -541,14 +546,22 @@ export function takeBack(home: string, id: number): void {
     db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?").run(id);
     const drop = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
     for (const evidenceId of added) drop.run(evidenceId, target);
+    const unhold = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
+    for (const evidenceId of added) unhold.run(evidenceId);
     const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ? WHERE id = ? AND target = ?");
     for (const item of marked) unmark.run(item.owner_confirmed, item.stance, item.id, target);
     if (undo.facet && undo.change.do === "facet") {
       // Only this answer's words go; what was there before, and a yes said to the thing itself since, stay.
       const { facet, value } = undo.change;
-      const left = withoutWords(listCareerFacets(undo.nodeId, { db }).find((item) => item.facet === facet)?.value ?? null, value);
+      const onFile = listCareerFacets(undo.nodeId, { db }).find((item) => item.facet === facet) ?? null;
+      const left = withoutWords(onFile?.value ?? null, value);
       const { had } = undo.facet;
-      restoreCareerFacet(undo.nodeId, facet, had && (left !== null || had.status === "skipped") ? { nodeId: undo.nodeId, facet, ...had, value: left } : null, { db });
+      const base = { nodeId: undo.nodeId, facet };
+      if (onFile && left !== null) {
+        // Words are left: what stood before the yes, or what was written since.
+        const stood = had?.status === "answered" ? had : { status: "answered" as const, source: onFile.source === row.from_source ? `sosia:fact/${undo.nodeId}` : onFile.source, updatedAt: onFile.updatedAt };
+        restoreCareerFacet(undo.nodeId, facet, { ...base, ...stood, value: left }, { db });
+      } else restoreCareerFacet(undo.nodeId, facet, had?.status === "skipped" ? { ...base, ...had, value: null } : null, { db });
       reindex(db, undo.nodeId, now);
       waitAgain(db, row);
       return;
