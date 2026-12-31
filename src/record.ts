@@ -32,6 +32,7 @@ import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
 import { placeOf, slideNumbers } from "./material/slides.ts";
 import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
+import { checkPaperIn } from "./paper-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
@@ -300,11 +301,14 @@ export function addDocumentIn(db: DatabaseSync, home: string, input: { name: str
   if (!squeeze(text)) throw new Error("The document is empty");
   const hash = createHash("sha256").update(text).digest("hex");
   keptOut(home, "document", [hash]);
+  const now = opts.now ?? new Date().toISOString();
+  const name = input.name.trim() || "document";
   const added = db
     .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
-    .run(input.name.trim() || "document", hash, input.file ?? null, text, opts.now ?? new Date().toISOString());
-  const { id } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
-  return { id, link: `sosia:document/${id}`, added: Number(added.changes) > 0 };
+    .run(name, hash, input.file ?? null, text, now);
+  const row = db.prepare("SELECT id, name FROM documents WHERE hash = ?").get(hash) as { id: number; name: string };
+  checkPaperIn(db, Number(row.id), row.name, text, { now });
+  return { id: row.id, link: `sosia:document/${row.id}`, added: Number(added.changes) > 0 };
 }
 
 /**
@@ -1313,6 +1317,7 @@ export function addFileIn(db: DatabaseSync, home: string, input: { name: string;
     writeKept(home, kept, input.bytes);
     const added = db.prepare("INSERT INTO documents (name, hash, file, text, added_at, read_note) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING").run(name, hash, kept, read.text, now, read.note ?? null);
     const row = db.prepare("SELECT id, name, text, read_note FROM documents WHERE hash = ?").get(hash) as { id: number; name: string; text: string; read_note: "pictures only" | null };
+    checkPaperIn(db, Number(row.id), row.name, row.text, { now });
     return {
       as: "document",
       link: `sosia:document/${row.id}`,

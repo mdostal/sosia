@@ -14,7 +14,7 @@ import { DecisionError, MirrorError } from "../record.ts";
 import { LINKEDIN_PARTS } from "./linkedin.ts";
 import { partsOf, readDocument, wasRead } from "./suggest.ts";
 import { documentCopyOf, documentTextIdentity } from "./text-identity.ts";
-import { documentHolds } from "../paper-held.ts";
+import { documentHolds, lookedAtDocuments } from "../paper-held.ts";
 
 /** Documents asked about at the same time. */
 export const AT_ONCE = 3;
@@ -50,13 +50,14 @@ interface Waiting { id: number; questions: number }
 function toRead(db: DatabaseSync): { waiting: Waiting[]; passedOver: ReadAllReport["passedOver"] } {
   const rows = db.prepare("SELECT id, hash, name, text FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY id").all() as Array<{ id: number; hash: string; name: string; text: string }>;
   const held = documentHolds(db);
+  const looked = lookedAtDocuments(db);
   const passedOver = { held: 0, readBefore: 0, same: 0, copies: 0, byCode: 0 };
   const known = new Set<string>();
   const open: Array<{ row: (typeof rows)[number]; identity: string }> = [];
   for (const row of rows) {
     const identity = documentTextIdentity(row.text);
     if (!identity) continue; // no words in it
-    if (held(row.id) !== null) passedOver.held += 1;
+    if (held(row.id) !== null || !looked.has(Number(row.id))) passedOver.held += 1;
     else if (LINKEDIN_PARTS.some((part) => row.text.startsWith(`LinkedIn export: ${part}\n`))) passedOver.byCode += 1;
     else if (wasRead(db, row.hash)) { passedOver.readBefore += 1; known.add(identity); }
     else if (documentCopyOf(db, row.hash)) passedOver.copies += 1;

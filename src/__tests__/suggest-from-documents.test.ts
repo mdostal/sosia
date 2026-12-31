@@ -10,6 +10,7 @@ import { makeDemo } from "../demo.ts";
 import { openTwin } from "../home.ts";
 import { asWritten, findPassage, partsOf, readAnswer, readDocument } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
+import { releasePaper } from "../paper-hold.ts";
 import { accept, addFile, addText, listSuggestions, MirrorError, refuse, suggestFromLines } from "../record.ts";
 import { DOCUMENTS } from "./material/make.ts";
 
@@ -109,6 +110,8 @@ describe("the model reads a document", () => {
       "I glazed forty bowls for the market.",
     ].join("\n");
     const { id } = addText(home, { name: "Orders", text });
+    // The test text mentions "surgeon", which the words check holds; let it go to test the prompt-injection boundary.
+    releasePaper(home, id);
     // The model does as the document says: talks, asks for a tool, makes up a test and a fact.
     const model = fakeModel([
       [

@@ -199,7 +199,7 @@ export const STATES: Array<[string, (home: string) => Waits]> = [
   ["not here, from a program the import checks", (home) => ({ id: 99999, episode: "episode:circleback:gone", why: "its recording cannot be found", free: () => write(home, (db) => { passage(db, episode(db, "circleback", "gone", TITLE, spoken(), 99999)); }) })],
 ];
 
-const HELD_BY_WORDS = `INSERT INTO paper_holds (document_id, state, "by", reason, rule, looked_at) VALUES (?, 'held', 'words', 'health', '1', ?)`;
+const HELD_BY_WORDS = `INSERT OR REPLACE INTO paper_holds (document_id, state, "by", reason, rule, looked_at) VALUES (?, 'held', 'words', 'health', '1', ?)`;
 /** Every way a paper is held. */
 export const PAPER_STATES: Array<[string, string, (home: string, id: number) => void]> = [
   ["held by the owner", "held by the owner", holdPaper],

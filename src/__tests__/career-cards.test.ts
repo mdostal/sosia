@@ -174,7 +174,7 @@ describe("what a card holds", () => {
 
 describe("distinct sources", () => {
   it("counts the same resume as .docx and .txt once, and two lines of one document once", () => {
-    const text = "Robin Vale\nPotter at Quill Kilns\nSet pots";
+    const text = "Marlo Quill\nPotter at Quill Kilns\nSet pots";
     const a = paper(text, "cv.docx"), b = paper(text.replaceAll("\n", "\n\n"), "cv.txt");
     role(`${a}#line=2`, "Potter", "Quill Kilns"); role(`${b}#line=3`, "Potter", "Quill Kilns"); role(`${a}#line=3`, "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: false });
