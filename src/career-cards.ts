@@ -9,11 +9,11 @@ import { careerNodeKey } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
 import { LINKEDIN_TEXT } from "./hardly-shown.ts";
-import { originOf } from "./held.ts";
+import { type EvidenceHolds, evidenceHolds, originOf } from "./held.ts";
 import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
 import { sourceNameOf } from "./owner.ts";
-import { sourceHeld } from "./recording-hold.ts";
-import { acceptLineIn, type Change, DecisionError, DOCUMENT, KeptChangeSchema, refuseLineIn, sourcesOf, type SuggestionRow, write } from "./record.ts";
+import { sourceHolds } from "./recording-hold.ts";
+import { acceptLineIn, type Change, DecisionError, DOCUMENT, refuseLineIn, saidFreely, sourcesOf, type SuggestionRow, write } from "./record.ts";
 import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, startsMeet } from "./suggestion-identity.ts";
 
 const KINDS = ["employer", "role", "project", "outcome"] as const;
@@ -111,7 +111,7 @@ function reader() {
 
   /** A waiting suggestion as a card reads it, with what held recordings say still in it. */
   function itemOf(db: DatabaseSync, row: SuggestionRow, change: Change, employer: string): Item {
-    const print = `${row.what}\n${row.sources ?? ""}`;
+    const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
     const known = items.get(row.id);
     if (known?.print === print) return known;
     const dates = (said: Change): Dates => { const read = normalizedDates(said); return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null }; };
@@ -129,8 +129,8 @@ type Reader = ReturnType<typeof reader>;
 
 /** Everything that waits, as employers and their lines. */
 function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = factIdentities(db)): Group[] {
-  const isHeld = memo((source: string) => sourceHeld(db, source) !== null);
-  const itemOf = (row: SuggestionRow, change: Change, employer: string): Item => { const item = read.itemOf(db, row, change, employer); return { ...item, said: item.said.filter((one) => !isHeld(one.source)) }; };
+  const holds = sourceHolds(db);
+  const itemOf = (row: SuggestionRow, change: Change, employer: string): Item => { const item = read.itemOf(db, row, change, employer); return { ...item, said: item.said.filter((one) => holds(one.source) === null) }; };
   const groupOf = memo((name: string) => { const key = careerNodeKey("employer", name); return facts.employerKeys.get(key) ?? key; });
   /** One employer is one line, however it is spelled; any other line has its own name. */
   const nameKey = (kind: LineKind, name: string, group: string): string => (kind === "employer" ? group : careerNodeKey(kind, name));
@@ -139,8 +139,8 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
   const items = new Map<string, Map<string, Item[]>>(), denials = new Map<string, Said[]>();
   const claims = new Map<string, Set<string>>();
   for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]) {
-    const change = KeptChangeSchema.parse(JSON.parse(row.what));
-    if (!isLineKind(change.kind)) continue;
+    const change = saidFreely(row, holds)?.change;
+    if (!change || !isLineKind(change.kind)) continue;
     if (change.do === "evidence" && change.stance === "denies") {
       const key = `${change.kind}|${nameKey(change.kind, change.name, groupOf(change.name))}`;
       denials.set(key, [...(denials.get(key) ?? []), ...itemOf(row, change, change.name).said]);
@@ -149,7 +149,6 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
     const employer = change.kind === "employer" ? change.name : change.do === "fact" ? change.employer : undefined;
     if (!employer || (change.do !== "fact" && change.do !== "evidence")) continue;
     const item = itemOf(row, change, employer);
-    if (!item.said.length) continue;
     const group = groupOf(employer), line = `${change.kind}|${nameKey(change.kind, change.name, group)}`;
     const lines = items.get(group) ?? new Map<string, Item[]>();
     items.set(group, lines.set(line, [...(lines.get(line) ?? []), item]));
@@ -157,7 +156,7 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
   }
 
   // What is on file: every fact that waits for a yes, and the ones a suggestion could be about.
-  const filed = filedFacts(db, facts, read);
+  const filed = filedFacts(db, facts, read, evidenceHolds(db, holds));
   const onFile = new Map<string, Map<string, Filed[]>>();
   const put = (group: string, line: string, fact: Filed): void => {
     const lines = onFile.get(group) ?? new Map<string, Filed[]>();
@@ -204,16 +203,15 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
 }
 
 /** Facts on file with their dates and what stands behind them. Held evidence, and evidence set aside, counts for nothing. */
-function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader): (row: FactRow) => Filed {
-  const idsOf = (table: string): Set<number> => new Set(hasTable(db, table) ? (db.prepare(`SELECT evidence_id FROM ${table}`).all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id) : []);
-  const out = new Set([...idsOf("held_evidence"), ...idsOf("evidence_set_aside")]);
+function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader, holds: EvidenceHolds): (row: FactRow) => Filed {
+  const aside = new Set(hasTable(db, "evidence_set_aside") ? (db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id) : []);
   const evidence = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
   return (row) => {
     const { from, to } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: JSON.parse(row.attributes) });
     const fact: Filed = { row, from, to, confirmed: row.confirmation_state === "owner_confirmed", employer: employerOf(row.id, facts), said: [], denied: [] };
     for (const piece of evidence.all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>) {
       // The owner's own yes is not a source that says it.
-      if (out.has(piece.id) || /^sosia:(?:suggestion|fact)\//.test(piece.source)) continue;
+      if (aside.has(piece.id) || /^sosia:(?:suggestion|fact)\//.test(piece.source) || holds(piece) !== null) continue;
       const identity = piece.source_kind === "linkedin" ? "linkedin" : read.identityOf(db, piece.source);
       (piece.stance === "denies" ? fact.denied : fact.said).push({ source: piece.source, identity, passage: piece.passage, link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`, from, to });
     }
@@ -236,25 +234,29 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
   }
   type Whole = { from: string; to: string };
   const whole = <T extends Dates>(dates: T): dates is T & Whole => !!dates.from && !!dates.to && ordered(dates);
-  const starts = (slot: Slot): string[] => [slot.fact?.from, ...slot.items.map((item) => item.from)].filter((date) => typeof date === "string");
-  const ends = (slot: Slot): string[] => [slot.fact?.to, ...slot.items.map((item) => item.to)].filter((date) => typeof date === "string");
-  const meets = (dates: string[], date: string | null): boolean => date !== null && dates.some((other) => startsMeet(other, date));
+  const agrees = (date: string | null | undefined, other: string | null): boolean => !!date && other !== null && startsMeet(date, other);
 
   // Whole stays first. Each range is compared once, however many sources give it.
   const rangeKey = ({ from, to }: Whole): string => `${from}|${to}`;
   const ranges = [...new Map([...slots, ...items].filter(whole).map((one) => [rangeKey(one), { from: one.from, to: one.to }])).values()];
-  const bridges = new Set(ranges.filter((range) => {
-    const met = ranges.filter((other) => !datesApart(range, other));
-    // Two of them are apart exactly when one ends before another starts.
-    return met.some((one) => met.some((other) => lastDay(one.to) < firstDay(other.from)));
-  }).map(rangeKey));
+  // A range meets every stay that starts before it ends and ends after it starts. Two of those are apart
+  // exactly when the first to end does so before the last to start, and both of these meet the range.
+  const firsts = ranges.map((range) => firstDay(range.from)).sort(), lasts = ranges.map((range) => lastDay(range.to)).sort();
+  /** How many of the sorted days come before this one, or are it. */
+  const until = (days: string[], day: string, orSame: boolean): number => {
+    let low = 0, high = days.length;
+    while (low < high) { const mid = (low + high) >> 1; if (days[mid]! < day || (orSame && days[mid] === day)) low = mid + 1; else high = mid; }
+    return low;
+  };
+  const bridges = new Set(ranges.filter((range) => lasts[until(lasts, firstDay(range.from), false)]! < firsts[until(firsts, lastDay(range.to), true) - 1]!).map(rangeKey));
 
   const stays: Array<{ from: string; to: string; items: Item[] }> = [];
   const dated = items.filter(whole).sort((a, b) => (firstDay(a.from) < firstDay(b.from) ? -1 : firstDay(a.from) > firstDay(b.from) ? 1 : a.id - b.id));
   for (const item of dated) {
     if (bridges.has(rangeKey(item))) continue;
-    const stay = stays.find((one) => !datesApart(one, item));
-    if (!stay) { stays.push({ from: item.from, to: item.to, items: [item] }); continue; }
+    // They come by their first day, so only the last stay can still be going.
+    const stay = stays.at(-1);
+    if (!stay || datesApart(stay, item)) { stays.push({ from: item.from, to: item.to, items: [item] }); continue; }
     stay.items.push(item);
     if (lastDay(item.to) > lastDay(stay.to)) stay.to = item.to;
   }
@@ -263,10 +265,10 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
   const least = (one: string, other: string): string => (one < other ? one : other), most = (one: string, other: string): string => (one > other ? one : other);
   const sharedDays = (a: Whole, b: Whole): number => (Date.parse(least(lastDay(a.to), lastDay(b.to))) || Infinity) - Date.parse(most(firstDay(a.from), firstDay(b.from)));
   const half = slots.filter((slot) => !whole(slot));
-  const only = stays.length === 1 && slots.length === 1;
+  const single = stays.length === 1 && slots.length === 1;
   const undated: typeof stays = [];
   for (const stay of stays) {
-    const started = (slot: Slot): boolean => stay.items.some((item) => meets(starts(slot), item.from));
+    const started = (slot: Slot): boolean => stay.items.some((item) => agrees(slot.fact?.from, item.from));
     const best = slots.filter((slot): slot is Slot & Whole => whole(slot) && !bridges.has(rangeKey(slot)) && !datesApart(slot, stay))
       .map((slot, at) => ({ slot, at, start: started(slot), shared: sharedDays(slot, stay) }))
       .sort((a, b) => Number(b.start) - Number(a.start) || b.shared - a.shared || a.at - b.at)[0];
@@ -274,7 +276,7 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
     best.slot.items.push(...stay.items);
   }
   for (const stay of undated) {
-    const at = half.findIndex((slot) => only || stay.items.some((item) => meets(starts(slot), item.from)) || stay.items.some((item) => meets(ends(slot), item.to)));
+    const at = half.findIndex((slot) => single || stay.items.some((item) => agrees(slot.fact?.from, item.from)) || stay.items.some((item) => agrees(slot.fact?.to, item.to)));
     const [slot] = at < 0 ? [] : half.splice(at, 1);
     if (slot) { slot.items.push(...stay.items); slot.from = stay.from; slot.to = stay.to; }
     else slots.push({ kind, fact: null, items: stay.items, from: stay.from, to: stay.to, unplaced: false });
@@ -293,17 +295,33 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
     between.set(rangeKey(item), slots.at(-1)!);
   }
 
-  // Then what gives one date or none. With several stays it goes where its date says, or nowhere.
+  // Then what gives one date or none. With several stays it goes where its date says, or nowhere. The stays and
+  // their dates are read before the first one is placed, so none is placed by another and the order never matters.
+  const placed = slots.filter((slot) => !slot.unplaced).map((slot) => ({
+    slot, whole: whole(slot) ? { first: firstDay(slot.from), last: lastDay(slot.to) } : null,
+    starts: [...new Set([slot.fact?.from, ...slot.items.map((item) => item.from)])], ends: [...new Set([slot.fact?.to, ...slot.items.map((item) => item.to)])],
+  }));
+  const only = (test: (one: (typeof placed)[number]) => boolean): Slot | undefined => { const found = placed.filter(test); return found.length === 1 ? found[0]!.slot : undefined; };
+  const homes = new Map<string, Slot | undefined>();
+  const homeOf = ({ from, to }: Dates): Slot | undefined => {
+    if (placed.length < 2) return placed[0]?.slot;
+    if (!ordered({ from, to })) return undefined;
+    const at = from ?? to;
+    return only((one) => one.starts.some((date) => agrees(date, from))) ?? only((one) => one.ends.some((date) => agrees(date, to))) ?? only((one) => at !== null && !!one.whole && lastDay(at) >= one.whole.first && firstDay(at) <= one.whole.last);
+  };
   let loose: Slot | undefined;
   for (const item of items.filter((one) => !whole(one))) {
-    const placed = slots.filter((slot) => !slot.unplaced);
-    const inside = (slot: Slot): boolean => { const at = item.from ?? item.to; return at !== null && whole(slot) && lastDay(at) >= firstDay(slot.from) && firstDay(at) <= lastDay(slot.to); };
-    const only = (test: (slot: Slot) => boolean): Slot | undefined => { const found = placed.filter(test); return found.length === 1 ? found[0] : undefined; };
-    if (!placed.length) { open(item); continue; }
-    const home = placed.length === 1 ? placed[0] : ordered(item) ? only((slot) => meets(starts(slot), item.from)) ?? only((slot) => meets(ends(slot), item.to)) ?? only(inside) : undefined;
+    const key = `${item.from}|${item.to}`;
+    if (!homes.has(key)) homes.set(key, homeOf(item));
+    const home = homes.get(key) ?? loose;
     if (home) home.items.push(item);
-    else if (loose) loose.items.push(item);
-    else { open(item, true); loose = slots.at(-1); }
+    else { open(item, placed.length > 0); loose = slots.at(-1)!; }
+  }
+  // Their own line is about all the time they speak of, whichever was read first.
+  if (loose) {
+    const days = (dates: Array<string | null>, day: (date: string) => string): string[] => dates.filter((date) => date !== null).sort((a, b) => (day(a) + a < day(b) + b ? -1 : 1));
+    loose.from = days(loose.items.map((item) => item.from), firstDay)[0] ?? null;
+    loose.to = days(loose.items.map((item) => item.to), lastDay).at(-1) ?? null;
   }
   return slots;
 }

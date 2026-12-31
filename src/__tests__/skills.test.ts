@@ -258,6 +258,7 @@ describe("twin_skills sosia.skills/1", () => {
   it("co-use comes only from what this neighbour may see, that supports it, and that says used", async () => {
     const a = skill("Cloud weaving"), b = skill("Cloud knots");
     db.prepare("INSERT INTO episodes (id, source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at) VALUES (1, 'circleback', 'cb-99', '2026-01-01', 'Made-up call', '[]', 'Weaving and knots', '{}', 'x', '2026-01-01', '2026-01-01')").run();
+    db.prepare("INSERT INTO passages (recording_id, seq, speaker, text, own) VALUES (1, 1, 'Robin Vale', 'Weaving and knots', 1)").run();
     const choices = openChoices(home);
     const tell = (item: { id: number }) => chooseSeen(db, choices, `sosia:evidence/${item.id}`, "described");
     try {

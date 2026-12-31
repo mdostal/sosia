@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
 import { forgottenIn } from "./choices.ts";
 import { keepForgottenOut } from "./forget-twin.ts";
-import { holdEvidence } from "./held.ts";
+import { holdEvidence, indexEvidence } from "./held.ts";
 import { lockHolder, withLock } from "./lock.ts";
 import { indexRecordings } from "./index-recordings.ts";
 
@@ -65,11 +65,8 @@ export function indexFacts(db: DatabaseSync): void {
   db.exec(`
     INSERT INTO find_index (text, link, kind)
       SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END, 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE invalidated_at IS NULL;
-    INSERT INTO find_index (text, link, kind)
-      SELECT e.passage, 'sosia:evidence/' || e.id, 'evidence' FROM career_evidence e
-      WHERE e.id NOT IN (SELECT evidence_id FROM held_evidence)
-        AND NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL);
   `);
+  indexEvidence(db);
 }
 
 /** Refuses anything at `file` that is not a mirror twin. A twin from an older Sosia may be replaced. */
@@ -186,11 +183,12 @@ function buildLocked(input: Parameters<typeof importGigradar>[0], finish?: (file
     // What the owner forgot stays out (so-16): hidden here, still in GigRadar.
     const forgotten = keepForgottenOut(twin, forgottenIn(input.home));
     const spoken = indexRecordings(twin, input.ownerNames);
+    // The names first: they decide which recordings from other programs wait.
+    setMeta(twin, "owner_names", JSON.stringify(input.ownerNames));
     const heldEvidence = holdEvidence(twin);
     indexFacts(twin);
     if (identity) setMeta(twin, "twin_id", identity);
     setMeta(twin, "imported_at", input.now ?? new Date().toISOString());
-    setMeta(twin, "owner_names", JSON.stringify(input.ownerNames));
     twin.exec("COMMIT");
     if (forgotten) twin.exec("VACUUM");
     const read = finish ? readSwitchSnapshot(source, twin) : null;
