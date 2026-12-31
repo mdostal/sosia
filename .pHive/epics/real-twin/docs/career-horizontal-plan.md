@@ -1,6 +1,6 @@
 # Horizontal plan: the career is in the twin
 
-31 December 2026. Epic `real-twin`. From [career-design-discussion](career-design-discussion.md) (final), [career-request](career-request.md) (O1-O16, D1-D77), and the [architect](career-architect-review.md), [UI](career-ui-review.md) and [security](career-security-review.md) reviews. Second version, in line with D71 to D77. This is the map: what each layer must hold when slice 1, slice 2, slice 3 and the voice are all out. The order is in [career-vertical-plan](career-vertical-plan.md). Paths are of this worktree; "210" means pull request 210. Made-up names only.
+31 December 2026. Epic `real-twin`. From [career-design-discussion](career-design-discussion.md) (final), [career-request](career-request.md) (O1-O16, D1-D81), and the [architect](career-architect-review.md), [UI](career-ui-review.md) and [security](career-security-review.md) reviews. Second version, in line with D71 to D77. This is the map: what each layer must hold when slice 1, slice 2, slice 3 and the voice are all out. The order is in [career-vertical-plan](career-vertical-plan.md). Paths are of this worktree; "210" means pull request 210. Made-up names only.
 
 ## 1. Layer inventory
 
@@ -27,7 +27,7 @@
 
 ### L1 Twin file and upgrade
 
-- **Files:** `src/home.ts` (`TWIN_FORMAT`), `src/upgrade.ts`, `src/switch.ts`, `src/backup.ts`, `src/cli.ts`.
+- **Files:** `src/home.ts` (`TWIN_FORMAT`), `src/upgrade.ts`, new `src/upgrade-back.ts`, new `src/employer-edges.ts` (D81), `src/switch.ts`, `src/backup.ts`, `src/cli.ts`.
 - **Format 9** comes with rt-27a: `accepted_by` and the three tables of the automatic log, with `target` (`node:12`, `edge:7`), a pass id and ids only (D72).
 - **Format 10** freezes tables and claim shapes, so no second breaking release comes before slice 2 (D65, D71): `piece_copy`; `paper_holds`, where no row means "not looked at"; `held_evidence.source`; `undone` with its print and its press; `question_answers` with `later`; indexes on `suggestions` so a page skips ties in SQL. The reading's progress and the list of site pages are files in the twin folder. Slice 2's joining may need format 11.
 - **Upgrade step:** a twin that is not own is left alone; plan first, then write; employer edges for every live role, project and result that names one and has none; never a second; evidence chosen by the claim that named the employer; copied passages entered in `piece_copy`; the yes's undo gains the edge (D24).
@@ -229,7 +229,7 @@ graph TD
 - **Layers:** 16, of which L2 and L16 are untouched in their code.
 - **Items:** about 150: 3 new claim paths, 4 new tables, 9 new modules, about 12 route groups, 10 new window parts, 9 briefs, 3 packed programs.
 - **New against changed:** about half new files; the rest changes six files that everything meets: `src/record.ts`, `src/career-cards.ts`, `src/owner.ts`, `src/material/suggest.ts`, `src/app/server.ts`, `web/src/screens/Timeline.tsx`.
-- **Size:** very large. 79 new stories, rt-26 to rt-28 with story files, and 4 old ones extended.
+- **Size:** very large. 82 new stories, rt-26 to rt-28 with story files, and 3 old ones extended.
 - **Largest layer:** L9, the window: six screen groups in slice 1, nine more in slice 2.
 - **Riskiest layers:** L1 (the only copy of the record is rewritten), L4 (one missed reader leaks or overclaims), L11 (unsigned binaries, an unreleased Mnemosyne, `llama-server` on port 0 not verified).
 - **Unknown:** how often two distinct papers agree; how well a model ties; rewrite speed of the voice.

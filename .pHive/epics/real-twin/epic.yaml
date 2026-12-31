@@ -8,6 +8,34 @@ sidecar_retention: committed
 git_flow:
   base_branch: dev
   branch_strategy: per-story
+planning_team:
+  matched_tags:
+  - architecture
+  - ui
+  - data
+  - accessibility
+  - security
+  roster:
+  - researcher
+  - technical-writer
+  - tpm
+  - architect
+  - ui-designer
+  - accessibility-specialist
+  - security-reviewer
+  per_tag_reasoning:
+    architecture: A new claim, the tie, goes through reading, deciding, forgetting and the upgrade, and two local servers are packed and run by the app.
+    ui: Ten briefs and about fifteen screen groups; three releases wait for named briefs.
+    data: Twin formats 9 and 10 rewrite the only copy of the record, and one release is breaking.
+    accessibility: Every new screen must work by keys and reader, at 390 and 1440, with marks as shape and word.
+    security: Papers go to an online model, held things must stay out of every reader, and a website is fetched.
+  confidence: matched
+  gate_decisions:
+    architecture: included
+    ui: included
+    data: included
+    accessibility: included
+    security: included
 design: .pHive/epics/real-twin/docs/design-discussion.md
 releases:
   0.7.3:
@@ -18,50 +46,66 @@ stories:
   title: The faults on made-up data, and Ariadne's first pass
   complexity: medium
   depends_on: []
+  status: done
 - id: rt-02-dates-as-written
   title: Dates the way a source writes them
   complexity: medium
   depends_on: []
+  status: done
 - id: rt-03-title-employer
   title: '"Title, Employer" on the timeline'
   complexity: low
   depends_on:
   - rt-02-dates-as-written
+  status: done
 - id: rt-04-one-drawing
   title: 'One drawing: timeline, tray and the work and friends switches'
   complexity: medium
   depends_on:
   - rt-01-before-picture
+  status: done
 - id: rt-05-tray
-  title: Work without dates, and repository projects out of the way
+  title: Trays, with "Not tied to any work"
   complexity: medium
   depends_on:
   - rt-03-title-employer
   - rt-04-one-drawing
+  - rt-50-what-you-worked-with
+  - rt-31-brief-b-years-and-trays
+  release: c
+  increment: V6
+  status: pending
 - id: rt-06-marks
   title: Marks for work and friends, kept and counted right
   complexity: medium
   depends_on: []
+  status: pending
 - id: rt-07-switches
   title: For work and For friends under each version
   complexity: medium
   depends_on:
   - rt-04-one-drawing
   - rt-06-marks
+  release: slice-2
+  increment: V14
+  status: pending
 - id: rt-08-new-deck
   title: A new deck that knows who it is for
   complexity: medium
   depends_on:
   - rt-06-marks
+  status: pending
 - id: rt-10-gigradar-keeps-collecting
   title: GigRadar keeps collecting when Sosia owns the records
   complexity: high
   depends_on: []
+  status: pending
 - id: rt-11-own-now
   title: The twin becomes its own, in one checked step
   complexity: high
   depends_on:
   - rt-10-gigradar-keeps-collecting
+  status: done
 - id: rt-12-own-button
   title: The button that makes the twin your own
   complexity: medium
@@ -69,31 +113,38 @@ stories:
   - rt-11-own-now
   - rt-14-backups-by-themselves
   - rt-04-one-drawing
+  status: pending
+  note: Built inside rt-87-home-and-settings-as-drawn (D76).
 - id: rt-13-feed-from-gigradar
   title: Everything GigRadar gathered comes over
   complexity: high
   depends_on:
   - rt-11-own-now
+  status: done
 - id: rt-14-backups-by-themselves
   title: Backups that make themselves, and one restore tried
   complexity: medium
   depends_on: []
+  status: in_progress
 - id: rt-15-old-documents
   title: Old Word, OpenDocument, RTF and web pages can be added
   complexity: medium
   depends_on: []
+  status: pending
 - id: rt-16-certificates
   title: Certificates, with who gave them and when
   complexity: medium
   depends_on:
   - rt-02-dates-as-written
+  status: pending
 - id: rt-17-sound-and-video
   title: Recordings and video, written out on this computer
   complexity: high
   depends_on:
   - rt-11-own-now
+  status: pending
 - id: rt-18-career-cards
-  title: One card per employer, to clean it all up
+  title: The job card in Waiting, and release (c)
   complexity: high
   depends_on:
   - rt-13-feed-from-gigradar
@@ -101,27 +152,40 @@ stories:
   - rt-16-certificates
   - rt-04-one-drawing
   - rt-25-career-cards-data
+  - rt-63-ties-on-job-card
+  - rt-64b-question-and-answer
+  - rt-49-marks-words-explanation
+  - rt-35-brief-e-page-with-margin
+  - rt-36-brief-f-job-card-and-questions
+  - rt-05-tray
+  release: c
+  increment: V7
+  status: pending
 - id: rt-19-slides-and-own-pages
   title: Talks and the owner's own web pages can be added
   complexity: medium
   depends_on:
   - rt-15-old-documents
+  status: done
 - id: rt-20-notes-about-me
   title: Notes other programs keep about the owner
   complexity: medium
   depends_on:
   - rt-11-own-now
   - rt-13-feed-from-gigradar
+  status: done
 - id: rt-21-life-outside-work
   title: Skills from life outside work
   complexity: medium
   depends_on:
   - rt-11-own-now
+  status: done
 - id: rt-22-skills-for-neighbours
   title: A list of skills a neighbour can load
   complexity: medium
   depends_on:
   - rt-11-own-now
+  status: in_review
 - id: rt-23-the-first-load
   title: Everything goes in, and the owner sees what came
   complexity: medium
@@ -133,6 +197,7 @@ stories:
   - rt-17-sound-and-video
   - rt-19-slides-and-own-pages
   - rt-20-notes-about-me
+  status: done
 - id: rt-25-career-cards-data
   title: Career cards, the part without a screen
   complexity: high
@@ -141,3 +206,781 @@ stories:
   - rt-15-old-documents
   - rt-16-certificates
   - rt-23-the-first-load
+  status: done
+- id: rt-26-rest-of-linkedin
+  title: The rest of a LinkedIn export (PANT-4781)
+  complexity: medium
+  depends_on: []
+  release: a
+  increment: V0
+  status: pending
+- id: rt-27a-auto-accept-tables
+  title: 'Automatic acceptance: the tables (PANT-4792)'
+  complexity: low
+  depends_on:
+  - rt-29-release-a
+  release: b
+  increment: V1
+  status: pending
+- id: rt-27b-auto-accept-engine
+  title: 'Automatic acceptance: the engine, shut (PANT-4792)'
+  complexity: high
+  depends_on:
+  - rt-27a-auto-accept-tables
+  - rt-56-group-once-one-page
+  - rt-64a-what-is-a-conflict
+  - rt-101-routes-and-api-folders
+  release: d
+  increment: V8
+  status: pending
+- id: rt-28a-auto-log-and-undo
+  title: The log and undo in Waiting (PANT-4793)
+  complexity: high
+  depends_on:
+  - rt-67-undo-that-holds
+  - rt-18-career-cards
+  - rt-34-brief-d-automatic
+  - rt-49-marks-words-explanation
+  release: d
+  increment: V8
+  status: pending
+- id: rt-28b-auto-switch-opens-passes
+  title: The switch, the notice, and passes open (PANT-4793)
+  complexity: medium
+  depends_on:
+  - rt-28a-auto-log-and-undo
+  release: d
+  increment: V8
+  status: pending
+- id: rt-29-release-a
+  title: Release (a)
+  complexity: low
+  depends_on:
+  - rt-26-rest-of-linkedin
+  release: a
+  increment: V0
+  status: pending
+- id: rt-30-brief-a-marks
+  title: 'Brief A: marks and explanation'
+  complexity: medium
+  depends_on: []
+  release: b
+  increment: V2
+  status: pending
+- id: rt-31-brief-b-years-and-trays
+  title: 'Brief B: years of use and trays'
+  complexity: medium
+  depends_on:
+  - rt-30-brief-a-marks
+  release: b
+  increment: V2
+  status: pending
+- id: rt-32-brief-i-hold-and-way-back
+  title: 'Brief I: holding a paper, the way back'
+  complexity: low
+  depends_on:
+  - rt-30-brief-a-marks
+  release: b
+  increment: V1
+  status: pending
+- id: rt-33-brief-c-read-my-papers
+  title: 'Brief C: Read my papers'
+  complexity: medium
+  depends_on:
+  - rt-30-brief-a-marks
+  - rt-32-brief-i-hold-and-way-back
+  release: d
+  increment: V10
+  status: pending
+- id: rt-34-brief-d-automatic
+  title: 'Brief D: automatic acceptance'
+  complexity: medium
+  depends_on:
+  - rt-30-brief-a-marks
+  release: d
+  increment: V8
+  status: pending
+- id: rt-35-brief-e-page-with-margin
+  title: 'Brief E: the page with its margin'
+  complexity: high
+  depends_on:
+  - rt-30-brief-a-marks
+  release: c
+  increment: V7
+  status: pending
+- id: rt-36-brief-f-job-card-and-questions
+  title: 'Brief F: job card and questions'
+  complexity: high
+  depends_on:
+  - rt-35-brief-e-page-with-margin
+  release: c
+  increment: V7
+  status: pending
+- id: rt-37-brief-g-record
+  title: 'Brief G: Record'
+  complexity: medium
+  depends_on:
+  - rt-35-brief-e-page-with-margin
+  release: slice-2
+  increment: V12
+  status: pending
+- id: rt-38-brief-h-forms-judging-settings
+  title: 'Brief H: forms, judging, Settings'
+  complexity: medium
+  depends_on:
+  - rt-36-brief-f-job-card-and-questions
+  - rt-37-brief-g-record
+  release: slice-2
+  increment: V13
+  status: pending
+- id: rt-39a-small-made-up-career
+  title: The small made-up career
+  complexity: medium
+  depends_on: []
+  release: b
+  increment: V2
+  status: pending
+- id: rt-39b-rich-made-up-career
+  title: The rich made-up career
+  complexity: high
+  depends_on:
+  - rt-39a-small-made-up-career
+  release: d
+  increment: V10
+  status: pending
+- id: rt-40a-upgrade-checked-by-content
+  title: An upgrade checked by content
+  complexity: medium
+  depends_on: []
+  release: b
+  increment: V1
+  status: pending
+- id: rt-40b-format-10
+  title: 'Format 10: tables and claim shapes'
+  complexity: high
+  depends_on:
+  - rt-27a-auto-accept-tables
+  - rt-40a-upgrade-checked-by-content
+  - rt-46a-tie-without-write
+  release: b
+  increment: V1
+  status: pending
+- id: rt-41-employer-edges
+  title: Every job has its employer edge
+  complexity: high
+  depends_on:
+  - rt-40b-format-10
+  - rt-42-copy-knows-original
+  release: b
+  increment: V1
+  status: pending
+- id: rt-42-copy-knows-original
+  title: A copy knows its original
+  complexity: medium
+  depends_on:
+  - rt-40b-format-10
+  release: b
+  increment: V1
+  status: pending
+- id: rt-43-way-back-command
+  title: The way back, by command
+  complexity: medium
+  depends_on: []
+  release: b
+  increment: V1
+  status: pending
+- id: rt-44-way-back-in-settings
+  title: The way back, in Settings
+  complexity: low
+  depends_on:
+  - rt-43-way-back-command
+  - rt-32-brief-i-hold-and-way-back
+  - rt-101-routes-and-api-folders
+  release: b
+  increment: V1
+  status: pending
+- id: rt-45-marker-word
+  title: One marker word through every held state
+  complexity: medium
+  depends_on:
+  - rt-29-release-a
+  release: b
+  increment: V1
+  status: pending
+- id: rt-46a-tie-without-write
+  title: The tie, without a write
+  complexity: medium
+  depends_on: []
+  release: b
+  increment: V2
+  status: pending
+- id: rt-46b-tie-suggest-yes-take-back
+  title: 'A tie: suggest, yes, take back'
+  complexity: high
+  depends_on:
+  - rt-46a-tie-without-write
+  - rt-41-employer-edges
+  - rt-56-group-once-one-page
+  release: b
+  increment: V2
+  status: pending
+- id: rt-47-tie-no-and-forget
+  title: A tie's no and forget; a fact with its ties
+  complexity: high
+  depends_on:
+  - rt-46b-tie-suggest-yes-take-back
+  release: b
+  increment: V2
+  status: pending
+- id: rt-48-spans
+  title: Spans
+  complexity: medium
+  depends_on:
+  - rt-46a-tie-without-write
+  - rt-51-one-state-held-edges-silent
+  - rt-101-routes-and-api-folders
+  release: b
+  increment: V2
+  status: pending
+- id: rt-49-marks-words-explanation
+  title: Marks, words and the explanation box
+  complexity: medium
+  depends_on:
+  - rt-30-brief-a-marks
+  release: b
+  increment: V2
+  status: pending
+- id: rt-50-what-you-worked-with
+  title: '"What you worked with" on today''s timeline'
+  complexity: high
+  depends_on:
+  - rt-48-spans
+  - rt-49-marks-words-explanation
+  - rt-31-brief-b-years-and-trays
+  - rt-39a-small-made-up-career
+  release: b
+  increment: V2
+  status: pending
+- id: rt-51-one-state-held-edges-silent
+  title: One state; held edges silent in every reader
+  complexity: medium
+  depends_on:
+  - rt-27a-auto-accept-tables
+  release: b
+  increment: V3
+  status: pending
+- id: rt-52-owner-reads-tell-taken-in
+  title: The owner's reads tell taken in from yes
+  complexity: medium
+  depends_on:
+  - rt-51-one-state-held-edges-silent
+  - rt-62-distinct-sources
+  - rt-46b-tie-suggest-yes-take-back
+  release: c
+  increment: V6
+  status: pending
+- id: rt-53-doors-tell-taken-in
+  title: The doors tell taken in from yes
+  complexity: high
+  depends_on:
+  - rt-51-one-state-held-edges-silent
+  - rt-42-copy-knows-original
+  release: c
+  increment: V6
+  status: pending
+- id: rt-54a-paper-hold-and-gate
+  title: 'A paper can be held: the hold and its gate'
+  complexity: medium
+  depends_on:
+  - rt-40b-format-10
+  - rt-45-marker-word
+  release: b
+  increment: V4
+  status: pending
+- id: rt-54b-papers-held-by-words
+  title: Papers held by their words
+  complexity: medium
+  depends_on:
+  - rt-54a-paper-hold-and-gate
+  release: b
+  increment: V4
+  status: pending
+- id: rt-55-held-papers-on-add
+  title: Held papers, on Add and on the opened paper
+  complexity: low
+  depends_on:
+  - rt-54a-paper-hold-and-gate
+  - rt-32-brief-i-hold-and-way-back
+  - rt-101-routes-and-api-folders
+  release: b
+  increment: V4
+  status: pending
+- id: rt-56-group-once-one-page
+  title: Group once, read one page
+  complexity: medium
+  depends_on:
+  - rt-29-release-a
+  release: b
+  increment: V4
+  status: pending
+- id: rt-57-heading-rule
+  title: The heading rule, checked by code
+  complexity: medium
+  depends_on:
+  - rt-46a-tie-without-write
+  release: b
+  increment: V5
+  status: pending
+- id: rt-58-reading-asks-for-ties
+  title: The reading asks where a thing was used
+  complexity: high
+  depends_on:
+  - rt-57-heading-rule
+  - rt-54a-paper-hold-and-gate
+  - rt-56-group-once-one-page
+  - rt-46b-tie-suggest-yes-take-back
+  release: b
+  increment: V5
+  status: pending
+- id: rt-59-reading-again
+  title: Reading again
+  complexity: medium
+  depends_on:
+  - rt-58-reading-asks-for-ties
+  release: d
+  increment: V10
+  status: pending
+- id: rt-60-release-b
+  title: 'Release (b): check, fixed answers, note, `feat!`'
+  complexity: medium
+  depends_on:
+  - rt-44-way-back-in-settings
+  - rt-47-tie-no-and-forget
+  - rt-50-what-you-worked-with
+  - rt-51-one-state-held-edges-silent
+  - rt-54b-papers-held-by-words
+  - rt-55-held-papers-on-add
+  - rt-58-reading-asks-for-ties
+  release: b
+  increment: V5
+  status: pending
+- id: rt-61-release-b-own-twin
+  title: Release (b) on the owner's own twin
+  complexity: medium
+  depends_on:
+  - rt-60-release-b
+  release: b
+  increment: V5
+  status: pending
+- id: rt-62-distinct-sources
+  title: Distinct sources, one function
+  complexity: high
+  depends_on:
+  - rt-56-group-once-one-page
+  release: c
+  increment: V6
+  status: pending
+- id: rt-63-ties-on-job-card
+  title: Ties and ends on the job card
+  complexity: high
+  depends_on:
+  - rt-62-distinct-sources
+  - rt-47-tie-no-and-forget
+  - rt-58-reading-asks-for-ties
+  release: c
+  increment: V7
+  status: pending
+- id: rt-64a-what-is-a-conflict
+  title: What is a conflict
+  complexity: medium
+  depends_on: []
+  release: c
+  increment: V7
+  status: pending
+- id: rt-64b-question-and-answer
+  title: The question, and its answer
+  complexity: medium
+  depends_on:
+  - rt-64a-what-is-a-conflict
+  - rt-63-ties-on-job-card
+  - rt-101-routes-and-api-folders
+  release: c
+  increment: V7
+  status: pending
+- id: rt-66-passes-for-ties
+  title: Passes for ties and every kind
+  complexity: high
+  depends_on:
+  - rt-27b-auto-accept-engine
+  - rt-52-owner-reads-tell-taken-in
+  - rt-53-doors-tell-taken-in
+  - rt-63-ties-on-job-card
+  release: d
+  increment: V8
+  status: pending
+- id: rt-67-undo-that-holds
+  title: Undo that holds; take it in again
+  complexity: high
+  depends_on:
+  - rt-66-passes-for-ties
+  release: d
+  increment: V8
+  status: pending
+- id: rt-68-linkedin-positions
+  title: LinkedIn positions, volunteering, projects
+  complexity: medium
+  depends_on:
+  - rt-26-rest-of-linkedin
+  - rt-41-employer-edges
+  release: d
+  increment: V9
+  status: pending
+- id: rt-69-website-list-and-limits
+  title: 'The owner''s website: list and limits'
+  complexity: high
+  depends_on:
+  - rt-62-distinct-sources
+  - rt-101-routes-and-api-folders
+  release: after-d
+  increment: V10+
+  status: pending
+- id: rt-70-website-pages-ticked
+  title: The website's pages, ticked and taken
+  complexity: medium
+  depends_on:
+  - rt-69-website-list-and-limits
+  - rt-33-brief-c-read-my-papers
+  - rt-74-read-my-papers
+  release: after-d
+  increment: V10+
+  status: pending
+- id: rt-71a-certificate-paper-and-version
+  title: 'Certificates: the paper itself, one or two, the version'
+  complexity: medium
+  depends_on:
+  - rt-58-reading-asks-for-ties
+  - rt-63-ties-on-job-card
+  release: d
+  increment: V9
+  status: pending
+- id: rt-71b-certificate-typed
+  title: A certificate typed by the owner
+  complexity: low
+  depends_on:
+  - rt-71a-certificate-paper-and-version
+  - rt-101-routes-and-api-folders
+  release: after-d
+  increment: V10+
+  status: pending
+- id: rt-72a-notes-give-ties
+  title: Notes give ties
+  complexity: low
+  depends_on:
+  - rt-58-reading-asks-for-ties
+  release: d
+  increment: V9
+  status: pending
+- id: rt-72b-spoken-words-give-ties
+  title: Interview answers and own turns give ties
+  complexity: medium
+  depends_on:
+  - rt-72a-notes-give-ties
+  release: after-d
+  increment: V10+
+  status: pending
+- id: rt-73-reading-all-in-server
+  title: Reading all papers, in the server
+  complexity: high
+  depends_on:
+  - rt-59-reading-again
+  - rt-62-distinct-sources
+  - rt-66-passes-for-ties
+  - rt-101-routes-and-api-folders
+  release: d
+  increment: V10
+  status: pending
+- id: rt-74-read-my-papers
+  title: Read my papers, on Add and Home
+  complexity: high
+  depends_on:
+  - rt-73-reading-all-in-server
+  - rt-33-brief-c-read-my-papers
+  - rt-55-held-papers-on-add
+  release: d
+  increment: V10
+  status: pending
+- id: rt-75-release-d-check
+  title: 'Release (d): the D44 check'
+  complexity: medium
+  depends_on:
+  - rt-28b-auto-switch-opens-passes
+  - rt-05-tray
+  - rt-39b-rich-made-up-career
+  - rt-68-linkedin-positions
+  - rt-71a-certificate-paper-and-version
+  - rt-72a-notes-give-ties
+  - rt-74-read-my-papers
+  release: d
+  increment: V10
+  status: pending
+- id: rt-76-release-d-own-twin
+  title: Release (d) on the owner's own twin
+  complexity: medium
+  depends_on:
+  - rt-75-release-d-check
+  release: d
+  increment: V10
+  status: pending
+- id: rt-77-owners-test
+  title: The owner's test
+  complexity: low
+  depends_on:
+  - rt-76-release-d-own-twin
+  release: d
+  increment: V10
+  status: pending
+- id: rt-78-opened-tree
+  title: '`opened`: the tree under a job'
+  complexity: high
+  depends_on:
+  - rt-52-owner-reads-tell-taken-in
+  - rt-101-routes-and-api-folders
+  release: slice-2
+  increment: V11
+  status: pending
+- id: rt-79-page-widened
+  title: The page with its margin, widened
+  complexity: high
+  depends_on:
+  - rt-35-brief-e-page-with-margin
+  - rt-49-marks-words-explanation
+  - rt-18-career-cards
+  release: slice-2
+  increment: V11
+  status: pending
+- id: rt-80-drawn-timeline-opened-job
+  title: The drawn timeline with the opened job
+  complexity: high
+  depends_on:
+  - rt-78-opened-tree
+  - rt-79-page-widened
+  - rt-05-tray
+  release: slice-2
+  increment: V11
+  status: pending
+- id: rt-81-opened-other-pieces
+  title: Opened project, client, technology, certificate
+  complexity: medium
+  depends_on:
+  - rt-80-drawn-timeline-opened-job
+  release: slice-2
+  increment: V11
+  status: pending
+- id: rt-82-record-jobs-projects-technologies
+  title: 'Record: Jobs, Projects, Technologies'
+  complexity: high
+  depends_on:
+  - rt-79-page-widened
+  - rt-78-opened-tree
+  - rt-37-brief-g-record
+  release: slice-2
+  increment: V12
+  status: pending
+- id: rt-104-certificates-in-record
+  title: 'Certificates in Record: version, paper, giver'
+  complexity: medium
+  depends_on:
+  - rt-82-record-jobs-projects-technologies
+  - rt-71a-certificate-paper-and-version
+  release: slice-2
+  increment: V12
+  status: pending
+- id: rt-83-questions-on-home
+  title: Questions on Home and on the opened page
+  complexity: medium
+  depends_on:
+  - rt-64b-question-and-answer
+  - rt-36-brief-f-job-card-and-questions
+  - rt-80-drawn-timeline-opened-job
+  release: slice-2
+  increment: V13
+  status: pending
+- id: rt-84-two-names-one
+  title: Two names that are one, in the record
+  complexity: high
+  depends_on:
+  - rt-67-undo-that-holds
+  release: slice-2
+  increment: V13
+  status: pending
+- id: rt-85-say-where-and-join-forms
+  title: Say where, and These two are one
+  complexity: medium
+  depends_on:
+  - rt-84-two-names-one
+  - rt-81-opened-other-pieces
+  - rt-38-brief-h-forms-judging-settings
+  release: slice-2
+  increment: V13
+  status: pending
+- id: rt-86-judging
+  title: Judging what was taken in
+  complexity: high
+  depends_on:
+  - rt-28b-auto-switch-opens-passes
+  - rt-38-brief-h-forms-judging-settings
+  - rt-07-switches
+  release: slice-2
+  increment: V14
+  status: pending
+- id: rt-87-home-and-settings-as-drawn
+  title: Home and Settings as drawn, with the own button
+  complexity: high
+  depends_on:
+  - rt-28b-auto-switch-opens-passes
+  - rt-38-brief-h-forms-judging-settings
+  release: slice-2
+  increment: V14
+  status: pending
+- id: rt-88-slice-2-out
+  title: Slice 2 out, and on the owner's twin
+  complexity: medium
+  depends_on:
+  - rt-81-opened-other-pieces
+  - rt-104-certificates-in-record
+  - rt-83-questions-on-home
+  - rt-85-say-where-and-join-forms
+  - rt-86-judging
+  - rt-87-home-and-settings-as-drawn
+  - rt-103-certificate-typed-screen
+  release: slice-2
+  increment: V14
+  status: pending
+- id: rt-89-llama-server-packed
+  title: '`llama-server` and the model in the package'
+  complexity: high
+  depends_on: []
+  release: slice-3
+  increment: V15
+  status: pending
+- id: rt-90-papers-in-passages
+  title: Papers searchable in passages
+  complexity: medium
+  depends_on:
+  - rt-54b-papers-held-by-words
+  release: slice-3
+  increment: V16
+  status: pending
+- id: rt-91-mnemosyne-packed
+  title: Mnemosyne pinned and packed
+  complexity: medium
+  depends_on: []
+  release: slice-3
+  increment: V17
+  status: pending
+- id: rt-92-own-layers
+  title: The app runs its own layers
+  complexity: high
+  depends_on:
+  - rt-89-llama-server-packed
+  - rt-91-mnemosyne-packed
+  release: slice-3
+  increment: V17
+  status: pending
+- id: rt-93-meaning-by-itself
+  title: Search by meaning by itself
+  complexity: high
+  depends_on:
+  - rt-92-own-layers
+  - rt-90-papers-in-passages
+  - rt-87-home-and-settings-as-drawn
+  - rt-101-routes-and-api-folders
+  release: slice-3
+  increment: V17
+  status: pending
+- id: rt-94-forget-rebuilds-layers
+  title: Forget and hold rebuild the layers
+  complexity: medium
+  depends_on:
+  - rt-92-own-layers
+  release: slice-3
+  increment: V17
+  status: pending
+- id: rt-95-slice-3-out
+  title: Slice 3 out, and on the owner's twin
+  complexity: medium
+  depends_on:
+  - rt-93-meaning-by-itself
+  - rt-94-forget-rebuilds-layers
+  release: slice-3
+  increment: V17
+  status: pending
+- id: rt-96-script-writes-gguf
+  title: The training script writes the GGUF
+  complexity: medium
+  depends_on: []
+  release: voice
+  increment: V18
+  status: pending
+- id: rt-97-voice-file
+  title: The voice file, checked and added
+  complexity: high
+  depends_on:
+  - rt-89-llama-server-packed
+  - rt-96-script-writes-gguf
+  - rt-38-brief-h-forms-judging-settings
+  - rt-101-routes-and-api-folders
+  release: voice
+  increment: V18
+  status: pending
+- id: rt-98-replies-in-own-voice
+  title: Replies worded by the owner's model
+  complexity: high
+  depends_on:
+  - rt-97-voice-file
+  - rt-102-brief-j-voice-reply
+  release: voice
+  increment: V19
+  status: pending
+- id: rt-99-forget-turns-voice-off
+  title: Forgetting turns a voice off
+  complexity: medium
+  depends_on:
+  - rt-97-voice-file
+  release: voice
+  increment: V19
+  status: pending
+- id: rt-100-voice-trained-and-judged
+  title: The owner's voice, trained and judged
+  complexity: medium
+  depends_on:
+  - rt-98-replies-in-own-voice
+  - rt-99-forget-turns-voice-off
+  release: voice
+  increment: V19
+  status: pending
+- id: rt-101-routes-and-api-folders
+  title: A folder for routes, a folder for their types
+  complexity: low
+  depends_on: []
+  release: b
+  increment: V1
+  status: pending
+- id: rt-102-brief-j-voice-reply
+  title: 'Brief J: a reply in the owner''s own words'
+  complexity: medium
+  depends_on:
+  - rt-30-brief-a-marks
+  release: voice
+  increment: V19
+  status: pending
+- id: rt-103-certificate-typed-screen
+  title: A certificate typed by the owner, on the screen
+  complexity: low
+  depends_on:
+  - rt-71b-certificate-typed
+  - rt-38-brief-h-forms-judging-settings
+  - rt-104-certificates-in-record
+  release: slice-2
+  increment: V12
+  status: pending

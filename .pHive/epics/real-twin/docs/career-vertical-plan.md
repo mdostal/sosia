@@ -1,14 +1,13 @@
 # Vertical plan: the career is in the twin
 
-31 December 2026, second version: brought in line with the [architect's review of this plan](career-architect-plan-review.md), taken over as D71 to D77. Epic `real-twin`. It cuts [career-horizontal-plan](career-horizontal-plan.md) (layers L1 to L16) into increments that each leave the app working. Fixed: the order of D43 as D73 changed it, the releases (a) to (d) of D60 with D74 and D75, D64, D65; then slice 2, slice 3 and the voice. "Item" and "S" numbers are the [security review](career-security-review.md)'s; † is a starting value (D67), tested and tuned by its story; the 0.5 s for an opened job and for a find, and the slow paragraph of the voice, are this plan's own. Made-up names only.
+31 December 2026, second version: brought in line with the [architect's review of this plan](career-architect-plan-review.md), taken over as D71 to D77, and with D78 to D81. Epic `real-twin`. It cuts [career-horizontal-plan](career-horizontal-plan.md) (layers L1 to L16) into increments that each leave the app working. Fixed: the order of D43 as D73 changed it, the releases (a) to (d) of D60 with D74 and D75, D64, D65; then slice 2, slice 3 and the voice. "Item" and "S" numbers are the [security review](career-security-review.md)'s; † is a starting value (D67), tested and tuned by its story; the 0.5 s for an opened job and for a find, and the slow paragraph of the voice, are this plan's own. Made-up names only.
 
 ## 1. Slicing strategy
 
-- **Increments:** 20 (V0 to V19), one group that follows (d) when ready, and a design track. **Stories:** 79 new (rt-29 to rt-101; ten of them made by splits and carrying a letter), rt-26, rt-27 and rt-28 with story files (rt-27 and rt-28 as two pull requests each), and rt-05, rt-07, rt-16, rt-18 extended. rt-65 is joined into rt-18 and rt-12 into rt-87 (D76).
+- **Increments:** 20 (V0 to V19), one group that follows (d) when ready, and a design track. **Stories:** 82 new (rt-29 to rt-104; ten of them made by splits and carrying a letter), rt-26, rt-27 and rt-28 with story files (rt-27 and rt-28 as two pull requests each), and rt-05, rt-07, rt-18 extended; what is left of rt-16, its part in Record, is the new rt-104, because old stories wait for rt-16 as it was built. rt-65 is joined into rt-18 and rt-12 into rt-87 (D76).
 - **What a slice is here:** one step of D43, cut across the twin file, the claim, the readers, a route and a screen, merged to dev and working. A release gathers steps: (a) before, (b) after step 4, (c) after step 6, (d) after step 9.
 - **The first slice that proves the idea is V2:** one tie, handed in by a test, puts one technology into the years of its job on today's timeline. No model, no card, no pass.
-- **Order inside slice 1:** held edges are silent in every reader (V3) and papers can be held (V4) before a paper is read for ties (V5); sources are counted honestly and the doors tell a taken-in edge apart (V6) before a pass can make one (V8); one yes takes a job (V7); then the sources (V9) and the one press that reads all (V10).
-- **What (b) does not wait for** (D74): rt-05, rt-59, rt-52 and rt-53. What (d) does not wait for (D75): the website's list, the typed certificate, interview answers and own turns.
+- **Order inside slice 1:** held edges are silent in every reader (V3) and papers can be held (V4) before a paper is read for ties (V5); sources are counted honestly and the doors tell a taken-in edge apart (V6) before a pass can make one (V8); one yes takes a job (V7); then the sources (V9) and the one press that reads all (V10). **What (b) does not wait for** (D74): rt-59, rt-52 and rt-53; rt-05 goes out with (c) (D79). What (d) does not wait for (D75): the website's list, the typed certificate, interview answers and own turns.
 - **Screens wait for briefs; data does not** (D31). **A story is one pull request**, under about 800 changed lines, `tdd` when it changes code. A design story runs `/plugin-hive:design` and `/plugin-hive:design-review`. A live story is done by the planner on the owner's own twin, with a checked backup first and counts only in its report.
 - **Side by side** (D77): rt-101 first makes `src/app/routes/` (one file per group of routes, one line in `src/app/server.ts`) and `web/src/api/` (types per route). A new screen part is its own file under `web/src/parts/`. Each story writes one paragraph under its own heading in `docs/ARCHITECTURE.md`; the release story writes `CHANGELOG.md`. The file queues are in section 3.
 
@@ -24,20 +23,20 @@
 ### V1. Step 1: every job names its employer; the twin can go back (formats 9 and 10)
 
 - **Works after:** on an upgraded made-up twin each role, project and result that named an employer has its edge, shown on today's timeline and Record; `sosia upgrade back` puts the old file back and says what is lost.
-- **Stories:** rt-101, rt-40a, rt-43 (all three start now), rt-27a, rt-40b, rt-42, rt-41, rt-45, rt-44. **Layers and files:** L1 `src/home.ts`, `src/upgrade.ts`, new `src/upgrade-back.ts`, `src/cli.ts`; L3 `src/record.ts` (`acceptOne`, `moveEmployer`); L4 `src/for-others.ts`, `src/sides.ts`, `src/held.ts`, `src/__tests__/held-fixture.ts`; L8 new `src/app/routes/`, `web/src/api/`; L9 `web/src/screens/Settings.tsx` (rt-44).
+- **Stories:** rt-101, rt-40a, rt-43 (all three start now), rt-27a, rt-40b, rt-42, rt-41, rt-45, rt-44. **Layers and files:** L1 `src/home.ts`, `src/upgrade.ts`, new `src/upgrade-back.ts`, new `src/employer-edges.ts`, `src/cli.ts`; L3 `src/record.ts` (`acceptOne`, `moveEmployer`); L4 `src/for-others.ts`, `src/sides.ts`, `src/held.ts`, `src/__tests__/held-fixture.ts`; L8 new `src/app/routes/`, `web/src/api/`; L9 `web/src/screens/Settings.tsx` (rt-44).
 - **Waits for:** V0 out, then rt-27a (9 before 10); rt-42 merges before rt-41, or a private piece reaches a neighbour by its copy; brief I for rt-44.
 - **Not yet:** ties, spans, the engine of passes (rt-27b). Format 10 may grow until (b); then its tables and claim shapes are frozen (D71).
-- **Verified by:** an SQL test per table of D71; rt-64b's and rt-67's criteria walked through the columns on paper; upgrade from 8 and 9 with every yes kept and dates unchanged; a stop at every step; the old app refuses the new file; copies asked as a neighbour, in the public copy and per side after the original changed; the marker word through all ten held states.
+- **Verified by:** an SQL test per table of D71; rt-64b's and rt-67's criteria walked through the columns on paper; upgrade from 8 and 9 with every yes kept and dates unchanged; a stop at every step; the old app refuses the new file; copies asked as a neighbour, in the public copy and per side after the original changed; the marker word through all ten held states; the badge of Waiting is the same before and after the upgrade; after going back a mark stops every upgrade until the owner asks (D81).
 - **Limits:** items 3, 4, 7, 10; item 14 for the way-back route (this computer only). **Commit:** "feat!: format 10, each job has its employer edge". **Size:** large (9 stories, 4 of them small).
 
 ### V2. Step 2: one tie, by hand, on today's timeline (the proof)
 
-- **Works after:** a test hands in "this technology was used in this role"; after a yes it stands in the role's years under "What you worked with", with "from your time at …"; no, take back and forget each leave every table as before. The small made-up career (two early jobs, three papers, one hostile) opens behind a flag.
+- **Works after:** a test hands in "this technology was used in this role"; after a yes it stands in the role's years under "What you worked with", with "from your time at …"; no, take back and forget each leave every table as before. A skill with a tie leaves "What came up". The small made-up career (two early jobs, three papers, one hostile) opens behind a flag.
 - **Stories:** rt-46a, rt-39a (both start now), rt-46b, rt-47, rt-48, rt-49, rt-50. **Layers and files:** L3 new `src/ties.ts`, `src/record.ts`, `src/suggestion-refusals.ts`, `src/forget-twin.ts`, `src/forget.ts`, `src/owner.ts` and `src/review.ts` (ties left out); L7 new `src/spans.ts`, `src/app/routes/spans.ts`; L9 new `web/src/parts/Explain.tsx`, `YearsOfUse.tsx`, `Marks.tsx`, `states.ts`, `Timeline.tsx`; L13 `src/demo.ts`.
 - **Waits for:** V1; rt-56 before rt-46b (grouping must be fast before ties); briefs A and B for rt-49 and rt-50.
 - **Not yet:** a paper that makes a tie; an answer to a tie on a screen (V7); the trays (rt-05, after (b)).
 - **Verified by:** one table test comparing every table before and after suggest, yes, take back; no, then the same pair from a second paper (seen) and another job (added); yes, then forget; a role made by a yes, a tie, the role taken back, no orphan evidence; an old `practiced_in` edge gets no second one. Playwright at 1440 and 390: the technology in its job's years, not at the year of a talk.
-- **Limits:** S8: spans 0.2 s, timeline with waiting spans 0.5 s; S7 (now in rt-47): forget with ties and three backups in 5 s, progress per backup; item 10; item 14 for `/api/spans`. **Commit:** "feat: a tie puts a technology into the years of its work". **Size:** large (7 stories).
+- **Limits:** each span carries its number of distinct sources and a link to its paper, waiting ties too (D79); S8: spans 0.2 s, timeline with waiting spans 0.5 s; S7 (now in rt-47): forget with ties and three backups in 5 s, progress per backup; item 10; item 14 for `/api/spans`. **Commit:** "feat: a tie puts a technology into the years of its work". **Size:** large (7 stories).
 
 ### V3. Step 3, the part before (b): one state, and held edges silent everywhere
 
@@ -48,15 +47,15 @@
 
 ### V4. Step 3b: a paper can be held; lists stay fast
 
-- **Works after:** the opened paper says held or not, and the owner holds or frees it there; code holds health, legal, tax and other people's papers by their words; a paper not yet looked at is given to no reading; a held paper is in no tie, card, span or search. Waiting reads only its page.
-- **Stories:** rt-56, rt-54a, rt-54b, rt-55. **Layers and files:** L4 new `src/paper-hold.ts`, `src/held.ts`, `src/recording-hold.ts`; L5 `src/material/read-all.ts` (`toRead`), `src/material/suggest.ts` (check before each part is sent); L6 `src/career-cards.ts`; L7 `src/owner.ts` (`listWaiting`), `src/review.ts`; L8 `src/app/routes/papers.ts`; L9 new `web/src/parts/PaperHold.tsx`, `SourcePanel.tsx`.
-- **Waits for:** V0 for rt-56; rt-40b and rt-45 for rt-54a; brief I for rt-55. **Not yet:** holding on Add and the list of what would be sent (rt-74).
+- **Works after:** the opened paper says held or not, and the owner holds or frees it there; Add lists the held papers with the reason of each and "Let it go"; code holds health, legal, tax and other people's papers by their words; a paper not yet looked at is given to no reading; a held paper is in no tie, card, span or search. Waiting reads only its page.
+- **Stories:** rt-56, rt-54a, rt-54b, rt-55. **Layers and files:** L4 new `src/paper-hold.ts`, `src/held.ts`, `src/recording-hold.ts`; L5 `src/material/read-all.ts` (`toRead`), `src/material/suggest.ts` (check before each part is sent); L6 `src/career-cards.ts`; L7 `src/owner.ts` (`listWaiting`), `src/review.ts`; L8 `src/app/routes/papers.ts`; L9 new `web/src/parts/PaperHold.tsx`, `SourcePanel.tsx`, `Add.tsx`.
+- **Waits for:** V0 for rt-56; rt-40b and rt-45 for rt-54a; brief I for rt-55. **Not yet:** the list of what would be sent before "Read my papers" (rt-74).
 - **Verified by:** the marker word with the paper holds added; no row means "not looked at" and `toRead` gives none out (D69); an unsure paper is held and can be freed; a quote of a held paper is held and let go with it (`held_evidence.source`).
 - **Limits:** item 1; S6: 50 rows in 0.5 s at 30,000 waiting, ties skipped in SQL; S1: cards 1 s, next question 1 s; item 14. **Commit:** "feat: a paper can be held, and nothing held is read". **Size:** medium.
 
 ### V5. Step 4, and release (b): a paper read gives `?` bars
 
-- **Works after:** one paper read (one by one, from Add) asks where each technology was used; ties wait, drawn with `?` over the years of their job. A certificate's skills come as today. Release (b) goes out: formats 9 and 10, one `feat!`, one yes of the owner.
+- **Works after:** one paper read (one by one, from Add) asks where each technology was used; ties wait, drawn with `?` over the years of their job, and the group says in words that this version cannot take an answer yet. A certificate's skills come as today. Release (b) goes out: formats 9 and 10, one `feat!`, one yes of the owner.
 - **Stories:** rt-57, rt-58, rt-60, rt-61. **Layers and files:** L3 new `src/tie-heading.ts`; L5 `src/material/suggest.ts`; L13 `web/e2e/release-b.spec.ts` with the fixed answers; L14 `CHANGELOG.md`; L15.
 - **Waits for:** V1 to V4 merged, with the screens of rt-44, rt-50 and rt-55 (briefs A, B, I). **Not yet:** an answer to a tie; the trays; reading again by the table (rt-59); passes.
 - **Verified by:** the heading rows (skills list under the last job, two columns, a table, a page break); the hostile paper gets no tie in; the mark carries the reading's version; release check (b): one paper read with a fixed answer gives `?` bars at two early jobs, at 1440 and 390. Live (rt-61): backup checked, the owner's yes, upgrade, counts before and after, held papers counted, a few papers read.
@@ -72,10 +71,10 @@
 
 ### V7. Step 6, and release (c): one yes for a job
 
-- **Works after:** Waiting shows three job cards; every undisputed line is ticked, a line with one source says so; one yes takes the ticked lines, ends before ties; a disputed line has its question. A certificate's skills are now ties, ticked under it. The `?` bars of that job lose their `?`, and undo brings them back.
-- **Stories:** rt-64a (starts now), rt-63, rt-64b, rt-18 (with the check and note of release (c)). **Layers and files:** L6 `src/career-cards.ts`, new `src/conflicts.ts`, new `src/questions.ts`; L5 `src/certificates.ts` (D37); L8 `src/app/routes/questions.ts`; L9 new `web/src/parts/JobCard.tsx`, `Question.tsx`, `Waiting.tsx`; L13 `web/e2e/release-c.spec.ts`.
-- **Waits for:** V5, rt-62; briefs A, E, F for rt-18. **Not yet:** passes; questions on Home; joining two spellings.
-- **Verified by:** every tie has a card (employer, giver, "No employer named"); the D30 table row by row in one function; an answer can be "later"; release check (c): one yes on the card takes the `?` away and undo brings it back.
+- **Works after:** Waiting shows three job cards; every undisputed line is ticked, a line with one source says so; one yes takes the ticked lines, ends before ties; a disputed line has its question. A certificate's skills are now ties, ticked under it. The `?` bars of that job lose their `?`, and undo brings them back. A `?` leads to its job card, which has an address; what stands on a card is no row of its own and is not counted in the badge. The trays go out with it.
+- **Stories:** rt-64a (starts now), rt-63, rt-64b, rt-18 (with the check and note of release (c)). **Layers and files:** L6 `src/career-cards.ts`, new `src/conflicts.ts`, new `src/questions.ts`; L5 `src/certificates.ts` (D37); L8 `src/app/routes/questions.ts`; L9 new `web/src/parts/Page.tsx` (the page with its margin, built once), `JobCard.tsx`, `Question.tsx`, `Waiting.tsx`; L13 `web/e2e/release-c.spec.ts`.
+- **Waits for:** V5, rt-62, rt-05; briefs A, E, F for rt-18. **Not yet:** passes; questions on Home; joining two spellings.
+- **Verified by:** every tie has a card (employer, giver, "No employer named"); the D30 table row by row in one function; an answer can be "later"; release check (c): one yes on the card takes the `?` away and undo brings it back; the sentence of (b), "cannot take your answer yet", is gone.
 - **Limits:** S1: 20 lines answered in 2 s, cards 1 s; S2: one job with 1,000 overlapping date ranges under 1 s; item 14. **Commit:** "feat: one yes for a job, with its questions". **Size:** large.
 
 ### V8. Step 7: passes open, with their log, undo and switch
@@ -112,13 +111,13 @@
 ### V11. Slice 2a: a job opened on the drawn timeline
 
 - **Works after:** the timeline has employer rows as approved; a job opens under its row as a page with its margin, each line with its source numbers; pointing, focus and press say the same on every row; `years-from` answers "why these years".
-- **Stories:** rt-78, rt-79, rt-80, rt-81. **Layers and files:** L7 new `src/opened.ts`, `src/app/routes/opened.ts`; L9 new `web/src/parts/Page.tsx`, `Timeline.tsx`, `web/src/motion.css`.
+- **Stories:** rt-78, rt-79, rt-80, rt-81. **Layers and files:** L7 new `src/opened.ts`, `src/app/routes/opened.ts`; L9 `web/src/parts/Page.tsx` (widened from rt-18's), `Timeline.tsx`, `web/src/motion.css`.
 - **Waits for:** release (d); briefs E and A. **Verified by:** screen tests at 390, 1100, 1440, light and dark, keys and reader; one count of held pieces per opened fact; `visual-qa` and Ariadne. **Limits:** items 9, 14; the opened job in 0.5 s†. **Commit:** "feat: a job opened, with where it is written". **Size:** large.
 
 ### V12. Slice 2b: a useful Record
 
-- **Works after:** Record has Jobs, Projects and Technologies with distinct-source counts and filters; a certificate shows version, giver and "The certificate itself is not on file".
-- **Stories:** rt-82, rt-16. **Layers and files:** L9 `web/src/screens/Record.tsx`. **Waits for:** V11; brief G. **Verified by:** 60 jobs and projects, empty filter, nothing found; `design-review`. **Limits:** 50 rows and Show more. **Commit:** "feat: Record by job, project and technology". **Size:** medium.
+- **Works after:** Record has Jobs, Projects and Technologies with distinct-source counts and filters; a certificate shows version, giver and "The certificate itself is not on file", and the owner can type one in a form.
+- **Stories:** rt-82, rt-104, rt-103. **Layers and files:** L9 `web/src/screens/Record.tsx`. **Waits for:** V11; brief G. **Verified by:** 60 jobs and projects, empty filter, nothing found; `design-review`. **Limits:** 50 rows and Show more. **Commit:** "feat: Record by job, project and technology". **Size:** medium.
 
 ### V13. Slice 2c: questions, Say where, and two names that are one
 
@@ -159,13 +158,13 @@
 ### V19. Voice b: replies in the owner's own words
 
 - **Works after:** a chat reply is thought by the owner's Claude and worded by their own model, paragraph by paragraph; plain text is one press away; a forget turns the voice off and Settings says why. Blind cards judge it.
-- **Stories:** rt-98, rt-99, rt-100. **Layers and files:** L12 `src/app/chats.ts`, `src/model/on-this-computer.ts`, `src/check.ts`, `src/forget.ts`; L9 `web/src/screens/Chat.tsx`.
-- **Waits for:** V18. **Verified by:** rewrites built to break facts stay plain; addresses and "not on file" come back word for word; a crash gives plain; the GPU is left alone while other work runs. Live (rt-100): trained by the planner on writing already cleared, counts only; the owner judges by cards.
+- **Stories:** rt-102 (brief J), rt-98, rt-99, rt-100. **Layers and files:** L12 `src/app/chats.ts`, `src/model/on-this-computer.ts`, `src/check.ts`, `src/forget.ts`; L9 `web/src/screens/Chat.tsx`.
+- **Waits for:** V18; brief J for rt-98. **Verified by:** rewrites built to break facts stay plain; addresses and "not on file" come back word for word; a crash gives plain; the GPU is left alone while other work runs. Live (rt-100): trained by the planner on writing already cleared, counts only; the owner judges by cards.
 - **Limits:** item 13; a paragraph that takes too long stays plain†. **Commit:** "feat: replies worded by the owner's own voice". **Size:** large.
 
 ### Design track (beside everything)
 
-Order: A (begun); then B, I, C, D and E together; then F and G; then H, the voice field and the Search block first. One design story each (rt-30 to rt-38), by the ui-designer. Release (b) needs A, B, I. Release (c) needs E and F. Release (d) needs C and D.
+Order: A (begun); then B, I, C, D and E together; then F and G; then H, the voice field and the Search block first; J before rt-98. One design story each (rt-30 to rt-38, rt-102), by the ui-designer, each with a release (D79): (b) A, B, I; (c) E, F; (d) C, D; slice 2 G, H; voice J. The additions to B, C, D, F and H of [career-ui-plan-review](career-ui-plan-review.md), part 5, go into the briefs before they are given out, and its parts 3 and 4 into the screen stories word for word.
 
 ## 3. What can run at the same time
 
@@ -178,9 +177,9 @@ Lanes own their files. Two stories of one lane never run together; lanes do.
 | State | rt-45, rt-42, rt-54a, rt-54b; rt-51; then rt-52 beside rt-53 | `src/held.ts`, `src/recording-hold.ts`, `src/paper-hold.ts`, `src/state.ts` |
 | Reading | rt-58, rt-73; rt-68, rt-71a, rt-72a beside each other; later rt-69, rt-72b | `src/material/linkedin.ts`, `page.ts`, `notes.ts`, `read-all.ts`, `src/interview/read.ts` |
 | Cards | rt-56, rt-62, rt-27b, rt-63, rt-64b, rt-66, rt-67, later rt-86 | `src/distinct-sources.ts`, `src/questions.ts`, `src/auto-accept.ts`, `src/hardly-shown.ts` |
-| Window | one story per screen file at a time: `Timeline.tsx` rt-50, rt-05, rt-80; `Add.tsx` rt-74, rt-70; `Waiting.tsx` rt-18, rt-28a; `Settings.tsx` rt-44, rt-28b, rt-87, rt-93, rt-97; `Home.tsx` rt-28b, rt-74, rt-83, rt-87; `SourcePanel.tsx` rt-55 | each its own new part; rt-49 alone writes `Marks.tsx`, `states.ts`, `Explain.tsx` |
+| Window | one story per screen file at a time: `Timeline.tsx` rt-50, rt-05, rt-80; `Add.tsx` rt-55, rt-74, rt-70; `Record.tsx` rt-82, rt-104, rt-103; `Waiting.tsx` rt-18, rt-28a; `Settings.tsx` rt-44, rt-28b, rt-87, rt-93, rt-97; `Home.tsx` rt-28b, rt-74, rt-83, rt-87; `SourcePanel.tsx` rt-55 | each its own new part; rt-49 alone writes `Marks.tsx`, `states.ts`, `Explain.tsx` |
 | Made-up | rt-39a, rt-60, rt-39b, rt-75 | `src/demo.ts`, `web/e2e/release-*.spec.ts` |
-| Packing, Voice, Design | rt-89, rt-91, rt-92, rt-94; rt-96 to rt-99; rt-30 to rt-38 | `vendor/`, `scripts/package*`, `src/layers/`, `src/meaning.ts`; `training/`, `src/voice/file.ts`, `src/app/chats.ts`; `.pHive/design/`, `.pHive/brand/motion.yaml` |
+| Packing, Voice, Design | rt-89, rt-91, rt-92, rt-94; rt-96 to rt-99; rt-30 to rt-38, rt-102 | `vendor/`, `scripts/package*`, `src/layers/`, `src/meaning.ts`; `training/`, `src/voice/file.ts`, `src/app/chats.ts`; `.pHive/design/`, `.pHive/brand/motion.yaml` |
 
 **File queues** (a file two lanes meet in; one story at a time, in this order):
 
@@ -196,6 +195,7 @@ Lanes own their files. Two stories of one lane never run together; lanes do.
 | `src/for-others.ts` | rt-42, rt-51, rt-53 |
 | `src/material/read-all.ts` | rt-54a, rt-73 |
 | `src/suggestion-identity.ts` | rt-59, rt-68 |
+| `src/employer-edges.ts` (new, D81) | rt-41, rt-66, rt-84 |
 
 ## 4. Overlay diagram
 
@@ -241,11 +241,9 @@ graph TD
 
 ## 5. Deferred items
 
-- **The training screen, rounds and recipes of the voice:** stay in the epic `voice-training` (D13).
-- **Turning imported edges round, renaming LinkedIn roles in the upgrade:** not done; one matching rule, in rt-68 (D24).
+- **The training screen, rounds and recipes of the voice:** stay in the epic `voice-training` (D13). **Turning imported edges round, renaming LinkedIn roles in the upgrade:** not done; one matching rule, in rt-68 (D24).
 - **A page for conflicts, a badge for one-source lines, "accept all", zoom by wheel, a vendor row on the timeline, years added up:** left out (UI review part 6).
-- **Aliases for skills before slice 2:** two spellings are two rows until V13; the release note says so (D38). **A `version` field on a certificate:** not made; the version stays in the name, and "Which version?" renames (D71).
-- **A table for `find_index` by link:** only if rt-47 misses S7; measured before (b), because it would belong in format 10.
+- **Aliases for skills before slice 2:** two spellings are two rows until V13; the release note says so (D38). **A `version` field on a certificate:** not made; the version stays in the name, and "Which version?" renames (D71). **A table for `find_index` by link:** only if rt-47 misses S7; measured before (b), because it would belong in format 10.
 - **A second embedding model for other languages; fetching the packed parts on first start:** no story unless rt-89 shows the need. **The desktop layout redo (PANT-4635):** its own ticket; rt-87 fits the groups, not the widths.
 
 ## 6. Risk by slice
@@ -269,105 +267,105 @@ graph TD
 
 ## 7. Moldability notes
 
-- rt-52, rt-53 and rt-05 may go out in (c) or in (d); only rt-66 waits for the two reader stories.
-- rt-64b's question on the card may follow in (d): (c) can ship a disputed line with both sides and no tick. Not taken here; it would shorten the line to (c) by one. V12 and V13 can swap. rt-07 hangs on nothing in the career.
-- V15, V16 and rt-96 can start early. V17 slips alone if Mnemosyne's release is late.
-- A need for a table or a field found after (b) is format 11 and a second breaking release.
+- rt-52 and rt-53 may go out in (c) or in (d); only rt-66 waits for them. rt-64b's question on the card may follow in (d): (c) can ship a disputed line with both sides and no tick. Not taken here; it would shorten the line to (c) by one. V12 and V13 can swap. rt-07 hangs on nothing in the career.
+- V15, V16 and rt-96 can start early. V17 slips alone if Mnemosyne's release is late. A need for a table or a field found after (b) is format 11 and a second breaking release.
 
 ## 8. Story list
 
-`dep` are story ids without "rt-". `Rel`: 1a to 1d are the releases of slice 1, "1d+" follows (d) when ready. cx: L low, M medium, H high. All `tdd` unless design or live.
+`dep` are story ids without "rt-". `Rel`: 1a to 1d are the releases of slice 1, "1d+" follows (d) when ready. `V` is the increment; `epic.yaml` is written from this table by script. cx: L low, M medium, H high. All `tdd` unless design or live.
 
-| Id | Title | Purpose | dep | Brief | Rel | Extends | cx |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| rt-26 | The rest of a LinkedIn export (PANT-4781) | story file for pull request 208 | | | 1a | | M |
-| rt-27a | Automatic acceptance: the tables (PANT-4792) | `accepted_by`, three tables with `target` and ids, step 8 to 9, forget | 29 | | 1b | rt-25 | L |
-| rt-27b | Automatic acceptance: the engine, shut (PANT-4792) | engine, routes, command; "pass"; on rt-64a's rule | 27a, 56, 64a, 101 | | 1d | rt-25 | H |
-| rt-28a | The log and undo in Waiting (PANT-4793) | by pass and job; take in again | 67, 18, 34, 49 | D, A | 1d | rt-27 | H |
-| rt-28b | The switch, the notice, and passes open (PANT-4793) | on by default; its last criterion opens the passes | 28a | D | 1d | rt-27 | M |
-| rt-29 | Release (a) | 210, 208, 211, PANT-4798 out; checked on a made-up twin | 26 | | 1a | | L |
-| rt-30 | Brief A: marks and explanation | design story; `explain`, `years-from` in motion.yaml | | A | design | rt-04 | M |
-| rt-31 | Brief B: years of use and trays | design story | 30 | B | design | rt-04 | M |
-| rt-32 | Brief I: holding a paper, the way back | design story | 30 | I | design | | L |
-| rt-33 | Brief C: Read my papers | design story; starts from I's list | 30, 32 | C | design | | M |
-| rt-34 | Brief D: automatic acceptance | design story; by pass and job | 30 | D | design | | M |
-| rt-35 | Brief E: the page with its margin | design story | 30 | E | design | | H |
-| rt-36 | Brief F: job card and questions | design story; giver's card, "No employer named" | 35 | F | design | | H |
-| rt-37 | Brief G: Record | design story | 35 | G | design | | M |
-| rt-38 | Brief H: forms, judging, Settings | design story; the voice field and Search block first | 36, 37 | H | design | | M |
-| rt-39a | The small made-up career | two early jobs, three papers, one hostile; behind a flag | | | 1b | | M |
-| rt-39b | The rich made-up career | 17 years, 100 papers, tailored versions, an export, a site | 39a | | 1d | | H |
-| rt-40a | An upgrade checked by content | content compare, free space, flush; no new format | | | 1b | | M |
-| rt-40b | Format 10: tables and claim shapes | the list of D71, an SQL test per table | 27a, 40a, 46a | | 1b | | H |
-| rt-41 | Every job has its employer edge | upgrade step, `acceptOne`, `moveEmployer` | 40b, 42 | | 1b | | H |
-| rt-42 | A copy knows its original | `piece_copy` read for who may see, side, held | 40b | | 1b | | M |
-| rt-43 | The way back, by command | `sosia upgrade back`, in its own file; says what is lost | | | 1b | | M |
-| rt-44 | The way back, in Settings | the button, at this computer only | 43, 32, 101 | I | 1b | | L |
-| rt-45 | One marker word through every held state | the shared test; `sourceHeld` everywhere | 29 | | 1b | | M |
-| rt-46a | The tie, without a write | `src/ties.ts`: schema with `issuer` and `credentialId`, `RELATION_OF`, keys | | | 1b | | M |
-| rt-46b | A tie: suggest, yes, take back | out of counts, Waiting and `review.ts` | 46a, 41, 56 | | 1b | | H |
-| rt-47 | A tie's no and forget; a fact with its ties | one press takes back a fact; no orphan; forget stays fast | 46b | | 1b | | H |
-| rt-48 | Spans | years of use, worked out on read; waiting spans apart | 46a, 51, 101 | | 1b | | M |
-| rt-49 | Marks, words and the explanation box | one words module; the half square | 30 | A | 1b | | M |
-| rt-50 | "What you worked with" on today's timeline | rows by work, `?`, the box on new rows | 48, 49, 31, 39a | A, B | 1b | | H |
-| rt-05 | Trays, with "Not tied to any work" | the wall of names goes; reads in `src/untied.ts` | 50, 31 | B | 1c | itself | M |
-| rt-51 | One state; held edges silent in every reader | `stateOf`, `edgeShown`; GigRadar's as today | 27a | | 1b | | M |
-| rt-52 | The owner's reads tell taken in from yes | years, map, employer lookup, review | 51, 62, 46b | | 1c | | M |
-| rt-53 | The doors tell taken in from yes | resume, neighbour, model, other programs, public copy | 51, 42 | | 1c | | H |
-| rt-54a | A paper can be held: the hold and its gate | by the owner; not looked at means not read | 40b, 45 | | 1b | | M |
-| rt-54b | Papers held by their words | health, legal, tax, other people's; looked at once | 54a | | 1b | | M |
-| rt-55 | Held or not, on the opened paper | hold and free it there | 54a, 32, 101 | I | 1b | | L |
-| rt-56 | Group once, read one page | cards and Waiting stay fast | 29 | | 1b | rt-25 | M |
-| rt-57 | The heading rule, checked by code | `src/tie-heading.ts`; reach of a heading; table rows | 46a | | 1b | | M |
-| rt-58 | The reading asks where a thing was used | `ties` list, fence, one batch, the mark's version | 57, 54a, 56, 46b | | 1b | | H |
-| rt-59 | Reading again | the eight rows | 58 | | 1d | | M |
-| rt-60 | Release (b): check, fixed answers, note, `feat!` | `?` bars at two early jobs | 44, 47, 50, 51, 54b, 55, 58 | | 1b | | M |
-| rt-61 | Release (b) on the owner's own twin | live: backup, yes, upgrade, counts | 60 | | 1b | | M |
-| rt-62 | Distinct sources, one function | 0.5 of the shorter; three counts become one | 56 | | 1c | rt-25 | H |
-| rt-63 | Ties and ends on the job card | three kinds of card; ticked lines; a certificate's skills as ties | 62, 47, 58 | | 1c | rt-25 | H |
-| rt-64a | What is a conflict | the D30 table as one function, `src/conflicts.ts` | | | 1c | | M |
-| rt-64b | The question, and its answer | saved with undo; "later" | 64a, 63, 101 | | 1c | | M |
-| rt-18 | The job card in Waiting, and release (c) | one yes for a job; the check and note of (c) | 63, 64b, 49, 35, 36 | A, E, F | 1c | itself, rt-65 | H |
-| rt-66 | Passes for ties and every kind | `careful`, `wide`; never a summary; fast; still shut | 27b, 52, 53, 63 | | 1d | rt-27 | H |
-| rt-67 | Undo that holds; take it in again | the print and the press; names what it left out | 66 | | 1d | rt-27 | H |
-| rt-68 | LinkedIn positions, volunteering, projects | each a title and an employer; the title rule | 26, 41 | | 1d | rt-26 | M |
-| rt-69 | The owner's website: list and limits | same host, 60 requests, PDF as a file | 62, 101 | | 1d+ | rt-19 | H |
-| rt-70 | The website's pages, ticked and taken | one press | 69, 33, 74 | C | 1d+ | rt-19 | M |
-| rt-71a | Certificates: the paper itself, one or two, the version | "Which version?" renames | 58, 63 | | 1d | rt-16 | M |
-| rt-71b | A certificate typed by the owner | `addOwnFact` gets a route | 71a, 101 | | 1d+ | rt-16 | L |
-| rt-72a | Notes give ties | the same reading | 58 | | 1d | rt-20 | L |
-| rt-72b | Interview answers and own turns give ties | speech has no headings | 72a | | 1d+ | | M |
-| rt-73 | Reading all papers, in the server | longest of a family first; stop, go on, limit said, a pass follows | 59, 62, 66, 101 | | 1d | rt-24 | H |
-| rt-74 | Read my papers, on Add and Home | what is in, what would be sent, holding on Add, the receipt | 73, 33, 55 | C | 1d | | H |
-| rt-75 | Release (d): the D44 check | and D34, and under 10 questions | 28b, 05, 39b, 68, 71a, 72a, 74 | | 1d | | M |
-| rt-76 | Release (d) on the owner's own twin | live: site pages one by one, read all, first pass, counts | 75 | | 1d | rt-23 | M |
-| rt-77 | The owner's test | their findings go to triage | 76 | | 1d | | L |
-| rt-78 | `opened`: the tree under a job | state, source numbers, conflict per line | 52, 101 | | 2 | | H |
-| rt-79 | The page with its margin | one part for every opened thing | 35, 49 | E | 2 | | H |
-| rt-80 | The drawn timeline with the opened job | employer rows; the box on all rows; `years-from` | 78, 79, 05 | A, E | 2 | rt-04 | H |
-| rt-81 | Opened project, client, technology, certificate | the same page from the other end | 80 | E | 2 | | M |
-| rt-82 | Record: Jobs, Projects, Technologies | columns, filters | 79, 78, 37 | G | 2 | | H |
-| rt-16 | Certificates in Record: version, paper, giver | "not on file" said | 82, 71a | G | 2 | itself | M |
-| rt-83 | Questions on Home and on the opened page | three at a time | 64b, 36, 80 | F | 2 | | M |
-| rt-84 | Two names that are one, in the record | technologies, employers, two facts of one job; may be format 11 | 67 | | 2 | | H |
-| rt-85 | Say where, and These two are one | forms under a piece | 84, 81, 38 | H | 2 | | M |
-| rt-86 | Judging what was taken in | rating routes, hand of cards, lessons with ids | 28b, 38, 07 | H | 2 | rt-27, rt-07 | H |
-| rt-07 | For work and For friends under each version | keys and throws as drawn, used again by rt-86 | | | 2 | itself | M |
-| rt-87 | Home and Settings as drawn, with the own button | groups; `#automatic` lands; rt-12 inside | 28b, 38 | H | 2 | rt-12 | H |
-| rt-88 | Slice 2 out, and on the owner's twin | release, live, counts | 81, 16, 83, 85, 86, 87 | | 2 | | M |
-| rt-89 | `llama-server` and the model in the package | port 0 checked, Mac signing tried, weight measured | | | 3 | | H |
-| rt-90 | Papers searchable in passages | by word, at their line | 54b | | 3 | rt-15 | M |
-| rt-91 | Mnemosyne pinned and packed | waits for PANT-4799's release | | | 3 | | M |
-| rt-92 | The app runs its own layers | start, stop, orphans, tokens, guard | 89, 91 | | 3 | | H |
-| rt-93 | Search by meaning by itself | sync; Search block in Settings; line on Home | 92, 90, 87, 101 | H | 3 | | H |
-| rt-94 | Forget and hold rebuild the layers | `REBUILD`; out of backups | 92 | | 3 | | M |
-| rt-95 | Slice 3 out, and on the owner's twin | clean offline start on Linux and a Mac | 93, 94 | | 3 | | M |
-| rt-96 | The training script writes the GGUF | pinned converter | | | voice | | M |
-| rt-97 | The voice file, checked and added | our checks first; by hash; in Settings | 89, 96, 38, 101 | H | voice | | H |
-| rt-98 | Replies worded by the owner's model | per paragraph, both checks, plain one press away | 97 | | voice | vt-14 | H |
-| rt-99 | Forgetting turns a voice off | Settings says why and takes a new file | 97 | | voice | vt-13 | M |
-| rt-100 | The owner's voice, trained and judged | live: trained on cleared writing; blind cards; release | 98, 99 | | voice | | M |
-| rt-101 | A folder for routes, a folder for their types | `src/app/routes/` with one route moved; `web/src/api/` | | | 1b | | L |
+| Id | Title | Purpose | dep | Brief | Rel | V | Extends | cx |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| rt-26 | The rest of a LinkedIn export (PANT-4781) | story file for pull request 208 |  |  | 1a | V0 |  | M |
+| rt-27a | Automatic acceptance: the tables (PANT-4792) | `accepted_by`, three tables with `target` and ids, step 8 to 9, forget | 29 |  | 1b | V1 | rt-25 | L |
+| rt-27b | Automatic acceptance: the engine, shut (PANT-4792) | engine, routes, command; "pass"; on rt-64a's rule | 27a, 56, 64a, 101 |  | 1d | V8 | rt-25 | H |
+| rt-28a | The log and undo in Waiting (PANT-4793) | by pass and job; take in again | 67, 18, 34, 49 | D, A | 1d | V8 | rt-27 | H |
+| rt-28b | The switch, the notice, and passes open (PANT-4793) | on by default; its last criterion opens the passes | 28a | D | 1d | V8 | rt-27 | M |
+| rt-29 | Release (a) | 210, 208, 211, PANT-4798 out; checked on a made-up twin | 26 |  | 1a | V0 |  | L |
+| rt-30 | Brief A: marks and explanation | design story; `explain`, `years-from` in motion.yaml |  | A | 1b | V2 | rt-04 | M |
+| rt-31 | Brief B: years of use and trays | design story; (b) without answers and without trays | 30 | B | 1b | V2 | rt-04 | M |
+| rt-32 | Brief I: holding a paper, the way back | design story; the first start; the closing page after going back | 30 | I | 1b | V1 |  | L |
+| rt-33 | Brief C: Read my papers | design story; starts from I's list; goes on by itself; the website's list | 30, 32 | C | 1d | V10 |  | M |
+| rt-34 | Brief D: automatic acceptance | design story; by pass and job; what "Take it in again" left out | 30 | D | 1d | V8 |  | M |
+| rt-35 | Brief E: the page with its margin | design story | 30 | E | 1c | V7 |  | H |
+| rt-36 | Brief F: job card and questions | design story; giver's card, "No employer named"; "Which stay?", a card over 100 lines | 35 | F | 1c | V7 |  | H |
+| rt-37 | Brief G: Record | design story | 35 | G | 2 | V12 |  | M |
+| rt-38 | Brief H: forms, judging, Settings | design story; the voice field and Search block first; a typed certificate | 36, 37 | H | 2 | V13 |  | M |
+| rt-39a | The small made-up career | two early jobs, three papers, one hostile; behind a flag |  |  | 1b | V2 |  | M |
+| rt-39b | The rich made-up career | 17 years, 100 papers, tailored versions, an export, a site | 39a |  | 1d | V10 |  | H |
+| rt-40a | An upgrade checked by content | content compare, free space, flush; no new format |  |  | 1b | V1 |  | M |
+| rt-40b | Format 10: tables and claim shapes | the list of D71, an SQL test per table | 27a, 40a, 46a |  | 1b | V1 |  | H |
+| rt-41 | Every job has its employer edge | upgrade step, `acceptOne`, `moveEmployer`; `src/employer-edges.ts`; the badge is the same after the upgrade | 40b, 42 |  | 1b | V1 |  | H |
+| rt-42 | A copy knows its original | `piece_copy` read for who may see, side, held | 40b |  | 1b | V1 |  | M |
+| rt-43 | The way back, by command | `sosia upgrade back`, in its own file; says what is lost; a mark stops every upgrade until asked |  |  | 1b | V1 |  | M |
+| rt-44 | The way back, in Settings | the button, at this computer only | 43, 32, 101 | I | 1b | V1 |  | L |
+| rt-45 | One marker word through every held state | the shared test; `sourceHeld` everywhere | 29 |  | 1b | V1 |  | M |
+| rt-46a | The tie, without a write | `src/ties.ts`: schema with `issuer` and `credentialId`, `RELATION_OF`, keys |  |  | 1b | V2 |  | M |
+| rt-46b | A tie: suggest, yes, take back | out of counts, Waiting and `review.ts` | 46a, 41, 56 |  | 1b | V2 |  | H |
+| rt-47 | A tie's no and forget; a fact with its ties | one press takes back a fact; no orphan; forget stays fast | 46b |  | 1b | V2 |  | H |
+| rt-48 | Spans | years of use, worked out on read; waiting spans apart; each span with its source count and paper link | 46a, 51, 101 |  | 1b | V2 |  | M |
+| rt-49 | Marks, words and the explanation box | one words module; the half square | 30 | A | 1b | V2 |  | M |
+| rt-50 | "What you worked with" on today's timeline | rows by work, `?`, the box on new rows; a tied skill leaves "What came up"; says a tie cannot be answered yet | 48, 49, 31, 39a | A, B | 1b | V2 |  | H |
+| rt-05 | Trays, with "Not tied to any work" | the wall of names goes; reads in `src/untied.ts` | 50, 31 | B | 1c | V6 | itself | M |
+| rt-51 | One state; held edges silent in every reader | `stateOf`, `edgeShown`; GigRadar's as today | 27a |  | 1b | V3 |  | M |
+| rt-52 | The owner's reads tell taken in from yes | years, map, employer lookup, review | 51, 62, 46b |  | 1c | V6 |  | M |
+| rt-53 | The doors tell taken in from yes | resume, neighbour, model, other programs, public copy | 51, 42 |  | 1c | V6 |  | H |
+| rt-54a | A paper can be held: the hold and its gate | by the owner; not looked at means not read | 40b, 45 |  | 1b | V4 |  | M |
+| rt-54b | Papers held by their words | health, legal, tax, other people's; looked at once | 54a |  | 1b | V4 |  | M |
+| rt-55 | Held papers, on Add and on the opened paper | the list with each reason and "Let it go"; hold and free on the paper | 54a, 32, 101 | I | 1b | V4 |  | L |
+| rt-56 | Group once, read one page | cards and Waiting stay fast | 29 |  | 1b | V4 | rt-25 | M |
+| rt-57 | The heading rule, checked by code | `src/tie-heading.ts`; reach of a heading; table rows | 46a |  | 1b | V5 |  | M |
+| rt-58 | The reading asks where a thing was used | `ties` list, fence, one batch, the mark's version | 57, 54a, 56, 46b |  | 1b | V5 |  | H |
+| rt-59 | Reading again | the eight rows | 58 |  | 1d | V10 |  | M |
+| rt-60 | Release (b): check, fixed answers, note, `feat!` | `?` bars at two early jobs | 44, 47, 50, 51, 54b, 55, 58 |  | 1b | V5 |  | M |
+| rt-61 | Release (b) on the owner's own twin | live: backup, yes, upgrade, counts | 60 |  | 1b | V5 |  | M |
+| rt-62 | Distinct sources, one function | 0.5 of the shorter; three counts become one | 56 |  | 1c | V6 | rt-25 | H |
+| rt-63 | Ties and ends on the job card | three kinds of card; ticked lines; a certificate's skills as ties; what is on a card is no row and not in the badge | 62, 47, 58 |  | 1c | V7 | rt-25 | H |
+| rt-64a | What is a conflict | the D30 table as one function, `src/conflicts.ts` |  |  | 1c | V7 |  | M |
+| rt-64b | The question, and its answer | saved with undo; "later" | 64a, 63, 101 |  | 1c | V7 |  | M |
+| rt-18 | The job card in Waiting, and release (c) | one yes for a job; builds `Page.tsx`; a `?` leads to its card, which has an address; check and note of (c) | 63, 64b, 49, 35, 36, 05 | A, E, F | 1c | V7 | itself, rt-65 | H |
+| rt-66 | Passes for ties and every kind | `careful`, `wide`; never a summary; fast; still shut | 27b, 52, 53, 63 |  | 1d | V8 | rt-27 | H |
+| rt-67 | Undo that holds; take it in again | the print and the press; names what it left out | 66 |  | 1d | V8 | rt-27 | H |
+| rt-68 | LinkedIn positions, volunteering, projects | each a title and an employer; the title rule | 26, 41 |  | 1d | V9 | rt-26 | M |
+| rt-69 | The owner's website: list and limits | same host, 60 requests, PDF as a file | 62, 101 |  | 1d+ | V10+ | rt-19 | H |
+| rt-70 | The website's pages, ticked and taken | one press | 69, 33, 74 | C | 1d+ | V10+ | rt-19 | M |
+| rt-71a | Certificates: the paper itself, one or two, the version | "Which version?" renames | 58, 63 |  | 1d | V9 | rt-16 | M |
+| rt-71b | A certificate typed by the owner | `addOwnFact` gets a route | 71a, 101 |  | 1d+ | V10+ | rt-16 | L |
+| rt-72a | Notes give ties | the same reading | 58 |  | 1d | V9 | rt-20 | L |
+| rt-72b | Interview answers and own turns give ties | speech has no headings | 72a |  | 1d+ | V10+ |  | M |
+| rt-73 | Reading all papers, in the server | longest of a family first; stop, go on, limit said, a pass follows | 59, 62, 66, 101 |  | 1d | V10 | rt-24 | H |
+| rt-74 | Read my papers, on Add and Home | what is in, what would be sent, holding on Add, the receipt | 73, 33, 55 | C | 1d | V10 |  | H |
+| rt-75 | Release (d): the D44 check | and D34, and under 10 questions | 28b, 05, 39b, 68, 71a, 72a, 74 |  | 1d | V10 |  | M |
+| rt-76 | Release (d) on the owner's own twin | live: site pages one by one, read all, first pass, counts | 75 |  | 1d | V10 | rt-23 | M |
+| rt-77 | The owner's test | their findings go to triage | 76 |  | 1d | V10 |  | L |
+| rt-78 | `opened`: the tree under a job | state, source numbers, conflict per line | 52, 101 |  | 2 | V11 |  | H |
+| rt-79 | The page with its margin, widened | rt-18's part, for every opened thing | 35, 49, 18 | E | 2 | V11 |  | H |
+| rt-80 | The drawn timeline with the opened job | employer rows; the box on all rows; `years-from` | 78, 79, 05 | A, E | 2 | V11 | rt-04 | H |
+| rt-81 | Opened project, client, technology, certificate | the same page from the other end | 80 | E | 2 | V11 |  | M |
+| rt-82 | Record: Jobs, Projects, Technologies | columns, filters | 79, 78, 37 | G | 2 | V12 |  | H |
+| rt-104 | Certificates in Record: version, paper, giver | "not on file" said | 82, 71a | G | 2 | V12 | rt-16 | M |
+| rt-83 | Questions on Home and on the opened page | three at a time | 64b, 36, 80 | F | 2 | V13 |  | M |
+| rt-84 | Two names that are one, in the record | technologies, employers, two facts of one job; may be format 11 | 67 |  | 2 | V13 |  | H |
+| rt-85 | Say where, and These two are one | forms under a piece | 84, 81, 38 | H | 2 | V13 |  | M |
+| rt-86 | Judging what was taken in | rating routes, hand of cards, lessons with ids | 28b, 38, 07 | H | 2 | V14 | rt-27, rt-07 | H |
+| rt-07 | For work and For friends under each version | keys and throws as drawn, used again by rt-86 |  |  | 2 | V14 | itself | M |
+| rt-87 | Home and Settings as drawn, with the own button | groups; `#automatic` lands; rt-12 inside | 28b, 38 | H | 2 | V14 | rt-12 | H |
+| rt-88 | Slice 2 out, and on the owner's twin | release, live, counts | 81, 104, 83, 85, 86, 87, 103 |  | 2 | V14 |  | M |
+| rt-89 | `llama-server` and the model in the package | port 0 checked, Mac signing tried, weight measured |  |  | 3 | V15 |  | H |
+| rt-90 | Papers searchable in passages | by word, at their line | 54b |  | 3 | V16 | rt-15 | M |
+| rt-91 | Mnemosyne pinned and packed | waits for PANT-4799's release |  |  | 3 | V17 |  | M |
+| rt-92 | The app runs its own layers | start, stop, orphans, tokens, guard | 89, 91 |  | 3 | V17 |  | H |
+| rt-93 | Search by meaning by itself | sync; Search block in Settings; line on Home | 92, 90, 87, 101 | H | 3 | V17 |  | H |
+| rt-94 | Forget and hold rebuild the layers | `REBUILD`; out of backups | 92 |  | 3 | V17 |  | M |
+| rt-95 | Slice 3 out, and on the owner's twin | clean offline start on Linux and a Mac | 93, 94 |  | 3 | V17 |  | M |
+| rt-96 | The training script writes the GGUF | pinned converter |  |  | voice | V18 |  | M |
+| rt-97 | The voice file, checked and added | our checks first; by hash; in Settings | 89, 96, 38, 101 | H | voice | V18 |  | H |
+| rt-98 | Replies worded by the owner's model | per paragraph, both checks, plain one press away | 97, 102 | J | voice | V19 | vt-14 | H |
+| rt-99 | Forgetting turns a voice off | Settings says why and takes a new file | 97 |  | voice | V19 | vt-13 | M |
+| rt-100 | The owner's voice, trained and judged | live: trained on cleared writing; blind cards; release | 98, 99 |  | voice | V19 |  | M |
+| rt-101 | A folder for routes, a folder for their types | `src/app/routes/` with one route moved; `web/src/api/` |  |  | 1b | V1 |  | L |
+| rt-102 | Brief J: a reply in the owner's own words | design story; who worded it, plain one press away | 30 | J | voice | V19 |  | M |
+| rt-103 | A certificate typed by the owner, on the screen | the form for rt-71b's route | 71b, 38, 104 | H | 2 | V12 | rt-16 | L |
 
 ## 9. Traceability
 
@@ -376,17 +374,17 @@ Every point and decision with its stories ("rt-" left out). Where no story is ne
 | Id | Stories | Id | Stories |
 | --- | --- | --- | --- |
 | O1 | 41, 46b, 48, 50, 58, 80 | O2 | 48, 50, 58, 75 |
-| O3 | 71a, 71b, 63, 16 | O4 | 58, 63, 81, 16 |
+| O3 | 71a, 71b, 63, 104, 103 | O4 | 58, 63, 81, 104 |
 | O5 | 30, 49, 50, 79, 80 | O6 | 78, 79, 80, 82 |
 | O7 | 26, 68, 72a, 73, 76; then 69, 70, 72b | O8 | 46b, 58, 78, 90 |
 | O9 | 89, 90, 91, 92, 93, 94 | O10 | 27b, 62, 63, 18, 66 |
 | O11 | 64a, 64b, 18, 83 | O12 | 27b, 66, 28b |
-| O13 | 27a, 67, 28a, 86 | O14 | 96, 97, 98, 99, 100 |
+| O13 | 27a, 67, 28a, 86 | O14 | 96, 97, 98, 99, 100, 102 |
 | O15 | 30 to 38, 05, 07, 80, 87 | O16 | 60, 61, 75, 76, 77 |
 | D1 | 41, 46b, 75 | D2 | 46b, 48, 52 |
 | D3 | 27b, 66, 28b | D4 | 62 |
 | D5 | 68 | D6 | 58 |
-| D7 | 73, 74 | D8 | 30 to 38 |
+| D7 | 73, 74 | D8 | 30 to 38, 102 |
 | D9 | 39a, 39b | D10 | 89, 91, 95 |
 | D11 | 92, 94 | D12 | 90 |
 | D13 | 96, 97, 98 | D14 | 46b, 47 (index rows, forget); the rest 92, 93 |
@@ -397,7 +395,7 @@ Every point and decision with its stories ("rt-" left out). Where no story is ne
 | D23 | 59 | D24 | 41, 68, 84 |
 | D25 | 52 | D26 | 63, 66, 28b |
 | D27 | 73, 74 | D28 | 43 |
-| D29 | 71a, 71b | D30 | 64a, 64b, 66 |
+| D29 | 71a, 71b, 103 | D30 | 64a, 64b, 66 |
 | D31 | 48, 50, 05, 30 to 36 | D32 | 69, 70 |
 | D33 | 28a, 28b, 86 | D34 | 05, 75, 88 |
 | D35 | 47, 67 | D36 | 48, 62, 66 |
@@ -421,7 +419,9 @@ Every point and decision with its stories ("rt-" left out). Where no story is ne
 | D71 | 40b, 46a, 71a, 84 | D72 | 27a, 27b, 86 |
 | D73 | 51, 52, 53, 66 | D74 | 60, 39a, 55, 58; then 05, 59, 52, 53 |
 | D75 | 69, 70, 71b, 72b, 76 | D76 | 40a, 40b, 46a, 46b, 54a, 54b, 64a, 64b, 28a, 28b, 18, 87, 68 |
-| D77 | 101 | | |
+| D77 | 101 | D78 | 40a, 54b, 18, 73, 101 |
+| D79 | 30 to 38, 102, 103, 41, 48, 50, 55, 63, 18, 79, 05 | D80 | 39a, 39b, 71a, 71b, 72a, 72b, 64b, 40b |
+| D81 | 51, 41, 47, 67, 43, 32, 48, 64b | | |
 
 ## 10. What cannot be built in this order as written
 
@@ -431,9 +431,8 @@ Accepted by the architect and the planner as written, except point 2.
 2. **Ended by D72 and rt-64a.** The date rule of D30 is one function that starts now; rt-27b, the engine, is built on it and stands after (b). rt-27 needs no rule of its own.
 3. **"The longest of a family first" is written under the reading (step 4) and needs step 5.** It is in rt-73, its only user.
 4. **The rich career "comes with step 2", but its fixed answers need the tie.** The small career starts now; the fixed answers are in rt-60 and rt-75; the hundred papers come for (d).
-5. **The voice may be ready before brief H.** rt-38 draws the voice field and the Search block first, or the voice waits for slice 2's drawings.
-6. **The head of the line is outside this plan:** 210, 208, 211, PANT-4798. PANT-4799 holds V17 the same way. **A Mac is needed** for rt-89, rt-92 and rt-95.
-7. **Two old texts say the opposite of what is settled:** rt-18's story says a one-source line starts unticked (D64: ticked, and it says so); PANT-4793 says "off at first" (D3: on). Both are corrected when the story files are written.
+5. **The voice may be ready before brief H.** rt-38 draws the voice field and the Search block first, or the voice waits for slice 2's drawings. **The head of the line is outside this plan:** 210, 208, 211, PANT-4798. PANT-4799 holds V17 the same way. **A Mac is needed** for rt-89, rt-92 and rt-95.
+6. **Two old texts say the opposite of what is settled:** rt-18's story says a one-source line starts unticked (D64: ticked, and it says so); PANT-4793 says "off at first" (D3: on). Both are corrected when the story files are written.
 
 ## 11. The longest lines, and what can start when
 

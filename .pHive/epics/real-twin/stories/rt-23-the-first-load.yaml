@@ -1,7 +1,7 @@
 id: rt-23-the-first-load
 epic: real-twin
 title: Everything goes in, and the owner sees what came
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia
