@@ -6,7 +6,7 @@
 export const LIFE_MARKS = ["work", "outside", "both"] as const;
 export type LifeMark = (typeof LIFE_MARKS)[number];
 export const NOT_SAID = "Work or outside work has not been said.";
-export const OWN_WORD = "Their own word.";
+export const ownWord = (since: string): string => `since ${since}, your own word`;
 
 export function lifeOf(attributes: Record<string, unknown> | null | undefined): LifeMark | null {
   const value = attributes?.life;
@@ -42,18 +42,32 @@ export interface Practice {
  * Years and last use from what was done. `pieces` are projects, courses and the like, never roles or employers.
  * A job's dates passed in by mistake are ignored: this function does not read titles or roles.
  */
+/** A checked calendar date, or a year. Invalid months and days are refused. */
+export function checkedDate(text: string): string | null {
+  const year = /^(\d{4})$/.exec(text.trim());
+  if (year) return year[1]!;
+  const month = /^(\d{4})-(\d{2})$/.exec(text.trim());
+  if (month && Number(month[2]) >= 1 && Number(month[2]) <= 12) return `${month[1]}-${month[2]}`;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
+  if (!day) return null;
+  const at = new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])));
+  return at.getUTCFullYear() === Number(day[1]) && at.getUTCMonth() === Number(day[2]) - 1 && at.getUTCDate() === Number(day[3]) ? `${day[1]}-${day[2]}-${day[3]}` : null;
+}
+
 export function practiceSpan(
   node: { validFrom: string | null; validTo: string | null; lastPracticedAt: string | null; attributes: Record<string, unknown> },
   pieces: ReadonlyArray<{ from: string | null; to: string | null }>,
-  now: string,
+  _now: string,
 ): Practice {
   const own = node.attributes.sinceOwn === true && typeof node.attributes.since === "string" ? node.attributes.since.trim() : null;
-  const starts = [own, node.validFrom, ...pieces.map((piece) => piece.from)].map(yearOf).filter((year): year is number => year !== null);
-  const lastCandidates = [node.lastPracticedAt, node.validTo, own, ...pieces.map((piece) => piece.to)].filter((value): value is string => Boolean(value && value.trim()));
-  const lastUse = lastCandidates.sort((a, b) => a.localeCompare(b)).at(-1) ?? null;
-  const ended = node.validTo || pieces.some((piece) => piece.to) || (node.lastPracticedAt && node.lastPracticedAt !== own);
-  const endYear = ended ? yearOf(lastUse) ?? yearOf(now) : yearOf(now);
-  const startYear = starts.length ? Math.min(...starts) : null;
-  const years = startYear !== null && endYear !== null ? Math.max(0, endYear - startYear) : null;
-  return { years: starts.length ? years : null, lastUse, words: own ? OWN_WORD : null };
+  const closed = [
+    node.validFrom && node.validTo ? { from: node.validFrom, to: node.validTo } : null,
+    ...pieces.filter((piece) => piece.from && piece.to),
+  ].filter((piece): piece is { from: string; to: string } => piece !== null);
+  const startYear = closed.map((piece) => yearOf(piece.from)).filter((year): year is number => year !== null);
+  const endYear = closed.map((piece) => yearOf(piece.to)).filter((year): year is number => year !== null);
+  const years = startYear.length && endYear.length ? Math.max(0, Math.max(...endYear) - Math.min(...startYear)) : null;
+  const lastUse = node.lastPracticedAt;
+  if (!closed.length && own) return { years: null, lastUse, words: ownWord(own) };
+  return { years, lastUse, words: years !== null ? (own ? `${ownWord(own)}. Dates on what was done.` : "Dates on what was done.") : null };
 }

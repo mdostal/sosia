@@ -382,7 +382,7 @@ export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opt
 export function hardlyShown(db: DatabaseSync, choices: HardlyShownChoices, opts: { side?: SideOf } = {}): HardlyShown {
   const { side } = opts;
   const strong = strongButHidden(db, choices, side ? (link) => side(link) !== "elsewhere" : undefined);
-  if (side) strong.skills = strong.skills.map((s) => ({ ...s, moments: s.moments.filter((m) => side(m.link) !== "elsewhere") }));
+  if (side) strong.skills = strong.skills.filter((s) => side(s.link) === "here").map((s) => ({ ...s, moments: s.moments.filter((m) => side(m.link) === "here") }));
   return { ...strong, rule: `Strong, and not named in a public source on file. A word needs ${WORD_SOURCES_MIN} of your sources.`, words: frequentWords(db, choices, side ? { side } : {}) };
 }
 
@@ -426,7 +426,7 @@ export function othersHardlyShown(
   const clientWords = new Set(look.clients.flatMap((c) => keyTokens(foldText(c))));
   const kinds = (refs: SourceRef[]) => [...new Set(refs.map((r) => r.kind))];
   const skills = mine.skills
-    .filter(s => look.seen(s.link) !== "private")
+    .filter(s => look.seen(s.link) !== "private" && (!look.side || look.side(s.link) === "here"))
     .filter((s) => !keyTokens(foldText(s.name)).some((t) => clientWords.has(t)))
     .map((s) => ({
       link: s.link,

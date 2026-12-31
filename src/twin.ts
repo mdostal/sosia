@@ -24,6 +24,9 @@ import {
   type FluencyTier,
   lifeOf,
 } from "./graph/index.ts";
+import { hiddenFromWork } from "./sides.ts";
+import { openChoices } from "./choices.ts";
+import path from "node:path";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -391,6 +394,22 @@ export function proveNode(db: DatabaseSync, name: string, node: CareerNode | nul
 /** A text as padded words, so a name only matches whole words: " c++ and node.js ". */
 const asWords = (text: string): string => ` ${keyTokens(foldText(text.replace(/-/g, " "))).join(" ")} `;
 
+/** A work reader leaves out an outside-only mark unless the owner let it cross onto a work side. */
+function shownToWork(db: DatabaseSync, link: string, attributes: Record<string, unknown> | undefined): boolean {
+  if (lifeOf(attributes) !== "outside") return true;
+  const file = (db.prepare("PRAGMA database_list").all() as Array<{ file: string }>)[0]?.file;
+  if (!file) return false;
+  let choices: ReturnType<typeof openChoices> | undefined;
+  try {
+    choices = openChoices(path.dirname(file));
+    return !hiddenFromWork(db, choices, link);
+  } catch {
+    return false;
+  } finally {
+    choices?.close();
+  }
+}
+
 /**
  * The owner's skills a text names (a job listing, a question), each with what
  * prove() says about it, without its mentions. It answers about the text it is
@@ -405,7 +424,7 @@ export function named(db: DatabaseSync, text: string) {
   for (const kind of SKILL_KINDS) {
     for (const node of listCareerNodes({ kind }, { db })) {
       const key = asWords(node.name);
-      if (!node.invalidatedAt && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
+      if (!node.invalidatedAt && shownToWork(db, `sosia:fact/${node.id}`, node.attributes) && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
     }
   }
   return [...names.values()].map((name) => {
@@ -448,13 +467,13 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   const aside = setAside(db);
   const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db })).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
 
-  const asked = usable.filter((node) => lifeOf(node.attributes) !== "outside" && ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
+  const asked = usable.filter((node) => shownToWork(db, `sosia:fact/${node.id}`, node.attributes) && ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
   const askedIds = new Set(asked.map(({ id }) => id));
   const askedNames = asked.map(({ name }) => asWords(name));
   const linked = (id: number, to: ReadonlySet<number>) => edges.some((edge) => (edge.fromId === id && to.has(edge.toId)) || (edge.toId === id && to.has(edge.fromId)));
   const work = new Set(
     usable
-      .filter((node) => WORK_KINDS.includes(node.kind))
+      .filter((node) => WORK_KINDS.includes(node.kind) && shownToWork(db, `sosia:fact/${node.id}`, node.attributes))
       .filter((node) => linked(node.id, askedIds) || evidence.get(node.id)!.some((item) => askedNames.some((name) => asWords(item.passage).includes(name))))
       .map(({ id }) => id),
   );
@@ -469,7 +488,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   for (const edge of edges) {
     if (!work.has(edge.fromId)) continue;
     const to = byId.get(edge.toId)!;
-    if (((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) && lifeOf(to.attributes) !== "outside") facts.add(to.id);
+    if (((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) && shownToWork(db, `sosia:fact/${to.id}`, to.attributes)) facts.add(to.id);
   }
 
   const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -550,7 +569,7 @@ export function bears(db: DatabaseSync, name: string) {
     for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
       if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;
       const from = getCareerNode(edge.fromId, { db });
-      if (!from || from.invalidatedAt) continue;
+      if (!from || from.invalidatedAt || !shownToWork(db, `sosia:fact/${from.id}`, from.attributes)) continue;
       const attached = listCareerEvidence({ edgeId: edge.id }, { db });
       const evidence = shown(db, attached);
       if (attached.length && !evidence.length) {

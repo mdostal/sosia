@@ -31,7 +31,7 @@ import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
 import { originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
-import { fromGigradar, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
+import { fromGigradar, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
 import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, prove } from "./twin.ts";
 
 export const PUBLIC_APPLICATION_ID = 0x534f5350; // "SOSP"
@@ -245,7 +245,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const marked = new Map<string, PieceInfo>();
   for (const link of allPieces(db)) {
     const info = infoOf(db, link, mirror);
-    if (!info) continue;
+    if (!info || hiddenFromWork(db, choices, link)) continue;
     const mark = markOf(info, pieceSeen(choices, link), bySource);
     if (mark === "public") marked.set(link, info);
     else out[mark] += 1;

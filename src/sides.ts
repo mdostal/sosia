@@ -51,6 +51,8 @@ export interface PieceInfo {
   skill: boolean;
   /** The owner's mark, or null when not said. Never guessed. */
   life?: "work" | "outside" | "both" | null;
+  /** A skill or project the life mark applies to, or evidence of one. */
+  marked?: boolean;
   /** Widest first. */
   sources: Source[];
   print: string;
@@ -85,14 +87,17 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
     const attrs = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(id) as { attributes: string } | undefined;
     let life = null;
     try { life = lifeOf(JSON.parse(attrs?.attributes ?? "{}") as Record<string, unknown>); } catch { life = null; }
-    return { skill: SKILL_KINDS.has(row.kind), life, sources: [...wide, "facts"], print: printOf(row.kind, row.name, row.summary), title: `${row.kind}: ${row.name}`, text: clip(row.summary ?? "") };
+    return { skill: SKILL_KINDS.has(row.kind), life, marked: SKILL_KINDS.has(row.kind) || row.kind === "project", sources: [...wide, "facts"], print: printOf(row.kind, row.name, row.summary, life), title: `${row.kind}: ${row.name}`, text: clip(row.summary ?? "") };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT source, source_kind, passage FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: Source & string; passage: string } | undefined;
     if (!row) return null;
     const origin = originOf(db, { source: row.source, sourceKind: row.source_kind as never });
     const narrow: Source = origin.from === "recording" || origin.from === "recording that cannot be found" ? "recordings" : isSource(row.source_kind) ? row.source_kind : "document";
-    return { skill: false, sources: [...wide, narrow], print: printOf(row.source, row.passage), title: evidenceName(db, row.source, origin), text: clip(row.passage) };
+    const target = db.prepare("SELECT target FROM career_evidence WHERE id = ?").get(id) as { target: string } | undefined;
+    const nodeId = /^node:(\d+)$/.exec(target?.target ?? "");
+    const subject = nodeId ? infoOf(db, `sosia:fact/${nodeId[1]}`, mirror) : null;
+    return { skill: false, life: subject?.life ?? null, marked: Boolean(subject?.marked && subject.life), sources: [...wide, narrow], print: printOf(row.source, row.passage, subject?.life ?? null), title: evidenceName(db, row.source, origin), text: clip(row.passage) };
   }
   const row = db.prepare(`SELECT title, occurred_at, body FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { title: string; occurred_at: string; body: string } | undefined;
   if (!row) return null;
@@ -159,11 +164,12 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
     const answer = resolve(info, pieceSide(choices, piece), bySource);
     let where: ReturnType<SideOf>;
     const asks = sideAsks(choices, sideId);
-    const lifeHere = !info?.skill || shownOn(info.life ?? null, asks);
-    if ((answer.crosses || answer.side === sideId) && lifeHere) where = "here";
-    else if (info?.skill && !lifeHere && crossing(choices, piece, sideId)?.print === info.print) where = "here";
+    const crossed = info ? crossing(choices, piece, sideId)?.print === info.print : false;
+    const blocked = Boolean(info?.marked && info.life && !shownOn(info.life, asks) && !crossed);
+    if (blocked) where = "elsewhere";
+    else if (answer.crosses || answer.side === sideId) where = "here";
     else if (answer.side === null) where = "unsided";
-    else where = crossing(choices, piece, sideId)?.print === info!.print ? "here" : "elsewhere";
+    else where = crossed ? "here" : "elsewhere";
     known.set(piece, where);
     return where;
   };
@@ -312,12 +318,24 @@ export function sourcePieces(db: DatabaseSync, choices: DatabaseSync, source: So
   return { source, label: SOURCES[source], side: bySource.get(source) ?? null, count, from, pieces: page };
 }
 
-function pieceFor(db: DatabaseSync, link: string): { piece: string; info: PieceInfo } {
+function pieceFor(db: DatabaseSync, link: string, allowMarked = false): { piece: string; info: PieceInfo } {
   const piece = pieceOf(link);
   const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
   if (!piece || !info) throw new ChoiceError("Nothing is stored under that link.");
-  if (info.skill) throw new ChoiceError("A skill belongs to every side.");
+  if (info.skill && !(allowMarked && info.life)) throw new ChoiceError("A skill belongs to every side.");
   return { piece, info };
+}
+
+/** True when a work reader must leave this out: marked outside work, and the owner has not let it cross onto a work side. */
+export function hiddenFromWork(db: DatabaseSync, choices: DatabaseSync, link: string): boolean {
+  const piece = pieceOf(link);
+  const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
+  if (!piece || !info?.life || info.life !== "outside") return false;
+  for (const side of listSides(choices)) {
+    if (sideAsks(choices, side.id) !== "work") continue;
+    if (crossing(choices, piece, side.id)?.print === info.print) return false;
+  }
+  return true;
 }
 
 /** Gives one piece its own side, as its words are now; null lets it follow its source again. */
@@ -330,7 +348,7 @@ export function chooseSide(db: DatabaseSync, choices: DatabaseSync, link: string
 
 /** The owner's yes, or no, for one piece to be seen from another side. */
 export function letCross(db: DatabaseSync, choices: DatabaseSync, link: string, sideId: number, yes: boolean): void {
-  const { piece, info } = pieceFor(db, link);
+  const { piece, info } = pieceFor(db, link, true);
   if (yes && !getSide(choices, sideId)) throw new ChoiceError("That side is not there any more.");
   setCrossing(choices, piece, sideId, yes, info.print);
 }

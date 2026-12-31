@@ -224,7 +224,10 @@ export function forModel(call: DoorCall, limit?: SideOf): ForModel {
     const away = left.elsewhere - before;
     if (away > 0) Object.assign(answer, { elsewhere: away, say: IN_ANOTHER_SIDE });
   }
-  if (answer?.link && !once(answer.link)) return { passages: [], left };
+  if (answer?.link && !once(answer.link)) {
+    if (limit(answer.link) === "elsewhere") return { passages: [], answer: { skill: "skill" in answer ? answer.skill : "", answer: "unknown", say: NOT_ON_FILE } };
+    return { passages: [], left };
+  }
   // A linked fact's words name the fact that was opened, so they go only where that one may.
   const opened = call.tool === "open" && call.result && "fact" in call.result ? call.result.link : null;
   const named = opened === null || once(opened);

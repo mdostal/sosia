@@ -82,6 +82,33 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
   );
 }
 
+function LifeMark({ id, life, sinceWords, onSessionEnded }: { id: number; life: unknown; sinceWords: unknown; onSessionEnded: () => void }) {
+  const [mark, setMark] = useState(life === "work" || life === "outside" || life === "both" ? life : "not said");
+  const [since, setSince] = useState(typeof sinceWords === "string" ? sinceWords : "");
+  const [note, setNote] = useState<string | null>(null);
+  const save = (next: "work" | "outside" | "both" | null, words?: string) => {
+    send("POST", "/api/facts/life", { id, life: next, ...(words ? { since: words } : {}) })
+      .then(() => { setMark(next ?? "not said"); setNote(next ? "Saved." : "Not said."); })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+        setNote("Sosia could not save that.");
+      });
+  };
+  return (
+    <fieldset>
+      <legend>Work or outside work</legend>
+      <p>{mark === "not said" ? "Work or outside work has not been said." : mark === "both" ? "Work and outside work." : mark === "outside" ? "Outside work." : "Work."}{since ? ` ${since}` : ""}</p>
+      {(["work", "outside", "both"] as const).map((choice) => (
+        <button key={choice} type="button" className="btn mo-press" aria-pressed={mark === choice} onClick={() => save(choice)}>{choice === "outside" ? "Outside work" : choice === "both" ? "Both" : "Work"}</button>
+      ))}
+      <button type="button" className="btn mo-press" aria-pressed={mark === "not said"} onClick={() => save(null)}>Not said</button>
+      <label>Since when <input value={since} onChange={(event) => setSince(event.target.value)} /></label>
+      <button type="button" className="btn mo-press" onClick={() => save(mark === "work" || mark === "outside" || mark === "both" ? mark : null, since)}>Save since</button>
+      {note && <p role="status">{note}</p>}
+    </fieldset>
+  );
+}
+
 function Body({ link, found, onSessionEnded }: { link: string; found: Opened; onSessionEnded: () => void }) {
   const [, kind, id, unit, place] = LINK.exec(link) ?? [];
   if (found.fact) {
@@ -91,6 +118,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         <p className="soft">{node.kind}</p>
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
+        {(node.kind === "skill" || node.kind === "project" || node.kind === "concept" || node.kind === "methodology") && <LifeMark id={node.id} life={node.attributes?.life} sinceWords={node.attributes?.sinceWords} onSessionEnded={onSessionEnded} />}
         {node.kind === "certification" && <p>Giver: {typeof node.attributes?.issuer === "string" ? node.attributes.issuer : "Not on file"} · Number: {found.fact.certificate?.credentialId ?? "Not on file"} · Earned {node.validFrom ?? "date not on file"} · {node.validTo ? `ran out in ${node.validTo}` : "Expiry not on file"}</p>}
         {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</li>)}</ul>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}

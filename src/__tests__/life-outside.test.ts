@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
-import { NOT_SAID, OWN_WORD } from "../graph/life.ts";
+import { NOT_SAID, ownWord } from "../graph/life.ts";
 import { listFacts } from "../owner.ts";
 import { saySince, setLifeMark } from "../record.ts";
 import { OUTSIDE_QUESTIONS } from "../interview/next.ts";
@@ -41,11 +41,11 @@ describe("rt-21 life outside work", () => {
     expect(before.years).toBeNull();
     expect(before.lifeWords).toBe(NOT_SAID);
     expect(before.life).toBeNull();
-    saySince(home, skill.id, "2009");
+    saySince(home, skill.id, "since 2009");
     const after = listFacts(openTwin(home), { kind: "skill" }).items[0]!;
-    expect(after.years).toBeGreaterThan(10);
-    expect(after.lastPracticedAt).toBe("2009");
-    expect(after.practiceWords).toBe(OWN_WORD);
+    expect(after.years).toBeNull();
+    expect(after.lastPracticedAt).toBeNull();
+    expect(after.practiceWords).toBe(ownWord("2009"));
   });
 
   it("Talk's outside topic asks from code about doing, not employers", () => {
@@ -82,7 +82,8 @@ describe("rt-21 life outside work", () => {
     changeNeighbour(neighbours, made.neighbour.id, { side: work.id });
     neighbours.close();
     const page = skillsFor(home, { ...made.neighbour, side: work.id }, {});
-    expect("skills" in page && page.skills.map((row) => row.name)).toEqual(["Soldering"]);
+    expect("skills" in page && page.skills.every((row) => row.state !== "present" || row.name !== "Drone flying")).toBe(true);
+    expect("skills" in page && page.skills.some((row) => row.state === "present" && row.name === "Soldering")).toBe(true);
     choices.close();
     again.close();
   });

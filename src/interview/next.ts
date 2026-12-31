@@ -43,11 +43,11 @@ export function nextQuestion(input: {
     if (chapter.asked < chapter.budget) {
       const opened = input.opened.has(chapter.key);
       let question: Question | null = null;
-      if (chapter.nodeIds.length) {
+      if (chapter.key === "outside" && chapter.asked < OUTSIDE_QUESTIONS.length && !input.asked.has(`${openKey(chapter.key)}:${chapter.asked}`)) {
+        question = { nodeId: null, nodeName: null, facet: null, probe: "chapter", text: OUTSIDE_QUESTIONS[chapter.asked]!, chapter: chapter.key, intro: null };
+      } else if (chapter.nodeIds.length) {
         const best = rankGapProbes(input.snapshot, { profile: input.depth, nodeIds: chapter.nodeIds, facets: chapter.facets, asked: input.asked, leadProbe: chapter.leadProbe, ...(input.now ? { now: input.now } : {}) })[0];
         if (best) question = { nodeId: best.nodeId, nodeName: best.nodeName, facet: best.facet, probe: best.probe, text: best.text, chapter: chapter.key, intro: null, ...(best.choices ? { choices: best.choices } : {}) };
-      } else if (chapter.key === "outside" && chapter.asked < OUTSIDE_QUESTIONS.length && !input.asked.has(`${openKey(chapter.key)}:${chapter.asked}`)) {
-        question = { nodeId: null, nodeName: null, facet: null, probe: "chapter", text: OUTSIDE_QUESTIONS[chapter.asked]!, chapter: chapter.key, intro: null };
       } else if (chapter.openPrompt && !opened && !input.asked.has(openKey(chapter.key))) {
         question = { nodeId: null, nodeName: null, facet: null, probe: "chapter", text: chapter.openPrompt, chapter: chapter.key, intro: null };
       }

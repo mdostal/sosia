@@ -150,17 +150,19 @@ const QUESTION: Record<Asks, string> = {
 };
 
 /** The talk at `skip` (0 is the first), or null when nothing waits there. Reads only. */
+export function outsideTalk(): Talk {
+  return {
+    asks: "yes",
+    question: OUTSIDE_QUESTIONS.join(" "),
+    items: OUTSIDE_QUESTIONS.map((name, index) => ({ kind: "skill", name, ids: [-(index + 1)], suggested: [], passages: [] })),
+    skip: 0,
+    talks: 1,
+    left: OUTSIDE_QUESTIONS.length,
+  };
+}
+
 export function nextTalk(db: DatabaseSync, opts: { skip?: number; topic?: "outside" } = {}): Talk | null {
-  if (opts.topic === "outside") {
-    return {
-      asks: "yes",
-      question: OUTSIDE_QUESTIONS.join(" "),
-      items: OUTSIDE_QUESTIONS.map((name) => ({ kind: "skill", name, ids: [], suggested: [], passages: [] })),
-      skip: 0,
-      talks: 1,
-      left: OUTSIDE_QUESTIONS.length,
-    };
-  }
+  if (opts.topic === "outside") return outsideTalk();
   const groups = waitingGroups(db);
   const all = talks(groups);
   const skip = Math.max(0, Math.trunc(opts.skip ?? 0));

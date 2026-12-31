@@ -144,7 +144,13 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     { description: `What can be proven about one skill: level, proof 0 to 3, freshness, whether the owner confirmed it, and the evidence. "unknown" never means no. ${PRIVATE}`, inputSchema: { skill: z.string().min(1) }, annotations },
     ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill) }, side))),
   );
-  server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db) => forModel({ tool: "status", result: status(db) }))));
+  server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db, side) => {
+    const raw = status(db);
+    if (!side) return forModel({ tool: "status", result: raw });
+    const rows = db.prepare("SELECT id, fluency_tier FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number; fluency_tier: string | null }>;
+    const seen = rows.filter((row) => side(`sosia:fact/${row.id}`) === "here");
+    return forModel({ tool: "status", result: { ...raw, skills: seen.length, skillsWithLevel: seen.filter((row) => row.fluency_tier !== null && row.fluency_tier !== "rusty").length } });
+  })));
   // The chat's own model only answers: it gets the four reads (claude-here.ts stops at any other tool).
   if (opts.readsOnly) return server;
   server.registerTool(

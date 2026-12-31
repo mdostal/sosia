@@ -38,7 +38,7 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, saySince, sayYesToFact, setLifeMark, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { addPage, type PageFetch, type PageLookup } from "../material/page.ts";
@@ -958,7 +958,18 @@ const FactDecision = z.object({ id: z.number().int().positive() }).strict();
  */
 async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
   const which = pathname.slice("/api/facts/".length);
-  if (req.method !== "POST" || (which !== "yes" && which !== "no")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (req.method !== "POST" || (which !== "yes" && which !== "no" && which !== "life")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (which === "life") {
+    const parsed = z.object({ id: z.number().int().positive(), life: z.enum(["work", "outside", "both"]).nullable(), since: z.string().max(200).optional() }).strict().safeParse(await readJson(req, 4096, "a mark"));
+    if (!parsed.success) return fail(res, 400, "bad_request", "That is not a mark.");
+    try {
+      const life = setLifeMark(opts.home, parsed.data.id, parsed.data.life);
+      const since = parsed.data.since ? saySince(opts.home, parsed.data.id, parsed.data.since) : undefined;
+      return json(res, 200, { ...life, since: since?.link ?? null });
+    } catch (error) {
+      throw decisionError(error);
+    }
+  }
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   const parsed = FactDecision.safeParse(await readJson(req, 4096, "a decision"));
   if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one fact.");
@@ -972,7 +983,7 @@ async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
+const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional(), topic: z.enum(["outside"]).optional() }).strict();
 
 /**
  * Story so-05, review by talking:
@@ -1009,7 +1020,8 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   const parsed = ReviewInput.safeParse(await readJson(req, 32 * 1024, "an answer"));
   if (!parsed.success) return fail(res, 400, "bad_request", `That is not an answer: an answer is at most ${ANSWER_MAX} characters.`);
   if (mirrored()) throw decisionError(new MirrorError());
-  const { answer, skip = 0, yes } = parsed.data;
+  const { answer, skip = 0, yes, topic } = parsed.data;
+  if (topic === "outside") return json(res, 200, { readBack: { answer, store: [], unclear: [], said: "These questions are about what you do outside work. Nothing else is stored from them.", token: "" }, talk: null });
   if (yes === undefined) {
     const db = openTwin(opts.home);
     try {

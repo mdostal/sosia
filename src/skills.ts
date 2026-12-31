@@ -143,7 +143,8 @@ export function skillsFor(home: string, neighbour: Neighbour, input: { since?: s
       const old = getCareerNode(Number(link.split("/")[1]), { db });
       const survivor = old?.invalidatedAt ? db.prepare("SELECT id FROM career_nodes WHERE supersedes_id = ? AND invalidated_at IS NULL ORDER BY id LIMIT 1").get(old.id) : undefined;
       // Private wins: a skill the owner closed is not told to have gone into another.
-      const closed = pieceSeen(choices, link) !== null && seenLimit(db, choices)(link) === "private";
+      const onSide = neighbour.side === null ? null : sideLimit(db, choices, neighbour.side);
+      const closed = (pieceSeen(choices, link) !== null && seenLimit(db, choices)(link) === "private") || (onSide !== null && onSide(link) !== "here");
       const joinedInto = survivor && !closed ? `sosia:fact/${survivor.id}` : null;
       changes.push({ link, state: "withdrawn", ...(joinedInto && rows[joinedInto] ? { joinedInto } : {}) });
     }

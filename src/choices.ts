@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BUSY_WAIT_MS } from "./home.ts";
 
 export const CHOICES_APPLICATION_ID = 0x534f5343; // "SOSC"
-export const CHOICES_FORMAT = 4;
+export const CHOICES_FORMAT = 5;
 
 /** A choice the owner cannot make as asked: a name taken, a side that is not there. Its message is for the owner. */
 export class ChoiceError extends Error {}
@@ -115,7 +115,12 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
   if (version > CHOICES_FORMAT) throw new ChoiceError(`${file} was written by a newer Sosia; update Sosia to use it. Nothing was changed`);
   const open = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
   // An older file only gains empty tables, so even a reader may bring it forward: every choice in it stays.
-  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} ${PUBLIC_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
+  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} ${PUBLIC_SCHEMA}
+    CREATE TABLE IF NOT EXISTS side_asks (
+      side_id INTEGER PRIMARY KEY REFERENCES sides (id) ON DELETE CASCADE,
+      asks TEXT NOT NULL CHECK (asks IN ('work', 'outside'))
+    );
+    PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
   if (opts.readOnly) {
     open.close();
     return new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });

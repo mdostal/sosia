@@ -21,7 +21,7 @@ import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
 import { chooseFollowUp, probesAsked } from "./follow-up.ts";
 import { ASKER, INTERVIEW, keptInterview, keptInterviews, type Asked, type Kept, type Progress } from "./kept.ts";
-import { nextQuestion, openKey, type Question } from "./next.ts";
+import { nextQuestion, openKey, OUTSIDE_QUESTIONS, type Question } from "./next.ts";
 
 /** The most one answer may hold. */
 export const ANSWER_MAX_CHARS = 20_000;
@@ -340,7 +340,8 @@ export function skipQuestion(home: string, opts: { now?: string } = {}): void {
     const pending = waitingQuestion(kept);
     if (!pending) throw new DecisionError("decided", "No question waits to be skipped");
     pending.how = "skipped";
-    kept.progress.skipped.push(pending.nodeId === null ? openKey(pending.chapter) : probeKey(pending.nodeId, pending.probe, pending.facet));
+    const outsideAt = OUTSIDE_QUESTIONS.indexOf(pending.text as (typeof OUTSIDE_QUESTIONS)[number]);
+    kept.progress.skipped.push(pending.chapter === "outside" && outsideAt >= 0 ? `${openKey(pending.chapter)}:${outsideAt}` : pending.nodeId === null ? openKey(pending.chapter) : probeKey(pending.nodeId, pending.probe, pending.facet));
     askNext(db, kept, now);
   });
 }
