@@ -530,6 +530,12 @@ export function makeCopy(home: string, opts: { yes: string; to?: string; now?: s
   }
 }
 
+/** Resolve directory aliases without following a redirected copy file itself. */
+function copyLocation(file: string): string {
+  try { return path.join(fs.realpathSync(path.dirname(file)), path.basename(file)); }
+  catch { return path.resolve(file); }
+}
+
 /**
  * The copies outside the folder that hold one of these, asked before it is
  * forgotten: the owner will have to replace them (PANT-4348). The copy in the
@@ -538,11 +544,11 @@ export function makeCopy(home: string, opts: { yes: string; to?: string; now?: s
 export function copiesHolding(home: string, links: readonly string[]): CopyState[] {
   if (!links.length || !fs.existsSync(path.join(home, "choices.db"))) return [];
   const gone = new Set(links);
-  const own = path.resolve(publicPath(home));
+  const own = copyLocation(publicPath(home));
   const choices = openChoices(home);
   try {
     return publicCopies(choices)
-      .filter((copy) => copy.file !== own)
+      .filter((copy) => copyLocation(copy.file) !== own)
       .map((copy) => ({ copy, goes: [...copy.pieces, ...copy.skills].filter(([link]) => gone.has(link)).length }))
       .filter(({ goes }) => goes > 0)
       .map(({ copy, goes }) => ({ file: copy.file, madeAt: copy.madeAt, state: "replace" as const, goes, new: 0, missing: !fs.existsSync(copy.file) }));
@@ -563,7 +569,7 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
   return withBoth(home, (db, choices) => {
     const records = publicCopies(choices);
     const file = path.resolve(publicPath(home));
-    const own = records.find((item) => item.file === file);
+    const own = records.find((item) => copyLocation(item.file) === copyLocation(file));
     if (own && fs.existsSync(file)) {
       const { content } = contentOf(db, choices);
       const keepPiece = new Map(own.pieces);
@@ -579,9 +585,9 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
       };
       const madeAt = opts.now ?? new Date().toISOString();
       writeFile(file, shrunk, madeAt);
-      record(choices, file, shrunk, madeAt);
+      record(choices, own.file, shrunk, madeAt);
     }
-    return planFrom(db, choices).plan.copies.filter((copy) => copy.file !== file && copy.state === "replace");
+    return planFrom(db, choices).plan.copies.filter((copy) => copyLocation(copy.file) !== copyLocation(file) && copy.state === "replace");
   });
 }
 
