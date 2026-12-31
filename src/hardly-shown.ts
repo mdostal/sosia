@@ -16,6 +16,7 @@ import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { isSlideMark, slideNumbers } from "./material/slides.ts";
+import { LINKEDIN_TEXT, OTHER_PEOPLE_LINKEDIN_PARTS } from "./material/linkedin.ts";
 import { documentCopyOf, documentPageUrl, documentSourceIdentity } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
@@ -46,7 +47,7 @@ export interface HardlyShownChoices {
 const EMPTY: HardlyShownChoices = { public: {}, shown: [], refused: [] };
 const DOCUMENT_LINK = /^sosia:document\/(\d+)$/;
 const FACT_LINK = /^sosia:fact\/(\d+)$/;
-export const LINKEDIN_TEXT = /^LinkedIn export: (Positions|Skills|Education|Publications)\.csv$/m;
+export { LINKEDIN_TEXT };
 
 /** A word as the lists keep it: folded, one token. Null when it is not one word. */
 export function wordKey(word: string): string | null {
@@ -372,7 +373,11 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
       const lines = row.text.split("\n");
       // "Slide 2" and "Speaker notes:" are Sosia's words, not the owner's.
       const slides = slideNumbers(row.name, lines);
+      let otherPeople = false;
       for (let i = 0; i < lines.length; i += 1) {
+        const section = /^LinkedIn export: (.+\.csv)$/.exec(lines[i]!);
+        if (section) otherPeople = OTHER_PEOPLE_LINKEDIN_PARTS.has(section[1] as never);
+        if (otherPeople) continue;
         const link = `sosia:document/${row.id}#${slides ? `slide=${slides[i]}` : `line=${i + 1}`}`;
         if (lines[i]!.trim() && !(slides && isSlideMark(lines[i]!)) && ok(link)) yield { key, link, text: lines[i]! };
       }

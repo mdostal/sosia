@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 
+import { LINKEDIN_TEXT } from "./linkedin.ts";
+
 /** Different originals with the same words count as one source, preserving case. */
 export function documentTextIdentity(text: string): string | null {
   const normalized = text.normalize("NFC").replace(/\s+/g, " ").trim();
@@ -19,9 +21,10 @@ export function documentPageUrl(db: DatabaseSync, hash: string): string | null {
   return (db.prepare("SELECT value FROM twin_meta WHERE key = ?").get(`page-url:${hash}`) as { value: string } | undefined)?.value ?? null;
 }
 
-/** Versions of the same fetched web page count as one source; other documents group by extracted text. */
+/** Versions of the same fetched web page count as one source; LinkedIn exports are one source; other documents group by extracted text. */
 export function documentSourceIdentity(db: DatabaseSync, hash: string, text: string): string | null {
   const pageUrl = documentPageUrl(db, hash);
   if (pageUrl) return `page:${pageUrl}`;
+  if (LINKEDIN_TEXT.test(text)) return "linkedin";
   return documentTextIdentity(text);
 }

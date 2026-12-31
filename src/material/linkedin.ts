@@ -14,8 +14,33 @@ import { addDocumentIn, fileName, listSuggestions, suggestIn, suggestionBatch, w
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
 
 /** The parts Sosia reads, in the order they are kept. Nothing else in the zip is unpacked. */
-export const LINKEDIN_PARTS = ["Positions.csv", "Skills.csv", "Education.csv", "Publications.csv", "Certifications.csv"] as const;
+export const LINKEDIN_PARTS = [
+  "Positions.csv",
+  "Skills.csv",
+  "Education.csv",
+  "Publications.csv",
+  "Certifications.csv",
+  "Honors.csv",
+  "Learning.csv",
+  "Volunteering.csv",
+  "Languages.csv",
+  "Profile.csv",
+  "Profile Summary.csv",
+  "Recommendations_Received.csv",
+  "Endorsement_Received_Info.csv",
+] as const;
 type Part = (typeof LINKEDIN_PARTS)[number];
+
+/** Matches any LinkedIn export section header in a kept document. */
+export const LINKEDIN_TEXT = new RegExp(`^LinkedIn export: (${LINKEDIN_PARTS.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`, "m");
+
+/** Parts whose text is other people's words: never the owner's own writing, never in voice training. */
+export const OTHER_PEOPLE_LINKEDIN_PARTS: ReadonlySet<Part> = new Set(["Recommendations_Received.csv", "Endorsement_Received_Info.csv"]);
+export const OTHER_PEOPLE_MARKER = "Other people's words (not the owner's own writing).";
+export const LINKEDIN_UNKNOWN_HEADERS = "unknown headers (not the LinkedIn export format)";
+
+/** Only these columns of Profile.csv are kept; private fields are never stored anywhere. */
+const PROFILE_ALLOWED = new Set(["headline", "summary", "industry", "websites"]);
 
 type FactChange = Extract<Change, { do: "fact" }>;
 
@@ -117,7 +142,9 @@ function csvRows(text: string): CsvRow[] {
 
 /** A date as the graph keeps it (2019, 2019-03, 2019-03-04), or undefined when it cannot be read. Never guessed. */
 export function linkedInDate(value: string | undefined): string | undefined {
-  const read = readWrittenDate(value);
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  const read = readWrittenDate(trimmed) ?? (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(trimmed) ? readWrittenDate(trimmed.slice(0, 10)) : null);
   return read && "at" in read ? read.at : undefined;
 }
 
@@ -133,7 +160,7 @@ function fact(kind: FactChange["kind"], name: string, more: { summary?: string; 
 
 const both = (a: string, joiner: string, b: string): string => (a && b ? `${a}${joiner}${b}` : a || b);
 
-/** What one row of a part says, as a fact. Null when it names nothing. */
+/** What one row of a part says, as a fact. Null when it names nothing or is not suggested. */
 function changeOf(part: Part, get: (column: string) => string): FactChange | null {
   switch (part) {
     case "Positions.csv":
@@ -152,11 +179,76 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
       const publisher = get("publisher");
       return fact("outcome", get("name"), { summary: both(publisher ? `Published by ${publisher}` : "", ". ", get("description")), from: linkedInDate(get("published on")) });
     }
+    case "Honors.csv":
+      return fact("milestone", get("title"), { summary: get("description"), from: linkedInDate(get("issued on")) });
+    case "Learning.csv":
+      return fact("coursework", get("content title"), {
+        summary: get("content description"),
+        from: linkedInDate(get("content completed at (if completed)")) ?? linkedInDate(get("content last watched date (if viewed)")),
+      });
+    case "Volunteering.csv":
+      return fact("role", both(get("role"), " at ", get("company name") || get("organization")), {
+        summary: both(get("cause"), ". ", get("description")),
+        from: linkedInDate(get("started on")),
+        to: linkedInDate(get("finished on")),
+      });
+    case "Languages.csv":
+      return fact("skill", get("name"), { summary: get("proficiency") });
+    case "Profile.csv":
+    case "Profile Summary.csv":
+    case "Recommendations_Received.csv":
+    case "Endorsement_Received_Info.csv":
+      return null;
   }
 }
 
-/** The column a part's header must have; LinkedIn may put notes above it. */
-const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name", "Certifications.csv": "name" };
+/** Whether a CSV row's headers match the public LinkedIn export format for this part (order free). */
+function matchesHeader(part: Part, columns: readonly string[]): boolean {
+  const has = (name: string) => columns.includes(name);
+  switch (part) {
+    case "Positions.csv":
+      return has("title");
+    case "Skills.csv":
+      return has("name");
+    case "Education.csv":
+      return has("school name");
+    case "Publications.csv":
+      return has("name");
+    case "Certifications.csv":
+      return has("name") || has("license number") || has("credential id");
+    case "Honors.csv":
+      return has("title");
+    case "Learning.csv":
+      return has("content title");
+    case "Volunteering.csv":
+      return has("role") && (has("company name") || has("organization"));
+    case "Languages.csv":
+      return has("name") && has("proficiency");
+    case "Profile.csv":
+      return has("headline") || has("summary") || has("industry") || has("websites");
+    case "Profile Summary.csv":
+      return has("summary");
+    case "Recommendations_Received.csv":
+      return has("text") && (has("first name") || has("last name") || has("creation date") || has("status"));
+    case "Endorsement_Received_Info.csv":
+      return has("skill name");
+  }
+}
+
+function findHeaderRow(part: Part, rows: readonly CsvRow[]): number {
+  return rows.findIndex((row) => matchesHeader(part, row.fields.map((f) => f.trim().toLowerCase())));
+}
+
+function csvCell(value: string): string {
+  return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+}
+
+/** Whether raw CSV bytes have the public LinkedIn export headers for this part. */
+export function hasLinkedInHeaders(part: Part, bytes: Uint8Array): boolean {
+  const decoded = Buffer.from(bytes).toString("utf8");
+  const text = part === "Certifications.csv" ? decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") : tidy(decoded);
+  return findHeaderRow(part, csvRows(text)) >= 0;
+}
 
 function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
   if (!found.size) throw new ReadError(`This is not a LinkedIn export: it has none of ${LINKEDIN_PARTS.join(", ")}.`);
@@ -168,16 +260,17 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
     if (!packed) continue;
     const decoded = packed.toString("utf8");
     const text = part === "Certifications.csv" ? decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") : tidy(decoded);
+    const rows = csvRows(text);
+    const header = findHeaderRow(part, rows);
+    if (header < 0) continue;
+    const columns = rows[header]!.fields.map((f) => f.trim().toLowerCase());
+
     parts.push(part);
     if (out.length) out.push("");
     out.push(`LinkedIn export: ${part}`);
+    if (OTHER_PEOPLE_LINKEDIN_PARTS.has(part)) out.push(OTHER_PEOPLE_MARKER);
     const offset = out.length;
 
-    const rows = csvRows(text);
-    let header = rows.findIndex((row) => row.fields.some((f) => f.trim().toLowerCase() === HEADER[part]));
-    if (header < 0 && part === "Certifications.csv") header = rows.findIndex((row) => row.fields.some((f) => ["license number", "credential id"].includes(f.trim().toLowerCase())));
-    if (header < 0) { out.push(...text.split("\n")); continue; }
-    const columns = rows[header]!.fields.map((f) => f.trim().toLowerCase());
     // Replace the credential column at ingestion, never by searching arbitrary
     // prose. Keep every other byte and every newline so evidence anchors stay put.
     let kept = text;
@@ -189,6 +282,13 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
         const replacement = breaks ? `"[kept with the certificate]${"\n".repeat(breaks)}"` : "[kept with the certificate]";
         kept = kept.slice(0, span.from) + replacement + kept.slice(span.to);
       }
+    } else if (part === "Profile.csv") {
+      // Keep only headline, summary, industry and websites; never private fields.
+      const keepIndices = columns.flatMap((column, i) => (PROFILE_ALLOWED.has(column) ? [i] : []));
+      kept = rows
+        .slice(header)
+        .map((row) => keepIndices.map((i) => csvCell(row.fields[i] ?? "")).join(","))
+        .join("\n");
     }
     out.push(...kept.split("\n"));
     const lines = kept.split("\n");
@@ -200,6 +300,7 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
       items.push({ part, line: offset + row.line, to: offset + row.to, passage, change });
     }
   }
+  if (!parts.length) throw new ReadError(`This is not a LinkedIn export: ${LINKEDIN_UNKNOWN_HEADERS}.`);
   return { parts, text: out.join("\n"), items };
 }
 
