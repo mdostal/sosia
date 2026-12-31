@@ -4,10 +4,11 @@
 
 const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 const M = "(?<!\\p{L})(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?!\\p{L})\\.?";
-const D = "(?<!\\d)(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?";
+/** A day stands by itself: not the 11 of 3.11, the 19 of 03/19 or the 1 of Q1. */
+const D = "(?<![\\p{L}\\d./:,-])(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?";
 /** 2019, or '19. */
 const Y = "(?<![\\p{L}\\d])(\\d{4}|'\\d{2})(?![\\p{L}\\d])";
-const TO = "\\s?(?:-|–|—|to|until|through)\\s?";
+const TO = " ?(?:-|–|—|to|until|through) ?";
 
 const two = (n: number): string => String(n).padStart(2, "0");
 /** Two digits mean the last such year that has come. */
@@ -21,9 +22,10 @@ const monthOf = (word: string): number | null => (word === "may" ? null : MONTH_
 /** The dates in a text, as 2019, 2019-03 or 2019-03-12. */
 export function datesInText(text: string, now = new Date().getFullYear()): Set<string> {
   const found = new Set<string>();
-  let left = text.normalize("NFKC").replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010\u2011\u2212]/g, "-").replace(/\s+/g, " ");
+  let left = text.normalize("NFKC").replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010\u2011\u2212]/g, "-").replace(/[^\S\n]+/g, " ").replace(/ ?\n[ \n]*/g, "\n");
   const add = (year: string, month?: number | null, day?: number): boolean => {
-    if (month === null) return false;
+    // 9001 and 1080 are no years.
+    if (month === null || Number(year) < 1900 || Number(year) > now + 10) return false;
     if (month === undefined) { found.add(year); return true; }
     if (month < 1 || month > 12) return false;
     if (day === undefined) { found.add(`${year}-${two(month)}`); return true; }
@@ -37,29 +39,38 @@ export function datesInText(text: string, now = new Date().getFullYear()): Set<s
   };
   const year = (said: string): string => yearOf(said, now);
 
-  // 2019-21, and with a long dash 2009–11; 2009-11 is a month. Only the end is taken out here.
+  // 2019-21, and with a long dash or spaces 2009–11 and 1999–01; 2009-11 is a month. Only the end is taken out here.
   read(`(?<=(?<!\\d)(\\d{4}))( ?[-/–—] ?)'?(\\d{2})(?![\\d/.-]|\\p{L})`, (first, dash, end) => {
-    const last = `${first!.slice(0, 2)}${end}`;
-    return Number(last) > Number(first) && (Number(end) > 12 || /[–—]/.test(dash!)) && add(last);
+    const wide = /[–—]|^ .* $/.test(dash!);
+    const century = Number(first!.slice(0, 2));
+    const last = Number(`${century}${end}`) > Number(first) ? `${century}${end}` : wide ? `${century + 1}${end}` : "";
+    return last !== "" && Number(last) - Number(first) < 60 && (Number(end) > 12 || wide) && add(last);
   });
   read("(?<!\\d)(\\d{4})([-/.])(\\d{1,2})\\2(\\d{1,2})(?!\\d)", (y, _dot, m, d) => add(y!, Number(m), Number(d)));
-  // 03/08/2019 is March or August: either may be meant.
-  read("(?<![\\d/.-])(\\d{1,2})([-/.])(\\d{1,2})\\2(\\d{4}|\\d{2})(?!\\d)", (a, _dot, b, y) => {
-    const one = add(year(y!), Number(a), Number(b)), other = add(year(y!), Number(b), Number(a));
+  // 03/08/2019 is March or August: either may be meant. Two digits for the year only with slashes: 3.11.12 is a version.
+  const either = (a: string, b: string, y: string): boolean => {
+    const one = add(year(y), Number(a), Number(b)), other = add(year(y), Number(b), Number(a));
     return one || other;
-  });
-  // March to August 2019: the first month has the year of the second.
-  read(`${M}(?: ${D},?)?(?=${TO}${M}(?: ${D},?)?,? ?${Y})`, (m, d, m2, _d2, y) => monthOf(m2!) !== null && add(year(y!), monthOf(m!), d === undefined ? undefined : Number(d)));
-  read(`${D}\\.? ${M},? ?${Y}`, (d, m, y) => add(year(y!), monthOf(m!), Number(d)));
-  read(`${M} ${D},? ${Y}`, (m, d, y) => add(year(y!), monthOf(m!), Number(d)));
-  read(`${M},?[ /-]?${Y}`, (m, y) => add(year(y!), monthOf(m!)));
+  };
+  read("(?<![\\d/.])(?<!(?<!\\d)\\d{1,3}-)(\\d{1,2})/(\\d{1,2})/(\\d{4}|\\d{2})(?![\\d/])", (a, b, y) => either(a!, b!, y!));
+  read("(?<![\\d/.])(?<!(?<!\\d)\\d{1,3}-)(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})(?!\\d)", (a, b, y) => either(a!, b!, y!));
+  read("(?<![\\d/.-])(\\d{1,2})-(\\d{1,2})-(\\d{4})(?!\\d)", (a, b, y) => either(a!, b!, y!));
+  // March to August 2019, 1 March to 15 August 2019: the first has the year of the second.
+  read(`(?:${D} )?${M}(?: ${D},?)?(?=${TO}(?:${D} )?${M}(?: ${D},?)?,? ?${Y})`, (d1, m, d2, _d3, m2, _d4, y) => monthOf(m2!) !== null && add(year(y!), monthOf(m!), d1 ?? d2 ? Number(d1 ?? d2) : undefined));
+  read(`${D}[ -]${M}(?:,? ?|-)${Y}`, (d, m, y) => add(year(y!), monthOf(m!), Number(d)));
+  read(`${M} ${D}(?:, ?| )${Y}`, (m, d, y) => add(year(y!), monthOf(m!), Number(d)));
+  // A line may break between a month and its year, and nowhere else.
+  read(`${M}(?:,?[ /-]?|,?\\n)${Y}`, (m, y) => add(year(y!), monthOf(m!)));
   read(`${Y},? ${M} ${D}`, (y, m, d) => add(year(y!), monthOf(m!), Number(d)));
-  read(`${Y},?[ /-]${M}`, (y, m) => add(year(y!), monthOf(m!)));
-  read("(?<![\\d/.-])(\\d{1,2})[/.-](\\d{4})(?!\\d)", (m, y) => add(y!, Number(m)));
-  read("(?<![\\d/])(\\d{1,2})/(\\d{2})(?![\\d/])", (m, y) => add(year(y!), Number(m)));
-  read("(?<!\\d)(\\d{4})[/-](\\d{1,2})(?![\\d/-])", (y, m) => add(y!, Number(m)));
-  read(Y, (y) => add(year(y!)));
-  read("(?<!\\d)(\\d{4})(?!\\d)", (y) => add(y!));
+  read(`${Y}(?:,? |[/-])${M}`, (y, m) => add(year(y!), monthOf(m!)));
+  read("(?<![\\d/.])(?<!(?<!\\d)\\d{1,3}-)(\\d{1,2})[/.](\\d{4})(?!\\d)", (m, y) => add(y!, Number(m)));
+  read("(?<![\\d/.-])(\\d{1,2})-(\\d{4})(?!\\d)", (m, y) => add(y!, Number(m)));
+  // 03/19 and 3/19; 9/10 is a mark, 1/12 a page.
+  read("(?<![\\d/.])(\\d{1,2})/(\\d{2})(?![\\d/])", (m, y) => (m!.length === 2 || Number(y) > 12) && add(year(y!), Number(m)));
+  read("(?<!\\d)(\\d{4})[/-](\\d{1,2})(?!\\d|[/-]\\d{1,3}(?!\\d))", (y, m) => add(y!, Number(m)));
+  read("(?<![\\p{L}\\d])('\\d{2})(?![\\p{L}\\d])", (y) => add(year(y!)));
+  // Also with a word grown onto it, as text taken out of a file often has; not the 1920 of 1920x1080.
+  read("(?<!\\d|\\dx)(\\d{4})(?!\\d|x\\d)", (y) => add(y!));
   return found;
 }
 
