@@ -11,7 +11,7 @@ import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf,
 import { evidenceHold, originOf, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
-import { changeKey, KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
+import { changeKey, KeptChangeSchema, DOCUMENT, levelOnFile, yesWill, type Change } from "./record.ts";
 import { EPISODE, ownerNames, recordingHoldOf, recordingOf, type EpisodeRow } from "./recording-hold.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -386,8 +386,8 @@ export function sourceNameOf(db: DatabaseSync, source: string | null): string | 
   return document[2] === undefined ? row.name : `${row.name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
 }
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
-const wording = (change: Change): string =>
-  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+const wording = (change: Change, db?: DatabaseSync): string =>
+  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}: ${yesWill(db ? levelOnFile(db, change.kind, change.name) : null, change.level, true)}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
 
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
@@ -460,7 +460,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
-        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${wording(change)}`,
+        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${wording(change, db)}`,
         date: row.made_at,
         from: row.from_source,
         fromName: sourceNameOf(db, row.from_source),

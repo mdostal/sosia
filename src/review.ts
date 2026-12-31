@@ -15,7 +15,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { careerNodeKey } from "./graph/index.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { listWaiting } from "./owner.ts";
-import { changeKey, decide, MirrorError, type Change, type Decision } from "./record.ts";
+import { changeKey, decide, levelOnFile, MirrorError, yesWill, type Change, type Decision } from "./record.ts";
 import type { Level } from "./twin.ts";
 
 /** About eight things at a time. */
@@ -287,7 +287,14 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   return { got, unsure };
 }
 
-const sentence = (item: Stored): string => (item.level ? `${item.name} at ${item.level} level` : `${item.name}: ${item.answer}`);
+const sentence = (db: DatabaseSync, group: Group, item: Stored): string => {
+  if (!item.level) return `${item.name}: ${item.answer}`;
+  const skill = group.changes[0]?.change.name ?? item.name;
+  const onFile = levelOnFile(db, group.kind, skill);
+  const keepsTest = group.changes.some(({ change }) => change.do === "test" && change.level === item.level);
+  if (keepsTest || (onFile && onFile !== item.level)) return `${item.name}: ${yesWill(onFile, item.level, keepsTest)}`;
+  return `${item.name} at ${item.level} level`;
+};
 
 /** What the answer would store and what stays waiting, for the talk at `skip`. Reads only. */
 export function readBack(db: DatabaseSync, answer: string, opts: { skip?: number } = {}): ReadBack {
@@ -302,7 +309,7 @@ export function readBack(db: DatabaseSync, answer: string, opts: { skip?: number
     if (!value) unclear.push({ ...base, reason: unsure.has(group) ? "The answer was not clear about it." : "The answer did not say." });
     else store.push(value === "yes" || value === "no" ? { ...base, answer: value } : { ...base, level: value });
   }
-  const said = store.length ? `I will store: ${store.map(sentence).join("; ")}.${unclear.length ? ` Still waiting: ${unclear.map((item) => item.name).join(", ")}.` : ""}` : "Nothing to store yet; everything keeps waiting.";
+  const said = store.length ? `I will store: ${store.map((item) => sentence(db, groups.find((group) => group.ids[0] === item.ids[0])!, item)).join("; ")}.${unclear.length ? ` Still waiting: ${unclear.map((item) => item.name).join(", ")}.` : ""}` : "Nothing to store yet; everything keeps waiting.";
   const token = createHash("sha256").update(JSON.stringify([text, store, unclear.map((item) => item.ids)])).digest("hex");
   return { answer: text, store, unclear, said, token };
 }

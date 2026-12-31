@@ -20,7 +20,7 @@ import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
-import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier, type LifeMark } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
@@ -110,6 +110,36 @@ export interface Suggestion {
 
 /** The level the owner says, as the graph keeps it. */
 const TIER_OF: Readonly<Record<Level, FluencyTier>> = { entry: "exposure", intermediate: "working", advanced: "proficient", expert: "architect" };
+const LEVEL_FROM: Readonly<Record<string, Level>> = { exposure: "entry", working: "intermediate", proficient: "advanced", architect: "expert" };
+const LEVEL_RANK: Readonly<Record<Level, number>> = { entry: 0, intermediate: 1, advanced: 2, expert: 3 };
+
+/** The level on file for this fact, or null when there is none of the four. */
+export function levelOnFile(db: DatabaseSync, kind: string, skill: string): Level | null {
+  const row = db.prepare("SELECT fluency_tier FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(kind, careerNodeKey(kind as CareerNodeKind, skill)) as { fluency_tier: string | null } | undefined;
+  return row?.fluency_tier ? LEVEL_FROM[row.fluency_tier] ?? null : null;
+}
+
+/**
+ * What a yes does to the level, in the words Waiting and a review read-back use.
+ * A test that is not higher leaves the level on file and is only proof.
+ */
+export function yesWill(onFile: Level | null, next: Level, test: boolean): string {
+  if (test && onFile && LEVEL_RANK[next] <= LEVEL_RANK[onFile]) return `stays ${onFile}; the test is added as proof`;
+  if (onFile && onFile !== next) return `goes from ${onFile} to ${next}`;
+  if (test && !onFile) return `goes to ${next}; the test is added as proof`;
+  if (test && onFile === next) return `stays ${onFile}; the test is added as proof`;
+  return `goes to ${next}`;
+}
+
+/** A yes to a test never writes a lower tier. The owner's own level, or an edit, still may. */
+function tierToWrite(change: Change, before: Row | null, edited: boolean): { fluencyTier: FluencyTier } | Record<string, never> {
+  if (change.do !== "level" && change.do !== "test") return {};
+  const next = TIER_OF[change.level];
+  if (change.do === "level" || edited) return { fluencyTier: next };
+  const held = before?.fluency_tier ? LEVEL_FROM[String(before.fluency_tier)] : undefined;
+  if (!held || LEVEL_RANK[change.level] > LEVEL_RANK[held]) return { fluencyTier: next };
+  return {};
+}
 
 export class MirrorError extends Error {
   constructor() {
@@ -693,7 +723,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
         validFrom: before ? before.valid_from as string | null : change.from ?? null,
         validTo: before ? before.valid_to as string | null : change.to ?? null,
       } : {}),
-      ...(change.do === "level" || change.do === "test" ? { fluencyTier: TIER_OF[change.level] } : {}),
+      ...tierToWrite(change, before, edited),
       confirmationState: "owner_confirmed",
     },
     { db, now },
