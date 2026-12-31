@@ -319,6 +319,8 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
       from = at && e.touches.length === 1 && !target.closest("textarea, input, select") ? { id: at.identifier, x: at.clientX, y: at.clientY, strip: !!target.closest(".vc-strip"), ours: false } : null;
     };
     const slide = (e: TouchEvent) => {
+      // Two fingers zoom or scroll the page, also when the second one lands beside the card.
+      if (e.touches.length !== 1) from = null;
       const at = e.touches[0];
       if (!from || !at || at.identifier !== from.id) return;
       const dx = Math.abs(at.clientX - from.x);
