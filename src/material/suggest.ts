@@ -22,6 +22,7 @@ import { getMeta, openTwin, setMeta } from "../home.ts";
 import { documentHeld, documentLookedAt } from "../paper-held.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, suggestionBatch, type Change, write } from "../record.ts";
+import { statesFor } from "../state.ts";
 import { endsNamed, headingInto } from "../tie-heading.ts";
 import { relationOf, TieSchema, type Tie } from "../ties.ts";
 import { dateAmong, datesInText } from "./dates-in-text.ts";
@@ -99,6 +100,47 @@ const Answer = z
 /** Only these changes may come from a document; a passed test comes from a test result (so-13). */
 const FromDocument = ChangeSchema.refine((c) => c.do !== "test");
 
+const MAX_PARSE_ATTEMPTS = 128;
+const MAX_PARSE_CHARS = 2_000_000;
+const MAX_SCAN_CHARS = 1_000_000;
+
+function isAnswerObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) && ("suggestions" in value || "ties" in value));
+}
+
+function isAnswerKeyAt(text: string, at: number): boolean {
+  let after: number;
+  if (text.startsWith('"suggestions"', at)) after = at + 13;
+  else if (text.startsWith('"ties"', at)) after = at + 6;
+  else return false;
+  while (after < text.length && (text[after] === " " || text[after] === "\t" || text[after] === "\n" || text[after] === "\r")) after++;
+  return text[after] === ":";
+}
+
+/** Finds the matching `}` for the `{` at `start` (respecting JSON strings/escapes), bounded by `budget` scanned chars. */
+function balancedObjectEnd(text: string, start: number, budget: number): { end: number; scanned: number } {
+  const limit = Math.min(text.length, start + budget);
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = start; i < limit; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escape) escape = false;
+      else if (ch === "\\") escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return { end: i, scanned: i - start + 1 };
+    }
+  }
+  return { end: -1, scanned: limit - start };
+}
+
 /**
  * The object that holds "suggestions" or "ties" in an answer, whatever words stand
  * around it; null when there is none. Other JSON in the answer is passed by.
@@ -109,27 +151,92 @@ function listIn(answer: string): unknown {
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {
       const parsed: unknown = JSON.parse(trimmed);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && ("suggestions" in parsed || "ties" in parsed)) return parsed;
+      if (isAnswerObject(parsed)) return parsed;
     } catch {
       // Fall through to scanning inside surrounding text.
     }
   }
-  const keys = new Set<number>();
-  for (const needle of ['"suggestions"', '"ties"']) {
-    for (let key = text.indexOf(needle); key >= 0; key = text.indexOf(needle, key + 1)) keys.add(key);
+  if (!text.includes('"suggestions"') && !text.includes('"ties"')) return null;
+
+  let parseAttempts = 0;
+  let parseChars = 0;
+  const tried = new Set<string>();
+  const tryParse = (start: number, end: number): unknown => {
+    const len = end - start + 1;
+    if (parseAttempts >= MAX_PARSE_ATTEMPTS || parseChars + len > MAX_PARSE_CHARS) return null;
+    const span = `${start}:${end}`;
+    if (tried.has(span)) return null;
+    tried.add(span);
+    parseAttempts++;
+    parseChars += len;
+    try {
+      const parsed: unknown = JSON.parse(text.slice(start, end + 1));
+      if (isAnswerObject(parsed)) return parsed;
+    } catch {
+      // Not valid JSON.
+    }
+    return null;
+  };
+
+  // Pass 1: linear-time balanced brace scan (ignores quotes in prose outside `{ ... }`).
+  const stack: Array<{ start: number; hasKey: boolean }> = [];
+  const candidates: Array<{ start: number; end: number }> = [];
+  let inString = false;
+  let escape = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (stack.length === 0) {
+      if (ch === "{") {
+        stack.push({ start: i, hasKey: false });
+        inString = false;
+        escape = false;
+      }
+      continue;
+    }
+    if (inString) {
+      if (escape) escape = false;
+      else if (ch === "\\") escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      if (isAnswerKeyAt(text, i)) stack[stack.length - 1]!.hasKey = true;
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      stack.push({ start: i, hasKey: false });
+    } else if (ch === "}") {
+      const frame = stack.pop()!;
+      if (frame.hasKey && candidates.length < 1024) candidates.push({ start: frame.start, end: i });
+    }
   }
-  for (const key of [...keys].sort((a, b) => a - b)) {
+  candidates.sort((a, b) => a.start - b.start || b.end - a.end);
+  for (const { start, end } of candidates) {
+    const parsed = tryParse(start, end);
+    if (parsed !== null) return parsed;
+    if (parseAttempts >= MAX_PARSE_ATTEMPTS || parseChars >= MAX_PARSE_CHARS) return null;
+  }
+
+  // Pass 2: bounded fallback when prose before the JSON had an unmatched `{` and `"`.
+  const allKeys: number[] = [];
+  for (const needle of ['"suggestions"', '"ties"']) {
+    for (let key = text.indexOf(needle); key >= 0; key = text.indexOf(needle, key + 1)) {
+      if (isAnswerKeyAt(text, key)) allKeys.push(key);
+    }
+  }
+  allKeys.sort((a, b) => a - b);
+  const sampleKeys = allKeys.length <= 32 ? allKeys : [...allKeys.slice(0, 16), ...allKeys.slice(-16)];
+  let scannedChars = 0;
+  for (const key of sampleKeys) {
     let openTries = 0;
-    for (let start = text.lastIndexOf("{", key); start >= 0 && openTries < 16; start = text.lastIndexOf("{", start - 1), openTries++) {
-      // A bounded number of tries: a long answer full of braces is not read for ever.
-      let tries = 0;
-      for (let end = text.lastIndexOf("}"); end > key && tries < 64; end = text.lastIndexOf("}", end - 1), tries++) {
-        try {
-          const parsed: unknown = JSON.parse(text.slice(start, end + 1));
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && ("suggestions" in parsed || "ties" in parsed)) return parsed;
-        } catch {
-          // Not whole yet: try a nearer end.
-        }
+    for (let start = text.lastIndexOf("{", key); start >= 0 && openTries < 8; start = text.lastIndexOf("{", start - 1), openTries++) {
+      if (scannedChars >= MAX_SCAN_CHARS || parseAttempts >= MAX_PARSE_ATTEMPTS || parseChars >= MAX_PARSE_CHARS) return null;
+      const { end, scanned } = balancedObjectEnd(text, start, MAX_SCAN_CHARS - scannedChars);
+      scannedChars += scanned;
+      if (end > key) {
+        const parsed = tryParse(start, end);
+        if (parsed !== null) return parsed;
       }
     }
   }
@@ -295,7 +402,10 @@ export function findPassage(text: string, passage: string): { from: number; to: 
 }
 
 const HIDDEN_HTML_TAGS = new Set(["head", "title", "textarea", "datalist", "script", "style", "template", "iframe", "object", "noscript", "svg", "canvas"]);
-const HIDDEN_CSS = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0+)?|font-size\s*:\s*0(?:\.0+)?(?:px|em|rem|pt|%)?)\s*(?:!\s*important\s*)?(?:;|$)/i;
+const RAWTEXT_TAGS = ["script", "style", "title", "textarea", "iframe", "xmp"] as const;
+const HTML_DOC = /<!doctype\s+html\b|<html[\s>]|<body[\s>]|<head[\s>]/i;
+const HIDDEN_CSS_DECL =
+  /^(?:display ?: ?none|visibility ?: ?(?:hidden|collapse)|opacity ?: ?(?:0+(?:\.0+)?|\.0+)|(?:font-size|(?:max-)?(?:width|height)) ?: ?(?:0+(?:\.0+)?|\.0+)(?:[a-z]{1,4}|%)?)(?: ?! ?important)?$/i;
 
 function stripCssComments(value: string): string {
   const parts: string[] = [];
@@ -311,62 +421,102 @@ function stripCssComments(value: string): string {
   return parts.join("");
 }
 
+function hasHiddenCss(style: string): boolean {
+  if (!style) return false;
+  for (const raw of stripCssComments(style).split(";")) {
+    const norm = raw.trim().replace(/\s+/g, " ");
+    if (norm && HIDDEN_CSS_DECL.test(norm)) return true;
+  }
+  return false;
+}
+
 /**
  * Drops hidden HTML blocks before building a prompt while preserving line numbers
- * by keeping only the line breaks of each removed span. Plain text passes through unchanged.
+ * by keeping only the line breaks of each removed span. Plain text (including
+ * generics like `List<Object>` or bare mentions like `Vue <template>`) passes
+ * through unchanged.
  */
 function stripHiddenHtml(text: string): string {
   if (!text.includes("<")) return text;
+  const isHtmlDoc = HTML_DOC.test(text);
+  // Prevent htmlparser2 from entering rawtext/RCDATA mode on unclosed mentions
+  // like `<title>` or `Ref<Title>` in plain text; 1-char replacement preserves indices.
+  let parseInput = text;
+  const lower = text.toLowerCase();
+  const unclosedRawtext = RAWTEXT_TAGS.filter((tag) => lower.includes(`<${tag}`) && !lower.includes(`</${tag}`));
+  if (unclosedRawtext.length) {
+    const pattern = new RegExp(`<(?=(?:${unclosedRawtext.join("|")})(?=[\\s/>]|$))`, "gi");
+    parseInput = text.replace(pattern, (match, offset: number) => {
+      const precededByIdent = offset > 0 && /[\w$\]]/.test(text[offset - 1]!);
+      return !isHtmlDoc || precededByIdent ? " " : match;
+    });
+  }
+
+  interface OpenTag {
+    start: number;
+    explicitHide: boolean;
+    bareHiddenTag: boolean;
+    precededByIdent: boolean;
+  }
   const cuts: Array<{ start: number; end: number }> = [];
-  let depth = 0;
-  let hiddenAt: number | null = null;
-  let hideStart = 0;
+  const stack: OpenTag[] = [];
   let commentStart: number | null = null;
   const parser = new Parser({
     onopentag(name, attributes) {
-      depth++;
-      if (hiddenAt !== null) return;
-      const css = stripCssComments(attributes["style"] ?? "");
-      const isHidden =
-        HIDDEN_HTML_TAGS.has(name) ||
+      const start = parser.startIndex;
+      const precededByIdent = start > 0 && /[\w$\]]/.test(text[start - 1]!);
+      const explicitHide =
+        (name === "input" && attributes["type"]?.trim().toLowerCase() === "hidden") ||
         "hidden" in attributes ||
         attributes["aria-hidden"]?.trim().toLowerCase() === "true" ||
-        HIDDEN_CSS.test(css);
-      if (isHidden) {
-        hiddenAt = depth;
-        hideStart = parser.startIndex;
-      }
+        hasHiddenCss(attributes["style"] ?? "");
+      const bareHiddenTag = !explicitHide && HIDDEN_HTML_TAGS.has(name);
+      stack.push({ start, explicitHide, bareHiddenTag, precededByIdent });
     },
-    onclosetag() {
-      if (hiddenAt !== null && depth === hiddenAt) {
-        cuts.push({ start: hideStart, end: parser.endIndex + 1 });
-        hiddenAt = null;
+    onclosetag(_name, isImplied) {
+      const tag = stack.pop();
+      if (!tag) return;
+      if (tag.explicitHide) {
+        const end = !isImplied || parser.startIndex === tag.start
+          ? Math.min(parser.endIndex + 1, text.length)
+          : Math.min(parser.startIndex, text.length);
+        if (end > tag.start) cuts.push({ start: tag.start, end });
+      } else if (tag.bareHiddenTag) {
+        if (!isImplied) {
+          const end = Math.min(parser.endIndex + 1, text.length);
+          if (end > tag.start) cuts.push({ start: tag.start, end });
+        } else if (isHtmlDoc && !tag.precededByIdent) {
+          const end = Math.min(parser.startIndex, text.length);
+          if (end > tag.start) cuts.push({ start: tag.start, end });
+        }
       }
-      if (depth > 0) depth--;
     },
     oncomment() {
-      if (hiddenAt === null) commentStart = parser.startIndex;
+      commentStart = parser.startIndex;
     },
     oncommentend() {
       if (commentStart !== null) {
-        cuts.push({ start: commentStart, end: parser.endIndex + 1 });
+        const end = Math.min(parser.endIndex + 1, text.length);
+        if (end > commentStart) cuts.push({ start: commentStart, end });
         commentStart = null;
       }
     },
   });
-  parser.end(text);
-  if (hiddenAt !== null) cuts.push({ start: hideStart, end: text.length });
+  parser.end(parseInput);
+  if (commentStart !== null) cuts.push({ start: commentStart, end: text.length });
   if (!cuts.length) return text;
-  let out = "";
+  cuts.sort((a, b) => a.start - b.start || b.end - a.end);
+  const chunks: string[] = [];
   let at = 0;
   for (const cut of cuts) {
-    if (cut.start < at) continue;
-    out += text.slice(at, cut.start);
-    out += text.slice(cut.start, cut.end).replace(/[^\n]/g, "");
+    if (cut.end <= at) continue;
+    const start = Math.max(cut.start, at);
+    if (start > at) chunks.push(text.slice(at, start));
+    chunks.push(text.slice(start, cut.end).replace(/[^\n]/g, ""));
     at = cut.end;
   }
-  out += text.slice(at);
-  return out;
+  if (at < text.length) chunks.push(text.slice(at));
+  return chunks.join("");
 }
 
 /** What belongs to an employer. */
@@ -444,9 +594,18 @@ export async function readDocument(home: string, document: number, reader: Model
   try {
     if (getMeta(db, "mode") !== "own") throw new MirrorError();
     row = db.prepare("SELECT name, text, hash FROM documents WHERE id = ?").get(document) as { name: string; text: string; hash: string } | undefined;
-    knownEmployers = (
-      db.prepare("SELECT name FROM career_nodes WHERE kind = 'employer' AND invalidated_at IS NULL").all() as Array<{ name: string }>
-    ).map((r) => r.name);
+    const employerRows = db
+      .prepare("SELECT id, name FROM career_nodes WHERE kind = 'employer' AND invalidated_at IS NULL")
+      .all() as Array<{ id: number; name: string }>;
+    if (employerRows.length) {
+      const states = statesFor(db);
+      knownEmployers = employerRows
+        .filter((r) => {
+          const { state } = states({ nodeId: Number(r.id) });
+          return state !== "held" && state !== "denied";
+        })
+        .map((r) => r.name);
+    }
   } finally {
     db.close();
   }

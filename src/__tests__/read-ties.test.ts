@@ -10,13 +10,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CAREER_HOSTILE_PAGE, CAREER_PAPERS, makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
+import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { addPage, type PageRequest } from "../material/page.ts";
 import { readAll } from "../material/read-all.ts";
-import { MAX_TIES_PER_PART, readAnswer, readDocument, readingPrompt, wasRead } from "../material/suggest.ts";
+import { MAX_TIES_PER_PART, PART_CHARS, readAnswer, readDocument, readingPrompt, wasRead } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { addDocument, listSuggestions } from "../record.ts";
+import { addDocument, listSuggestions, write } from "../record.ts";
+import { stateOf } from "../state.ts";
 
 const NOW = "2026-07-10T10:00:00.000Z";
 let dir: string;
@@ -434,5 +436,240 @@ describe("rt-58: the reading asks where a thing was used", () => {
     forget(home, `sosia:document/${id}`);
     expect(read(home, (db) => getMeta(db, `read-by-model:${hash}`))).toBeNull();
     expect(read(home, (db) => wasRead(db, hash))).toBe(false);
+  });
+
+  it("excludes held, denied, and withdrawn employers from knownEmployers (endsNamed and headingInto)", async () => {
+    const home = twin(true);
+    // 1) Held employer: backed solely by a held paper (not owner_confirmed)
+    const heldPaper = addDocument(home, { name: "held-note.txt", text: "Worked with Secret Clinic on rotas." }, { now: NOW });
+    holdPaper(home, heldPaper.id);
+    // 2) Denied employer: stance = 'denies', no affirming backing
+    // 3) Withdrawn employer: invalidated_at IS NOT NULL
+    const ids = write(home, (db) => {
+      const heldEmp = upsertCareerNode({ kind: "employer", name: "Secret Clinic" }, { db, now: NOW });
+      addCareerEvidence(
+        { nodeId: heldEmp.id },
+        { sourceKind: "document", source: `sosia:document/${heldPaper.id}#line=1`, passage: "Worked with Secret Clinic on rotas." },
+        { db, now: NOW },
+      );
+      const deniedEmp = upsertCareerNode({ kind: "employer", name: "Denied Works" }, { db, now: NOW });
+      addCareerEvidence(
+        { nodeId: deniedEmp.id },
+        { sourceKind: "owner", source: "interview:2026-06-01", stance: "denies", passage: "Never worked at Denied Works." },
+        { db, now: NOW },
+      );
+      const withdrawnEmp = upsertCareerNode({ kind: "employer", name: "Withdrawn Press" }, { db, now: NOW });
+      db.prepare("UPDATE career_nodes SET invalidated_at = ? WHERE id = ?").run(NOW, withdrawnEmp.id);
+      return { held: heldEmp.id, denied: deniedEmp.id, withdrawn: withdrawnEmp.id };
+    });
+    expect(read(home, (db) => stateOf(db, { nodeId: ids.held }).state)).toBe("held");
+    expect(read(home, (db) => stateOf(db, { nodeId: ids.denied }).state)).toBe("denied");
+    expect(read(home, (db) => stateOf(db, { nodeId: ids.withdrawn }).state)).toBe("denied");
+
+    for (const [label, name] of [
+      ["held", "Secret Clinic"],
+      ["denied", "Denied Works"],
+      ["withdrawn", "Withdrawn Press"],
+    ] as const) {
+      // endsNamed: excluded employer must NOT break the reach of Moorhen Press above it
+      const shortPaper = [
+        "Senior developer",
+        "Moorhen Press",
+        "2012 - 2016",
+        `${name}, Leeds`,
+        "- Kept the timetables in Ledgerline.",
+      ].join("\n");
+      const shortDoc = addDocument(home, { name: `${label}-short.txt`, text: shortPaper }, { now: NOW });
+      releasePaper(home, shortDoc.id);
+      const shortScripted = JSON.stringify({
+        suggestions: [],
+        ties: [
+          {
+            do: "tie",
+            kind: "skill",
+            name: "Ledgerline",
+            to: { kind: "employer", name: "Moorhen Press" },
+            passage: "Kept the timetables in Ledgerline.",
+          },
+        ],
+      });
+      const shortOut = await readDocument(home, shortDoc.id, fakeModel([shortScripted]), { now: NOW });
+      expect(shortOut.ties, `${label} employer should not break endsNamed`).toBe(1);
+      expect(shortOut.dropped, `${label} employer should not cause tie drop`).toBe(0);
+
+      // headingInto: excluded employer must NOT break carried heading into part 2
+      const fillerLine = `- Notes about ferry schedule maintenance ${"x".repeat(80)}.`;
+      const fillerCount = Math.floor((PART_CHARS - 200) / (fillerLine.length + 1));
+      const longPaper = [
+        "Summary",
+        ...Array.from({ length: fillerCount }, () => fillerLine),
+        "Senior developer",
+        "Moorhen Press",
+        "2012 - 2016",
+        `${name}, Leeds`,
+        `- Part two work on Ledgerline ${"y".repeat(220)}.`,
+      ].join("\n");
+      const longDoc = addDocument(home, { name: `${label}-long.txt`, text: longPaper }, { now: NOW });
+      releasePaper(home, longDoc.id);
+      const longModel = fakeModel([
+        JSON.stringify({ suggestions: [], ties: [] }),
+        JSON.stringify({ suggestions: [], ties: [] }),
+      ]);
+      await readDocument(home, longDoc.id, longModel, { now: NOW });
+      expect(longModel.asked).toHaveLength(2);
+      expect(longModel.asked[1], `${label} employer should not suppress carried heading into part 2`).toContain("Moorhen Press");
+      expect(longModel.asked[1], `${label} employer should carry Senior developer into part 2`).toContain("Senior developer");
+    }
+
+    // Contrast: a live known employer (Gullwing Ferries) DOES break headingInto into part 2
+    const fillerLine = `- Notes about ferry schedule maintenance ${"x".repeat(80)}.`;
+    const fillerCount = Math.floor((PART_CHARS - 200) / (fillerLine.length + 1));
+    const liveLongPaper = [
+      "Summary",
+      ...Array.from({ length: fillerCount }, () => fillerLine),
+      "Senior developer",
+      "Moorhen Press",
+      "2012 - 2016",
+      "Gullwing Ferries, Leeds",
+      `- Part two work on Ledgerline ${"y".repeat(220)}.`,
+    ].join("\n");
+    const liveLongDoc = addDocument(home, { name: "live-long.txt", text: liveLongPaper }, { now: NOW });
+    releasePaper(home, liveLongDoc.id);
+    const liveModel = fakeModel([
+      JSON.stringify({ suggestions: [], ties: [] }),
+      JSON.stringify({ suggestions: [], ties: [] }),
+    ]);
+    await readDocument(home, liveLongDoc.id, liveModel, { now: NOW });
+    expect(liveModel.asked).toHaveLength(2);
+    expect(liveModel.asked[1]).not.toContain("Moorhen Press");
+  });
+
+  it("does not truncate plain-text resumes containing generics or bare HTML tag names while stripping hidden HTML and preserving line numbers", async () => {
+    const home = twin(true);
+    const plainResume = [
+      "Senior developer, Moorhen Press, 2012 - 2016",
+      "- Built Java List<Object> serializer and Promise<object> bridge on Ledgerline.",
+      "- Maintained Map<String, Object> caches and Vue <template> loader.",
+      "- Rendered HTML5 <canvas> charts and edited <title> and <textarea> widgets.",
+      "- Shipped the final timetable engine on Ledgerline.",
+    ].join("\n");
+    const plainDoc = addDocument(home, { name: "plain-generics.txt", text: plainResume }, { now: NOW });
+    releasePaper(home, plainDoc.id);
+    const plainModel = fakeModel([
+      JSON.stringify({
+        suggestions: [
+          { do: "fact", kind: "skill", name: "Ledgerline", passage: "Shipped the final timetable engine on Ledgerline." },
+        ],
+        ties: [
+          {
+            do: "tie",
+            kind: "skill",
+            name: "Ledgerline",
+            to: { kind: "role", name: "Senior developer", employer: "Moorhen Press", from: "2012" },
+            passage: "Shipped the final timetable engine on Ledgerline.",
+          },
+        ],
+      }),
+    ]);
+    const plainOut = await readDocument(home, plainDoc.id, plainModel, { now: NOW });
+    expect(plainModel.asked).toHaveLength(1);
+    expect(plainModel.asked[0]).toContain("List<Object>");
+    expect(plainModel.asked[0]).toContain("Promise<object>");
+    expect(plainModel.asked[0]).toContain("Vue <template>");
+    expect(plainModel.asked[0]).toContain("<canvas>");
+    expect(plainModel.asked[0]).toContain("Shipped the final timetable engine on Ledgerline.");
+    expect(plainOut.suggestions).toHaveLength(1);
+    expect(plainOut.suggestions[0]!.source).toBe(`sosia:document/${plainDoc.id}#line=5`);
+    expect(plainOut.ties).toBe(1);
+
+    // Raw HTML defense-in-depth: strips input[type=hidden], opacity: .0, font-size: .0px, 0vw/0vh, display:none, comments, and preserves exact line numbers
+    const rawHtml = [
+      "Senior developer, Moorhen Press, 2012 - 2016",
+      "- Built Java List<Object> and Vue <template> helpers.",
+      '<input type="hidden" value="SECRET_INPUT_INJECTION">',
+      '<span style="opacity: .0">SECRET_DOT_OPACITY</span>',
+      '<span style="font-size: .0px">SECRET_DOT_FONT</span>',
+      '<span style="font-size: 0vw">SECRET_ZERO_VW</span>',
+      '<div style="width: 0vw; height: 0vh">SECRET_ZERO_BOX</div>',
+      '<span style="opacity: 0.5">VISIBLE_HALF_OPACITY</span>',
+      "<!-- SECRET_COMMENT_LINE_1",
+      "SECRET_COMMENT_LINE_2 -->",
+      "<script>SECRET_SCRIPT</script>",
+      "- Shipped the print queue on Ledgerline.",
+    ].join("\n");
+    const htmlDoc = addDocument(home, { name: "mixed-hidden.html", text: rawHtml }, { now: NOW });
+    releasePaper(home, htmlDoc.id);
+    const htmlModel = fakeModel([
+      JSON.stringify({
+        suggestions: [
+          { do: "fact", kind: "skill", name: "Ledgerline", passage: "Shipped the print queue on Ledgerline." },
+        ],
+        ties: [],
+      }),
+    ]);
+    const htmlOut = await readDocument(home, htmlDoc.id, htmlModel, { now: NOW });
+    const sent = htmlModel.asked[0]!;
+    expect(sent).toContain("List<Object>");
+    expect(sent).toContain("Vue <template>");
+    expect(sent).toContain("VISIBLE_HALF_OPACITY");
+    expect(sent).toContain("Shipped the print queue on Ledgerline.");
+    expect(sent).not.toContain("SECRET_INPUT_INJECTION");
+    expect(sent).not.toContain("SECRET_DOT_OPACITY");
+    expect(sent).not.toContain("SECRET_DOT_FONT");
+    expect(sent).not.toContain("SECRET_ZERO_VW");
+    expect(sent).not.toContain("SECRET_ZERO_BOX");
+    expect(sent).not.toContain("SECRET_COMMENT_LINE_1");
+    expect(sent).not.toContain("SECRET_COMMENT_LINE_2");
+    expect(sent).not.toContain("SECRET_SCRIPT");
+    expect(htmlOut.suggestions).toHaveLength(1);
+    expect(htmlOut.suggestions[0]!.source).toBe(`sosia:document/${htmlDoc.id}#line=12`);
+  });
+
+  it("strips hidden HTML in linear time on adversarial 50 KB inputs without ReDoS", async () => {
+    const home = twin(true);
+    const adversarialInputs = [
+      "<".repeat(50_000),
+      "<template>".repeat(5_000),
+      `<div style="opacity: ${"0".repeat(25_000)}.${"0".repeat(25_000)}">x</div>`,
+      `<div style="${"; ".repeat(25_000)}display:none">x</div>`,
+      `<div style="/*${"a".repeat(49_950)}*/display:none">x</div>`,
+      `<!doctype html><html><body><p>ok</p><script>${"a".repeat(49_900)}`,
+    ];
+    for (const [idx, body] of adversarialInputs.entries()) {
+      const doc = addDocument(home, { name: `adv-html-${idx}.txt`, text: body }, { now: NOW });
+      releasePaper(home, doc.id);
+      const started = performance.now();
+      await readDocument(home, doc.id, fakeModel([
+        JSON.stringify({ suggestions: [], ties: [] }),
+        JSON.stringify({ suggestions: [], ties: [] }),
+        JSON.stringify({ suggestions: [], ties: [] }),
+        JSON.stringify({ suggestions: [], ties: [] }),
+        JSON.stringify({ suggestions: [], ties: [] }),
+      ]), { now: NOW });
+      const elapsedMs = performance.now() - started;
+      expect(elapsedMs, `adversarial input #${idx} took ${elapsedMs.toFixed(1)} ms`).toBeLessThan(250);
+    }
+  });
+
+  it("handles 10 KB and 50 KB malformed suggestions/ties payloads rapidly without CPU DoS in readAnswer", () => {
+    const payloads = [
+      '{"suggestions":['.repeat(500) + "{".repeat(1000) + '"ties"' + "}".repeat(1000),
+      '{"suggestions":['.repeat(2000) + "{".repeat(2000) + '"ties":' + "}".repeat(2000),
+      '{"suggestions":x}'.repeat(3000),
+    ];
+    for (const [idx, payload] of payloads.entries()) {
+      const started = performance.now();
+      const result = readAnswer(payload);
+      const elapsedMs = performance.now() - started;
+      expect(result).toBeNull();
+      expect(elapsedMs, `malformed payload #${idx} took ${elapsedMs.toFixed(1)} ms`).toBeLessThan(100);
+    }
+
+    // Valid JSON after messy prose with unmatched `{` and `"` still parses
+    const messy = 'Note { "unmatched quote\n{"suggestions":[{"do":"fact","kind":"skill","name":"Ledgerline","passage":"Used Ledgerline."}],"ties":[]}\ntrailing text }';
+    const parsed = readAnswer(messy);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.items).toHaveLength(1);
+    expect(parsed!.items[0]!.change).toMatchObject({ do: "fact", kind: "skill", name: "Ledgerline" });
   });
 });
