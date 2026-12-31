@@ -6,7 +6,7 @@ globalThis.Graph = (() => {
   // ---- 1. The sources. One paper is one source, however often it speaks.
   const SRC = {
     li: ["Your profile on LinkedIn", "Profile"], cv18: ["resume-2018.pdf", "Resume"], cv16: ["cv-2016.pdf", "Resume"], old: ["old-resume.docx", "Resume"], web: ["Your website, /work", "Website"], ref: ["reference-letter.pdf", "Letter"], cvp: ["corrigan-reference.pdf", "Letter"],
-    notes: ["tile-service-notes.md", "Notes"], inv: ["invoices.csv", "Table"], repo: ["map-tiles-proxy", "Repository"], plan: ["print-orders-plan.docx", "Document"], eve: ["Map evening", "Recording"], walk: ["Workshop walkthrough", "Recording"], book: ["order-book-notes.md", "Notes"], jig: ["jig-planner", "Repository"],
+    notes: ["tile-service-notes.md", "Notes"], inv: ["invoices.csv", "Table"], repo: ["map-tiles-proxy", "Repository"], plan: ["proof-sheets-plan.docx", "Document"], eve: ["Map evening", "Recording"], walk: ["Workshop walkthrough", "Recording"], book: ["order-book-notes.md", "Notes"], jig: ["jig-planner", "Repository"],
     cls: ["evening-class-plan.docx", "Document"], braz: ["brazing-certificate.pdf", "Certificate"], aid: ["first-aid.pdf", "Certificate"], desk: ["workshop-rota.xlsx", "Table"],
   };
   const POOL = { [CV]: ["old", "li", "cvp", "cv16"], [LM]: ["li", "cv18", "ref", "old", "web"], [TT]: ["old", "li"], [FR]: ["inv", "web", "li", "cv18"], [BC]: ["li", "web", "walk", "book"], [HC]: ["li", "cls"] };
@@ -21,7 +21,7 @@ globalThis.Graph = (() => {
   const P = (name, job, from, to, state, src, forWhom, results = []) => ({ name, job, from, to, state, src, forWhom, results });
   const PROJECTS = [
     P("Walking guides", LM, "2017-09", "2018-01", "auto", ["cv18", "web"], "Copperbeech Allotments"),
-    P("Print orders", LM, "2016-02", "2017-08", "auto", ["cv18", "ref"], "Tansy & Rook", [["orders printed the same day", "auto", ["cv18", "ref"]]]),
+    P("Print orders", LM, "2016-02", "2017-08", "auto", ["cv18", "ref", "cv16"], "Tansy & Rook", [["orders printed the same day", "auto", ["cv18", "ref"]]]),
     P("Route sheets", LM, "2015-11", "2016-05", "yes", ["li", "web"], "Nettlebed Farm"),
     P("Legend editor", LM, "2014-09", "2015-06", "auto", ["li", "old", "ref", "web"], "Quillfeather Books", [["one legend for 40 map sheets", "one", ["web"]]]),
     P("Station maps", LM, "2014", "2014", "one", ["old"], "Applecart Deliveries"),
@@ -34,33 +34,56 @@ globalThis.Graph = (() => {
   const CLIENTS = { // of freelance work: they have their own dates
     "Dovecote Ferries": ["2016-04", "2016-10", "auto", ["inv", "web"]], "Tansy & Rook": ["2017-01", "2017-05", "auto", ["inv", "cv18"]], "Hobnail Bakery": ["2017-06", "2018-02", "yes", []],
   };
+  // says: [what, value, sources, { source: the words that say it }]
   const CERTS = {
-    "Brazing level 2": { who: "Guild of Small Forges", at: "2019-03", past: "2024-03", state: "yes", src: ["braz", "li"], shows: "Brazing", says: [["Earned", "14 Mar 2019", ["braz", "li"]], ["Ran out", "14 Mar 2024. It still counts as earned", ["braz"]], ["Number", "GSF-0419", ["braz"]]] },
-    "First aid": { who: "Red Lantern Training", at: "2023-11", state: "yes", src: ["aid"], says: [["Earned", "Nov 2023", ["aid"]], ["Runs out", "Nov 2028", ["aid"]]] },
-    "Wheel truing": { who: "Saddler’s Lane Bike Kitchen", at: "2017", state: "waiting", src: ["li"], paper: false, says: [["Earned", "some time in 2017, month not on file", ["li"]]] },
-    "Web accessibility": { who: "Ostler & Finch", at: "2015-10", state: "auto", src: ["li", "cv16"], paper: false, says: [["Earned", "Oct 2015", ["li", "cv16"]], ["Runs out", "Does not run out", ["li"]]] },
+    "Brazing level 2": { who: "Guild of Small Forges", at: "2019-03", past: "2024-03", state: "yes", src: ["braz", "li"], shows: "Brazing", says: [["Earned", "14 Mar 2019", ["braz", "li"], { braz: "awarded on 14 March 2019", li: "Issued Mar 2019" }], ["Ran out", "14 Mar 2024. It still counts as earned", ["braz"], { braz: "valid until 14 March 2024" }], ["Number", "GSF-0419", ["braz"], { braz: "GSF-0419" }]] },
+    "First aid": { who: "Red Lantern Training", at: "2023-11", state: "yes", src: ["aid"], says: [["Earned", "Nov 2023", ["aid"], { aid: "given in November 2023" }], ["Runs out", "Nov 2028", ["aid"], { aid: "valid until November 2028" }]] },
+    "Wheel truing": { who: "Saddler’s Lane Bike Kitchen", at: "2017", state: "waiting", src: ["li"], paper: false, says: [["Earned", "some time in 2017, month not on file", ["li"], { li: "Issued 2017" }]] },
+    "Web accessibility": { who: "Ostler & Finch", at: "2015-10", state: "yes", src: ["li", "cv16"], paper: false, says: [["Earned", "Oct 2015", ["li", "cv16"], { li: "Issued Oct 2015", cv16: "October 2015" }], ["Runs out", "Does not run out", ["li"], { li: "Does not expire" }]] },
     "Map drafting": { who: "Ostler & Finch", state: "one", src: ["old"], job: LM, paper: false, says: [["Earned", "date not on file", []]] },
   };
 
-  // ---- 3. The words of a paper about one line. By hand where the drawings open them; else a sentence of the same kind.
+  // ---- 3. The words of a source about one line. They must say what the line claims: the name, and with it the project, the job, the client or the dates that stand there.
+  // By hand where the drawings open them; else a sentence of the same kind. "source|project", "source|technology|project or job", …
+  const ON_CERT = {
+    "braz|Brazing level 2": ["page 1", "Guild of Small Forges. Brazing level 2, number GSF-0419, awarded on 14 March 2019, valid until 14 March 2024."], "li|Brazing level 2": ["under Licences", "Brazing level 2, Guild of Small Forges. Issued Mar 2019."], "aid|First aid": ["page 1", "Red Lantern Training. First aid, given in November 2023, valid until November 2028."],
+    "li|Wheel truing": ["under Licences", "Wheel truing, Saddler’s Lane Bike Kitchen. Issued 2017."], "li|Web accessibility": ["under Licences", "Web accessibility, Ostler & Finch. Issued Oct 2015. Does not expire."], "cv16|Web accessibility": ["page 2", "Certificates: Web accessibility, Ostler & Finch, October 2015."], "old|Map drafting": ["page 2", "At Larkspur Maps I took Map drafting with Ostler & Finch."],
+  };
+  const ON_PROJECT = {
+    "cv18|Print orders": ["page 1", "Larkspur Maps: moved print orders for Tansy & Rook from paper to a page of our own, 2016 to 2017."], "ref|Print orders": ["page 1", "At Larkspur Maps they ran the print orders project for Tansy & Rook from February 2016 to August 2017, and ran it well."], "cv16|Print orders": ["page 1", "Larkspur Maps, since February 2016: moved print orders for Tansy & Rook from paper to Orderbase."],
+    "notes|Map tile service": ["line 3", "Larkspur Maps, map tile service: started March 2013, handed over October 2015."],
+  };
   const WORDS = {
-    "cv18|Print orders": ["page 1", "Moved <mark>print orders</mark> for Tansy &amp; Rook from paper to a page of our own, 2016 to 2017."], "ref|Print orders": ["page 1", "They ran <mark>the print orders project</mark> from February 2016 to August 2017, and ran it well."],
     "cv18|orders printed the same day": ["page 1", "Before, an order took three days. After, <mark>orders were printed the same day</mark>."], "ref|orders printed the same day": ["page 2", "Our customers got <mark>their prints on the day they ordered</mark>."],
-    "cv18|Senior software developer": ["page 1", "<mark>Senior software developer</mark>, Larkspur Maps, June 2014 to February 2018."], "li|Senior software developer": ["under Experience", "<mark>Senior software developer</mark>, Larkspur Maps, Jun 2014 to Feb 2018."],
-    "cv16|Orderbase|LM": ["page 1", "Print orders: moved the order desk from paper to <mark>Orderbase</mark> for Tansy &amp; Rook."], "old|Orderbase|CV": ["page 2", "Ran the order desk on <mark>Orderbase</mark> and kept the press tools in order."], "li|Orderbase|CV": ["under Skills", "<mark>Orderbase</mark>, press tools, Perl."], "cvp|Orderbase|CV": ["page 1", "Nobody knew <mark>our Orderbase desk</mark> better."], "cv16|Orderbase|CV": ["page 2", "2009 to 2012: <mark>Orderbase</mark>, PostScript, JavaScript."],
-    "old|Perl|Print queue": ["page 2", "<mark>From 2010</mark> I wrote the print queue in Perl."], "cvp|Perl|Print queue": ["page 1", "The queue was begun <mark>in 2011</mark>, in Perl, and is still in use."],
-    "old|Perl|LM": ["page 1", "Larkspur Maps: <mark>Perl</mark> and SQL for the street index."], "cv18|Perl|LM": ["page 2", "Tools at Larkspur Maps: <mark>Perl</mark>, PostgreSQL, Git."], "ref|Perl|LM": ["page 2", "They came from a Perl shop, but <mark>we never used Perl here</mark>."],
-    "braz|Earned": ["page 1", "Brazing level 2, <mark>awarded on 14 March 2019</mark>."], "li|Earned|Brazing level 2": ["under Licences", "Brazing level 2, Guild of Small Forges. <mark>Issued Mar 2019</mark>."], "braz|Ran out": ["page 1", "This certificate is <mark>valid until 14 March 2024</mark>."], "braz|Number": ["page 1", "Certificate number <mark>GSF-0419</mark>."],
-    "notes|Map tile service": ["line 3", "<mark>Tile service</mark>: started March 2013, handed over October 2015."],
+    "cv16|Orderbase|Print orders": ["page 1", "Larkspur Maps, since February 2016: moved print orders for Tansy &amp; Rook from paper to <mark>Orderbase</mark>."], "old|Orderbase|CV": ["page 2", "At Corrigan &amp; Vale Print I ran the order desk on <mark>Orderbase</mark> and kept the press tools in order."], "li|Orderbase|CV": ["under Experience", "Corrigan &amp; Vale Print. <mark>Orderbase</mark> on the order desk."], "cvp|Orderbase|CV": ["page 1", "Nobody here knew <mark>our Orderbase desk</mark> better."], "cv16|Orderbase|CV": ["page 2", "Corrigan &amp; Vale Print, 2009 to 2012: <mark>Orderbase</mark> on the order desk."],
+    "old|Perl|Print queue": ["page 2", "Print queue: written in Perl <mark>from 2010</mark>."], "cvp|Perl|Print queue": ["page 1", "Our print queue <mark>moved to Perl in 2011</mark>, and still runs on it."],
+    "old|Perl|LM": ["page 1", "Larkspur Maps: much of my work was in <mark>Perl</mark>."], "cv18|Perl|LM": ["page 2", "Tools at Larkspur Maps: <mark>Perl</mark>, among others."], "ref|Perl|LM": ["page 2", "They came from a Perl shop, but <mark>we never used Perl here</mark>."],
   };
   const PLACE = { Resume: (h) => `page ${1 + (h % 2)}`, Letter: (h) => `page ${1 + (h % 2)}`, Document: (h) => `page ${1 + (h % 4)}`, Certificate: () => "page 1", Profile: () => "under Experience", Website: (h) => `part ${1 + (h % 3)}`, Notes: (h) => `line ${3 + (h % 40)}`, Table: (h) => `row ${2 + (h % 60)}`, Repository: () => "its first page", Recording: (h) => `at ${2 + (h % 30)}:${String(10 + (h % 49))}` };
   const escape = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  /** { place, html }: the exact words of one source about one line. `about` is the job or project it stands in. */
-  function words(src, name, about = "") {
-    const near = { [LM]: "LM", [CV]: "CV" }[about] ?? about, own = WORDS[`${src}|${name}|${near}`] ?? WORDS[`${src}|${name}`]; if (own) return { place: own[0], html: own[1] };
-    const kind = SRC[src][1], h = hash(src + name), m = `<mark>${escape(name)}</mark>`, at = about && about !== FR ? escape(about) : "freelance work";
-    const say = { Resume: [`${at}: ${m}, with a team of four.`, `Also ${m}, while at ${at}.`], Letter: [`I remember ${m} well.`, `At ${at} we could not have done ${m} without them.`], Profile: [`${m}, ${at}.`], Website: [`${m}. Made at ${at}.`, `What I did at ${at}: ${m}.`], Notes: [`To do for ${m}: ask who keeps the old files.`], Table: [`${at}; ${m}; paid`], Repository: [`This holds ${m}, written for ${at}.`], Document: [`This plan is about ${m}.`], Recording: [`and then we had ${m}, which took all winter`], Certificate: [`${m}`] }[kind];
-    return { place: PLACE[kind](h), html: say[h % say.length] };
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], long = (d) => (d.length === 4 ? d : `${MONTHS[+d.slice(5) - 1]} ${d.slice(0, 4)}`);
+  const span = ({ from, to }) => (!from ? "" : from === to ? long(from) : to === "going" ? `since ${long(from)}` : to ? `${long(from)} to ${long(to)}` : `from ${long(from)}`);
+  /** The same sentence, with other words marked: a project's sentence also proves its client and its job. */
+  const marked = (text, target) => { const t = escape(text), q = escape(target), i = t.toLowerCase().indexOf(q.toLowerCase()); if (i < 0) throw new Error(`“${target}” is not in “${text}”`); return `${t.slice(0, i)}<mark>${t.slice(i, i + q.length)}</mark>${t.slice(i + q.length)}`; };
+  const near = (job) => ({ [LM]: "LM", [CV]: "CV" })[job] ?? job;
+  /**
+   * { place, html }: the exact words of one source about one line. `w` says what the line claims:
+   *   { t: "project", ps, mark }   the first of ps that this source speaks of; mark: its client or its job, instead of its name
+   *   { t: "tech", name, job, project? }   { t: "result", name, project }   { t: "role", name, job, from, to, mark }   { t: "client", name, from, to, mark }   { t: "cert", name, mark: { source: words } | words }
+   */
+  function words(src, w) {
+    const kind = SRC[src][1], h = hash(src + (w.ps?.[0].name ?? "") + w.name), place = PLACE[kind](h), pick = (o) => o[kind] ?? o.any, out = (own, target) => ({ place: own[0], html: marked(own[1], target) });
+    if (w.t === "cert") return out(ON_CERT[`${src}|${w.name}`], typeof w.mark === "object" ? w.mark[src] : w.mark ?? w.name);
+    if (w.t === "project") {
+      const p = w.ps.find((q) => q.src.includes(src)), own = ON_PROJECT[`${src}|${p.name}`], who = p.forWhom ? ` for ${p.forWhom}` : "", d = span(p), when = d && `, ${d}`; if (own) return out(own, w.mark ?? p.name);
+      return out([place, pick({ any: `${p.job}: ${p.name}${who}${when}.`, Letter: `At ${p.job} they led ${p.name}${who}${when}.`, Website: `${p.name}. Made at ${p.job}${who}${when}.`, Table: `${p.job}; ${p.name}; ${p.forWhom ? `${p.forWhom}; ` : ""}${d ? `${d}; ` : ""}paid`, Repository: `${p.name}, written at ${p.job}${who}${when}.`, Document: `The plan of ${p.name}, at ${p.job}${who}${when}.`, Recording: `and at ${p.job} we had ${p.name}${who}${when}`, Notes: `${p.job}, ${p.name}${who}${when}: ask who keeps the old files.` })], w.mark ?? p.name);
+    }
+    if (w.t === "role") { const at = w.job === FR ? "freelance" : w.job; return out(kind === "Letter" ? [place, `They were our ${w.name} at ${at}, ${span(w)}.`] : [place, `${w.name}, ${at}, ${span(w)}.`], w.mark ?? w.name); }
+    if (w.t === "client") return out([place, kind === "Table" ? `Freelance; ${w.name}; ${span(w)}; paid` : `Freelance work for ${w.name}, ${span(w)}.`], w.mark ?? w.name);
+    const own = WORDS[`${src}|${w.name}|${w.project ?? near(w.job)}`] ?? WORDS[`${src}|${w.name}`]; if (own) return { place: own[0], html: own[1] };
+    if (w.t === "result") return out([place, kind === "Recording" ? `and with the ${w.project} we had ${w.name}` : `${w.project}: ${w.name}.`], w.name);
+    const at = w.project ?? (w.job === FR ? "Freelance" : w.job);
+    return out([place, pick({ any: `${at}: ${w.name}, in a team of four.`, Letter: `For ${at} they worked in ${w.name}, and worked well.`, Profile: `${at}. ${w.name}.`, Website: `${at}. Made with ${w.name}.`, Table: `${at}; ${w.name}; paid`, Repository: `${at}, made with ${w.name}.`, Document: `${at}: we work with ${w.name}.`, Recording: `and for ${at} we had ${w.name}, all winter`, Notes: `${at}: set up ${w.name} again.` })], w.name);
   }
 
   // ---- 4. The uses of a technology: those of Life, with a source for each number. At Larkspur Maps some are tied to a project.

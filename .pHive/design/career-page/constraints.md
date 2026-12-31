@@ -17,5 +17,8 @@ The notes of [career-marks](../career-marks/constraints.md) and [career-years](.
 | Order of the numbers | as the page is read, from the first line down |
 | Technologies | beside each other on a wide page; one below the other in one column and with ticks |
 | A technology in the middle of a row | a thin leader runs from it to the edge |
+| Where a pressed number opens (A27 and the "All 11" of A19) | in the margin only while line and source are in sight together; else under the line. "All 11" does not open by itself |
+| What may scroll | only what was opened or got the focus and is out of view, and as little as possible |
+| Ticks | only on the card itself; a project takes along what stands under it |
 | Movement | nothing new. `motion.yaml` is as on dev for this brief |
 | `source-open` in `motion.yaml` says pressing a number comes from the right | on this page a number unfolds in place (`row-open`); only "Open the paper" comes from the right. The entry is not changed here; rt-79 says it there when it builds |

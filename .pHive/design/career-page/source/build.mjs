@@ -22,6 +22,10 @@ const save = (name, html) => fs.writeFileSync(path.join(here, "..", name), html)
   js = swap(js, "  if (held) Marks.focusQuietly(pageEl.querySelector(held));", "  mount(keptFocus); if (keptFocus) (now?.want ?? keptFocus).focus({ preventScroll: true }); else if (held) Marks.focusQuietly(pageEl.querySelector(held));");
   js = swap(js, "why?.stop(); why = null; const held = focusPlace();", "why?.stop(); why = null; keptFocus = now && now.el.contains(document.activeElement) ? document.activeElement : null; const held = keptFocus ? null : focusPlace();");
   js = js.replaceAll('document.getElementById("page-h")', "now.title()");
+  // Nothing scrolls farther than it must, the years are measured after that, and what gets the focus back is in sight.
+  js = swap(js, "  if (play) years(id, true); // measured before the page is there; the page does not wait for it\n", ""); js = swap(js, 'row.querySelector(".opened").scrollIntoView({ block: "nearest" }); }', "reveal(id); years(id, true); }"); js = swap(js, 'h.closest(".opened").scrollIntoView({ block: "nearest" });', "reveal(id);");
+  js = swap(js, "const back = (id) => Marks.focusQuietly(barOf(id));", "const back = (id) => { Marks.focusQuietly(barOf(id)); const r = barOf(id).getBoundingClientRect(), top = yearsEnd() + 8, low = innerHeight - (innerWidth <= 760 ? 74 : 12); if (r.top < top || r.bottom > low) scrollBy({ top: r.top < top ? r.top - top : r.bottom - low, behavior: \"instant\" }); };");
+  js = swap(js, "seen = near; draw(); if (held && seen)", "seen = near; draw(); again1(); if (held && seen)");
   // The employer's name opens its row and its page together, on the chart and in the list.
   const name = js.match(/\$\{has \? `<button type="button" data-row="\$\{j\.i\}" aria-expanded="\$\{on\}">\$\{icon\("open"\)\}\$\{name\}<\/button>` : `<span class="fix">\$\{name\}<\/span>`\}/)[0];
   js = swap(js, name, '<button type="button" class="emp${on ? " on" : ""}" data-pick="job${j.i}" aria-expanded="${state.pick === `job${j.i}`}">${icon("open")}${name}</button>');
