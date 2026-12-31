@@ -145,7 +145,9 @@ if (scenario === "career") {
 
 // "career-full": 34 made-up technologies across 5 dated jobs + 12 undrawn ties on an undated job.
 if (scenario === "career-full") {
-  createTwin(twinDbPath(home), "own").close();
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Marlo Quill"]));
+  initDb.close();
   const lines = [
     "Marlo Quill - Career Notes",
     "Job 1: Junior builder at Corrigan & Vale Print (2009-03 to 2012-08)",

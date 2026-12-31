@@ -337,6 +337,38 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     setOpen({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar });
   };
 
+  const refreshTimeline = useCallback(async () => {
+    try {
+      const { twin } = await getStatus();
+      if (!twin) return setLoaded({ state: "none" });
+      const all = async (kind: string) => {
+        const items: FactRow[] = [];
+        let after: string | undefined;
+        do {
+          const page: Page<FactRow> = await get<Page<FactRow>>("/api/facts", { kind, limit: 200, after });
+          items.push(...page.items);
+          after = page.next ?? undefined;
+        } while (after);
+        return items;
+      };
+      const [themes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID.map(all)]);
+      const isTied = tiedCheck(spansRes);
+      setSpansLoaded(spansRes);
+      setShown((current) => {
+        const kept = current.filter((link) => {
+          const found = themes.find((t) => t.link === link);
+          return found ? ribbonFor(found) && !isTied(found) : false;
+        });
+        if (kept.length >= SHOWN) return kept;
+        const more = themes.filter((t) => ribbonFor(t) && !isTied(t) && !kept.includes(t.link)).slice(0, SHOWN - kept.length).map((t) => t.link);
+        return [...kept, ...more];
+      });
+      setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !f.withdrawn) });
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+    }
+  }, [fetchSpans, onSessionEnded, tiedCheck]);
+
   const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
   return (
     <>
@@ -378,7 +410,19 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
           />
         </div>
       )}
-      {open && <SourcePanel link={open.link} about={open.about} canAnswer={open.about ? false : undefined} fromBar={open.fromBar} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && (
+        <SourcePanel
+          link={open.link}
+          about={open.about}
+          canAnswer={open.about ? false : undefined}
+          fromBar={open.fromBar}
+          mirror={mirror}
+          onChanged={() => void refreshTimeline()}
+          onForgotten={() => void refreshTimeline()}
+          onClose={close}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
     </>
   );
 }

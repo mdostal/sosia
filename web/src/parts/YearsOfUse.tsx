@@ -552,6 +552,27 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
     if (undrawnItems.length === 0) void loadUndrawn();
   };
 
+  // Keep cached undrawn ties in sync whenever /api/spans refreshes (e.g. after holding or releasing a paper in SourcePanel).
+  const lastSpansData = useRef(loaded.state === "ready" ? loaded.data : null);
+  useEffect(() => {
+    if (loaded.state !== "ready") return;
+    if (lastSpansData.current === loaded.data) return;
+    lastSpansData.current = loaded.data;
+    if (undrawnOpen) {
+      if (loaded.data.undrawn === 0) {
+        if (openId && undrawnIds.has(openId)) onCloseOpen?.(undrawnToggleRef.current);
+        setUndrawnItems([]);
+        setUndrawnNext(null);
+        setUndrawnOpen(false);
+      } else {
+        void loadUndrawn();
+      }
+    } else if (undrawnItems.length > 0 || undrawnNext !== null) {
+      setUndrawnItems([]);
+      setUndrawnNext(null);
+    }
+  }, [loaded, undrawnOpen, undrawnItems.length, undrawnNext, openId, undrawnIds, onCloseOpen, loadUndrawn]);
+
   // Measure plot width & root font size for exact bar alignment and 200% text stacking.
   useLayoutEffect(() => {
     const measure = () => {

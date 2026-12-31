@@ -75,7 +75,15 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
       const parent: HTMLElement | null = cur.parentElement;
       if (!parent) break;
       for (const child of Array.from(parent.children)) {
-        if (child !== cur && child instanceof HTMLElement && !child.inert && !child.hasAttribute("inert")) {
+        if (
+          child !== cur &&
+          child instanceof HTMLElement &&
+          !child.inert &&
+          !child.hasAttribute("inert") &&
+          !child.hasAttribute("aria-live") &&
+          child.getAttribute("role") !== "status" &&
+          child.getAttribute("role") !== "alert"
+        ) {
           child.inert = true;
           child.setAttribute("inert", "");
           madeInert.push(child);
@@ -110,7 +118,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
     mirror,
     onChanged: (paperLink, name, nextHold, nextNow) => {
       onHoldChanged?.(paperLink, name, nextHold, nextNow);
-      onChanged?.();
+      if (nextNow !== "failed") onChanged?.();
     },
     onSessionEnded,
   });

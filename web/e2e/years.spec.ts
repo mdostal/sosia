@@ -346,3 +346,31 @@ test("collapsing All closes an orphaned SourcePanel; phone dialog marks backgrou
   ).toBe(true);
   await expect(phoneBar).toBeFocused();
 });
+
+test("holding a paper from a Timeline bar SourcePanel refreshes bars and undrawn ties in place", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const group = await openTimeline(page, await serve("career-full"));
+  await expect(group.locator("button.it.use").first()).toBeVisible();
+
+  // Open undrawn list first so cached undrawnItems must refresh when the backing paper is held.
+  await group.getByRole("button", { name: "Show their names" }).click();
+  await expect(group.locator(".names li")).toHaveCount(10);
+
+  // Open a bar's source panel and hold its backing paper.
+  await group.locator("button.it.use").first().click();
+  const panel = page.getByRole("complementary", { name: "Source" });
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: /Hold this paper/i }).click();
+
+  // Without reloading, paper-backed bars vanish (leaving only the 2 owner-confirmed ties) and the undrawn list closes cleanly.
+  await expect(group.getByText(/are held, not shown/i)).toBeVisible();
+  await expect(group.locator("button.it.use")).toHaveCount(2);
+  await expect(group.getByRole("button", { name: "All 34 technologies" })).toHaveCount(0);
+  await expect(group.locator(".names")).toHaveCount(0);
+
+  // Letting the paper go (after PaperHold's 400 ms anti-double-press cooldown) brings all 34 technologies and the undrawn toggle back in place without reloading.
+  await page.waitForTimeout(450);
+  await panel.getByRole("button", { name: /Let it go/i }).click();
+  await expect(group.getByRole("button", { name: "All 34 technologies" })).toBeVisible();
+  await expect(group.getByRole("button", { name: "Show their names" })).toBeVisible();
+});
