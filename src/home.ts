@@ -31,7 +31,8 @@ export const AUTO_TABLES = `
     accepted_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'stopped')), pid INTEGER NOT NULL
   );
   -- One line that was taken in. target: node:<id> or edge:<id>. made: the pass made that fact. added: ids of the
-  -- evidence it added. open_dates: "from" or "to", where its sources disagree. undone: the owner took it back.
+  -- evidence it added. open_dates: "from" or "to", where its sources disagree. undone: the owner took it back; its
+  -- target may be gone by then, and an id is never given again.
   CREATE TABLE IF NOT EXISTS auto_accepts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, pass_id INTEGER NOT NULL REFERENCES auto_passes(id), line_kind TEXT NOT NULL,
     target TEXT NOT NULL, made INTEGER NOT NULL DEFAULT 0 CHECK (made IN (0, 1)), added TEXT NOT NULL DEFAULT '[]',
@@ -39,6 +40,7 @@ export const AUTO_TABLES = `
     state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'undone'))
   );
   CREATE INDEX IF NOT EXISTS auto_accepts_target ON auto_accepts(target, state);
+  CREATE INDEX IF NOT EXISTS auto_accepts_state ON auto_accepts(state, id);
   CREATE INDEX IF NOT EXISTS auto_accepts_pass ON auto_accepts(pass_id);
   -- The suggestions of a line. A suggestion's id can be given again, so a link goes with it.
   CREATE TABLE IF NOT EXISTS auto_accept_suggestions (

@@ -16,4 +16,6 @@ acceptance_criteria:
 - Given a yes of the owner, when it is saved, then it is marked as theirs; when it is taken back, the mark goes.
 - Given the log, when its columns are read, then none holds a name, an employer or a passage; a line names its target as node:<id> or edge:<id>.
 - Given a forgotten paper, when the log is read, then its suggestions are gone from it, and a line goes with its last suggestion or with its fact, rating included, in snapshots and backups too.
-- Given a line the owner undid, when its papers are forgotten and another one says the same, then the log still knows that it was undone.
+- Given a line the owner undid, when its papers are forgotten and another one that waits says the same, then the log still knows that it was undone, also when its fact went.
+- Given forgotten evidence, when the log is read, then no line that stays names it, in snapshots and backups too.
+- Given an undone line that is forgotten, when another line uses the same fact, then that one does not become its maker.
