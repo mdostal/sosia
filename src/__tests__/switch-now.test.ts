@@ -260,6 +260,20 @@ describe('rt-11 own now', () => {
     expect(state(f.home)).toEqual(before);
   });
 
+  it('names evidence GigRadar left pointing at nothing and switches; a newly broken one refuses', async () => {
+    const orphan = (f: {source: string}) => { const db = new DatabaseSync(f.source); db.exec('PRAGMA foreign_keys=OFF');
+      db.exec("INSERT INTO career_evidence (target, source_kind, source, passage, created_at) SELECT 'edge:900', source_kind, 'old note', 'Said once', created_at FROM career_evidence LIMIT 1"); db.close(); };
+    const known = await fixture(); orphan(known); importGigradar({source:known.source,home:known.home,ownerNames:['Robin Vale'],now:now.toISOString()});
+    const done = await switchNow({...known,solid:true,now});
+    expect(done.brokenBefore).toEqual(['sosia:evidence/2 → edge:900']);
+    const db = openTwin(known.home);
+    try { expect(db.prepare('SELECT passage FROM career_evidence WHERE id=2').get()).toEqual({passage:'Said once'}); } finally { db.close(); }
+
+    const fresh = await fixture(); orphan(fresh); const bytes = activeBytes(fresh.home);
+    await expect(switchNow({...fresh,solid:true,now})).rejects.toThrow(/Links do not open: sosia:evidence\/2 → edge:900/);
+    expect(activeBytes(fresh.home)).toEqual(bytes);
+  });
+
   it.each(['no log','an empty log'])('takes an older GigRadar with %s of asking, without starting it', async (log) => {
     const f = await fixture(); capability(f.gigradar,'process.exit(1)');
     if (log === 'an empty log') { const db = new DatabaseSync(f.source); db.exec('CREATE TABLE sosia_asks (id INTEGER PRIMARY KEY, asked INTEGER, answered INTEGER, asked_at TEXT)'); db.close(); }

@@ -194,7 +194,7 @@ export async function switchNow(input: {
    */
   neverAsked?: boolean;
   now?: Date; stop?: (stage: SwitchNowStage) => void;
-}): Promise<{snapshot: string; wayBackUntil: string; skipped: string}> {
+}): Promise<{snapshot: string; wayBackUntil: string; skipped: string; brokenBefore: string[]}> {
   if (!input.solid) throw new Error("The owner must call Sosia solid (sosia switch now --solid)");
   const now = input.now ?? new Date();
   if (!Number.isFinite(now.getTime())) throw new Error("The switch needs a valid time");
@@ -202,6 +202,8 @@ export async function switchNow(input: {
     const current = new DatabaseSync(twinDbPath(input.home), {readOnly: true, timeout: BUSY_WAIT_MS});
     let ownerNames: string[];
     let oldLinks: string[];
+    let brokenInMirror: Set<string>;
+    let brokenBefore: string[] = [];
     try {
       assertTwin(current, "The twin", {olderIsFine: true});
       if (getMeta(current, "mode") !== "mirror") throw new Error("This twin already owns its records or its mode is unknown");
@@ -210,6 +212,7 @@ export async function switchNow(input: {
       ownerNames = names as string[];
       if (current.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete") throw new Error("The twin needs DELETE journal mode before switching; nothing was changed");
       oldLinks = openingLinks(current);
+      brokenInMirror = new Set(brokenLinks(current, []).broken);
     } finally { current.close(); }
     if (!input.gigradar === !input.neverAsked) throw new Error("Name either GigRadar's program or say it never asked Sosia; nothing was changed");
     if (input.gigradar) try {
@@ -233,7 +236,11 @@ export async function switchNow(input: {
           if (input.neverAsked && (read.asks?.length || read.differences?.length)) throw new Error("GigRadar has asked Sosia before, so it must say itself that it keeps collecting (--gigradar); nothing was changed");
           if (read.interviews.openProposals) throw new Error("GigRadar still holds open interview proposals; finish them first");
           const links = brokenLinks(db, [...oldLinks, ...(read.differences ?? []).map(d => d.link)]);
-          if (links.broken.length) throw new Error(`Links do not open: ${links.broken.join(", ")}`);
+          // What GigRadar itself left pointing at nothing (it removed the target, not the evidence) is
+          // broken in the mirror too: it stays as it is and is named. Anything newly broken refuses.
+          brokenBefore = links.broken.filter((one) => brokenInMirror.has(one));
+          const newly = links.broken.filter((one) => !brokenInMirror.has(one));
+          if (newly.length) throw new Error(`Links do not open: ${newly.join(", ")}`);
           if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("The final import did not check whole");
           input.stop?.("checked");
           fs.copyFileSync(file, snapshotFile, fs.constants.COPYFILE_EXCL);
@@ -284,7 +291,7 @@ export async function switchNow(input: {
       published = true;
       syncFolder(input.home);
       input.stop?.("published");
-      return {snapshot, wayBackUntil, skipped: "two quiet weeks"};
+      return {snapshot, wayBackUntil, skipped: "two quiet weeks", brokenBefore};
     } finally {
       if (!published) {
         // A failure while closing the old connection can follow a successful rename.
