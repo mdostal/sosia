@@ -471,7 +471,18 @@ A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (
 
 ### Upgrading an older twin (ap-10)
 
-`src/upgrade.ts`. `twin.db` keeps its format in `user_version` (now 8; format 3 adds `suggestions`, `documents` and `evidence_set_aside`; format 4 lets evidence be a passed test, kind `test`, by rebuilding `career_evidence` with its rows, ids, indexes and triggers kept; format 5 adds `interviews`, empty; format 6 adds nullable `documents.read_note`, leaving older documents unchanged; format 7 adds `suggestions.sources`, an empty JSON array for the passages gathered into one certificate question; format 8 adds `piece_origin` and the opaque twin identity). An older one is copied with SQLite's backup, the steps from its format to this one run on the copy, and the copy is checked: its application id, its format, `integrity_check`, and the four reads. Only then is the old file kept as `twin.db.before-format-<n>-<time>` and the copy renamed over `twin.db`. Every step before that rename leaves `twin.db` untouched, so a crash or a failed check leaves the old twin answering as before, and the next open tries again. There is no upgrade without that snapshot.
+`src/upgrade.ts`. `twin.db` keeps its format in `user_version` (now 9; format 3 adds `suggestions`, `documents` and `evidence_set_aside`; format 4 lets evidence be a passed test, kind `test`, by rebuilding `career_evidence` with its rows, ids, indexes and triggers kept; format 5 adds `interviews`, empty; format 6 adds nullable `documents.read_note`, leaving older documents unchanged; format 7 adds `suggestions.sources`, an empty JSON array for the passages gathered into one certificate question; format 8 adds `piece_origin` and the opaque twin identity; format 9 adds `suggestions.accepted_by`, `owner` for every yes so far, and the empty log of automatic acceptances). An older one is copied with SQLite's backup, the steps from its format to this one run on the copy, and the copy is checked: its application id, its format, `integrity_check`, and the four reads. Only then is the old file kept as `twin.db.before-format-<n>-<time>` and the copy renamed over `twin.db`. Every step before that rename leaves `twin.db` untouched, so a crash or a failed check leaves the old twin answering as before, and the next open tries again. There is no upgrade without that snapshot.
+
+### The log of automatic acceptances (rt-27a)
+
+Four tables in `src/home.ts` (`AUTO_TABLES`). Nothing writes to them yet; rt-27b does. An automatic acceptance is never the owner's yes: `suggestions.accepted_by` says whose a yes is (`owner` or `auto`), and the fact itself stays unconfirmed.
+
+- `auto_passes`: one automatic run, called a *pass*: when, which level (`careful` or `wide`), which version of the rules, how many lines, and whether it is running, done or stopped. `pid` tells one that stopped half way from one that still runs.
+- `auto_accepts`: one line a pass took in. `target` is `node:<id>` or `edge:<id>`, as in `career_evidence`. `made` and `added` (ids of evidence) are what undoing it takes away; `open_dates` says which dates its sources disagree on; `state` is `active` or `undone`.
+- `auto_accept_suggestions`: the suggestions of a line. A table and not a list in a column, because SQLite can give a deleted suggestion's id to a new one: the link goes with the suggestion.
+- `auto_ratings`: what the owner says of a line.
+
+**It holds ids, never a name or a passage.** Whoever shows the log reads the names from the record at that moment, so a hold hides them and forgetting removes them. Forgetting a source takes its suggestions out of the log, in snapshots and backups too. A line goes with its fact, or with its last suggestion, and its rating goes with it. A line the owner undid is remembered by what its suggestions say: when the last of them is forgotten, another paper that says the same takes its place, else the line goes too.
 
 ## Backups (ap-10, rt-14)
 

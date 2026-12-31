@@ -583,7 +583,7 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
   addCareerEvidence({ nodeId }, { sourceKind: "owner", source: row.from_source, passage: row.passage }, { db, now });
   const after = many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id));
   const undo: Undo = { seq: nextSeq(db), nodeId, node, yes: null, added: after.filter((id) => !had.has(id)), marked: [], setAside: [], change, facet: { had: before && { status: before.status, source: before.source, updatedAt: before.updatedAt } } };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${nodeId}` };
 }
 
@@ -790,7 +790,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance);
   });
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
 
@@ -1111,7 +1111,7 @@ function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
     return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
   });
   if (gone) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
-  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(row.id);
+  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL, accepted_by = NULL WHERE id = ?").run(row.id);
 }
 
 // ---- Material the owner adds (story ap-09) ----

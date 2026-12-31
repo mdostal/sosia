@@ -141,3 +141,8 @@ stories:
   - rt-15-old-documents
   - rt-16-certificates
   - rt-23-the-first-load
+- id: rt-27a-auto-tables
+  title: Tables for automatic acceptance (twin format 9)
+  complexity: low
+  depends_on:
+  - rt-25-career-cards-data
