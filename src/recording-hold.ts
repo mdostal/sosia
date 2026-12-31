@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { CareerEvidence } from "./graph/index.ts";
 import { getMeta } from "./home.ts";
+import { DOCUMENT_SOURCE, documentHolds } from "./paper-held.ts";
 import { CHECKED_SOURCES, holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
 
 /** Where a piece of evidence came from, as far as can be told. */
@@ -124,14 +125,17 @@ const memo = <K, V>(make: (key: K) => V): ((key: K) => V) => {
 /**
  * The question for one read or one transaction, asked once per source. Never
  * keep it longer: a recording can be held or let go at any time in between.
- * A source that names no recording never waits.
+ * A paper waits as paper-held.ts says. A source that names neither never waits.
  */
 export function sourceHolds(db: DatabaseSync): Holds {
   const names = memo((_: null) => ownerNames(db));
   const recording = memo((id: number) => recordingHoldOf(db, id, () => names(null)));
   // Both ways to name one end in its id, and only the id is asked about.
   const idOf = memo((source: string) => episodeIdOf(db, source));
+  const paper = documentHolds(db);
   return (source) => {
+    const document = DOCUMENT_SOURCE.exec(source);
+    if (document) return paper(Number(document[1]));
     const link = RECORDING_SOURCE.exec(source), id = link ? Number(link[1]) : EPISODE_SOURCE.test(source) ? idOf(source) : undefined;
     return id === undefined ? null : id === null ? GONE : recording(id);
   };

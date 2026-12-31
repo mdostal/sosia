@@ -378,12 +378,12 @@ export interface WaitingRow {
 export const sourceNameOf = (db: DatabaseSync, source: string | null): string | null => sourceNames(db)(source);
 /** sourceNameOf() for the many sources of one read. Never keep it longer: a document can go. */
 export function sourceNames(db: DatabaseSync): (source: string | null) => string | null {
-  const known = new Map<number, string | null>(), read = hasTable(db, "documents") ? db.prepare("SELECT name FROM documents WHERE id = ?") : null;
+  const known = new Map<number, string | null>(), holds = sourceHolds(db), read = hasTable(db, "documents") ? db.prepare("SELECT name FROM documents WHERE id = ?") : null;
   return (source) => {
     const document = source === null ? null : DOCUMENT.exec(source);
     if (!document || !read) return null;
     const id = Number(document[1]);
-    if (!known.has(id)) known.set(id, (read.get(id) as { name: string } | undefined)?.name ?? null);
+    if (!known.has(id)) known.set(id, holds(source!) === null ? (read.get(id) as { name: string } | undefined)?.name ?? null : null);
     const name = known.get(id)!;
     return name === null || document[2] === undefined ? name : `${name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
   };

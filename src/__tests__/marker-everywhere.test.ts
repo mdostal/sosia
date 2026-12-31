@@ -20,21 +20,22 @@ import { lookInTwin } from "../draft/claims.ts";
 import { askForOthers, chooseSourceSeen, othersView, seenLimit } from "../for-others.ts";
 import { forget, whatGoes } from "../forget.ts";
 import { addCareerEvidence, linkCareerNodes, saveCareerFacet, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
-import { hardlyShown, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
-import { holdEvidence } from "../held.ts";
-import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { hardlyShown, markableDocuments, markPublic, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
+import { holdEvidence, indexEvidence } from "../held.ts";
+import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { answerQuestion, questionsView, snapshotOf, startInterview, viewInterview } from "../interview/session.ts";
 import { searchablePieces } from "../meaning.ts";
 import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, openSource, readRecording, waitingLabel } from "../owner.ts";
+import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { planCopy } from "../public-copy.ts";
-import { accept, addDocument, addTranscript, holdRecording, nameSpeaker, releaseRecording, write } from "../record.ts";
+import { accept, addDocument, addTranscript, holdRecording, nameSpeaker, noteProgram, releaseRecording, write } from "../record.ts";
 import { sourceHeld } from "../recording-hold.ts";
 import { nextTalk } from "../review.ts";
 import { pieceSideView, SOURCES, sourcePieces, sidesView, type Source } from "../sides.ts";
 import { skillsFor } from "../skills.ts";
-import { bears, find, named, open, prove, resumeFacts } from "../twin.ts";
+import { bears, find, named, open, prove, readDocument, resumeFacts } from "../twin.ts";
 import { read, view, waiting, weaver } from "./interview-fixture.ts";
 
 export const MARKER = "quillfeather";
@@ -42,12 +43,12 @@ const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
 
 // ---- the places ----
 
-const all = (db: DatabaseSync, kind: "fact" | "evidence" | "recording" | "suggestion"): string[] => {
-  const table = { fact: "career_nodes", evidence: "career_evidence", recording: "episodes", suggestion: "suggestions" }[kind];
+const all = (db: DatabaseSync, kind: "fact" | "evidence" | "recording" | "suggestion" | "document"): string[] => {
+  const table = { fact: "career_nodes", evidence: "career_evidence", recording: "episodes", suggestion: "suggestions", document: "documents" }[kind];
   return (db.prepare(`SELECT id FROM ${table} ORDER BY id`).all() as Array<{ id: number }>).map((row) => `sosia:${kind}/${row.id}`);
 };
 /** Everything `open` takes a link to. */
-const links = (db: DatabaseSync): string[] => [...all(db, "fact"), ...all(db, "evidence"), ...all(db, "recording"), ...all(db, "recording").map((link) => `${link}#turn=0`)];
+const links = (db: DatabaseSync): string[] => [...all(db, "fact"), ...all(db, "evidence"), ...all(db, "recording"), ...all(db, "recording").map((link) => `${link}#turn=0`), ...all(db, "document"), ...all(db, "document").map((link) => `${link}#line=2`)];
 const homeOf = (db: DatabaseSync): string => path.dirname(db.location()!);
 const withChoices = (db: DatabaseSync, work: (choices: DatabaseSync) => unknown): unknown => {
   const choices = openChoices(homeOf(db));
@@ -84,10 +85,12 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("themes", (db) => themes(db)),
   place("connections", (db) => connections(db)),
   place("hardlyShown", (db) => hardlyShown(db, readHardlyShown(homeOf(db)))),
-  place("what forgetting says", (db) => all(db, "recording").map((link) => whatGoes(homeOf(db), link))),
+  place("markableDocuments", (db) => markableDocuments(db, readHardlyShown(homeOf(db)))),
+  place("readDocument", (db) => all(db, "document").map((link) => readDocument(db, Number(link.split("/")[1])))),
+  place("what forgetting says", (db) => [...all(db, "recording"), ...all(db, "document")].map((link) => whatGoes(homeOf(db), link))),
   place("sidesView", (db) => withChoices(db, (choices) => sidesView(db, choices, { list: 5000 }))),
   place("sourcePieces", (db) => withChoices(db, (choices) => (Object.keys(SOURCES) as Source[]).map((source) => sourcePieces(db, choices, source, { list: 5000 })))),
-  place("pieceSideView", (db) => withChoices(db, (choices) => [...all(db, "evidence"), ...all(db, "suggestion")].map((link) => pieceSideView(db, choices, link)))),
+  place("pieceSideView", (db) => withChoices(db, (choices) => [...all(db, "evidence"), ...all(db, "suggestion"), ...all(db, "document")].map((link) => pieceSideView(db, choices, link)))),
   // The career interview: its own view, the screen it opens on, and what its questions are picked from.
   place("viewInterview", (db) => all(db, "recording").map((link) => viewInterview(db, Number(link.split("/")[1])))),
   place("questionsView", (db) => questionsView(db, at)),
@@ -162,12 +165,34 @@ export const STATES: Array<[string, (home: string) => Waits]> = [
   ["not here, from a program the import checks", (home) => ({ id: 99999, episode: "episode:circleback:gone", why: "its recording cannot be found", free: () => write(home, (db) => { passage(db, episode(db, "circleback", "gone", TITLE, spoken(), 99999)); }) })],
 ];
 
+const HELD_BY_WORDS = `INSERT INTO paper_holds (document_id, state, "by", reason, rule, looked_at) VALUES (?, 'held', 'words', 'health', '1', ?)`;
+/** Every way a paper is held. */
+export const PAPER_STATES: Array<[string, string, (home: string, id: number) => void]> = [
+  ["held by the owner", "held by the owner", holdPaper],
+  ["held by its words", "may be private", (home, id) => write(home, (db) => { db.prepare(HELD_BY_WORDS).run(id, NOW); holdEvidence(db); indexEvidence(db); })],
+];
+/** A paper with the word in its name and its text, marked as a resume; the same words in another file; and a tailored copy. */
+function papers(home: string): { id: number; tailored: number } {
+  const text = `Dear studio,\n${SAID}.\nYours`;
+  const id = addDocument(home, { name: `The ${MARKER} letter.txt`, text }, at).id;
+  const same = addDocument(home, { name: `${MARKER} again.txt`, text: `${text.replaceAll("\n", "\n\n")}\n` }, at).id;
+  const tailored = addDocument(home, { name: `${MARKER} for Quill Kilns.txt`, text: `Dear Quill Kilns,\nabout that ${MARKER} glaze` }, at).id;
+  write(home, (db) => {
+    const hash = (of: number) => (db.prepare("SELECT hash FROM documents WHERE id = ?").get(of) as { hash: string }).hash;
+    setMeta(db, `gigradar-copy:${hash(tailored)}`, hash(id));
+    setMeta(db, `page-url:${hash(same)}`, `https://example.invalid/${MARKER}`);
+    for (const of of [id, tailored]) noteProgram(db, `sosia:document/${of}`, "gigradar");
+  });
+  read(home, (db) => markPublic(home, db, `sosia:document/${id}`, "resume"));
+  return { id, tailored };
+}
+
 /**
  * What the twin read from the source, under one of its names: evidence of a fact, a version and an edge, the reason on that
  * edge, words on a facet, suggestions of every kind, what an import proposed, and a letter that quotes it. All of it is put
  * in the search index too, as an index that is behind would have it.
  */
-function readFrom(home: string, source: string, recording: number): void {
+function readFrom(home: string, source: string, recording: number | null): void {
   for (let n = 1; n <= 4; n += 1) addDocument(home, { name: `notes-${n}.txt`, text: `Page ${n}: the earthenware shelf is full.` }, at);
   const { link: cv } = addDocument(home, { name: "cv.txt", text: "Potter at Quill Kilns, Kiln brazing, Throwing" }, at);
   write(home, (db) => {
@@ -185,7 +210,7 @@ function readFrom(home: string, source: string, recording: number): void {
     addCareerEvidence({ edgeId: carries.id }, from, on);
     const here = db.prepare("SELECT body FROM episodes WHERE id = ?").get(recording) as { body: string } | undefined;
     // Who quotes whom is only known when the words are here to compare.
-    if (here?.body) addCareerEvidence({ nodeId: potter.id }, { sourceKind: "document", source: "letter", passage: `As told before: ${SAID}, twice.` }, on);
+    if (here?.body || recording === null) addCareerEvidence({ nodeId: potter.id }, { sourceKind: "document", source: "letter", passage: `As told before: ${SAID}, twice.` }, on);
     saveCareerFacet({ nodeId: glazing.id, facet: "architecture", status: "answered", value: `With a ${MARKER} brush`, source }, on);
 
     const suggest = db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?)");
@@ -203,7 +228,7 @@ function readFrom(home: string, source: string, recording: number): void {
     holdEvidence(db);
     const index = db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, ?)");
     for (const row of db.prepare("SELECT id, passage FROM career_evidence WHERE source IN (?, 'letter')").all(source) as Array<{ id: number; passage: string }>) index.run(row.passage, `sosia:evidence/${row.id}`, "evidence");
-    index.run(SAID, `sosia:recording/${recording}#turn=0`, "recording");
+    if (recording !== null) index.run(SAID, `sosia:recording/${recording}#turn=0`, "recording");
   });
   // Every other program may see recordings and documents, so what stays hidden stays hidden because it is held.
   const choices = openChoices(home);
@@ -230,14 +255,34 @@ describe.each(STATES)("a source %s", (_state, make) => {
   });
 });
 
+describe.each(PAPER_STATES)("a paper %s", (_state, why, hold) => {
+  it.each(["its link", "a line of it", "its tailored copy"])("gives its words, its name and its copies' words to no place, read from %s, and gives them back when it is let go", (by) => {
+    makeDemo({ home });
+    const { id, tailored } = papers(home), link = `sosia:document/${id}`;
+    const source = by === "its link" ? link : by === "a line of it" ? `${link}#line=2` : `sosia:document/${tailored}#line=2`;
+    readFrom(home, source, null);
+    const before = showing(home);
+    hold(home, id);
+    // An index that is behind.
+    write(home, (db) => { for (const row of db.prepare("SELECT id, passage FROM career_evidence").all() as Array<{ id: number; passage: string }>) db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'evidence')").run(row.passage, `sosia:evidence/${row.id}`); });
+    expect(read(home, (db) => [sourceHeld(db, link), sourceHeld(db, source)])).toEqual([why, why]);
+    expect(showing(home)).toEqual([]);
+    releasePaper(home, id);
+    expect(read(home, (db) => [sourceHeld(db, link), sourceHeld(db, source)])).toEqual([null, null]);
+    expect(showing(home)).toEqual(before);
+    expect(before).toEqual(expect.arrayContaining(["find", "open", "openSource", "listEvidence", "listWaiting", "listAdded", "markableDocuments", "readDocument", "hardlyShown", "sidesView", "pieceSideView", "what forgetting says"]));
+  });
+});
+
 describe("the walk itself", () => {
-  it("knows ten ways to hold", () => expect(STATES).toHaveLength(10));
+  it("knows ten ways to hold a recording and two to hold a paper", () => expect([STATES.length, PAPER_STATES.length]).toEqual([10, 2]));
 
   it("reaches every place: each one gives the word out once nothing is held", () => {
     makeDemo({ home });
     const { id, free } = STATES[0]![1](home);
     readFrom(home, `sosia:recording/${id}#turn=0`, id);
     free();
+    papers(home);
     const reached = new Set(showing(home));
     home = weaver(path.join(root, "interviewed"));
     interviewed();
