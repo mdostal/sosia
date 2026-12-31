@@ -3,19 +3,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
-import { addSide, openChoices } from "../choices.ts";
+import { addSide, openChoices, removeSide } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
-import { buildServer, type ServerOptions } from "../mcp.ts";
-import { addNeighbour, changeNeighbour, notAllowed, openNeighbours, ownerToken, READS, removeNeighbour, setNames, switchedOff, UNKNOWN_NEIGHBOUR, type Read } from "../neighbours.ts";
+import { buildServer, listOnlyAllowed, type ServerOptions } from "../mcp.ts";
+import { addNeighbour, changeNeighbour, neighboursPath, notAllowed, openNeighbours, ownerToken, READS, removeNeighbour, setNames, switchedOff, UNKNOWN_NEIGHBOUR, type Read } from "../neighbours.ts";
 
 const NAME = "Ledger Fox";
 /** Each tool, the right it needs and a call it would take. */
@@ -133,6 +135,46 @@ describe("tools/list for a neighbour", () => {
     expect(await names(client)).toEqual([]);
   });
 
+  it("an unknown name before any neighbour is kept names nothing and makes no file", async () => {
+    expect(await names(await connect({ as: NAME, token: "made-up" }))).toEqual([]);
+    expect(await names(await connect({ as: NAME }))).toEqual([]);
+    expect(fs.existsSync(neighboursPath(home))).toBe(false);
+  });
+
+  it("a side that is gone keeps the tools named; the call says what to choose again", async () => {
+    const choices = openChoices(home);
+    const side = addSide(choices, { name: "Workshop", tone: "Plain." }).id;
+    const { token, change } = add("find", "prove");
+    change({ side });
+    const client = await connect({ as: NAME, token });
+    expect(await call(client, "twin_find")).not.toHaveProperty("error");
+    removeSide(choices, side);
+    choices.close();
+    expect(await names(client)).toEqual(toolsFor("find", "prove"));
+    for (const tool of toolsFor("find", "prove")) expect((await call(client, tool)).error, tool).toMatch(/a side of their life that is no longer there/);
+  });
+
+  it("two neighbours at the network door at once each get their own list, also while one changes", async () => {
+    const fox = add("status");
+    const desk = store((db) => addNeighbour(db, { name: "Harbor Desk", reads: ["find", "open"] }));
+    const app = await startServer({ home, session: new Session() });
+    const open = async (token: string) => {
+      const client = new Client({ name: "test", version: "0" });
+      clients.push(client);
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${app.port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
+      return client;
+    };
+    try {
+      const [a, b] = await Promise.all([open(fox.token), open(desk.token)]);
+      const both = () => Promise.all([names(a), names(b), names(a), names(b)]);
+      expect(await both()).toEqual([["twin_status"], ["twin_find", "twin_open"], ["twin_status"], ["twin_find", "twin_open"]]);
+      fox.change({ reads: ["skills"] });
+      expect(await both()).toEqual([["twin_skills"], ["twin_find", "twin_open"], ["twin_skills"], ["twin_find", "twin_open"]]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("the network door names the same, read again for each request", async () => {
     const { token, change } = add("status");
     const app = await startServer({ home, session: new Session() });
@@ -170,6 +212,159 @@ describe("notifications/tools/list_changed", () => {
     expect(await names(client)).toEqual(["twin_find", "twin_status"]);
     await new Promise((done) => setTimeout(done, 1500));
     expect(told).toBe(1);
+  });
+});
+
+describe("the look for a changed list", () => {
+  // Only the interval is made up, so a look happens when the test says so.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const LOOK = 2000;
+  /** Time for a file's time to move on, and for a notification to arrive. */
+  const pause = () => new Promise((done) => setTimeout(done, 30));
+  const look = async (times = 1) => {
+    await pause();
+    vi.advanceTimersByTime(LOOK * times);
+    await pause();
+  };
+  const counting = (client: Client) => {
+    const told = { times: 0 };
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => void told.times++);
+    return told;
+  };
+
+  it("stops when the connection closes, also when it closes during tools/list", async () => {
+    const { token } = add("status");
+    const client = await connect({ as: NAME, token });
+    await client.listTools();
+    expect(vi.getTimerCount()).toBe(1);
+    await client.close();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const hasty = await connect({ as: NAME, token });
+    const pending = hasty.listTools().catch(() => {});
+    await hasty.close();
+    await pending;
+    await pause();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("opens no database while nothing changes, and sees the next change", async () => {
+    const { token, change } = add("status");
+    const client = await connect({ as: NAME, token });
+    const told = counting(client);
+    await client.listTools();
+    const used = vi.spyOn(DatabaseSync.prototype, "prepare");
+    // One look makes sure of a write in the same tick of the file's clock as the list.
+    await look();
+    expect(used).toHaveBeenCalled();
+    used.mockClear();
+    await look(50);
+    expect(used).not.toHaveBeenCalled();
+    change({ reads: ["find"] });
+    await look();
+    expect(told.times).toBe(1);
+    await look();
+    used.mockClear();
+    await look(50);
+    expect(used).not.toHaveBeenCalled();
+    expect(told.times).toBe(1);
+  });
+
+  it("does not look at all without a token, or with a name no neighbour can have", async () => {
+    const { token } = add("status");
+    for (const opts of [{ as: NAME }, { as: NAME, token: "" }, { as: "", token }, { as: "no/such:name", token }]) {
+      expect(await names(await connect(opts))).toEqual([]);
+      expect(vi.getTimerCount(), JSON.stringify(opts.as)).toBe(0);
+    }
+  });
+
+  it("notices a neighbour that is added after its first list, and its file with it", async () => {
+    // The token is Sosia's to make, so the name is what the owner can still change.
+    const { token, change } = add("status");
+    change({ name: "Harbor Desk" });
+    const client = await connect({ as: NAME, token });
+    const told = counting(client);
+    expect(await names(client)).toEqual([]);
+    const away = `${neighboursPath(home)}.away`;
+    fs.renameSync(neighboursPath(home), away);
+    await look(3);
+    expect(told.times).toBe(0);
+    fs.renameSync(away, neighboursPath(home));
+    change({ name: NAME });
+    await look();
+    expect(told.times).toBe(1);
+    expect(await names(client)).toEqual(["twin_status"]);
+  });
+
+  it("notices a right given in WAL mode, where the main file does not move", async () => {
+    const { token, id, change } = add("status");
+    const held = openNeighbours(home);
+    try {
+      expect(held.prepare("PRAGMA journal_mode = WAL").get()).toEqual({ journal_mode: "wal" });
+      const client = await connect({ as: NAME, token });
+      const told = counting(client);
+      await client.listTools();
+      await look(5);
+      const used = vi.spyOn(DatabaseSync.prototype, "prepare");
+      await look(50);
+      expect(used).not.toHaveBeenCalled();
+      const main = () => fs.statSync(neighboursPath(home), { bigint: true }).mtimeNs;
+      const before = main();
+      changeNeighbour(held, id, { reads: ["status", "find"] });
+      expect(main()).toBe(before);
+      expect(fs.statSync(`${neighboursPath(home)}-wal`).size).toBeGreaterThan(0);
+      await look();
+      expect(told.times).toBe(1);
+      expect(await names(client)).toEqual(["twin_find", "twin_status"]);
+      // The log goes into the main file and disappears: the same rights, so nothing to tell. Then it comes back.
+      held.close();
+      expect(fs.existsSync(`${neighboursPath(home)}-wal`)).toBe(false);
+      await look(5);
+      expect(told.times).toBe(1);
+      used.mockClear();
+      await look(50);
+      expect(used).not.toHaveBeenCalled();
+      change({ reads: ["prove"] });
+      await look();
+      expect(told.times).toBe(2);
+    } finally {
+      if (held.isOpen) held.close();
+    }
+  });
+});
+
+describe("how it sits on the MCP library", () => {
+  const plain = () => {
+    const server = new McpServer({ name: "test", version: "0" });
+    server.registerTool("twin_status", { description: "Made up." }, () => ({ content: [] }));
+    return server;
+  };
+
+  it("keeps what was to happen on close", async () => {
+    const server = plain();
+    const closed = vi.fn();
+    server.server.onclose = closed;
+    listOnlyAllowed(server, home, NAME, "made-up");
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    await client.close();
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["gone", undefined],
+    ["not a Map", { get: () => () => ({ tools: [] }) }],
+    ["a Map without the list", new Map()],
+    ["a Map with something else", new Map([["tools/list", "made up"]])],
+  ])("says so at the start when the library's handlers are %s", (_what, handlers) => {
+    const server = plain();
+    Object.assign(server.server, { _requestHandlers: handlers });
+    expect(() => listOnlyAllowed(server, home, NAME, "made-up")).toThrow("The MCP library no longer keeps its tools/list where Sosia looks for it");
   });
 });
 

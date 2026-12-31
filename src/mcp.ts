@@ -28,7 +28,7 @@ import { choicesPath, getSide, openChoices } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
 import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
-import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
+import { isOwnerToken, mayBecomeKnown, namesOn, neighboursPrint, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
 import { open, prove, status, statusWithin } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
@@ -321,21 +321,36 @@ const LOOK_AGAIN_MS = 2000;
  * tools/list for one neighbour: only what it may use now, read again each time (PANT-4798); nothing when it is
  * switched off or unknown. The tools stay registered, so a call to one that is not named still gets its own refusal.
  * The server declares listChanged, so a program that stays connected is told when its list is no longer the one it
- * read. The network door makes a server per request and has nobody to tell.
+ * read. For that it looks at the file's times every two seconds and opens it only when they moved. The network door
+ * makes a server per request and has nobody to tell.
  */
-function listOnlyAllowed(server: McpServer, home: string, name: string, token: string | undefined): void {
+export function listOnlyAllowed(server: McpServer, home: string, name: string, token: string | undefined): void {
   const now = (): string[] => {
     const caller = whoAsks(home, name, token);
     return caller.ok ? Object.keys(TOOL_NEEDS).filter((tool) => caller.neighbour.reads.includes(TOOL_NEEDS[tool]!)) : [];
   };
   // The SDK writes each tool's description and input; only which ones are named is decided here.
-  const everyTool = server.server["_requestHandlers"].get("tools/list") as ((request: unknown, extra: unknown) => Promise<ListToolsResult>) | undefined;
-  if (!everyTool) throw new Error("The MCP library no longer keeps its tools/list where Sosia looks for it");
+  const handlers: unknown = server.server["_requestHandlers"];
+  const everyTool: unknown = handlers instanceof Map ? handlers.get("tools/list") : undefined;
+  if (typeof everyTool !== "function") throw new Error("The MCP library no longer keeps its tools/list where Sosia looks for it");
   let named: string[] = [];
   let looking: NodeJS.Timeout | undefined;
+  // The file as it was at the last look that read it, and whether a later look read it the same. A write in the
+  // same tick of the file's clock can hide from the first; by the second, two seconds on, it cannot.
+  let print = "";
+  let sure = false;
+  const stop = () => {
+    clearInterval(looking);
+    looking = undefined;
+  };
   const lookAgain = () => {
+    if (!server.isConnected()) return stop();
     try {
+      const seen = neighboursPrint(home);
+      if (sure && seen === print) return;
       const names = now();
+      sure = seen === print;
+      print = seen;
       if (names.join() === named.join()) return;
       named = names;
     } catch {
@@ -344,13 +359,24 @@ function listOnlyAllowed(server: McpServer, home: string, name: string, token: s
     server.server.sendToolListChanged().catch(() => {});
   };
   server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
-    const { tools } = await everyTool(request, extra);
+    const { tools } = (await everyTool(request, extra)) as ListToolsResult;
+    const seen = neighboursPrint(home);
     named = now();
-    // Only a connection that began here stays: over the network each request has a server of its own.
-    if (server.server.getClientVersion()) looking ??= setInterval(lookAgain, LOOK_AGAIN_MS).unref();
+    // Only a connection that began here stays: over the network each request has a server of its own. It may have
+    // closed while the list was made; then nothing would stop the look any more.
+    const stays = server.isConnected() && !extra.signal.aborted && server.server.getClientVersion() !== undefined;
+    if (!looking && stays && mayBecomeKnown(name, token)) {
+      print = seen;
+      sure = false;
+      looking = setInterval(lookAgain, LOOK_AGAIN_MS).unref();
+    }
     return { tools: tools.filter((tool) => named.includes(tool.name)) };
   });
-  server.server.onclose = () => clearInterval(looking);
+  const before = server.server.onclose;
+  server.server.onclose = () => {
+    stop();
+    before?.();
+  };
 }
 
 /** The four tools for one neighbour, checked on every call: its name and token, its switch, what it may read (ap-07) and its side (so-13). */
