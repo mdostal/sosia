@@ -226,7 +226,12 @@ function ownerNamed(text: string, owners: readonly string[]): boolean {
 
 /** Extracts a candidate person name from a heading fragment, or null if it looks like a title/org/section. */
 function personNameInFragment(fragment: string): string | null {
-  let cleaned = fragment.replace(/^#+\s*/, "").replace(/[,;:]+$/, "").trim();
+  let start = 0;
+  while (start < fragment.length && fragment[start] === "#") start += 1;
+  while (start < fragment.length && /\s/.test(fragment[start]!)) start += 1;
+  let end = fragment.length;
+  while (end > start && /[\s,;:]/.test(fragment[end - 1]!)) end -= 1;
+  let cleaned = fragment.slice(start, end);
   if (!cleaned || cleaned.length > 80) return null;
   for (let k = 0; k < 3; k += 1) {
     const next = cleaned.replace(TRAILING_NAME_SUFFIX, "").trim();
@@ -554,13 +559,13 @@ function inspectForLook(home: string, rule = PAPER_HOLD_RULE): "ready" | "up_to_
     const appId = Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id);
     if (appId !== TWIN_APPLICATION_ID) return "skip";
     const format = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
-    if (format < TWIN_FORMAT) return "older";
-    if (format !== TWIN_FORMAT) return "skip";
+    if (format > TWIN_FORMAT) return "skip";
     if (upgradeHeld(home, format)) return "skip";
     const hasMeta = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'twin_meta'").get();
+    if (!hasMeta || getMeta(db, "mode") !== "own") return "skip";
+    if (format < TWIN_FORMAT) return "older";
     const hasHolds = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'paper_holds'").get();
-    if (!hasMeta || !hasHolds) return "skip";
-    if (getMeta(db, "mode") !== "own") return "skip";
+    if (!hasHolds) return "skip";
     const progress = paperLookProgress(db, home, rule);
     return progress.looked < progress.all ? "ready" : "up_to_date";
   } catch {

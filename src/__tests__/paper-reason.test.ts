@@ -310,13 +310,16 @@ describe("paperReason", () => {
     }
   });
 
-  it("stays linear-time on adversarial long whitespace runs (no ReDoS)", () => {
+  it("stays linear-time on adversarial long whitespace and punctuation runs (no ReDoS)", () => {
     const spaces = " ".repeat(40_000);
     const inputs = [
       `patient${spaces}x`,
       `case no${spaces}!`,
       `Robin Vale${spaces}x`,
       `Name${spaces}Robin Vale`,
+      `Name${":".repeat(50_000)}Robin Vale`,
+      `${",".repeat(50_000)}x`,
+      `${";".repeat(50_000)}Robin Vale`,
     ];
     for (const text of inputs) {
       const t0 = performance.now();
