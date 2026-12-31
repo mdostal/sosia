@@ -43,6 +43,8 @@ import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
+import { readAnswers } from "../interview/read.ts";
+import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInterview, openInterview, pauseInterview, questionsView, resumeInterview, skipChapter, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
@@ -1141,7 +1143,12 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
     if (choice) {
       const id = Number(choice[1]);
       const which = choice[2]!;
-      if (which === "release") return json(res, 200, releaseRecording(opts.home, id));
+      if (which === "release") {
+        const released = releaseRecording(opts.home, id);
+        // Answers given while an interview was held get their suggestions now (so-24).
+        catchUp(opts.home, id);
+        return json(res, 200, released);
+      }
       if (which === "hold") return json(res, 200, holdRecording(opts.home, id));
       const input = SpeakerInput.safeParse(await readJson(req, 4096, "a speaker"));
       if (!input.success) return fail(res, 400, "bad_request", "Say which speaker.");
@@ -1151,6 +1158,91 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
     throw error instanceof AppError ? error : addError(error);
   }
   return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+const QUESTION_STEPS = {
+  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional() }).strict(),
+  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
+  skip: z.object({}).strict(),
+  "skip-chapter": z.object({}).strict(),
+  "keep-going": z.object({}).strict(),
+  pause: z.object({}).strict(),
+  resume: z.object({}).strict(),
+  "wrap-up": z.object({}).strict(),
+  "take-back": z.object({}).strict(),
+  read: z.object({ recording: z.number().int().positive().optional() }).strict(),
+} as const;
+const QUESTIONS_HERE = /^\/api\/questions\/(gigradar\/)?(\d+)$/;
+/** Twins whose answers are being read right now: one reading at a time, so no answer is sent twice. */
+const readingAnswers = new Set<string>();
+
+/**
+ * Story so-24, the career interview. Code asks; what an answer shows waits for the owner's yes.
+ * - GET /api/questions: the depth guessed, the interview that goes on or is paused, and past ones.
+ * - GET /api/questions/<recording>, /api/questions/gigradar/<id>: one interview, to read.
+ * - POST /api/questions/{start,answer,skip,skip-chapter,keep-going,pause,resume,wrap-up,take-back}: one step; gives the
+ *   same view back, with `yes` (suggestions the owner said yes to from an answer now taken back) or `waiting`.
+ * - POST /api/questions/read {recording?}: the owner's model reads the answers nobody read, of a finished interview too; `{ ok: false, error }` when it cannot.
+ * A mirror only shows: GigRadar asks until the switch.
+ */
+async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const look = <T>(work: (db: DatabaseSync) => T): T => withTwin(opts.home, work).value;
+  if (req.method === "GET") {
+    if (pathname === "/api/questions") return json(res, 200, { ...look((db) => questionsView(db)), model: savedModel(opts.home).setting !== null });
+    const one = QUESTIONS_HERE.exec(pathname);
+    const shown = one && look((db) => (one[1] ? openGigradarInterview(db, Number(one[2])) : viewInterview(db, Number(one[2]))));
+    return shown ? json(res, 200, shown) : fail(res, 404, "not_found", "That interview is not here.");
+  }
+  const which = pathname.slice("/api/questions/".length) as keyof typeof QUESTION_STEPS;
+  if (req.method !== "POST" || !Object.hasOwn(QUESTION_STEPS, which)) return fail(res, 404, "not_found", "Nothing is here.");
+  const input = QUESTION_STEPS[which].safeParse(await readJson(req, 128 * 1024, "an answer"));
+  if (!input.success) return fail(res, 400, "bad_request", which === "answer" ? `That is not an answer: send its words, up to ${ANSWER_MAX_CHARS} characters.` : "That is not a step of an interview.");
+  if (look((db) => getMeta(db, "mode")) !== "own") throw new AppError(409, "mirror", "This twin is a mirror: GigRadar asks until the switch, so no interview starts here.");
+  const view = (recording: number) => ({ interview: look((db) => viewInterview(db, recording)) });
+  const current = (): number => {
+    const open = look((db) => openInterview(db));
+    if (!open) throw new AppError(404, "not_found", "No interview is going. Start one first.");
+    return open.recording;
+  };
+  try {
+    if (which === "start") {
+      const { depth } = input.data as z.infer<typeof QUESTION_STEPS.start>;
+      return json(res, 200, view(startInterview(opts.home, depth ? { depth } : {})));
+    }
+    if (which === "read") {
+      const recording = (input.data as z.infer<typeof QUESTION_STEPS.read>).recording ?? current();
+      if (!look((db) => viewInterview(db, recording))) return fail(res, 404, "not_found", "That interview is not here.");
+      const { setting, problem } = savedModel(opts.home);
+      if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "Reading an answer needs a model. Your answers are kept, and can be searched." }, ...view(recording) });
+      if (readingAnswers.has(opts.home)) return fail(res, 409, "busy", "Your model is still reading. Wait for it to finish.");
+      readingAnswers.add(opts.home);
+      try {
+        // The owner's own words, in their own window, so the owner's claude command may read them.
+        return json(res, 200, { ok: true, ...(await readAnswers(opts.home, recording, clientFor(opts, setting))), ...view(recording) });
+      } catch (error) {
+        if (!(error instanceof ModelError)) throw error;
+        return json(res, 200, { ok: false, error: await heimdallElse({ code: error.code, message: error.message }, setting, opts), ...view(recording) });
+      } finally {
+        readingAnswers.delete(opts.home);
+      }
+    }
+    const recording = current();
+    let also: { yes?: number[]; waiting?: number } = {};
+    if (which === "answer") {
+      const { text, pasted, moveOn, about } = input.data as z.infer<typeof QUESTION_STEPS.answer>;
+      answerQuestion(opts.home, { text, ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
+    } else if (which === "skip") skipQuestion(opts.home);
+    else if (which === "skip-chapter") skipChapter(opts.home);
+    else if (which === "keep-going") keepGoing(opts.home);
+    else if (which === "pause") pauseInterview(opts.home);
+    else if (which === "resume") resumeInterview(opts.home);
+    else if (which === "wrap-up") also = wrapUp(opts.home);
+    else also = { yes: takeBackAnswer(opts.home).yes };
+    return json(res, 200, { ...view(recording), ...also });
+  } catch (error) {
+    throw error instanceof AppError ? error : decisionError(error);
+  }
 }
 
 const IntakeInput = z
@@ -1942,6 +2034,7 @@ async function handle(
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);

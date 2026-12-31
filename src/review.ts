@@ -96,6 +96,8 @@ export function waitingGroups(db: DatabaseSync): Group[] {
   for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, ...(after ? { after } : {}) })); ) {
     for (const item of page.items) {
       if (item.type !== "suggestion" || item.held || !item.change) continue;
+      // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
+      if (item.change.do === "facet") continue;
       rows.push({ id: item.id, change: item.change as Change, from: item.from ?? "", passage: item.passage ?? "" });
     }
     if (!page.next || !page.next.startsWith("s")) break;

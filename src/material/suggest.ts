@@ -14,7 +14,7 @@ import { z } from "zod";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
-import { ChangeSchema, DecisionError, fingerprint, MirrorError, suggest, type Change } from "../record.ts";
+import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggest, type Change } from "../record.ts";
 
 /** How much text one question carries; a longer document is asked about in parts. */
 export const PART_CHARS = 12_000;
@@ -164,15 +164,14 @@ export function findPassage(text: string, passage: string): { from: number; to: 
   return { from: lineOf[at]!, to: lineOf[at + want.length - 1]! };
 }
 
-/** The fingerprints of what was suggested from this document before, on any of its lines, whatever was decided. */
-function suggestedBefore(home: string, document: number): Set<string> {
+/** The fingerprints of what was suggested from this source before, on any of its lines or turns, whatever was decided. */
+export function suggestedBefore(home: string, base: string): Set<string> {
   const db = openTwin(home);
   try {
-    const base = `sosia:document/${document}`;
     const rows = db.prepare("SELECT what FROM suggestions WHERE from_source = ? OR from_source LIKE ?").all(base, `${base}#%`) as Array<{ what: string }>;
     const prints = new Set<string>();
     for (const row of rows) {
-      const change = ChangeSchema.safeParse(JSON.parse(row.what));
+      const change = KeptChangeSchema.safeParse(JSON.parse(row.what));
       if (change.success) prints.add(fingerprint({ source: base, change: change.data }));
     }
     return prints;
@@ -217,8 +216,8 @@ export async function readDocument(home: string, document: number, reader: Model
   }
   // Best proof first: the longer passage of two that change the same thing, then the order the model gave.
   const order = found.map((item, i) => ({ item, i })).sort((a, b) => b.item.passage.length - a.item.passage.length || a.i - b.i);
-  const before = suggestedBefore(home, document);
   const base = `sosia:document/${document}`;
+  const before = suggestedBefore(home, base);
   const kept: Array<{ i: number; s: Suggested }> = [];
   for (const { item, i } of order) {
     const print = fingerprint({ source: base, change: item.change });

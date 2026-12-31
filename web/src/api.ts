@@ -254,7 +254,9 @@ export type Change =
   | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
   | { do: "level"; kind: string; name: string; level: Level }
   | { do: "test"; kind: string; name: string; level: Level; test: string }
-  | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" };
+  | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" }
+  /** The owner's own words from an interview, for one side of a thing. */
+  | { do: "facet"; kind: string; name: string; facet: string; value: string };
 
 /** Something that says the opposite of a suggestion: evidence on file, or another waiting suggestion. */
 export interface AgainstRow {
