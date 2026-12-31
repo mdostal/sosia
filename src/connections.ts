@@ -7,6 +7,7 @@
 // held, naming a fact by its whole name. A mention found by name is a
 // mention, never proof: proof stays what the evidence says (src/twin.ts).
 import type { DatabaseSync } from "node:sqlite";
+import { documentTextIdentity } from "./material/text-identity.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -93,11 +94,14 @@ export interface Connection {
 interface Options {
   /** Only what happened by then. Undated moments cannot say, so they are left out. */
   until?: string;
+  /** Filter evidence before choosing a representative of identical documents. */
+  visible?: (link: string) => boolean;
 }
 
 interface Mention {
   theme: number;
   source: string;
+  identity?: string;
   link: string;
   date: string | null;
   onFact: boolean;
@@ -147,9 +151,18 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   const mentions: Mention[] = [];
   /** How many mentions each (theme, source) holds. */
   const counts = new Map<string, number>();
+  const documents = new Map<string, string>();
+  if (hasTable(db, "documents")) {
+    for (const row of db.prepare("SELECT id, text FROM documents").iterate() as Iterable<{ id: number; text: string }>) {
+      const identity = documentTextIdentity(row.text);
+      if (identity) documents.set(`sosia:document/${row.id}`, identity);
+    }
+  }
   const add = (mention: Mention, times = 1) => {
+    if (opts.visible && !opts.visible(mention.link)) return;
+    mention.identity = documents.get(mention.source) ?? mention.source;
     mentions.push(mention);
-    const key = `${mention.theme}\u0000${mention.source}`;
+    const key = `${mention.theme}\u0000${mention.identity}`;
     counts.set(key, (counts.get(key) ?? 0) + times);
   };
 
@@ -212,7 +225,7 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
 
 /** Counts again, for the mentions an `until` kept. */
 function recount(kept: Mention[], all: Map<string, number>): Map<string, number> {
-  const keys = new Set(kept.map((m) => `${m.theme}\u0000${m.source}`));
+  const keys = new Set(kept.map((m) => `${m.theme}\u0000${m.identity}`));
   return new Map([...all].filter(([key]) => keys.has(key)));
 }
 
@@ -222,19 +235,20 @@ function momentsOf(mentions: Mention[], counts: Map<string, number>): Map<number
   for (const mention of mentions) {
     const moments = byTheme.get(mention.theme) ?? new Map<string, Moment>();
     byTheme.set(mention.theme, moments);
-    const moment = moments.get(mention.source);
+    const moment = moments.get(mention.identity!);
     if (!moment) {
-      moments.set(mention.source, {
+      moments.set(mention.identity!, {
         source: mention.source,
         link: mention.link,
         date: mention.date,
-        mentions: counts.get(`${mention.theme}\u0000${mention.source}`) ?? 1,
+        mentions: counts.get(`${mention.theme}\u0000${mention.identity}`) ?? 1,
         found: mention.onFact ? "on the fact" : "by name",
       });
     } else if (mention.onFact && moment.found === "by name") {
       // Evidence on the fact is the better link to open.
       moment.found = "on the fact";
       moment.link = mention.link;
+      moment.source = mention.source;
     }
   }
   const sorted = new Map<number, Moment[]>();
@@ -349,11 +363,11 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
   const bySource = new Map<string, number[]>();
   mentions.forEach((m, at) => {
     if (!counted(m.theme)) return;
-    const list = bySource.get(m.source);
+    const list = bySource.get(m.identity!);
     if (list) list.push(at);
     else {
-      bySource.set(m.source, [at]);
-      sources.push(m.source);
+      bySource.set(m.identity!, [at]);
+      sources.push(m.identity!);
     }
   });
 
@@ -415,7 +429,8 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
   });
 
   const reasonOf = (sourceAt: number, x: number, y: number, r: number): Reason => {
-    const [source, mx, my] = [sources[sourceAt]!, mentions[x]!, mentions[y]!];
+    const [mx, my] = [mentions[x]!, mentions[y]!];
+    const source = mx.source;
     if (r === 0) return { why: "same passage", source, link: mx.link, date: mx.date };
     if (r === DOCUMENT_RANK) return { why: "same document", source, link: mx.link, other: my.link, date: null };
     return { why: "within 10 turns", source, link: mx.link, date: mx.date, turns: r };

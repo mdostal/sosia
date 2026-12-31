@@ -1,0 +1,13 @@
+step_id: implement
+status: completed
+persona: backend-developer
+validation:
+  - Focused backend tests cover certificates, LinkedIn, document suggestions, record decisions, written dates and owner reads.
+  - Focused frontend tests cover Certificates in Record, expiry, timeline points and undated credentials.
+  - Backend and frontend typechecks pass.
+  - scripts/check-public passes.
+limitations:
+  - Full scripts/verify remains pending on the integration host; no VERIFY OK is claimed.
+  - Missing identity fields are kept separate from known fields rather than guessing equivalence.
+  - Document dates require explicit earning or expiry wording; name-only corrections require a unique certificate.
+  - Certificates link existing skills as evidence; they never infer skill practice, ownership or proof scores.

@@ -1,0 +1,79 @@
+id: rt-19-slides-and-own-pages
+epic: real-twin
+title: Talks and the owner's own web pages can be added
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-15-old-documents
+description: 'Two sources are missing. Slides (.pptx, .odp) cannot be read: read each slide''s words and the speaker''s notes, on this computer, with a link that opens at the slide. And the owner''s own public pages: the owner types an address, Sosia fetches that page once, keeps the text with its address and date, and shows it before anything is suggested. Only an address the owner typed is fetched, only over https, never one inside the local network, and no links are followed. Fetching again is a press, and a changed page is kept beside the old one.
+
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner''s yes.'
+acceptance_criteria:
+- Given a made-up .pptx and .odp with speaker's notes, when added, then the words and notes can be read and each line opens at its slide.
+- Given a presentation with a macro, a linked file or a zip bomb, when added, then it is refused or read safely, and nothing is fetched.
+- Given an address the owner typed, when fetched, then its text is kept with the address and the date, and no other address is asked.
+- Given an address that is or redirects to a private or local one, or answers with too much, when fetched, then it is refused and the reason is said.
+- Given a page that changed, when fetched again, then both versions are kept and count as one source.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: ui-design
+  description: Delegate to /design for the screen parts (atomic external call). In the words and tokens of the rt-04 drawing; the owner's yes comes before the screen is built. Everything without a screen can go first, as its own pull request.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+  - ui-design
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/read.ts
+    purpose: The readers and their size limits.
+  - path: src/intake.ts
+    purpose: Which files are taken in, and how.
+files_to_modify:
+- file: src/material/read.ts
+  change: slides
+- file: src/material/page.ts
+  change: 'new: one page by its address'
+- file: src/intake.ts
+  change: the new types
+- file: web/src
+  change: an address field in Add
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/full-load.md
+  relevant_excerpt: Talks are slides. His own public pages are a source that he names himself.

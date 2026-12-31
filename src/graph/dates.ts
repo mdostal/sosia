@@ -38,7 +38,7 @@ export function readWrittenDate(value: unknown): WrittenDate | null {
 }
 
 /** Kinds whose written dates say when they were true. A skill's may be a certificate's, and its end would make the skill look old. */
-const DATED: ReadonlySet<CareerNodeKind> = new Set<CareerNodeKind>(["role", "employer", "client", "project", "education"]);
+const DATED: ReadonlySet<CareerNodeKind> = new Set<CareerNodeKind>(["role", "employer", "client", "project", "education", "certification"]);
 
 export interface FactDates {
   from: string | null;

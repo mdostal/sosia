@@ -42,7 +42,8 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
 - **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
-- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment.
+- **Document** — an original file kept with its extracted lines and links. Add and Intake read PDF, Word (.doc/.docx), OpenDocument, RTF, HTML and text locally. A scan with images and no readable words says **Pictures only**, and stays on file.
+- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment. Different document files with the same extracted words count as one source on the map and in frequent-word suggestions; both originals and their links stay.
 - **Theme** — a skill, subject or project and its moments over the years.
 - **Connection** — two things that belong together, with the reasons why.
 - **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.
@@ -74,6 +75,11 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 
 - [ARCHITECTURE](../docs/ARCHITECTURE.md) — design, neighbours and the move out of GigRadar.
 - [README](../README.md) — use and promises.
+
+- rt-16: Certificates import from LinkedIn and documents as separate owner-approved facts, with giver, number, earned date and expiry. Compatible missing fields and coarse dates merge only an unambiguous certificate identity, gathering sources; conflicting credentials stay distinct. Accepted evidence links show certificate details and count as proof without changing skill freshness. LinkedIn's number is taken out before the text is kept; it lives only with the certificate, for the owner. Record has Certificates; Timeline uses earned-date points with the same precision in chart, table and list.
+New voice decks name the reader in both voice prompts and carry an intended `audience` (`work`, `friends`, or unknown). Explicit work recipients get both versions without smileys; friends keep theirs. This is an application rule, not learned style or an owner mark. Old decks and upgraded stores keep an unknown audience, and adding cards never changes cards already waiting. The owner runs `training/voice.py cards` on their own computer: generation prints aggregate counts only, without voice names, paths or writing. The audience-aware generator uses a new card-ID prefix so its cards do not collide with legacy decks of the same seed.
+
+Training pairs and singles carry the intended `audience` independently of owner `audiences` marks; a legacy or unspecified reader is null. Work smiley cleanup only removes standalone ASCII faces and whole face emoji sequences, tidying at removal sites without rewriting other text.
 
 ## Automatic backups (rt-14)
 

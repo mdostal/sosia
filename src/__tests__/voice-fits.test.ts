@@ -132,7 +132,8 @@ it("upgrades a release-format store without changing any answer and restores its
   fs.rmSync(path.join(home, "voice.db"));
   makeDemo({ home, mode: "own" });
   db = openVoice(home, VOICE_STEPS.slice(0, 2));
-  fill();
+  // Seed the historical schema directly: today's importer requires today's format.
+  db.exec("INSERT INTO decks VALUES (1, 'legacy', '2026-01-01'); INSERT INTO cards VALUES (1, 'old-card', 1, 'a friend', 'thanks', 'thanks', 0, 0, '2026-01-01'); INSERT INTO versions VALUES (1, 0, 'made-up-a', 'thanks'), (1, 1, 'made-up-b', 'cheers')");
   db.prepare("INSERT INTO rounds (cards, started_at, way) VALUES ('[1]', '2026-01-01', 'hand')").run();
   db.prepare("INSERT INTO answers (round, card, what, answer, at) VALUES (1, 1, 'answer', 'first', '2026-01-01')").run();
   const answers = db.prepare("SELECT * FROM answers ORDER BY id").all();
@@ -150,4 +151,20 @@ it("upgrades a release-format store without changing any answer and restores its
     markFit(other, 1, 0, "work", true);
     expect(fitsOf(other, 1).first).toEqual(["work"]);
   } finally { other.close(); }
+});
+
+
+it.each(["work", "friends", null] as const)("exports intended audience %s separately from owner marks", (audience) => {
+  addDeck(db, Buffer.from(JSON.stringify(madeUpDeck(3).map((card) => ({ ...card, audience })))));
+  setStyle(db, "one");
+  startRound(db);
+  answerCard(db, 1, "yes", { half: 0 });
+  answerCard(db, 1, "no", { half: 1 });
+  answerCard(db, 2, "yes", { half: 0 });
+  markFit(db, 3, 0, "friends", true);
+  const exported = pairsOf(db);
+  expect(exported.pairs[0]).toMatchObject({ card: 1, audience });
+  expect(exported.pairs[0]!.audiences).toBeUndefined();
+  expect(exported.singles.find((one) => one.card === 2)).toMatchObject({ audience, yes: true });
+  expect(exported.singles.find((one) => one.card === 3)).toMatchObject({ audience, audiences: ["friends"] });
 });
