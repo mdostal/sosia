@@ -148,3 +148,4 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
   - *P8* the typed certificate gets a screen story in slice 2, drawn in H; the website's list is drawn in C.
   - *P10* held papers are listed on Add already at (b), with the reason and "Let it go" (rt-55). This widens D74.
   - *P12* rt-05 goes out with (c).
+- **D80** The tpm's three further splits hold (rt-39a/b, rt-71a/b, rt-72a/b), rt-64b stays in (c), and rt-40b waits for rt-46a.
