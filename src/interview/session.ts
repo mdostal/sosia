@@ -244,7 +244,7 @@ export interface Named {
 }
 
 /** Starts an interview and asks its first question. One goes at a time: starting another ends the one before, and what it suggested still waits. */
-export function startInterview(home: string, opts: { depth?: CareerDepthProfile; now?: string } = {}): number {
+export function startInterview(home: string, opts: { depth?: CareerDepthProfile; now?: string; topic?: "outside" } = {}): number {
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
     const before = openInterview(db);
@@ -263,7 +263,7 @@ export function startInterview(home: string, opts: { depth?: CareerDepthProfile;
       state: "going",
       startedAt: now,
       updatedAt: now,
-      progress: { id, chapters: planChapters(snapshot, depth).map((chapter) => ({ ...chapter, status: "pending", asked: 0 })), asked: [], skipped: [], unsuggested: [], unread: [], names: {} },
+      progress: { id, chapters: (opts.topic === "outside" ? [{ key: "outside", title: "Life outside work", intro: "Life outside work: what you do, not who employed you.", nodeIds: [], facets: [], openPrompt: null, attachKind: "skill" as const, budget: 5, leadProbe: null }] : planChapters(snapshot, depth)).map((chapter) => ({ ...chapter, status: "pending" as const, asked: 0 })), asked: [], skipped: [], unsuggested: [], unread: [], names: {} },
     };
     askNext(db, kept, now);
     save(db, kept, now);

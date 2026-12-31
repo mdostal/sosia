@@ -6,5 +6,6 @@
 export * from "./store.ts";
 export type { FactDates } from "./dates.ts";
 export * from "./freshness.ts";
+export * from "./life.ts";
 export * from "./interviewer.ts";
 export { configureExperienceGraphStorage, type ExperienceGraphStorage } from "./storage.ts";

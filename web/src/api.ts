@@ -181,6 +181,10 @@ export interface FactRow {
   fresh: Freshness;
   evidence: number;
   held: number;
+  life?: "work" | "outside" | "both" | null;
+  lifeWords?: string;
+  years?: number | null;
+  practiceWords?: string | null;
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */

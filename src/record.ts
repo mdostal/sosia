@@ -20,7 +20,7 @@ import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
-import { addCareerEvidence, careerNodeKey, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
@@ -815,6 +815,32 @@ function waitingFact(db: DatabaseSync, nodeId: number): { id: number; name: stri
  * the record without their yes). It covers the fact as it stands: its level
  * and the evidence attached. "The owner said it" is added with the date.
  */
+/** The owner's mark on a skill or a project. Null means not said. A job never sets this. */
+export function setLifeMark(home: string, nodeId: number, life: "work" | "outside" | "both" | null): { link: string } {
+  return write(home, (db) => {
+    const node = getCareerNode(nodeId, { db });
+    if (!node || node.invalidatedAt) throw new DecisionError("missing", "That fact is not here.");
+    if (node.kind !== "skill" && node.kind !== "project" && node.kind !== "concept" && node.kind !== "methodology") throw new DecisionError("decided", "Only a skill or a project takes this mark.");
+    const attributes = { ...node.attributes };
+    if (life === null) delete attributes.life;
+    else attributes.life = life;
+    upsertCareerNode({ kind: node.kind, name: node.name, attributes }, { db });
+    return { link: `sosia:fact/${nodeId}` };
+  });
+}
+
+/** The owner says since when, in their own words. A year such as 2009. Never taken from a job title. */
+export function saySince(home: string, nodeId: number, since: string): { link: string } {
+  const year = /^(\d{4})(?:-\d{2}(?:-\d{2})?)?$/.exec(since.trim());
+  if (!year) throw new DecisionError("decided", "Say a year, such as 2009.");
+  return write(home, (db) => {
+    const node = getCareerNode(nodeId, { db });
+    if (!node || node.invalidatedAt) throw new DecisionError("missing", "That fact is not here.");
+    upsertCareerNode({ kind: node.kind, name: node.name, attributes: { ...node.attributes, since: year[1], sinceOwn: true }, lastPracticedAt: node.lastPracticedAt ?? year[1], validFrom: node.validFrom ?? year[1] }, { db });
+    return { link: `sosia:fact/${nodeId}` };
+  });
+}
+
 export function sayYesToFact(home: string, nodeId: number, opts: { now?: string } = {}): { link: string } {
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {

@@ -88,6 +88,11 @@ const SCHEMA = `
   ${SEEN_SCHEMA}
   ${FORGOTTEN_SCHEMA}
   ${PUBLIC_SCHEMA}
+  -- rt-21. The owner says a side asks as work or outside work. No row means not said; a name is never a guess.
+  CREATE TABLE IF NOT EXISTS side_asks (
+    side_id INTEGER PRIMARY KEY REFERENCES sides (id) ON DELETE CASCADE,
+    asks TEXT NOT NULL CHECK (asks IN ('work', 'outside'))
+  );
 `;
 
 /** Opens choices.db in the twin's folder, making it the first time. A newer or a foreign file is refused and left as it is. */
@@ -116,6 +121,10 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
     return new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
   }
   open.exec("PRAGMA foreign_keys = ON");
+  open.exec(`CREATE TABLE IF NOT EXISTS side_asks (
+    side_id INTEGER PRIMARY KEY REFERENCES sides (id) ON DELETE CASCADE,
+    asks TEXT NOT NULL CHECK (asks IN ('work', 'outside'))
+  );`);
   return open;
 }
 
@@ -169,6 +178,23 @@ export function removeSide(db: DatabaseSync, id: number): boolean {
 const mustExist = (db: DatabaseSync, id: number): void => {
   if (!getSide(db, id)) throw new ChoiceError("That side is not there any more.");
 };
+
+/** The owner says this side asks as work or outside work. Null takes the mark away. A name is never read as a mark. */
+export function setSideAsks(db: DatabaseSync, id: number, asks: "work" | "outside" | null): void {
+  mustExist(db, id);
+  if (asks === null) {
+    db.prepare("DELETE FROM side_asks WHERE side_id = ?").run(id);
+    return;
+  }
+  db.prepare("INSERT INTO side_asks (side_id, asks) VALUES (?, ?) ON CONFLICT (side_id) DO UPDATE SET asks = excluded.asks").run(id, asks);
+}
+
+export function sideAsks(db: DatabaseSync, id: number): "work" | "outside" | null {
+  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'side_asks'").get();
+  if (!table) return null;
+  const row = db.prepare("SELECT asks FROM side_asks WHERE side_id = ?").get(id) as { asks: string } | undefined;
+  return row?.asks === "work" || row?.asks === "outside" ? row.asks : null;
+}
 
 /** Gives a whole source a side, or takes it away with null. */
 export function setSourceSide(db: DatabaseSync, source: string, sideId: number | null): void {

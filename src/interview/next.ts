@@ -13,6 +13,15 @@ export type Question = Pick<Asked, "nodeId" | "nodeName" | "facet" | "probe" | "
 /** The key an open question is skipped under; a question about a thing has a probeKey. */
 export const openKey = (chapter: string): string => `chapter:${chapter}`;
 
+/** Talk about life outside work. From code, about doing, never about an employer. */
+export const OUTSIDE_QUESTIONS = [
+  "What do you do outside work?",
+  "Since when have you done it?",
+  "How often do you do it?",
+  "What went wrong while you were doing it?",
+  "What did you learn from doing it?",
+] as const;
+
 /**
  * The best-ranked gap of the chapter, or its open question when the twin
  * holds nothing for it yet. A chapter ends when its budget is spent or
@@ -37,6 +46,8 @@ export function nextQuestion(input: {
       if (chapter.nodeIds.length) {
         const best = rankGapProbes(input.snapshot, { profile: input.depth, nodeIds: chapter.nodeIds, facets: chapter.facets, asked: input.asked, leadProbe: chapter.leadProbe, ...(input.now ? { now: input.now } : {}) })[0];
         if (best) question = { nodeId: best.nodeId, nodeName: best.nodeName, facet: best.facet, probe: best.probe, text: best.text, chapter: chapter.key, intro: null, ...(best.choices ? { choices: best.choices } : {}) };
+      } else if (chapter.key === "outside" && chapter.asked < OUTSIDE_QUESTIONS.length && !input.asked.has(`${openKey(chapter.key)}:${chapter.asked}`)) {
+        question = { nodeId: null, nodeName: null, facet: null, probe: "chapter", text: OUTSIDE_QUESTIONS[chapter.asked]!, chapter: chapter.key, intro: null };
       } else if (chapter.openPrompt && !opened && !input.asked.has(openKey(chapter.key))) {
         question = { nodeId: null, nodeName: null, facet: null, probe: "chapter", text: chapter.openPrompt, chapter: chapter.key, intro: null };
       }

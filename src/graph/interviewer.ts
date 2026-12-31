@@ -410,6 +410,7 @@ function pickNodes(snapshot: GraphSnapshot, kinds: CareerNodeKind[], max: number
   return snapshot.nodes
     .filter((node) => kinds.includes(node.kind) && !exclude.has(node.id))
     .filter((node) => node.kind !== "skill" || used.has(node.id) || node.confirmationState === "owner_confirmed")
+    .filter((node) => node.attributes.life !== "outside")
     .sort((a, b) => (counts.get(`node:${b.id}`) ?? 0) - (counts.get(`node:${a.id}`) ?? 0) || (dateField(b, "start") ?? "").localeCompare(dateField(a, "start") ?? "") || a.id - b.id)
     .slice(0, max)
     .map((node) => node.id);

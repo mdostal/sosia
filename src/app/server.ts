@@ -996,7 +996,9 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (!Number.isInteger(skip) || skip < 0) return fail(res, 400, "bad_request", "skip is a whole number from 0.");
     const db = openTwin(opts.home);
     try {
-      return json(res, 200, { talk: nextTalk(db, { skip }) });
+      const topic = searchParams.get("topic");
+      if (topic !== null && topic !== "outside") return fail(res, 400, "bad_request", "topic is outside, or left out.");
+      return json(res, 200, { talk: nextTalk(db, { skip, ...(topic === "outside" ? { topic } : {}) }) });
     } finally {
       db.close();
     }
@@ -1168,7 +1170,7 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
 }
 
 const QUESTION_STEPS = {
-  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional() }).strict(),
+  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional(), topic: z.enum(["outside"]).optional() }).strict(),
   answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
   skip: z.object({}).strict(),
   "skip-chapter": z.object({}).strict(),
@@ -1214,8 +1216,8 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
   };
   try {
     if (which === "start") {
-      const { depth } = input.data as z.infer<typeof QUESTION_STEPS.start>;
-      return json(res, 200, view(startInterview(opts.home, depth ? { depth } : {})));
+      const { depth, topic } = input.data as z.infer<typeof QUESTION_STEPS.start>;
+      return json(res, 200, view(startInterview(opts.home, { ...(depth ? { depth } : {}), ...(topic ? { topic } : {}) })));
     }
     if (which === "read") {
       const recording = (input.data as z.infer<typeof QUESTION_STEPS.read>).recording ?? current();

@@ -22,6 +22,7 @@ import {
   type CareerNode,
   type CareerNodeKind,
   type FluencyTier,
+  lifeOf,
 } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
@@ -406,7 +407,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   const aside = setAside(db);
   const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db })).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
 
-  const asked = usable.filter((node) => ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
+  const asked = usable.filter((node) => lifeOf(node.attributes) !== "outside" && ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
   const askedIds = new Set(asked.map(({ id }) => id));
   const askedNames = asked.map(({ name }) => asWords(name));
   const linked = (id: number, to: ReadonlySet<number>) => edges.some((edge) => (edge.fromId === id && to.has(edge.toId)) || (edge.toId === id && to.has(edge.fromId)));
@@ -427,7 +428,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   for (const edge of edges) {
     if (!work.has(edge.fromId)) continue;
     const to = byId.get(edge.toId)!;
-    if ((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) facts.add(to.id);
+    if (((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) && lifeOf(to.attributes) !== "outside") facts.add(to.id);
   }
 
   const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);

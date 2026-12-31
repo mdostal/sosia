@@ -283,7 +283,7 @@ Import, restore, backup and upgrade take one lock on the folder (`sosia.lock`), 
 
 Work, a hobby and private life are **sides** of the same twin, never twins of their own. **Settings → Your sides** lists them; **Change your sides** opens the Sides screen, where you name a side, write its tone rules, give a whole source its side (old and new pieces from it land there) and give a side to the pieces that wait for one.
 
-- **Skills cross.** What you can do is one record, so work can use what a hobby taught you. When the proof sits in another side, the answer says so and names no piece.
+- **Skills cross.** What you can do is one record, so work can use what a hobby taught you, unless you mark it outside work only. No mark means that has not been said. Both shows on either side. When the proof sits in another side, the answer says so and names no piece. Years come from what you did, or from your own word ("since 2009"), never from a job title.
 - **Pieces only with your yes.** A piece stays in the side it came from. Another side sees it only after you say yes there, and its link still shows where it came from. A piece with no side stays out of every side until you give it one.
 - **Look again.** When an import changes a piece's words, its side and every yes for it stop counting until you choose again.
 

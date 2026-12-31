@@ -10,6 +10,7 @@ import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
 import { openTwin } from "./home.ts";
 import { openNeighbours, type Neighbour } from "./neighbours.ts";
+import { lifeOf } from "./graph/life.ts";
 
 const PAGE_SIZE = 100;
 const LIFETIME = 7 * 24 * 60 * 60 * 1000;
@@ -20,7 +21,7 @@ const id = () => randomBytes(24).toString("base64url");
 const print = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type Present = {
   link: string; state: "present"; name: string; otherNames: string[];
-  kind: "skill" | "concept" | "method"; life: null; how: string[];
+  kind: "skill" | "concept" | "method"; life: "work" | "outside" | "both" | null; how: string[];
   lastUsed: string | null; level: string | null; proof: number | null;
   proofMeans: string | null; confirmed: boolean | null; disputed: boolean; usedWith: string[];
 };
@@ -94,7 +95,7 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
       } else if (SHARED_WORDS.has(origin.from) && item.passage.trim()) addPiece(JSON.stringify([item.sourceKind, item.source, item.passage.normalize("NFC").replace(/\s+/g, " ").trim()]), link);
     }
     result.push({ link, state: "present", name: clean(node.name), otherNames: otherNamesOf(clean(node.name), [...strings(node.attributes.otherNames), ...strings(node.attributes.aliases)].map(clean)),
-      kind: node.kind === "methodology" ? "method" : node.kind as "skill" | "concept", life: null, how: HOW.filter(h => how.has(h)),
+      kind: node.kind === "methodology" ? "method" : node.kind as "skill" | "concept", life: lifeOf(node.attributes), how: HOW.filter(h => how.has(h)),
       lastUsed: node.lastPracticedAt ?? node.validTo ?? null, level: proof.level ?? null, proof: proof.proof ?? null,
       proofMeans: proof.proofMeans ?? null, confirmed: disputed ? false : proof.confirmed ?? null, disputed, usedWith: [] });
   }

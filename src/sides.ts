@@ -11,7 +11,8 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { crossing, crossings, getSide, listSides, pieceSide, pieceSides, setCrossing, setPieceSide, sourceSides, ChoiceError, type Side } from "./choices.ts";
+import { crossing, crossings, getSide, listSides, pieceSide, pieceSides, setCrossing, setPieceSide, sideAsks, sourceSides, ChoiceError, type Side } from "./choices.ts";
+import { lifeOf, shownOn } from "./graph/life.ts";
 import { getMeta } from "./home.ts";
 import { originOf } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -46,8 +47,10 @@ export function pieceOf(link: string): string | null {
 export interface PieceInfo {
   /** Originals and undecided claims belong only to the owner, regardless of source visibility. */
   ownerOnly?: boolean;
-  /** Skills cross into every side. */
+  /** Skills cross into every side, unless a life mark says otherwise. */
   skill: boolean;
+  /** The owner's mark, or null when not said. Never guessed. */
+  life?: "work" | "outside" | "both" | null;
   /** Widest first. */
   sources: Source[];
   print: string;
@@ -79,7 +82,10 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
   if (kind === "fact") {
     const row = db.prepare("SELECT kind, name, summary FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null } | undefined;
     if (!row) return null;
-    return { skill: SKILL_KINDS.has(row.kind), sources: [...wide, "facts"], print: printOf(row.kind, row.name, row.summary), title: `${row.kind}: ${row.name}`, text: clip(row.summary ?? "") };
+    const attrs = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(id) as { attributes: string } | undefined;
+    let life = null;
+    try { life = lifeOf(JSON.parse(attrs?.attributes ?? "{}") as Record<string, unknown>); } catch { life = null; }
+    return { skill: SKILL_KINDS.has(row.kind), life, sources: [...wide, "facts"], print: printOf(row.kind, row.name, row.summary), title: `${row.kind}: ${row.name}`, text: clip(row.summary ?? "") };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT source, source_kind, passage FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: Source & string; passage: string } | undefined;
@@ -152,7 +158,10 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
     const info = infoOf(db, piece, mirror);
     const answer = resolve(info, pieceSide(choices, piece), bySource);
     let where: ReturnType<SideOf>;
-    if (answer.crosses || answer.side === sideId) where = "here";
+    const asks = sideAsks(choices, sideId);
+    const lifeHere = !info?.skill || shownOn(info.life ?? null, asks);
+    if ((answer.crosses || answer.side === sideId) && lifeHere) where = "here";
+    else if (info?.skill && !lifeHere && crossing(choices, piece, sideId)?.print === info.print) where = "here";
     else if (answer.side === null) where = "unsided";
     else where = crossing(choices, piece, sideId)?.print === info!.print ? "here" : "elsewhere";
     known.set(piece, where);

@@ -352,6 +352,7 @@ const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
     <button type="button" className="cell-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
       {fact.name}
     </button>
+    {(fact.kind === "skill" || fact.kind === "project") && fact.lifeWords && <p>{fact.lifeWords}{fact.years != null ? ` ${fact.years} years.` : ""}{fact.practiceWords ? ` ${fact.practiceWords}` : ""}</p>}
   </th>
 );
 
