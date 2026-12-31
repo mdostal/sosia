@@ -1,0 +1,12 @@
+{
+ "prioritiesVersion": 1,
+ "target": "sosia",
+ "rules": [
+  {
+   "match": {
+    "route": "/#/voice*"
+   },
+   "weight": 1000
+  }
+ ]
+}
