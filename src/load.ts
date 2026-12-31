@@ -207,7 +207,7 @@ const withoutEnding = (file: string): string => file.slice(0, file.length - path
  * called like its original with an ending added (report.docx.txt), or with
  * its own ending in place of the original's (report.txt).
  */
-function originalsFinder(discovered: readonly DiscoveredFile[], refusedDirs: readonly string[], roots: readonly Root[]): (item: DiscoveredFile) => { files: DiscoveredFile[]; refused: boolean } {
+function originalsFinder(discovered: readonly DiscoveredFile[], closed: readonly string[], closedRoots: readonly string[], roots: readonly Root[]): (item: DiscoveredFile) => { files: DiscoveredFile[]; closed: boolean; unsure: boolean } {
   const byWay = new Map<string, DiscoveredFile[]>();
   const byStem = new Map<string, DiscoveredFile[]>();
   const add = (map: Map<string, DiscoveredFile[]>, key: string, item: DiscoveredFile): void => {
@@ -221,7 +221,7 @@ function originalsFinder(discovered: readonly DiscoveredFile[], refusedDirs: rea
     add(byWay, full, item);
     add(byStem, withoutEnding(full), item);
   }
-  const refused = refusedDirs.map(fold);
+  const shut = closed.map(fold);
   const bases = new Map<string, string[]>();
   const basesOf = (copies: Root): string[] => {
     let found = bases.get(copies.dir);
@@ -229,7 +229,7 @@ function originalsFinder(discovered: readonly DiscoveredFile[], refusedDirs: rea
       const up = path.dirname(copies.dir);
       const beside = new Set<string>([up, ...roots.filter((one) => one.role !== "copies").map((one) => one.dir)]);
       // Only folders that are part of this load, found or refused; nothing is looked up on disk.
-      for (const dir of [...discovered.map((item) => item.dir), ...refusedDirs]) {
+      for (const dir of [...discovered.map((item) => item.dir), ...closed]) {
         const way = path.relative(up, dir);
         if (way && !way.startsWith("..") && !path.isAbsolute(way)) beside.add(path.join(up, way.split(path.sep)[0]!));
       }
@@ -242,13 +242,16 @@ function originalsFinder(discovered: readonly DiscoveredFile[], refusedDirs: rea
   return (item) => {
     const way = fold(path.relative(item.root.dir, item.full));
     const files = new Set<DiscoveredFile>();
-    let inRefused = false;
+    let inClosed = false;
+    // Whether the copies mirror a closed folder itself cannot be seen from outside.
+    let unsure = closedRoots.length > 0;
     for (const base of basesOf(item.root)) {
+      if (shut.some((dir) => foldedWithin(base, dir))) { unsure ||= !path.posix.basename(base).startsWith("."); continue; }
       const at = `${base}/${withoutEnding(way)}`;
-      for (const one of byWay.get(at) ?? byStem.get(at) ?? []) files.add(one);
-      if (refused.some((dir) => foldedWithin(at, dir))) inRefused = true;
+      for (const one of [...(byWay.get(at) ?? []), ...(byStem.get(at) ?? [])]) files.add(one);
+      if (shut.some((dir) => foldedWithin(at, dir))) inClosed = true;
     }
-    return { files: [...files], refused: inRefused };
+    return { files: [...files], closed: inClosed, unsure };
   };
 }
 
@@ -307,17 +310,24 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
 
   // Every named folder first, so a file's part in the load does not depend on which was named first.
   const roots: Root[] = [];
+  const closedRoots: string[] = [];
+  /** Folders behind a link: never entered either, and their copies stay out with them. */
+  const linked: string[] = [];
   const refuse = (dir: string): void => { if (!refusedDirs.includes(dir)) refusedDirs.push(dir); };
   const nameRoot = (folder: string, role: Role): void => {
     const given = path.resolve(folder);
-    if (isLeftOut(given, rules)) return refuse(realOrResolved(given));
+    const shut = (dir: string): void => {
+      refuse(dir);
+      if (role !== "copies") closedRoots.push(dir);
+    };
+    if (isLeftOut(given, rules)) return shut(realOrResolved(given));
     try {
       const dir = fs.realpathSync(given);
       if (!fs.statSync(dir).isDirectory()) missingFolders += 1;
       else roots.push({ dir, role });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EACCES" || code === "EPERM") refuse(given);
+      if (code === "EACCES" || code === "EPERM") shut(given);
       else missingFolders += 1;
     }
   };
@@ -347,7 +357,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       const found = (kind: string, leftOutReason?: string): void => { discovered.push({ full, dir, name: entry.name, root, kind, ...(leftOutReason ? { leftOutReason } : {}) }); };
-      if (entry.isSymbolicLink()) found("link", "link");
+      if (entry.isSymbolicLink()) {
+        found("link", "link");
+        linked.push(full);
+      }
       else if (entry.isDirectory()) {
         // Hidden folders and those on the list are never entered.
         if (entry.name.startsWith(".") || isLeftOut(full, rules)) refuse(full);
@@ -382,7 +395,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     if (error instanceof ReadError) UNREAD_WHYS.add(why);
     put(couldNotRead, item, kind, why);
   };
-  const originalsOf = originalsFinder(discovered, refusedDirs, roots);
+  const originalsOf = originalsFinder(discovered, [...refusedDirs, ...linked], closedRoots, roots);
 
   // Loose LinkedIn files of one folder are read as one export; a second file with the same name but for its case is another.
   const looseLinkedIn = new Map<string, DiscoveredFile[]>();
@@ -417,11 +430,13 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     const all = (bucket: Bucket, why?: string): void => { for (const { item } of items) put(bucket, item, "linkedin", why); };
     try {
       const { text } = read();
-      keptOut(home, "document", [sha256(Buffer.from(text))]);
+      const hash = sha256(Buffer.from(text));
+      keptOut(home, "document", [hash]);
       const textId = documentTextIdentity(text);
       const same = !!textId && existingTextIds.has(textId);
-      // Also when the document is there already: a load that was cut off may still owe its suggestions.
-      if (!look) waiting += store().suggested;
+      // Also when this very document is there already: a load that was cut off may still owe its suggestions.
+      if (!look && (!same || existingHashes.has(hash))) waiting += store().suggested;
+      existingHashes.add(hash);
       if (textId) existingTextIds.add(textId);
       remember(items);
       if (same) all(sameAs, "same text as a document already in the twin");
@@ -460,11 +475,14 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     await breathe();
     if (opts.signal?.aborted) { stopped = true; break; }
     if (item.root.role === "copies") {
-      const { files, refused } = originalsOf(item);
+      const { files, closed, unsure } = originalsOf(item);
       // Not come to because the load was stopped: neither is its copy.
       if (files.some((one) => !fate.has(one))) { stopped = true; continue; }
-      const became = files.map((one) => fate.get(one)!);
-      if (refused || became.includes("out")) { put(leftOut, item, item.kind, "text copy of a file that is left out"); continue; }
+      // A file without an ending says little about whose copy this is when there is another that fits.
+      const telling = files.filter((one) => files.length === 1 || fate.get(one) !== "unread" || path.extname(one.name) !== "");
+      const became = (telling.length ? telling : files).map((one) => fate.get(one)!);
+      if (closed || became.includes("out")) { put(leftOut, item, item.kind, "text copy of a file that is left out"); continue; }
+      if (!files.length && unsure) { put(leftOut, item, item.kind, "text copy that may belong to a closed folder"); continue; }
       if (became.length && became.every((one) => one === "in")) { put(sameAs, item, item.kind, "text copy of an original in this load"); continue; }
       if (item.kind === "linkedin") { put(leftOut, item, "unknown", NOT_READ); continue; }
       // No original, or one without words (a scan): the copy is the only text there is.
@@ -490,8 +508,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       const hash = sha256(bytes);
       if (existingHashes.has(hash)) { remember([{ item, stat }]); put(sameAs, item, kind, "same bytes as a document already in the twin"); continue; }
       const read = await readFile(item.name, bytes);
+      // A forgotten paper stays out with or without words in it, and so does its copy.
+      keptOut(home, "document", [hash]);
       if (!read.text.trim()) { put(couldNotRead, item, kind, read.note === "pictures only" ? NO_WORDS.pictures : NO_WORDS.none); continue; }
-      keptOut(home, "document", [hash, sha256(Buffer.from(read.text))]);
+      keptOut(home, "document", [sha256(Buffer.from(read.text))]);
       const textId = documentTextIdentity(read.text);
       if (textId && existingTextIds.has(textId)) { remember([{ item, stat }]); put(sameAs, item, kind, "same text as a document already in the twin"); continue; }
 
