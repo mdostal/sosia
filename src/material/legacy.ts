@@ -13,7 +13,9 @@ function collector() {
 
 /** OpenDocument text, by namespace; external entities and DTDs are refused. */
 export function odtText(xml: Buffer, headersOnly = false): string {
-  const out = collector();
+  const result = collector();
+  let out = result;
+  const seen = new Set<string>();
   const parser = new SaxesParser({ xmlns: true });
   const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
   const text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
@@ -29,9 +31,12 @@ export function odtText(xml: Buffer, headersOnly = false): string {
     const { local: element } = tag;
     if (++depth > MAX_DEPTH) bad();
     if (skippedDepth) return;
-    if ((tag.uri === text && (element === "tracked-changes" || element === "deletion")) || (tag.uri === office && element === "annotation")) { skippedDepth = depth; return; }
+    const attribute = (uri: string, local: string) => Object.values(tag.attributes).find(({ uri: namespace, local: name }) => namespace === uri && name === local)?.value;
+    if ((tag.uri === text && (element === "tracked-changes" || element === "deletion" || (element === "hidden-text" && attribute(text, "is-hidden") === "true")))
+      || (tag.uri === office && element === "annotation")
+      || (tag.uri === style && stories.has(element) && attribute(style, "display") === "false")) { skippedDepth = depth; return; }
     if (tag.uri === office && element === "master-styles") masterStyles++;
-    if (isStory(tag.uri, element)) body++;
+    if (isStory(tag.uri, element)) { body++; if (headersOnly) out = collector(); }
     if (!body || tag.uri !== text) return;
     if (element === "p" || element === "h") paragraphs++;
     if (!paragraphs) return;
@@ -47,14 +52,21 @@ export function odtText(xml: Buffer, headersOnly = false): string {
     const { local: element } = tag;
     if (skippedDepth) { if (depth === skippedDepth) skippedDepth = 0; depth--; return; }
     if (body && tag.uri === text && (element === "p" || element === "h")) { out.add("\n"); paragraphs--; }
-    if (isStory(tag.uri, element)) body--;
+    if (isStory(tag.uri, element)) {
+      body--;
+      if (headersOnly) {
+        const value = out.text(), key = value.trim();
+        if (key && !seen.has(key)) { seen.add(key); result.add(value); }
+        out = result;
+      }
+    }
     if (tag.uri === office && element === "master-styles") masterStyles--;
     depth--;
   });
   parser.on("text", (value) => { if (!skippedDepth && body && paragraphs) out.add(value); });
   parser.on("cdata", (value) => { if (!skippedDepth && body && paragraphs) out.add(value); });
   parser.write(new TextDecoder("utf-8", { fatal: true }).decode(xml)).close();
-  return out.text();
+  return result.text();
 }
 
 /** Honor a saved page's declared encoding; undeclared older pages may use Windows-1252. */
@@ -63,18 +75,63 @@ function htmlDecode(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return decode("utf-16le");
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return decode("utf-16be");
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return decode("utf-8");
-  const prefix = Buffer.from(bytes.subarray(0, 1024)).toString("latin1");
-  for (const tag of prefix.match(/<meta\b[^>]*>/gi) ?? []) {
-    const charset = /\bcharset\s*=\s*["']?\s*([^\s"';/>]+)/i.exec(tag)?.[1];
-    if (charset) return decode(charset);
+  let utf8: string | undefined;
+  try { utf8 = decode("utf-8"); } catch { /* Saved legacy pages may not be UTF-8. */ }
+  if (utf8 !== undefined && /[^\x00-\x7f]/.test(utf8)) return utf8;
+  let charset: string | undefined, depth = 0;
+  const parser = new Parser({
+    onopentag(name, attributes) {
+      if (++depth > MAX_DEPTH) bad();
+      if (name !== "meta") return;
+      charset = attributes["charset"]?.trim();
+      if (!charset && attributes["http-equiv"]?.trim().toLowerCase() === "content-type") {
+        for (const parameter of (attributes["content"] ?? "").split(";")) {
+          const equal = parameter.indexOf("=");
+          if (equal < 0 || parameter.slice(0, equal).trim().toLowerCase() !== "charset") continue;
+          let value = parameter.slice(equal + 1).trim();
+          if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+          if (value) { charset = value; break; }
+        }
+      }
+      if (charset) parser.pause();
+    },
+    onclosetag() { depth--; },
+  });
+  parser.end(Buffer.from(bytes).toString("latin1"));
+  if (charset) {
+    const decoder = new TextDecoder(charset, { fatal: true });
+    // HTML declarations cannot select UTF-16 without its byte-order mark.
+    return decoder.encoding.startsWith("utf-16") ? decode("utf-8") : decoder.decode(bytes);
   }
-  try { return decode("utf-8"); } catch { return decode("windows-1252"); }
+  return utf8 ?? decode("windows-1252");
+}
+
+/** Trim line boundaries without retrying a suffix regex at each input character. */
+export function trimNewlines(value: string): string {
+  let start = 0, end = value.length;
+  while (start < end && value[start] === "\n") start++;
+  while (end > start && value[end - 1] === "\n") end--;
+  return value.slice(start, end);
+}
+
+function stripCssComments(value: string): string {
+  const parts: string[] = [];
+  let at = 0;
+  for (;;) {
+    const start = value.indexOf("/*", at);
+    if (start < 0) { parts.push(value.slice(at)); break; }
+    parts.push(value.slice(at, start));
+    const end = value.indexOf("*/", start + 2);
+    if (end < 0) break;
+    at = end + 2;
+  }
+  return parts.join("");
 }
 
 /** HTML is parsed as data. Resource attributes and executable content are ignored. */
 export function htmlText(bytes: Uint8Array): string {
   const out = collector();
-  const hidden = new Set(["head", "title", "textarea", "script", "style", "template", "iframe", "object", "noscript", "svg", "canvas"]);
+  const hidden = new Set(["head", "title", "textarea", "datalist", "script", "style", "template", "iframe", "object", "noscript", "svg", "canvas"]);
   const block = new Set(["p", "div", "section", "article", "header", "footer", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th", "table", "blockquote", "pre", "dl", "dt", "dd", "main", "aside", "nav", "details", "summary", "figure", "figcaption", "caption", "address", "hr"]);
   const stack: Array<{ skip: boolean; pre: boolean }> = [];
   let skip = false, pre = false, last = "\n";
@@ -84,9 +141,9 @@ export function htmlText(bytes: Uint8Array): string {
     onopentag(name, attributes) {
       if (stack.length >= MAX_DEPTH) bad();
       stack.push({ skip, pre });
-      const css = (attributes["style"] ?? "").replace(/\/\*[\s\S]*?\*\//g, "");
-      skip = skip || hidden.has(name) || "hidden" in attributes || attributes["aria-hidden"]?.toLowerCase() === "true"
-        || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i.test(css);
+      const css = stripCssComments(attributes["style"] ?? "");
+      skip = skip || hidden.has(name) || "hidden" in attributes || attributes["aria-hidden"]?.trim().toLowerCase() === "true"
+        || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!\s*important\s*)?(?:;|$)/i.test(css);
       if (!skip && (block.has(name) || name === "br")) boundary();
       pre = pre || name === "pre";
     },
@@ -101,7 +158,7 @@ export function htmlText(bytes: Uint8Array): string {
     },
   }, { decodeEntities: true });
   parser.end(htmlDecode(bytes));
-  return out.text().replace(/^\n+|\n+$/g, "");
+  return trimNewlines(out.text());
 }
 
 /** RTF groups carry their own encoding, Unicode fallback and destination state. */
@@ -109,19 +166,34 @@ export function rtfText(bytes: Uint8Array): string {
   const input = Buffer.from(bytes).toString("latin1");
   if (!/^\{\\rtf(?:1)?\b/.test(input)) bad();
   const out = collector();
-  const ignored = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "objdata", "filetbl", "listtable", "listoverridetable", "datastore", "xmlopen", "xmlattrname", "xmlattrvalue", "fldinst", "generator"]);
+  const ignored = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "objdata", "filetbl", "listtable", "listoverridetable", "datastore", "xmlopen", "xmlattrname", "xmlattrvalue", "fldinst", "generator", "revtbl"]);
   const stories = new Set(["header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf"]);
-  type State = { skip: boolean; uc: number; fallback: number; encoding: string; story: boolean };
-  let state: State = { skip: false, uc: 1, fallback: 0, encoding: "windows-1252", story: false };
+  type State = { skip: boolean; hidden: boolean; deleted: boolean; uc: number; fallback: number; encoding: string; story: ReturnType<typeof collector> | null };
+  let state: State = { skip: false, hidden: false, deleted: false, uc: 1, fallback: 0, encoding: "windows-1252", story: null };
   const stack: State[] = [];
   let pending: number[] = [];
-  const flush = () => { if (pending.length) { out.add(new TextDecoder(state.encoding, { fatal: true }).decode(Uint8Array.from(pending))); pending = []; } };
+  const seen = new Set<string>();
+  const decoders = new Map<string, InstanceType<typeof TextDecoder>>();
+  const add = (value: string) => (state.story ?? out).add(value);
+  const visible = () => !state.skip && !state.hidden && !state.deleted;
+  const flush = () => {
+    if (!pending.length) return;
+    let decoder = decoders.get(state.encoding);
+    if (!decoder) { decoder = new TextDecoder(state.encoding, { fatal: true }); decoders.set(state.encoding, decoder); }
+    add(decoder.decode(Uint8Array.from(pending))); pending = [];
+  };
   const byte = (value: number) => {
     if (state.skip) return;
     if (state.fallback) { state.fallback--; return; }
+    if (!visible()) return;
     if (pending.length >= MAX_TEXT) bad(); pending.push(value);
   };
-  const emit = (value: string) => { flush(); if (state.skip) return; if (state.fallback) { state.fallback--; return; } out.add(value); };
+  const emit = (value: string, replacement = false) => {
+    flush(); if (state.skip) return;
+    if (replacement && state.fallback) { state.fallback--; return; }
+    if (visible()) add(value);
+  };
+  const boundary = (value: string) => { state.fallback = 0; emit(value); };
   let ended = false;
   for (let i = 0; i < input.length;) {
     const c = input[i++]!;
@@ -130,7 +202,10 @@ export function rtfText(bytes: Uint8Array): string {
     if (c === "}") {
       flush(); if (!stack.length) bad();
       const parent = stack.pop()!;
-      if (state.story && !parent.story && !state.skip) out.add("\n");
+      if (state.story && state.story !== parent.story) {
+        const value = state.story.text(), key = value.trim();
+        if (key && !seen.has(key)) { seen.add(key); (parent.story ?? out).add("\n" + value + "\n"); }
+      }
       state = parent; if (!stack.length) ended = true; continue;
     }
     if (!stack.length) bad();
@@ -145,8 +220,8 @@ export function rtfText(bytes: Uint8Array): string {
     flush();
     if (next === "*") { state.skip = true; continue; }
     if (!/[a-z]/i.test(next ?? "")) {
-      if (next === "\r" || next === "\n") { if (next === "\r" && input[i] === "\n") i++; emit("\n"); }
-      else if (next === "~") emit(" "); else if (next === "_") emit("‑");
+      if (next === "\r" || next === "\n") { if (next === "\r" && input[i] === "\n") i++; boundary("\n"); }
+      else if (next === "~") emit(" ", true); else if (next === "_") emit("‑", true);
       continue;
     }
     const start = i - 1;
@@ -160,15 +235,17 @@ export function rtfText(bytes: Uint8Array): string {
     if (input[i] === " ") i++;
     if (word === "bin") { if (number === undefined || number < 0 || i + number > input.length) bad(); i += number; if (state.fallback) state.fallback--; continue; }
     if (state.skip) continue;
-    if (state.fallback) { state.fallback--; continue; }
     if (ignored.has(word)) { state.skip = true; continue; }
-    if (stories.has(word)) { state.story = true; out.add("\n"); }
+    if (word === "v") { state.hidden = number !== 0; continue; }
+    if (word === "deleted") { state.deleted = number !== 0; continue; }
+    if (word === "plain") { state.hidden = false; continue; }
+    if (stories.has(word)) state.story = collector();
     if (word === "uc") { if (number === undefined || number < 0 || number > 16) bad(); state.uc = number; }
     else if (word === "u") {
       if (number === undefined || number < -32768 || number > 65535) bad();
-      out.add(String.fromCharCode(number & 0xffff)); state.fallback = state.uc;
-    } else if (["par", "line", "page", "sect", "row", "nestrow"].includes(word)) emit("\n");
-    else if (["tab", "cell", "nestcell"].includes(word)) emit("\t");
+      if (visible()) { add(String.fromCharCode(number & 0xffff)); state.fallback = state.uc; }
+    } else if (["par", "line", "page", "sect", "row", "nestrow"].includes(word)) boundary("\n");
+    else if (["tab", "cell", "nestcell"].includes(word)) boundary("\t");
     else if (word === "emspace" || word === "enspace") emit(" ");
     else if (word === "bullet") emit("• ");
     else if (word === "emdash") emit("—");
@@ -181,7 +258,7 @@ export function rtfText(bytes: Uint8Array): string {
     else if (word === "mac") state.encoding = "macintosh";
     else if (word === "pc" || word === "pca") bad();
     else if (word === "ansicpg") {
-      const encodings: Record<number, string> = { 65001: "utf-8", 10000: "macintosh", 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5", 874: "windows-874" };
+      const encodings: Record<number, string> = { 0: "windows-1252", 65001: "utf-8", 10000: "macintosh", 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5", 874: "windows-874" };
       const encoding = number !== undefined && (number >= 1250 && number <= 1258 ? `windows-${number}` : encodings[number]);
       if (!encoding) bad(); state.encoding = encoding;
     }

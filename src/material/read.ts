@@ -5,7 +5,7 @@
 // one column after the other. Nothing here writes; record.ts keeps it.
 import zlib from "node:zlib";
 import { Worker } from "node:worker_threads";
-import { docText, odtText, htmlText, rtfText, MAX_TEXT } from "./legacy.ts";
+import { docText, odtText, htmlText, rtfText, MAX_TEXT, trimNewlines } from "./legacy.ts";
 
 /** A file that could not be read, and why, in the owner's words. */
 export class ReadError extends Error {}
@@ -31,7 +31,7 @@ export function kindOf(name: string, bytes: Uint8Array): Kind | null {
   if (head.subarray(0, 5).toString("latin1") === "%PDF-") return "pdf";
   if (head.length >= 4 && head.readUInt32LE(0) === 0x04034b50 && /\.docx$/i.test(name)) return "docx";
   if (head.length >= 8 && head.equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) return "doc";
-  if (/^\{\\rtf1\b/.test(Buffer.from(bytes.subarray(0, 16)).toString("latin1"))) return "rtf";
+  if (/^\{\\rtf(?:1)?\b/.test(Buffer.from(bytes.subarray(0, 16)).toString("latin1"))) return "rtf";
   if (/\.odt$/i.test(name)) return "odt";
   if (/\.rtf$/i.test(name)) return "rtf";
   if (/\.html?$/i.test(name)) return "html";
@@ -43,13 +43,16 @@ export function kindOf(name: string, bytes: Uint8Array): Kind | null {
 
 /** Line breaks as "\n", no trailing spaces, no blank lines at either end. */
 export function tidy(text: string): string {
-  return text
+  return trimNewlines(text
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => line.replace(/[ \t\u00a0]+$/, ""))
-    .join("\n")
-    .replace(/^\n+|\n+$/g, "");
+    .map((line) => {
+      let end = line.length;
+      while (end && (line[end - 1] === " " || line[end - 1] === "\t" || line[end - 1] === "\u00a0")) end--;
+      return line.slice(0, end);
+    })
+    .join("\n"));
 }
 
 /** The text of a UTF-8 file, or null when it is not text. */
@@ -179,14 +182,36 @@ function readDocx(bytes: Uint8Array): string {
   if (!document) throw new ReadError("This Word file could not be opened. It may be damaged, or not a .docx inside.");
   const body = document.toString("utf8");
   const lines: string[] = [];
-  for (const paragraph of body.match(/<w:p[\s>][\s\S]*?<\/w:p>|<w:p\/>/g) ?? []) {
-    let line = "";
-    for (const piece of paragraph.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g)) {
-      if (piece[0] === "<w:tab/>") line += "\t";
-      else if (piece[0] === "<w:br/>") line += "\n";
-      else line += unescapeXml(piece[1] ?? "");
+  // Both cursors only move forward, including when a closing tag is missing.
+  let at = 0;
+  for (;;) {
+    const start = body.indexOf("<w:p", at);
+    if (start < 0) break;
+    at = start + 4;
+    if (body.startsWith("/>", at)) { lines.push(""); at += 2; continue; }
+    if (!/[\s>]/.test(body[at] ?? "")) continue;
+    const end = body.indexOf("</w:p>", at);
+    if (end < 0) break;
+    const paragraph = body.slice(start, end);
+    at = end + 6;
+    const pieces: string[] = [];
+    let cursor = 0;
+    for (;;) {
+      const tag = paragraph.indexOf("<w:", cursor);
+      if (tag < 0) break;
+      cursor = tag + 3;
+      if (paragraph.startsWith("tab/>", cursor)) { pieces.push("\t"); cursor += 5; }
+      else if (paragraph.startsWith("br/>", cursor)) { pieces.push("\n"); cursor += 4; }
+      else if (paragraph[cursor] === "t" && /[\s>]/.test(paragraph[cursor + 1] ?? "")) {
+        const open = paragraph.indexOf(">", cursor + 1);
+        if (open < 0) break;
+        const close = paragraph.indexOf("</w:t>", open + 1);
+        if (close < 0) break;
+        pieces.push(unescapeXml(paragraph.slice(open + 1, close)));
+        cursor = close + 6;
+      }
     }
-    lines.push(line);
+    lines.push(pieces.join(""));
   }
   return lines.join("\n");
 }
