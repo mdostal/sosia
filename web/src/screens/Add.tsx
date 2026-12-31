@@ -94,7 +94,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
       >
         <div>
           <h2>Drop files here</h2>
-          <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word, text, or LinkedIn's zip.</p>
+          <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word (.doc and .docx), OpenDocument, RTF, HTML, text, or LinkedIn's zip.</p>
         </div>
         {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
         <span className="file-pick">
@@ -103,7 +103,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
             className="visually-hidden"
             type="file"
             multiple
-            accept=".pdf,.docx,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
+            accept=".pdf,.docx,.doc,.odt,.rtf,.html,.htm,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
             onChange={(event) => {
               const files = [...(event.target.files ?? [])];
               event.target.value = "";
@@ -260,7 +260,7 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
       <span>
         {item.note ? (
           <>
-            <Mark tone="ask">No text</Mark> The file is kept, but Sosia found no text in it.
+            <Mark tone="ask">{item.note === "pictures only" ? "Pictures only" : "No text"}</Mark> {item.note === "pictures only" ? "The file is kept. It holds pictures only; Sosia cannot read their words yet." : "The file is kept, but Sosia found no text in it."}
           </>
         ) : waiting + kept > 0 ? (
           `${plural(waiting + kept, "suggestion")}, ${kept.toLocaleString("en")} kept`
