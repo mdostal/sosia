@@ -585,7 +585,7 @@ const sameAs = (change: Change, passage: string): string =>
   JSON.stringify([
     change.do,
     change.kind,
-    change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name),
+    change.do !== "tie" && change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name),
     change.do === "evidence" ? change.stance : null,
     squeeze(passage),
   ]);
