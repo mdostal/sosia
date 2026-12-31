@@ -77,6 +77,9 @@ designs:
   - .pHive/design/real-twin/v2-cards-hand-1440-light.png
   - .pHive/design/real-twin/v2-cards-hand-390-dark.png
   - .pHive/design/real-twin/v2-cards-hand-390-light.png
+  - .pHive/design/real-twin/v2-cards-hand-long-1440-dark.png
+  - .pHive/design/real-twin/v2-cards-hand-long-1440-light.png
+  - .pHive/design/real-twin/v2-cards-hand-long-390-dark.png
   - .pHive/design/real-twin/v2-cards-hand-long-390-light.png
   - .pHive/design/real-twin/v2-cards-hand-work-1440-dark.png
   - .pHive/design/real-twin/v2-cards-hand-work-1440-light.png
@@ -90,7 +93,9 @@ designs:
   - .pHive/design/real-twin/v2-cards-marks-1440-light.png
   - .pHive/design/real-twin/v2-cards-marks-390-dark.png
   - .pHive/design/real-twin/v2-cards-marks-390-light.png
+  - .pHive/design/real-twin/v2-cards-notsaved-1440-dark.png
   - .pHive/design/real-twin/v2-cards-notsaved-1440-light.png
+  - .pHive/design/real-twin/v2-cards-notsaved-390-dark.png
   - .pHive/design/real-twin/v2-cards-notsaved-390-light.png
   - .pHive/design/real-twin/v2-cards-one-1440-dark.png
   - .pHive/design/real-twin/v2-cards-one-1440-light.png
@@ -100,7 +105,12 @@ designs:
   - .pHive/design/real-twin/v2-home-1440-light.png
   - .pHive/design/real-twin/v2-home-390-dark.png
   - .pHive/design/real-twin/v2-home-390-light.png
+  - .pHive/design/real-twin/v2-home-copy-1440-dark.png
   - .pHive/design/real-twin/v2-home-copy-1440-light.png
+  - .pHive/design/real-twin/v2-home-copy-390-dark.png
+  - .pHive/design/real-twin/v2-home-copy-390-light.png
+  - .pHive/design/real-twin/v2-record-1000-dark.png
+  - .pHive/design/real-twin/v2-record-1000-light.png
   - .pHive/design/real-twin/v2-record-1440-dark.png
   - .pHive/design/real-twin/v2-record-1440-light.png
   - .pHive/design/real-twin/v2-record-390-dark.png
@@ -137,6 +147,8 @@ designs:
   - .pHive/design/real-twin/v2-timeline-later-1440-light.png
   - .pHive/design/real-twin/v2-timeline-list-1440-dark.png
   - .pHive/design/real-twin/v2-timeline-list-1440-light.png
+  - .pHive/design/real-twin/v2-timeline-list-open-1440-dark.png
+  - .pHive/design/real-twin/v2-timeline-list-open-1440-light.png
   - .pHive/design/real-twin/v2-timeline-many-1440-dark.png
   - .pHive/design/real-twin/v2-timeline-many-1440-light.png
   - .pHive/design/real-twin/v2-timeline-many-390-dark.png

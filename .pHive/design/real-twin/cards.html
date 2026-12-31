@@ -280,18 +280,23 @@ main{padding:6px 16px 28px}
 .fit{transition:transform var(--mo-touch) ease-out}.fit:active{transform:scale(var(--mo-press))}
 [data-motion="reduce"]{--turn:0deg}@media(prefers-reduced-motion:reduce){:root:not([data-motion="full"]){--turn:0deg}}
 .foot .fits{flex-basis:100%}.two1{display:flex;gap:20px}.foot .unsaid{flex:1}.foot .lk{margin-top:0}.unsaid{color:var(--soft);font-size:var(--text-xs);line-height:1.35;margin-top:6px}
-.msg.long{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--lines,6);overflow:hidden;margin-bottom:0}.msg.all{max-height:calc(var(--lines,6)*1.4em);overflow-y:auto;margin-bottom:0}.both{--lines:4}.msg+.lk{align-self:start;margin-bottom:auto}
+/* a long message: as many lines as the window has room for (fitLines), the same before and after Show all */
+.scroll{position:relative;margin:12px 0 0}.vc .scroll .msg{margin:0;padding-right:16px}
+.msg.long{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--lines,6);overflow:hidden}.msg.all{max-height:calc(var(--lines,6)*1lh);overflow-y:auto;scrollbar-width:none}.vc{--lines:6}.vc.both{--lines:4}.scroll+.lk{align-self:start;margin-bottom:auto}
+.way{position:absolute;right:0;top:0;bottom:0;width:5px;border-radius:9px;background:var(--line)}.way i{position:absolute;left:0;width:5px;border-radius:9px;background:var(--edge)}
+.scroll.below::after{content:"";position:absolute;left:0;right:14px;bottom:0;height:1.9em;background:linear-gradient(transparent,var(--lift));pointer-events:none}
+@media(forced-colors:active){.way i{background:CanvasText;forced-color-adjust:none}.scroll.below::after{display:none}}
 @media(hover:hover){.fit:hover{box-shadow:0 0 0 1.5px var(--ink)}}
 .foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 20px;border-top:1px solid var(--line);margin-top:16px}.foot .fits{margin:12px 0 0}
 .pair{display:grid;grid-template-columns:1fr 1fr;margin:14px -28px 0;border-top:1px solid var(--line);flex:1}.pair section{display:flex;flex-direction:column;padding:14px 28px 0}.pair section+section{border-left:1px solid var(--line)}
 .pair .fits>span{flex-basis:100%;margin:0}
 .vh1{display:flex;justify-content:space-between;align-items:center}
 .ans{display:grid;gap:10px;margin-top:22px}.ans .btn{min-height:56px;font-size:1.1875rem}.ans .q{font-weight:400}.hand .ans{grid-template-columns:1fr auto auto;padding:0 26px}.one .ans{grid-template-columns:1fr auto 1fr}.both .ans{grid-template-columns:1fr 1fr}.both .ans div{grid-column:1/-1;display:flex;justify-content:center;gap:10px}.both .ans div .btn{min-height:44px;font-size:var(--text-sm)}
-.ar{display:inline-flex}.under{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:0 14px;margin-top:6px;min-height:44px}.under>.only{grid-column:3;grid-row:1}.news{grid-column:2;grid-row:1}.news.bad{color:var(--stopped)}.news.bad .ic{vertical-align:-3px}.news.bad .lk{color:inherit;font-weight:700}.keys{color:var(--soft);font-size:var(--text-xs)}.keys b{color:var(--ink)}.saved{display:inline-flex;gap:6px;align-items:center;color:var(--done);font-weight:700}
+.ar{display:inline-flex}.under{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:0 14px;margin-top:6px;min-height:44px}.under>.only{grid-column:3;grid-row:1}.news{grid-column:2;grid-row:1}.news.bad{color:var(--stopped)}.news.bad .ic{vertical-align:-3px}.news.bad .lk{color:inherit;font-weight:700}.keys{color:var(--soft);font-size:var(--text-xs)}.keys b{color:var(--ink);white-space:nowrap}.saved{display:inline-flex;gap:6px;align-items:center;color:var(--done);font-weight:700}
 .only{display:none}
 .states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 40px;margin-top:18px}.states h2{margin-bottom:2px}.states .fits{margin-top:10px}
 @media(max-width:1099px){.vc{display:block}.rail{display:none}.vc.earlier .rail{display:block;border:0;padding:0}.only{display:inline-flex}}
-@media(max-width:760px){.keys{display:none}.under{gap:0 10px}.news.bad{grid-column:1/-1;grid-row:2;line-height:1.25}.news.bad .lk{min-height:44px;vertical-align:middle}.hand,.one{--lines:5}.both{--lines:3}.msg.all{max-height:calc(var(--lines)*1.36em)}.unsaid{margin-top:4px}
+@media(max-width:760px){.keys{display:none}.under{gap:0 10px}.news.bad{grid-column:1/-1;grid-row:2;line-height:1.25}.news.bad .lk{min-height:44px;vertical-align:middle}.vc.hand,.vc.one{--lines:5}.vc.both{--lines:3}.scroll{margin-top:8px}.pair .scroll{margin-top:0}.unsaid{margin-top:4px}
 main{padding-bottom:10px}.top{padding-bottom:0}.hd{margin-bottom:8px;align-items:center}h1{font-size:var(--text-lg)}
 .hand .deck{padding:44px 10px 0}.back{inset:44px 10px 0;transform:translate(10px,-44px) rotate(var(--turn,2deg))}.tab{height:44px;right:4px}
 .card{padding:20px 18px 8px;min-height:0}.card h2{font-size:1.3125rem}.msg{font-size:1.3125rem;line-height:1.36;margin-top:8px}.hand .msg,.one .msg{min-height:145px}
@@ -328,7 +333,7 @@ const fit = (set, v, who, said) => `<button type="button" class="fit" data-${set
 const fits = (v, label = true) => `<div class="fits" role="group" aria-label="Version ${v} is good: optional, not your answer">${label ? '<span aria-hidden="true">Optional. This version is good:</span>' : ""}${["work", "friends"].map((w) => fit("fit", v, w, state.on.has(`${v}${w[0]}`))).join("")}</div>`;
 const fix = (v) => `<button type="button" class="lk">${icon("pen")}Fix it${v ? `<span class="vh">, version ${v}</span>` : ""}</button>`;
 const UNSAID = `<p class="unsaid">No tick means you have not said.</p>`;
-const msg = (v) => (ask.has("long") ? `<blockquote class="msg ${state.all.has(String(v)) ? "all" : "long"}" ${state.all.has(String(v)) ? `tabindex="0" role="group" aria-label="Version ${v}, the whole message"` : ""} data-clamp="1">${V[v]}</blockquote>` : `<blockquote class="msg">${V[v]}</blockquote>`);
+const msg = (v) => (ask.has("long") ? `<div class="scroll"><blockquote class="msg ${state.all.has(String(v)) ? "all" : "long"}" ${state.all.has(String(v)) ? `tabindex="0" role="group" aria-label="Version ${v}, the whole message"` : ""} data-clamp="1">${V[v]}</blockquote>${state.all.has(String(v)) ? '<span class="way" aria-hidden="true"><i></i></span>' : ""}</div>` : `<blockquote class="msg">${V[v]}</blockquote>`);
 const more = (v) => (ask.has("long") ? `<button type="button" class="lk" data-all="${v}" aria-expanded="${state.all.has(String(v))}">${state.all.has(String(v)) ? "Show less" : "Show all"}<span class="vh"> of version ${v}</span></button>` : "");
 const TO = "To a client, about a late frame";
 const other = () => (state.at === 1 ? 2 : 1);
@@ -342,10 +347,24 @@ const face = {
 };
 const KEYS = { hand: "While you are in the card: <b>←</b> <b>→</b> the other version, <b>↑</b> the front one is me, <b>↓</b> later, <b>W</b> for work, <b>F</b> for friends, <b>Ctrl Z</b> undo", both: "While you are in the card: <b>←</b> version 1 is me, <b>→</b> version 2 is me, <b>↓</b> later, <b>Ctrl Z</b> undo", one: "While you are in the card: <b>←</b> not me, <b>→</b> sounds like me, <b>↓</b> later, <b>W</b> for work, <b>F</b> for friends, <b>Ctrl Z</b> undo" };
 const EARLIER = [["a", "To a close friend, about Saturday", "Saturday it is!! 🎉🎉 I will bring bread, you bring the gossip 😂", 2], ["b", "To a supplier, about a wrong delivery", "You sent 28 mm tubes. We ordered 25.4. Can you swap them this week?", 1]];
-const rail = () => `<aside class="rail" aria-label="Beside the cards"><h2>What the ticks do</h2><p>Tick a version for the people it suits. Both is fine, and so is none.</p><p class="soft" style="margin-top:8px">A tick never answers the card. Press it again to take it back. Undo takes back your last answer, never a tick.</p><h2>Earlier answers</h2><ol>${EARLIER.map(([k, to, t, v]) => `<li><small class="soft">${to}</small><q data-clamp="1">${t}</q><div class="pick"><span>${icon("tick")}Version ${v} is me</span><button type="button" class="lk" style="font-weight:400" aria-label="Change your answer ${to.toLowerCase()}">Change</button></div><div class="fits" role="group" aria-label="${to}: version ${v} is good, optional">${["work", "friends"].map((w) => fit("e", k, w, state.e.has(`${k}-${w}`))).join("")}</div></li>`).join("")}</ol></aside>`;
+const rail = () => { const ticks = `<h2>What the ticks do</h2><p>Tick a version for the people it suits. Both is fine, and so is none.</p><p class="soft" style="margin-top:8px">A tick never answers the card. Press it again to take it back. Undo takes back your last answer, never a tick.</p>`, list = `<ol>${EARLIER.map(([k, to, t, v]) => `<li><small class="soft">${to}</small><q data-clamp="1">${t}</q><div class="pick"><span>${icon("tick")}Version ${v} is me</span><button type="button" class="lk" style="font-weight:400" aria-label="Change your answer ${to.toLowerCase()}">Change</button></div><div class="fits" role="group" aria-label="${to}: version ${v} is good, optional">${["work", "friends"].map((w) => fit("e", k, w, state.e.has(`${k}-${w}`))).join("")}</div></li>`).join("")}</ol>`; // on a page of its own the title says Earlier answers already
+  return `<aside class="rail" aria-label="${state.earlier ? "Your earlier answers" : "Beside the cards"}">${state.earlier ? list + ticks : `${ticks}<h2>Earlier answers</h2>${list}`}</aside>`; };
 // one place for messages, always on the page: said politely when saved, as an alert when not
 const news = () => state.news === "bad" ? `<div class="news bad"><span role="status"></span><span role="alert">${icon("cross")} <b>Not saved:</b> For work, version ${state.at}, card 3. <button type="button" class="lk" data-again>Try again</button></span></div>` : `<div class="news"><span role="status">${state.news ? `<span class="saved${state.fresh ? " mo-appear" : ""}">${icon("tick")}${state.news === "saved" ? "Mark saved" : state.news}</span>` : ""}</span><span role="alert"></span></div>`;
 const page = document.getElementById("page");
+/** Gives a long message all the lines the window has room for with the answers still in sight, and shows how much lies below. */
+function fitLines() {
+  const vc = page.querySelector(".vc"), all = [...page.querySelectorAll(".scroll .msg")]; if (!all.length) return;
+  const line = parseFloat(getComputedStyle(all[0]).lineHeight), stacked = way === "both" && PHONE.matches ? 2 : 1;
+  for (let i = 0; i < 4; i++) { // more than once, as a card can have room of its own first
+    const end = [...page.querySelectorAll(".under, .keys")].filter((x) => x.checkVisibility()).at(-1).getBoundingClientRect().bottom + scrollY, more = Math.floor((innerHeight - (PHONE.matches ? 62 : 24) - end) / line / stacked);
+    if (more < 1) break; vc.style.setProperty("--lines", +getComputedStyle(vc).getPropertyValue("--lines") + more);
+  }
+  for (const m of all) if (m.scrollHeight <= m.clientHeight + 2) m.closest(".card, section").querySelector("[data-all]").hidden = true; // all of it is there already
+  for (const m of all) { const box = m.parentElement, bar = box.querySelector(".way"); if (!bar) continue;
+    const show = () => { const part = m.clientHeight / m.scrollHeight; bar.hidden = part >= 0.99; bar.firstChild.style.cssText = `height:${part * 100}%;top:${(m.scrollTop / m.scrollHeight) * 100}%`; box.classList.toggle("below", m.scrollTop + m.clientHeight < m.scrollHeight - 2); };
+    show(); m.addEventListener("scroll", show); }
+}
 function draw() {
   if (way === "marks") { // one sheet with every state of the marks
     const one = (h, p, a, b, extra = "") => `<section><h2>${h}</h2><p class="soft">${p}</p><div class="fits"><span>Optional. This version is good:</span>${fit("x", "1", "work", a)}${fit("x", "1", "friends", b)}</div>${extra}</section>`;
@@ -355,8 +374,9 @@ function draw() {
   if (state.earlier) { page.innerHTML = `<div class="vc earlier"><div class="col"><div class="hd"><h1>Earlier answers</h1><button type="button" class="lk">Back to the card</button></div></div>${rail()}</div>`; return; }
   page.innerHTML = `<div class="vc ${way}"><div class="col" style="width:100%"><div class="hd"><h1>How you sound</h1><p class="pos">Card 3 of 5<span class="dots" aria-hidden="true">${[1, 2, 3, 4, 5].map((n) => `<i class="${n <= 3 ? "on" : ""}"></i>`).join("")}</span></p></div>${face[way]()}
 <div class="under"><button type="button" class="lk">${icon("undo")}Undo<span class="vh"> your last answer</span></button>${news()}<button type="button" class="lk only">Earlier answers</button></div><p class="keys">${KEYS[way]}</p></div>${rail()}</div>`;
+  fitLines();
 }
-draw(); document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+draw(); document.fonts.ready.then(() => { if (ask.has("long")) { draw(); addEventListener("resize", draw); } document.body.dataset.ready = "1"; });
 const say = (words) => { state.news = words; state.fresh = true; draw(); state.fresh = false; }, focus = (q) => page.querySelector(q)?.focus();
 const tick = (id) => { const [v, w] = id.split("-"), k = v + w[0], on = !state.on.delete(k); if (on) state.on.add(k); say("saved"); };
 const swap = (q) => { state.at = other(); state.news = ""; draw(); focus(q); };

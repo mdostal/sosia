@@ -7,6 +7,7 @@
   {"what": "timeline-later", "file": "timeline", "q": "&scale=months&year=2022", "widths": [1440], "themes": ["light"]},
   {"what": "timeline-source", "file": "timeline", "q": "&pick=j3r1"},
   {"what": "timeline-list", "file": "timeline", "q": "&show=list", "widths": [1440]},
+  {"what": "timeline-list-open", "file": "timeline", "q": "&show=list&row=t0&pick=t0m11", "widths": [1440]},
   {"what": "tray-open", "file": "timeline", "q": "&tray=work,repos,moments"},
   {"what": "tray-own", "file": "timeline", "q": "&tray=work&own&say=u1"},
   {"what": "timeline-empty", "file": "timeline", "q": "&state=empty"},
@@ -18,16 +19,16 @@
   {"what": "cards-both", "file": "cards", "q": "&way=both&on=1f,2w", "full": false},
   {"what": "cards-one", "file": "cards", "q": "&way=one&on=1w,1f", "full": false},
   {"what": "cards-long", "file": "cards", "q": "&way=both&long&all=1", "full": false},
-  {"what": "cards-hand-long", "file": "cards", "q": "&way=hand&long", "widths": [390], "themes": ["light"], "full": false},
-  {"what": "cards-notsaved", "file": "cards", "q": "&way=hand&news=bad", "themes": ["light"], "full": false},
+  {"what": "cards-hand-long", "file": "cards", "q": "&way=hand&long", "full": false},
+  {"what": "cards-notsaved", "file": "cards", "q": "&way=hand&news=bad", "full": false},
   {"what": "cards-marks", "file": "cards", "q": "&way=marks", "full": true},
   {"what": "cards-earlier", "file": "cards", "q": "&earlier", "widths": [390], "full": false},
-  {"what": "record", "file": "record"},
+  {"what": "record", "file": "record", "widths": [1440, 1000, 390]},
   {"what": "settings", "file": "settings"},
   {"what": "settings-own", "file": "settings", "q": "&group=records"},
   {"what": "settings-own-stopped", "file": "settings", "q": "&group=records&own=stopped", "themes": ["light"]},
   {"what": "settings-own-after", "file": "settings", "q": "&group=records&own=after", "themes": ["light"]},
   {"what": "settings-own-running", "file": "settings", "q": "&group=records&own=running", "themes": ["light"]},
   {"what": "home", "file": "home", "q": "&own"},
-  {"what": "home-copy", "file": "home", "widths": [1440], "themes": ["light"]}
+  {"what": "home-copy", "file": "home", "widths": [1440, 390]}
 ]

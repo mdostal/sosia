@@ -12,13 +12,13 @@ Each drawing is one file that opens from disk, with the real tokens, fonts and l
 
 | Drawing | Shows | Address |
 | --- | --- | --- |
-| `timeline.html` | the timeline, its list, its trays and its states | `?scale=months` or `days` with `&year=2022`, `?show=list`, `?row=Bramble,Lark` (rows open), `?pick=j3r1` (a source open), `?tray=work,repos,moments`, `?own` (the twin holds its records), `?own&tray=work&say=u1` (Say when), `?state=empty`, `school`, `few` or `many` |
+| `timeline.html` | the timeline, its list, its trays and its states | `?scale=months` or `days` with `&year=2022`, `?show=list` (with `&row=t0` a theme open), `?row=Bramble,Lark` (rows open), `?pick=j3r1` (a source open), `?tray=work,repos,moments`, `?own` (the twin holds its records), `?own&tray=work&say=u1` (Say when), `?state=empty`, `school`, `few` or `many` |
 | `cards.html` | the ticks in all three ways | `?way=hand`, `both`, `one` or `marks` (every state), `?on=1w,1f,2w,2f`, `?news=bad` (not saved), `?long` and `&all=1` (a long message, opened), `?earlier` |
 | `record.html` | certificates in Record, one open | |
 | `settings.html` | Settings in groups, and the button of rt-12 | `?group=records`, `&own=running`, `stopped` or `after` |
 | `home.html` | Home by the rule of part 6 | `?own` for a twin that holds its own records, without it a copy |
 
-Pictures: `v2-<what>-<1440 or 390>-<light or dark>.png`. `source/shoot.mjs` makes them and looks for names cut off or covered, small targets, sideways scrolling, answers under the phone's bar and faint text. `WIDTHS=320,1100` takes other widths, `SPACING=1` the wider text spacing of WCAG 1.4.12.
+Pictures: `v2-<what>-<1440 or 390, Record also 1000>-<light or dark>.png`. `source/shoot.mjs` makes them and looks for names cut off or covered, small targets, sideways scrolling, answers under the phone's bar and faint text. `WIDTHS=320,1100` takes other widths, `SPACING=1` the wider text spacing of WCAG 1.4.12.
 
 ## 1. The timeline on a wide window
 
@@ -60,7 +60,7 @@ The length of an open bar says nothing, so it is the same at every scale. The ke
 
 **Press a bar, a point or a dot** and its source opens directly under its row, at every width. The pressed row and all above it stay, and the chart keeps its size. The focus goes to its title; Close and Escape take it back. What it says is read from the record: when, where it is written, your yes.
 
-**List** shows the same as tables: Where you worked, School and certificates, What came up. Same order, same sources under their rows. "Not on file" stands wherever nothing is on file. A list has no scale, so those buttons are away and their room is kept.
+**List** shows the same as tables: Where you worked, School and certificates, What came up. Same order, same sources under their rows. A theme opens its dated moments, the newest first, as on the phone. "Not on file" stands wherever nothing is on file. A list has no scale, so those buttons are away and their room is kept.
 
 ## 2. On file, but not on the timeline
 
@@ -98,7 +98,7 @@ A list, not a chart. It is also what a window under 1100 px gets.
 
 ## 4. Empty, few, many
 
-- **No job with a date:** says so, says that it does not mean nothing happened, offers Add a file and Tell your twin about it, and opens the tray by itself. Certificates with a date stay below it, with their years.
+- **No job with a date:** says so, says that it does not mean nothing happened, offers Add a file and Tell your twin about it, and opens the tray by itself. Certificates with a date stay below it, with their years; the box then leaves out "so there are no years to draw".
 - **Few:** one employer. The years begin with its first year.
 - **Many:** 14 rows and 40 projects. Rows stay closed; the years stay at the top while the page scrolls. The year labels thin out when they get closer than 46 px.
 
@@ -116,6 +116,7 @@ A list, not a chart. It is also what a window under 1100 px gets.
 - A tick is saved at once. It never finishes a card and never moves anything.
 - **Undo takes back the last answer, never a tick.** A tick is taken back by pressing it again, to "not said".
 - One place for messages is always on the page, beside Undo. On a phone an alert takes the line below, where there is nothing it could push.
+- On a phone Earlier answers is a page of its own: the answers first, then what the ticks do.
 - Earlier answers has the ticks for the version that was picked; each group is named with whom the message was for. Change opens the card with both versions.
 
 **The keys and throws**
@@ -129,7 +130,10 @@ A list, not a chart. It is also what a window under 1100 px gets.
 
 Later moves the same way in all three (`card-later`). **The arrows, W and F work only while the focus is in the card** (WCAG 2.1.4); today the app listens on the whole window. On Both on one card W and F do nothing, as two versions are shown.
 
-**A long message** stops after a few lines with Show all: on a wide window 6 lines, on a phone 5, on Both on one card 4 and 3. Show all is instant. The message then scrolls inside the card, so the answers stay in their place.
+**A long message** gets as many lines as the window has room for while the answers, Undo and the line of keys stay in sight. At least 6 on a wide window and 5 on a phone; on Both on one card at least 4 and 3. If more is left, Show all stands beside or under it.
+
+- Show all is instant. The message keeps its number of lines and scrolls inside the card, so the answers stay in their place.
+- While it scrolls, a thin bar beside it shows how much there is and where you are. While more lies below, the last line fades. At the end the fade is gone.
 
 **Hand of cards:** the ticks belong to the version in front and go with it. With less motion the back card lies straight.
 
@@ -148,7 +152,7 @@ The page fills the window up to 40 px from the menu and from the right edge. `ma
 | Window | What happens |
 | --- | --- |
 | up to 760 | the phone: one column, 16 px at the sides, the bar at the bottom |
-| 761 to 1099 | the menu on the left, one column beside it, 40 px margins. The timeline is the list. What stands beside goes under |
+| 761 to 1099 | the menu on the left, one column beside it, 40 px margins. The timeline is the list. Record is stacked, each certificate a block as on the phone. What stands beside goes under |
 | 1100 and more | two columns, or the chart |
 | 1280 and more | in Record an opened piece stands beside the table, 320 px; below that it goes under it. On the timeline a source is always under its row |
 

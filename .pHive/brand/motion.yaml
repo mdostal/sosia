@@ -404,12 +404,12 @@ moments:
   - id: show-all
     name: "Show all of a long message"
     trigger: "Show all, on a voice card"
-    moves: "Nothing. The whole message is there at once and scrolls inside the card, which keeps its size"
+    moves: "Nothing. The whole message is there at once and scrolls inside the card, which keeps its size. A thin bar beside it and a fade on its last line show that more lies below; the fade is gone at the end"
     properties: []
     duration: 0
     less_motion: "The same"
     why: "The answer buttons must stay under the thumb."
-    build: "The message can be focused and scrolled with the keys. While it is, the arrows scroll and do not answer (rt-04)."
+    build: "The message has the same number of lines before and after, as many as the window has room for. The bar follows the scrolling and is never animated. The message can be focused and scrolled with the keys. While it is, the arrows scroll and do not answer (rt-04)."
   - id: own-records
     name: "Make it my own, while it runs"
     trigger: "Each check that is finished"
