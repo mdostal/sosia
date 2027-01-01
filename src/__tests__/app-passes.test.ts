@@ -659,4 +659,35 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     expect(res.status).toBe(200);
     expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
   });
+
+  it("counts disputedCount past 500 waiting rows when an unrelated promotion stay coexists with a conflicting one_or_two stay", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const d1 = addDocument(app.home, { name: "ms1.txt", text: "Bulk Line.\nPort Planner 2018-2019 at North Pier.\nDock Architect 2018-2019 at North Pier.\nPort Planner 2021-2023 at North Pier." });
+    const d2 = addDocument(app.home, { name: "ms2.txt", text: "Dock Architect 2021-2023 at North Pier." });
+    seedBulkWaiting(app.home, d1.link);
+    // Earlier stay (same source d1 -> promotion) must NOT mask the later conflicting stay (d1 vs d2 -> one_or_two).
+    expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "role", name: "Port Planner", employer: "North Pier", from: "2018", to: "2019" }, passage: "Port Planner 2018-2019 at North Pier." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "North Pier", from: "2018", to: "2019" }, passage: "Dock Architect 2018-2019 at North Pier." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=4`, change: { do: "fact", kind: "role", name: "Port Planner", employer: "North Pier", from: "2021", to: "2023" }, passage: "Port Planner 2021-2023 at North Pier." })).toBe("added");
+    expect(suggest(app.home, { source: `${d2.link}#line=1`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "North Pier", from: "2021", to: "2023" }, passage: "Dock Architect 2021-2023 at North Pier." })).toBe("added");
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("counts disputedCount past 500 waiting rows when two active employer nodes share an alias and core", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const d1 = addDocument(app.home, { name: "ea1.txt", text: "Bulk Line.\nWorked at North Pier.\nWorked at North Piers." });
+    write(app.home, (db) => {
+      const e1 = upsertCareerNode({ kind: "employer", name: "North Pier", confirmationState: "owner_confirmed" }, { db, now: "2026-06-01T00:00:00.000Z" });
+      const e2 = upsertCareerNode({ kind: "employer", name: "North Piers", confirmationState: "proposed", attributes: { aliases: ["North Pier"] } }, { db, now: "2026-06-01T00:00:00.000Z" });
+      addCareerEvidence({ nodeId: e1.id }, { sourceKind: "document", source: `${d1.link}#line=2`, passage: "Worked at North Pier." }, { db, now: "2026-06-01T00:00:00.000Z" });
+      addCareerEvidence({ nodeId: e2.id }, { sourceKind: "document", source: `${d1.link}#line=3`, passage: "Worked at North Piers." }, { db, now: "2026-06-01T00:00:00.000Z" });
+      indexFacts(db);
+    });
+    seedBulkWaiting(app.home, d1.link);
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
 });

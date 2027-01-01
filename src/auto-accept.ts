@@ -3199,6 +3199,15 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
 
   // 5. `employer_spelling` requires >= 2 distinct canonical employer keys sharing an `employerCore`.
   const coreToKeys = new Map<string, Set<string>>();
+  const addEmployerKey = (label: string): boolean => {
+    const canonicalKey = careerNodeKey("employer", label);
+    const core = employerCore(label);
+    if (!core) return false;
+    let set = coreToKeys.get(core);
+    if (!set) coreToKeys.set(core, (set = new Set()));
+    set.add(canonicalKey);
+    return set.size >= 2;
+  };
   const addEmployerName = (raw: string | null | undefined): boolean => {
     if (!raw || !raw.trim()) return false;
     const norm = careerNodeKey("employer", raw);
@@ -3206,17 +3215,13 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
     const canonicalLabel = resolved.startsWith("node:")
       ? (facts.byId.get(Number(resolved.slice(5)))?.[0]?.row.name ?? raw)
       : raw;
-    const canonicalKey = careerNodeKey("employer", canonicalLabel);
-    const core = employerCore(canonicalLabel);
-    if (!core) return false;
-    let set = coreToKeys.get(core);
-    if (!set) coreToKeys.set(core, (set = new Set()));
-    set.add(canonicalKey);
-    return set.size >= 2;
+    return addEmployerKey(canonicalLabel);
   };
+  // Register each active employer node directly by its own name (matching `findEmployerSpellingClusters` keying by `node:<id>`),
+  // so two active employer nodes where one aliases the other are never collapsed.
   for (const entries of facts.byId.values()) {
     const row = entries[0]?.row;
-    if (row && !row.invalidated_at && row.kind === "employer" && addEmployerName(row.name)) return true;
+    if (row && !row.invalidated_at && row.kind === "employer" && addEmployerKey(row.name)) return true;
   }
   const empSqlRows = db
     .prepare(
@@ -3239,21 +3244,23 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
   }
 
   // 6. `one_or_two` is only possible if `mergeRoleStays` can unite >= 2 distinct role titles at an employer.
-  //    In `mergeRoleStays`, two titles CANNOT unite if some pair of claims between them has `"promotion"`.
-  //    If ANY pair of distinct titles at an employer lacks `"promotion"` (so union-find could unite or bridge them),
+  //    In `mergeRoleStays`, two role lines CANNOT unite if their claims satisfy `"promotion"`.
+  //    Require EVERY pair of individual claims (each waiting (title, from, to) group and each filed role node separately)
+  //    across distinct titles at an employer to satisfy `"promotion"` — if ANY single pair is not `"promotion"`,
   //    conservatively return `true` so exact `waitingForAuto(db)` runs.
   if (roleRows.length > 0) {
     const sourceKey = sourceKeyOf(db);
     const evHolds = evidenceHolds(db, holds);
     const aside = evidenceSetAside(db);
-    const byEmpAndTitle = new Map<string, Map<string, Map<string, TitleClaimTuple>>>();
+    const waitingByEmpAndTitle = new Map<string, Map<string, Map<string, TitleClaimTuple>>>();
+    const filedByEmpAndTitle = new Map<string, Map<string, TitleClaimTuple[]>>();
     const empKeyOf = (empName: string): string => {
       const k = careerNodeKey("employer", empName);
       return facts.employerKeys.get(k) ?? k;
     };
-    const addRoleClaim = (empKey: string, title: string, source: string, from: string | null, to: string | null) => {
-      let byTitle = byEmpAndTitle.get(empKey);
-      if (!byTitle) byEmpAndTitle.set(empKey, (byTitle = new Map()));
+    const addWaitingRoleClaim = (empKey: string, title: string, source: string, from: string | null, to: string | null) => {
+      let byTitle = waitingByEmpAndTitle.get(empKey);
+      if (!byTitle) waitingByEmpAndTitle.set(empKey, (byTitle = new Map()));
       const titleKey = careerNodeKey("role", title);
       let tupleMap = byTitle.get(titleKey);
       if (!tupleMap) byTitle.set(titleKey, (tupleMap = new Map()));
@@ -3270,7 +3277,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
       const empKey = empName ? empKeyOf(empName) : "";
       const title = glued ? glued.title : norm.name;
       for (const s of free.sources) {
-        addRoleClaim(empKey, title, sourceKey(s.source), norm.from ?? null, norm.to ?? null);
+        addWaitingRoleClaim(empKey, title, sourceKey(s.source), norm.from ?? null, norm.to ?? null);
       }
     }
     const evStmt = hasTable(db, "career_evidence")
@@ -3281,7 +3288,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
       if (!first || first.row.invalidated_at || first.row.kind !== "role") continue;
       const glued = !first.identity.employer ? splitGluedRole(first.row.name) : null;
       const empKey = first.identity.employer ?? (glued ? empKeyOf(glued.employer) : "");
-      if (!byEmpAndTitle.has(empKey)) continue;
+      if (!waitingByEmpAndTitle.has(empKey)) continue;
       const title = glued ? glued.title : first.row.name;
       const d = datesOf({
         kind: first.row.kind,
@@ -3289,7 +3296,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
         validTo: first.row.valid_to,
         attributes: parseNodeAttrs(first.row.attributes),
       });
-      // Match `claimTuplesOfRoleLine`: a filed role contributes only its first unheld affirming source (or `node:<id>`).
+      // Match `claimTuplesOfRoleLine`: each filed role node stands separately and contributes only its first unheld affirming source (or `node:<id>`).
       let firstSource: string | null = null;
       if (evStmt) {
         const evRows = evStmt.all(`node:${first.row.id}`) as Array<{ id: number; source: string; source_kind: string; stance: string | null }>;
@@ -3301,24 +3308,33 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
           break;
         }
       }
-      addRoleClaim(empKey, title, firstSource ?? `node:${first.row.id}`, d.from, d.to);
+      const titleKey = careerNodeKey("role", title);
+      let byTitle = filedByEmpAndTitle.get(empKey);
+      if (!byTitle) filedByEmpAndTitle.set(empKey, (byTitle = new Map()));
+      let list = byTitle.get(titleKey);
+      if (!list) byTitle.set(titleKey, (list = []));
+      list.push({
+        title,
+        ...(d.from ? { from: d.from } : {}),
+        ...(d.to ? { to: d.to } : {}),
+        sources: new Set([firstSource ?? `node:${first.row.id}`]),
+      });
     }
-    for (const byTitle of byEmpAndTitle.values()) {
-      const titleGroups = [...byTitle.values()].map((m) => [...m.values()]);
-      if (titleGroups.length < 2) continue;
+    for (const [empKey, waitingByTitle] of waitingByEmpAndTitle) {
+      const filedByTitle = filedByEmpAndTitle.get(empKey);
+      const allTitleKeys = new Set<string>([...waitingByTitle.keys(), ...(filedByTitle?.keys() ?? [])]);
+      if (allTitleKeys.size < 2) continue;
+      const titleGroups = [...allTitleKeys].map((tk) => [
+        ...(waitingByTitle.get(tk)?.values() ?? []),
+        ...(filedByTitle?.get(tk) ?? []),
+      ]);
       for (let i = 0; i < titleGroups.length; i++) {
         for (let j = i + 1; j < titleGroups.length; j++) {
-          let promotion = false;
           for (const ca of titleGroups[i]!) {
             for (const cb of titleGroups[j]!) {
-              if (pairHasTitleRelation(ca, cb, "promotion")) {
-                promotion = true;
-                break;
-              }
+              if (!pairHasTitleRelation(ca, cb, "promotion")) return true;
             }
-            if (promotion) break;
           }
-          if (!promotion) return true;
         }
       }
     }
