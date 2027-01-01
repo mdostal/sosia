@@ -179,7 +179,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
   const question = [...conversation.said].reverse().find((turn) => turn.by === "owner")?.text;
   const budget = createQuestionBudget();
   const record = (name: ToolName, out: ForModel): ForModel => {
-    const capped = capForQuestion(out, budget);
+    const capped = capForQuestion(out, budget, name);
     for (const passage of capped.passages) {
       const texts = (conversation.texts ??= {});
       const seen = (texts[passage.link] ??= []);

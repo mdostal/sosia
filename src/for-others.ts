@@ -94,21 +94,39 @@ export function seenOf(db: DatabaseSync, choices: DatabaseSync, link: string): S
 /** One link's level, read once per answer. */
 export type SeenLimit = (link: string) => Seen;
 
-export function seenLimit(db: DatabaseSync, choices: DatabaseSync): SeenLimit {
+export function seenLimit(db: DatabaseSync, choices: DatabaseSync, states?: ReturnType<typeof statesFor>): SeenLimit {
   const mirror = fromGigradar(db);
   const bySource = sourceSeen(choices);
   const aside = evidenceSetAside(db);
   const known = new Map<string, Seen>();
-  return (link) => {
+  const targetOf = db.prepare("SELECT target FROM career_evidence WHERE id = ?");
+  let shows: ((edgeId: number) => boolean) | undefined;
+  const limit: SeenLimit = (link) => {
     const piece = pieceOf(link);
     if (!piece) return "private";
     let seen = known.get(piece);
     if (!seen) {
+      const orig = originalOf(db, piece);
       const ev = /^sosia:evidence\/(\d+)$/.exec(piece);
-      if (ev && aside.has(Number(ev[1]))) {
-        seen = "private";
-      } else {
-        const orig = originalOf(db, piece);
+      if (ev) {
+        const id = Number(ev[1]);
+        const origEv = orig !== piece ? /^sosia:evidence\/(\d+)$/.exec(orig) : null;
+        if (aside.has(id)) {
+          seen = "private";
+        } else {
+          for (const evId of origEv ? [id, Number(origEv[1])] : [id]) {
+            const row = targetOf.get(evId) as { target: string } | undefined;
+            if (row?.target.startsWith("edge:")) {
+              const edgeId = Number(row.target.slice(5));
+              if (!Number.isInteger(edgeId) || !(shows ??= edgesShown(db, "neighbour", (factLink) => limit(factLink) !== "private", states ?? statesFor(db)))(edgeId)) {
+                seen = "private";
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (!seen) {
         const info = infoOf(db, orig, mirror);
         seen = info ? resolve(info, pieceSeen(choices, orig), bySource).seen : "private";
       }
@@ -116,6 +134,7 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync): SeenLimit {
     }
     return seen;
   };
+  return limit;
 }
 
 /** Says who may see one piece, as its words are now; null lets it follow its source again. Skills start described and may be made private. */
@@ -414,8 +433,8 @@ export const withinSide = (limit: SeenLimit, side: SideOf): SeenLimit => (link) 
 
 /** What somebody else may see of one door answer, with every unnamed client's name taken out; with a side, of that side only. */
 export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersCall, side?: SideOf): OthersAnswer {
-  const limit = side ? withinSide(seenLimit(db, choices), side) : seenLimit(db, choices);
   const states = statesFor(db);
+  const limit = side ? withinSide(seenLimit(db, choices, states), side) : seenLimit(db, choices, states);
   let answer: OthersAnswer;
   switch (call.tool) {
     case "find":

@@ -9,8 +9,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openChoices } from "../choices.ts";
-import { askForOthers, chooseSeen, chooseSourceSeen, withoutWords } from "../for-others.ts";
+import { doorAnswer } from "../check.ts";
+import { askForOthers, chooseSeen, chooseSourceSeen, seenLimit, withoutWords } from "../for-others.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
+import { hardlyShown, markPublic, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { holdEvidence, indexEvidence } from "../held.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
@@ -19,7 +21,7 @@ import { ask, type Conversation, type Engine } from "../model/chat.ts";
 import { forModel, MODEL_EDGES_MAX, MODEL_FACTS_MAX, TAKEN_IN_NOTE } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { planCopy } from "../public-copy.ts";
-import { addTranscript, holdRecording, noteProgram, releaseRecording, write } from "../record.ts";
+import { addDocument, addTranscript, holdRecording, noteProgram, releaseRecording, write } from "../record.ts";
 import { skillsFor } from "../skills.ts";
 import { edgeShown, stateOf, type PieceState } from "../state.ts";
 import { switchNow } from "../switch.ts";
@@ -186,6 +188,7 @@ function snapshotAllDoors(fixture: Fixture, dir = home) {
         ownerOpenFact: open(db, skillLink),
         publicCopy: planCopy(dir),
         bears: bears(db, "Port Logistics"),
+        doorAnswer: doorAnswer(db, MARKER_USES),
       };
     } finally {
       choices.close();
@@ -332,6 +335,22 @@ describe("doors × states table (rt-53)", () => {
           expect(snap.bears.transfers[0]).toMatchObject({ from: "Ledgerline", to: "Port Logistics", confirmed: false, takenIn: true });
         } else {
           expect(snap.bears).toEqual({ skill: "Port Logistics", answer: "unknown", transfers: [], held: 0 });
+        }
+      },
+    },
+    {
+      door: "answer check (doorAnswer)",
+      check(state, fixture, snap) {
+        if (state === "yes" || state === "gigradar") {
+          expect(snap.doorAnswer.say).toContain(MARKER_USES);
+          expect(snap.doorAnswer.say).not.toContain(TAKEN_IN_NOTE);
+          expect(snap.doorAnswer.links).toEqual([`sosia:evidence/${fixture.usesEvId}`]);
+        } else if (state === "taken_in") {
+          expect(snap.doorAnswer.say).toContain(MARKER_USES);
+          expect(snap.doorAnswer.say).toContain(TAKEN_IN_NOTE);
+          expect(snap.doorAnswer.links).toEqual([`sosia:evidence/${fixture.usesEvId}`]);
+        } else {
+          expect(snap.doorAnswer).toEqual({ say: "Let me check.", links: [] });
         }
       },
     },
@@ -621,7 +640,7 @@ describe("switched made-up GigRadar twin before and after upgrade (AC9)", () => 
 });
 
 describe("scale & isolation for the model (AC10, S5)", () => {
-  function buildWideJobTwin(): { skillId: number; jobId: number; totalFacts: number; totalEdges: number } {
+  function buildWideJobTwin(): { skillId: number; jobId: number; employerId: number; totalFacts: number; totalEdges: number } {
     const dbInit = createTwin(twinDbPath(home), "own");
     try {
       setMeta(dbInit, "owner_names", JSON.stringify([OWNER]));
@@ -636,34 +655,43 @@ describe("scale & isolation for the model (AC10, S5)", () => {
       const job = upsertCareerNode({ kind: "role", name: "Harbour Lead", ...yes }, on);
       const asked = upsertCareerNode({ kind: "skill", name: "Ledgerline", fluencyTier: "proficient", ...yes }, on);
       linkCareerNodes({ fromId: job.id, toId: firm.id, relation: "role_at", ...yes }, on);
-      linkCareerNodes({ fromId: job.id, toId: asked.id, relation: "uses_skill", ...yes }, on);
+      const askedJobEdge = linkCareerNodes({ fromId: job.id, toId: asked.id, relation: "uses_skill", ...yes }, on);
+      addCareerEvidence({ edgeId: askedJobEdge.id }, { sourceKind: "document", source: "cv.txt", passage: "Harbour Lead ran Ledgerline (asked-job-marker)" }, on);
+      const askedFirmEdge = linkCareerNodes({ fromId: firm.id, toId: asked.id, relation: "uses_skill", ...yes }, on);
+      addCareerEvidence({ edgeId: askedFirmEdge.id }, { sourceKind: "document", source: "cv.txt", passage: "Gullwing Ferries used Ledgerline (asked-firm-marker)" }, on);
 
       // Build 141 facts total (employer + 1 primary role + 1 asked skill + 55 sibling roles + 83 unrelated skills = 141)
-      // and >= 1,377 edges across the job and its facts.
+      // and >= 1,377 edges across the job and its facts, with distinctive edge evidence on unrelated taken_in edges.
       const siblingRoles: number[] = [];
       for (let i = 1; i <= 55; i += 1) {
         const r = upsertCareerNode({ kind: "role", name: `Berth Role ${i}`, ...yes }, on);
         siblingRoles.push(r.id);
-        linkCareerNodes({ fromId: r.id, toId: firm.id, relation: "role_at", ...yes }, on);
+        const roleFirmEdge = linkCareerNodes({ fromId: r.id, toId: firm.id, relation: "role_at", ...yes }, on);
+        addCareerEvidence({ edgeId: roleFirmEdge.id }, { sourceKind: "document", source: "cv.txt", passage: `Berth Role ${i} at Gullwing (berth-role-ev-${i})` }, on);
       }
       const otherSkills: number[] = [];
       for (let i = 1; i <= 83; i += 1) {
         const s = upsertCareerNode({ kind: "skill", name: `Unrelated Craft ${i}`, ...yes }, on);
         otherSkills.push(s.id);
-        linkCareerNodes({ fromId: job.id, toId: s.id, relation: "uses_skill", ...yes }, on);
+        const jobSkillEdge = linkCareerNodes({ fromId: job.id, toId: s.id, relation: "uses_skill" }, on);
+        logAutoAccept(db, `edge:${jobSkillEdge.id}`);
+        addCareerEvidence({ edgeId: jobSkillEdge.id }, { sourceKind: "document", source: "cv.txt", passage: `Unrelated Craft ${i} on Harbour Lead (unrelated-job-ev-${i})` }, on);
+        const firmSkillEdge = linkCareerNodes({ fromId: firm.id, toId: s.id, relation: "uses_skill" }, on);
+        logAutoAccept(db, `edge:${firmSkillEdge.id}`);
+        addCareerEvidence({ edgeId: firmSkillEdge.id }, { sourceKind: "document", source: "cv.txt", passage: `Unrelated Craft ${i} at Gullwing Ferries (unrelated-firm-ev-${i})` }, on);
         // Connect across sibling roles so total edges reach >= 1,377
-        for (let j = 0; j < 15; j += 1) {
+        for (let j = 0; j < 16; j += 1) {
           linkCareerNodes({ fromId: siblingRoles[(i + j) % siblingRoles.length]!, toId: s.id, relation: "uses_skill", ...yes }, on);
         }
       }
 
       const raw = resumeFacts(db, "Wanted: Ledgerline");
-      return { skillId: asked.id, jobId: job.id, totalFacts: raw.facts.length, totalEdges: raw.edges.length };
+      return { skillId: asked.id, jobId: job.id, employerId: firm.id, totalFacts: raw.facts.length, totalEdges: raw.edges.length };
     });
   }
 
-  it("caps facts at 50 and edges at 200, puts question-named facts first, and pulls no unrelated skills through one tie", () => {
-    const { jobId, totalFacts, totalEdges } = buildWideJobTwin();
+  it("caps facts at 50 and edges at 200, puts question-named facts first, and pulls no unrelated skills or edge evidence through one tie", () => {
+    const { jobId, employerId, totalFacts, totalEdges } = buildWideJobTwin();
     expect(totalFacts).toBe(141);
     expect(totalEdges).toBeGreaterThanOrEqual(1377);
 
@@ -684,13 +712,65 @@ describe("scale & isolation for the model (AC10, S5)", () => {
       const linkedPassages = openedJob.passages.filter((p) => p.text.startsWith("Linked:"));
       expect(linkedPassages.length).toBeLessThanOrEqual(MODEL_EDGES_MAX);
       expect(new Set(openedJob.passages.filter((p) => p.link.startsWith("sosia:fact/")).map((p) => p.link)).size).toBeLessThanOrEqual(MODEL_FACTS_MAX);
-      // Question-named skill comes first among linked lines, and no unrelated skills come through
+      // Question-named skill comes first among linked lines, and no unrelated skills or their edge evidence come through
       expect(linkedPassages[0]!.text).toContain("Ledgerline");
+      expect(JSON.stringify(openedJob)).toContain("asked-job-marker");
       expect(JSON.stringify(openedJob)).not.toContain("Unrelated Craft");
+      expect(JSON.stringify(openedJob)).not.toContain("unrelated-job-ev-");
+
+      // 3) Opening the employer directly with the question naming Ledgerline leaks zero unrelated edge evidence
+      const openedFirm = forModel({ tool: "open", result: open(db, `sosia:fact/${employerId}`), question: "Ledgerline" });
+      const firmLinked = openedFirm.passages.filter((p) => p.text.startsWith("Linked:"));
+      expect(firmLinked.length).toBeLessThanOrEqual(20);
+      expect(firmLinked[0]!.text).toContain("Ledgerline");
+      expect(JSON.stringify(openedFirm)).toContain("asked-firm-marker");
+      expect(JSON.stringify(openedFirm)).not.toContain("Unrelated Craft");
+      expect(JSON.stringify(openedFirm)).not.toContain("unrelated-firm-ev-");
     });
   });
 
-  it("enforces the 50-fact and 200-edge per-question cap across tool calls in chat ask()", async () => {
+  it("caps edge evidence passages when opening an employer with 250 unrelated taken_in skills carrying edge evidence", () => {
+    const dbInit = createTwin(twinDbPath(home), "own");
+    try {
+      setMeta(dbInit, "owner_names", JSON.stringify([OWNER]));
+    } finally {
+      dbInit.close();
+    }
+
+    const { employerId } = write(home, (db) => {
+      const on = { db, now: NOW };
+      const yes = { confirmationState: "owner_confirmed" as const };
+      const firm = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", ...yes }, on);
+      const asked = upsertCareerNode({ kind: "skill", name: "Ledgerline", fluencyTier: "proficient", ...yes }, on);
+      const askedEdge = linkCareerNodes({ fromId: firm.id, toId: asked.id, relation: "uses_skill", ...yes }, on);
+      addCareerEvidence({ edgeId: askedEdge.id }, { sourceKind: "document", source: "cv.txt", passage: "Gullwing Ferries ran Ledgerline (asked-edge-only)" }, on);
+      for (let i = 1; i <= 250; i += 1) {
+        const s = upsertCareerNode({ kind: "skill", name: `Side Skill ${i}`, ...yes }, on);
+        const edge = linkCareerNodes({ fromId: firm.id, toId: s.id, relation: "uses_skill" }, on);
+        logAutoAccept(db, `edge:${edge.id}`);
+        addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: "cv.txt", passage: `Side Skill ${i} marker (side-skill-ev-${i})` }, on);
+      }
+      return { employerId: firm.id };
+    });
+
+    read((db) => {
+      // With a question naming Ledgerline: only Ledgerline's edge evidence and Linked line come through (3 passages total).
+      const focused = forModel({ tool: "open", result: open(db, `sosia:fact/${employerId}`), question: "Where did I use Ledgerline?" });
+      expect(focused.passages).toHaveLength(3);
+      expect(JSON.stringify(focused)).toContain("asked-edge-only");
+      expect(JSON.stringify(focused)).not.toContain("side-skill-ev-");
+
+      // Without a question: capped at maxLinked (20) linked lines and at most 20 edge evidence passages, never 250.
+      const unfiltered = forModel({ tool: "open", result: open(db, `sosia:fact/${employerId}`) });
+      const linkedCount = unfiltered.passages.filter((p) => p.text.startsWith("Linked:")).length;
+      const evCount = unfiltered.passages.filter((p) => p.link.startsWith("sosia:evidence/")).length;
+      expect(linkedCount).toBe(20);
+      expect(evCount).toBeLessThanOrEqual(20);
+      expect(unfiltered.passages.length).toBeLessThanOrEqual(41);
+    });
+  });
+
+  it("enforces the 50-fact and 200-edge per-question cap across tool calls in chat ask() without leaking over-budget evidence", async () => {
     const { skillId, jobId } = buildWideJobTwin();
     const conversation: Conversation = {
       id: "rt53-cap",
@@ -699,6 +779,7 @@ describe("scale & isolation for the model (AC10, S5)", () => {
     };
     const seenFacts = new Set<string>();
     let seenLinked = 0;
+    const overBudgetEvPassages: string[] = [];
 
     const engine: Engine = {
       async *run({ tools }) {
@@ -710,9 +791,11 @@ describe("scale & isolation for the model (AC10, S5)", () => {
           }
         });
         for (const id of ids) {
+          const atCap = seenFacts.size >= MODEL_FACTS_MAX && !seenFacts.has(`sosia:fact/${id}`);
           const out = tools.open({ link: `sosia:fact/${id}` });
           if ("passages" in out) {
             for (const p of out.passages) {
+              if (atCap && p.link.startsWith("sosia:evidence/")) overBudgetEvPassages.push(p.text);
               if (p.link.startsWith("sosia:fact/")) seenFacts.add(p.link);
               if (p.text.startsWith("Linked:")) seenLinked += 1;
             }
@@ -729,5 +812,246 @@ describe("scale & isolation for the model (AC10, S5)", () => {
     expect(seenFacts.size).toBeLessThanOrEqual(MODEL_FACTS_MAX);
     expect(seenLinked).toBeLessThanOrEqual(MODEL_EDGES_MAX);
     expect(seenFacts.has(`sosia:fact/${skillId}`)).toBe(true);
+    expect(overBudgetEvPassages).toEqual([]);
+  });
+});
+
+describe("seventh door: hardlyShown, othersHardlyShown, and MCP twin_hardly_shown", () => {
+  interface HardlyFixture {
+    skillId: number;
+    employerId: number;
+    edgeId: number;
+    edgeEvId: number;
+    edgeEvLink: string;
+    resumeLink: string | null;
+  }
+
+  function buildHardlyShownTwin(
+    state: PieceState,
+    opts: { employerName?: string; withResume?: boolean; setAside?: boolean } = {},
+  ): HardlyFixture {
+    const dbInit = createTwin(twinDbPath(home), "own");
+    try {
+      setMeta(dbInit, "owner_names", JSON.stringify([OWNER]));
+    } finally {
+      dbInit.close();
+    }
+
+    let recordingId: number | null = null;
+    let source = "https://marlo.example/ferries";
+    if (state === "held") {
+      const added = addTranscript(home, { name: "Ferry dock notes.txt", text: `${OWNER}: ${PASSAGE_USES}.`, date: "2026-02-04" }, AT) as { id: number };
+      recordingId = added.id;
+      source = `sosia:recording/${recordingId}#turn=0`;
+    }
+
+    let resumeLink: string | null = null;
+    if (opts.withResume !== false) {
+      const doc = addDocument(home, { name: "resume.txt", text: "Marlo Quill\nHarbour safety and dispatch." }, AT);
+      resumeLink = doc.link;
+      read((db) => markPublic(home, db, doc.link, "resume"));
+    }
+
+    const fixture = write(home, (db) => {
+      const on = { db, now: NOW };
+      const yes = { confirmationState: "owner_confirmed" as const };
+      const employer = upsertCareerNode({ kind: "employer", name: opts.employerName ?? "Gullwing Ferries", ...yes }, on);
+      const skill = upsertCareerNode({ kind: "skill", name: "Ledgerline", fluencyTier: "working", ...yes }, on);
+      // Make Ledgerline strong via 3 independent owner/answer sources.
+      addCareerEvidence({ nodeId: skill.id }, { sourceKind: "owner", source: "owner-note-1", passage: "I have used Ledgerline for cargo logs.", ownerConfirmed: true }, on);
+      addCareerEvidence({ nodeId: skill.id }, { sourceKind: "owner", source: "owner-note-2", passage: "Ledgerline tracks every sailing.", ownerConfirmed: true }, on);
+      addCareerEvidence({ nodeId: skill.id }, { sourceKind: "answer", source: "answer-ledgerline", passage: "I rely on Ledgerline daily.", ownerConfirmed: true }, on);
+
+      const confirmed = state === "yes";
+      const edge = linkCareerNodes({ fromId: employer.id, toId: skill.id, relation: "uses_skill", ...(confirmed ? yes : {}) }, on);
+      // Attach site evidence to the edge so publicSources would pick it up if unfiltered.
+      const ev = addCareerEvidence({ edgeId: edge.id }, { sourceKind: "site", source, passage: PASSAGE_USES, stance: null }, on);
+      if (state === "denied") {
+        // Deny the edge while keeping the non-denying site evidence row to test denied-edge filtering thoroughly.
+        db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ?").run(NOW, edge.id);
+      }
+      if (state === "gigradar" || state === "held" || state === "denied") {
+        noteProgram(db, `sosia:edge/${edge.id}`, "gigradar");
+      }
+      if (state === "taken_in") {
+        logAutoAccept(db, `edge:${edge.id}`);
+      }
+      if (opts.setAside) {
+        db.prepare("INSERT INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, 1, ?)").run(ev.id, NOW);
+      }
+
+      holdEvidence(db);
+      indexEvidence(db);
+      return {
+        skillId: skill.id,
+        employerId: employer.id,
+        edgeId: edge.id,
+        edgeEvId: ev.id,
+        edgeEvLink: `sosia:evidence/${ev.id}`,
+        resumeLink,
+      };
+    });
+
+    if (state === "held" && recordingId !== null) {
+      holdRecording(home, recordingId);
+    }
+    letAllSee(home);
+    return fixture;
+  }
+
+  it.each(["waits", "denied", "held"] as const)(
+    "never exposes %s edge evidence in hardlyShown or othersHardlyShown (moments, shownIn, or publicSources)",
+    (state) => {
+      const fixture = buildHardlyShownTwin(state);
+      read((db) => {
+        expect(stateOf(db, { edgeId: fixture.edgeId }).state).toBe(state);
+        const owner = hardlyShown(db, readHardlyShown(home));
+        expect(owner.publicSources.map((s) => s.link)).not.toContain(fixture.edgeEvLink);
+        expect(JSON.stringify(owner.publicSources)).not.toContain("marlo.example");
+        const ownerSkill = owner.skills.find((s) => s.name === "Ledgerline")!;
+        expect(ownerSkill).toBeDefined();
+        expect(ownerSkill.shownIn).toEqual([]);
+        expect(ownerSkill.moments.map((m) => m.link)).not.toContain(fixture.edgeEvLink);
+
+        const choices = openChoices(home);
+        try {
+          const seen = seenLimit(db, choices);
+          expect(seen(fixture.edgeEvLink)).toBe("private");
+          const others = othersHardlyShown(db, readHardlyShown(home), { seen, words: true, clients: [], scrub: (t) => t });
+          const othersSkill = others.skills.find((s) => s.name === "Ledgerline")!;
+          expect(othersSkill).toBeDefined();
+          expect(othersSkill.shownIn).toEqual([]);
+          expect(othersSkill.moments.map((m) => m.link)).not.toContain(fixture.edgeEvLink);
+          expect(JSON.stringify(others)).not.toContain(fixture.edgeEvLink);
+        } finally {
+          choices.close();
+        }
+      });
+    },
+  );
+
+  it.each(["waits", "denied", "held"] as const)(
+    "does not let %s site edge evidence turn known: false into known: true",
+    (state) => {
+      buildHardlyShownTwin(state, { withResume: false });
+      read((db) => {
+        expect(hardlyShown(db, readHardlyShown(home)).known).toBe(false);
+        const choices = openChoices(home);
+        try {
+          expect(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), words: true, clients: [], scrub: (t) => t }).known).toBe(false);
+        } finally {
+          choices.close();
+        }
+      });
+    },
+  );
+
+  it("never exposes set-aside edge evidence in hardlyShown or othersHardlyShown", () => {
+    const fixture = buildHardlyShownTwin("yes", { setAside: true });
+    read((db) => {
+      const owner = hardlyShown(db, readHardlyShown(home));
+      expect(owner.publicSources.map((s) => s.link)).not.toContain(fixture.edgeEvLink);
+      const ownerSkill = owner.skills.find((s) => s.name === "Ledgerline")!;
+      expect(ownerSkill.shownIn).toEqual([]);
+      expect(ownerSkill.moments.map((m) => m.link)).not.toContain(fixture.edgeEvLink);
+
+      const choices = openChoices(home);
+      try {
+        const seen = seenLimit(db, choices);
+        expect(seen(fixture.edgeEvLink)).toBe("private");
+        const others = othersHardlyShown(db, readHardlyShown(home), { seen, words: true, clients: [], scrub: (t) => t });
+        const othersSkill = others.skills.find((s) => s.name === "Ledgerline")!;
+        expect(othersSkill.shownIn).toEqual([]);
+        expect(othersSkill.moments.map((m) => m.link)).not.toContain(fixture.edgeEvLink);
+      } finally {
+        choices.close();
+      }
+    });
+  });
+
+  it.each(["yes", "gigradar", "taken_in"] as const)(
+    "hides %s edge evidence in othersHardlyShown when employer Moorhen Press is private",
+    (state) => {
+      const fixture = buildHardlyShownTwin(state, { employerName: "Moorhen Press" });
+      read((db) => {
+        const choices = openChoices(home);
+        try {
+          chooseSeen(db, choices, `sosia:fact/${fixture.employerId}`, "private");
+          const seen = seenLimit(db, choices);
+          expect(seen(fixture.edgeEvLink)).toBe("private");
+          const others = othersHardlyShown(db, readHardlyShown(home), { seen, words: true, clients: [], scrub: (t) => t });
+          const othersSkill = others.skills.find((s) => s.name === "Ledgerline")!;
+          expect(othersSkill).toBeDefined();
+          expect(othersSkill.shownIn).toEqual([]);
+          expect(othersSkill.moments.map((m) => m.link)).not.toContain(fixture.edgeEvLink);
+          expect(JSON.stringify(others)).not.toContain(fixture.edgeEvLink);
+          expect(JSON.stringify(others)).not.toContain("Moorhen Press");
+        } finally {
+          choices.close();
+        }
+      });
+    },
+  );
+
+  it("marks taken_in edge evidence moments with takenIn: true while keeping yes/gigradar plain", () => {
+    for (const state of ["yes", "gigradar", "taken_in"] as const) {
+      fs.rmSync(home, { recursive: true, force: true });
+      const fixture = buildHardlyShownTwin(state);
+      read((db) => {
+        const owner = hardlyShown(db, readHardlyShown(home));
+        const ownerMoment = owner.skills.find((s) => s.name === "Ledgerline")!.moments.find((m) => m.link === fixture.edgeEvLink);
+        expect(ownerMoment).toBeDefined();
+        if (state === "taken_in") expect(ownerMoment!.takenIn).toBe(true);
+        else expect("takenIn" in ownerMoment!).toBe(false);
+
+        const choices = openChoices(home);
+        try {
+          const others = othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), words: true, clients: [], scrub: (t) => t });
+          const othersSkill = others.skills.find((s) => s.name === "Ledgerline")!;
+          expect(othersSkill.shownIn).toContain("site");
+          const othersMoment = othersSkill.moments.find((m) => m.link === fixture.edgeEvLink);
+          expect(othersMoment).toBeDefined();
+          if (state === "taken_in") expect(othersMoment!.takenIn).toBe(true);
+          else expect("takenIn" in othersMoment!).toBe(false);
+        } finally {
+          choices.close();
+        }
+      });
+    }
+  });
+
+  it("enforces edge-state and private-employer gates over MCP twin_hardly_shown", async () => {
+    const callTool = async (opts: Parameters<typeof buildServer>[2]) => {
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "rt53-hardly-test", version: "0" });
+      await Promise.all([buildServer(home, undefined, opts).connect(a), client.connect(b)]);
+      try {
+        const res = (await client.callTool({ name: "twin_hardly_shown", arguments: {} })) as { content: Array<{ text: string }> };
+        return JSON.parse(res.content[0]!.text);
+      } finally {
+        await client.close();
+      }
+    };
+
+    const waiting = buildHardlyShownTwin("waits");
+    const ownerWait = await callTool({});
+    expect(JSON.stringify(ownerWait)).not.toContain(waiting.edgeEvLink);
+    const othersWait = await callTool({ forOthers: true });
+    expect(JSON.stringify(othersWait)).not.toContain(waiting.edgeEvLink);
+    expect(othersWait.skills.find((s: { name: string }) => s.name === "Ledgerline").shownIn).toEqual([]);
+
+    fs.rmSync(home, { recursive: true, force: true });
+    const privateEmployer = buildHardlyShownTwin("yes", { employerName: "Moorhen Press" });
+    read((db) => {
+      const choices = openChoices(home);
+      try {
+        chooseSeen(db, choices, `sosia:fact/${privateEmployer.employerId}`, "private");
+      } finally {
+        choices.close();
+      }
+    });
+    const othersPrivate = await callTool({ forOthers: true });
+    expect(JSON.stringify(othersPrivate)).not.toContain(privateEmployer.edgeEvLink);
+    expect(othersPrivate.skills.find((s: { name: string }) => s.name === "Ledgerline").shownIn).toEqual([]);
   });
 });

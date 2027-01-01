@@ -17,6 +17,7 @@ import { COMMIT, commitKey } from "./commit-link.ts";
 import { removeCareerNode } from "./graph/store.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { assertTwin } from "./home.ts";
+import { TAKEN_IN_NOTE } from "./model/for-model.ts";
 import { find, open, prove } from "./twin.ts";
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
@@ -96,7 +97,7 @@ function linkText(db: DatabaseSync, source: DatabaseSync, link: string): string 
     link = `sosia:recording/${match[2]}#turn=${turn.seq}`;
   }
   const opened = open(db, link) as Record<string, unknown> | null;
-  if (!opened || opened.held || opened.withdrawn) return null;
+  if (!opened || opened.held || opened.withdrawn || opened.ownerOnly) return null;
   if ("fact" in opened) {
     const fact = opened.fact as { node: { name: string; summary: string | null }; evidence: Array<{ passage: string }> };
     return [fact.node.name, fact.node.summary ?? "", ...fact.evidence.map((item) => item.passage)].join(" \n ");
@@ -331,6 +332,6 @@ export function doorAnswer(db: DatabaseSync, question: string): TwinAnswer {
     if (!pieces.length) return DEFER;
     return { say: pieces.map((item) => item.says.replace(/[\s.]*$/, ".")).join(" "), links: pieces.map((item) => item.link) };
   }
-  const [hit] = find(db, question, { limit: 1 });
-  return hit ? { say: hit.text, links: [hit.link] } : DEFER;
+  const hit = find(db, question).find((item) => !item.ownerOnly);
+  return hit ? { say: hit.takenIn ? `${hit.text} ${TAKEN_IN_NOTE}` : hit.text, links: [hit.link] } : DEFER;
 }

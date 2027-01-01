@@ -13,7 +13,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { themes, type Moment } from "./connections.ts";
-import { evidenceHolds } from "./held.ts";
+import { evidenceHolds, evidenceSetAside } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { isSlideMark, slideNumbers } from "./material/slides.ts";
@@ -22,6 +22,7 @@ import { documentCopyOf, documentPageUrl, documentSourceIdentity, ownDocumentTex
 import { listSuggestions, suggest } from "./record.ts";
 import { documentHolds } from "./paper-held.ts";
 import { sourceHolds } from "./recording-hold.ts";
+import { edgesShown, statesFor } from "./state.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
 
@@ -172,12 +173,51 @@ interface PublicSource {
 const hasTable = (db: DatabaseSync, name: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
 const ownerOf = (target: string, skill: number | null): number | null => (target.startsWith("node:") ? Number(target.slice(5)) : skill);
 
+interface EdgeEvidenceFilter {
+  allowed: (evidenceId: number) => boolean;
+  takenIn: (evidenceId: number) => boolean;
+}
+
+/** Filters out set-aside evidence and edge evidence whose edge may not be shown to this reader, and identifies taken-in edge evidence. */
+function edgeEvidenceFilter(
+  db: DatabaseSync,
+  reader: "model" | "neighbour",
+  sees: ((link: string) => boolean) | undefined,
+  states: ReturnType<typeof statesFor>,
+): EdgeEvidenceFilter {
+  const aside = evidenceSetAside(db);
+  const edgeTargets = new Map<number, number>();
+  for (const row of db.prepare("SELECT id, target FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'").all() as Array<{ id: number; target: string }>) {
+    const edgeId = Number(row.target.slice(5));
+    if (Number.isInteger(edgeId)) edgeTargets.set(Number(row.id), edgeId);
+  }
+  let shows: ((edgeId: number) => boolean) | undefined;
+  const edgeOk = (edgeId: number): boolean => (shows ??= edgesShown(db, reader, sees, states))(edgeId);
+  return {
+    allowed(id) {
+      if (aside.has(id)) return false;
+      const edgeId = edgeTargets.get(id);
+      return edgeId === undefined ? true : edgeOk(edgeId);
+    },
+    takenIn(id) {
+      const edgeId = edgeTargets.get(id);
+      return edgeId !== undefined && states({ edgeId }).state === "taken_in";
+    },
+  };
+}
+
+const evidenceIdOf = (link: string): number | null => {
+  const match = /^sosia:evidence\/(\d+)$/.exec(link);
+  return match ? Number(match[1]) : null;
+};
+
 /**
  * The public sources on file: the newest LinkedIn export, documents the owner marked, and linkedin or site
  * evidence that is not held. An older export, or an older version of a web page, is what it said then, not a
  * second place to be shown.
  */
-function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: SideOf): PublicSource[] {
+function publicSources(db: DatabaseSync, choices: HardlyShownChoices, opts: { side?: SideOf; seen?: SeenLimit; edgeFilter: EdgeEvidenceFilter }): PublicSource[] {
+  const { side, seen, edgeFilter } = opts;
   const found: PublicSource[] = [];
   const byDocument = new Map<number, PublicSource>();
   const olderExports = new Set<number>();
@@ -231,7 +271,7 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: Sid
     .all() as Array<{ id: number; target: string; source: string; source_kind: string; passage: string; skill_id: number | null }>;
   const byEvidence = new Map<string, PublicSource>();
   for (const row of rows) {
-    if (holds(row) !== null || side?.(`sosia:evidence/${row.id}`) === "hidden") continue;
+    if (holds(row) !== null || !edgeFilter.allowed(row.id) || side?.(`sosia:evidence/${row.id}`) === "hidden") continue;
     const owner = ownerOf(row.target, row.skill_id);
     // Evidence read from a public document is shown there.
     const doc = /^sosia:document\/(\d+)/.exec(row.source);
@@ -249,6 +289,7 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: Sid
       continue;
     }
     if (row.source_kind !== "linkedin" && row.source_kind !== "site") continue;
+    if (seen && seen(`sosia:evidence/${row.id}`) === "private") continue;
     const key = `${row.source_kind}\u0000${row.source}`;
     let source = byEvidence.get(key);
     if (!source) {
@@ -297,7 +338,7 @@ export interface HardlyShownSkill {
   proof: number;
   level: string | null;
   /** What makes it strong: the moments behind it, each with a link that opens. */
-  moments: Moment[];
+  moments: Array<Moment & { takenIn?: true }>;
   sources: number;
   shownIn: SourceRef[];
   missingFrom: SourceRef[];
@@ -315,16 +356,42 @@ export interface HardlyShown {
 }
 
 /** Strong skills that a public source on file does not name. With no public source, it says it cannot know yet. */
-export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices, visible?: (link: string) => boolean, side?: SideOf): Pick<HardlyShown, "known" | "say" | "offer" | "publicSources" | "skills"> {
-  const sources = publicSources(db, choices, side);
+export function strongButHidden(
+  db: DatabaseSync,
+  choices: HardlyShownChoices,
+  visible?: (link: string) => boolean,
+  side?: SideOf,
+  opts?: { seen?: SeenLimit; states?: ReturnType<typeof statesFor> },
+): Pick<HardlyShown, "known" | "say" | "offer" | "publicSources" | "skills"> {
+  const states = opts?.states ?? statesFor(db);
+  const seen = opts?.seen;
+  const reader = seen ? "neighbour" : "model";
+  const edgeSees = seen
+    ? (link: string) => seen(link) !== "private" && (!side || inSight(side(link)))
+    : side
+      ? (link: string) => side(link) !== "hidden"
+      : undefined;
+  const edgeFilter = edgeEvidenceFilter(db, reader, edgeSees, states);
+  const sources = publicSources(db, choices, { ...(side && { side }), ...(seen && { seen }), edgeFilter });
   if (!sources.length) return { known: false, say: CANNOT_KNOW, offer: ADD_ONE, publicSources: [], skills: [] };
   const ref = (s: PublicSource): SourceRef => ({ link: s.link, kind: s.kind, name: s.name });
   const words = sources.map((s) => keyTokens(foldText(s.text)));
   const away = new Set(choices.shown);
   const skills: HardlyShownSkill[] = [];
-  const visibleMoments = visible ? new Map(themes(db, { visible }).map((t) => [t.link, t.moments])) : null;
+  const evAllowed = (filter: EdgeEvidenceFilter) => (link: string): boolean => {
+    const id = evidenceIdOf(link);
+    return id === null ? true : filter.allowed(id);
+  };
+  const baseAllowed = evAllowed(edgeFilter);
+  const momentFilter = !seen && side && visible ? edgeEvidenceFilter(db, "model", (link) => inSight(side(link)), states) : edgeFilter;
+  const momentAllowed = evAllowed(momentFilter);
+  const visibleMoments = visible ? new Map(themes(db, { visible: (link) => momentAllowed(link) && visible(link) }).map((t) => [t.link, t.moments])) : null;
+  const markMoment = (m: Moment): Moment & { takenIn?: true } => {
+    const id = evidenceIdOf(m.link);
+    return id !== null && edgeFilter.takenIn(id) ? { ...m, takenIn: true } : m;
+  };
   // What is hidden from this side counts for nothing here, not even to make a skill strong.
-  for (const theme of themes(db, side ? { visible: (link) => side(link) !== "hidden" } : {})) {
+  for (const theme of themes(db, { visible: side ? (link) => baseAllowed(link) && side(link) !== "hidden" : baseAllowed })) {
     if (theme.kind !== "skill" || !theme.strong || away.has(theme.link)) continue;
     const id = Number(theme.link.split("/")[1]);
     const name = keyTokens(foldText(theme.name));
@@ -332,7 +399,8 @@ export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices, v
     const missingFrom: SourceRef[] = [];
     sources.forEach((s, i) => (s.nodes.has(id) || names(words[i]!, name) ? shownIn : missingFrom).push(ref(s)));
     if (!missingFrom.length) continue;
-    skills.push({ link: theme.link, name: theme.name, proof: theme.proof, level: theme.level, moments: visibleMoments?.get(theme.link) ?? theme.moments, sources: theme.sources, shownIn, missingFrom });
+    const moments = (visibleMoments?.get(theme.link) ?? theme.moments).map(markMoment);
+    skills.push({ link: theme.link, name: theme.name, proof: theme.proof, level: theme.level, moments, sources: theme.sources, shownIn, missingFrom });
   }
   skills.sort((a, b) => b.missingFrom.length - a.missingFrom.length || b.sources - a.sources || a.name.localeCompare(b.name));
   return { known: true, say: null, offer: null, publicSources: sources.map(ref), skills };
@@ -481,7 +549,7 @@ export function suggestWord(home: string, db: DatabaseSync, word: string): "adde
 export interface OthersHardlyShown {
   known: boolean;
   say: string | null;
-  skills: Array<{ link: string; name: string; proof: number; shownIn: PublicKind[]; missingFrom: PublicKind[]; moments: Array<{ link: string; date: string | null }> }>;
+  skills: Array<{ link: string; name: string; proof: number; shownIn: PublicKind[]; missingFrom: PublicKind[]; moments: Array<{ link: string; date: string | null; takenIn?: true }> }>;
   /** Only with the "words" read; counted from public pieces only. */
   words?: Array<{ word: string; sources: number; from: string }>;
 }
@@ -494,9 +562,15 @@ export interface OthersHardlyShown {
 export function othersHardlyShown(
   db: DatabaseSync,
   choices: HardlyShownChoices,
-  look: { seen: SeenLimit; side?: SideOf; words: boolean; clients: readonly string[]; scrub: (text: string) => string },
+  look: { seen: SeenLimit; side?: SideOf; states?: ReturnType<typeof statesFor>; words: boolean; clients: readonly string[]; scrub: (text: string) => string },
 ): OthersHardlyShown {
-  const mine = strongButHidden(db, choices, (link) => look.seen(link) === "public" && (!look.side || inSight(look.side(link))), look.side);
+  const mine = strongButHidden(
+    db,
+    choices,
+    (link) => look.seen(link) === "public" && (!look.side || inSight(look.side(link))),
+    look.side,
+    { seen: look.seen, ...(look.states && { states: look.states }) },
+  );
   if (!mine.known) return { known: false, say: CANNOT_KNOW, skills: [] };
   const clientWords = new Set(look.clients.flatMap((c) => keyTokens(foldText(c))));
   const kinds = (refs: SourceRef[]) => [...new Set(refs.map((r) => r.kind))];
@@ -509,7 +583,9 @@ export function othersHardlyShown(
       proof: s.proof,
       shownIn: kinds(s.shownIn),
       missingFrom: kinds(s.missingFrom),
-      moments: s.moments.filter((m) => look.seen(m.link) === "public" && (!look.side || inSight(look.side(m.link)))).map((m) => ({ link: m.link, date: m.date })),
+      moments: s.moments
+        .filter((m) => look.seen(m.link) === "public" && (!look.side || inSight(look.side(m.link))))
+        .map((m) => ({ link: m.link, date: m.date, ...(m.takenIn ? { takenIn: true as const } : {}) })),
     }));
   const out: OthersHardlyShown = { known: true, say: null, skills };
   if (look.words) {

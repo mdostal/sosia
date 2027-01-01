@@ -165,15 +165,6 @@ function openPassages(result: OpenResult, limit?: SideOf, question?: string): Pa
     // `edgeShown` for the model, on what open() gave: a held or denied edge is not in it, and one that waits or leads to a withdrawn fact goes no further.
     const edges = result.fact.edges.filter((edge) => edge.state !== "waits" && edge.state !== "held" && edge.state !== "denied" && !edge.other.withdrawn);
     const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner"), date: null, ...ENTRY }];
-    const items: Array<{ item: EvidenceLike; takenIn: boolean }> = [
-      ...evidence.map((item) => ({ item, takenIn: false })),
-      ...versions.flatMap((version) => version.evidence.map((item) => ({ item, takenIn: false }))),
-      ...edges
-        .filter((edge) => !limit || limit(`sosia:fact/${edge.other.id}`) === "here")
-        .flatMap((edge) => edge.evidence.map((item) => ({ item, takenIn: edge.state === "taken_in" }))),
-    ];
-    const seen = new Set<number>();
-    for (const { item, takenIn } of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item, takenIn));
     // The facts it is linked to, each under its own link, so a side leaves out what is not in it.
     // Prefer an owner-confirmed or GigRadar edge over a taken-in edge to the same neighbour.
     const linked = new Map<number, (typeof edges)[number]>();
@@ -192,7 +183,18 @@ function openPassages(result: OpenResult, limit?: SideOf, question?: string): Pa
         chosen.sort((a, b) => Number(namedIn(question, b.other.name)) - Number(namedIn(question, a.other.name)));
       }
     }
-    for (const edge of chosen.slice(0, maxLinked)) {
+    const kept = chosen.slice(0, maxLinked);
+    // Gather edge evidence only from kept edges so filtered-out or capped ties cannot leak passages past S5.
+    const items: Array<{ item: EvidenceLike; takenIn: boolean }> = [
+      ...evidence.map((item) => ({ item, takenIn: false })),
+      ...versions.flatMap((version) => version.evidence.map((item) => ({ item, takenIn: false }))),
+      ...kept
+        .filter((edge) => !limit || limit(`sosia:fact/${edge.other.id}`) === "here")
+        .flatMap((edge) => edge.evidence.map((item) => ({ item, takenIn: edge.state === "taken_in" }))),
+    ];
+    const seen = new Set<number>();
+    for (const { item, takenIn } of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item, takenIn));
+    for (const edge of kept) {
       const [this_, other] = [`the ${node.kind} ${node.name}`, `the ${edge.other.kind} ${edge.other.name}`];
       const [from, to] = edge.fromId === node.id ? [this_, other] : [other, this_];
       const text = withTakenIn(`Linked: ${from} ${LINK_WORDS[edge.relation]} ${to}`, edge.state === "taken_in");
@@ -278,7 +280,12 @@ export interface QuestionBudget {
   edges: number;
 }
 export const createQuestionBudget = (): QuestionBudget => ({ facts: new Set(), edges: 0 });
-export function capForQuestion(out: ForModel, budget: QuestionBudget): ForModel {
+export function capForQuestion(out: ForModel, budget: QuestionBudget, tool?: DoorCall["tool"]): ForModel {
+  // When opening a fact past the per-question fact cap, drop its evidence and links too so they cannot bypass the budget.
+  const first = out.passages[0];
+  if (tool === "open" && first && first.link.startsWith("sosia:fact/") && !first.text.startsWith("Linked:") && !budget.facts.has(first.link) && budget.facts.size >= MODEL_FACTS_MAX) {
+    return { ...out, passages: [] };
+  }
   const passages: Passage[] = [];
   for (const passage of out.passages) {
     const isLinked = passage.text.startsWith("Linked:");
