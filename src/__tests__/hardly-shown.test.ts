@@ -279,6 +279,48 @@ describe("You talk about this often", () => {
     expect(held).toBe(WORD_SOURCES_MIN);
     expect(read(home, (db) => frequentWords(db, readHardlyShown(home)))).toEqual([]);
   });
+
+  it("keeps owner notes starting with 'By ' prose and notes when owner_names is unset, while excluding articles bylined by somebody else", () => {
+    // 1) Owner notes with a "By 2024 ..." sentence on line 2 are NOT dropped from frequentWords.
+    const home = twin({});
+    for (let i = 1; i <= WORD_SOURCES_MIN; i += 1) {
+      addDocument(home, {
+        name: `kiln-note-${i}.txt`,
+        text: `Kiln Controller Log ${i}\nBy 2024 we finished the copperplate kiln controller rewrite.\nMilestone ${i} passed thermal soak testing.`,
+      });
+    }
+    // Saved articles explicitly bylined by somebody else (when owner_names is configured) ARE excluded.
+    for (let i = 1; i <= WORD_SOURCES_MIN; i += 1) {
+      addDocument(home, {
+        name: `saved-article-${i}.txt`,
+        text: `Press Profile ${i}\nBy Rowan Hale\nRowan wrote about cyanotype etching for journal issue ${i}.`,
+      });
+    }
+    // Saved articles bylined by the owner themselves ARE kept.
+    for (let i = 1; i <= WORD_SOURCES_MIN; i += 1) {
+      addDocument(home, {
+        name: `own-article-${i}.txt`,
+        text: `Field Note ${i}\nBy ${OWNER}\nBuilt photopolymer plates for edition ${i}.`,
+      });
+    }
+
+    const words = read(home, (db) => frequentWords(db, readHardlyShown(home))).map((w) => w.word.toLowerCase());
+    expect(words).toContain("copperplate");
+    expect(words).toContain("photopolymer");
+    expect(words).not.toContain("cyanotype");
+
+    // 2) When owner_names is unset, notes starting with "By ..." are never dropped.
+    const unnamedHome = path.join(dir, `twin-unnamed-${Math.random().toString(36).slice(2)}`);
+    createTwin(twinDbPath(unnamedHome), "own").close();
+    for (let i = 1; i <= WORD_SOURCES_MIN; i += 1) {
+      addDocument(unnamedHome, {
+        name: `note-${i}.txt`,
+        text: `Note ${i}\nBy 2024 we finished the copperplate kiln controller rewrite.\nBy Rowan Hale\nSection ${i} summary.`,
+      });
+    }
+    const unnamedWords = read(unnamedHome, (db) => frequentWords(db, readHardlyShown(unnamedHome))).map((w) => w.word.toLowerCase());
+    expect(unnamedWords).toContain("copperplate");
+  });
 });
 
 describe("hardly_shown.became_true_without_a_yes (target 0)", () => {

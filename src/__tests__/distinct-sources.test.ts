@@ -221,6 +221,73 @@ describe("near-identical text rules and thresholds", () => {
       expect(distinctSources(db, [scanALink, scanBLink])).toBe(2);
     });
   });
+
+  it("collapses 25 tailored versions of the same resume (~80–95% shared) into 1 source", () => {
+    const home = freshHome();
+    const core = [
+      `${OWNER} — Systems Developer`,
+      "Experience at Gullwing Ferries building timetable dispatch services, harbour routing monitors, automated berth planners, and failover alert pipelines for coastal fleets.",
+      "Designed resilient telemetry collectors for marine boilers, pressure gauges, and fuel consumption ledgers across twelve seasonal crossings.",
+      "Maintained offline inspection checklists, dockside sync queues, and crew scheduling tables used daily by harbour masters and dispatch clerks.",
+      "Collaborated with vessel engineers on diagnostic log parsers, replayable incident timelines, and low-bandwidth shore radio summaries.",
+      "Education: BSc in Computer Systems, Harbour College. Open-source work on deterministic scheduling algorithms and compact binary log formats.",
+    ];
+    const links: string[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      const tailored = [
+        core[0]!,
+        `Target role ${i + 1}: Tailored application for Meridian Foundry Group ${i + 1} (${2020 + (i % 6)}-${String((i % 12) + 1).padStart(2, "0")}).`,
+        ...core.slice(1, 5),
+        `Highlight ${i + 1}: Delivered custom dispatch module delta${i} for shipyard division ${i + 1}.`,
+        core[5]!,
+      ].join("\n");
+      links.push(addDocument(home, { name: `resume-v${i + 1}.txt`, text: tailored }, { now: NOW }).link);
+    }
+
+    read(home, (db) => {
+      expect(distinctSources(db, links)).toBe(1);
+      const fams = new Set(familiesOf(db).values());
+      expect(fams.size).toBe(1);
+    });
+  });
+
+  it("groups equal-length chain A~B~C (70% and 60% overlap, A~C only 45%) without falsely merging split-overlap doc D", () => {
+    const home = freshHome();
+    // Build disjoint word blocks so 5-word runs are controlled cleanly:
+    // S1 (49 words = 45 runs), S2 (29 words = 25 runs), S3 (34 words = 30 runs),
+    // S4a (19 words = 15 runs), S4b (19 words = 15 runs), S5 (44 words = 40 runs), S6 (49 words = 45 runs).
+    // Join blocks with fresh separator markers so blocks have zero cross-block shared runs.
+    const block = (tag: string, runs: number) => makeWords(tag, runs + RUN_WORDS - 1);
+    const joinBlocks = (tag: string, parts: string[][]): string => {
+      const out: string[] = [];
+      for (let i = 0; i < parts.length; i += 1) {
+        if (i > 0) out.push(`${tag}sep${i}a`, `${tag}sep${i}b`, `${tag}sep${i}c`, `${tag}sep${i}d`);
+        out.push(...parts[i]!);
+      }
+      return out.join(" ");
+    };
+    const S1 = block("s1", 45);
+    const S2 = block("s2", 25);
+    const S3 = block("s3", 30);
+    const S4a = block("s4a", 15);
+    const S4b = block("s4b", 15);
+    const S5 = block("s5", 40);
+    const S6 = block("s6", 45);
+
+    // A: S1(45) + S2(25) + S3(30) => 100 block runs (+ 8 sep bridge runs each)
+    // B: S1(45) + S2(25) + S4a(15) + S4b(15) => shares 70/108 = 0.65 with A
+    // C: S1(45) + S4a(15) + S5(40) => shares 60/108 = 0.56 with B, only 45/108 = 0.42 with A
+    // D: S3(30) + S4a(15) + S4b(15) + S6(45) => shares 30 with A (<50%) and 30 with B (<50%), even though 60 with A∪B!
+    const a = addDocument(home, { name: "eq-a.txt", text: joinBlocks("a", [S1, S2, S3]) }, { now: NOW });
+    const b = addDocument(home, { name: "eq-b.txt", text: joinBlocks("b", [S1, S2, S4a, S4b]) }, { now: NOW });
+    const c = addDocument(home, { name: "eq-c.txt", text: joinBlocks("c", [S1, S4a, S5]) }, { now: NOW });
+    const d = addDocument(home, { name: "eq-d.txt", text: joinBlocks("d", [S3, S4a, S4b, S6]) }, { now: NOW });
+
+    read(home, (db) => {
+      expect(distinctSources(db, [a.link, b.link, c.link])).toBe(1);
+      expect(distinctSources(db, [a.link, b.link, c.link, d.link])).toBe(2);
+    });
+  });
 });
 
 describe("pages, downloads, LinkedIn, copies and recordings", () => {
@@ -250,6 +317,22 @@ describe("pages, downloads, LinkedIn, copies and recordings", () => {
     read(home, (db) => {
       expect(distinctSources(db, [longPage.link, longDownload.link])).toBe(1);
       expect(distinctSources(db, ["https://ledgerline.example/architecture#notes", longDownload.link])).toBe(1);
+      // Case-insensitive URL scheme and surrounding whitespace normalize identically.
+      expect(
+        distinctSources(db, [
+          "HTTPS://Ledgerline.Example/architecture",
+          " https://ledgerline.example/architecture ",
+          "https://ledgerline.example/architecture",
+          longPage.link,
+        ]),
+      ).toBe(1);
+      expect(
+        distinctSources(db, [
+          "HTTPS://Example.com/post",
+          " https://example.com/post ",
+          "https://example.com/post",
+        ]),
+      ).toBe(1);
     });
   });
 
@@ -485,29 +568,31 @@ describe("consistency across job card, map, hardly shown and spans", () => {
 });
 
 describe("forget hygiene, template safety and performance", () => {
-  it("invalidates cache on forget and retains nothing of a forgotten paper's text in memory", () => {
+  it("invalidates cache eagerly on forget and retains nothing of a forgotten paper's text or page URL in memory", async () => {
     const home = freshHome();
-    const addForgotten = (): { link: string; hash: string } => {
+    const addForgotten = async (): Promise<{ link: string; hash: string }> => {
       const sentinel = ["quince", "blossom", "forget", "sentinel", "987654"].join("");
+      const urlHost = ["quince", "blossom", "forgotten", "host"].join("-");
       const text = `${sentinel} ${makeWords("fg", 60).join(" ")}`;
-      const doc = addDocument(home, { name: "forget-me.txt", text }, { now: NOW });
-      const hash = read(home, (db) => (db.prepare("SELECT hash FROM documents WHERE id = ?").get(doc.id) as { hash: string }).hash);
-      return { link: doc.link, hash };
+      const page = await addPage(home, `https://${urlHost}.example/secret-path`, {
+        request: fakePageFetch(`<html><body><p>${text}</p></body></html>`),
+        lookup: async () => PUBLIC_IP,
+        now: NOW,
+      });
+      const hash = read(home, (db) => (db.prepare("SELECT hash FROM documents WHERE id = ?").get(page.id) as { hash: string }).hash);
+      return { link: page.link, hash };
     };
-    const { link: forgottenLink, hash: forgottenHash } = addForgotten();
+    const { link: forgottenLink, hash: forgottenHash } = await addForgotten();
 
     read(home, (db) => {
       expect(familiesOf(db).has(forgottenHash)).toBe(true);
       expect(distinctSources(db, [forgottenLink])).toBe(1);
     });
 
+    // Forget clears the distinct-sources cache eagerly (no follow-up familiesOf call needed to evict pageUrlToFamily).
     forget(home, forgottenLink);
 
-    read(home, (db) => {
-      expect(familiesOf(db).has(forgottenHash)).toBe(false);
-    });
-
-    // Force GC and take a heap snapshot BEFORE constructing the search needle so the needle itself isn't on the stack.
+    // Force GC and take a heap snapshot BEFORE constructing the search needles so the needles aren't on the stack.
     v8.setFlagsFromString("--expose-gc");
     const gc = vm.runInNewContext("gc") as () => void;
     gc();
@@ -518,32 +603,57 @@ describe("forget hygiene, template safety and performance", () => {
     for (let chunk = snapshot.read() as string | null; chunk !== null; chunk = snapshot.read() as string | null) {
       chunks.push(chunk);
     }
-    const needle = ["quince", "blossom", "forget", "sentinel", "987654"].join("");
-    let found = false;
+    const textNeedle = ["quince", "blossom", "forget", "sentinel", "987654"].join("");
+    const urlNeedle = ["quince", "blossom", "forgotten", "host"].join("-");
+    let foundText = false;
+    let foundUrl = false;
     let tail = "";
+    const keep = Math.max(textNeedle.length, urlNeedle.length);
     for (const chunk of chunks) {
       const window = tail + chunk;
-      if (window.includes(needle)) {
-        found = true;
-        break;
-      }
-      tail = window.slice(-needle.length);
+      if (window.includes(textNeedle)) foundText = true;
+      if (window.includes(urlNeedle)) foundUrl = true;
+      if (foundText && foundUrl) break;
+      tail = window.slice(-keep);
     }
-    expect(found).toBe(false);
+    expect(foundText).toBe(false);
+    expect(foundUrl).toBe(false);
+
+    read(home, (db) => {
+      expect(familiesOf(db).has(forgottenHash)).toBe(false);
+    });
   });
 
   it("does not collapse 50 papers from one template into one giant family", () => {
     const home = freshHome();
-    // 60 words of shared invoice boilerplate + 35 unique words per invoice.
-    const template = makeWords("invtpl", 60).join(" ");
+    // Shared invoice header (25 words) + footer (25 words) = 42 boilerplate runs, plus 70 unique words per invoice
+    // (boilerplate < 50% so invoices stay distinct and prune the template across >20 families).
+    // Also add 2 shorter invoices and 2 invoices with a minor coincidental phrase whose raw overlap >= 50%
+    // to verify boilerplate pruning prevents false merges once the template is pruned.
+    const header = makeWords("invhdr", 25).join(" ");
+    const footer = makeWords("invftr", 25).join(" ");
     const links: string[] = [];
     write(home, (db) => {
       const insert = db.prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, NULL, ?, ?)");
       for (let i = 0; i < 50; i += 1) {
-        const text = `${template} ${makeWords(`inv${i}x`, 35).join(" ")}`;
+        const text = `${header} ${makeWords(`inv${i}x`, 70).join(" ")} ${footer}`;
         const hash = createHash("sha256").update(text).digest("hex");
         const id = Number(insert.run(`invoice-${i}.txt`, hash, text, NOW).lastInsertRowid);
         links.push(`sosia:document/${id}`);
+      }
+      // 2 shorter invoices (raw overlap with boilerplate 42/76 = 55% >= 50%, but non-boilerplate < 40 runs).
+      for (let i = 0; i < 2; i += 1) {
+        const text = `${header} ${makeWords(`shortinv${i}`, 30).join(" ")} ${footer}`;
+        const hash = createHash("sha256").update(text).digest("hex");
+        links.push(`sosia:document/${Number(insert.run(`short-invoice-${i}.txt`, hash, text, NOW).lastInsertRowid)}`);
+      }
+      // 2 invoices sharing template (42 runs) + 14-word coincidental phrase (10 runs) + 46 unique words
+      // (raw overlap 52/102 = 51% >= 50%, but non-boilerplate overlap is 10/60 = 17% < 50%).
+      const phrase = makeWords("coinc", 14).join(" ");
+      for (let i = 0; i < 2; i += 1) {
+        const text = `${header} ${phrase} ${makeWords(`pairinv${i}`, 46).join(" ")} ${footer}`;
+        const hash = createHash("sha256").update(text).digest("hex");
+        links.push(`sosia:document/${Number(insert.run(`phrase-invoice-${i}.txt`, hash, text, NOW).lastInsertRowid)}`);
       }
     });
 
@@ -553,18 +663,19 @@ describe("forget hygiene, template safety and performance", () => {
       for (const fam of fams.values()) counts.set(fam, (counts.get(fam) ?? 0) + 1);
       const largest = Math.max(...counts.values());
       expect(largest).toBe(1);
-      expect(distinctSources(db, links)).toBe(50);
+      expect(distinctSources(db, links)).toBe(54);
     });
   });
 
   it("does not collapse 600 papers from one template into a family of everything and finishes within 1 s", () => {
     const home = freshHome();
-    const template = makeWords("alltpl", 60).join(" ");
+    const header = makeWords("allhdr", 25).join(" ");
+    const footer = makeWords("allftr", 25).join(" ");
     const links: string[] = [];
     write(home, (db) => {
       const insert = db.prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, NULL, ?, ?)");
       for (let i = 0; i < 600; i += 1) {
-        const text = `${template} ${makeWords(`one${i}z`, 45).join(" ")}`;
+        const text = `${header} ${makeWords(`one${i}z`, 70).join(" ")} ${footer}`;
         const hash = createHash("sha256").update(text).digest("hex");
         const id = Number(insert.run(`template-${i}.txt`, hash, text, NOW).lastInsertRowid);
         links.push(`sosia:document/${id}`);
@@ -585,15 +696,16 @@ describe("forget hygiene, template safety and performance", () => {
 
   it("counts 600 made-up papers (including 50 template papers) in at most 1 s, and a second call hits cache without recomputing", () => {
     const home = freshHome();
-    const template = makeWords("tmpl600", 60).join(" ");
+    const header = makeWords("tmpl600h", 25).join(" ");
+    const footer = makeWords("tmpl600f", 25).join(" ");
     const { a: pairA, b: pairB } = pairWithSharedRuns("tailored600", 120, 90);
     const links: string[] = [];
 
     write(home, (db) => {
       const insert = db.prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, NULL, ?, ?)");
-      // 50 template papers
+      // 50 template papers (shared header + footer + distinct body)
       for (let i = 0; i < 50; i += 1) {
-        const text = `${template} ${makeWords(`t${i}q`, 45).join(" ")}`;
+        const text = `${header} ${makeWords(`t${i}q`, 70).join(" ")} ${footer}`;
         const hash = createHash("sha256").update(text).digest("hex");
         links.push(`sosia:document/${Number(insert.run(`tpl-${i}.txt`, hash, text, NOW).lastInsertRowid)}`);
       }

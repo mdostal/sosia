@@ -32,15 +32,17 @@ export const MIN_SHARED_RUNS = 0.5;
 export const MIN_RUNS_FOR_SIMILARITY = 40;
 
 /**
- * Template guard: a 5-word run appearing in more than this many distinct-text papers is
- * treated as shared boilerplate/template text (e.g. invoices, letterheads) rather than
- * evidence of a single source, preventing both O(n^2) blowups and giant template families.
+ * Template guard: a 5-word run appearing in more than this many distinct unmerged families
+ * is treated as shared boilerplate/template text (e.g. invoices, letterheads) rather than
+ * evidence of a single source, preventing both O(n^2) blowups and giant template families
+ * while allowing arbitrarily many tailored versions of one paper to stay in one family.
  */
 export const MAX_SHINGLE_DOCS = 20;
 
 const MAX_CACHED_TWINS = 32;
 const DOCUMENT_LINK = /^sosia:document\/(\d+)$/;
 const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
+const HTTP_URL = /^https?:\/\//i;
 const ASCII_ONLY = /^[\x00-\x7f]*$/;
 const ASCII_TOKEN = /\.?[a-z0-9][a-z0-9+#.]*/g;
 
@@ -68,6 +70,15 @@ let hits = 0;
 /** Read-only counters for verifying cache hits without recomputation in tests. */
 export function distinctSourcesStats(): { computes: number; hits: number } {
   return { computes, hits };
+}
+
+/** Drops any cached source-family map for this twin so nothing (not even page URLs) lingers after forget(). */
+export function clearDistinctSourcesCache(db: DatabaseSync): void {
+  cacheByDb.delete(db);
+  if (hasTable(db, "twin_meta")) {
+    const twinId = getMeta(db, "twin_id");
+    if (twinId) cacheByTwin.delete(twinId);
+  }
 }
 
 const hasTable = (db: DatabaseSync, table: string): boolean =>
@@ -260,17 +271,16 @@ function computeFamilies(db: DatabaseSync, print: string, metaRows: readonly Met
     }
   }
 
-  // Rule 3: near-identical text via 5-word runs (shingles) and an inverted index.
+  // Rule 3: near-identical text via 5-word runs (shingles) and an inverted index
+  // keyed by union-find family representatives (at most one posting per family per run,
+  // pruning runs appearing in more than MAX_SHINGLE_DOCS distinct unmerged families).
   // Exact-text duplicates were already deduplicated into `uniqueTextDocs`.
   if (uniqueTextDocs.length >= 2) {
     const wordIds = new Map<string, number>();
     let nextWordId = 1;
-    // Posting list encoding: single doc -> number, 2..MAX_SHINGLE_DOCS -> number[], >MAX_SHINGLE_DOCS -> null (template/common).
-    const inverted = new Map<number, number | number[] | null>();
     const eligibleDocIdx: number[] = [];
     const eligibleShingles: Float64Array[] = [];
     const eligibleRawRuns: number[] = [];
-    let hasCommonShingles = false;
 
     for (let u = 0; u < uniqueTextDocs.length; u += 1) {
       const docIdx = uniqueTextDocs[u]!;
@@ -295,70 +305,204 @@ function computeFamilies(db: DatabaseSync, print: string, metaRows: readonly Met
       }
       if (runs.size < MIN_RUNS_FOR_SIMILARITY) continue;
 
-      const slot = eligibleDocIdx.length;
       eligibleDocIdx.push(docIdx);
       eligibleRawRuns.push(runs.size);
       const arr = new Float64Array(runs.size);
       let pos = 0;
-      for (const h of runs) {
-        arr[pos++] = h;
-        const existing = inverted.get(h);
-        if (existing === undefined) {
-          inverted.set(h, slot);
-        } else if (existing === null) {
-          // Already marked as common template boilerplate.
-        } else if (typeof existing === "number") {
-          inverted.set(h, [existing, slot]);
-        } else if (existing.length < MAX_SHINGLE_DOCS) {
-          existing.push(slot);
-        } else {
-          inverted.set(h, null);
-          hasCommonShingles = true;
-        }
-      }
+      for (const h of runs) arr[pos++] = h;
       eligibleShingles.push(arr);
     }
 
     const m = eligibleDocIdx.length;
     if (m >= 2) {
-      const effectiveRuns = new Int32Array(m);
-      if (hasCommonShingles) {
-        for (let s = 0; s < m; s += 1) {
-          const arr = eligibleShingles[s]!;
-          let common = 0;
-          for (let k = 0; k < arr.length; k += 1) {
-            if (inverted.get(arr[k]!) === null) common += 1;
-          }
-          effectiveRuns[s] = eligibleRawRuns[s]! - common;
-        }
-      } else {
-        for (let s = 0; s < m; s += 1) effectiveRuns[s] = eligibleRawRuns[s]!;
-      }
+      // Process longer papers first (tie-broken by ascending docIdx) so distinct template docs
+      // prune shared boilerplate before shorter docs are compared, and long containers become
+      // initial representatives for shorter excerpts.
+      const order = new Int32Array(m);
+      for (let s = 0; s < m; s += 1) order[s] = s;
+      order.sort((a, b) => eligibleRawRuns[b]! - eligibleRawRuns[a]! || eligibleDocIdx[a]! - eligibleDocIdx[b]!);
 
-      const shared = new Map<number, number>();
-      for (const postings of inverted.values()) {
-        if (postings === null || typeof postings === "number") continue;
-        const len = postings.length;
-        for (let i = 0; i < len; i += 1) {
-          const a = postings[i]!;
-          if (effectiveRuns[a]! < MIN_RUNS_FOR_SIMILARITY) continue;
-          const rowBase = a * m;
-          for (let j = i + 1; j < len; j += 1) {
-            const b = postings[j]!;
-            if (effectiveRuns[b]! < MIN_RUNS_FOR_SIMILARITY) continue;
-            const key = rowBase + b;
-            shared.set(key, (shared.get(key) ?? 0) + 1);
+      // Posting list encoding per shingle hash: single family root -> number,
+      // 2..MAX_SHINGLE_DOCS distinct unmerged families -> number[],
+      // >MAX_SHINGLE_DOCS distinct unmerged families -> null (shared template boilerplate).
+      const inverted = new Map<number, number | number[] | null>();
+      const familyMembers = new Map<number, number[]>();
+      const familyMinRuns = new Int32Array(n);
+      familyMinRuns.fill(0x7fffffff);
+      const seenRunStamp = new Int32Array(n);
+      let stamp = 0;
+      let hasPruned = false;
+
+      const addMemberToFamily = (root: number, slot: number): void => {
+        let members = familyMembers.get(root);
+        if (!members) {
+          members = [slot];
+          familyMembers.set(root, members);
+        } else {
+          members.push(slot);
+        }
+        const raw = eligibleRawRuns[slot]!;
+        if (raw < familyMinRuns[root]!) familyMinRuns[root] = raw;
+      };
+
+      const mergeFamilyLists = (oldRoot: number, newRoot: number): void => {
+        if (oldRoot === newRoot) return;
+        const oldMembers = familyMembers.get(oldRoot);
+        if (oldMembers) {
+          const target = familyMembers.get(newRoot);
+          if (!target) {
+            familyMembers.set(newRoot, oldMembers);
+          } else {
+            for (let k = 0; k < oldMembers.length; k += 1) target.push(oldMembers[k]!);
+          }
+          familyMembers.delete(oldRoot);
+        }
+        if (familyMinRuns[oldRoot]! < familyMinRuns[newRoot]!) {
+          familyMinRuns[newRoot] = familyMinRuns[oldRoot]!;
+        }
+      };
+
+      const indexDocUnderFamily = (arr: Float64Array, famRoot: number): void => {
+        for (let k = 0; k < arr.length; k += 1) {
+          const h = arr[k]!;
+          const existing = inverted.get(h);
+          if (existing === undefined) {
+            inverted.set(h, famRoot);
+          } else if (existing === null) {
+            // Already marked as cross-family template boilerplate.
+          } else if (typeof existing === "number") {
+            const rp = find(existing);
+            if (rp === famRoot) {
+              if (existing !== rp) inverted.set(h, rp);
+            } else {
+              inverted.set(h, [rp, famRoot]);
+            }
+          } else {
+            let alreadyPresent = false;
+            for (let p = 0; p < existing.length; p += 1) {
+              const rp = find(existing[p]!);
+              existing[p] = rp;
+              if (rp === famRoot) {
+                alreadyPresent = true;
+                break;
+              }
+            }
+            if (alreadyPresent) continue;
+            if (existing.length < MAX_SHINGLE_DOCS) {
+              existing.push(famRoot);
+            } else {
+              // Compact duplicates created by earlier family merges before deciding to prune.
+              const compacted: number[] = [];
+              for (let p = 0; p < existing.length; p += 1) {
+                const rp = find(existing[p]!);
+                if (!compacted.includes(rp)) compacted.push(rp);
+              }
+              if (compacted.includes(famRoot)) {
+                inverted.set(h, compacted.length === 1 ? compacted[0]! : compacted);
+              } else if (compacted.length < MAX_SHINGLE_DOCS) {
+                compacted.push(famRoot);
+                inverted.set(h, compacted);
+              } else {
+                inverted.set(h, null);
+                hasPruned = true;
+              }
+            }
           }
         }
-      }
+      };
 
-      for (const [pairKey, count] of shared) {
-        const a = Math.floor(pairKey / m);
-        const b = pairKey - a * m;
-        const shorter = Math.min(effectiveRuns[a]!, effectiveRuns[b]!);
-        if (shorter >= MIN_RUNS_FOR_SIMILARITY && count / shorter >= MIN_SHARED_RUNS) {
-          union(eligibleDocIdx[a]!, eligibleDocIdx[b]!);
+      for (let idx = 0; idx < m; idx += 1) {
+        const slot = order[idx]!;
+        const docIdx = eligibleDocIdx[slot]!;
+        const arr = eligibleShingles[slot]!;
+        let myRoot = find(docIdx);
+
+        // Tally shared non-pruned runs against existing families.
+        const familyShared = new Map<number, number>();
+        let effRuns = 0;
+        for (let k = 0; k < arr.length; k += 1) {
+          const posting = inverted.get(arr[k]!);
+          if (posting === null) continue;
+          effRuns += 1;
+          if (posting === undefined) continue;
+          if (typeof posting === "number") {
+            const rf = find(posting);
+            if (rf !== myRoot) familyShared.set(rf, (familyShared.get(rf) ?? 0) + 1);
+          } else {
+            stamp += 1;
+            if (stamp === 0x7fffffff) {
+              seenRunStamp.fill(0);
+              stamp = 1;
+            }
+            for (let p = 0; p < posting.length; p += 1) {
+              const rf = find(posting[p]!);
+              if (rf === myRoot || seenRunStamp[rf] === stamp) continue;
+              seenRunStamp[rf] = stamp;
+              familyShared.set(rf, (familyShared.get(rf) ?? 0) + 1);
+            }
+          }
         }
+
+        if (effRuns < MIN_RUNS_FOR_SIMILARITY) continue;
+
+        // Verify candidate families with exact per-document non-pruned overlap so
+        // split overlap across different members of a family never causes a false merge.
+        let iSet: Set<number> | null = null;
+        const matchedRoots: number[] = [];
+        for (const [candRoot, upperBound] of familyShared) {
+          const minShorter = hasPruned ? MIN_RUNS_FOR_SIMILARITY : Math.min(effRuns, familyMinRuns[candRoot]!);
+          if (upperBound < MIN_SHARED_RUNS * minShorter) continue;
+          const members = familyMembers.get(candRoot);
+          if (!members) continue;
+          if (iSet === null) {
+            iSet = new Set<number>();
+            for (let k = 0; k < arr.length; k += 1) {
+              const h = arr[k]!;
+              if (!hasPruned || inverted.get(h) !== null) iSet.add(h);
+            }
+          }
+          for (let j = 0; j < members.length; j += 1) {
+            const memberSlot = members[j]!;
+            const mArr = eligibleShingles[memberSlot]!;
+            let sharedCount = 0;
+            let effM = 0;
+            if (hasPruned) {
+              for (let k = 0; k < mArr.length; k += 1) {
+                const h = mArr[k]!;
+                if (inverted.get(h) === null) continue;
+                effM += 1;
+                if (iSet.has(h)) sharedCount += 1;
+              }
+            } else {
+              effM = mArr.length;
+              for (let k = 0; k < mArr.length; k += 1) {
+                if (iSet.has(mArr[k]!)) sharedCount += 1;
+              }
+            }
+            const shorter = Math.min(effRuns, effM);
+            if (shorter >= MIN_RUNS_FOR_SIMILARITY && sharedCount / shorter >= MIN_SHARED_RUNS) {
+              matchedRoots.push(candRoot);
+              break;
+            }
+          }
+        }
+
+        if (matchedRoots.length > 0) {
+          for (let j = 0; j < matchedRoots.length; j += 1) {
+            const prevMy = find(docIdx);
+            const prevCand = find(matchedRoots[j]!);
+            if (prevMy === prevCand) continue;
+            union(prevMy, prevCand);
+            const nextRoot = find(docIdx);
+            mergeFamilyLists(prevMy, nextRoot);
+            mergeFamilyLists(prevCand, nextRoot);
+          }
+          myRoot = find(docIdx);
+        }
+
+        addMemberToFamily(myRoot, slot);
+        // Index only runs not already present for this family (shared runs stay at 1 posting).
+        indexDocUnderFamily(arr, myRoot);
       }
     }
   }
@@ -462,7 +606,7 @@ export function sourceKeyOf(db: DatabaseSync): (source: string, sourceKind?: str
       return fam !== null ? `family:${fam}` : "linkedin";
     }
     const cut = source.indexOf("#");
-    const plain = cut < 0 ? source : source.slice(0, cut);
+    const plain = (cut < 0 ? source : source.slice(0, cut)).trim();
     if (plain === "linkedin" || plain.startsWith("linkedin:")) {
       const fam = getCached().linkedinFamily;
       return fam !== null ? `family:${fam}` : "linkedin";
@@ -472,7 +616,7 @@ export function sourceKeyOf(db: DatabaseSync): (source: string, sourceKind?: str
       const fam = getCached().docIdToFamily.get(Number(doc[1]));
       return fam !== undefined ? `family:${fam}` : plain;
     }
-    if (plain.startsWith("https://") || plain.startsWith("http://")) {
+    if (HTTP_URL.test(plain)) {
       const norm = normalizePageUrl(plain);
       const fam = getCached().pageUrlToFamily.get(norm);
       return fam !== undefined ? `family:${fam}` : norm;
