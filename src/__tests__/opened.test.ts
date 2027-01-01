@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
+import { answerQuestion } from "../card-questions.ts";
 import { careerCards } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
@@ -480,6 +481,292 @@ describe("opened(db, id)", () => {
     expect(readTwin(home, (db) => opened(db, 999999))).toBeNull();
     expect(readTwin(home, (db) => opened(db, 0))).toBeNull();
     expect(readTwin(home, (db) => opened(db, -3))).toBeNull();
+  });
+
+  it("treats cross-employer unscoped waiting ties and multi-stay role ties as ambiguous, and enforces to.employer on orphan roles", () => {
+    const home = freshTwin();
+    const doc = addDocument(home, { name: "cv.txt", text: "Software Engineer at Acme and Globex; Go, Rust, Zig." }, AT);
+    const secretDoc = addDocument(home, { name: "secret.txt", text: "Secret firm role Specialist." }, AT);
+    const ids = write(home, (db) => {
+      const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+      const acme = upsertCareerNode({ kind: "employer", name: "Acme", ...yes }, on);
+      const globex = upsertCareerNode({ kind: "employer", name: "Globex", ...yes }, on);
+      const acmeRole = upsertCareerNode({ kind: "role", identityKey: "se-acme", name: "Software Engineer", validFrom: "2018", ...yes }, on);
+      const globexRole = upsertCareerNode({ kind: "role", identityKey: "se-globex", name: "Software Engineer", validFrom: "2020", ...yes }, on);
+      const orphanRole = upsertCareerNode({ kind: "role", identityKey: "se-orphan", name: "Software Engineer", ...yes }, on);
+      const acmeProj = upsertCareerNode({ kind: "project", identityKey: "atlas-acme", name: "Atlas", ...yes }, on);
+      const globexProj = upsertCareerNode({ kind: "project", identityKey: "atlas-globex", name: "Atlas", ...yes }, on);
+      const stay1 = upsertCareerNode({ kind: "role", identityKey: "cart-2012", name: "Cartographer", validFrom: "2012-09", ...yes }, on);
+      const stay2 = upsertCareerNode({ kind: "role", identityKey: "cart-2018", name: "Cartographer", validFrom: "2018-01", ...yes }, on);
+      const publicSpec = upsertCareerNode({ kind: "role", identityKey: "spec-public", name: "Specialist", ...yes }, on);
+      const heldSpec = upsertCareerNode({ kind: "role", identityKey: "spec-held", name: "Specialist" }, on);
+
+      for (const e of [
+        linkCareerNodes({ fromId: acmeRole.id, toId: acme.id, relation: "role_at", ...yes }, on),
+        linkCareerNodes({ fromId: globexRole.id, toId: globex.id, relation: "role_at", ...yes }, on),
+        linkCareerNodes({ fromId: acmeProj.id, toId: acme.id, relation: "part_of", ...yes }, on),
+        linkCareerNodes({ fromId: globexProj.id, toId: globex.id, relation: "part_of", ...yes }, on),
+        linkCareerNodes({ fromId: stay1.id, toId: acme.id, relation: "role_at", ...yes }, on),
+        linkCareerNodes({ fromId: stay2.id, toId: acme.id, relation: "role_at", ...yes }, on),
+        linkCareerNodes({ fromId: publicSpec.id, toId: acme.id, relation: "role_at", ...yes }, on),
+      ]) {
+        addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "roles" }, on);
+      }
+      addCareerEvidence({ nodeId: heldSpec.id }, { sourceKind: "document", source: `${secretDoc.link}#line=1`, passage: "Secret firm role Specialist." }, on);
+
+      // Unscoped tie to shared role title -> ambiguous across Acme/Globex/orphan.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "Go", to: { kind: "role", name: "Software Engineer" } }, "Used Go");
+      // Unscoped tie to shared project title -> ambiguous across Acme/Globex.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "Docker", to: { kind: "project", name: "Atlas" } }, "Used Docker");
+      // Scoped tie to Acme -> attaches only to Acme (and acmeRole), never Globex or orphanRole.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "Rust", to: { kind: "role", name: "Software Engineer", employer: "Acme" } }, "Used Rust");
+      // Scoped tie to Globex -> must NOT be absorbed by orphanRole.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "Zig", to: { kind: "role", name: "Software Engineer", employer: "Globex" } }, "Used Zig");
+      // Undated tie to multi-stay role at Acme -> ambiguous on both employer page and individual stay role pages.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "QGIS", to: { kind: "role", name: "Cartographer", employer: "Acme" } }, "Used QGIS");
+      // Dated tie to stay2 -> attaches to stay2, not stay1.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "GDAL", to: { kind: "role", name: "Cartographer", employer: "Acme", from: "2018-01" } }, "Used GDAL");
+      // Unscoped tie to Specialist where the only other Specialist node is held -> must attach to visible publicSpec (no secrecy leak).
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "Erlang", to: { kind: "role", name: "Specialist" } }, "Used Erlang");
+
+      return { acme: acme.id, globex: globex.id, acmeRole: acmeRole.id, globexRole: globexRole.id, orphanRole: orphanRole.id, stay1: stay1.id, stay2: stay2.id };
+    });
+
+    expect(new Set([ids.acmeRole, ids.globexRole, ids.orphanRole]).size).toBe(3);
+    expect(ids.stay1).not.toBe(ids.stay2);
+    holdPaper(home, secretDoc.id);
+
+    const techNames = (tree: Opened | null): string[] =>
+      tree?.groups.find((g) => g.kind === "technologies")?.lines.map((l) => l.name ?? "") ?? [];
+    const projTechNames = (tree: Opened | null): string[] =>
+      tree?.groups.find((g) => g.kind === "projects")?.lines.flatMap((p) => p.under?.find((u) => u.kind === "technologies")?.lines.map((l) => l.name ?? "") ?? []) ?? [];
+
+    readTwin(home, (db) => {
+      const acmeTree = opened(db, ids.acme);
+      const globexTree = opened(db, ids.globex);
+      expect(techNames(acmeTree)).toEqual(["Erlang", "GDAL", "Rust"]);
+      expect(projTechNames(acmeTree)).toEqual([]);
+      expect(techNames(globexTree)).toEqual(["Zig"]);
+      expect(projTechNames(globexTree)).toEqual([]);
+      expect(techNames(opened(db, ids.acmeRole))).toEqual(["Rust"]);
+      expect(techNames(opened(db, ids.orphanRole))).toEqual([]);
+      expect(techNames(opened(db, ids.stay1))).toEqual([]);
+      expect(techNames(opened(db, ids.stay2))).toEqual(["GDAL"]);
+    });
+  });
+
+  it("keeps saidFreely parity when a mixed held+free tie suggestion carries to.from only on its free source", () => {
+    const home = freshTwin();
+    const secretDoc = addDocument(home, { name: "secret-cv.txt", text: "Cartographer at Larkspur Maps used PostGIS." }, AT);
+    const freeDoc = addDocument(home, { name: "public-cv.txt", text: "Cartographer at Larkspur Maps (2018-01) used PostGIS." }, AT);
+
+    const ids = write(home, (db) => {
+      const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+      const emp = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", ...yes }, on);
+      const stay1 = upsertCareerNode({ kind: "role", identityKey: "cart-2012", name: "Cartographer", validFrom: "2012-09", ...yes }, on);
+      const stay2 = upsertCareerNode({ kind: "role", identityKey: "cart-2018", name: "Cartographer", validFrom: "2018-01", ...yes }, on);
+      for (const r of [stay1, stay2]) {
+        const e = linkCareerNodes({ fromId: r.id, toId: emp.id, relation: "role_at", ...yes }, on);
+        addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Cartographer at Larkspur Maps" }, on);
+      }
+
+      const heldTie = { do: "tie", kind: "skill", name: "PostGIS", to: { kind: "role", name: "Cartographer", employer: "Larkspur Maps" } };
+      const freeTie = { do: "tie", kind: "skill", name: "PostGIS", to: { kind: "role", name: "Cartographer", employer: "Larkspur Maps", from: "2018-01" } };
+      const sources = [
+        { source: `${secretDoc.link}#line=1`, passage: "Secret PostGIS note", place: null, change: heldTie },
+        { source: `${freeDoc.link}#line=1`, passage: "Public 2018 PostGIS note", place: null, change: freeTie },
+      ];
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+        `${secretDoc.link}#line=1`,
+        JSON.stringify(heldTie),
+        "Secret PostGIS note",
+        JSON.stringify(sources),
+        "mixed-held-free-tie-1",
+        NOW,
+      );
+      return { emp: emp.id, stay1: stay1.id, stay2: stay2.id };
+    });
+
+    holdPaper(home, secretDoc.id);
+
+    readTwin(home, (db) => {
+      const empTree = opened(db, ids.emp)!;
+      const stay1Tree = opened(db, ids.stay1)!;
+      const stay2Tree = opened(db, ids.stay2)!;
+
+      expect(empTree.groups.find((g) => g.kind === "technologies")?.lines.map((l) => l.name)).toEqual(["PostGIS"]);
+      expect(stay2Tree.groups.find((g) => g.kind === "technologies")?.lines.map((l) => l.name)).toEqual(["PostGIS"]);
+      expect(stay1Tree.groups.find((g) => g.kind === "technologies")).toBeUndefined();
+      expect(JSON.stringify(empTree)).not.toContain("Secret PostGIS");
+      expect(JSON.stringify(stay2Tree)).not.toContain("Secret PostGIS");
+    });
+  });
+
+  it("matches glued role names in waiting ties on role pages and glued role nodes on file", () => {
+    const home = freshTwin();
+    const doc = addDocument(home, { name: "linkedin.txt", text: "Cartographer at Larkspur Maps used QGIS; Surveyor at Larkspur Maps used GDAL." }, AT);
+
+    const ids = write(home, (db) => {
+      const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+      const emp = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", ...yes }, on);
+      const role = upsertCareerNode({ kind: "role", name: "Cartographer", validFrom: "2012-09", ...yes }, on);
+      const gluedRole = upsertCareerNode({ kind: "role", name: "Surveyor at Larkspur Maps", validFrom: "2015-01", ...yes }, on);
+      for (const r of [role, gluedRole]) {
+        const e = linkCareerNodes({ fromId: r.id, toId: emp.id, relation: "role_at", ...yes }, on);
+        addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Larkspur Maps" }, on);
+      }
+      // Glued role name in waiting tie -> must appear on both employer and role pages.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "QGIS", to: { kind: "role", name: "Cartographer at Larkspur Maps" } }, "Used QGIS");
+      // Unwrapped tie targeting glued role node on file -> must match for Larkspur Maps and reject Globex.
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "GDAL", to: { kind: "role", name: "Surveyor", employer: "Larkspur Maps" } }, "Used GDAL");
+      putTie(db, `${doc.link}#line=1`, { kind: "skill", name: "WrongTool", to: { kind: "role", name: "Surveyor", employer: "Globex" } }, "Used WrongTool");
+      return { emp: emp.id, role: role.id, gluedRole: gluedRole.id };
+    });
+
+    readTwin(home, (db) => {
+      expect(opened(db, ids.emp)!.groups.find((g) => g.kind === "technologies")?.lines.map((l) => l.name)).toEqual(["GDAL", "QGIS"]);
+      expect(opened(db, ids.role)!.groups.find((g) => g.kind === "technologies")?.lines.map((l) => l.name)).toEqual(["QGIS"]);
+      expect(opened(db, ids.gluedRole)!.groups.find((g) => g.kind === "technologies")?.lines.map((l) => l.name)).toEqual(["GDAL"]);
+    });
+  });
+
+  it("ignores withdrawn career_edges so they neither inflate held nor suppress live waiting ties", () => {
+    const home = freshTwin();
+    const freeDoc = addDocument(home, { name: "cv.txt", text: "Larkspur Maps used Rust." }, AT);
+    const secretDoc = addDocument(home, { name: "secret.txt", text: "Larkspur Maps used SecretOld." }, AT);
+
+    const empId = write(home, (db) => {
+      const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+      const emp = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", ...yes }, on);
+      const secretSkill = upsertCareerNode({ kind: "skill", name: "SecretOld" }, on);
+      const rustSkill = upsertCareerNode({ kind: "skill", name: "Rust", ...yes }, on);
+
+      const eSecret = linkCareerNodes({ fromId: emp.id, toId: secretSkill.id, relation: "uses_skill" }, on);
+      addCareerEvidence({ edgeId: eSecret.id }, { sourceKind: "document", source: `${secretDoc.link}#line=1`, passage: "SecretOld" }, on);
+      db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ?").run(NOW, eSecret.id);
+
+      const eRust = linkCareerNodes({ fromId: emp.id, toId: rustSkill.id, relation: "uses_skill", ...yes }, on);
+      addCareerEvidence({ edgeId: eRust.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Rust" }, on);
+      db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ?").run(NOW, eRust.id);
+
+      putTie(db, `${freeDoc.link}#line=1`, { kind: "skill", name: "Rust", to: { kind: "employer", name: "Larkspur Maps" } }, "Larkspur Maps used Rust.");
+      return emp.id;
+    });
+
+    holdPaper(home, secretDoc.id);
+
+    const tree = readTwin(home, (db) => opened(db, empId))!;
+    expect(tree.held).toBe(0);
+    expect(tree.groups.find((g) => g.kind === "technologies")?.lines).toEqual([
+      expect.objectContaining({ name: "Rust", state: "waits" }),
+    ]);
+  });
+
+  it("never emits unanswerable conflict prints on confirmed lines, and reports answerable conflicts on employerless roles", () => {
+    const home = freshTwin();
+    const p1 = addDocument(home, { name: "cv1.txt", text: "Larkspur Maps; Cartographer; Freelance Cartographer 2018." }, AT);
+    const p2 = addDocument(home, { name: "cv2.txt", text: "Larkspur Map Co; Freelance Cartographer 2019; denied role." }, AT);
+
+    const ids = write(home, (db) => {
+      const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+      const emp = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", ...yes }, on);
+      const confirmedRole = upsertCareerNode({ kind: "role", name: "Cartographer", validFrom: "2015", ...yes }, on);
+      const unconfirmedRole = upsertCareerNode({ kind: "role", name: "Draughtsman", validFrom: "2016" }, on);
+      const freelanceRole = upsertCareerNode({ kind: "role", name: "Freelance Cartographer", validFrom: "2018" }, on);
+
+      linkCareerNodes({ fromId: confirmedRole.id, toId: emp.id, relation: "role_at", ...yes }, on);
+      linkCareerNodes({ fromId: unconfirmedRole.id, toId: emp.id, relation: "role_at", ...yes }, on);
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "Larkspur Maps" }, on);
+      addCareerEvidence({ nodeId: confirmedRole.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "Cartographer" }, on);
+      addCareerEvidence({ nodeId: unconfirmedRole.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "Draughtsman" }, on);
+      addCareerEvidence({ nodeId: freelanceRole.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "Freelance Cartographer 2018" }, on);
+      return { emp: emp.id, confirmedRole: confirmedRole.id, unconfirmedRole: unconfirmedRole.id, freelanceRole: freelanceRole.id };
+    });
+
+    // Repro A: confirmed employer Larkspur Maps + waiting "Larkspur Map Co" (no waiting item on Larkspur Maps itself).
+    suggest(home, {
+      source: `${p2.link}#line=1`,
+      passage: "Larkspur Map Co",
+      change: { do: "fact", kind: "employer", name: "Larkspur Map Co" },
+    }, AT);
+    // Repro B: confirmed role Cartographer + waiting denial (no waiting item on Cartographer).
+    suggest(home, {
+      source: `${p2.link}#line=1`,
+      passage: "Not a Cartographer",
+      change: { do: "evidence", kind: "role", name: "Cartographer", stance: "denies" },
+    }, AT);
+    // Positive check: unconfirmed role Draughtsman + waiting denial -> answerable conflict.
+    suggest(home, {
+      source: `${p2.link}#line=1`,
+      passage: "Not a Draughtsman",
+      change: { do: "evidence", kind: "role", name: "Draughtsman", stance: "denies" },
+    }, AT);
+    // Repro C: employerless role Freelance Cartographer (2018 on file + 2019 waiting suggestion).
+    suggest(home, {
+      source: `${p2.link}#line=1`,
+      passage: "Freelance Cartographer 2019",
+      change: { do: "fact", kind: "role", name: "Freelance Cartographer", from: "2019" },
+    }, AT);
+
+    const { empTree, confirmedRoleTree, freelanceTree, cardKeys } = readTwin(home, (db) => {
+      const cards = careerCards(db, { limit: 20 }).cards;
+      return {
+        empTree: opened(db, ids.emp)!,
+        confirmedRoleTree: opened(db, ids.confirmedRole)!,
+        freelanceTree: opened(db, ids.freelanceRole)!,
+        cardKeys: new Set(cards.flatMap((c) => c.lines.map((l) => l.key))),
+      };
+    });
+
+    // Repro A & B: confirmed lines with no waiting items emit no unanswerable conflict.
+    expect(empTree.fact.conflict).toBeUndefined();
+    const roles = empTree.groups.find((g) => g.kind === "roles")!.lines;
+    expect(roles.find((l) => l.name === "Cartographer")!.conflict).toBeUndefined();
+    expect(confirmedRoleTree.fact.conflict).toBeUndefined();
+
+    // Unconfirmed role conflict is present and answerable via careerCards / answerQuestion.
+    const draughtsmanConflict = roles.find((l) => l.name === "Draughtsman")!.conflict;
+    expect(draughtsmanConflict).toBeDefined();
+    expect(cardKeys.has(draughtsmanConflict!.print)).toBe(true);
+
+    // Repro C: employerless role gets its real dates conflict and answerQuestion accepts its print.
+    const freelanceConflict = freelanceTree.fact.conflict;
+    expect(freelanceConflict).toBeDefined();
+    expect(freelanceConflict!.kind).toBe("dates");
+    expect(cardKeys.has(freelanceConflict!.print)).toBe(true);
+    const chosen = freelanceConflict!.choices.find((c) => c.label === "2018")!;
+    const answered = answerQuestion(home, { print: freelanceConflict!.print, question: freelanceConflict!.question, choice: chosen.choice }, AT);
+    expect(answered.state).toBe("answered");
+  });
+
+  it("deduplicates held counts for a held edge and held waiting tie on the same pair, and sorts raw written valid_from dates", () => {
+    const home = freshTwin();
+    const freeDoc = addDocument(home, { name: "cv.txt", text: "Larkspur Maps roles." }, AT);
+    const secretDoc = addDocument(home, { name: "secret.txt", text: "Larkspur Maps used Zircon." }, AT);
+
+    const empId = write(home, (db) => {
+      const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+      const emp = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", ...yes }, on);
+      const earlyRole = upsertCareerNode({ kind: "role", name: "Junior Mapper", ...yes }, on);
+      db.prepare("UPDATE career_nodes SET valid_from = ? WHERE id = ?").run("Sep 2011", earlyRole.id);
+      const lateRole = upsertCareerNode({ kind: "role", name: "Lead Mapper", validFrom: "2016-03", ...yes }, on);
+      const zircon = upsertCareerNode({ kind: "skill", name: "Zircon" }, on);
+
+      for (const r of [earlyRole, lateRole]) {
+        const e = linkCareerNodes({ fromId: r.id, toId: emp.id, relation: "role_at", ...yes }, on);
+        addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: r.name }, on);
+      }
+      const eZircon = linkCareerNodes({ fromId: emp.id, toId: zircon.id, relation: "uses_skill" }, on);
+      addCareerEvidence({ edgeId: eZircon.id }, { sourceKind: "document", source: `${secretDoc.link}#line=1`, passage: "Larkspur Maps used Zircon." }, on);
+      putTie(db, `${secretDoc.link}#line=1`, { kind: "skill", name: "Zircon", to: { kind: "employer", name: "Larkspur Maps" } }, "Larkspur Maps used Zircon.");
+      return emp.id;
+    });
+
+    holdPaper(home, secretDoc.id);
+
+    const tree = readTwin(home, (db) => opened(db, empId))!;
+    expect(tree.held).toBe(1);
+    expect(tree.groups.find((g) => g.kind === "roles")!.lines.map((l) => l.name)).toEqual(["Junior Mapper", "Lead Mapper"]);
   });
 
   it("answers within 0.5 s CPU time on 14 projects, 11 sources, 400 ties at one employer, and 30,000 waiting suggestions", () => {

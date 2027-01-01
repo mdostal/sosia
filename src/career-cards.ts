@@ -2635,7 +2635,7 @@ export function conflictsForEmployerFacts(
     targetGroupKeys.add(foldedEmployers.get(g)?.target ?? g);
   }
   for (const g of targetCertGivers) targetGroupKeys.add(g);
-  if (targetCertBuckets.size > 0) targetGroupKeys.add(NONE_GROUP);
+  if (targetCertBuckets.size > 0 || empIdSet.size === 0) targetGroupKeys.add(NONE_GROUP);
 
   const scopedEmployers = new Map<string, Set<string>>();
   const noteScoped = (kind: CareerNodeKind, name: string, empGroup: string): void => {
@@ -2685,6 +2685,22 @@ export function conflictsForEmployerFacts(
       const g = groupOf(fact.employer);
       if (!list) clientEmployers.set(k, [g]);
       else if (!list.includes(g)) list.push(g);
+    }
+  }
+  if (!targetGroupKeys.has(NONE_GROUP)) {
+    for (const id of pageFactIds) {
+      const first = facts.byId.get(id)?.[0];
+      if (!first || first.row.invalidated_at || !isFactKind(first.row.kind)) continue;
+      if (first.row.kind === "employer") continue;
+      if (first.row.kind === "client") {
+        if ((clientEmployers.get(keyOf("client")(first.row.name))?.length ?? 0) === 0) {
+          targetGroupKeys.add(NONE_GROUP);
+          break;
+        }
+      } else if (first.row.kind !== "certification" && !first.identity.employer) {
+        targetGroupKeys.add(NONE_GROUP);
+        break;
+      }
     }
   }
   const uniqueIssuer = (name: string): string | null => {
@@ -2749,45 +2765,65 @@ export function conflictsForEmployerFacts(
     const { row, identity } = first!;
     if (row.invalidated_at || !isFactKind(row.kind)) continue;
     if (shared.states({ nodeId: row.id }).state === "held") continue;
-    const onPage = pageFactIds.has(row.id);
     if (row.kind === "employer") {
       const g = foldedEmployers.get(`node:${row.id}`)?.target ?? `node:${row.id}`;
       if (!targetGroupKeys.has(g)) continue;
       const line = `employer|${g}`;
-      if (onPage || openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
+      if (openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
       continue;
     }
     if (row.kind === "certification") {
-      if (!onPage && !targetCertBuckets.has(certBucketKey(row.name))) continue;
+      if (!pageFactIds.has(row.id) && !targetCertBuckets.has(certBucketKey(row.name))) continue;
       const issuer = parseAttr(row.attributes).issuer;
       const g = typeof issuer === "string" && issuer.trim() ? giverOf(issuer.trim()) : NONE_GROUP;
       const line = `certification|${certBucketKey(row.name)}`;
-      if (onPage || openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
+      if (openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
       continue;
     }
     if (row.kind === "client") {
       const k = keyOf("client")(row.name);
       const line = `client|${k}`;
       const emps = clientEmployers.get(k) ?? [];
-      for (const g of emps) {
+      const targets = emps.length ? emps : [NONE_GROUP];
+      for (const g of targets) {
         if (!targetGroupKeys.has(g)) continue;
-        if (onPage || openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
+        if (items.get(g)?.has(line) || (openFact(row) && g === targets[0])) put(g, line, filed(row));
       }
       continue;
     }
     const g = identity.employer ? foldedEmployers.get(identity.employer)?.target ?? identity.employer : null;
+    if (row.kind === "role") {
+      const glued = splitGluedRole(row.name);
+      if (glued) {
+        const gluedGroup = groupOf(glued.employer);
+        const gluedLine = `role|${keyOf("role")(glued.title)}`;
+        if (
+          targetGroupKeys.has(gluedGroup) &&
+          (!g || g === gluedGroup) &&
+          items.get(gluedGroup)?.get(gluedLine)?.some((it) => factMatches(it.change, facts).maybe.some((m) => m.id === row.id))
+        ) {
+          put(gluedGroup, gluedLine, filed(row));
+          continue;
+        }
+      }
+    }
     if (g && targetGroupKeys.has(g)) {
       const line = `${row.kind}|${nameKey(row.kind, row.name, g)}`;
-      if (onPage || openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
+      if (openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
       continue;
     }
+    if (g) continue;
     const line = `${row.kind}|${identity.key}`;
     const claimed = claims.get(line);
     if (claimed?.size === 1) {
       const [only] = claimed as Set<string> & Iterable<string>;
       if (targetGroupKeys.has(only!) && items.get(only!)?.get(line)?.some((it) => factMatches(it.change, facts).sure.some((s) => s.id === row.id))) {
         put(only!, line, filed(row));
+        continue;
       }
+    }
+    if (targetGroupKeys.has(NONE_GROUP) && (openFact(row) || items.get(NONE_GROUP)?.has(line))) {
+      put(NONE_GROUP, line, filed(row));
     }
   }
 
@@ -2832,6 +2868,12 @@ export function conflictsForEmployerFacts(
         return out;
       };
       for (const slot of slotsOf(kind, lineItems, lineFiled)) {
+        if (
+          slot.items.length === 0 &&
+          (!slot.fact || slot.fact.confirmed || shared.states({ nodeId: slot.fact.row.id }).state === "taken_in")
+        ) {
+          continue;
+        }
         const line = lineOf(
           slot,
           employer,
@@ -2843,14 +2885,7 @@ export function conflictsForEmployerFacts(
               }
             : undefined,
         );
-        if ((line.fact?.confirmed || (line.fact && shared.states({ nodeId: line.fact.row.id }).state === "taken_in")) && line.items.length === 0) {
-          // Confirmed/taken_in lines without waiting items only produce conflicts if they have denials or spelling clusters.
-          if (line.denied.length > 0 || (line.kind === "employer" && spellingClusters.length > 0)) {
-            rawFactLines.push(line);
-          }
-        } else {
-          rawFactLines.push(line);
-        }
+        rawFactLines.push(line);
       }
     }
 

@@ -382,6 +382,14 @@ interface RawStoredSource {
   change?: unknown;
 }
 
+/** Optional visibility callbacks for `waitingTiesByFarEnd`, reusing the caller's single-pass state/edge maps. */
+export interface WaitingTiesOptions {
+  /** Whether a live node id is visible (not held and not denied). Defaults to all non-invalidated nodes. */
+  visible?: (nodeId: number) => boolean;
+  /** Whether a live edge id is visible (not held and not denied). Defaults to all non-invalidated edges. */
+  shows?: (edgeId: number) => boolean;
+}
+
 /**
  * Reads waiting tie suggestions whose far end (or near end, for `project -> client`) matches one of `targets`,
  * in a single read-only scan over `suggestions`. Held sources are filtered with `holds` matching `saidFreely`
@@ -391,6 +399,7 @@ export function waitingTiesByFarEnd(
   db: NonNullable<DbOption["db"]>,
   targets: readonly WaitingTieTarget[],
   holds: Holds,
+  opts?: WaitingTiesOptions,
 ): WaitingTiesResult {
   const hits: WaitingTieHit[] = [];
   const heldKeys = new Set<string>();
@@ -404,20 +413,27 @@ export function waitingTiesByFarEnd(
     kind: CareerNodeKind;
     from: string | null;
     employerKeys: Set<string>;
+    gluedEmpKey?: string;
   }
   const byKindKey = new Map<string, IndexedTarget[]>();
+  const gluedRoleByKey = new Map<string, IndexedTarget[]>();
   const employerKeysAll = new Set<string>();
-  const addTarget = (kind: CareerNodeKind, rawName: string, entry: IndexedTarget): void => {
-    const k = `${kind}|${careerNodeKey(kind, rawName)}`;
-    const list = byKindKey.get(k);
+  const targetIds = new Set<number>();
+  const nonEmployerKinds = new Set<CareerNodeKind>();
+  const pushTo = (map: Map<string, IndexedTarget[]>, key: string, entry: IndexedTarget): void => {
+    const list = map.get(key);
     if (list) {
       if (!list.some((item) => item.id === entry.id)) list.push(entry);
     } else {
-      byKindKey.set(k, [entry]);
+      map.set(key, [entry]);
     }
+  };
+  const addTarget = (kind: CareerNodeKind, rawName: string, entry: IndexedTarget): void => {
+    pushTo(byKindKey, `${kind}|${careerNodeKey(kind, rawName)}`, entry);
   };
 
   for (const target of targets) {
+    targetIds.add(target.id);
     const empKeys = new Set<string>();
     if (target.kind === "employer") {
       const k = careerNodeKey("employer", target.name);
@@ -429,8 +445,11 @@ export function waitingTiesByFarEnd(
         employerKeysAll.add(ak);
       }
     } else {
+      nonEmployerKinds.add(target.kind);
       for (const emp of target.employerNames ?? []) {
-        empKeys.add(careerNodeKey("employer", emp));
+        const ek = careerNodeKey("employer", emp);
+        empKeys.add(ek);
+        employerKeysAll.add(ek);
       }
     }
     const entry: IndexedTarget = {
@@ -442,6 +461,15 @@ export function waitingTiesByFarEnd(
     addTarget(target.kind, target.name, entry);
     if (target.kind === "employer") {
       for (const alias of target.aliases ?? []) addTarget("employer", alias, entry);
+    } else if (target.kind === "role") {
+      const glued = splitGluedRole(target.name);
+      if (glued) {
+        const gEmp = careerNodeKey("employer", glued.employer);
+        if (empKeys.size === 0 || empKeys.has(gEmp)) {
+          entry.gluedEmpKey = gEmp;
+          pushTo(gluedRoleByKey, careerNodeKey("role", glued.title), entry);
+        }
+      }
     }
   }
 
@@ -456,32 +484,183 @@ export function waitingTiesByFarEnd(
     return found;
   };
 
-  const matchEnd = (end: TieEnd): IndexedTarget | null => {
-    let key = cachedKey(end.kind, end.name);
-    let wantedEmpKey = end.employer ? cachedKey("employer", end.employer) : null;
-    let cands = byKindKey.get(`${end.kind}|${key}`);
-    if (!cands && end.kind === "role" && !wantedEmpKey) {
-      const glued = splitGluedRole(end.name);
-      if (glued) {
-        const gEmp = cachedKey("employer", glued.employer);
-        if (employerKeysAll.has(gEmp)) {
-          key = cachedKey("role", glued.title);
-          wantedEmpKey = gEmp;
-          cands = byKindKey.get(`role|${key}`);
+  // Index other live visible nodes of the same (kind, key) across the twin so unscoped or
+  // multi-stay ties matching another live node elsewhere are treated as ambiguous (matching endOnFile).
+  const otherByKindKey = new Map<string, IndexedTarget[]>();
+  const otherGluedRoleByKey = new Map<string, IndexedTarget[]>();
+  if (nonEmployerKinds.size > 0) {
+    interface LiveOtherRow {
+      id: number;
+      kind: CareerNodeKind;
+      name: string;
+      attributes: string;
+      valid_from: string | null;
+      valid_to: string | null;
+    }
+    const liveRows = db
+      .prepare(
+        `SELECT id, kind, name, attributes, valid_from, valid_to
+         FROM career_nodes
+         WHERE invalidated_at IS NULL
+           AND kind IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify([...nonEmployerKinds])) as unknown as LiveOtherRow[];
+
+    const colliding: Array<{
+      row: LiveOtherRow;
+      rowId: number;
+      directKey: string;
+      gluedTitleKey: string | null;
+      gluedEmpKey: string | null;
+    }> = [];
+    for (const row of liveRows) {
+      const rowId = Number(row.id);
+      if (targetIds.has(rowId)) continue;
+      if (opts?.visible && !opts.visible(rowId)) continue;
+      const directKey = cachedKey(row.kind, row.name);
+      let gluedTitleKey: string | null = null;
+      let gluedEmpKey: string | null = null;
+      if (row.kind === "role") {
+        const glued = splitGluedRole(row.name);
+        if (glued) {
+          gluedTitleKey = cachedKey("role", glued.title);
+          gluedEmpKey = cachedKey("employer", glued.employer);
+        }
+      }
+      const touchesTarget =
+        byKindKey.has(`${row.kind}|${directKey}`) ||
+        (row.kind === "role" && gluedRoleByKey.has(directKey)) ||
+        (gluedTitleKey !== null && (byKindKey.has(`role|${gluedTitleKey}`) || gluedRoleByKey.has(gluedTitleKey)));
+      if (!touchesTarget) continue;
+      colliding.push({ row, rowId, directKey, gluedTitleKey, gluedEmpKey });
+    }
+
+    if (colliding.length > 0) {
+      const otherEmpKeys = new Map<number, Set<string>>();
+      const empEdges = db
+        .prepare(
+          `SELECT e.id AS edge_id, e.from_id, n.id AS emp_id, n.name AS emp_name, n.attributes AS emp_attr
+           FROM career_edges e
+           JOIN career_nodes n ON n.id = e.to_id
+           WHERE e.invalidated_at IS NULL
+             AND n.invalidated_at IS NULL
+             AND n.kind = 'employer'
+             AND e.relation IN ('role_at', 'part_of')
+             AND e.from_id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(colliding.map((c) => c.rowId))) as unknown as Array<{
+        edge_id: number;
+        from_id: number;
+        emp_id: number;
+        emp_name: string;
+        emp_attr: string;
+      }>;
+      for (const link of empEdges) {
+        if (opts?.shows && !opts.shows(Number(link.edge_id))) continue;
+        if (opts?.visible && !opts.visible(Number(link.emp_id))) continue;
+        const fromId = Number(link.from_id);
+        let set = otherEmpKeys.get(fromId);
+        if (!set) {
+          set = new Set();
+          otherEmpKeys.set(fromId, set);
+        }
+        set.add(cachedKey("employer", link.emp_name));
+        const empAttr = parseAttr(link.emp_attr);
+        if (Array.isArray(empAttr.aliases)) {
+          for (const alias of empAttr.aliases) {
+            if (typeof alias === "string" && alias.trim()) {
+              set.add(cachedKey("employer", alias));
+            }
+          }
+        }
+      }
+
+      for (const { row, rowId, directKey, gluedTitleKey, gluedEmpKey } of colliding) {
+        const attr = parseAttr(row.attributes);
+        const empKeys = otherEmpKeys.get(rowId) ?? new Set<string>();
+        const from = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from;
+        const entry: IndexedTarget = {
+          id: rowId,
+          kind: row.kind,
+          from,
+          employerKeys: empKeys,
+        };
+        pushTo(otherByKindKey, `${row.kind}|${directKey}`, entry);
+        if (gluedTitleKey !== null && gluedEmpKey !== null && (empKeys.size === 0 || empKeys.has(gluedEmpKey))) {
+          entry.gluedEmpKey = gluedEmpKey;
+          pushTo(otherGluedRoleByKey, gluedTitleKey, entry);
         }
       }
     }
-    if (!cands?.length) return null;
-    const filtered = cands.filter((cand) => {
-      if (wantedEmpKey && cand.kind !== "employer" && cand.employerKeys.size > 0 && !cand.employerKeys.has(wantedEmpKey)) {
+  }
+
+  const matchesCandidate = (
+    cand: IndexedTarget,
+    wantedEmpKey: string | null,
+    endFrom: string | undefined,
+    viaGlued: boolean,
+  ): boolean => {
+    if (wantedEmpKey && cand.kind !== "employer") {
+      if (viaGlued) {
+        const ok = cand.employerKeys.size > 0 ? cand.employerKeys.has(wantedEmpKey) : cand.gluedEmpKey === wantedEmpKey;
+        if (!ok) return false;
+      } else if (!cand.employerKeys.has(wantedEmpKey)) {
         return false;
       }
-      if (end.from && cand.from !== null && !startsAgree(cand.from, end.from)) {
-        return false;
+    }
+    if (endFrom && cand.from !== null && !startsAgree(cand.from, endFrom)) {
+      return false;
+    }
+    return true;
+  };
+
+  const matchEnd = (end: TieEnd): IndexedTarget | null => {
+    const directKey = cachedKey(end.kind, end.name);
+    const explicitEmpKey = end.employer ? cachedKey("employer", end.employer) : null;
+    const glued = end.kind === "role" && !explicitEmpKey ? splitGluedRole(end.name) : null;
+    const gluedEmpKey = glued ? cachedKey("employer", glued.employer) : null;
+    const useGluedEnd = glued !== null && gluedEmpKey !== null && employerKeysAll.has(gluedEmpKey);
+    const unwrappedKey = useGluedEnd ? cachedKey("role", glued.title) : null;
+
+    const matchedTargets = new Map<number, IndexedTarget>();
+    for (const cand of byKindKey.get(`${end.kind}|${directKey}`) ?? []) {
+      if (matchesCandidate(cand, explicitEmpKey, end.from, false)) matchedTargets.set(cand.id, cand);
+    }
+    if (end.kind === "role" && explicitEmpKey) {
+      for (const cand of gluedRoleByKey.get(directKey) ?? []) {
+        if (matchesCandidate(cand, explicitEmpKey, end.from, true)) matchedTargets.set(cand.id, cand);
       }
-      return true;
-    });
-    return filtered.length === 1 ? filtered[0]! : null;
+    }
+    if (useGluedEnd && unwrappedKey !== null) {
+      for (const cand of byKindKey.get(`role|${unwrappedKey}`) ?? []) {
+        if (matchesCandidate(cand, gluedEmpKey, end.from, false)) matchedTargets.set(cand.id, cand);
+      }
+      for (const cand of gluedRoleByKey.get(unwrappedKey) ?? []) {
+        if (matchesCandidate(cand, gluedEmpKey, end.from, true)) matchedTargets.set(cand.id, cand);
+      }
+    }
+    if (matchedTargets.size !== 1) return null;
+
+    if (otherByKindKey.size > 0 || otherGluedRoleByKey.size > 0) {
+      for (const other of otherByKindKey.get(`${end.kind}|${directKey}`) ?? []) {
+        if (matchesCandidate(other, explicitEmpKey, end.from, false)) return null;
+      }
+      if (end.kind === "role" && explicitEmpKey) {
+        for (const other of otherGluedRoleByKey.get(directKey) ?? []) {
+          if (matchesCandidate(other, explicitEmpKey, end.from, true)) return null;
+        }
+      }
+      if (useGluedEnd && unwrappedKey !== null) {
+        for (const other of otherByKindKey.get(`role|${unwrappedKey}`) ?? []) {
+          if (matchesCandidate(other, gluedEmpKey, end.from, false)) return null;
+        }
+        for (const other of otherGluedRoleByKey.get(unwrappedKey) ?? []) {
+          if (matchesCandidate(other, gluedEmpKey, end.from, true)) return null;
+        }
+      }
+    }
+
+    return matchedTargets.values().next().value!;
   };
 
   const matchTie = (tie: Tie): Array<{ targetId: number; matched: "far" | "near"; otherKind: CareerNodeKind; otherName: string }> => {
@@ -530,9 +709,13 @@ export function waitingTiesByFarEnd(
     const ownTie = parseFastTie(parsedRaw);
     if (!ownTie) continue;
 
-    // Fast reject before parsing `sources` or checking holds when this tie cannot touch any target.
+    // Fast reject before parsing `sources` or checking holds ONLY when `sources` cannot supply an
+    // alternate `change` (e.g. a free source supplying `to.from` when `row.what` came from a held source).
     const roughMatches = matchTie(ownTie);
-    if (!roughMatches.length) continue;
+    const mayHaveSourceChange = Boolean(
+      sourcesJson && sourcesJson !== "[]" && (sourcesJson.includes('"change"') || sourcesJson.includes("\\u")),
+    );
+    if (!roughMatches.length && !mayHaveSourceChange) continue;
 
     let stored: RawStoredSource[] = [];
     if (sourcesJson && sourcesJson !== "[]") {
@@ -578,7 +761,11 @@ export function waitingTiesByFarEnd(
     }
 
     if (!effectiveTie) {
-      for (const m of roughMatches) {
+      const heldMatches =
+        roughMatches.length > 0
+          ? roughMatches
+          : allSources.flatMap((s) => (s.change && s.change !== ownTie ? matchTie(s.change) : []));
+      for (const m of heldMatches) {
         heldKeys.add(`${m.targetId}|${m.matched}|${m.otherKind}|${careerNodeKey(m.otherKind, m.otherName)}`);
       }
       continue;

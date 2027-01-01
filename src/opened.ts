@@ -7,6 +7,7 @@ import type { Question } from "./card-questions.ts";
 import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
+import { readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { sourceNames } from "./owner.ts";
@@ -151,15 +152,25 @@ function bestWaitingLink(sources: readonly WaitingTieSource[], suggestionId: num
   return best;
 }
 
+const ISO_DATE_RE = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/;
+
+function sortDateKey(raw: string | null): string | null {
+  if (raw === null) return null;
+  if (ISO_DATE_RE.test(raw)) return firstDay(raw);
+  const parsed = readWrittenDate(raw);
+  if (parsed && "at" in parsed) return firstDay(parsed.at);
+  return null;
+}
+
 function compareCandidates(a: LineCandidate, b: LineCandidate): number {
-  if (a.from !== null && b.from !== null) {
-    const fa = firstDay(a.from);
-    const fb = firstDay(b.from);
+  const fa = sortDateKey(a.from);
+  const fb = sortDateKey(b.from);
+  if (fa !== null && fb !== null) {
     if (fa !== fb) return fa < fb ? -1 : 1;
-    if (a.from !== b.from) return a.from < b.from ? -1 : 1;
-  } else if (a.from !== null) {
+    if (a.from !== b.from) return (a.from ?? "") < (b.from ?? "") ? -1 : 1;
+  } else if (fa !== null) {
     return -1;
-  } else if (b.from !== null) {
+  } else if (fb !== null) {
     return 1;
   }
   const byName = a.name.localeCompare(b.name, "en");
@@ -189,8 +200,9 @@ function loadEdgesTouching(db: DatabaseSync, nodeIds: readonly number[]): EdgeRo
     .prepare(
       `SELECT id, from_id, to_id, relation
        FROM career_edges
-       WHERE from_id IN (SELECT value FROM json_each(?))
-          OR to_id IN (SELECT value FROM json_each(?))
+       WHERE invalidated_at IS NULL
+         AND (from_id IN (SELECT value FROM json_each(?))
+           OR to_id IN (SELECT value FROM json_each(?)))
        ORDER BY id`,
     )
     .all(jsonIds, jsonIds) as unknown as EdgeRow[];
@@ -322,7 +334,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   // ---- Graph traversal (every edge gated by `shows(edge.id)`) ----
   const visiblePairs = new Set<string>();
   const deniedPairs = new Set<string>();
-  const heldPairCandidates = new Set<string>();
+  const heldPairCandidates = new Map<string, string>();
   const pairKey = (parentId: number, childId: number): string => `${parentId}|${childId}`;
 
   const addCandidate = (
@@ -379,17 +391,18 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     const edgeStated = states({ edgeId: edge.id });
     const otherStated = states({ nodeId: other.id });
     const pk = pairKey(parentId, other.id);
+    const targetOtherKey = `${parentId}|${other.kind}|${careerNodeKey(other.kind, other.name)}`;
 
     if (!shows(edge.id)) {
       if (edgeStated.state === "held" && otherStated.state !== "denied") {
-        heldPairCandidates.add(pk);
+        heldPairCandidates.set(pk, targetOtherKey);
       } else if (edgeStated.state === "denied") {
         deniedPairs.add(pk);
       }
       return null;
     }
     if (otherStated.state === "held") {
-      heldPairCandidates.add(pk);
+      heldPairCandidates.set(pk, targetOtherKey);
       return null;
     }
     if (otherStated.state === "denied") return null;
@@ -579,7 +592,13 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     tieTargets.push({ id: proj.id, kind: "project", name: proj.name, employerNames, from: datesOfNode(proj).from });
   }
 
-  const waitingTies = waitingTiesByFarEnd(db, tieTargets, holds);
+  const waitingTies = waitingTiesByFarEnd(db, tieTargets, holds, {
+    visible: (nodeId) => {
+      const st = states({ nodeId }).state;
+      return st !== "held" && st !== "denied";
+    },
+    shows,
+  });
   const projectIdSet = new Set(visibleProjects.map((p) => p.id));
 
   for (const hit of waitingTies.hits) {
@@ -671,18 +690,23 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   // ---- Held count (only unseen held edges/children/waiting ties; zero names/words) ----
   let heldCount = 0;
-  for (const pk of heldPairCandidates) {
-    if (!visiblePairs.has(pk)) heldCount += 1;
+  const heldEdgeTargetOtherKeys = new Set<string>();
+  for (const [pk, targetOtherKey] of heldPairCandidates) {
+    if (visiblePairs.has(pk)) continue;
+    heldCount += 1;
+    heldEdgeTargetOtherKeys.add(targetOtherKey);
   }
+  const countedWaitingHeldKeys = new Set<string>();
   for (const wk of waitingTies.heldKeys) {
     const parts = wk.split("|");
     const targetId = Number(parts[0]);
     const otherKind = parts[2] as CareerNodeKind;
     const otherKey = parts[3]!;
-    if (!visibleTargetOtherKeys.has(`${targetId}|${otherKind}|${otherKey}`)) {
-      heldCount += 1;
-    }
+    const targetOtherKey = `${targetId}|${otherKind}|${otherKey}`;
+    if (visibleTargetOtherKeys.has(targetOtherKey) || heldEdgeTargetOtherKeys.has(targetOtherKey)) continue;
+    countedWaitingHeldKeys.add(targetOtherKey);
   }
+  heldCount += countedWaitingHeldKeys.size;
 
   // ---- Sort groups & lines BEFORE assigning source numbers (first-use order) ----
   const groupOrder = root.kind === "employer" ? EMPLOYER_GROUP_ORDER : ROLE_GROUP_ORDER;
