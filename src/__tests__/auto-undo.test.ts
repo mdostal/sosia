@@ -11,6 +11,7 @@ import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import {
   autoLog,
+  autoOverview,
   closeStoppedPasses,
   lookAuto,
   PASSES_OPEN,
@@ -20,10 +21,15 @@ import {
   type AutoLevel,
   type UndoProgress,
 } from "../auto-accept.ts";
+import { makeDemo } from "../demo.ts";
+import { richCareer } from "../demo-career.ts";
 import { forget } from "../forget.ts";
 import { addCareerEvidence, confirmCareerRows, invalidateCareerEdge, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
+import { addLinkedInLoose } from "../material/linkedin.ts";
+import { startReading, waitForReading } from "../material/reading.ts";
+import type { ModelClient } from "../model/client.ts";
 import { holdPaper } from "../paper-hold.ts";
 import {
   accept,
@@ -41,6 +47,7 @@ import {
 } from "../record.ts";
 import { stateOf } from "../state.ts";
 import type { Tie } from "../ties.ts";
+import { trays } from "../untied.ts";
 import { addEmployerEdges, upgradeTwin } from "../upgrade.ts";
 
 let root: string;
@@ -363,7 +370,7 @@ describe("AC 6 & AC 7: owner work kept with exact reasons; upgrades and passes a
     expect(undone.undone).toHaveLength(1);
     expect(undone.kept).toHaveLength(1);
     expect(undone.kept[0]).toMatchObject({ name: "Deck Officer", reason: "confirmed by the owner" });
-    expect(liveFacts().map((f) => f.name)).toEqual(["Deck Officer"]);
+    expect(liveFacts().filter((f) => f.kind === "role").map((f) => f.name)).toEqual(["Deck Officer"]);
   });
 
   it("keeps a line edited by the owner (life/since mark) with reason 'edited by the owner'", async () => {
@@ -712,8 +719,9 @@ describe("edge cases: double undo, double takeAgain, all forgotten, concurrent p
     const a2 = await takeAgain(home, u1.press, { now: T2, ...OPEN });
     expect(a2.taken).toBe(0);
     expect(a2.leftOut).toEqual([]);
-    expect(liveFacts()).toHaveLength(1);
-    expect(rows("SELECT * FROM career_evidence")).toHaveLength(2);
+    const roles = liveFacts().filter((f) => f.kind === "role");
+    expect(roles).toHaveLength(1);
+    expect(rows("SELECT * FROM career_evidence WHERE target = ?", `node:${roles[0]!.id}`)).toHaveLength(2);
   });
 
   it("takeAgain after ALL lines of a press were forgotten reports every line as forgotten", async () => {
@@ -1251,15 +1259,8 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     twoFactPapers(preConfirmedRoleChange, "clean-pre-confirmed");
     const p4 = await run("careful", { now: T1 });
     expect(p4.taken).toBe(1);
-    // Simulate a pass suggestion recording a pre-existing owner_confirmed edge with its own copied evidence.
-    write(home, (db) => {
-      const sug = db.prepare("SELECT id, undo FROM suggestions WHERE state = 'yes' AND accepted_by = 'auto' ORDER BY id DESC LIMIT 1").get() as { id: number; undo: string };
-      const copy = addCareerEvidence({ edgeId: preEdgeId }, { sourceKind: "document", source: "pass:copy#1", passage: "Pass copied edge evidence." }, { db, now: T1 });
-      const undo = JSON.parse(sug.undo) as Record<string, unknown>;
-      undo.employerEdges = [{ id: preEdgeId, was: null, wasState: "owner_confirmed", added: [copy.id] }];
-      db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), sug.id);
-    });
-    expect(rows("SELECT id FROM career_evidence WHERE target = ?", `edge:${preEdgeId}`)).toHaveLength(2);
+    // takeInIn automatically called writeEmployerEdge for both backing suggestions, copying both passages onto edge:preEdgeId.
+    expect(rows("SELECT id FROM career_evidence WHERE target = ?", `edge:${preEdgeId}`)).toHaveLength(3);
 
     const u4 = await undoAuto(home, { pass: p4.pass }, OPEN);
     expect(u4.undone).toHaveLength(1);
@@ -1267,4 +1268,118 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     expect(liveEdges().find((e) => e.id === preEdgeId)).toMatchObject({ id: preEdgeId, confirmation_state: "owner_confirmed" });
     expect(rows("SELECT id FROM career_evidence WHERE target = ?", `edge:${preEdgeId}`)).toEqual([{ id: preEdgeEvId }]);
   });
+
+  it("sequential undo of Pass 1 (Role creating madeEmployer) then Pass 2 (Employer) leaves zero orphaned employers", async () => {
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "seq-role");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+
+    twoFactPapers({ do: "fact", kind: "employer", name: "Gullwing Ferries" }, "seq-emp");
+    const p2 = await run("careful", { now: T1 });
+    expect(p2.taken).toBe(1);
+
+    // Undo Pass 1 first: Gullwing Ferries stays alive because Pass 2 still rests on it.
+    const u1 = await undoAuto(home, { pass: p1.pass }, OPEN);
+    expect(u1.undone).toHaveLength(1);
+    expect(u1.kept).toEqual([]);
+    expect(liveFacts().map((f) => [f.kind, f.name])).toEqual([["employer", "Gullwing Ferries"]]);
+    expect(liveEdges()).toEqual([]);
+
+    // Undo Pass 2 next: Gullwing Ferries is cleanly deleted with zero orphans.
+    const u2 = await undoAuto(home, { pass: p2.pass }, OPEN);
+    expect(u2.undone).toHaveLength(1);
+    expect(u2.kept).toEqual([]);
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+  });
+
+  it("rich career probe (D34 / rt-75): LinkedIn + startReading + careful pass leaves zero missing employer edges and keeps Pressroom Job Board out of untied", async () => {
+    const richHome = path.join(root, "rich-career-d34");
+    const career = richCareer();
+    makeDemo({ home: richHome, career: "rich" });
+    addLinkedInLoose(
+      richHome,
+      {
+        name: "marlo-quill-linkedin",
+        files: career.linkedin.map(({ part, csv }) => ({ name: part, bytes: Buffer.from(csv, "utf8") })),
+      },
+      { now: NOW },
+    );
+
+    const scriptedClient: ModelClient = {
+      model: "scripted-rich-career",
+      async ask(prompt) {
+        const match = /^The document is called:\s*(.+)$/m.exec(prompt);
+        const name = match?.[1]?.trim() ?? "";
+        return career.answers[name] ?? JSON.stringify({ suggestions: [], ties: [] });
+      },
+    };
+    startReading(richHome, scriptedClient, { now: () => Date.parse(NOW) });
+    await waitForReading(richHome);
+    await runAuto(richHome, { level: "careful", now: T1, ...OPEN });
+
+    const db = openTwin(richHome);
+    try {
+      // Every active role, project, and outcome naming a suggestionEmployer must have a live role_at / part_of edge.
+      const missing = db
+        .prepare(
+          `SELECT n.id, n.kind, n.name, json_extract(n.attributes, '$.suggestionEmployer') AS emp
+           FROM career_nodes n
+           WHERE n.invalidated_at IS NULL
+             AND n.kind IN ('role', 'project', 'outcome')
+             AND TRIM(COALESCE(json_extract(n.attributes, '$.suggestionEmployer'), '')) <> ''
+             AND NOT EXISTS (
+               SELECT 1 FROM career_edges e
+               JOIN career_nodes emp ON emp.id = e.to_id
+               WHERE e.from_id = n.id
+                 AND e.relation IN ('role_at', 'part_of')
+                 AND e.invalidated_at IS NULL
+                 AND emp.kind = 'employer'
+                 AND emp.invalidated_at IS NULL
+             )`,
+        )
+        .all() as Array<{ id: number; kind: string; name: string; emp: string }>;
+      expect(missing).toEqual([]);
+
+      // Pressroom Job Board must exist, link via part_of to Corrigan & Vale Print, and NOT be in trays(db).untied.
+      const pressroom = db
+        .prepare("SELECT id, confirmation_state FROM career_nodes WHERE kind = 'project' AND name = 'Pressroom Job Board' AND invalidated_at IS NULL")
+        .get() as { id: number; confirmation_state: string } | undefined;
+      expect(pressroom).toBeDefined();
+      const pressroomEdge = db
+        .prepare(
+          `SELECT e.relation, e.confirmation_state, emp.name AS employer
+           FROM career_edges e
+           JOIN career_nodes emp ON emp.id = e.to_id
+           WHERE e.from_id = ? AND e.invalidated_at IS NULL`,
+        )
+        .get(pressroom!.id) as { relation: string; confirmation_state: string; employer: string } | undefined;
+      expect(pressroomEdge).toEqual({
+        relation: "part_of",
+        confirmation_state: "proposed",
+        employer: "Corrigan & Vale Print",
+      });
+      expect(trays(db).untied.map((row) => row.name)).not.toContain("Pressroom Job Board");
+
+      // No auto-written employer edge may ever be owner_confirmed.
+      const confirmedAutoEdges = db
+        .prepare(
+          `SELECT e.id FROM career_edges e
+           WHERE e.relation IN ('role_at', 'part_of')
+             AND e.confirmation_state = 'owner_confirmed'`,
+        )
+        .all();
+      expect(confirmedAutoEdges).toEqual([]);
+
+      // autoOverview resolves real numeric jobIds for active employer-scoped lines.
+      const overview = autoOverview(db, OPEN);
+      const scopedActive = overview.lines.filter((line) => line.state === "active" && line.employer !== null);
+      expect(scopedActive.length).toBeGreaterThan(0);
+      for (const line of scopedActive) {
+        expect(typeof line.jobId).toBe("number");
+      }
+    } finally {
+      db.close();
+    }
+  }, 60_000);
 });

@@ -13,7 +13,7 @@ import {
   type CareerEvidence,
 } from "./graph/index.ts";
 import { holdEvidence } from "./held.ts";
-import { factIdentities, SCOPED } from "./suggestion-identity.ts";
+import { factIdentities, SCOPED, suggestionIdentity, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 /** One employer edge touched by a yes, kept in Undo.employerEdges. */
 export interface EmployerEdge {
@@ -256,8 +256,8 @@ export function writeEmployerEdge(
   yes: EmployerEdgeSuggestion,
   by: "owner" | "auto",
   now: string,
-  opts?: { change?: unknown },
-): { edge: EmployerEdge; madeEmployer?: MadeEmployer } | null {
+  opts?: { change?: unknown; facts?: FactIdentities; deferHold?: boolean; madeEmployerIds?: Set<number> },
+): { edge: EmployerEdge; madeEmployer?: MadeEmployer; createdEmployer?: boolean; createdEdge?: boolean; employerName?: string } | null {
   const trimmedName = employerName.trim();
   if (!trimmedName) return null;
 
@@ -267,7 +267,7 @@ export function writeEmployerEdge(
   if (!factRow || factRow.invalidated_at || !SCOPED.has(factRow.kind)) return null;
 
   const relation: CareerEdgeRelation = factRow.kind === "role" ? "role_at" : "part_of";
-  const identities = factIdentities(db);
+  const identities = opts?.facts ?? factIdentities(db);
   const attr = parseJson(factRow.attributes);
   let employerRow = resolveEmployerRow(db, trimmedName, attr, identities.employerKeys);
   if (employerRow?.invalidated_at) return null;
@@ -291,17 +291,47 @@ export function writeEmployerEdge(
     const made = upsertCareerNode({ kind: "employer", name: trimmedName, confirmationState: "proposed" }, { db, now });
     employerRow = { id: made.id, name: made.name, confirmation_state: made.confirmationState, invalidated_at: made.invalidatedAt };
     createdEmployer = true;
-    identities.employerKeys.set(careerNodeKey("employer", trimmedName), `node:${made.id}`);
+    const empKey = careerNodeKey("employer", trimmedName);
+    const empRef = `node:${made.id}`;
+    identities.employerKeys.set(empKey, empRef);
+    opts?.madeEmployerIds?.add(Number(made.id));
+    if (opts?.facts) {
+      for (const entry of identities.entries) {
+        if (entry.identity.employer === empKey) entry.identity.employer = empRef;
+      }
+      if (identities.gluedByKey) {
+        for (const list of identities.gluedByKey.values()) {
+          for (const entry of list) {
+            if (entry.identity.employer === empKey) entry.identity.employer = empRef;
+          }
+        }
+      }
+      const row = db.prepare("SELECT n.*, NULL AS said_at FROM career_nodes n WHERE n.id = ?").get(made.id) as FactRow | undefined;
+      if (row) {
+        const id = suggestionIdentity({ do: "fact", kind: "employer", name: row.name }, identities);
+        const entry = { row, identity: { ...id, employer: null } };
+        identities.entries.push(entry);
+        const byId = identities.byId.get(made.id) ?? [];
+        byId.push(entry);
+        identities.byId.set(made.id, byId);
+        const key = `${id.kind}:${id.key}`;
+        const byKey = identities.byKey.get(key) ?? [];
+        byKey.push(entry);
+        identities.byKey.set(key, byKey);
+      }
+    }
   }
   const employerId = Number(employerRow.id);
 
   const isMadeEmployer =
     createdEmployer ||
-    Boolean(
-      db
-        .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1")
-        .get(yes.id, employerId),
-    );
+    (opts?.madeEmployerIds
+      ? opts.madeEmployerIds.has(employerId)
+      : Boolean(
+          db
+            .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1")
+            .get(yes.id, employerId),
+        ));
 
   const existingEdge = db
     .prepare("SELECT id, confirmation_state, invalidated_at, updated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?")
@@ -311,6 +341,7 @@ export function writeEmployerEdge(
 
   let edgeId: number;
   let edgeEntry: EmployerEdge;
+  let createdEdge = false;
   if (!existingEdge) {
     const created = linkCareerNodes(
       { fromId: fact, toId: employerId, relation, confirmationState: by === "owner" ? "owner_confirmed" : "proposed" },
@@ -318,6 +349,7 @@ export function writeEmployerEdge(
     );
     edgeId = created.id;
     edgeEntry = { id: edgeId };
+    createdEdge = true;
   } else if (existingEdge.invalidated_at !== null) {
     if (by === "auto") return null;
     db.prepare("UPDATE career_edges SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, existingEdge.id);
@@ -346,6 +378,15 @@ export function writeEmployerEdge(
         wasState: prior?.wasState ?? existingEdge.confirmation_state,
         ...(upgraded ? { wasUpdatedAt: existingEdge.updated_at } : {}),
       };
+    }
+  }
+
+  if (opts?.facts) {
+    const empRef = `node:${employerId}`;
+    for (const entry of identities.byId.get(fact) ?? []) {
+      if (SCOPED.has(entry.row.kind) && entry.identity.employer === null) {
+        entry.identity.employer = empRef;
+      }
     }
   }
 
@@ -380,12 +421,15 @@ export function writeEmployerEdge(
   const edgeAdded = originals.length ? copyEvidenceTo(db, originals, { edgeId }, now) : [];
   const employerAdded = isMadeEmployer && originals.length ? copyEvidenceTo(db, originals, { nodeId: employerId }, now) : [];
   const allAdded = [...edgeAdded, ...employerAdded];
-  if (allAdded.length > 0) holdEvidence(db, allAdded);
+  if (allAdded.length > 0 && !opts?.deferHold) holdEvidence(db, allAdded);
   if (edgeAdded.length > 0) edgeEntry.added = edgeAdded;
 
   return {
     edge: edgeEntry,
     ...(isMadeEmployer ? { madeEmployer: { id: employerId, added: employerAdded } } : {}),
+    ...(createdEmployer ? { createdEmployer: true } : {}),
+    ...(createdEdge ? { createdEdge: true } : {}),
+    employerName: employerRow.name,
   };
 }
 

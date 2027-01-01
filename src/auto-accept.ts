@@ -789,15 +789,38 @@ function rulesNow(db: DatabaseSync) {
     });
   };
 
+  const madeEmployerIds = new Set<number>(
+    hasTable(db, "suggestions")
+      ? (
+          db
+            .prepare(
+              "SELECT DISTINCT json_extract(undo, '$.madeEmployer.id') AS id FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL AND json_extract(undo, '$.madeEmployer.id') IS NOT NULL",
+            )
+            .all() as Array<{ id: number }>
+        ).map((r) => Number(r.id))
+      : [],
+  );
+
   const noteMade = (took: TookIn, change?: FactChange): void => {
-    if (!took.made) return;
     if ("fact" in took) {
-      madeNodes.add(took.fact);
-      if (change?.kind === "employer" && allFreeEmployers && allFreeEmployerSet && !allFreeEmployerSet.has(change.name)) {
-        allFreeEmployerSet.add(change.name);
-        allFreeEmployers.push(change.name);
+      if (took.made) {
+        madeNodes.add(took.fact);
+        if (change?.kind === "employer" && allFreeEmployers && allFreeEmployerSet && !allFreeEmployerSet.has(change.name)) {
+          allFreeEmployerSet.add(change.name);
+          allFreeEmployers.push(change.name);
+        }
       }
-    } else {
+      if (took.madeEmployer?.created) {
+        madeNodes.add(took.madeEmployer.id);
+        if (allFreeEmployers && allFreeEmployerSet && !allFreeEmployerSet.has(took.madeEmployer.name)) {
+          allFreeEmployerSet.add(took.madeEmployer.name);
+          allFreeEmployers.push(took.madeEmployer.name);
+        }
+      }
+      if (took.employerEdge?.created) {
+        madeEdges.add(took.employerEdge.id);
+      }
+    } else if (took.made) {
       madeEdges.add(took.edge);
     }
   };
@@ -836,6 +859,7 @@ function rulesNow(db: DatabaseSync) {
     readDoc,
     otherEmployers,
     edgeEvidence,
+    madeEmployerIds,
     seq: nextSeq(db),
   };
 }
@@ -1925,7 +1949,7 @@ function takeOne(
   });
   if (typeof said === "string") return said;
   if (said.kind !== "fact") return "changed";
-  const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource });
+  const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource, madeEmployerIds: rules.madeEmployerIds });
   rules.noteMade(took, said.change);
   const values = [`node:${took.fact}`, took.made ? 1 : 0, JSON.stringify(took.added), JSON.stringify(said.openDates), said.sources, opts.now];
   if (again) {

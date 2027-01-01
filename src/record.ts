@@ -2381,8 +2381,38 @@ export interface AutoTieLine {
 }
 /** What a pass did, and what undoing it takes away. */
 export type TookIn =
-  | { fact: number; made: boolean; added: number[] }
+  | {
+      fact: number;
+      made: boolean;
+      added: number[];
+      /** Employer node touched as a `madeEmployer` alongside this fact, for holding, indexing, and pass state. */
+      madeEmployer?: { id: number; name: string; created: boolean; added: number[] };
+      /** Employer edge touched alongside this fact, for holding, indexing, and pass state. */
+      employerEdge?: { id: number; created: boolean; added: number[] };
+    }
   | { edge: number; made: boolean; added: number[] };
+
+/** Whether `empId` exists solely as an auto-created `madeEmployer` placeholder (never confirmed, never GigRadar, no direct yes or non-copy evidence). */
+function isAutoOnlyMadeEmployer(db: DatabaseSync, empId: number, madeEmployerIds?: Set<number>): boolean {
+  if (madeEmployerIds && !madeEmployerIds.has(empId)) return false;
+  const row = db
+    .prepare("SELECT kind, confirmation_state, invalidated_at FROM career_nodes WHERE id = ?")
+    .get(empId) as { kind: string; confirmation_state: string; invalidated_at: string | null } | undefined;
+  if (!row || row.kind !== "employer" || row.confirmation_state !== "proposed" || row.invalidated_at !== null) return false;
+  if (db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) return false;
+  if (db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' LIMIT 1").get(`sosia:fact/${empId}`)) return false;
+  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(empId)) return false;
+  if (!db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'auto' AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1").get(empId)) {
+    return false;
+  }
+  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND COALESCE(accepted_by, 'owner') <> 'auto' AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1").get(empId)) {
+    return false;
+  }
+  const hasDirectEv = db
+    .prepare("SELECT 1 FROM career_evidence e WHERE e.target = ? AND NOT EXISTS (SELECT 1 FROM piece_copy c WHERE c.copy_id = e.id) LIMIT 1")
+    .get(`node:${empId}`);
+  return !hasDirectEv;
+}
 
 /**
  * Puts one fact line to use, inside a write that is running, and marks it as automatic. It never writes
@@ -2393,9 +2423,12 @@ export type TookIn =
 export function takeInIn(
   db: DatabaseSync,
   line: AutoLine,
-  { now, holds, facts, seq, skipSource }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number; skipSource?: (source: string, passage: string) => boolean },
-): { fact: number; made: boolean; added: number[] } {
-  const { change } = line, made = line.fact === null;
+  { now, holds, facts, seq, skipSource, madeEmployerIds }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number; skipSource?: (source: string, passage: string) => boolean; madeEmployerIds?: Set<number> },
+): Extract<TookIn, { fact: number }> {
+  const { change } = line;
+  const createdNode = line.fact === null;
+  const promotedEmployer = line.fact !== null && change.kind === "employer" && isAutoOnlyMadeEmployer(db, line.fact, madeEmployerIds);
+  const made = createdNode || promotedEmployer;
   const employer = change.employer ? facts.employerKeys.get(careerNodeKey("employer", change.employer)) : undefined;
   const attributes: Record<string, string | number | boolean | string[] | null> | undefined =
     change.kind === "certification"
@@ -2412,7 +2445,7 @@ export function takeInIn(
     confirmationState: "proposed",
     ...(attributes ? { attributes } : {}),
   }, { db, now }).id;
-  if (made) {
+  if (createdNode) {
     // Later lines and ties in the same pass see this end immediately without reloading factIdentities.
     if (change.kind === "employer") {
       const empKey = careerNodeKey("employer", change.name);
@@ -2446,6 +2479,10 @@ export function takeInIn(
   }
   const target = `node:${fact}`, added: number[] = [];
   const known = db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND source = ? AND passage = ?");
+  const updateSug = db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'auto' WHERE id = ?");
+  const namedEmployer = SCOPED.has(change.kind) && change.employer?.trim() ? change.employer.trim() : null;
+  let madeEmployer: { id: number; name: string; created: boolean; added: number[] } | undefined;
+  let employerEdge: { id: number; created: boolean; added: number[] } | undefined;
   for (const row of line.rows) {
     const said = JSON.parse(row.what) as Change;
     const origin = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(row.from_source);
@@ -2457,9 +2494,58 @@ export function takeInIn(
       const program = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : origin);
       if (program) noteProgram(db, `sosia:evidence/${evidence.id}`, program);
     }
-    db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'auto' WHERE id = ?").run(now, JSON.stringify({ seq, nodeId: fact }), row.id);
+    let rowEmployerEdges: EmployerEdge[] | undefined;
+    let rowMadeEmployer: MadeEmployer | undefined;
+    if (namedEmployer) {
+      const edgeResult = writeEmployerEdge(db, fact, namedEmployer, row, "auto", now, {
+        change,
+        facts,
+        deferHold: true,
+        ...(madeEmployerIds ? { madeEmployerIds } : {}),
+      });
+      if (edgeResult) {
+        rowEmployerEdges = [edgeResult.edge];
+        if (!employerEdge) {
+          employerEdge = {
+            id: edgeResult.edge.id,
+            created: edgeResult.createdEdge === true,
+            added: [...(edgeResult.edge.added ?? [])],
+          };
+        } else {
+          if (edgeResult.createdEdge) employerEdge.created = true;
+          if (edgeResult.edge.added?.length) employerEdge.added.push(...edgeResult.edge.added);
+        }
+        if (edgeResult.madeEmployer) {
+          rowMadeEmployer = edgeResult.madeEmployer;
+          if (!madeEmployer) {
+            madeEmployer = {
+              id: edgeResult.madeEmployer.id,
+              name: edgeResult.employerName ?? namedEmployer,
+              created: edgeResult.createdEmployer === true,
+              added: [...edgeResult.madeEmployer.added],
+            };
+          } else {
+            if (edgeResult.createdEmployer) madeEmployer.created = true;
+            if (edgeResult.madeEmployer.added.length) madeEmployer.added.push(...edgeResult.madeEmployer.added);
+          }
+        }
+      }
+    }
+    const undo: Record<string, unknown> = {
+      seq,
+      nodeId: fact,
+      ...(rowEmployerEdges ? { employerEdges: rowEmployerEdges } : {}),
+      ...(rowMadeEmployer ? { madeEmployer: rowMadeEmployer } : {}),
+    };
+    updateSug.run(now, JSON.stringify(undo), row.id);
   }
-  return { fact, made, added };
+  return {
+    fact,
+    made,
+    added,
+    ...(madeEmployer ? { madeEmployer } : {}),
+    ...(employerEdge ? { employerEdge } : {}),
+  };
 }
 
 /**
@@ -2519,14 +2605,26 @@ export function takeInTieIn(
 
 /** After the lines of one transaction, once for all of them: what they added is held or not, and their facts and edge evidence are in the index. */
 export function indexTakenIn(db: DatabaseSync, took: readonly TookIn[]): void {
-  const allAdded = took.flatMap((one) => one.added);
-  if (allAdded.length) holdEvidence(db, allAdded);
+  const allAdded: number[] = [];
   const factIds = new Set<number>();
   const edgeEvIds: number[] = [];
   for (const one of took) {
-    if ("fact" in one) factIds.add(one.fact);
-    else edgeEvIds.push(...one.added);
+    allAdded.push(...one.added);
+    if ("fact" in one) {
+      factIds.add(one.fact);
+      if (one.madeEmployer) {
+        factIds.add(one.madeEmployer.id);
+        allAdded.push(...one.madeEmployer.added);
+      }
+      if (one.employerEdge) {
+        allAdded.push(...one.employerEdge.added);
+        edgeEvIds.push(...one.employerEdge.added);
+      }
+    } else {
+      edgeEvIds.push(...one.added);
+    }
   }
+  if (allAdded.length) holdEvidence(db, allAdded);
   if (factIds.size) reindexFacts(db, factIds, []);
   if (edgeEvIds.length) {
     const links = edgeEvIds.map((id) => `sosia:evidence/${id}`);

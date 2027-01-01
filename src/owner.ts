@@ -134,9 +134,23 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   }
   if (opts.waiting) {
     // A fact the owner denied has its answer, a no (PANT-4037), and one a pass took in does not wait either (rt-27b; a GigRadar fact keeps waiting).
-    const autoIds = hasTable(db, "auto_accepts")
-      ? (db.prepare("SELECT DISTINCT CAST(substr(target, 6) AS INTEGER) AS id FROM auto_accepts WHERE state = 'active' AND target LIKE 'node:%'").all() as Array<{ id: number }>).map((row) => Number(row.id))
-      : [];
+    const autoIdSet = new Set<number>();
+    if (hasTable(db, "auto_accepts")) {
+      for (const row of db.prepare("SELECT DISTINCT CAST(substr(target, 6) AS INTEGER) AS id FROM auto_accepts WHERE state = 'active' AND target LIKE 'node:%'").all() as Array<{ id: number }>) {
+        autoIdSet.add(Number(row.id));
+      }
+    }
+    if (
+      hasTable(db, "suggestions") &&
+      Boolean(db.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name = 'accepted_by'").get())
+    ) {
+      for (const row of db
+        .prepare("SELECT DISTINCT json_extract(undo, '$.madeEmployer.id') AS id FROM suggestions WHERE state = 'yes' AND accepted_by = 'auto' AND undo IS NOT NULL AND json_extract(undo, '$.madeEmployer.id') IS NOT NULL")
+        .all() as Array<{ id: number }>) {
+        autoIdSet.add(Number(row.id));
+      }
+    }
+    const autoIds = [...autoIdSet];
     const answeredByPass = autoIds.length ? (() => { const st = statesFor(db); return autoIds.filter((id) => st({ nodeId: id }).state === "taken_in"); })() : [];
     where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))");
     args.push(JSON.stringify([...deniedFacts(db), ...answeredByPass]));
