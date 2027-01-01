@@ -229,7 +229,7 @@ test("ticks save across reload, never finish a card, survive undo, work in Earli
   // Both ticks on: saved at once, card still waits for its pick after reload.
   await work.click();
   await expect(work).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("Mark saved")).toBeVisible();
+  await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
   await friends.click();
   await expect(friends).toHaveAttribute("aria-pressed", "true");
   await expect(pos(page)).toHaveText("Card 1 of 5");
@@ -332,6 +332,10 @@ test("long message opens Show all inside the card without shifting buttons, and 
   await page.getByRole("button", { name: "Version 1 is me" }).click();
   await waitCard(page, 2);
   const showAll = page.locator("#vc-card").getByRole("button", { name: /Show all/ });
+  if (!(await showAll.isVisible())) {
+    await page.locator("#vc-card").focus();
+    await page.keyboard.press("ArrowRight");
+  }
   await expect(showAll).toBeVisible();
   const before = (await page.locator(".vc-answers").boundingBox())!;
   await showAll.click();

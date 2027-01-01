@@ -42,7 +42,7 @@ const done = (card: number, answer: string, extra: Record<string, unknown> = {})
 const view = (answered: number, extra: Record<string, unknown> = {}) => ({
   round: 1,
   ended: answered === 5,
-  hand: [1, 2, 3, 4, 5].slice(answered).map(open),
+  hand: [1, 2, 3, 4, 5].slice(answered).map((n) => open(n)),
   answered: [1, 2, 3, 4, 5].slice(0, answered).map((n) => done(n, "first")),
   undo: answered > 0,
   waiting: 7,
@@ -227,7 +227,12 @@ describe("How you sound", () => {
     const friends = within(group).getByRole("button", { name: "For friends" });
     expect(work.getAttribute("aria-pressed")).toBe("false");
     expect(friends.getAttribute("aria-pressed")).toBe("false");
-    expect(work).toHaveAccessibleDescription(/Optional.*No tick means you have not said\./i);
+    const desc = (work.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(desc).toMatch(/Optional.*No tick means you have not said\./i);
     expect(screen.getByText("No tick means you have not said.")).toBeTruthy();
 
     await userEvent.click(work);

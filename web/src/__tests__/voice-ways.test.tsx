@@ -94,7 +94,7 @@ describe("both on one card", () => {
       { card: 3, answer: "second" },
       { card: 4, answer: "neither" },
     ]);
-    expect(screen.getByText(/While you are in the card:.*version 1 is me.*version 2 is me.*later.*Ctrl Z/)).toBeTruthy();
+    expect(document.querySelector(".vc-keys")?.textContent).toMatch(/While you are in the card:.*version 1 is me.*version 2 is me.*later.*Ctrl Z/);
   });
 
   it("claims a one-finger swipe, and leaves two fingers to the browser's zoom", async () => {
@@ -169,7 +169,7 @@ describe("one card, yes or no", () => {
     expect(screen.getByText("To made-up friend 1. Version 1.")).toBeTruthy();
     expect(document.getElementById("vc-msg")?.textContent).toBe("Version one of note 1.");
     expect(screen.getByRole("button", { name: "See version 2" })).toBeTruthy();
-    expect(screen.getByText(/While you are in the card:.*not me.*sounds like me.*later.*W.*F.*Ctrl Z/)).toBeTruthy();
+    expect(document.querySelector(".vc-keys")?.textContent).toMatch(/While you are in the card:.*not me.*sounds like me.*later.*W.*F.*Ctrl Z/);
     // No pick of two here, and no Neither: a no says it.
     expect(screen.queryByRole("button", { name: /is me$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Neither" })).toBeNull();

@@ -1,24 +1,34 @@
-// How you sound (vt-04, design .pHive/design/voice-cards/v3.html): a hand of two cards, two versions of one
-// note. The front one is readable; a tap, a sideways drag or an arrow key brings the other forward. Thrown up
-// (or "Version N is me") it is the owner. Later puts it off; Neither says neither sounds like them; Fix it
-// takes their own words. Save first, move after: a card leaves only once the server has kept the answer,
-// and a failed save keeps the card and says so. Rounds of five; no counts of what is left, no score, no
-// names of voices or models.
+// How you sound (vt-04, vt-06, rt-07, design .pHive/design/real-twin/source/cards.html): three ways to
+// judge the twin's drafts — a hand of two cards, both versions side by side on one card, or one version
+// yes or no. Save first, move after: a card leaves only once the server has kept the answer, and a failed
+// save keeps the card and says so. Rounds of five; no counts of what is left, no score, no names of voices
+// or models.
 //
-// vt-06 adds the two other ways from the same drawings, chosen in Settings and fixed for a whole round:
-// both versions on one card (v2.html: show one, throw away the one less like you), and one version at a
-// time, yes or no (v1.html: right sounds like me, left not me, up later; the corner turns to the other
-// version, which then still comes as its own card). In both, the new words change in place (card-swap,
-// a quick fade). The end of a round says one true thing the twin learned, or nothing.
-import { useCallback, useEffect, useRef, useState } from "react";
+// rt-07 adds two optional ticks under each shown version (For work, For friends) saved at once via
+// POST /api/voice/fits without answering the card, moves arrows and W/F onto the card itself (WCAG 2.1.4),
+// makes down / ↓ Later in all three ways, shows both versions side by side in the both way, and scrolls
+// opened long messages inside the card so the answers stay put.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 
-import { ApiError, get, send, type VoiceAnswered, type VoiceCard, type VoiceRound, type VoiceWay } from "../api.ts";
+import {
+  ApiError,
+  get,
+  send,
+  type VoiceAnswered,
+  type VoiceAudience,
+  type VoiceCard,
+  type VoiceFits,
+  type VoiceRound,
+  type VoiceWay,
+} from "../api.ts";
 import { Deck, type DeckHandle, type Way } from "../parts/Deck.tsx";
 
 const ICON = {
   up: "M10 16V4M5 9l5-5 5 5",
   down: "M10 4v12M5 11l5 5 5-5",
+  left: "M16 10H4M9 5l-5 5 5 5",
+  right: "M4 10h12M11 5l5 5-5 5",
   no: "M5 5l10 10M15 5L5 15",
   pen: "M4 16l1-4 8-8 3 3-8 8z",
   undo: "M8 4L4 8l4 4M4 8h8a4 4 0 0 1 0 8H9",
@@ -32,15 +42,37 @@ const Icon = ({ name }: { name: keyof typeof ICON }) => (
 
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five"];
 const SAYS: Record<VoiceAnswered["answer"], string> = { first: "Version 1 is me", second: "Version 2 is me", neither: "Neither", fixed: "In your own words" };
+const AUDIENCES: { id: VoiceAudience; label: string }[] = [
+  { id: "work", label: "For work" },
+  { id: "friends", label: "For friends" },
+];
+
 /** What an answer said: a yes or no to one version reads as such, never as a pick of two. */
 const saysOf = (a: VoiceAnswered) => (a.half === undefined ? SAYS[a.answer] : a.answer === "fixed" ? SAYS.fixed : a.answer === "neither" ? "Not me" : "Sounds like me");
 const quoteOf = (a: VoiceAnswered) =>
   a.answer === "fixed" ? (a.words ?? "") : a.half !== undefined ? (a.half === 0 ? a.first : a.second) : a.answer === "second" ? a.second : a.first;
 const keyOf = (a: { card: number; half?: 0 | 1 }) => `${a.card}:${a.half ?? ""}`;
+const emptyFits = (): VoiceFits => ({ first: [], second: [] });
+const fitsOf = (c: { fits?: VoiceFits } | null | undefined): VoiceFits => c?.fits ?? emptyFits();
+const hasFit = (c: { fits?: VoiceFits } | null | undefined, half: 0 | 1, audience: VoiceAudience): boolean =>
+  (half === 0 ? fitsOf(c).first : fitsOf(c).second).includes(audience);
+const withFit = (fits: VoiceFits, half: 0 | 1, audience: VoiceAudience, marked: boolean): VoiceFits => {
+  const key = half === 0 ? "first" : "second";
+  const list = fits[key];
+  const next = marked ? (list.includes(audience) ? list : [...list, audience]) : list.filter((a) => a !== audience);
+  return { ...fits, [key]: next };
+};
+/** Which half an earlier answer is about, for its optional ticks. */
+const halfOfEarlier = (item: VoiceAnswered): 0 | 1 | null =>
+  item.answer === "fixed" ? null : item.half !== undefined ? item.half : item.answer === "first" ? 0 : item.answer === "second" ? 1 : null;
+
 const CUT_AT = 420;
+const isLongText = (text: string) => text.length > CUT_AT || text.split("\n").length > 4;
+const CLOSED_ALL = { 1: false, 2: false } as const;
 
 type Step = Way | "aside";
 type Failed = { retry: () => void };
+type FitFailed = { text: string; retry: () => void };
 type Fixing = { start: string; text: string; err: boolean; ask: boolean };
 /** One answer as sent: which route, what body, and how the card leaves. */
 type Send = { route: "answer" | "fix" | "change"; body: Record<string, unknown>; way: Step; said: string };
@@ -55,12 +87,14 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
   const [revisit, setRevisit] = useState<VoiceAnswered | null>(null);
   const [fixing, setFixing] = useState<Fixing | null>(null);
   const [failed, setFailed] = useState<Failed | null>(null);
+  const [fitFailed, setFitFailed] = useState<FitFailed | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const [savedLabel, setSavedLabel] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState<{ 1: boolean; 2: boolean }>({ ...CLOSED_ALL });
   const [live, setLive] = useState("");
   const deck = useRef<DeckHandle>(null);
   const busy = useRef(false);
+  const fitBusy = useRef(new Set<string>());
   const ways = useRef<Step[]>([]);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -152,7 +186,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
       if (next === at) return;
       flushSync(() => {
         setFront(next === lead ? 1 : 2);
-        setShowAll(false);
+        setShowAll({ ...CLOSED_ALL });
       });
       if (way === "hand") deck.current?.swapped();
       else deck.current?.appear();
@@ -161,12 +195,60 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     [at, canTurn, card, fixing, lead, way],
   );
 
+  const applyFits = useCallback((cardId: number, update: (prev: VoiceFits) => VoiceFits) => {
+    setRound((r) =>
+      r
+        ? {
+            ...r,
+            hand: r.hand.map((c) => (c.card === cardId ? { ...c, fits: update(fitsOf(c)) } : c)),
+            answered: r.answered.map((c) => (c.card === cardId ? { ...c, fits: update(fitsOf(c)) } : c)),
+          }
+        : r,
+    );
+    setEarlier((items) => items.map((c) => (c.card === cardId ? { ...c, fits: update(fitsOf(c)) } : c)));
+    setRevisit((rev) => (rev && rev.card === cardId ? { ...rev, fits: update(fitsOf(rev)) } : rev));
+  }, []);
+
+  const toggleFit = useCallback(
+    async (cardId: number, half: 0 | 1, audience: VoiceAudience, marked: boolean, cardNumber: number) => {
+      const k = `${cardId}:${half}:${audience}`;
+      if (fitBusy.current.has(k)) return;
+      fitBusy.current.add(k);
+      setFitFailed(null);
+      setSavedLabel(null);
+      applyFits(cardId, (prev) => withFit(prev, half, audience, marked));
+      try {
+        const res = await send<{ fits: VoiceFits }>("POST", "/api/voice/fits", { card: cardId, half, audience, marked });
+        const othersPending = [...fitBusy.current].some((otherKey) => otherKey !== k && otherKey.startsWith(`${cardId}:`));
+        applyFits(cardId, (prev) =>
+          othersPending
+            ? withFit(prev, half, audience, (half === 0 ? res.fits.first : res.fits.second).includes(audience))
+            : res.fits,
+        );
+        setSavedLabel("Mark saved");
+        setLive("Mark saved.");
+      } catch (e) {
+        applyFits(cardId, (prev) => withFit(prev, half, audience, !marked));
+        if (trouble(e)) return;
+        const who = audience === "work" ? "For work" : "For friends";
+        setFitFailed({
+          text: `Not saved: ${who}, version ${half + 1}, card ${cardNumber}. Your tick is as it was.`,
+          retry: () => void toggleFit(cardId, half, audience, marked, cardNumber),
+        });
+      } finally {
+        fitBusy.current.delete(k);
+      }
+    },
+    [applyFits, trouble],
+  );
+
   const save = useCallback(
     async (one: Send) => {
       if (busy.current) return;
       busy.current = true;
       setFailed(null);
-      setSaved(false);
+      setFitFailed(null);
+      setSavedLabel(null);
       const slow = setTimeout(() => setSaving(true), 240);
       try {
         const next = await send<VoiceRound>("POST", `/api/voice/${one.route}`, one.body);
@@ -178,8 +260,8 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
           setFront(1);
           setRevisit(null);
           setFixing(null);
-          setShowAll(false);
-          setSaved(true);
+          setShowAll({ ...CLOSED_ALL });
+          setSavedLabel("Saved");
         });
         if (wasRevisit) deck.current?.appear();
         else deck.current?.arrive();
@@ -208,12 +290,12 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     else void save({ route: "answer", body: { card: card.card, answer }, way: "up", said });
   }, [card, at, revisit, save]);
 
-  /** Both on one card: keep version `keep`, which throws the other away to its own side. */
+  /** Both on one card: pick version 1 (left) or version 2 (right). */
   const keep = useCallback(
-    (keep: 1 | 2, thrown: Step = keep === 1 ? "right" : "left") => {
+    (picked: 1 | 2, thrown: Step = picked === 1 ? "left" : "right") => {
       if (!card) return;
-      const answer = keep === 1 ? "first" : "second";
-      const said = `Saved: version ${keep} is you.`;
+      const answer = picked === 1 ? "first" : "second";
+      const said = `Saved: version ${picked} is you.`;
       void save({ route: revisit ? "change" : "answer", body: { card: card.card, answer }, way: thrown, said });
     },
     [card, revisit, save],
@@ -240,7 +322,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
       return;
     }
     const body = way === "one" ? { card: card.card, half: card.half, answer: "later" } : { card: card.card, answer: "later" };
-    void save({ route: "answer", body, way: way === "hand" ? "down" : "up", said: "Later. It comes back." });
+    void save({ route: "answer", body, way: "aside", said: "Later. It comes back." });
   }, [card, focusNow, revisit, save, way]);
 
   const neither = useCallback(() => {
@@ -253,18 +335,19 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     if (busy.current || !round?.undo) return;
     busy.current = true;
     setFailed(null);
+    setFitFailed(null);
     try {
       const next = await send<VoiceRound>("POST", "/api/voice/undo");
-      const way = ways.current.pop() ?? "up";
+      const lastWay = ways.current.pop() ?? "up";
       flushSync(() => {
         setRound(next);
         setFront(1);
         setRevisit(null);
         setFixing(null);
-        setShowAll(false);
-        setSaved(false);
+        setShowAll({ ...CLOSED_ALL });
+        setSavedLabel(null);
       });
-      deck.current?.comeBack(way);
+      deck.current?.comeBack(lastWay);
       setLive("Undone.");
       focusNow();
       loadEarlier();
@@ -275,11 +358,12 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     }
   }, [focusNow, loadEarlier, round?.undo, trouble]);
 
-  const startFix = () => {
+  const startFix = (version?: 1 | 2) => {
     if (!card) return;
+    const base = version === 2 ? card.second : version === 1 ? card.first : shown;
     const typing = "typing" in card ? card.typing : null;
-    const start = revisit?.answer === "fixed" ? (revisit.words ?? shown) : (typing ?? shown);
-    setFixing({ start: shown, text: start, err: false, ask: false });
+    const start = revisit?.answer === "fixed" ? (revisit.words ?? base) : (typing ?? base);
+    setFixing({ start: base, text: start, err: false, ask: false });
     setTimeout(() => document.getElementById("vc-words")?.focus());
   };
   const type = (text: string) => {
@@ -320,8 +404,9 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     setRevisit(item);
     setFront(1);
     setFixing(null);
-    setShowAll(false);
+    setShowAll({ ...CLOSED_ALL });
     setFailed(null);
+    setFitFailed(null);
     setTimeout(() => {
       deck.current?.appear();
       document.getElementById("vc-card")?.focus();
@@ -337,7 +422,8 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         flushSync(() => {
           setRound(next as VoiceRound);
           setFront(1);
-          setSaved(false);
+          setSavedLabel(null);
+          setShowAll({ ...CLOSED_ALL });
         });
         deck.current?.arrive();
         ways.current = [];
@@ -350,9 +436,33 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     }
   };
 
-  // Keys. A hand: ← version 1 forward, → version 2 forward, ↑ the front one is me. Both on one card: ← show
-  // version 1, → show version 2, ↑ later. One version: ← not me, → sounds like me, ↑ later. Everywhere
-  // Ctrl Z undo, Escape leaves Fix it.
+  const toggleAll = (v: 1 | 2) => {
+    const nextOpen = !showAll[v];
+    setShowAll((s) => ({ ...s, [v]: nextOpen }));
+    if (nextOpen) {
+      const id = way === "both" && v === 2 ? "vc-msg-2" : "vc-msg";
+      setTimeout(() => document.getElementById(id)?.focus({ preventScroll: true }));
+    }
+  };
+
+  // W and F tick the shown version when focus is inside the card (hand and one ways only).
+  // Arrows live in Deck.tsx on #vc-card so rt-86 shares the same focus-scoped key handling.
+  const onCardKey = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (fixing || !card || way === "both" || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+      const target = e.target as Element | null;
+      if (target?.closest("textarea, input, select, [contenteditable], [data-deck-scroll], [role='radiogroup']")) return;
+      const k = e.key.toLowerCase();
+      if (k !== "w" && k !== "f") return;
+      e.preventDefault();
+      const audience: VoiceAudience = k === "w" ? "work" : "friends";
+      const half = (at - 1) as 0 | 1;
+      void toggleFit(card.card, half, audience, !hasFit(card, half, audience), revisit ? card.card : place);
+    },
+    [at, card, fixing, place, revisit, toggleFit, way],
+  );
+
+  // Global keys: only Escape (leaves Fix it) and Ctrl/Cmd Z (undo). Card arrows and W/F stay on #vc-card.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -366,19 +476,6 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         e.preventDefault();
         return void undo();
       }
-      if (e.ctrlKey || e.metaKey || fixing || !card) return;
-      const inside = !target || target === document.body || !!target.closest("main, .vc");
-      if (!inside) return;
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "ArrowUp") return;
-      if (e.key === "ArrowUp" && showAll) return;
-      e.preventDefault();
-      if (way === "one") {
-        if (e.key === "ArrowUp") later();
-        else yesNo(e.key === "ArrowRight" ? "yes" : "no");
-      } else if (e.key === "ArrowLeft") swap(1);
-      else if (e.key === "ArrowRight") swap(2);
-      else if (way === "both") later();
-      else choose();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -399,23 +496,25 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
       </div>
     );
 
-  const long = shown.length > CUT_AT;
+  const long = isLongText(shown);
   const size = shown.length < 105 ? " vc-huge" : shown.length < 200 ? " vc-big" : "";
   const said =
     revisit !== null ? `You said: ${saysOf(revisit)}` : card && "later" in card && card.later ? "You kept this for later" : null;
-  const question = way === "one" ? "Does this sound like you?" : way === "both" ? "Which one is less like you?" : "Which one is you?";
+  const question = way === "one" ? "Does this sound like you?" : "Which one is you?";
+  const cardNumber = card ? (revisit ? card.card : place) : 1;
 
   const frontFace = card && (
     <>
       <div className="vc-strip">
         {way === "hand" && <p className="vc-which">Version {at}, in front</p>}
-        {way === "both" && !fixing && (
-          <div className="vc-sides" role="group" aria-label="Which version is shown">
-            {([1, 2] as const).map((n) => (
-              <button key={n} type="button" aria-pressed={at === n} onClick={() => swap(n)}>
-                {at === n ? `Version ${n} shown` : `Version ${n}`}
+        {way === "one" && (
+          <div className="vc-vh1">
+            <p className="vc-ver">Version {at}</p>
+            {canTurn && !fixing && (
+              <button type="button" className="vc-corner" onClick={() => swap()}>
+                See version {at === 1 ? 2 : 1}
               </button>
-            ))}
+            )}
           </div>
         )}
         <h2 id="vc-q" className="vc-q-h">
@@ -425,20 +524,13 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
           {way === "one" ? (
             `${card.to}. Version ${at}.`
           ) : way === "both" ? (
-            <>
-              {card.to}. <span className="vc-hint">Throw it away and keep the other.</span>
-            </>
+            card.to
           ) : (
             <>
               {card.to}. <span className="vc-hint">Swipe it up.</span>
             </>
           )}
         </p>
-        {way === "one" && canTurn && !fixing && (
-          <button type="button" className="vc-corner" onClick={() => swap()}>
-            See version {at === 1 ? 2 : 1}
-          </button>
-        )}
       </div>
       {fixing ? (
         <div className="vc-fix">
@@ -473,18 +565,72 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
             </div>
           )}
         </div>
+      ) : way === "both" ? (
+        <>
+          <div className="vc-pair">
+            {([1, 2] as const).map((v) => {
+              const text = v === 1 ? card.first : card.second;
+              const isLong = isLongText(text);
+              const expanded = showAll[v];
+              const msgId = v === 1 ? "vc-msg" : "vc-msg-2";
+              return (
+                <section key={v} aria-label={`Version ${v}`}>
+                  <div className="vc-vh1">
+                    <p className="vc-ver">Version {v}</p>
+                    <span className="vc-two1">
+                      {isLong && (
+                        <button type="button" className="lk" aria-expanded={expanded} aria-controls={msgId} onClick={() => toggleAll(v)}>
+                          {expanded ? "Show less" : "Show all"}
+                          <span className="visually-hidden"> of version {v}</span>
+                        </button>
+                      )}
+                      <button type="button" className="lk" onClick={() => startFix(v)}>
+                        <Icon name="pen" />
+                        Fix it<span className="visually-hidden">, version {v}</span>
+                      </button>
+                    </span>
+                  </div>
+                  <MessageBlock id={msgId} text={text} version={v} size="" long={isLong} expanded={expanded} />
+                  <FitsGroup
+                    cardId={card.card}
+                    half={(v - 1) as 0 | 1}
+                    fits={fitsOf(card)}
+                    groupLabel={`Version ${v} is good: optional, not your answer`}
+                    showPrefix
+                    descIds="vc-unsaid"
+                    onToggle={(audience, marked) => void toggleFit(card.card, (v - 1) as 0 | 1, audience, marked, cardNumber)}
+                  />
+                </section>
+              );
+            })}
+          </div>
+          <p id="vc-unsaid" className="vc-unsaid">
+            No tick means you have not said.
+          </p>
+          {said && <p className="vc-said">{said}</p>}
+        </>
       ) : (
         <>
-          <blockquote id="vc-msg" className={`vc-msg${size}${long && !showAll ? " vc-cut" : ""}`}>
-            {shown}
-          </blockquote>
-          <div className="vc-tools">
-            {long && (
-              <button type="button" className="lk" aria-expanded={showAll} aria-controls="vc-msg" onClick={() => setShowAll((s) => !s)}>
-                {showAll ? "Show less" : "Show all"}
-              </button>
-            )}
-            <button type="button" className="lk" onClick={startFix}>
+          <MessageBlock id="vc-msg" text={shown} version={at} size={size} long={long} expanded={showAll[at]} />
+          {long && (
+            <button type="button" className="lk vc-all-btn" aria-expanded={showAll[at]} aria-controls="vc-msg" onClick={() => toggleAll(at)}>
+              {showAll[at] ? "Show less" : "Show all"}
+            </button>
+          )}
+          <div className="vc-card-foot">
+            <FitsGroup
+              cardId={card.card}
+              half={(at - 1) as 0 | 1}
+              fits={fitsOf(card)}
+              groupLabel={`Version ${at} is good: optional, not your answer`}
+              showPrefix
+              descIds="vc-unsaid"
+              onToggle={(audience, marked) => void toggleFit(card.card, (at - 1) as 0 | 1, audience, marked, cardNumber)}
+            />
+            <p id="vc-unsaid" className="vc-unsaid">
+              No tick means you have not said.
+            </p>
+            <button type="button" className="lk" onClick={() => startFix(at)}>
               <Icon name="pen" />
               Fix it
             </button>
@@ -509,7 +655,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
   const ended = !!round?.ended && !revisit;
 
   return (
-    <div className="vc">
+    <div className={`vc vc-${way}`}>
       <div className="vc-main">
         <header className="vc-head">
           <h1 className="vc-h1">How you sound</h1>
@@ -553,25 +699,25 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                 fixing
                   ? {}
                   : way === "one"
-                    ? { up: later, left: () => yesNo("no"), right: () => yesNo("yes") }
+                    ? { down: later, left: () => yesNo("no"), right: () => yesNo("yes") }
                     : way === "both"
-                      ? { up: later, left: () => keep(at === 1 ? 2 : 1, "left"), right: () => keep(at === 1 ? 2 : 1, "right") }
+                      ? { down: later, left: () => keep(1, "left"), right: () => keep(2, "right") }
                       : { up: choose, down: later, left: () => swap(), right: () => swap() }
               }
               badges={
                 fixing
                   ? {}
                   : way === "one"
-                    ? { up: revisit ? "Leave it" : "Later", left: "Not me", right: "Sounds like me" }
+                    ? { down: revisit ? "Leave it" : "Later", left: "Not me", right: "Sounds like me" }
                     : way === "both"
-                      ? { up: revisit ? "Leave it" : "Later", left: `Keep version ${at === 1 ? 2 : 1}`, right: `Keep version ${at === 1 ? 2 : 1}` }
+                      ? { down: revisit ? "Leave it" : "Later", left: "Version 1 is me", right: "Version 2 is me" }
                       : { up: `Version ${at} is me`, down: revisit ? "Leave it" : "Later", left: `Version ${at === 1 ? 2 : 1}`, right: `Version ${at === 1 ? 2 : 1}` }
               }
               onBack={() => swap()}
-              onPress={long ? () => setShowAll((s) => !s) : undefined}
+              onKeyDown={onCardKey}
               still={!!fixing}
               frontLabel="vc-pos vc-q"
-              frontDescribed="vc-msg"
+              frontDescribed={way === "both" ? "vc-msg vc-msg-2" : "vc-msg"}
             />
             {!fixing && way === "one" && (
               <div className="vc-answers vc-three">
@@ -580,7 +726,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                   Not me
                 </button>
                 <button type="button" className="btn vc-quiet" onClick={later}>
-                  <Icon name="up" />
+                  <Icon name="down" />
                   {revisit ? "Leave it" : "Later"}
                 </button>
                 <button type="button" className="btn vc-yes vc-big-btn" onClick={(e) => (e.detail > 1 ? undefined : yesNo("yes"))}>
@@ -590,21 +736,25 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
               </div>
             )}
             {!fixing && way === "both" && (
-              <div className="vc-answers vc-three">
-                <button type="button" className="btn vc-yes" onClick={(e) => (e.detail > 1 ? undefined : keep(1))}>
-                  Keep version 1
+              <div className="vc-answers vc-both-ans">
+                <button type="button" className="btn vc-yes vc-big-btn" onClick={(e) => (e.detail > 1 ? undefined : keep(1, "left"))}>
+                  <Icon name="left" />
+                  Version 1 is me
                 </button>
-                <button type="button" className="btn vc-quiet" onClick={later}>
-                  <Icon name="up" />
-                  {revisit ? "Leave it" : "Later"}
+                <button type="button" className="btn vc-yes vc-big-btn" onClick={(e) => (e.detail > 1 ? undefined : keep(2, "right"))}>
+                  Version 2 is me
+                  <Icon name="right" />
                 </button>
-                <button type="button" className="btn vc-yes" onClick={(e) => (e.detail > 1 ? undefined : keep(2))}>
-                  Keep version 2
-                </button>
-                <button type="button" className="btn vc-small" onClick={neither}>
-                  <Icon name="no" />
-                  Neither
-                </button>
+                <div className="vc-both-sub">
+                  <button type="button" className="btn vc-quiet" onClick={later}>
+                    <Icon name="down" />
+                    {revisit ? "Leave it" : "Later"}
+                  </button>
+                  <button type="button" className="btn vc-small" onClick={neither}>
+                    <Icon name="no" />
+                    Neither
+                  </button>
+                </div>
               </div>
             )}
             {!fixing && way === "hand" && (
@@ -642,54 +792,216 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
               </button>
             )
           )}
-          {saving && <span className="vc-fine">Saving…</span>}
-          {saved && !saving && !failed && (
-            <span className="mark ok vc-saved">
-              <Icon name="yes" />
-              Saved
-            </span>
-          )}
+          <div className="vc-news">
+            {saving && <span className="vc-fine">Saving…</span>}
+            {savedLabel && !saving && !failed && !fitFailed && (
+              <span className="mark ok vc-saved">
+                <Icon name="yes" />
+                {savedLabel}
+              </span>
+            )}
+            {fitFailed && (
+              <div className="vc-fit-err" role="alert">
+                <Icon name="no" />
+                <span>{fitFailed.text}</span>
+                <button type="button" className="lk" onClick={fitFailed.retry}>
+                  Try again
+                </button>
+              </div>
+            )}
+          </div>
           <button type="button" className="lk vc-more" aria-expanded={listOpen} aria-controls="vc-earlier" onClick={() => setListOpen((o) => !o)}>
             Earlier answers
           </button>
         </div>
         {card && !ended && !fixing && (
           <p className="vc-keys">
-            {way === "one"
-              ? "← not me, → sounds like me, ↑ later, Ctrl Z undo"
-              : way === "both"
-                ? "← show version 1, → show version 2, ↑ later, Ctrl Z undo"
-                : "← version 1 forward, → version 2 forward, ↑ the front one is me, Ctrl Z undo"}
+            {way === "one" ? (
+              <>
+                While you are in the card: <b>←</b> not me, <b>→</b> sounds like me, <b>↓</b> later, <b>W</b> for work, <b>F</b> for friends, <b>Ctrl Z</b> undo
+              </>
+            ) : way === "both" ? (
+              <>
+                While you are in the card: <b>←</b> version 1 is me, <b>→</b> version 2 is me, <b>↓</b> later, <b>Ctrl Z</b> undo
+              </>
+            ) : (
+              <>
+                While you are in the card: <b>←</b> <b>→</b> the other version, <b>↑</b> the front one is me, <b>↓</b> later, <b>W</b> for work, <b>F</b> for friends, <b>Ctrl Z</b> undo
+              </>
+            )}
           </p>
         )}
         {card && !ended && <p className="vc-fine">New work cards: no smileys by rule, not learned style.</p>}
       </div>
 
       <aside id="vc-earlier" className={`vc-earlier${listOpen ? " vc-open" : ""}`} aria-labelledby="vc-earlier-h">
-        <h2 id="vc-earlier-h">Earlier answers</h2>
-        {earlier.length === 0 ? (
-          <p className="vc-fine">They come here as you give them. You can change every one.</p>
-        ) : (
-          <ol className="vc-list">
-            {earlier.map((item) => (
-              <li key={keyOf(item)} aria-current={(revisit && keyOf(revisit) === keyOf(item)) || undefined}>
-                <small>{item.to}</small>
-                <q className="vc-q">{quoteOf(item)}</q>
-                <span className="vc-a">
-                  <span>{saysOf(item)}</span>
-                  <button type="button" className="lk" aria-label={`Change: ${quoteOf(item).slice(0, 40)}`} onClick={() => change(item)}>
-                    Change
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
+        <div className="vc-rail-list">
+          <h2 id="vc-earlier-h">Earlier answers</h2>
+          {earlier.length === 0 ? (
+            <p className="vc-fine">They come here as you give them. You can change every one.</p>
+          ) : (
+            <ol className="vc-list">
+              {earlier.map((item) => {
+                const fitHalf = halfOfEarlier(item);
+                return (
+                  <li key={keyOf(item)} aria-current={(revisit && keyOf(revisit) === keyOf(item)) || undefined}>
+                    <small>{item.to}</small>
+                    <q className="vc-q">{quoteOf(item)}</q>
+                    <span className="vc-a">
+                      <span>{saysOf(item)}</span>
+                      <button type="button" className="lk" aria-label={`Change: ${quoteOf(item).slice(0, 40)}`} onClick={() => change(item)}>
+                        Change
+                      </button>
+                    </span>
+                    {fitHalf !== null && (
+                      <FitsGroup
+                        cardId={item.card}
+                        half={fitHalf}
+                        fits={fitsOf(item)}
+                        groupLabel={`${item.to}: version ${fitHalf + 1} is good, optional`}
+                        onToggle={(audience, marked) => void toggleFit(item.card, fitHalf, audience, marked, item.card)}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </div>
+        <div className="vc-ticks-note">
+          <h2>What the ticks do</h2>
+          <p>Tick a version for the people it suits. Both is fine, and so is none.</p>
+          <p className="vc-fine">A tick never answers the card. Press it again to take it back. Undo takes back your last answer, never a tick.</p>
+        </div>
       </aside>
 
       <p className="visually-hidden" role="status">
         {live}
       </p>
+    </div>
+  );
+}
+
+/** Optional For work / For friends ticks for one version. Neutral ground, never colour alone. */
+function FitsGroup({
+  cardId,
+  half,
+  fits,
+  groupLabel,
+  showPrefix,
+  descIds,
+  onToggle,
+}: {
+  cardId: number;
+  half: 0 | 1;
+  fits: VoiceFits;
+  groupLabel: string;
+  showPrefix?: boolean;
+  descIds?: string;
+  onToggle: (audience: VoiceAudience, marked: boolean) => void;
+}) {
+  const active = half === 0 ? fits.first : fits.second;
+  const prefixId = showPrefix ? `vc-fits-opt-${cardId}-${half}` : undefined;
+  const describedBy = [prefixId, descIds].filter(Boolean).join(" ") || undefined;
+  return (
+    <div className="vc-fits" role="group" aria-label={groupLabel}>
+      {showPrefix && (
+        <span id={prefixId} className="vc-fits-lbl" aria-hidden="true">
+          Optional. This version is good:
+        </span>
+      )}
+      {AUDIENCES.map((a) => {
+        const on = active.includes(a.id);
+        return (
+          <button
+            key={a.id}
+            type="button"
+            className="vc-fit"
+            aria-pressed={on}
+            aria-describedby={describedBy}
+            onClick={() => onToggle(a.id, !on)}
+          >
+            <i aria-hidden="true">
+              <Icon name="yes" />
+            </i>
+            <span className="vc-fit-w" data-w={a.label}>
+              {a.label}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A card message: clamped when long, scrolling inside the card with its own bar and bottom fade when expanded. */
+function MessageBlock({
+  id,
+  text,
+  version,
+  size,
+  long,
+  expanded,
+}: {
+  id: string;
+  text: string;
+  version: 1 | 2;
+  size: string;
+  long: boolean;
+  expanded: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const msg = useRef<HTMLQuoteElement>(null);
+  const bar = useRef<HTMLSpanElement>(null);
+  const thumb = useRef<HTMLElement>(null);
+
+  const syncScroll = useCallback(() => {
+    const el = msg.current;
+    const wrap = box.current;
+    const rail = bar.current;
+    const knob = thumb.current;
+    if (!el || !wrap || !rail || !knob) return;
+    if (!expanded || el.scrollHeight <= 0) {
+      wrap.classList.remove("vc-below");
+      return;
+    }
+    const part = el.clientHeight / el.scrollHeight;
+    rail.hidden = part >= 0.99;
+    knob.style.height = `${part * 100}%`;
+    knob.style.top = `${(el.scrollTop / el.scrollHeight) * 100}%`;
+    wrap.classList.toggle("vc-below", el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+  }, [expanded]);
+
+  useLayoutEffect(() => {
+    syncScroll();
+  }, [syncScroll, text]);
+
+  if (!long) {
+    return (
+      <blockquote id={id} className={`vc-msg${size}`}>
+        {text}
+      </blockquote>
+    );
+  }
+  return (
+    <div ref={box} className="vc-scroll">
+      <blockquote
+        ref={msg}
+        id={id}
+        className={`vc-msg${size}${expanded ? " vc-all" : " vc-cut"}`}
+        tabIndex={expanded ? 0 : undefined}
+        role={expanded ? "group" : undefined}
+        aria-label={expanded ? `Version ${version}, the whole message` : undefined}
+        data-deck-scroll={expanded ? "1" : undefined}
+        onScroll={syncScroll}
+      >
+        {text}
+      </blockquote>
+      {expanded && (
+        <span ref={bar} className="vc-way" aria-hidden="true">
+          <i ref={thumb} />
+        </span>
+      )}
     </div>
   );
 }
