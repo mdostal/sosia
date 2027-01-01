@@ -1,0 +1,1852 @@
+// Card questions and their answers (story rt-64b, PANT-4858).
+// Finds what sources disagree on for a job-card line, saves the owner's answer with atomic undo,
+// and keeps "later" and "unknown". Never stores paper words in question_answers; reads labels live
+// through the hold check (D30, D71, D81, D84).
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+
+import type { CareerLine, Place } from "./career-cards.ts";
+import { careerCards } from "./career-cards.ts";
+import { certificateKey, certificateNameKey } from "./certificates.ts";
+import { datesDisagree, sharedDate, titleRelation, type TitleClaim } from "./conflicts.ts";
+import { sourceKeyOf } from "./distinct-sources.ts";
+import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
+import { datesOf } from "./graph/dates.ts";
+import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
+import { sourceNames } from "./owner.ts";
+import { type Holds, sourceHolds } from "./recording-hold.ts";
+import {
+  acceptLineIn,
+  acceptTie,
+  type Change,
+  DecisionError,
+  refuseOneIn,
+  reindexFact,
+  type Said,
+  saidFreely,
+  type SuggestionRow,
+  takeBackIn,
+  write,
+} from "./record.ts";
+import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
+import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, startsMeet } from "./suggestion-identity.ts";
+import type { Tie } from "./ties.ts";
+
+export type QuestionKind = "dates" | "one_or_two" | "employer_spelling" | "source_no" | "version" | "which_stay";
+
+export interface QuestionChoice {
+  choice: string;
+  label: string;
+  sources: Place[];
+}
+
+export interface Question {
+  /** Key of the card line as it was shown (`line.key`). */
+  print: string;
+  kind: QuestionKind;
+  /** One-way print of the question: stable when another paper says the same, changes when a new value arrives. */
+  question: string;
+  choices: QuestionChoice[];
+}
+
+export interface AnswerQuestionInput {
+  print: string;
+  question: string;
+  choice: string;
+}
+
+export interface AnswerQuestionResult {
+  print: string;
+  state: "answered" | "later";
+}
+
+export type CardQuestionErrorCode = "changed" | "decided" | "not_found" | "bad_request";
+
+/** Fixed-message errors for card questions; never carry words of any paper. */
+export class CardQuestionError extends Error {
+  readonly code: CardQuestionErrorCode;
+  constructor(code: CardQuestionErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export interface QuestionAnswerRow {
+  question: string;
+  kind: QuestionKind;
+  about: string | null;
+  answer: string | null;
+  suggestion_ids: string;
+  undo: string | null;
+  state: "answered" | "later";
+  answered_at: string;
+}
+
+interface QuestionUndo {
+  kind: QuestionKind;
+  shownPrint: string;
+  afterPrint: string;
+  later?: true;
+  waitingIds?: number[];
+  seqBefore?: number;
+  factId?: number;
+  prevFrom?: string | null;
+  prevTo?: string | null;
+  prevUpdatedAt?: string | null;
+  oldNameFrom?: number | null;
+  renamed?: true;
+  aliasCountBefore?: number;
+  aliasCountAfter?: number;
+  renamedFromAliasIndex?: number;
+  refusedIds?: number[];
+  setAsideIds?: number[];
+  invalidatedFactId?: number;
+  takeBack?: number[];
+  stayId?: number;
+}
+
+export interface PreloadedLiveRow {
+  row: SuggestionRow;
+  said: Said;
+}
+
+export interface PreloadedQuestionInput {
+  holds: Holds;
+  sourceKey: ReturnType<typeof sourceKeyOf>;
+  liveById: ReadonlyMap<number, PreloadedLiveRow>;
+  gone?: ReadonlySet<number>;
+}
+
+/** Pre-loaded read context so careerCards() can evaluate questions for many lines without repeating setup queries. */
+export interface QuestionContext {
+  holds: Holds;
+  evHolds: EvidenceHolds;
+  aside: Set<number>;
+  nameOf: ReturnType<typeof sourceNames>;
+  sourceKey: ReturnType<typeof sourceKeyOf>;
+  states: (piece: Piece) => Stated;
+  shows: (edgeId: number) => boolean;
+  facts: FactIdentities;
+  answers: Map<string, QuestionAnswerRow>;
+  spellingClusters: EmployerSpellingCluster[];
+  waitingDenials: WaitingDenialRow[];
+  liveById: Map<number, PreloadedLiveRow>;
+  liveSuggestionCache: Map<number, LiveSuggestion>;
+  evidenceStmt: ReturnType<DatabaseSync["prepare"]>;
+}
+
+interface WaitingDenialRow {
+  id: number;
+  kind: CareerNodeKind;
+  nameKey: string;
+  employerGroup: string | null;
+  places: Place[];
+}
+
+export interface EmployerSpellingOption {
+  key: string;
+  label: string;
+  nodeId: number | null;
+  suggestionIds: number[];
+  places: Place[];
+}
+
+export interface EmployerSpellingCluster {
+  core: string;
+  question: string;
+  options: EmployerSpellingOption[];
+  suggestionIds: number[];
+  answered: QuestionAnswerRow | null;
+}
+
+const CORP_SUFFIX = new Set([
+  "co",
+  "company",
+  "corp",
+  "corporation",
+  "inc",
+  "incorporated",
+  "ltd",
+  "limited",
+  "llc",
+  "llp",
+  "lp",
+  "plc",
+  "gmbh",
+  "ag",
+  "sa",
+  "bv",
+  "nv",
+  "pty",
+  "group",
+  "holdings",
+  "holding",
+  "international",
+  "intl",
+  "global",
+  "partners",
+  "associates",
+  "enterprises",
+  "industries",
+]);
+
+const NEAR_KINDS = new Set<string>(["skill", "concept", "methodology"]);
+const SCOPED_FACT_KINDS = new Set<string>(["role", "project", "outcome"]);
+
+function singularWord(word: string): string {
+  if (!/^\p{L}{4,}$/u.test(word) || /(?:ss|us|is|ops)$/.test(word)) return word;
+  if (/(?:ch|sh|ss|x)es$/.test(word)) return word.slice(0, -2);
+  return word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.replace(/s$/, "");
+}
+
+/** Core normalized tokens of an employer name for spotting likely spelling variants (e.g. Gullwing Ferries / Gullwing Ferry Co). */
+export function employerCore(name: string): string {
+  const words = careerNodeKey("employer", name).split(" ").filter(Boolean);
+  if (!words.length) return "";
+  const trimmed = words.filter((word) => !CORP_SUFFIX.has(word));
+  const kept = trimmed.length ? trimmed : words;
+  return kept.map(singularWord).join(" ");
+}
+
+const hashPrint = (parts: unknown): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+const sortedUnique = <T extends string | number>(values: Iterable<T>): T[] =>
+  [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+export function employerSpellingPrint(normalizedEmployerKeys: readonly string[]): string {
+  return hashPrint(["employer_spelling", sortedUnique(normalizedEmployerKeys)]);
+}
+
+export function oneOrTwoPrint(
+  employerKey: string,
+  normalizedTitleKeys: readonly string[],
+  fromYears: readonly string[],
+  toYears: readonly string[],
+): string {
+  return hashPrint(["one_or_two", employerKey, sortedUnique(normalizedTitleKeys), sortedUnique(fromYears), sortedUnique(toYears)]);
+}
+
+export function datesPrint(scopeKey: string, fromYears: readonly string[], toYears: readonly string[]): string {
+  return hashPrint(["dates", scopeKey, sortedUnique(fromYears), sortedUnique(toYears)]);
+}
+
+export function versionPrint(scopeKey: string, normalizedCertNames: readonly string[]): string {
+  return hashPrint(["version", scopeKey, sortedUnique(normalizedCertNames)]);
+}
+
+export function whichStayPrint(
+  tieKind: string,
+  tieNameKey: string,
+  farKind: string,
+  farNameKey: string,
+  employerKey: string,
+  stayNodeIds: readonly number[],
+): string {
+  return hashPrint(["which_stay", tieKind, tieNameKey, farKind, farNameKey, employerKey, sortedUnique(stayNodeIds)]);
+}
+
+export function sourceNoPrint(scopeKey: string, denialKeys: readonly string[] = []): string {
+  return hashPrint(["source_no", scopeKey, sortedUnique(denialKeys)]);
+}
+
+/** Picks the single canonical option of an answered employer_spelling cluster that folded spellings together. */
+export function answeredClusterPrimary(cluster: EmployerSpellingCluster): EmployerSpellingOption | null {
+  const ans = cluster.answered;
+  if (!ans || ans.state !== "answered" || !ans.answer) return null;
+  if (ans.answer !== "same" && !ans.answer.startsWith("s") && !ans.answer.startsWith("node:")) return null;
+  const existingNode = cluster.options.find((o) => o.nodeId !== null);
+  const chosenOpt = ans.answer.startsWith("s")
+    ? cluster.options.find((o) => o.suggestionIds.includes(Number(ans.answer!.slice(1))))
+    : ans.answer.startsWith("node:")
+      ? cluster.options.find((o) => o.nodeId === Number(ans.answer!.slice(5)))
+      : undefined;
+  return existingNode ?? chosenOpt ?? cluster.options[0] ?? null;
+}
+
+/**
+ * Resolves the canonical employer scope key shared by career-cards.ts and card-questions.ts:
+ * existing employer node (including aliases) first, then answered employer_spelling primary, else normalized key.
+ */
+export function canonicalEmployerScopeKey(empName: string | null | undefined, ctx: QuestionContext): string {
+  if (!empName) return "";
+  const raw = careerNodeKey("employer", empName);
+  if (!raw) return "";
+  const resolved = ctx.facts.employerKeys.get(raw);
+  if (resolved?.startsWith("node:")) {
+    const node = ctx.facts.byId.get(Number(resolved.slice(5)))?.[0]?.row;
+    if (node && !node.invalidated_at) return careerNodeKey("employer", node.name);
+  }
+  for (const cluster of ctx.spellingClusters) {
+    const primary = answeredClusterPrimary(cluster);
+    if (!primary) continue;
+    if (cluster.options.some((o) => o.key === raw)) {
+      if (primary.nodeId !== null) {
+        const node = ctx.facts.byId.get(primary.nodeId)?.[0]?.row;
+        if (node && !node.invalidated_at) return careerNodeKey("employer", node.name);
+      }
+      return primary.key;
+    }
+  }
+  return raw;
+}
+
+/** Deduplicated role title claim bucket keyed by (title, fromYear, toYear) with its set of distinct sources. */
+export interface TitleClaimTuple {
+  title: string;
+  from?: string;
+  to?: string;
+  sources: Set<string>;
+}
+
+/** Adds one role title claim into a (title, fromYear, toYear) tuple map so pairwise checks stay O(tuples^2). */
+export function addTitleClaimTuple(
+  map: Map<string, TitleClaimTuple>,
+  title: string,
+  source: string,
+  from?: string | null,
+  to?: string | null,
+): void {
+  const fy = from?.slice(0, 4) ?? "";
+  const ty = to?.slice(0, 4) ?? "";
+  const key = `${title.trim().toLowerCase()}|${fy}|${ty}`;
+  let entry = map.get(key);
+  if (!entry) {
+    entry = {
+      title,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      sources: new Set(),
+    };
+    map.set(key, entry);
+  }
+  entry.sources.add(source);
+}
+
+function sharesAnySource(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  for (const s of small) if (big.has(s)) return true;
+  return false;
+}
+
+function hasDistinctSources(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size === 0 || b.size === 0) return false;
+  if (a.size > 1 || b.size > 1) return true;
+  const [onlyA] = a;
+  const [onlyB] = b;
+  return onlyA !== onlyB;
+}
+
+/** Evaluates whether any source pair across two (title, fromYear, toYear) tuples yields `want` under titleRelation. */
+export function pairHasTitleRelation(
+  a: TitleClaimTuple,
+  b: TitleClaimTuple,
+  want: "one_name" | "promotion" | "one_or_two",
+): boolean {
+  if (sharesAnySource(a.sources, b.sources)) {
+    const rel = titleRelation(
+      { title: a.title, source: "same", ...(a.from ? { from: a.from } : {}), ...(a.to ? { to: a.to } : {}) },
+      { title: b.title, source: "same", ...(b.from ? { from: b.from } : {}), ...(b.to ? { to: b.to } : {}) },
+    );
+    if (rel === want) return true;
+  }
+  if (hasDistinctSources(a.sources, b.sources)) {
+    const rel = titleRelation(
+      { title: a.title, source: "a", ...(a.from ? { from: a.from } : {}), ...(a.to ? { to: a.to } : {}) },
+      { title: b.title, source: "b", ...(b.from ? { from: b.from } : {}), ...(b.to ? { to: b.to } : {}) },
+    );
+    if (rel === want) return true;
+  }
+  return false;
+}
+
+function hasQuestionAnswersTable(db: DatabaseSync): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_answers'").get());
+}
+
+/** Reads all rows from question_answers (empty map on older pre-format-10 databases). */
+export function readQuestionAnswers(db: DatabaseSync): Map<string, QuestionAnswerRow> {
+  const map = new Map<string, QuestionAnswerRow>();
+  if (!hasQuestionAnswersTable(db)) return map;
+  for (const row of db.prepare("SELECT * FROM question_answers").all() as unknown as QuestionAnswerRow[]) {
+    map.set(row.question, row);
+  }
+  return map;
+}
+
+function dedupePlaces(places: readonly Place[]): Place[] {
+  const out = new Map<string, Place>();
+  for (const p of places) {
+    const k = JSON.stringify([p.link, p.passage, Boolean(p.against)]);
+    if (!out.has(k)) out.set(k, p);
+  }
+  return [...out.values()];
+}
+
+function currentMaxSeq(db: DatabaseSync): number {
+  const row = db
+    .prepare("SELECT COALESCE(MAX(CAST(json_extract(undo, '$.seq') AS INTEGER)), 0) AS m FROM suggestions WHERE undo IS NOT NULL")
+    .get() as { m: number };
+  return Number(row.m ?? 0);
+}
+
+function parseAttr(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Finds all un-aliased employer spelling clusters (2+ distinct employer keys sharing an employerCore). */
+export function findEmployerSpellingClusters(
+  db: DatabaseSync,
+  holds: Holds,
+  evHolds: EvidenceHolds,
+  aside: ReadonlySet<number>,
+  nameOf: ReturnType<typeof sourceNames>,
+  facts: FactIdentities,
+  answers: ReadonlyMap<string, QuestionAnswerRow>,
+  preloadedLive?: ReadonlyMap<number, PreloadedLiveRow>,
+  evidenceStmt?: ReturnType<DatabaseSync["prepare"]>,
+): EmployerSpellingCluster[] {
+  // Map each resolved employer group (node:<id> if on file, else careerNodeKey("employer", name)) to its live spellings & sources.
+  interface EmpEntry {
+    groupKey: string;
+    canonicalKey: string;
+    label: string;
+    labelCounts: Map<string, number>;
+    nodeId: number | null;
+    suggestionIds: Set<number>;
+    places: Place[];
+  }
+  const byGroup = new Map<string, EmpEntry>();
+  const ensure = (groupKey: string, label: string, nodeId: number | null): EmpEntry => {
+    let entry = byGroup.get(groupKey);
+    if (!entry) {
+      entry = {
+        groupKey,
+        canonicalKey: careerNodeKey("employer", label),
+        label,
+        labelCounts: new Map(),
+        nodeId,
+        suggestionIds: new Set(),
+        places: [],
+      };
+      byGroup.set(groupKey, entry);
+    }
+    entry.labelCounts.set(label, (entry.labelCounts.get(label) ?? 0) + 1);
+    if (nodeId !== null && entry.nodeId === null) {
+      entry.nodeId = nodeId;
+      entry.label = label;
+      entry.canonicalKey = careerNodeKey("employer", label);
+    }
+    return entry;
+  };
+
+  // Active employer nodes on file (must be visible and have at least one free evidence piece or waiting suggestion).
+  const evStmt = evidenceStmt ?? db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
+  for (const [first] of facts.byId.values()) {
+    const { row } = first!;
+    if (row.invalidated_at || row.kind !== "employer") continue;
+    const pieces = evStmt.all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>;
+    const freePlaces: Place[] = [];
+    for (const piece of pieces) {
+      if (aside.has(piece.id) || piece.stance === "denies" || /^sosia:(?:suggestion|fact)\//.test(piece.source) || evHolds(piece) !== null) continue;
+      freePlaces.push({
+        link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`,
+        name: nameOf(piece.source),
+        passage: piece.passage,
+      });
+    }
+    if (!freePlaces.length && row.confirmation_state !== "owner_confirmed") continue;
+    const entry = ensure(`node:${row.id}`, row.name, row.id);
+    entry.places.push(...freePlaces);
+  }
+
+  // Waiting suggestions naming an employer (directly or via role/project/outcome/client/tie).
+  const consumeLive = (row: SuggestionRow, free: Said): void => {
+    const { change, sources } = free;
+    let empName: string | null = null;
+    if (change.do === "fact") {
+      empName = change.kind === "employer" ? change.name : change.employer ?? null;
+    } else if (change.do === "tie") {
+      empName = change.to.kind === "employer" ? change.to.name : change.to.employer ?? change.employer ?? null;
+    }
+    if (!empName) return;
+    const empKey = careerNodeKey("employer", empName);
+    const resolved = facts.employerKeys.get(empKey) ?? empKey;
+    const nodeId = resolved.startsWith("node:") ? Number(resolved.slice(5)) : null;
+    const nodeRow = nodeId !== null ? facts.byId.get(nodeId)?.[0]?.row : undefined;
+    const entry = ensure(resolved, nodeRow?.name ?? empName, nodeId);
+    entry.suggestionIds.add(row.id);
+    for (const s of sources) {
+      entry.places.push({
+        link: /^(?:sosia:|https?:)/.test(s.source) ? s.source : `sosia:suggestion/${row.id}`,
+        name: nameOf(s.source),
+        passage: s.passage,
+      });
+    }
+  };
+
+  if (preloadedLive) {
+    for (const { row, said } of preloadedLive.values()) {
+      if (said.change.do !== "fact" && said.change.do !== "tie") continue;
+      consumeLive(row, said);
+    }
+  } else {
+    const waitingRows = db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[];
+    for (const row of waitingRows) {
+      let raw: { do?: unknown };
+      try {
+        raw = JSON.parse(row.what) as { do?: unknown };
+      } catch {
+        continue;
+      }
+      if (raw.do !== "fact" && raw.do !== "tie") continue;
+      const free = saidFreely(row, holds);
+      if (free) consumeLive(row, free);
+    }
+  }
+
+  // Finalize most-common label for suggestion-only employer groups.
+  for (const entry of byGroup.values()) {
+    if (entry.nodeId === null && entry.labelCounts.size > 0) {
+      entry.label = [...entry.labelCounts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]![0];
+      entry.canonicalKey = careerNodeKey("employer", entry.label);
+    }
+  }
+
+  // Group distinct employer groups by employerCore.
+  const byCore = new Map<string, EmpEntry[]>();
+  for (const entry of byGroup.values()) {
+    if (!entry.suggestionIds.size && !entry.places.length) continue;
+    const core = employerCore(entry.label);
+    if (!core) continue;
+    const list = byCore.get(core);
+    if (list) list.push(entry);
+    else byCore.set(core, [entry]);
+  }
+
+  const clusters: EmployerSpellingCluster[] = [];
+  for (const [core, entries] of byCore) {
+    if (entries.length < 2) continue;
+    // Must have at least 2 distinct normalized keys (already guaranteed since each un-aliased key is its own group,
+    // and aliased names already collapsed into one `node:<id>` group!).
+    const distinctKeys = new Set(entries.map((e) => e.canonicalKey));
+    if (distinctKeys.size < 2) continue;
+    // Must involve at least one waiting suggestion (settled confirmed nodes on file with no waiting work are not on cards).
+    const allSuggestionIds = sortedUnique(entries.flatMap((e) => [...e.suggestionIds]));
+    if (!allSuggestionIds.length) continue;
+
+    const options: EmployerSpellingOption[] = entries
+      .map((e) => ({
+        key: e.canonicalKey,
+        label: e.label,
+        nodeId: e.nodeId,
+        suggestionIds: sortedUnique(e.suggestionIds),
+        places: dedupePlaces(e.places),
+      }))
+      .sort((a, b) => {
+        const aMin = a.suggestionIds[0] ?? Number.MAX_SAFE_INTEGER;
+        const bMin = b.suggestionIds[0] ?? Number.MAX_SAFE_INTEGER;
+        return aMin - bMin || (a.key < b.key ? -1 : 1);
+      });
+
+    const question = employerSpellingPrint(options.map((o) => o.key));
+    const answered = answers.get(question) ?? null;
+    clusters.push({ core, question, options, suggestionIds: allSuggestionIds, answered });
+  }
+  return clusters;
+}
+
+function readWaitingDenials(
+  nameOf: ReturnType<typeof sourceNames>,
+  facts: FactIdentities,
+  liveById: ReadonlyMap<number, PreloadedLiveRow>,
+): WaitingDenialRow[] {
+  const out: WaitingDenialRow[] = [];
+  for (const { row, said } of liveById.values()) {
+    const { change, sources } = said;
+    if (change.do !== "evidence" || change.stance !== "denies") continue;
+    const nk = change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name);
+    const employerGroup = change.kind === "employer" ? facts.employerKeys.get(nk) ?? nk : null;
+    const places: Place[] = sources.map((s) => ({
+      link: /^(?:sosia:|https?:)/.test(s.source) ? s.source : `sosia:suggestion/${row.id}`,
+      name: nameOf(s.source),
+      passage: s.passage,
+      against: true,
+    }));
+    out.push({ id: row.id, kind: change.kind, nameKey: nk, employerGroup, places });
+  }
+  return out;
+}
+
+/** Builds a shared read context for evaluating conflicts across a whole card or batch of lines. */
+export function buildQuestionContext(db: DatabaseSync, preloaded?: PreloadedQuestionInput): QuestionContext {
+  const holds = preloaded?.holds ?? sourceHolds(db);
+  const evHolds = evidenceHolds(db, holds);
+  const aside = evidenceSetAside(db);
+  const nameOf = sourceNames(db);
+  const sourceKey = preloaded?.sourceKey ?? sourceKeyOf(db);
+  const states = statesFor(db, holds);
+  const shows = edgesShown(db, "owner", undefined, states);
+  const facts = factIdentities(db, shows);
+  const answers = readQuestionAnswers(db);
+  const evidenceStmt = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
+
+  const liveById = new Map<number, PreloadedLiveRow>();
+  if (preloaded) {
+    const gone = preloaded.gone;
+    if (!gone?.size) {
+      for (const [id, entry] of preloaded.liveById) liveById.set(id, entry);
+    } else {
+      for (const [id, entry] of preloaded.liveById) {
+        if (!gone.has(id)) liveById.set(id, entry);
+      }
+    }
+  } else {
+    const waitingRows = db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[];
+    for (const row of waitingRows) {
+      let raw: { do?: unknown; stance?: unknown };
+      try {
+        raw = JSON.parse(row.what) as { do?: unknown; stance?: unknown };
+      } catch {
+        continue;
+      }
+      if (raw.do !== "fact" && raw.do !== "tie" && !(raw.do === "evidence" && raw.stance === "denies")) continue;
+      const said = saidFreely(row, holds);
+      if (said) liveById.set(row.id, { row, said });
+    }
+  }
+
+  const spellingClusters = findEmployerSpellingClusters(db, holds, evHolds, aside, nameOf, facts, answers, liveById, evidenceStmt);
+  const waitingDenials = readWaitingDenials(nameOf, facts, liveById);
+  return {
+    holds,
+    evHolds,
+    aside,
+    nameOf,
+    sourceKey,
+    states,
+    shows,
+    facts,
+    answers,
+    spellingClusters,
+    waitingDenials,
+    liveById,
+    liveSuggestionCache: new Map(),
+    evidenceStmt,
+  };
+}
+
+interface LiveSuggestion {
+  id: number;
+  row: SuggestionRow;
+  change: Change;
+  sources: Array<{
+    source: string;
+    identity: string;
+    passage: string;
+    link: string;
+    name: string;
+    employer: string | null;
+    issuer: string | null;
+    from: string | null;
+    to: string | null;
+  }>;
+  from: string | null;
+  to: string | null;
+  employer: string | null;
+  issuer: string | null;
+}
+
+function toLiveSuggestion(row: SuggestionRow, free: Said, ctx: QuestionContext): LiveSuggestion {
+  const { change, sources } = free;
+  const norm = normalizedDates(change);
+  const from = norm.do === "fact" ? norm.from ?? null : null;
+  const to = norm.do === "fact" ? norm.to ?? null : null;
+  const employer =
+    change.do === "fact"
+      ? change.kind === "employer"
+        ? change.name
+        : change.employer ?? null
+      : change.do === "tie"
+        ? change.to.kind === "employer"
+          ? change.to.name
+          : change.to.employer ?? change.employer ?? null
+        : null;
+  const issuer = change.do === "fact" && change.kind === "certification" ? change.issuer ?? null : null;
+  const mapped = sources.map((s) => {
+    const own = s.change ?? change;
+    const ownDates = normalizedDates(own);
+    return {
+      source: s.source,
+      identity: ctx.sourceKey(s.source),
+      passage: s.passage,
+      link: /^(?:sosia:|https?:)/.test(s.source) ? s.source : `sosia:suggestion/${row.id}`,
+      name: own.name,
+      employer: own.do === "fact" ? (own.kind === "employer" ? own.name : own.employer ?? null) : null,
+      issuer: own.do === "fact" && own.kind === "certification" ? own.issuer ?? null : null,
+      from: ownDates.do === "fact" ? ownDates.from ?? null : null,
+      to: ownDates.do === "fact" ? ownDates.to ?? null : null,
+    };
+  });
+  return { id: row.id, row, change, sources: mapped, from, to, employer, issuer };
+}
+
+function loadLiveSuggestions(db: DatabaseSync, ids: readonly number[], ctx: QuestionContext): LiveSuggestion[] {
+  if (!ids.length) return [];
+  const out: LiveSuggestion[] = [];
+  const missing: number[] = [];
+  for (const id of ids) {
+    const cached = ctx.liveSuggestionCache.get(id);
+    if (cached) {
+      out.push(cached);
+      continue;
+    }
+    const pre = ctx.liveById.get(id);
+    if (pre) {
+      const built = toLiveSuggestion(pre.row, pre.said, ctx);
+      ctx.liveSuggestionCache.set(id, built);
+      out.push(built);
+    } else {
+      missing.push(id);
+    }
+  }
+  if (missing.length) {
+    const fetched = db
+      .prepare("SELECT * FROM suggestions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id")
+      .all(JSON.stringify(missing)) as unknown as SuggestionRow[];
+    for (const row of fetched) {
+      const free = saidFreely(row, ctx.holds);
+      if (!free) continue;
+      const built = toLiveSuggestion(row, free, ctx);
+      ctx.liveSuggestionCache.set(row.id, built);
+      out.push(built);
+    }
+    out.sort((a, b) => a.id - b.id);
+  }
+  return out;
+}
+
+interface LiveFact {
+  row: FactRow;
+  from: string | null;
+  to: string | null;
+  employer: string | null;
+  issuer: string | null;
+  affirmPlaces: Place[];
+  denyPlaces: Place[];
+  denyEvidenceIds: number[];
+}
+
+function loadLiveFact(db: DatabaseSync, factId: number, ctx: QuestionContext): LiveFact | null {
+  const entry = ctx.facts.byId.get(factId)?.[0];
+  if (!entry || entry.row.invalidated_at) return null;
+  const st = ctx.states({ nodeId: factId }).state;
+  if (st === "held") return null;
+  const { row } = entry;
+  const attr = parseAttr(row.attributes);
+  const { from, to } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr });
+  const employer = row.kind === "employer" ? row.name : employerOf(factId, ctx.facts);
+  const issuer = row.kind === "certification" && typeof attr.issuer === "string" && attr.issuer.trim() ? attr.issuer.trim() : null;
+  const pieces = ctx.evidenceStmt.all(`node:${factId}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>;
+  const affirmPlaces: Place[] = [];
+  const denyPlaces: Place[] = [];
+  const denyEvidenceIds: number[] = [];
+  for (const piece of pieces) {
+    if (ctx.aside.has(piece.id) || /^sosia:(?:suggestion|fact)\//.test(piece.source) || ctx.evHolds(piece) !== null) continue;
+    const place: Place = {
+      link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`,
+      name: ctx.nameOf(piece.source),
+      passage: piece.passage,
+      ...(piece.stance === "denies" ? { against: true as const } : {}),
+    };
+    if (piece.stance === "denies") {
+      denyPlaces.push(place);
+      denyEvidenceIds.push(piece.id);
+    } else {
+      affirmPlaces.push(place);
+    }
+  }
+  return { row, from, to, employer, issuer, affirmPlaces, denyPlaces, denyEvidenceIds };
+}
+
+interface InternalQuestion extends Question {
+  suggestionIds: number[];
+  about: string | null;
+  /** For dates: whether start / end disagreed. */
+  datesMeta?: { fromDisagrees: boolean; toDisagrees: boolean };
+  /** For employer_spelling: cluster details. */
+  spellingCluster?: EmployerSpellingCluster;
+  /** For source_no: denial suggestion and evidence IDs. */
+  sourceNoMeta?: { denialSuggestionIds: number[]; denialEvidenceIds: number[]; affirmingSuggestionIds: number[] };
+  /** For which_stay: candidate stay node IDs and tie suggestion IDs. */
+  whichStayMeta?: { stayIds: number[]; tieSuggestionIds: number[] };
+}
+
+function resolveEmployerKey(line: CareerLine, liveSugs: readonly LiveSuggestion[], liveFact: LiveFact | null, ctx: QuestionContext): string {
+  const empName =
+    (line.kind === "employer" ? liveFact?.row.name ?? liveSugs[0]?.change.name ?? line.name : null) ??
+    liveSugs.find((s) => s.employer)?.employer ??
+    liveFact?.employer ??
+    null;
+  if (!empName) return "";
+  const k = careerNodeKey("employer", empName);
+  return ctx.facts.employerKeys.get(k) ?? k;
+}
+
+function resolveEmployerNameKey(
+  line: CareerLine,
+  liveSugs: readonly LiveSuggestion[],
+  liveFact: LiveFact | null,
+  ctx: QuestionContext,
+): { raw: string; canonical: string } {
+  const empName =
+    (line.kind === "employer" ? liveFact?.row.name ?? liveSugs[0]?.change.name ?? line.name : null) ??
+    liveSugs.find((s) => s.employer)?.employer ??
+    liveFact?.employer ??
+    null;
+  if (!empName) return { raw: "", canonical: "" };
+  const raw = careerNodeKey("employer", empName);
+  return { raw, canonical: canonicalEmployerScopeKey(empName, ctx) };
+}
+
+function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionContext): InternalQuestion[] {
+  const liveSugs = loadLiveSuggestions(db, line.ids, ctx);
+  const liveFact = line.fact ? loadLiveFact(db, line.fact.id, ctx) : null;
+
+  // If the line has no live unheld suggestions and no visible fact on file, nothing can be asked.
+  if (!liveSugs.length && !liveFact) return [];
+  // If every piece is held (e.g. fact exists with no unheld evidence and not confirmed, and no live suggestions), don't leak.
+  if (!liveSugs.length && liveFact && !liveFact.affirmPlaces.length && !liveFact.denyPlaces.length && liveFact.row.confirmation_state !== "owner_confirmed") {
+    return [];
+  }
+
+  const out: InternalQuestion[] = [];
+  const empKey = resolveEmployerKey(line, liveSugs, liveFact, ctx);
+  const { raw: rawEmpNameKey, canonical: empNameKey } = resolveEmployerNameKey(line, liveSugs, liveFact, ctx);
+
+  // 1. employer_spelling — ALWAYS asked first, before every other question of the card (AC 7).
+  if (rawEmpNameKey) {
+    const cluster = ctx.spellingClusters.find((c) => c.options.some((o) => o.key === rawEmpNameKey || o.key === empNameKey));
+    if (cluster && cluster.answered?.state !== "answered") {
+      const choices: QuestionChoice[] = cluster.options.map((opt) => ({
+        choice: opt.suggestionIds.length ? `s${opt.suggestionIds[0]}` : `node:${opt.nodeId}`,
+        label: opt.label,
+        sources: opt.places,
+      }));
+      choices.push({ choice: "other", label: "Different firms", sources: [] });
+      out.push({
+        print: line.key,
+        kind: "employer_spelling",
+        question: cluster.question,
+        choices,
+        suggestionIds: cluster.suggestionIds,
+        about: cluster.options.find((o) => o.nodeId !== null)?.nodeId ? `node:${cluster.options.find((o) => o.nodeId !== null)!.nodeId}` : null,
+        spellingCluster: cluster,
+      });
+    }
+  }
+
+  // 2. which_stay (tie that fits two stays at one employer).
+  if (line.kind === "tie") {
+    const tieSugs = liveSugs.filter((s) => s.change.do === "tie");
+    if (line.unplaced && tieSugs.length) {
+      const firstTie = tieSugs[0]!.change as Tie;
+      const farKind = firstTie.to.kind;
+      const farKey = farKind === "certification" ? certificateNameKey(firstTie.to.name) : careerNodeKey(farKind, firstTie.to.name);
+      const farEmpKey = firstTie.to.employer
+        ? ctx.facts.employerKeys.get(careerNodeKey("employer", firstTie.to.employer)) ?? careerNodeKey("employer", firstTie.to.employer)
+        : empKey;
+
+      const candidates: FactRow[] = [];
+      for (const entries of ctx.facts.byId.values()) {
+        const first = entries[0];
+        if (!first) continue;
+        const { row } = first;
+        if (row.invalidated_at || row.kind !== farKind) continue;
+        const st = ctx.states({ nodeId: row.id }).state;
+        if (st === "held" || st === "denied") continue;
+        const rowKey = row.kind === "certification" ? certificateNameKey(row.name) : careerNodeKey(row.kind, row.name);
+        if (rowKey !== farKey) continue;
+        if (farEmpKey && SCOPED_FACT_KINDS.has(farKind) && !entries.some((e) => e.identity.employer === farEmpKey)) continue;
+        if (firstTie.to.from) {
+          const { from } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
+          if (from && !startsMeet(from, firstTie.to.from)) continue;
+        }
+        candidates.push(row);
+      }
+
+      if (candidates.length >= 2) {
+        candidates.sort((a, b) => (a.valid_from ?? "").localeCompare(b.valid_from ?? "") || (a.valid_to ?? "").localeCompare(b.valid_to ?? "") || a.id - b.id);
+        const stayIds = candidates.map((c) => c.id);
+        const qPrint = whichStayPrint(
+          firstTie.kind,
+          careerNodeKey(firstTie.kind, firstTie.name),
+          farKind,
+          farKey,
+          farEmpKey,
+          stayIds,
+        );
+        if (ctx.answers.get(qPrint)?.state !== "answered") {
+          const choices: QuestionChoice[] = candidates.map((cand) => {
+            const lf = loadLiveFact(db, cand.id, ctx);
+            const span = lf?.from && lf?.to ? `${lf.from}–${lf.to}` : lf?.from ?? lf?.to ?? "";
+            const label = span ? `${cand.name} (${span})` : cand.name;
+            return { choice: `node:${cand.id}`, label, sources: lf?.affirmPlaces ?? [] };
+          });
+          out.push({
+            print: line.key,
+            kind: "which_stay",
+            question: qPrint,
+            choices,
+            suggestionIds: sortedUnique(tieSugs.map((s) => s.id)),
+            about: null,
+            whichStayMeta: { stayIds, tieSuggestionIds: sortedUnique(tieSugs.map((s) => s.id)) },
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  // Collect all live claims & dates for fact lines.
+  const factSugs = liveSugs.filter((s) => s.change.do === "fact");
+  const allFromDates: string[] = [];
+  const allToDates: string[] = [];
+  const titleClaims: Array<TitleClaim & { nameKey: string; places: Place[]; sugId: number | null }> = [];
+  const titleKeys = new Set<string>();
+  const allAffirmPlaces: Place[] = [];
+
+  if (liveFact) {
+    if (liveFact.from) allFromDates.push(liveFact.from);
+    if (liveFact.to) allToDates.push(liveFact.to);
+    allAffirmPlaces.push(...liveFact.affirmPlaces);
+    const fk = liveFact.row.kind === "certification" ? certificateNameKey(liveFact.row.name) : careerNodeKey(liveFact.row.kind, liveFact.row.name);
+    titleKeys.add(fk);
+    if (line.kind === "role") {
+      const srcId = liveFact.affirmPlaces[0]?.link ?? `node:${liveFact.row.id}`;
+      titleClaims.push({
+        title: liveFact.row.name,
+        source: ctx.sourceKey(srcId),
+        ...(liveFact.from ? { from: liveFact.from } : {}),
+        ...(liveFact.to ? { to: liveFact.to } : {}),
+        nameKey: fk,
+        places: liveFact.affirmPlaces,
+        sugId: null,
+      });
+    }
+  }
+
+  for (const sug of factSugs) {
+    for (const s of sug.sources) {
+      if (s.from) allFromDates.push(s.from);
+      if (s.to) allToDates.push(s.to);
+      const place: Place = { link: s.link, name: ctx.nameOf(s.source), passage: s.passage };
+      allAffirmPlaces.push(place);
+      const nk = line.kind === "certification" ? certificateNameKey(s.name) : careerNodeKey(line.kind, s.name);
+      titleKeys.add(nk);
+      if (line.kind === "role") {
+        titleClaims.push({
+          title: s.name,
+          source: s.identity,
+          ...(s.from ? { from: s.from } : {}),
+          ...(s.to ? { to: s.to } : {}),
+          nameKey: nk,
+          places: [place],
+          sugId: sug.id,
+        });
+      }
+    }
+  }
+
+  // 3. one_or_two (role stay with conflicting titles via titleRelation from src/conflicts.ts).
+  let hasOpenStayQuestion = false;
+  if (line.kind === "role" && titleKeys.size >= 2) {
+    // Group claims by (title, fromYear, toYear) with source sets so pairwise checks stay O(tuples^2) instead of O(sources^2).
+    const tupleMap = new Map<string, TitleClaimTuple>();
+    const titleLabels = new Map<string, string>();
+    for (const c of titleClaims) {
+      if (!titleLabels.has(c.nameKey)) titleLabels.set(c.nameKey, c.title);
+      addTitleClaimTuple(tupleMap, c.title, c.source, c.from, c.to);
+    }
+    const tuples = [...tupleMap.values()];
+
+    let askOneOrTwo = false;
+    for (let i = 0; i < tuples.length && !askOneOrTwo; i++) {
+      for (let j = i + 1; j < tuples.length; j++) {
+        if (pairHasTitleRelation(tuples[i]!, tuples[j]!, "one_or_two")) {
+          askOneOrTwo = true;
+          break;
+        }
+      }
+    }
+
+    if (askOneOrTwo) {
+      const fromYears = sortedUnique(allFromDates.map((d) => d.slice(0, 4)));
+      const toYears = sortedUnique(allToDates.map((d) => d.slice(0, 4)));
+      const qPrint = oneOrTwoPrint(empNameKey, [...titleKeys], fromYears, toYears);
+      if (ctx.answers.get(qPrint)?.state !== "answered") {
+        const labels = [...titleLabels.values()];
+        const places = dedupePlaces(allAffirmPlaces);
+        const span =
+          fromYears.length === 1 && toYears.length === 1
+            ? ` (${fromYears[0]}–${toYears[0]})`
+            : fromYears.length === 1
+              ? ` (${fromYears[0]})`
+              : "";
+        out.push({
+          print: line.key,
+          kind: "one_or_two",
+          question: qPrint,
+          choices: [
+            { choice: "one", label: `One job: ${labels.join(" / ")}${span}`, sources: places },
+            { choice: "two", label: `Two jobs: ${labels.join(" and ")}${span}`, sources: places },
+          ],
+          suggestionIds: sortedUnique(factSugs.map((s) => s.id)),
+          about: liveFact ? `node:${liveFact.row.id}` : null,
+        });
+        hasOpenStayQuestion = true;
+      }
+    }
+  }
+
+  // 4. dates (one question per stay, combining start and end when they disagree by year).
+  const fromDisagrees = datesDisagree(allFromDates);
+  const toDisagrees = datesDisagree(allToDates);
+  if (!hasOpenStayQuestion && (fromDisagrees || toDisagrees)) {
+    const fromYears = sortedUnique(allFromDates.map((d) => d.slice(0, 4)));
+    const toYears = sortedUnique(allToDates.map((d) => d.slice(0, 4)));
+    const scopeKey = liveFact ? `node:${liveFact.row.id}` : JSON.stringify([line.kind, empNameKey, sortedUnique(titleKeys)]);
+    const qPrint = datesPrint(scopeKey, fromYears, toYears);
+    if (ctx.answers.get(qPrint)?.state !== "answered") {
+      interface DateBucket {
+        sortKey: string;
+        repChoice: string;
+        fromDates: string[];
+        toDates: string[];
+        places: Place[];
+      }
+      const buckets = new Map<string, DateBucket>();
+      const addBucket = (from: string | null, to: string | null, choice: string, places: readonly Place[]): void => {
+        const fy = fromDisagrees ? from?.slice(0, 4) ?? "" : "";
+        const ty = toDisagrees ? to?.slice(0, 4) ?? "" : "";
+        if (!fy && !ty) return;
+        const bk = `${fy}|${ty}`;
+        let bucket = buckets.get(bk);
+        if (!bucket) {
+          bucket = { sortKey: `${fy || "9999"}|${ty || "9999"}`, repChoice: choice, fromDates: [], toDates: [], places: [] };
+          buckets.set(bk, bucket);
+        } else if (bucket.repChoice.startsWith("node:") && choice.startsWith("s")) {
+          // Prefer a waiting suggestion id (`s<id>`) when both fact and suggestion share the same year option.
+          bucket.repChoice = choice;
+        }
+        if (from) bucket.fromDates.push(from);
+        if (to) bucket.toDates.push(to);
+        bucket.places.push(...places);
+      };
+
+      for (const sug of factSugs) {
+        for (const s of sug.sources) {
+          addBucket(s.from, s.to, `s${sug.id}`, [{ link: s.link, name: ctx.nameOf(s.source), passage: s.passage }]);
+        }
+      }
+      if (liveFact && (liveFact.from || liveFact.to)) {
+        addBucket(liveFact.from, liveFact.to, `node:${liveFact.row.id}`, liveFact.affirmPlaces);
+      }
+
+      if (buckets.size >= 2) {
+        const choices: QuestionChoice[] = [...buckets.values()]
+          .sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.repChoice.localeCompare(b.repChoice)))
+          .map((b) => {
+            const f = sharedDate(b.fromDates);
+            const t = sharedDate(b.toDates);
+            const label =
+              fromDisagrees && toDisagrees
+                ? `${f ?? "?"}–${t ?? "?"}`
+                : fromDisagrees
+                  ? f ?? "?"
+                  : t ?? "?";
+            return { choice: b.repChoice, label, sources: dedupePlaces(b.places) };
+          });
+        out.push({
+          print: line.key,
+          kind: "dates",
+          question: qPrint,
+          choices,
+          suggestionIds: sortedUnique(factSugs.map((s) => s.id)),
+          about: liveFact ? `node:${liveFact.row.id}` : null,
+          datesMeta: { fromDisagrees, toDisagrees },
+        });
+      }
+    }
+  }
+
+  // 5. version (two versions of a certificate on one line).
+  if (line.kind === "certification") {
+    interface VersionBucket {
+      key: string;
+      label: string;
+      repChoice: string;
+      order: number;
+      places: Place[];
+    }
+    const versions = new Map<string, VersionBucket>();
+    const addVersion = (name: string, choice: string, order: number, places: readonly Place[]): void => {
+      const k = certificateNameKey(name);
+      if (!k) return;
+      const existing = versions.get(k);
+      if (!existing) {
+        versions.set(k, { key: k, label: name, repChoice: choice, order, places: [...places] });
+      } else {
+        if (existing.repChoice.startsWith("node:") && choice.startsWith("s")) {
+          existing.repChoice = choice;
+          existing.order = order;
+        }
+        existing.places.push(...places);
+      }
+    };
+
+    for (const sug of factSugs) {
+      for (const s of sug.sources) {
+        addVersion(s.name, `s${sug.id}`, sug.id, [{ link: s.link, name: ctx.nameOf(s.source), passage: s.passage }]);
+      }
+    }
+    if (liveFact) {
+      addVersion(liveFact.row.name, `node:${liveFact.row.id}`, Number.MAX_SAFE_INTEGER, liveFact.affirmPlaces);
+    }
+
+    if (versions.size >= 2) {
+      const issuerKey = certificateNameKey(liveFact?.issuer ?? factSugs.find((s) => s.issuer)?.issuer ?? "");
+      const scopeKey = liveFact ? `node:${liveFact.row.id}` : JSON.stringify(["certification", issuerKey]);
+      const qPrint = versionPrint(scopeKey, [...versions.keys()]);
+      if (ctx.answers.get(qPrint)?.state !== "answered") {
+        const choices: QuestionChoice[] = [...versions.values()]
+          .sort((a, b) => a.order - b.order || (a.key < b.key ? -1 : 1))
+          .map((v) => ({ choice: v.repChoice, label: v.label, sources: dedupePlaces(v.places) }));
+        out.push({
+          print: line.key,
+          kind: "version",
+          question: qPrint,
+          choices,
+          suggestionIds: sortedUnique(factSugs.map((s) => s.id)),
+          about: liveFact ? `node:${liveFact.row.id}` : null,
+        });
+      }
+    }
+  }
+
+  // 6. source_no (a live unheld source denies this line).
+  const lineNameKey = line.kind === "certification" ? certificateNameKey(line.name) : careerNodeKey(line.kind, line.name);
+  const matchingDenials = ctx.waitingDenials.filter((d) => {
+    if (d.kind !== line.kind) return false;
+    if (line.kind === "employer") return d.employerGroup === empKey;
+    return titleKeys.has(d.nameKey) || d.nameKey === lineNameKey;
+  });
+  const denialPlaces = dedupePlaces([...matchingDenials.flatMap((d) => d.places), ...(liveFact?.denyPlaces ?? [])]);
+  const affirmingPlaces = dedupePlaces(allAffirmPlaces);
+  if (denialPlaces.length && (affirmingPlaces.length || liveFact?.row.confirmation_state === "owner_confirmed")) {
+    const scopeKey = liveFact ? `node:${liveFact.row.id}` : JSON.stringify([line.kind, empNameKey, sortedUnique(titleKeys.size ? titleKeys : [lineNameKey])]);
+    const denialSuggestionIds = sortedUnique(matchingDenials.map((d) => d.id));
+    const denialEvidenceIds = sortedUnique(liveFact?.denyEvidenceIds ?? []);
+    const denialKeys = [
+      ...denialSuggestionIds.map((id) => `s${id}`),
+      ...denialEvidenceIds.map((id) => `ev:${id}`),
+    ];
+    const qPrint = sourceNoPrint(scopeKey, denialKeys);
+    if (ctx.answers.get(qPrint)?.state !== "answered") {
+      const liveLabel = liveFact?.row.name ?? factSugs[0]?.change.name ?? line.name;
+      const affirmingSuggestionIds = sortedUnique(factSugs.map((s) => s.id));
+      out.push({
+        print: line.key,
+        kind: "source_no",
+        question: qPrint,
+        choices: [
+          { choice: "stays", label: liveLabel, sources: affirmingPlaces },
+          { choice: "goes", label: `Remove ${liveLabel}`, sources: denialPlaces },
+        ],
+        suggestionIds: sortedUnique([...affirmingSuggestionIds, ...denialSuggestionIds]),
+        about: liveFact ? `node:${liveFact.row.id}` : null,
+        sourceNoMeta: {
+          denialSuggestionIds,
+          denialEvidenceIds,
+          affirmingSuggestionIds,
+        },
+      });
+    }
+  }
+
+  return out;
+}
+
+/** Finds all open questions for one card line. Reads live labels and places through the hold check. */
+export function conflictsOf(db: DatabaseSync, line: CareerLine, ctx?: QuestionContext): Question[] {
+  const active = ctx ?? buildQuestionContext(db);
+  return evaluateQuestions(db, line, active).map(({ print, kind, question, choices }) => ({
+    print,
+    kind,
+    question,
+    choices,
+  }));
+}
+
+function findLineByPrint(db: DatabaseSync, print: string): CareerLine | null {
+  const { cards } = careerCards(db, { limit: 10_000 });
+  for (const card of cards) {
+    for (const line of card.lines) {
+      if (line.key === print) return line;
+    }
+  }
+  return null;
+}
+
+function validateProvidedLine(db: DatabaseSync, line: CareerLine, ctx: QuestionContext): void {
+  for (const id of line.ids) {
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    if (!row || row.state !== "waiting" || !saidFreely(row, ctx.holds)) {
+      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    }
+  }
+  if (line.fact) {
+    const row = db
+      .prepare("SELECT name, valid_from, valid_to, invalidated_at FROM career_nodes WHERE id = ?")
+      .get(line.fact.id) as { name: string; valid_from: string | null; valid_to: string | null; invalidated_at: string | null } | undefined;
+    if (!row || row.invalidated_at || row.name !== line.fact.name) {
+      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    }
+  }
+}
+
+function readDatesFromChoice(db: DatabaseSync, choice: string, holds: Holds): { from: string | null; to: string | null } {
+  if (choice.startsWith("s")) {
+    const id = Number(choice.slice(1));
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    const free = row ? saidFreely(row, holds) : null;
+    if (!free || free.change.do !== "fact") {
+      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    }
+    const norm = normalizedDates(free.change);
+    return norm.do === "fact" ? { from: norm.from ?? null, to: norm.to ?? null } : { from: null, to: null };
+  }
+  if (choice.startsWith("node:")) {
+    const id = Number(choice.slice(5));
+    const row = db.prepare("SELECT kind, valid_from, valid_to, attributes, invalidated_at FROM career_nodes WHERE id = ?").get(id) as
+      | { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string; invalidated_at: string | null }
+      | undefined;
+    if (!row || row.invalidated_at) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    return datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
+  }
+  throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
+}
+
+function readNameFromChoice(db: DatabaseSync, choice: string, holds: Holds): string {
+  if (choice.startsWith("s")) {
+    const id = Number(choice.slice(1));
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    const free = row ? saidFreely(row, holds) : null;
+    if (!free || free.change.do !== "fact") {
+      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    }
+    return free.change.name;
+  }
+  if (choice.startsWith("node:")) {
+    const id = Number(choice.slice(5));
+    const row = db.prepare("SELECT name, invalidated_at FROM career_nodes WHERE id = ?").get(id) as
+      | { name: string; invalidated_at: string | null }
+      | undefined;
+    if (!row || row.invalidated_at) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    return row.name;
+  }
+  throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
+}
+
+function readEmployerFromSuggestion(db: DatabaseSync, sugId: number, holds: Holds): string | null {
+  const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(sugId) as SuggestionRow | undefined;
+  const free = row ? saidFreely(row, holds) : null;
+  if (!free) return null;
+  if (free.change.do === "fact") return free.change.kind === "employer" ? free.change.name : free.change.employer ?? null;
+  if (free.change.do === "tie") return free.change.to.kind === "employer" ? free.change.to.name : free.change.to.employer ?? free.change.employer ?? null;
+  return null;
+}
+
+/**
+ * Answers an open card question in ONE atomic write() with undo, or saves "later".
+ * Refuses stale prints, already-answered questions, and choices belonging to another question.
+ */
+export function answerQuestion(
+  home: string,
+  input: AnswerQuestionInput,
+  opts: { now?: string; line?: CareerLine } = {},
+): AnswerQuestionResult {
+  const now = opts.now ?? new Date().toISOString();
+  if (!input.print || !input.question || !input.choice) {
+    throw new CardQuestionError("bad_request", "That is not a question answer.");
+  }
+
+  return write(home, (db) => {
+    try {
+      const ctx = buildQuestionContext(db);
+      const existing = ctx.answers.get(input.question);
+      if (existing?.state === "answered") {
+        throw new CardQuestionError("decided", "That question was already answered.");
+      }
+
+      let target = findLineByPrint(db, input.print);
+      if (!target && opts.line && opts.line.key === input.print) {
+        validateProvidedLine(db, opts.line, ctx);
+        target = opts.line;
+      }
+      if (!target) {
+        throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+      }
+
+      const questions = evaluateQuestions(db, target, ctx);
+      const q = questions.find((one) => one.question === input.question);
+      if (!q) {
+        throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+      }
+
+      // Validate choice belongs to this exact question (or is unknown / later / same for employer_spelling).
+      const allowed = new Set(q.choices.map((c) => c.choice));
+      allowed.add("unknown");
+      allowed.add("later");
+      if (q.kind === "employer_spelling") allowed.add("same");
+      if (!allowed.has(input.choice)) {
+        throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
+      }
+
+      const seqBefore = currentMaxSeq(db);
+      const upsertAnswer = db.prepare(
+        `INSERT OR REPLACE INTO question_answers (question, kind, about, answer, suggestion_ids, undo, state, answered_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
+      // "later": keep without marking answered; question remains open.
+      if (input.choice === "later") {
+        const undo: QuestionUndo = { kind: q.kind, shownPrint: input.print, afterPrint: input.print, later: true };
+        upsertAnswer.run(q.question, q.kind, q.about, "later", JSON.stringify(q.suggestionIds), JSON.stringify(undo), "later", now);
+        return { print: input.print, state: "later" };
+      }
+
+      let about = q.about;
+      const undo: QuestionUndo = {
+        kind: q.kind,
+        shownPrint: input.print,
+        afterPrint: input.print,
+        seqBefore,
+        ...(q.suggestionIds.length ? { waitingIds: q.suggestionIds } : {}),
+      };
+
+      if (input.choice !== "unknown") {
+        if (q.kind === "dates") {
+          const picked = readDatesFromChoice(db, input.choice, ctx.holds);
+          if (target.fact) {
+            const row = db
+              .prepare("SELECT valid_from, valid_to, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+              .get(target.fact.id) as { valid_from: string | null; valid_to: string | null; updated_at: string | null } | undefined;
+            if (!row) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+            undo.factId = target.fact.id;
+            undo.prevFrom = row.valid_from;
+            undo.prevTo = row.valid_to;
+            undo.prevUpdatedAt = row.updated_at;
+            const nextFrom = q.datesMeta?.fromDisagrees ? picked.from : row.valid_from;
+            const nextTo = q.datesMeta?.toDisagrees ? picked.to : row.valid_to;
+            db.prepare("UPDATE career_nodes SET valid_from = ?, valid_to = ?, updated_at = ? WHERE id = ?").run(
+              nextFrom,
+              nextTo,
+              now,
+              target.fact.id,
+            );
+            about = `node:${target.fact.id}`;
+          }
+        } else if (q.kind === "one_or_two") {
+          if (target.fact) undo.factId = target.fact.id;
+        } else if (q.kind === "employer_spelling") {
+          const cluster = q.spellingCluster!;
+          if (input.choice === "same" || input.choice.startsWith("s") || input.choice.startsWith("node:")) {
+            const existingNodeOpt = cluster.options.find((o) => o.nodeId !== null);
+            if (existingNodeOpt && existingNodeOpt.nodeId !== null) {
+              const nodeId = existingNodeOpt.nodeId;
+              const nodeRow = db
+                .prepare("SELECT id, name, key, attributes, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+                .get(nodeId) as { id: number; name: string; key: string; attributes: string; updated_at: string | null } | undefined;
+              if (nodeRow) {
+                const attr = parseAttr(nodeRow.attributes);
+                const prevAliases = Array.isArray(attr.aliases) ? attr.aliases.filter((a): a is string => typeof a === "string") : [];
+                let nextName = nodeRow.name;
+                let nextKey = nodeRow.key;
+                let didRename = false;
+                if (input.choice.startsWith("s")) {
+                  const chosenSpelling = readEmployerFromSuggestion(db, Number(input.choice.slice(1)), ctx.holds);
+                  if (chosenSpelling && chosenSpelling !== nodeRow.name) {
+                    const candidateKey = careerNodeKey("employer", chosenSpelling);
+                    if (candidateKey !== nodeRow.key) {
+                      const clash = db
+                        .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
+                        .get(candidateKey, nodeId) as { id: number } | undefined;
+                      if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+                    }
+                    nextName = chosenSpelling;
+                    nextKey = candidateKey;
+                    didRename = true;
+                  }
+                }
+                const nextAliases = [...prevAliases];
+                let renamedFromAliasIndex: number | undefined;
+                if (didRename) {
+                  const existingIdx = nextAliases.indexOf(nodeRow.name);
+                  if (existingIdx >= 0) {
+                    renamedFromAliasIndex = existingIdx;
+                  } else {
+                    renamedFromAliasIndex = nextAliases.length;
+                    nextAliases.push(nodeRow.name);
+                  }
+                }
+                for (const sp of cluster.options.map((o) => o.label)) {
+                  if (sp !== nextName && !nextAliases.includes(sp)) nextAliases.push(sp);
+                }
+                undo.factId = nodeId;
+                undo.aliasCountBefore = prevAliases.length;
+                undo.aliasCountAfter = nextAliases.length;
+                undo.prevUpdatedAt = nodeRow.updated_at;
+                if (renamedFromAliasIndex !== undefined) undo.renamedFromAliasIndex = renamedFromAliasIndex;
+                const nextAttr = { ...attr, aliases: nextAliases };
+                db.prepare("UPDATE career_nodes SET name = ?, key = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
+                  nextName,
+                  nextKey,
+                  JSON.stringify(nextAttr),
+                  now,
+                  nodeId,
+                );
+                if (didRename) {
+                  const evIds = (
+                    db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeId}`) as Array<{ id: number }>
+                  ).map((r) => r.id);
+                  reindexFact(db, nodeId, evIds);
+                }
+                about = `node:${nodeId}`;
+              }
+            }
+          }
+        } else if (q.kind === "source_no") {
+          const meta = q.sourceNoMeta!;
+          if (input.choice === "stays") {
+            const refusedIds: number[] = [];
+            for (const id of meta.denialSuggestionIds) {
+              refuseOneIn(db, id, now, ctx.holds);
+              refusedIds.push(id);
+            }
+            const setAsideIds: number[] = [];
+            const refSugId = q.suggestionIds[0] ?? 0;
+            const insertAside = db.prepare("INSERT OR IGNORE INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, ?, ?)");
+            for (const evId of meta.denialEvidenceIds) {
+              insertAside.run(evId, refSugId, now);
+              setAsideIds.push(evId);
+            }
+            if (refusedIds.length) undo.refusedIds = refusedIds;
+            if (setAsideIds.length) undo.setAsideIds = setAsideIds;
+            if (target.fact) {
+              undo.factId = target.fact.id;
+              about = `node:${target.fact.id}`;
+            }
+            // Waiting ids that must remain waiting for safe undo are the affirming suggestions only (denials were just refused).
+            undo.waitingIds = meta.affirmingSuggestionIds;
+          } else if (input.choice === "goes") {
+            const refusedIds: number[] = [];
+            for (const id of meta.affirmingSuggestionIds) {
+              refuseOneIn(db, id, now, ctx.holds);
+              refusedIds.push(id);
+            }
+            if (refusedIds.length) undo.refusedIds = refusedIds;
+            if (target.fact) {
+              const nodeRow = db
+                .prepare("SELECT updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+                .get(target.fact.id) as { updated_at: string | null } | undefined;
+              if (nodeRow) {
+                undo.invalidatedFactId = target.fact.id;
+                undo.factId = target.fact.id;
+                undo.prevUpdatedAt = nodeRow.updated_at;
+                db.prepare("UPDATE career_nodes SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, target.fact.id);
+                const evIds = (
+                  db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${target.fact.id}`) as Array<{ id: number }>
+                ).map((r) => r.id);
+                reindexFact(db, target.fact.id, evIds);
+                about = `node:${target.fact.id}`;
+              }
+            }
+            // Waiting ids that must remain waiting are the denial suggestions (affirming ones were just refused).
+            undo.waitingIds = meta.denialSuggestionIds;
+          }
+        } else if (q.kind === "version") {
+          const newName = readNameFromChoice(db, input.choice, ctx.holds);
+          if (target.fact) {
+            const nodeRow = db
+              .prepare("SELECT id, name, key, valid_from, valid_to, attributes, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+              .get(target.fact.id) as
+              | {
+                  id: number;
+                  name: string;
+                  key: string;
+                  valid_from: string | null;
+                  valid_to: string | null;
+                  attributes: string;
+                  updated_at: string | null;
+                }
+              | undefined;
+            if (!nodeRow) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+
+            undo.factId = nodeRow.id;
+            about = `node:${nodeRow.id}`;
+
+            if (newName !== nodeRow.name) {
+              // Find which suggestion carries the old name so undo NEVER stores the certificate name string (rt-40b / D71).
+              const oldKey = certificateNameKey(nodeRow.name);
+              let oldNameFrom: number | null = null;
+              for (const id of target.ids) {
+                const sRow = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+                const free = sRow ? saidFreely(sRow, ctx.holds) : null;
+                if (free?.change.do === "fact" && certificateNameKey(free.change.name) === oldKey) {
+                  oldNameFrom = id;
+                  break;
+                }
+              }
+              if (oldNameFrom === null) {
+                const priors = db
+                  .prepare("SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? ORDER BY id DESC")
+                  .all(target.fact.id) as unknown as SuggestionRow[];
+                for (const prior of priors) {
+                  const free = saidFreely(prior, ctx.holds);
+                  if (free?.change.do === "fact" && certificateNameKey(free.change.name) === oldKey) {
+                    oldNameFrom = prior.id;
+                    break;
+                  }
+                }
+              }
+
+              const attr = parseAttr(nodeRow.attributes);
+              const dates = datesOf({ kind: "certification", validFrom: nodeRow.valid_from, validTo: nodeRow.valid_to, attributes: attr });
+              const newKey = certificateKey({
+                name: newName,
+                ...(typeof attr.issuer === "string" && attr.issuer.trim() ? { issuer: attr.issuer.trim() } : {}),
+                ...(typeof attr.credentialId === "string" && attr.credentialId.trim() ? { credentialId: attr.credentialId.trim() } : {}),
+                ...(dates.from ? { from: dates.from } : {}),
+                ...(dates.to ? { to: dates.to } : {}),
+              });
+              const clash = db
+                .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
+                .get(newKey, nodeRow.id) as { id: number } | undefined;
+              if (clash) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
+              db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, newKey, now, nodeRow.id);
+              const evIds = (
+                db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
+              ).map((r) => r.id);
+              reindexFact(db, nodeRow.id, evIds);
+
+              undo.renamed = true;
+              undo.oldNameFrom = oldNameFrom;
+              undo.prevUpdatedAt = nodeRow.updated_at;
+            }
+          }
+        } else if (q.kind === "which_stay") {
+          const stayId = Number(input.choice.slice("node:".length));
+          const tieIds = q.whichStayMeta!.tieSuggestionIds;
+          const tieRows = tieIds.map((id) => {
+            const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+            if (!row || row.state !== "waiting") throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+            const free = saidFreely(row, ctx.holds);
+            if (!free || free.change.do !== "tie") throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+            return { row, tie: free.change };
+          });
+
+          // If the near end is on file or is a near skill/concept/methodology that can be ensured, accept the tie onto stayId right away.
+          const firstTie = tieRows[0]!.tie;
+          const currentFacts = factIdentities(db);
+          let nearReady = false;
+          let skillTakeBack: number[] = [];
+
+          const nearExisting = [...currentFacts.byId.values()].some(
+            ([entry]) =>
+              entry &&
+              !entry.row.invalidated_at &&
+              entry.row.kind === firstTie.kind &&
+              careerNodeKey(entry.row.kind, entry.row.name) === careerNodeKey(firstTie.kind, firstTie.name),
+          );
+          if (nearExisting) {
+            nearReady = true;
+          } else if (NEAR_KINDS.has(firstTie.kind)) {
+            const res = acceptLineIn(
+              db,
+              {
+                ids: [],
+                fact: null,
+                apart: true,
+                change: { do: "fact", kind: firstTie.kind, name: firstTie.name },
+                edit: true,
+              },
+              now,
+            );
+            skillTakeBack = res.takeBack;
+            nearReady = true;
+          }
+
+          undo.stayId = stayId;
+          if (nearReady) {
+            const acceptedTieIds: number[] = [];
+            let lastEdgeLink: string | null = null;
+            for (const { row, tie } of tieRows) {
+              const accepted = acceptTie(db, row, tie, now, "owner", { holds: ctx.holds, farId: stayId });
+              acceptedTieIds.push(row.id);
+              lastEdgeLink = accepted.link;
+            }
+            if (lastEdgeLink?.startsWith("sosia:edge/")) {
+              about = `edge:${lastEdgeLink.slice("sosia:edge/".length)}`;
+            }
+            undo.takeBack = [...acceptedTieIds.reverse(), ...skillTakeBack];
+            // Tie suggestions were just accepted into state='yes', so don't expect them to remain 'waiting' on undo.
+            delete undo.waitingIds;
+          }
+        }
+      }
+
+      const afterPrint = hashPrint(["answered", input.print, q.question, input.choice, now]);
+      undo.afterPrint = afterPrint;
+      upsertAnswer.run(q.question, q.kind, about, input.choice, JSON.stringify(q.suggestionIds), JSON.stringify(undo), "answered", now);
+      return { print: afterPrint, state: "answered" };
+    } catch (error) {
+      if (error instanceof DecisionError) {
+        const code: CardQuestionErrorCode = error.code === "not_found" ? "changed" : "decided";
+        const msg =
+          error.code === "not_found"
+            ? "This line changed since it was shown. Look at it again."
+            : "This line could not be changed as requested. Look at it again.";
+        throw new CardQuestionError(code, msg);
+      }
+      throw error;
+    }
+  });
+}
+
+/**
+ * Atomically takes back both the owner's answer to a card question and whatever it changed.
+ * Refuses cleanly if the print does not match, if part of the answer was forgotten, or if a later yes rests on it.
+ */
+export function takeBackAnswer(home: string, print: string, question: string, opts: { now?: string } = {}): void {
+  const now = opts.now ?? new Date().toISOString();
+  write(home, (db) => {
+    try {
+      if (!hasQuestionAnswersTable(db)) throw new CardQuestionError("not_found", "No answer is stored for that question.");
+      const row = db
+        .prepare("SELECT rowid, * FROM question_answers WHERE question = ?")
+        .get(question) as (QuestionAnswerRow & { rowid: number }) | undefined;
+      if (!row) throw new CardQuestionError("not_found", "No answer is stored for that question.");
+      if (!row.undo) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
+
+      let undo: QuestionUndo;
+      try {
+        undo = JSON.parse(row.undo) as QuestionUndo;
+      } catch {
+        throw new CardQuestionError("decided", "This answer cannot be taken back.");
+      }
+
+      if (print !== undo.afterPrint && print !== undo.shownPrint) {
+        throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+      }
+
+      if (undo.later) {
+        db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
+        return;
+      }
+
+      // Refuse if any waiting suggestion of the line was later accepted or decided.
+      if (undo.waitingIds?.length) {
+        const states = db
+          .prepare("SELECT id, state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(undo.waitingIds)) as Array<{ id: number; state: string }>;
+        if (states.length !== undo.waitingIds.length || states.some((s) => s.state !== "waiting")) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+      }
+
+      // Refuse if a later yes touched the modified fact node, or if the node was later invalidated.
+      if (undo.factId !== undefined && undo.seqBefore !== undefined) {
+        const laterYes = db
+          .prepare(
+            "SELECT id FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND CAST(json_extract(undo, '$.seq') AS INTEGER) > ? LIMIT 1",
+          )
+          .get(undo.factId, undo.seqBefore) as { id: number } | undefined;
+        if (laterYes) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+        const laterAnswer = db
+          .prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND about = ? AND rowid > ? LIMIT 1")
+          .get(`node:${undo.factId}`, row.rowid) as { 1: number } | undefined;
+        if (laterAnswer) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+        if (undo.invalidatedFactId === undefined) {
+          const cur = db
+            .prepare("SELECT invalidated_at FROM career_nodes WHERE id = ?")
+            .get(undo.factId) as { invalidated_at: string | null } | undefined;
+          if (!cur || cur.invalidated_at) {
+            throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+          }
+        }
+      }
+
+      // Undo which_stay accepted ties via takeBackIn (which also guards against later yeses on the edge/nodes).
+      if (undo.takeBack?.length) {
+        for (const id of undo.takeBack) takeBackIn(db, id);
+      }
+
+      // Undo source_no refusals & evidence_set_aside & invalidation.
+      if (undo.refusedIds?.length) {
+        const rows = db
+          .prepare("SELECT id, state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(undo.refusedIds)) as Array<{ id: number; state: string }>;
+        if (rows.length !== undo.refusedIds.length || rows.some((r) => r.state !== "no")) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+        const restore = db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?");
+        for (const id of undo.refusedIds) restore.run(id);
+      }
+      if (undo.setAsideIds?.length) {
+        const dropAside = db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?");
+        for (const evId of undo.setAsideIds) dropAside.run(evId);
+      }
+      if (undo.invalidatedFactId !== undefined) {
+        db.prepare("UPDATE career_nodes SET invalidated_at = NULL, updated_at = ? WHERE id = ?").run(
+          undo.prevUpdatedAt ?? now,
+          undo.invalidatedFactId,
+        );
+        const evIds = (
+          db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${undo.invalidatedFactId}`) as Array<{ id: number }>
+        ).map((r) => r.id);
+        reindexFact(db, undo.invalidatedFactId, evIds);
+      }
+
+      // Undo dates update on fact node.
+      if (undo.kind === "dates" && undo.factId !== undefined) {
+        db.prepare("UPDATE career_nodes SET valid_from = ?, valid_to = ?, updated_at = ? WHERE id = ?").run(
+          undo.prevFrom ?? null,
+          undo.prevTo ?? null,
+          undo.prevUpdatedAt ?? now,
+          undo.factId,
+        );
+      }
+
+      // Undo employer_spelling alias/name update on employer node (restoring old name from aliases, zero paper words in undo).
+      if (undo.kind === "employer_spelling" && undo.factId !== undefined && undo.aliasCountBefore !== undefined) {
+        const nodeRow = db
+          .prepare("SELECT id, name, key, attributes, invalidated_at FROM career_nodes WHERE id = ?")
+          .get(undo.factId) as { id: number; name: string; key: string; attributes: string; invalidated_at: string | null } | undefined;
+        if (!nodeRow || nodeRow.invalidated_at) {
+          throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+        }
+        const attr = parseAttr(nodeRow.attributes);
+        const curAliases = Array.isArray(attr.aliases) ? attr.aliases.filter((a): a is string => typeof a === "string") : [];
+        if (undo.aliasCountAfter !== undefined && curAliases.length !== undo.aliasCountAfter) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+        let restoredName = nodeRow.name;
+        let restoredKey = nodeRow.key;
+        let didRename = false;
+        if (undo.renamedFromAliasIndex !== undefined) {
+          const oldName = curAliases[undo.renamedFromAliasIndex];
+          if (!oldName) throw new CardQuestionError("decided", "This answer cannot be taken back.");
+          const oldKey = careerNodeKey("employer", oldName);
+          if (oldKey !== nodeRow.key) {
+            const clash = db
+              .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
+              .get(oldKey, nodeRow.id) as { id: number } | undefined;
+            if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+          }
+          restoredName = oldName;
+          restoredKey = oldKey;
+          didRename = true;
+        } else if (undo.oldNameFrom !== undefined && undo.oldNameFrom !== null) {
+          const holds = sourceHolds(db);
+          const oldEmp = readEmployerFromSuggestion(db, undo.oldNameFrom, holds);
+          if (!oldEmp) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
+          const oldKey = careerNodeKey("employer", oldEmp);
+          if (oldKey !== nodeRow.key) {
+            const clash = db
+              .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
+              .get(oldKey, nodeRow.id) as { id: number } | undefined;
+            if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+          }
+          restoredName = oldEmp;
+          restoredKey = oldKey;
+          didRename = true;
+        }
+        const aliases = curAliases.slice(0, undo.aliasCountBefore);
+        const nextAttr = { ...attr };
+        if (aliases.length) nextAttr.aliases = aliases;
+        else delete nextAttr.aliases;
+        db.prepare("UPDATE career_nodes SET name = ?, key = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
+          restoredName,
+          restoredKey,
+          JSON.stringify(nextAttr),
+          undo.prevUpdatedAt ?? now,
+          nodeRow.id,
+        );
+        if (didRename) {
+          const evIds = (
+            db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
+          ).map((r) => r.id);
+          reindexFact(db, nodeRow.id, evIds);
+        }
+      }
+
+      // Undo version rename on certificate node, reading old name live through sourceHolds (rt-40b).
+      if (undo.kind === "version" && undo.factId !== undefined && undo.renamed) {
+        if (undo.oldNameFrom === undefined || undo.oldNameFrom === null) {
+          throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
+        }
+        const oldRow = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(undo.oldNameFrom) as SuggestionRow | undefined;
+        if (!oldRow) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
+        const holds = sourceHolds(db);
+        const free = saidFreely(oldRow, holds);
+        if (!free) throw new CardQuestionError("decided", "A source behind this answer is held; release it before taking this back.");
+        if (free.change.do !== "fact") throw new CardQuestionError("decided", "This answer cannot be taken back.");
+        const oldName = free.change.name;
+        const nodeRow = db
+          .prepare("SELECT id, valid_from, valid_to, attributes, invalidated_at FROM career_nodes WHERE id = ?")
+          .get(undo.factId) as { id: number; valid_from: string | null; valid_to: string | null; attributes: string; invalidated_at: string | null } | undefined;
+        if (!nodeRow || nodeRow.invalidated_at) {
+          throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+        }
+        const attr = parseAttr(nodeRow.attributes);
+        const dates = datesOf({ kind: "certification", validFrom: nodeRow.valid_from, validTo: nodeRow.valid_to, attributes: attr });
+        const oldKey = certificateKey({
+          name: oldName,
+          ...(typeof attr.issuer === "string" && attr.issuer.trim() ? { issuer: attr.issuer.trim() } : {}),
+          ...(typeof attr.credentialId === "string" && attr.credentialId.trim() ? { credentialId: attr.credentialId.trim() } : {}),
+          ...(dates.from ? { from: dates.from } : {}),
+          ...(dates.to ? { to: dates.to } : {}),
+        });
+        const clash = db
+          .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
+          .get(oldKey, nodeRow.id) as { id: number } | undefined;
+        if (clash) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
+        db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(
+          oldName,
+          oldKey,
+          undo.prevUpdatedAt ?? now,
+          nodeRow.id,
+        );
+        const evIds = (
+          db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
+        ).map((r) => r.id);
+        reindexFact(db, nodeRow.id, evIds);
+      }
+
+      db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
+    } catch (error) {
+      if (error instanceof DecisionError) {
+        throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+      }
+      throw error;
+    }
+  });
+}
