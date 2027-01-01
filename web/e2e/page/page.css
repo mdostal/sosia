@@ -1,0 +1,39 @@
+/* Test harness layout for web/e2e/page.spec.ts (rt-79). The Page itself gets its styles from app.css. */
+.tp-main {
+  box-sizing: border-box;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 24px 20px 64px;
+}
+
+.tp-main.is-narrow-host {
+  max-width: 344px;
+  padding: 12px;
+}
+
+.tp-spacer {
+  height: 480px;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 16px;
+}
+
+.tp-spacer p {
+  margin: 0;
+  color: var(--soft);
+  font-size: var(--text-sm);
+}
+
+.tp-closed {
+  margin: var(--space-4) 0;
+  padding: var(--space-4);
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+
+@media (max-width: 760px) {
+  .tp-main {
+    padding: 14px 12px 72px;
+  }
+}

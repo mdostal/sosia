@@ -1,9 +1,106 @@
-// Reusable page-with-margin (rt-18, Brief E: .pHive/design/career-page).
-// Claims stand on the left; numbered sources stand in the right margin above 47 rem and below on narrow windows.
-// Accepts slots for ticks and inline questions so JobCard (Release c) and opened pages (Slice 2, rt-79) share one part.
-import { useEffect, useId, useMemo, useState, type ReactNode, type Ref } from "react";
+// Reusable page-with-margin (rt-18, rt-79, Brief E: .pHive/design/career-page).
+// Left: what is claimed; right: where it is written, separated by one straight edge.
+// Shared by JobCard (ticks + inline questions via slots) and opened pages on Timeline & Record.
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 
-import { CARD_WORDS } from "./card-words.ts";
+import type { PieceState, Place, Question } from "../api.ts";
+import { openOnTimelineHref } from "../route.ts";
+import {
+  CARD_WORDS,
+  closeVersionsWords,
+  heldSourcesCount,
+  linesHereWords,
+  sourceSays,
+} from "./card-words.ts";
+import {
+  dotAfter,
+  explainWords,
+  type Differ,
+  type Explained,
+  type Part,
+  type Piece,
+  type PieceKind,
+} from "./explain-words.ts";
+import { SureMark } from "./Marks.tsx";
+import { SURE, type SureState } from "./states.ts";
+
+// Structurally identical to rt-78's `web/src/api/opened.ts` so opened pages drop in directly.
+export type CareerNodeKind =
+  | "project"
+  | "employer"
+  | "role"
+  | "client"
+  | "skill"
+  | "domain"
+  | "deployment"
+  | "outcome"
+  | "education"
+  | "coursework"
+  | "concept"
+  | "methodology"
+  | "certification"
+  | "milestone";
+
+export type GroupKind =
+  | "roles"
+  | "projects"
+  | "technologies"
+  | "clients"
+  | "certificates"
+  | "results"
+  | "employers"
+  | "talks";
+
+export interface OpenedLine {
+  name: string | null;
+  link: string;
+  suggestion?: string;
+  state: PieceState;
+  takenIn: boolean;
+  from: string | null;
+  to: string | null;
+  sources: number[];
+  conflict?: Question;
+  under?: OpenedGroup[];
+}
+
+export interface OpenedGroup {
+  kind: GroupKind;
+  lines: OpenedLine[];
+}
+
+export type OpenedSource = Place & { n: number; also: Place[] };
+
+export interface OpenedFact {
+  id: number;
+  link: string;
+  kind: CareerNodeKind;
+  name: string;
+  from: string | null;
+  to: string | null;
+  state: PieceState;
+  takenIn: boolean;
+  conflict?: Question;
+}
+
+export interface Opened {
+  fact: OpenedFact;
+  groups: OpenedGroup[];
+  numbered: OpenedSource[];
+  held: number;
+}
 
 export interface PageSource {
   /** 1-based number shown in the margin and on claim references. */
@@ -12,43 +109,94 @@ export interface PageSource {
   name: string | null;
   passage: string;
   against?: boolean;
+  /** Close versions folded into this source family (rt-78). */
+  also?: Place[];
 }
 
 export interface PageLine {
   key: string;
   kind: string;
   name: string;
+  /** Fact link (`sosia:fact/N`) that opens another page when clicked. */
+  link?: string;
+  /** Waiting tie suggestion id (e.g. "s41"): has no fact of its own. */
+  suggestion?: string;
   dates?: string | null;
   note?: string | null;
+  /** How-sure state rendered on opened-page lines. */
+  sureState?: SureState | null;
   /** 1-based source numbers backing this line. */
   refs: number[];
-  /** Key of the parent line this line stands under (e.g., tie under role/project). */
+  /** Key of the parent line this line stands under (JobCard flat nesting). */
   under?: string;
-  /** Optional 4-digit year for grouping when a section has > 20 items. */
+  /** Nested sub-groups under a project (technologies, clients, results). */
+  nested?: PageSubGroup[];
+  /** Optional 4-digit year for grouping when a card section has > 20 items. */
   year?: string | null;
   /** True when the line is disputed (e.g., carries an inline question). */
   disputed?: boolean;
   /** True when left out (e.g., unticked parent or child). */
   dimmed?: boolean;
-  /** Optional aria-current / highlight hint. */
+  /** Optional highlight hint for changed card lines. */
   changed?: boolean;
 }
 
-export interface PageGroup {
+export interface PageSubGroup {
   id: string;
+  kind: GroupKind;
   label: string;
   lines: PageLine[];
 }
 
+export interface PageGroup {
+  id: string;
+  kind?: GroupKind;
+  label: string;
+  lines: PageLine[];
+}
+
+export type PageLoadState = "opening" | "ready" | "failed";
+
 export interface PageProps {
   id?: string;
-  title: string;
-  headingLevel?: 2 | 3;
+  /** Opened tree from `/api/opened/<id>` (rt-78 / rt-79). */
+  opened?: Opened | null;
+  /** Loading / ready / error state when displaying an `Opened` page. */
+  state?: PageLoadState;
+  /** Navigate to a linked piece (`sosia:fact/N`) inside the same frame. */
+  onOpen?: (link: string, opener?: HTMLElement) => void;
+  /** Return to the previous page, or null when opened directly. */
+  onBack?: (() => void) | null;
+  /** Label for Back (e.g., "Back to Larkspur Maps"); defaults to "Back". */
+  backLabel?: string;
+  /** Close the whole opened page. */
+  onClose?: () => void;
+  /** Retry after `state="failed"`. */
+  onRetry?: () => void;
+  /** Force single-column layout (e.g., 320 px Record side piece on a wide window). */
+  narrow?: boolean;
+  /** Optional footer slot (preferred prop name from rt-79; `footer` alias kept for JobCard). */
+  foot?: ReactNode;
+  /** False when the twin is a read-only copy or nobody can answer here. */
+  canAnswer?: boolean;
+  /** True on a copy of GigRadar: reads cleanly and explains why nothing can be changed. */
+  mirror?: boolean;
+  /** Plain error message shown when `state="failed"`. */
+  errorMessage?: string;
+  /** Fallback heading shown while `state="opening"` or `state="failed"` before `opened` arrives. */
+  headTitle?: string;
+  /** Fact link to restore focus to when returning via Back (e.g., "sosia:fact/42"). */
+  focusLink?: string | null;
+  /** Address builder for linked piece names; defaults to `openOnTimelineHref`. */
+  linkHref?: (link: string) => string;
+  // ---- Card / generic props (used by JobCard & existing tests) ----
+  title?: string;
+  headingLevel?: 2 | 3 | 4;
   headingRef?: Ref<HTMLHeadingElement>;
   badge?: ReactNode;
   subtitle?: ReactNode;
-  groups: PageGroup[];
-  sources: PageSource[];
+  groups?: PageGroup[];
+  sources?: PageSource[];
   renderPrefix?: (line: PageLine) => ReactNode;
   renderAfterLine?: (line: PageLine) => ReactNode;
   footer?: ReactNode;
@@ -60,18 +208,448 @@ export interface PageProps {
 
 const SOURCE_COLLAPSE_AT = 6;
 const SOURCE_SHOWN_FIRST = 5;
+const PROJECT_COLLAPSE_AT = 6;
+const PROJECT_SHOWN_FIRST = 5;
 const REFS_SHOWN_FIRST = 3;
 const YEAR_GROUP_THRESHOLD = 20;
+const TWO_COL_REM = 47;
+const WIDE_VIEWPORT_PX = 1100;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatShortDate(iso: string): string {
+  if (iso === "going") return "still going";
+  if (iso.length === 4) return iso;
+  const m = /^(\d{4})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  const month = MONTHS[Number(m[2]) - 1];
+  return month ? `${month} ${m[1]}` : iso;
+}
+
+function formatOpenedDates(from: string | null, to: string | null): string | null {
+  if (!from && !to) return null;
+  if (from && to === "going") return `since ${formatShortDate(from)}`;
+  if (from && to) {
+    const f = formatShortDate(from);
+    const t = formatShortDate(to);
+    if (f === t) return from.length === 4 ? `some time in ${f}` : f;
+    return `${f} to ${t}`;
+  }
+  if (from) return `from ${formatShortDate(from)}`;
+  return `until ${formatShortDate(to!)}`;
+}
+
+function mapNodeKind(kind: CareerNodeKind): PieceKind {
+  switch (kind) {
+    case "employer":
+      return "job";
+    case "role":
+      return "role";
+    case "project":
+      return "project";
+    case "client":
+      return "client";
+    case "outcome":
+      return "result";
+    case "skill":
+    case "concept":
+    case "methodology":
+      return "technology";
+    case "certification":
+      return "certificate";
+    case "education":
+    case "coursework":
+      return "school";
+    default:
+      return "project";
+  }
+}
+
+function questionToDiffer(q: Question | undefined): Differ | undefined {
+  if (!q || q.choices.length === 0) return undefined;
+  if (q.kind === "source_no") {
+    const yesChoice = q.choices.find((c) => c.choice === "stays") ?? q.choices[0];
+    const noChoice = q.choices.find((c) => c.choice === "goes") ?? q.choices[1];
+    return {
+      what: "use",
+      yes: Math.max(1, yesChoice?.sources.length ?? 1),
+      no: Math.max(1, noChoice?.sources.length ?? 1),
+    };
+  }
+  const what = q.kind === "dates" ? "from" : "name";
+  return {
+    what,
+    values: q.choices
+      .filter((c) => c.choice !== "other")
+      .map((c) => ({ value: c.label, sources: Math.max(1, c.sources.length) })),
+  };
+}
+
+function mapSureState(
+  state: PieceState,
+  takenIn: boolean,
+  conflict: Question | undefined,
+  sourceCount: number,
+): SureState {
+  if (state === "held") return "held";
+  if (state === "denied") return "youno";
+  if (conflict && state !== "yes" && state !== "gigradar") {
+    return conflict.kind === "source_no" ? "disagree" : "conflict";
+  }
+  if (state === "taken_in" || (takenIn && state !== "yes" && state !== "gigradar")) return "auto";
+  if (state === "yes" || state === "gigradar") return "yes";
+  if (state === "waits") return "waiting";
+  return sourceCount === 1 ? "one" : "waiting";
+}
+
+function flattenOpenedLines(groups: OpenedGroup[]): OpenedLine[] {
+  const out: OpenedLine[] = [];
+  for (const g of groups) {
+    for (const line of g.lines) {
+      out.push(line);
+      if (line.under) {
+        for (const sub of line.under) out.push(...sub.lines);
+      }
+    }
+  }
+  return out;
+}
+
+function openedLineToPart(line: OpenedLine, groupKind: GroupKind): Part {
+  const kind: PieceKind =
+    groupKind === "roles"
+      ? "role"
+      : groupKind === "projects"
+        ? "project"
+        : groupKind === "clients"
+          ? "client"
+          : groupKind === "certificates"
+            ? "certificate"
+            : groupKind === "results"
+              ? "result"
+              : groupKind === "employers"
+                ? "job"
+                : groupKind === "talks"
+                  ? "talk"
+                  : "technology";
+  return {
+    kind,
+    name: line.name ?? CARD_WORDS.heldPieceTitle,
+    from: line.from,
+    to: line.to,
+    sources: line.sources.length,
+    state: mapSureState(line.state, line.takenIn, line.conflict, line.sources.length),
+    differ: questionToDiffer(line.conflict),
+  };
+}
+
+function openedToPiece(opened: Opened): Piece {
+  const { fact, groups, numbered } = opened;
+  const kind = mapNodeKind(fact.kind);
+  const byKind = new Map(groups.map((g) => [g.kind, g.lines]));
+  const firstEmployer = byKind.get("employers")?.[0]?.name ?? null;
+  const firstClient = byKind.get("clients")?.[0]?.name ?? null;
+  const firstProject = byKind.get("projects")?.[0]?.name ?? null;
+  const talks = byKind.get("talks")?.length ?? 0;
+  const state = mapSureState(fact.state, fact.takenIn, fact.conflict, numbered.length);
+  const differ = questionToDiffer(fact.conflict);
+  const held = opened.held || undefined;
+
+  if (kind === "job") {
+    const lineParts: Part[] = [];
+    for (const g of groups) {
+      for (const line of g.lines) {
+        lineParts.push(openedLineToPart(line, g.kind));
+        if (line.under) {
+          for (const sub of line.under) {
+            for (const subLine of sub.lines) lineParts.push(openedLineToPart(subLine, sub.kind));
+          }
+        }
+      }
+    }
+    return {
+      kind: "job",
+      name: fact.name,
+      from: fact.from,
+      to: fact.to,
+      state,
+      differ,
+      sources: numbered.length,
+      held,
+      roles: byKind.get("roles")?.length || undefined,
+      projects: byKind.get("projects")?.length || undefined,
+      clients: byKind.get("clients")?.length || undefined,
+      lines: lineParts,
+    };
+  }
+
+  if (kind === "technology") {
+    const empLines = byKind.get("employers") ?? [];
+    const projLines = byKind.get("projects") ?? [];
+    if (empLines.length > 1 || projLines.length > 1) {
+      const uses: Part[] = (empLines.length > 0 ? empLines : projLines).map((l) => ({
+        kind: "technology",
+        job: l.name,
+        from: l.from,
+        to: l.to,
+        sources: l.sources.length,
+        state: mapSureState(l.state, l.takenIn, l.conflict, l.sources.length),
+        differ: questionToDiffer(l.conflict),
+      }));
+      return {
+        kind: "skill",
+        name: fact.name,
+        state,
+        differ,
+        sources: numbered.length,
+        held,
+        uses,
+        talks: talks || undefined,
+      };
+    }
+    return {
+      kind: "technology",
+      name: fact.name,
+      from: fact.from,
+      to: fact.to,
+      job: firstEmployer,
+      project: firstProject,
+      state,
+      differ,
+      sources: numbered.length,
+      held,
+      talks: talks || undefined,
+    };
+  }
+
+  if (kind === "certificate") {
+    return {
+      kind: "certificate",
+      name: fact.name,
+      at: fact.from,
+      past: fact.to,
+      who: firstEmployer,
+      state,
+      differ,
+      sources: numbered.length,
+      held,
+    };
+  }
+
+  if (kind === "role") {
+    return {
+      kind: "role",
+      name: fact.name,
+      from: fact.from,
+      to: fact.to,
+      who: firstEmployer,
+      state,
+      differ,
+      sources: numbered.length,
+      held,
+    };
+  }
+
+  if (kind === "project") {
+    return {
+      kind: "project",
+      name: fact.name,
+      from: fact.from,
+      to: fact.to,
+      job: firstEmployer,
+      forWhom: firstClient,
+      state,
+      differ,
+      sources: numbered.length,
+      held,
+    };
+  }
+
+  if (kind === "client") {
+    return {
+      kind: "client",
+      name: fact.name,
+      from: fact.from,
+      to: fact.to,
+      job: firstEmployer,
+      state,
+      differ,
+      sources: numbered.length,
+      held,
+    };
+  }
+
+  return {
+    kind,
+    name: fact.name,
+    from: fact.from,
+    to: fact.to,
+    at: fact.from,
+    who: firstEmployer,
+    job: firstEmployer,
+    project: firstProject,
+    state,
+    differ,
+    sources: numbered.length,
+    held,
+  };
+}
+
+function groupHeading(factKind: CareerNodeKind, groupKind: GroupKind): string {
+  switch (groupKind) {
+    case "roles":
+      return "Roles";
+    case "projects":
+      return factKind === "client" ? "What you did for them" : "Projects";
+    case "technologies":
+      if (factKind === "project") return "What you used";
+      if (factKind === "certification") return "What it shows that you know";
+      return "Used there, project not named";
+    case "clients":
+      return "For whom";
+    case "certificates":
+      return factKind === "skill" || factKind === "concept" || factKind === "methodology"
+        ? "Certificates that show it"
+        : "Certificates";
+    case "results":
+      return "What came of it";
+    case "employers":
+      if (factKind === "skill" || factKind === "concept" || factKind === "methodology") return "Where you used it";
+      if (factKind === "role") return "The job";
+      if (factKind === "client") return "Where";
+      if (factKind === "certification") return "Given by";
+      return "Where it belongs";
+    case "talks":
+      return "Also came up in talks";
+  }
+}
+
+function subGroupLabel(kind: GroupKind): string {
+  if (kind === "technologies") return "used";
+  if (kind === "clients") return "for";
+  if (kind === "results") return "result";
+  if (kind === "certificates") return "certificate";
+  if (kind === "roles") return "role";
+  return kind;
+}
+
+function SureParts({ parts }: { parts: Explained["parts"] }) {
+  if (parts.length === 0) return null;
+  const groups: Array<Explained["parts"]> = [];
+  parts.forEach((part, i) => (i && !dotAfter(parts[i - 1]!) ? groups.at(-1)!.push(part) : groups.push([part])));
+  return (
+    <span className="ex-parts">
+      {groups.map((group, i) => (
+        <span className="ex-part" key={i}>
+          {i > 0 && <span className="ex-dot"> · </span>}
+          {group.map((part, j) => {
+            const first = i === 0 && j === 0;
+            const text = (first ? part.text.charAt(0).toUpperCase() + part.text.slice(1) : part.text).replace(
+              /\d+ says? no$/,
+              (said) => said.replaceAll(" ", "\u00a0"),
+            );
+            return (
+              <Fragment key={j}>
+                {j > 0 && " "}
+                {part.state && SURE[part.state].shape ? (
+                  <span className="ex-state">
+                    <SureMark state={part.state} alone quiet /> {text}
+                  </span>
+                ) : (
+                  text
+                )}
+              </Fragment>
+            );
+          })}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function SaysNoPill({ id }: { id?: string }) {
+  return (
+    <span id={id} className="pg-src-no">
+      <svg className="pg-src-no-x" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+        <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" strokeWidth="2.25" />
+      </svg>
+      <span>{SURE.saysno.word}</span>
+    </span>
+  );
+}
+
+interface SavedPageUiState {
+  expandedGroups: ReadonlySet<string>;
+  expandedRefs: ReadonlySet<string>;
+  showAllSources: boolean;
+}
+
+interface OpenSourceState {
+  n: number;
+  where: "margin" | "inline";
+  via: "margin" | "line";
+  lineKey?: string;
+  opener?: HTMLElement | null;
+}
+
+/** Measures whether the page is currently wide enough for two columns (`>= 1100px` viewport and `>= 47rem` container). */
+function useTwoColumns(viewRef: React.RefObject<HTMLDivElement | null>, narrow: boolean): boolean {
+  const compute = useCallback((): boolean => {
+    if (narrow) return false;
+    if (typeof window === "undefined") return true;
+    const el = viewRef.current;
+    const width = el?.clientWidth ?? 0;
+    if (width === 0) {
+      // Non-layout test DOM (happy-dom): default innerWidth is 1024 -> two columns unless explicitly narrowed.
+      return window.innerWidth === 1024 ? true : window.innerWidth >= WIDE_VIEWPORT_PX;
+    }
+    if (window.innerWidth < WIDE_VIEWPORT_PX) return false;
+    const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    return width >= TWO_COL_REM * rootFont;
+  }, [narrow, viewRef]);
+
+  const [twoCols, setTwoCols] = useState<boolean>(compute);
+
+  useLayoutEffect(() => {
+    const update = () => setTwoCols(compute());
+    update();
+    window.addEventListener("resize", update);
+    const el = viewRef.current;
+    const ro = typeof ResizeObserver !== "undefined" && el ? new ResizeObserver(update) : null;
+    if (ro && el) ro.observe(el);
+    return () => {
+      window.removeEventListener("resize", update);
+      ro?.disconnect();
+    };
+  }, [compute, viewRef]);
+
+  return twoCols;
+}
 
 export function Page({
   id,
+  opened,
+  state,
+  onOpen,
+  onBack = null,
+  backLabel,
+  onClose,
+  onRetry,
+  narrow = false,
+  foot,
+  canAnswer = true,
+  mirror = false,
+  errorMessage,
+  headTitle,
+  focusLink = null,
+  linkHref = openOnTimelineHref,
   title,
   headingLevel = 2,
   headingRef,
   badge,
   subtitle,
-  groups,
-  sources,
+  groups: propGroups,
+  sources: propSources,
   renderPrefix,
   renderAfterLine,
   footer,
@@ -80,12 +658,91 @@ export function Page({
   jumpThreshold = 25,
 }: PageProps) {
   const uid = useId();
+  const isOpenedMode = opened !== undefined || state !== undefined;
+  const pageState: PageLoadState = state ?? "ready";
+  const effectiveCanAnswer = canAnswer && !mirror;
+  const effectiveFoot = foot ?? footer;
+
+  const rootRef = useRef<HTMLElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const edgeRef = useRef<HTMLDivElement | null>(null);
+  const tieRef = useRef<HTMLDivElement | null>(null);
+  const localHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
+  const assignHeadingRef = useCallback(
+    (el: HTMLHeadingElement | null) => {
+      localHeadingRef.current = el;
+      if (typeof headingRef === "function") headingRef(el);
+      else if (headingRef && "current" in headingRef) {
+        (headingRef as { current: HTMLHeadingElement | null }).current = el;
+      }
+    },
+    [headingRef],
+  );
+
+  const twoCols = useTwoColumns(viewRef, narrow);
+
   const [linkedLine, setLinkedLine] = useState<string | null>(null);
+  const [linkedRef, setLinkedRef] = useState<number | null>(null);
   const [linkedSource, setLinkedSource] = useState<number | null>(null);
-  const [openSources, setOpenSources] = useState<ReadonlySet<number>>(() => new Set());
+  const [openSource, setOpenSource] = useState<OpenSourceState | null>(null);
   const [expandedRefs, setExpandedRefs] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [showAllSources, setShowAllSources] = useState(false);
+
   const [pendingFocusSource, setPendingFocusSource] = useState<number | null>(null);
+  const [pendingFocusLineKey, setPendingFocusLineKey] = useState<string | null>(null);
+  const [pendingFocusRefId, setPendingFocusRefId] = useState<string | null>(null);
+
+  // Remember expansion state per fact link so Back / browser Back restores "All 14" and "+4".
+  const savedByLink = useRef<Map<string, SavedPageUiState>>(new Map());
+  const activeFactLink = opened?.fact.link ?? null;
+  const prevFactLink = useRef<string | null>(activeFactLink);
+  const prevPageState = useRef<PageLoadState>(pageState);
+
+  useEffect(() => {
+    if (!isOpenedMode) return;
+    if (prevFactLink.current && prevFactLink.current !== activeFactLink) {
+      savedByLink.current.set(prevFactLink.current, {
+        expandedGroups,
+        expandedRefs,
+        showAllSources,
+      });
+    }
+    if (prevFactLink.current !== activeFactLink) {
+      const restored = activeFactLink ? savedByLink.current.get(activeFactLink) : undefined;
+      setExpandedGroups(restored?.expandedGroups ?? new Set());
+      setExpandedRefs(restored?.expandedRefs ?? new Set());
+      setShowAllSources(restored?.showAllSources ?? false);
+      setOpenSource(null);
+      setLinkedLine(null);
+      setLinkedRef(null);
+      setLinkedSource(null);
+      prevFactLink.current = activeFactLink;
+    }
+  }, [activeFactLink, expandedGroups, expandedRefs, isOpenedMode, showAllSources]);
+
+  // Focus heading on page follow/ready, or restore focus to the link left by on Back.
+  const focusedForKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOpenedMode) return;
+    const key = `${activeFactLink ?? ""}|${pageState}|${focusLink ?? ""}`;
+    if (focusedForKey.current === key) return;
+    const transitionedToReady = prevPageState.current !== "ready" && pageState === "ready";
+    const navigated = focusedForKey.current !== null;
+    prevPageState.current = pageState;
+    focusedForKey.current = key;
+    if (!navigated && !transitionedToReady && !focusLink) return;
+
+    if (pageState === "ready" && focusLink && rootRef.current) {
+      const target = rootRef.current.querySelector<HTMLElement>(`[data-link="${CSS.escape(focusLink)}"]`);
+      if (target) {
+        target.focus({ preventScroll: true });
+        return;
+      }
+    }
+    localHeadingRef.current?.focus({ preventScroll: true });
+  }, [activeFactLink, focusLink, isOpenedMode, pageState]);
 
   useEffect(() => {
     if (pendingFocusSource === null) return;
@@ -95,56 +752,329 @@ export function Page({
     setPendingFocusSource(null);
   }, [pendingFocusSource, uid]);
 
-  const Heading = headingLevel === 2 ? "h2" : "h3";
-  const SectionHeading = headingLevel === 2 ? "h3" : "h4";
-  const YearHeading = headingLevel === 2 ? "h4" : "h5";
+  useEffect(() => {
+    if (pendingFocusLineKey === null) return;
+    const el = rootRef.current?.querySelector<HTMLElement>(`[data-line-focus="${CSS.escape(pendingFocusLineKey)}"]`);
+    el?.scrollIntoView?.({ block: "nearest" });
+    el?.focus?.();
+    setPendingFocusLineKey(null);
+  }, [pendingFocusLineKey]);
+
+  useEffect(() => {
+    if (pendingFocusRefId === null) return;
+    const el = document.getElementById(pendingFocusRefId);
+    el?.scrollIntoView?.({ block: "nearest" });
+    el?.focus?.();
+    setPendingFocusRefId(null);
+  }, [pendingFocusRefId]);
+
+  // Derive normalized sources, groups, line counts, and head words.
+  const { sources, groups, sourceLineCounts, explained, explainedParts, heldCount, displayTitle, topConflict } = useMemo(() => {
+    if (!isOpenedMode) {
+      const srcs = propSources ?? [];
+      const grps = propGroups ?? [];
+      return {
+        sources: srcs,
+        groups: grps,
+        sourceLineCounts: new Map<number, number>(),
+        explained: null as Explained | null,
+        explainedParts: [] as Explained["parts"],
+        heldCount: 0,
+        displayTitle: title ?? "",
+        topConflict: undefined as Question | undefined,
+      };
+    }
+
+    if (!opened) {
+      return {
+        sources: [] as PageSource[],
+        groups: [] as PageGroup[],
+        sourceLineCounts: new Map<number, number>(),
+        explained: null as Explained | null,
+        explainedParts: [] as Explained["parts"],
+        heldCount: 0,
+        displayTitle: headTitle ?? (pageState === "failed" ? "Could not open this page" : "Opening"),
+        topConflict: undefined as Question | undefined,
+      };
+    }
+
+    const piece = openedToPiece(opened);
+    const ex = explainWords(piece, { on: "page", canAnswer: effectiveCanAnswer });
+    let parts = ex.parts;
+    if (parts.length === 0 && piece.kind === "job") {
+      // Empty job with no lines under it still reports how sure the job itself is via explainWords.
+      parts = explainWords({ ...piece, kind: "project" }, { on: "page", canAnswer: effectiveCanAnswer }).parts;
+    }
+
+    const srcs: PageSource[] = opened.numbered.map((s) => ({
+      n: s.n,
+      link: s.link,
+      name: s.name,
+      passage: s.passage,
+      against: s.against,
+      also: s.also,
+    }));
+
+    const counts = new Map<number, number>();
+    for (const l of flattenOpenedLines(opened.groups)) {
+      for (const n of new Set(l.sources)) counts.set(n, (counts.get(n) ?? 0) + 1);
+    }
+
+    const convertLine = (line: OpenedLine, keyPrefix: string, idx: number): PageLine => {
+      const sureState = mapSureState(line.state, line.takenIn, line.conflict, line.sources.length);
+      const nested: PageSubGroup[] | undefined =
+        line.under && line.under.length > 0
+          ? line.under
+              .filter((sub) => sub.lines.length > 0)
+              .map((sub) => ({
+                id: `${keyPrefix}-${idx}-${sub.kind}`,
+                kind: sub.kind,
+                label: subGroupLabel(sub.kind),
+                lines: sub.lines.map((subLine, sIdx) => convertLine(subLine, `${keyPrefix}-${idx}-${sub.kind}`, sIdx)),
+              }))
+          : undefined;
+      return {
+        key: `${keyPrefix}:${idx}:${line.link}`,
+        kind: keyPrefix,
+        name: line.name ?? CARD_WORDS.heldPieceTitle,
+        link: line.link,
+        suggestion: line.suggestion,
+        dates: formatOpenedDates(line.from, line.to),
+        sureState,
+        refs: line.sources,
+        nested,
+        disputed: Boolean(line.conflict && line.state !== "yes" && line.state !== "gigradar"),
+      };
+    };
+
+    const grps: PageGroup[] = opened.groups
+      .filter((g) => g.lines.length > 0)
+      .map((g) => ({
+        id: g.kind,
+        kind: g.kind,
+        label: groupHeading(opened.fact.kind, g.kind),
+        lines: g.lines.map((line, idx) => convertLine(line, g.kind, idx)),
+      }));
+
+    const conflictOnTop =
+      opened.fact.conflict &&
+      opened.fact.state !== "yes" &&
+      opened.fact.state !== "held" &&
+      opened.fact.state !== "denied"
+        ? opened.fact.conflict
+        : undefined;
+
+    return {
+      sources: srcs,
+      groups: grps,
+      sourceLineCounts: counts,
+      explained: ex,
+      explainedParts: parts,
+      heldCount: opened.held,
+      displayTitle: ex.name,
+      topConflict: conflictOnTop,
+    };
+  }, [effectiveCanAnswer, headTitle, isOpenedMode, opened, pageState, propGroups, propSources, title]);
+
+  const Heading = headingLevel === 2 ? "h2" : headingLevel === 3 ? "h3" : "h4";
+  const SectionHeading = headingLevel === 2 ? "h3" : headingLevel === 3 ? "h4" : "h5";
+  const YearHeading = headingLevel === 2 ? "h4" : headingLevel === 3 ? "h5" : "h6";
 
   const sourceByN = useMemo(() => new Map(sources.map((s) => [s.n, s])), [sources]);
+
   const lineByKey = useMemo(() => {
     const map = new Map<string, PageLine>();
-    for (const g of groups) for (const l of g.lines) map.set(l.key, l);
+    const visit = (lines: PageLine[]) => {
+      for (const l of lines) {
+        map.set(l.key, l);
+        if (l.nested) for (const sub of l.nested) visit(sub.lines);
+      }
+    };
+    for (const g of groups) visit(g.lines);
     return map;
   }, [groups]);
 
   const totalLines = useMemo(() => groups.reduce((sum, g) => sum + g.lines.length, 0), [groups]);
-  const showJumps = totalLines >= jumpThreshold && groups.length > 0;
+  const showJumps = pageState === "ready" && totalLines >= jumpThreshold && groups.length > 0;
 
   const activeSourceRefs = useMemo(() => {
     const set = new Set<number>();
+    if (linkedRef !== null) {
+      set.add(linkedRef);
+      return set;
+    }
     if (linkedSource !== null) set.add(linkedSource);
     if (linkedLine !== null) {
       const l = lineByKey.get(linkedLine);
       if (l) for (const r of l.refs) set.add(r);
     }
+    if (set.size === 0 && openSource !== null) set.add(openSource.n);
     return set;
-  }, [linkedLine, linkedSource, lineByKey]);
+  }, [linkedLine, linkedRef, linkedSource, lineByKey, openSource]);
 
   const isLineLinked = (line: PageLine): boolean => {
-    if (linkedLine === line.key) return true;
-    if (linkedSource !== null && line.refs.includes(linkedSource)) return true;
+    if (linkedLine !== null) return linkedLine === line.key;
+    if (linkedSource !== null) return line.refs.includes(linkedSource);
+    if (openSource !== null) {
+      if (openSource.via === "line") return openSource.lineKey === line.key;
+      return line.refs.includes(openSource.n);
+    }
     return false;
   };
 
-  const toggleSource = (n: number) => {
-    setOpenSources((prev) => {
+  const sourcesCollapsed = sources.length > SOURCE_COLLAPSE_AT && !showAllSources;
+  const hiddenSourceLit = useMemo(() => {
+    if (!sourcesCollapsed) return false;
+    for (const n of activeSourceRefs) {
+      const idx = sources.findIndex((s) => s.n === n);
+      if (idx >= SOURCE_SHOWN_FIRST) return true;
+    }
+    return false;
+  }, [activeSourceRefs, sources, sourcesCollapsed]);
+
+  // Measure and draw the straight maroon edge (`claim-link`, `.mo-tie`) between claim and source in two columns.
+  const updateTie = useCallback(() => {
+    const tie = tieRef.current;
+    const edge = edgeRef.current;
+    const root = rootRef.current;
+    if (!tie || !edge || !root || !twoCols) {
+      if (tie) tie.classList.remove("is-linked", "is-up");
+      return;
+    }
+
+    const activeLineEl =
+      linkedLine !== null
+        ? root.querySelector<HTMLElement>(`[data-line-key="${CSS.escape(linkedLine)}"] > .pg-row`)
+        : openSource?.via === "line" && openSource.lineKey
+          ? root.querySelector<HTMLElement>(`[data-line-key="${CSS.escape(openSource.lineKey)}"] > .pg-row`)
+          : null;
+
+    const targetNums = [...activeSourceRefs];
+    if (targetNums.length === 0) {
+      tie.classList.remove("is-linked", "is-up");
+      return;
+    }
+
+    const srcEls: HTMLElement[] = [];
+    for (const n of targetNums) {
+      const el = root.querySelector<HTMLElement>(`[data-src-n="${n}"]`);
+      if (el) srcEls.push(el);
+    }
+    if (srcEls.length === 0 && hiddenSourceLit) {
+      const allBtn = root.querySelector<HTMLElement>("[data-src-all]");
+      if (allBtn) srcEls.push(allBtn);
+    }
+
+    const lineEls: HTMLElement[] = [];
+    if (activeLineEl) {
+      lineEls.push(activeLineEl);
+    } else if (linkedSource !== null || openSource?.via === "margin") {
+      const n = linkedSource ?? openSource!.n;
+      for (const l of lineByKey.values()) {
+        if (!l.refs.includes(n)) continue;
+        const row = root.querySelector<HTMLElement>(`[data-line-key="${CSS.escape(l.key)}"] > .pg-row`);
+        if (row) lineEls.push(row);
+      }
+    }
+
+    if (lineEls.length === 0 || srcEls.length === 0) {
+      tie.classList.remove("is-linked", "is-up");
+      return;
+    }
+
+    const edgeRect = edge.getBoundingClientRect();
+    const ys: number[] = [];
+    const anchorRect = lineEls[0]!.getBoundingClientRect();
+    const anchorY = anchorRect.bottom - edgeRect.top;
+    for (const el of lineEls) {
+      const r = el.getBoundingClientRect();
+      ys.push(r.top + r.height / 2 - edgeRect.top, r.bottom - edgeRect.top);
+    }
+    let firstSrcY = anchorY;
+    srcEls.forEach((el, idx) => {
+      const r = el.getBoundingClientRect();
+      const mid = r.top + Math.min(22, r.height / 2) - edgeRect.top;
+      if (idx === 0) firstSrcY = mid;
+      ys.push(mid);
+    });
+
+    const minY = Math.max(0, Math.min(...ys));
+    const maxY = Math.max(minY + 3, Math.max(...ys));
+    tie.style.top = `${Math.round(minY)}px`;
+    tie.style.height = `${Math.round(maxY - minY)}px`;
+    tie.classList.toggle("is-up", firstSrcY < anchorY);
+    tie.classList.add("is-linked");
+  }, [activeSourceRefs, hiddenSourceLit, lineByKey, linkedLine, linkedSource, openSource, twoCols]);
+
+  useLayoutEffect(() => {
+    updateTie();
+  }, [updateTie, showAllSources, expandedGroups, expandedRefs, groups, sources]);
+
+  useEffect(() => {
+    if (!twoCols || activeSourceRefs.size === 0) return;
+    window.addEventListener("scroll", updateTie, { passive: true, capture: true });
+    window.addEventListener("resize", updateTie);
+    return () => {
+      window.removeEventListener("scroll", updateTie, true);
+      window.removeEventListener("resize", updateTie);
+    };
+  }, [activeSourceRefs.size, twoCols, updateTie]);
+
+  const toggleMarginSource = (n: number, opener: HTMLElement) => {
+    setOpenSource((prev) => {
+      if (prev && prev.n === n && prev.where === "margin") return null;
+      return { n, where: "margin", via: "margin", opener };
+    });
+  };
+
+  const pressLineRef = (n: number, lineKey: string, opener: HTMLElement) => {
+    if (openSource && openSource.n === n && openSource.via === "line" && openSource.lineKey === lineKey) {
+      setOpenSource(null);
+      return;
+    }
+    if (twoCols) {
+      const idx = sources.findIndex((s) => s.n === n);
+      if (idx >= SOURCE_SHOWN_FIRST && sources.length > SOURCE_COLLAPSE_AT) {
+        setShowAllSources(true);
+      }
+      setOpenSource({ n, where: "margin", via: "line", lineKey, opener });
+      setLinkedSource(n);
+      setPendingFocusSource(n);
+    } else {
+      // Narrow / < 1100px: unfold directly under this line, not in the list at the end. Focus stays on the number.
+      setOpenSource({ n, where: "inline", via: "line", lineKey, opener });
+    }
+  };
+
+  const toggleAllSources = () => {
+    if (!showAllSources) {
+      setShowAllSources(true);
+      const sixth = sources[SOURCE_SHOWN_FIRST];
+      if (sixth) setPendingFocusSource(sixth.n);
+    } else {
+      setShowAllSources(false);
+    }
+  };
+
+  const toggleGroupExpand = (groupId: string, firstNewKey?: string) => {
+    setExpandedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(n)) next.delete(n);
-      else next.add(n);
+      if (next.has(groupId)) {
+        next.delete(groupId);
+      } else {
+        next.add(groupId);
+        if (firstNewKey) setPendingFocusLineKey(firstNewKey);
+      }
       return next;
     });
   };
 
-  const jumpToSource = (n: number) => {
-    if (n > SOURCE_SHOWN_FIRST && sources.length > SOURCE_COLLAPSE_AT) {
-      setShowAllSources(true);
+  const expandLineRefs = (line: PageLine) => {
+    setExpandedRefs((prev) => new Set([...prev, line.key]));
+    const firstNewN = line.refs[REFS_SHOWN_FIRST];
+    if (firstNewN !== undefined) {
+      setPendingFocusRefId(`${uid}-ref-${line.key}-${firstNewN}`);
     }
-    setOpenSources((prev) => {
-      const next = new Set(prev);
-      next.add(n);
-      return next;
-    });
-    setLinkedSource(n);
-    setPendingFocusSource(n);
   };
 
   const jumpToSection = (targetId: string) => {
@@ -153,8 +1083,47 @@ export function Page({
     el?.focus?.();
   };
 
-  const visibleSources =
-    sources.length > SOURCE_COLLAPSE_AT && !showAllSources ? sources.slice(0, SOURCE_SHOWN_FIRST) : sources;
+  // Escape closes one layer at a time: SourcePanel (handled first) -> unfolded words -> Back -> Close.
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (typeof document !== "undefined" && document.querySelector(".source")) return;
+    if (openSource !== null) {
+      e.preventDefault();
+      e.stopPropagation();
+      const opener = openSource.opener;
+      setOpenSource(null);
+      queueMicrotask(() => {
+        opener?.scrollIntoView?.({ block: "nearest" });
+        opener?.focus?.();
+      });
+      return;
+    }
+    if (onBack) {
+      e.preventDefault();
+      e.stopPropagation();
+      onBack();
+      return;
+    }
+    if (onClose) {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    }
+  };
+
+  const renderLineMark = (line: PageLine) => {
+    if (!isOpenedMode || !line.sureState) return null;
+    if (line.sureState === "yes") {
+      return line.refs.length > 0 ? <span className="pg-mark-yes soft">{SURE.yes.word}</span> : null;
+    }
+    if (line.sureState === "auto" || line.sureState === "waiting") {
+      return <SureMark state={line.sureState} alone />;
+    }
+    if (line.sureState === "conflict" || line.sureState === "disagree" || line.sureState === "youno") {
+      return <SureMark state={line.sureState} />;
+    }
+    return null;
+  };
 
   const renderLineItem = (line: PageLine) => {
     const linked = isLineLinked(line);
@@ -168,77 +1137,211 @@ export function Page({
       .filter(Boolean)
       .join(" ");
 
+    const canFollow = Boolean(
+      isOpenedMode && onOpen && line.link && line.link.startsWith("sosia:fact/") && !line.suggestion,
+    );
+    const refsExpanded = expandedRefs.has(line.key);
+    const visibleRefs =
+      line.refs.length > REFS_SHOWN_FIRST && !refsExpanded ? line.refs.slice(0, REFS_SHOWN_FIRST) : line.refs;
+    const moreRefsCount = line.refs.length - REFS_SHOWN_FIRST;
+
+    const inlineOpen =
+      openSource !== null && openSource.where === "inline" && openSource.lineKey === line.key;
+    const inlineSrc = inlineOpen ? sourceByN.get(openSource.n) ?? null : null;
+
+    const openedNote =
+      isOpenedMode && line.refs.length === 0 && (line.sureState === "yes" || line.sureState === "waiting")
+        ? CARD_WORDS.onlyYourOwnWord
+        : isOpenedMode && line.refs.length === 1 && (line.sureState === "waiting" || line.sureState === "one")
+          ? SURE.one.word
+          : line.note;
+
     return (
       <li
         key={line.key}
+        data-line-key={line.key}
         className={itemClass}
         onMouseEnter={() => setLinkedLine(line.key)}
-        onMouseLeave={() => setLinkedLine((cur) => (cur === line.key ? null : cur))}
+        onMouseLeave={() => {
+          setLinkedLine((cur) => (cur === line.key ? null : cur));
+          setLinkedRef(null);
+        }}
         onFocus={() => setLinkedLine(line.key)}
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
             setLinkedLine((cur) => (cur === line.key ? null : cur));
+            setLinkedRef(null);
           }
         }}
       >
-        <div className="pg-row">
+        <div className={`pg-row${isOpenedMode ? " mo-claim" : ""}${linked ? " is-linked" : ""}`}>
           {renderPrefix && <div className="pg-pre">{renderPrefix(line)}</div>}
           <div className="pg-body">
-            <span className="pg-name">{line.name}</span>
-            {line.dates && <span className="pg-dates"> {line.dates}</span>}
-            {line.note && <span className="pg-note"> {line.note}</span>}
-            {line.refs.length > 0 && (
-              <span className="pg-refs">
-                {(line.refs.length > REFS_SHOWN_FIRST && !expandedRefs.has(line.key)
-                  ? line.refs.slice(0, REFS_SHOWN_FIRST)
-                  : line.refs
-                ).map((n) => {
-                  const src = sourceByN.get(n);
-                  const label = src?.name ? `Source ${n}: ${src.name}` : `Source ${n}`;
-                  return (
-                    <button
-                      key={n}
-                      type="button"
-                      className="pg-ref mo-press"
-                      aria-label={label}
-                      aria-expanded={openSources.has(n)}
-                      aria-controls={`${uid}-src-body-${n}`}
-                      onClick={() => jumpToSource(n)}
-                    >
-                      [{n}]
-                    </button>
-                  );
-                })}
-                {line.refs.length > REFS_SHOWN_FIRST && !expandedRefs.has(line.key) && (
-                  <button
-                    type="button"
-                    className="pg-ref pg-ref-more mo-press"
-                    aria-label={`Show ${line.refs.length - REFS_SHOWN_FIRST} more ${line.refs.length - REFS_SHOWN_FIRST === 1 ? "source" : "sources"}`}
-                    onClick={() => setExpandedRefs((prev) => new Set([...prev, line.key]))}
-                  >
-                    +{line.refs.length - REFS_SHOWN_FIRST}
-                  </button>
-                )}
+            {canFollow ? (
+              <a
+                className="pg-a mo-line"
+                href={linkHref(line.link!)}
+                data-link={line.link}
+                data-line-focus={line.key}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onOpen!(line.link!, e.currentTarget);
+                }}
+              >
+                {line.name}
+              </a>
+            ) : (
+              <span className="pg-name" data-line-focus={line.key} tabIndex={-1}>
+                {line.name}
               </span>
             )}
+            {line.dates && <span className="pg-dates"> {line.dates}</span>}
+            {openedNote && <span className="pg-note"> {openedNote}</span>}
+            <span className="pg-line-end">
+              {renderLineMark(line)}
+              {line.refs.length > 0 && (
+                <span className="pg-refs">
+                  {visibleRefs.map((n, idx) => {
+                    const src = sourceByN.get(n);
+                    const againstSuffix = src?.against ? ", says no" : "";
+                    const label = isOpenedMode
+                      ? `Source ${n}, ${src?.name ?? "Paper"}${againstSuffix}`
+                      : src?.name
+                        ? `Source ${n}: ${src.name}${againstSuffix}`
+                        : `Source ${n}${againstSuffix}`;
+                    const isThisOpen =
+                      openSource !== null &&
+                      openSource.n === n &&
+                      (openSource.where === "margin" || (openSource.where === "inline" && openSource.lineKey === line.key));
+                    const isNewlyRevealed = refsExpanded && idx >= REFS_SHOWN_FIRST;
+                    const refLit = linked && activeSourceRefs.has(n);
+                    return (
+                      <button
+                        key={n}
+                        id={`${uid}-ref-${line.key}-${n}`}
+                        type="button"
+                        className={`pg-ref mo-press${refLit ? " is-linked" : ""}`}
+                        aria-label={label}
+                        aria-expanded={isThisOpen}
+                        aria-controls={twoCols ? `${uid}-src-body-${n}` : `${uid}-inline-${line.key}-${n}`}
+                        onMouseEnter={() => setLinkedRef(n)}
+                        onMouseLeave={() => setLinkedRef((cur) => (cur === n ? null : cur))}
+                        onFocus={() => setLinkedRef(n)}
+                        onBlur={() => setLinkedRef((cur) => (cur === n ? null : cur))}
+                        onClick={(e) => pressLineRef(n, line.key, e.currentTarget)}
+                      >
+                        <span className={isNewlyRevealed ? "mo-appear" : undefined}>
+                          {isOpenedMode ? n : `[${n}]`}
+                        </span>
+                        {src?.against && (
+                          <svg
+                            className="pg-ref-x"
+                            viewBox="0 0 16 16"
+                            width="10"
+                            height="10"
+                            aria-hidden="true"
+                            focusable="false"
+                          >
+                            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" strokeWidth="2.6" />
+                          </svg>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {line.refs.length > REFS_SHOWN_FIRST && !refsExpanded && (
+                    <button
+                      type="button"
+                      className="pg-ref pg-ref-more mo-press"
+                      aria-label={
+                        isOpenedMode
+                          ? `+${moreRefsCount} more ${moreRefsCount === 1 ? "source" : "sources"}`
+                          : `Show ${moreRefsCount} more ${moreRefsCount === 1 ? "source" : "sources"}`
+                      }
+                      onClick={() => expandLineRefs(line)}
+                    >
+                      +{moreRefsCount}
+                    </button>
+                  )}
+                </span>
+              )}
+            </span>
           </div>
         </div>
+
+        {inlineOpen && inlineSrc && (
+          <div id={`${uid}-inline-${line.key}-${inlineSrc.n}`} className="pg-inline-src mo-appear">
+            <p className="pg-inline-head">
+              <span className="pg-src-n">{inlineSrc.n}</span>{" "}
+              <span className="pg-src-name">{inlineSrc.name ?? "Paper"}</span>
+              {inlineSrc.against && <SaysNoPill />}
+            </p>
+            <blockquote className="pg-quote">{inlineSrc.passage}</blockquote>
+            {inlineSrc.also && inlineSrc.also.length > 0 && (
+              <p className="pg-also-note soft">+ {closeVersionsWords(inlineSrc.also.length)}</p>
+            )}
+            {onOpenSource && (
+              <button
+                type="button"
+                className="lk mo-press"
+                onClick={(e) => onOpenSource(inlineSrc.link, e.currentTarget)}
+              >
+                {CARD_WORDS.openThePaper}
+              </button>
+            )}
+          </div>
+        )}
+
         {renderAfterLine && renderAfterLine(line)}
+
+        {line.nested && line.nested.length > 0 && (
+          <div className="pg-sub-groups">
+            {line.nested.map((sub) => (
+              <div key={sub.id} className="pg-sub-group">
+                <span className="pg-sub-k">{sub.label}</span>
+                <ul className="pg-list pg-sub-list">{sub.lines.map(renderLineItem)}</ul>
+              </div>
+            ))}
+          </div>
+        )}
       </li>
     );
   };
 
   const renderGroupLines = (group: PageGroup) => {
-    // Brief E: group long project sections (> 20 items) by year when years are known.
+    // Opened mode: collapse > 6 projects to 5 + "All N", expanding in place with focus on the 6th line.
+    if (isOpenedMode && group.kind === "projects" && group.lines.length > PROJECT_COLLAPSE_AT) {
+      const expanded = expandedGroups.has(group.id);
+      const firstLines = group.lines.slice(0, PROJECT_SHOWN_FIRST);
+      const moreLines = group.lines.slice(PROJECT_SHOWN_FIRST);
+      return (
+        <>
+          <ul className="pg-list">{firstLines.map(renderLineItem)}</ul>
+          {expanded && <ul className="pg-list pg-list-more mo-appear">{moreLines.map(renderLineItem)}</ul>}
+          <button
+            type="button"
+            className="lk mo-press pg-all"
+            aria-expanded={expanded}
+            onClick={() => toggleGroupExpand(group.id, moreLines[0]?.key)}
+          >
+            {expanded ? CARD_WORDS.showFewer : `All ${group.lines.length}`}
+          </button>
+        </>
+      );
+    }
+
+    // Card mode (Brief E / F): group long sections (> 20 items) by year when years are known.
     const dated = group.lines.filter((l) => l.year && !l.under);
-    if (group.lines.length > YEAR_GROUP_THRESHOLD && dated.length > 0) {
+    if (!isOpenedMode && group.lines.length > YEAR_GROUP_THRESHOLD && dated.length > 0) {
       const byYear = new Map<string, PageLine[]>();
       const parentYear = new Map<string, string>();
       for (const l of group.lines) {
         if (!l.under) parentYear.set(l.key, l.year ?? CARD_WORDS.withoutDates);
       }
       for (const l of group.lines) {
-        const y = l.under ? parentYear.get(l.under) ?? l.year ?? CARD_WORDS.withoutDates : l.year ?? CARD_WORDS.withoutDates;
+        const y = l.under
+          ? parentYear.get(l.under) ?? l.year ?? CARD_WORDS.withoutDates
+          : l.year ?? CARD_WORDS.withoutDates;
         const bucket = byYear.get(y);
         if (bucket) bucket.push(l);
         else byYear.set(y, [l]);
@@ -259,23 +1362,205 @@ export function Page({
         </div>
       );
     }
+
     return <ul className="pg-list">{group.lines.map(renderLineItem)}</ul>;
   };
 
+  const renderSourceItem = (src: PageSource) => {
+    const isOpenInMargin =
+      openSource !== null && openSource.n === src.n && openSource.where === "margin";
+    const isLinked = activeSourceRefs.has(src.n);
+    const lineCount = sourceLineCounts.get(src.n) ?? 0;
+    const noId = src.against ? `${uid}-src-no-${src.n}` : undefined;
+
+    return (
+      <li
+        key={src.n}
+        data-src-n={src.n}
+        className={`pg-src mo-noted${isLinked ? " is-linked" : ""}${src.against ? " is-against" : ""}`}
+        onMouseEnter={() => setLinkedSource(src.n)}
+        onMouseLeave={() => setLinkedSource((cur) => (cur === src.n ? null : cur))}
+      >
+        <div className="pg-src-head">
+          <button
+            id={`${uid}-src-${src.n}`}
+            type="button"
+            className="pg-src-btn mo-press"
+            aria-expanded={isOpenInMargin}
+            aria-controls={`${uid}-src-body-${src.n}`}
+            aria-describedby={noId}
+            onClick={(e) => toggleMarginSource(src.n, e.currentTarget)}
+            onFocus={() => setLinkedSource(src.n)}
+            onBlur={() => setLinkedSource((cur) => (cur === src.n ? null : cur))}
+          >
+            <span className="pg-src-n">{isOpenedMode ? src.n : `[${src.n}]`}</span>
+            <span className="pg-src-meta">
+              <span className="pg-src-name">{src.name ?? "Paper"}</span>
+              {isOpenedMode && (lineCount > 0 || (src.also && src.also.length > 0)) && (
+                <small className="pg-src-sub">
+                  {lineCount > 0 ? linesHereWords(lineCount) : ""}
+                  {lineCount > 0 && src.also && src.also.length > 0 ? " · " : ""}
+                  {src.also && src.also.length > 0 ? `+ ${closeVersionsWords(src.also.length)}` : ""}
+                </small>
+              )}
+            </span>
+          </button>
+          {src.against && <SaysNoPill id={noId} />}
+        </div>
+        <div id={`${uid}-src-body-${src.n}`} className="pg-src-body" hidden={!isOpenInMargin}>
+          {isOpenInMargin && (
+            <div className="mo-appear">
+              <blockquote className="pg-quote">{src.passage}</blockquote>
+              <div className="pg-src-acts">
+                {onOpenSource && (
+                  <button
+                    type="button"
+                    className="lk mo-press"
+                    onClick={(e) => onOpenSource(src.link, e.currentTarget)}
+                  >
+                    {CARD_WORDS.openThePaper}
+                  </button>
+                )}
+                {twoCols && openSource?.via === "line" && openSource.opener && (
+                  <button
+                    type="button"
+                    className="lk mo-press"
+                    onClick={() => {
+                      openSource.opener?.scrollIntoView?.({ block: "nearest" });
+                      openSource.opener?.focus?.();
+                    }}
+                  >
+                    {CARD_WORDS.toTheLine}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </li>
+    );
+  };
+
   const headingId = id ? `${id}-h` : `${uid}-h`;
+  const descId = isOpenedMode && explained ? `${uid}-desc` : undefined;
+  const firstSources = sources.length > SOURCE_COLLAPSE_AT ? sources.slice(0, SOURCE_SHOWN_FIRST) : sources;
+  const restSources = sources.length > SOURCE_COLLAPSE_AT ? sources.slice(SOURCE_SHOWN_FIRST) : [];
+
+  const isEmptyJob =
+    isOpenedMode &&
+    pageState === "ready" &&
+    opened?.fact.kind === "employer" &&
+    !opened.groups.some((g) => g.kind === "projects" && g.lines.length > 0);
+  const isEmptyOther =
+    isOpenedMode &&
+    pageState === "ready" &&
+    opened !== null &&
+    opened !== undefined &&
+    opened.fact.kind !== "employer" &&
+    groups.length === 0 &&
+    !topConflict;
+  const isOwnWordOnly =
+    isOpenedMode && pageState === "ready" && opened !== null && opened !== undefined && sources.length === 0 && heldCount === 0;
+  const showMargin = pageState === "ready" && sources.length > 0;
+
+  const sourcesRegionLabel = isOpenedMode
+    ? `${CARD_WORDS.whereItIsWritten} (${sources.length}) — ${displayTitle}`
+    : `${CARD_WORDS.sourcesHeading} (${sources.length}) — ${displayTitle}`;
+
+  const rootClass = ["opened pg", narrow ? "is-narrow" : "", className].filter(Boolean).join(" ");
 
   return (
-    <article id={id} className={`opened pg ${className}`.trim()} aria-labelledby={headingId}>
+    <article
+      id={id}
+      ref={rootRef}
+      className={rootClass}
+      aria-labelledby={headingId}
+      onKeyDown={handleKeyDown}
+    >
       <header className="pg-head">
         {badge && <div className="pg-badge">{badge}</div>}
-        <Heading id={headingId} ref={headingRef} tabIndex={-1} className="pg-title">
-          {title}
-        </Heading>
+        <div className="pg-head-top">
+          <div className="pg-head-main">
+            {onBack && (
+              <button type="button" className="lk mo-press pg-back" onClick={onBack}>
+                <svg className="pg-back-ic" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                  <path d="M10 3.5L5.5 8 10 12.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>{backLabel ?? CARD_WORDS.back}</span>
+              </button>
+            )}
+            <Heading
+              id={headingId}
+              ref={assignHeadingRef}
+              tabIndex={-1}
+              className="pg-title"
+              aria-describedby={descId}
+            >
+              <span key={activeFactLink ?? displayTitle} className={isOpenedMode ? "mo-appear" : undefined}>
+                {displayTitle}
+              </span>
+            </Heading>
+          </div>
+          {onClose && (
+            <button type="button" className="btn mo-press pg-close" onClick={onClose}>
+              {CARD_WORDS.close}
+            </button>
+          )}
+        </div>
+
+        {isOpenedMode && explained && (
+          <div id={descId} className="pg-meta">
+            <p className="pg-when">{explained.when}</p>
+            {explainedParts.length > 0 && (
+              <p className="pg-sure">
+                <SureParts parts={explainedParts} />
+              </p>
+            )}
+          </div>
+        )}
+        {mirror && isOpenedMode && <p className="pg-mirror soft">{CARD_WORDS.mirrorPageNotice}</p>}
         {subtitle && <div className="pg-sub">{subtitle}</div>}
       </header>
 
+      {pageState === "ready" && topConflict && (
+        <section className="pg-conflict" aria-labelledby={`${uid}-conflict-h`}>
+          <SectionHeading id={`${uid}-conflict-h`} className="pg-conflict-h">
+            {topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
+          </SectionHeading>
+          <div className="pg-sides">
+            {topConflict.choices.map((choice) => (
+              <div key={choice.choice} className="pg-side">
+                <p className="pg-v">{choice.label}</p>
+                <p className="pg-side-count soft">{sourceSays(choice.sources.length)}</p>
+                {choice.sources.map((src, sIdx) => {
+                  const matched = sources.find((s) => s.link === src.link);
+                  return (
+                    <div key={`${choice.choice}-${sIdx}`} className="pg-cq">
+                      {matched && <span className="pg-src-n">{matched.n}</span>}
+                      <div className="pg-cq-body">
+                        <blockquote className="pg-quote">{src.passage}</blockquote>
+                        {src.name && <p className="pg-cq-name soft">{src.name}</p>}
+                        {onOpenSource && (
+                          <button
+                            type="button"
+                            className="lk mo-press"
+                            onClick={(e) => onOpenSource(src.link, e.currentTarget)}
+                          >
+                            {CARD_WORDS.openThePaper}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {showJumps && (
-        <nav className="pg-jumps" aria-label={`Jump within ${title}`}>
+        <nav className="pg-jumps" aria-label={`Jump within ${displayTitle}`}>
           {groups.map((g) => (
             <button
               key={g.id}
@@ -292,101 +1577,101 @@ export function Page({
               className="lk mo-press"
               onClick={() => jumpToSection(`${uid}-sources`)}
             >
-              {CARD_WORDS.sourcesHeading} ({sources.length})
+              {isOpenedMode ? CARD_WORDS.whereItIsWritten : CARD_WORDS.sourcesHeading} ({sources.length})
             </button>
           )}
         </nav>
       )}
 
-      <div className="pg-view">
-        <div className="pg-cols">
-          <div className="pg-claims">
-            {groups.map((g) => (
-              <section key={g.id} className="pg-sec">
-                <SectionHeading id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sec-h">
-                  {g.label}
-                </SectionHeading>
-                {renderGroupLines(g)}
-              </section>
-            ))}
-          </div>
+      <div ref={viewRef} className="pg-view">
+        {pageState === "opening" && (
+          <p className="pg-wait mo-wait" role="status">
+            {CARD_WORDS.readingWhereWritten}
+          </p>
+        )}
 
-          {sources.length > 0 && (
-            <>
-              <div className="pg-edge" aria-hidden="true" />
-              <section className="pg-margin" aria-label={`${CARD_WORDS.sourcesHeading} (${sources.length}) — ${title}`}>
-                <SectionHeading id={`${uid}-sources`} tabIndex={-1} className="pg-margin-h">
-                  {CARD_WORDS.sourcesHeading} ({sources.length})
-                </SectionHeading>
-                <ol className="pg-sources">
-                  {visibleSources.map((src) => {
-                    const isOpen = openSources.has(src.n);
-                    const isLinked = activeSourceRefs.has(src.n);
-                    return (
-                      <li
-                        key={src.n}
-                        className={`pg-src mo-noted${isLinked ? " is-linked" : ""}${src.against ? " is-against" : ""}`}
-                        onMouseEnter={() => setLinkedSource(src.n)}
-                        onMouseLeave={() => setLinkedSource((cur) => (cur === src.n ? null : cur))}
-                      >
-                        <button
-                          id={`${uid}-src-${src.n}`}
-                          type="button"
-                          className="pg-src-btn mo-press"
-                          aria-expanded={isOpen}
-                          aria-controls={`${uid}-src-body-${src.n}`}
-                          onClick={() => toggleSource(src.n)}
-                          onFocus={() => setLinkedSource(src.n)}
-                          onBlur={() => setLinkedSource((cur) => (cur === src.n ? null : cur))}
-                        >
-                          <span className="pg-src-n">[{src.n}]</span>
-                          <span className="pg-src-name">{src.name ?? "Paper"}</span>
-                          {src.against && (
-                            <span className="pg-src-no">
-                              <svg className="pg-src-no-x" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
-                                <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" strokeWidth="2.25" />
-                              </svg>
-                              <span>Says no</span>
-                            </span>
-                          )}
-                        </button>
-                        <div id={`${uid}-src-body-${src.n}`} className="pg-src-body" hidden={!isOpen}>
-                          {isOpen && (
-                            <div className="mo-appear">
-                              <blockquote className="pg-quote">{src.passage}</blockquote>
-                              {onOpenSource && (
-                                <button
-                                  type="button"
-                                  className="lk mo-press"
-                                  onClick={(e) => onOpenSource(src.link, e.currentTarget)}
-                                >
-                                  {CARD_WORDS.openThePaper}
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-                {sources.length > SOURCE_COLLAPSE_AT && (
-                  <button
-                    type="button"
-                    className="lk mo-press pg-src-all"
-                    aria-expanded={showAllSources}
-                    onClick={() => setShowAllSources((v) => !v)}
-                  >
-                    {showAllSources ? CARD_WORDS.showFewer : `All ${sources.length}`}
-                  </button>
-                )}
-              </section>
-            </>
-          )}
-        </div>
+        {pageState === "failed" && (
+          <div className="pg-bad mo-appear" role="alert">
+            <p>{errorMessage ?? CARD_WORDS.couldNotOpenPage}</p>
+            {onRetry && (
+              <button type="button" className="btn mo-press" onClick={onRetry}>
+                {CARD_WORDS.tryAgain}
+              </button>
+            )}
+          </div>
+        )}
+
+        {pageState === "ready" && (
+          <div
+            key={activeFactLink ?? "card"}
+            className={`pg-cols${showMargin ? "" : " is-single"}${isOpenedMode ? " mo-appear" : ""}`}
+          >
+            <div className="pg-claims">
+              {groups.map((g) => (
+                <section key={g.id} className="pg-sec">
+                  <SectionHeading id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sec-h">
+                    {g.label}
+                    {isOpenedMode && <span className="pg-c"> {g.lines.length}</span>}
+                  </SectionHeading>
+                  {renderGroupLines(g)}
+                </section>
+              ))}
+
+              {isEmptyJob && <p className="pg-none">{CARD_WORDS.noProjectNamed}</p>}
+              {isEmptyOther && <p className="pg-none">{CARD_WORDS.nothingElseOnFile}</p>}
+              {isOwnWordOnly && <p className="pg-own soft">{CARD_WORDS.onlyYourOwnWordSentence}</p>}
+              {isOpenedMode && sources.length === 0 && heldCount > 0 && (
+                <p className="pg-held">
+                  <SureMark state="held" alone quiet /> <span>{heldSourcesCount(heldCount)}</span>
+                </p>
+              )}
+            </div>
+
+            {showMargin && (
+              <>
+                <div ref={edgeRef} className="pg-edge" aria-hidden="true">
+                  <div ref={tieRef} className="pg-tie mo-tie" />
+                </div>
+                <section className="pg-margin" aria-label={sourcesRegionLabel}>
+                  <SectionHeading id={`${uid}-sources`} tabIndex={-1} className="pg-margin-h">
+                    {isOpenedMode ? (
+                      <>
+                        {CARD_WORDS.whereItIsWritten} <span className="pg-c">{sources.length}</span>
+                      </>
+                    ) : (
+                      `${CARD_WORDS.sourcesHeading} (${sources.length})`
+                    )}
+                  </SectionHeading>
+                  <ol className="pg-sources">{firstSources.map(renderSourceItem)}</ol>
+                  {showAllSources && restSources.length > 0 && (
+                    <ol start={SOURCE_SHOWN_FIRST + 1} className="pg-sources pg-sources-more mo-appear">
+                      {restSources.map(renderSourceItem)}
+                    </ol>
+                  )}
+                  {sources.length > SOURCE_COLLAPSE_AT && (
+                    <button
+                      type="button"
+                      data-src-all="1"
+                      className={`lk mo-press pg-src-all${hiddenSourceLit ? " is-linked" : ""}`}
+                      aria-expanded={showAllSources}
+                      onClick={toggleAllSources}
+                    >
+                      {showAllSources ? CARD_WORDS.showFewer : `All ${sources.length}`}
+                    </button>
+                  )}
+                  {heldCount > 0 && (
+                    <p className="pg-held">
+                      <SureMark state="held" alone quiet /> <span>{heldSourcesCount(heldCount)}</span>
+                    </p>
+                  )}
+                </section>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
-      {footer && <div className="pg-foot">{footer}</div>}
+      {effectiveFoot && <div className="pg-foot">{effectiveFoot}</div>}
     </article>
   );
 }
