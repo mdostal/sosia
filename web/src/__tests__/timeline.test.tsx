@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MomentLink } from "../parts/MomentLink.tsx";
-import { readRoute, timelineHref } from "../route.ts";
+import { openOnTimelineHref, readRoute, timelineHref } from "../route.ts";
 import { Timeline } from "../screens/Timeline.tsx";
 import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
 
@@ -117,10 +117,13 @@ const show = (extra: Routes = {}) => {
 const chart = async () => screen.findByRole("group", { name: /what you did, and how often/i });
 
 describe("the address", () => {
-  it("names the timeline, and a moment to pick on it", () => {
-    expect(readRoute("#/timeline")).toEqual({ screen: "timeline", at: null });
-    expect(readRoute("#/timeline?at=sosia%3Aevidence%2F4")).toEqual({ screen: "timeline", at: "sosia:evidence/4" });
+  it("names the timeline, a moment to pick, and an opened piece on it", () => {
+    expect(readRoute("#/timeline")).toEqual({ screen: "timeline", at: null, open: null });
+    expect(readRoute("#/timeline?at=sosia%3Aevidence%2F4")).toEqual({ screen: "timeline", at: "sosia:evidence/4", open: null });
+    expect(readRoute("#/timeline?open=sosia%3Afact%2F7")).toEqual({ screen: "timeline", at: null, open: "sosia:fact/7" });
+    expect(readRoute("#/timeline?at=sosia%3Aevidence%2F4&open=sosia%3Afact%2F7")).toEqual({ screen: "timeline", at: "sosia:evidence/4", open: "sosia:fact/7" });
     expect(timelineHref("sosia:recording/2#turn=1")).toBe("#/timeline?at=sosia%3Arecording%2F2%23turn%3D1");
+    expect(openOnTimelineHref("sosia:fact/7")).toBe("#/timeline?open=sosia%3Afact%2F7");
   });
 
   it("gives a claim a link to its moment on the timeline", () => {

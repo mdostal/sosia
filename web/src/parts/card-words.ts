@@ -34,9 +34,33 @@ export const CARD_WORDS = {
   disputedNote: "Your sources differ.",
   unplacedNote: "Which stay was this?",
   sourcesHeading: "Sources",
+  whereItIsWritten: "Where it is written",
+  toTheLine: "To the line",
+  back: "Back",
+  close: "Close",
+  readingWhereWritten: "Reading where it is written",
+  couldNotOpenPage: "Sosia could not read this just now. Nothing was changed.",
+  noProjectNamed: "No source names a project here, or what you worked with. That does not mean there was none.",
+  nothingElseOnFile: "Nothing else on file. That does not mean there was none.",
+  onlyYourOwnWord: "Only your own word",
+  onlyYourOwnWordSentence: "Only your own word. No paper on file for this.",
+  mirrorPageNotice: "This twin is a copy of what GigRadar holds, so you can open everything here and change nothing.",
+  heldPieceTitle: "A held piece",
   showFewer: "Show fewer",
   withoutDates: "Without dates",
 } as const;
+
+export function heldSourcesCount(n: number): string {
+  return n === 1 ? "1 held source, not shown." : `${n} held sources, not shown.`;
+}
+
+export function linesHereWords(n: number): string {
+  return n === 1 ? "1 line here" : `${n} lines here`;
+}
+
+export function closeVersionsWords(n: number): string {
+  return n === 1 ? "1 close version" : `${n} close versions`;
+}
 
 export const QUESTION_LEAD: Record<QuestionKind, string> = {
   dates: "Your sources give different dates for this line.",
