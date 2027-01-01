@@ -21,7 +21,7 @@ import {
   type UndoProgress,
 } from "../auto-accept.ts";
 import { forget } from "../forget.ts";
-import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
+import { addCareerEvidence, confirmCareerRows, invalidateCareerEdge, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
 import { holdPaper } from "../paper-hold.ts";
@@ -970,5 +970,254 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     addTiePaper(tie2014, "2014 Bio: Systems developer at Gullwing Ferries ran Ledgerline.");
     addTiePaper(tie2014, "2014 Note: Systems developer at Gullwing Ferries used Ledgerline.");
     expect(await run("careful", { now: T2 })).toMatchObject({ taken: 0 });
+  });
+
+  it("Case A: Pass 1 (made=1) + Pass 2 (made=0) on same Role + addEmployerEdges + owner confirms role_at -> undoAuto({ all: true }) keeps Role and owner-confirmed role_at edge", async () => {
+    const roleChange: FactChange = { do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" };
+    twoFactPapers(roleChange, "case-a-p1");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+
+    // Pass 2 adds more evidence to the same Role (made=0).
+    twoFactPapers(roleChange, "case-a-p2");
+    const p2 = await run("careful", { now: T1 });
+    expect(p2.taken).toBe(1);
+
+    expect(rows("SELECT id, made FROM auto_accepts ORDER BY id")).toEqual([
+      { id: 1, made: 1 },
+      { id: 2, made: 0 },
+    ]);
+
+    // addEmployerEdges creates role_at edge (proposed) and stores it on both passes' suggestions.
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    const roleAt = liveEdges().find((e) => e.relation === "role_at")!;
+    expect(roleAt).toMatchObject({ relation: "role_at", confirmation_state: "proposed" });
+
+    // Owner confirms the role_at edge.
+    write(home, (db) => {
+      confirmCareerRows({ edgeIds: [Number(roleAt.id)] }, { db, now: T2 });
+    });
+
+    // undoAuto({ all: true }) processes id=2 (made=0) before id=1 (made=1); neither may downgrade or delete the owner-confirmed edge or Role.
+    const undone = await undoAuto(home, { all: true }, OPEN);
+    expect(undone.undone).toEqual([]);
+    expect(undone.kept).toEqual([
+      expect.objectContaining({ id: 2, name: "Deck Officer", reason: "confirmed by the owner" }),
+      expect.objectContaining({ id: 1, name: "Deck Officer", reason: "confirmed by the owner" }),
+    ]);
+    expect(liveFacts().filter((f) => f.kind === "role")).toHaveLength(1);
+    expect(liveEdges().find((e) => e.id === roleAt.id)).toMatchObject({
+      id: roleAt.id,
+      relation: "role_at",
+      confirmation_state: "owner_confirmed",
+    });
+  });
+
+  it("Case B (confirm & withdraw): pre-existing inferred Role + Pass 1 (made=0) + addEmployerEdges + owner confirms or withdraws role_at -> undoAuto keeps the edge intact", async () => {
+    const seedInferredRole = () => {
+      const { roleId } = write(home, (db) => {
+        const on = { db, now: NOW };
+        const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "proposed" }, on);
+        const role = upsertCareerNode(
+          {
+            kind: "role",
+            name: "Deck Officer",
+            validFrom: "2020",
+            attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id },
+            confirmationState: "inferred",
+          },
+          on,
+        );
+        indexFacts(db);
+        return { roleId: role.id };
+      });
+      return roleId;
+    };
+
+    // Subcase 1: owner confirms role_at -> undoAuto keeps Pass 1 and preserves owner_confirmed edge.
+    const roleId1 = seedInferredRole();
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "case-b-confirm");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+    expect(rows("SELECT id, made FROM auto_accepts")).toEqual([{ id: 1, made: 0 }]);
+
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    const edge1 = liveEdges().find((e) => e.relation === "role_at")!;
+    write(home, (db) => {
+      confirmCareerRows({ edgeIds: [Number(edge1.id)] }, { db, now: T2 });
+    });
+
+    const undoneConfirm = await undoAuto(home, { pass: p1.pass }, OPEN);
+    expect(undoneConfirm.undone).toEqual([]);
+    expect(undoneConfirm.kept).toEqual([
+      expect.objectContaining({ id: 1, name: "Deck Officer", reason: "confirmed by the owner" }),
+    ]);
+    expect(liveEdges().find((e) => e.id === edge1.id)).toMatchObject({
+      id: edge1.id,
+      from_id: roleId1,
+      relation: "role_at",
+      confirmation_state: "owner_confirmed",
+    });
+
+    // Subcase 2 (fresh twin in same test): owner withdraws role_at -> undoAuto keeps Pass 1 and preserves withdrawn edge row.
+    fs.rmSync(home, { recursive: true, force: true });
+    const db2 = createTwin(twinDbPath(home), "own");
+    setMeta(db2, "owner_names", JSON.stringify(["Marlo Quill"]));
+    db2.close();
+
+    const roleId2 = seedInferredRole();
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "case-b-withdraw");
+    const p2 = await run("careful");
+    expect(p2.taken).toBe(1);
+    expect(rows("SELECT id, made FROM auto_accepts")).toEqual([{ id: 1, made: 0 }]);
+
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    const edge2 = liveEdges().find((e) => e.relation === "role_at")!;
+    write(home, (db) => {
+      invalidateCareerEdge(Number(edge2.id), { db, now: T2 });
+    });
+
+    const undoneWithdraw = await undoAuto(home, { pass: p2.pass }, OPEN);
+    expect(undoneWithdraw.undone).toEqual([]);
+    expect(undoneWithdraw.kept).toEqual([
+      expect.objectContaining({ id: 1, name: "Deck Officer", reason: "you said no to it since" }),
+    ]);
+    expect(rows("SELECT id, from_id, relation, invalidated_at FROM career_edges WHERE id = ?", Number(edge2.id))).toEqual([
+      { id: edge2.id, from_id: roleId2, relation: "role_at", invalidated_at: T2 },
+    ]);
+
+    // Subcase 3: extra evidence added directly to pass-created role_at -> undoAuto keeps Pass 1 and preserves the edge + extra evidence.
+    fs.rmSync(home, { recursive: true, force: true });
+    const db3 = createTwin(twinDbPath(home), "own");
+    setMeta(db3, "owner_names", JSON.stringify(["Marlo Quill"]));
+    db3.close();
+
+    seedInferredRole();
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "case-b-extra");
+    const p3 = await run("careful");
+    expect(p3.taken).toBe(1);
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    const edge3 = liveEdges().find((e) => e.relation === "role_at")!;
+    const extraEvId = write(home, (db) =>
+      addCareerEvidence(
+        { edgeId: Number(edge3.id) },
+        { sourceKind: "document", source: "owner:note#1", passage: "Owner note on role_at edge." },
+        { db, now: T2 },
+      ).id,
+    );
+
+    const undoneExtra = await undoAuto(home, { pass: p3.pass }, OPEN);
+    expect(undoneExtra.undone).toEqual([]);
+    expect(undoneExtra.kept).toEqual([
+      expect.objectContaining({ id: 1, name: "Deck Officer", reason: "something was added to it since" }),
+    ]);
+    expect(liveEdges().find((e) => e.id === edge3.id)).toMatchObject({ id: edge3.id, relation: "role_at" });
+    expect(rows("SELECT id FROM career_evidence WHERE id = ?", extraEvId)).toEqual([{ id: extraEvId }]);
+  });
+
+  it("made=0 undo without owner edits still cleanly removes ONLY its own copied evidence and untouched pass-created role_at edge", async () => {
+    const roleChange: FactChange = { do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" };
+
+    // 1. Pass 1 (made=1) + Pass 2 (made=0) + addEmployerEdges, untouched -> undoing only Pass 2 removes only Pass 2's evidence, leaving Role and role_at with Pass 1's evidence; undoing Pass 1 then removes both.
+    twoFactPapers(roleChange, "clean-p1");
+    const p1 = await run("careful");
+    twoFactPapers(roleChange, "clean-p2");
+    const p2 = await run("careful", { now: T1 });
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    const roleAt = liveEdges().find((e) => e.relation === "role_at")!;
+    expect(rows("SELECT id FROM career_evidence WHERE target = ?", `edge:${roleAt.id}`)).toHaveLength(4);
+
+    const u2 = await undoAuto(home, { pass: p2.pass }, OPEN);
+    expect(u2.undone).toEqual([2]);
+    expect(u2.kept).toEqual([]);
+    expect(liveEdges().find((e) => e.id === roleAt.id)).toMatchObject({ id: roleAt.id, confirmation_state: "proposed" });
+    expect(rows("SELECT id FROM career_evidence WHERE target = ?", `edge:${roleAt.id}`)).toHaveLength(2);
+
+    const u1 = await undoAuto(home, { pass: p1.pass }, OPEN);
+    expect(u1.undone).toEqual([1]);
+    expect(u1.kept).toEqual([]);
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+
+    // 2. Pre-existing inferred Role + Pass 1 (made=0) + addEmployerEdges, untouched -> undoing Pass 1 removes the pass-created edge while preserving the inferred Role.
+    const inferredRoleChange: FactChange = { do: "fact", kind: "role", name: "Harbour Master", employer: "Quill Kilns", from: "2019" };
+    const { roleId } = write(home, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Quill Kilns", confirmationState: "proposed" }, on);
+      const role = upsertCareerNode(
+        {
+          kind: "role",
+          name: "Harbour Master",
+          validFrom: "2019",
+          attributes: { suggestionEmployer: "Quill Kilns", suggestionEmployerId: emp.id },
+          confirmationState: "inferred",
+        },
+        on,
+      );
+      indexFacts(db);
+      return { roleId: role.id };
+    });
+    twoFactPapers(inferredRoleChange, "clean-inferred");
+    const p3 = await run("careful", { now: T1 });
+    expect(p3.taken).toBe(1);
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
+
+    const u3 = await undoAuto(home, { pass: p3.pass }, OPEN);
+    expect(u3.undone).toHaveLength(1);
+    expect(u3.kept).toEqual([]);
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toEqual([]);
+    expect(liveFacts().find((f) => f.id === roleId)).toMatchObject({ id: roleId, confirmation_state: "inferred" });
+
+    // 3. Pre-existing owner_confirmed role_at edge + Pass 1 (made=0) + writeEmployerEdge (was: null, wasState: "owner_confirmed") -> undoAuto cleanly removes ONLY Pass 1's copied evidence while preserving the pre-existing owner_confirmed edge.
+    const preConfirmedRoleChange: FactChange = { do: "fact", kind: "role", name: "Signal Keeper", employer: "Quill Kilns", from: "2018" };
+    const { preEdgeId, preEdgeEvId } = write(home, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Quill Kilns", confirmationState: "owner_confirmed" }, on);
+      const role = upsertCareerNode(
+        {
+          kind: "role",
+          name: "Signal Keeper",
+          validFrom: "2018",
+          attributes: { suggestionEmployer: "Quill Kilns", suggestionEmployerId: emp.id },
+          confirmationState: "inferred",
+        },
+        on,
+      );
+      const edge = linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      const ev = addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: "owner:existing#1", passage: "Pre-existing edge evidence." }, on);
+      indexFacts(db);
+      return { preEdgeId: edge.id, preEdgeEvId: ev.id };
+    });
+    twoFactPapers(preConfirmedRoleChange, "clean-pre-confirmed");
+    const p4 = await run("careful", { now: T1 });
+    expect(p4.taken).toBe(1);
+    // Simulate a pass suggestion recording a pre-existing owner_confirmed edge with its own copied evidence.
+    write(home, (db) => {
+      const sug = db.prepare("SELECT id, undo FROM suggestions WHERE state = 'yes' AND accepted_by = 'auto' ORDER BY id DESC LIMIT 1").get() as { id: number; undo: string };
+      const copy = addCareerEvidence({ edgeId: preEdgeId }, { sourceKind: "document", source: "pass:copy#1", passage: "Pass copied edge evidence." }, { db, now: T1 });
+      const undo = JSON.parse(sug.undo) as Record<string, unknown>;
+      undo.employerEdges = [{ id: preEdgeId, was: null, wasState: "owner_confirmed", added: [copy.id] }];
+      db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), sug.id);
+    });
+    expect(rows("SELECT id FROM career_evidence WHERE target = ?", `edge:${preEdgeId}`)).toHaveLength(2);
+
+    const u4 = await undoAuto(home, { pass: p4.pass }, OPEN);
+    expect(u4.undone).toHaveLength(1);
+    expect(u4.kept).toEqual([]);
+    expect(liveEdges().find((e) => e.id === preEdgeId)).toMatchObject({ id: preEdgeId, confirmation_state: "owner_confirmed" });
+    expect(rows("SELECT id FROM career_evidence WHERE target = ?", `edge:${preEdgeId}`)).toEqual([{ id: preEdgeEvId }]);
   });
 });

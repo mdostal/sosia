@@ -2541,7 +2541,7 @@ export function keptLines(db: DatabaseSync): LeftLine[] {
     const lines = row.made ? (db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`).all(row.target) as unknown as Logged[]) : [row];
     const sugIds = lines.flatMap((line) => suggestionsOf(db, line.id));
     const sugRows = sugIds.length
-      ? (db.prepare("SELECT undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(sugIds)) as Array<Pick<SuggestionRow, "undo">>)
+      ? (db.prepare("SELECT id, undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(sugIds)) as Array<Pick<SuggestionRow, "id" | "undo">>)
       : [];
     const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
     const took: TookIn = row.target.startsWith("edge:")

@@ -2579,6 +2579,27 @@ export function prepareUndoTakenIn(db: DatabaseSync): UndoTakenInStmts {
   };
 }
 
+function hasOtherYesListingEmployerEdge(
+  db: DatabaseSync,
+  fact: number,
+  edgeId: number,
+  excludeSuggestionIds: ReadonlySet<number>,
+): boolean {
+  const rows = db
+    .prepare("SELECT id, undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND undo IS NOT NULL")
+    .all(fact) as Array<{ id: number; undo: string }>;
+  for (const row of rows) {
+    if (excludeSuggestionIds.has(Number(row.id))) continue;
+    try {
+      const parsed = JSON.parse(row.undo) as { employerEdges?: EmployerEdge[] };
+      if (parsed.employerEdges?.some((item) => item && Number(item.id) === edgeId)) return true;
+    } catch {
+      // ignore malformed undo JSON
+    }
+  }
+  return false;
+}
+
 /**
  * Why what a pass did to a fact or tie has to stay: the owner has worked on it since.
  * Upgrades (`addEmployerEdges`, touching `updated_at`) and other passes are NEVER treated as owner edits.
@@ -2586,7 +2607,7 @@ export function prepareUndoTakenIn(db: DatabaseSync): UndoTakenInStmts {
 export function workedOnSince(
   db: DatabaseSync,
   took: TookIn,
-  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo">>; allowAutoEdges?: boolean } = {},
+  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean } = {},
 ): string | null {
   if ("edge" in took) {
     const edge = db.prepare("SELECT confirmation_state, invalidated_at FROM career_edges WHERE id = ?").get(took.edge) as { confirmation_state: string; invalidated_at: string | null } | undefined;
@@ -2614,6 +2635,52 @@ export function workedOnSince(
     return "confirmed by the owner";
   }
   if (node.invalidated_at) return "you said no to it since";
+
+  const upgradeEdges = new Map<number, { entries: EmployerEdge[]; added: Set<number> }>();
+  const lineSuggestionIds = new Set<number>();
+  for (const sRow of opts.suggestionRows ?? []) {
+    if (sRow.id !== undefined) lineSuggestionIds.add(Number(sRow.id));
+    if (!sRow.undo) continue;
+    try {
+      const parsed = JSON.parse(sRow.undo) as { employerEdges?: EmployerEdge[] };
+      for (const empEdge of parsed.employerEdges ?? []) {
+        const edgeId = Number(empEdge.id);
+        const info = upgradeEdges.get(edgeId) ?? { entries: [], added: new Set<number>() };
+        info.entries.push(empEdge);
+        for (const evId of empEdge.added ?? []) info.added.add(evId);
+        upgradeEdges.set(edgeId, info);
+      }
+    } catch {
+      // ignore malformed undo JSON
+    }
+  }
+  if (upgradeEdges.size) {
+    const getEdge = db.prepare("SELECT confirmation_state, invalidated_at FROM career_edges WHERE id = ?");
+    for (const [edgeId, info] of upgradeEdges) {
+      const edge = getEdge.get(edgeId) as { confirmation_state: string; invalidated_at: string | null } | undefined;
+      if (!edge) continue;
+      if (
+        edge.confirmation_state === "owner_confirmed" &&
+        info.entries.some((empEdge) => empEdge.was === undefined || empEdge.wasState !== "owner_confirmed")
+      ) {
+        return "confirmed by the owner";
+      }
+      if (edge.invalidated_at !== null && info.entries.some((empEdge) => edge.invalidated_at !== empEdge.was)) {
+        return "you said no to it since";
+      }
+      if (
+        !took.made &&
+        info.entries.some((empEdge) => empEdge.was === undefined) &&
+        !hasOtherYesListingEmployerEdge(db, took.fact, edgeId, lineSuggestionIds)
+      ) {
+        const edgeExtra = db
+          .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1")
+          .get(`edge:${edgeId}`, JSON.stringify([...info.added]));
+        if (edgeExtra) return "something was added to it since";
+      }
+    }
+  }
+
   if (!took.made) return null;
   const { fact } = took, target = `node:${fact}`, attributes = JSON.parse(node.attributes) as Record<string, unknown>;
   if (LIFE_KEYS.some((key) => key in attributes)) return "edited by the owner";
@@ -2626,31 +2693,17 @@ export function workedOnSince(
     invalidated_at: string | null;
   }>;
   if (edges.length) {
-    const upgradeEdges = new Map<number, Set<number>>();
-    for (const sRow of opts.suggestionRows ?? []) {
-      if (!sRow.undo) continue;
-      try {
-        const parsed = JSON.parse(sRow.undo) as { employerEdges?: EmployerEdge[] };
-        for (const empEdge of parsed.employerEdges ?? []) {
-          const addedSet = upgradeEdges.get(empEdge.id) ?? new Set<number>();
-          for (const evId of empEdge.added ?? []) addedSet.add(evId);
-          upgradeEdges.set(empEdge.id, addedSet);
-        }
-      } catch {
-        // ignore malformed undo JSON
-      }
-    }
     const autoEdgeStmt = opts.allowAutoEdges
       ? db.prepare("SELECT made, added FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY id")
       : null;
     for (const edge of edges) {
-      const upgradeAdded = upgradeEdges.get(Number(edge.id));
-      if (upgradeAdded) {
+      const upgradeInfo = upgradeEdges.get(Number(edge.id));
+      if (upgradeInfo) {
         if (edge.confirmation_state === "owner_confirmed") return "confirmed by the owner";
         if (edge.invalidated_at) return "you said no to it since";
         const edgeExtra = db
           .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1")
-          .get(`edge:${edge.id}`, JSON.stringify([...upgradeAdded]));
+          .get(`edge:${edge.id}`, JSON.stringify([...upgradeInfo.added]));
         if (edgeExtra) return "something was added to it since";
         continue;
       }
