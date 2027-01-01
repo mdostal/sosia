@@ -3285,13 +3285,10 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
       if (!free || free.change.do !== "fact" || free.change.kind !== "role") continue;
       const norm = normalizedDates(free.change);
       if (norm.do !== "fact") continue;
-      const glued = !norm.employer ? splitGluedRole(norm.name) : null;
-      const empName = norm.employer ?? glued?.employer ?? null;
-      if (glued?.employer && addEmployerName(glued.employer)) return true;
-      const empKey = empName ? empKeyOf(empName) : "";
-      const title = glued ? glued.title : norm.name;
+      if (!norm.employer && splitGluedRole(norm.name)) return true;
+      const empKey = norm.employer ? empKeyOf(norm.employer) : "";
       for (const s of free.sources) {
-        addWaitingRoleClaim(empKey, title, sourceKey(s.source), norm.from ?? null, norm.to ?? null);
+        addWaitingRoleClaim(empKey, norm.name, sourceKey(s.source), norm.from ?? null, norm.to ?? null);
       }
     }
     const evStmt = hasTable(db, "career_evidence")
@@ -3300,11 +3297,10 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
     for (const entries of facts.byId.values()) {
       const first = entries[0];
       if (!first || first.row.invalidated_at || first.row.kind !== "role") continue;
-      const glued = !first.identity.employer ? splitGluedRole(first.row.name) : null;
-      if (!first.identity.employer && !glued) return true;
-      const empKey = first.identity.employer ?? empKeyOf(glued!.employer);
+      if (!first.identity.employer || splitGluedRole(first.row.name)) return true;
+      const empKey = first.identity.employer;
       if (!waitingByEmpAndTitle.has(empKey)) continue;
-      const title = glued ? glued.title : first.row.name;
+      const title = first.row.name;
       const d = datesOf({
         kind: first.row.kind,
         validFrom: first.row.valid_from,

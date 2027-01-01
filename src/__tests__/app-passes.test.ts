@@ -18,7 +18,7 @@ import { PASSES_OPEN } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { holdEvidence } from "../held.ts";
-import { openTwin, twinDbPath } from "../home.ts";
+import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { addDocument, refuse, sayYesToFact, suggest, write } from "../record.ts";
@@ -54,11 +54,17 @@ interface Sent {
   body?: unknown;
 }
 
-async function started(opts: { mode?: "own" | "mirror"; passesOpen?: boolean; seed?: boolean } = {}) {
+async function started(opts: { mode?: "own" | "mirror"; passesOpen?: boolean; seed?: boolean; clean?: boolean } = {}) {
   const mode = opts.mode ?? "own";
   const seed = opts.seed ?? true;
   const home = path.join(dir, "twin");
-  makeDemo({ home, mode });
+  if (opts.clean) {
+    fs.mkdirSync(home, { recursive: true });
+    const db = createTwin(twinDbPath(home), mode);
+    db.close();
+  } else {
+    makeDemo({ home, mode });
+  }
   if (mode === "own" && seed) {
     for (const name of ["first", "second"]) {
       const passage = `Ferries Lead at Gullwing Ferries, says ${name}.`;
@@ -579,13 +585,17 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     });
   };
 
-  it("counts disputedCount past 500 waiting rows for a 3-title one_name bridge", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+  it("counts disputedCount past 500 waiting rows for a 3-title one_name bridge on a clean twin", async () => {
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "b1.txt", text: "Bulk Line.\nSoftware Engineer at North Pier.\nPrincipal Engineer at North Pier." });
     const d2 = addDocument(app.home, { name: "b2.txt", text: "Software Engineer at North Pier (2)." });
     const d3 = addDocument(app.home, { name: "b3.txt", text: "Principal Engineer at North Pier (3)." });
     const d4 = addDocument(app.home, { name: "b4.txt", text: "Engineer at North Pier (4)." });
     seedBulkWaiting(app.home, d1.link);
+    // Sanity check: clean twin with only bulk waiting rows takes the fast zero-dispute path.
+    const baseline = await app.here("GET", "/api/auto", { key: app.key });
+    expect(baseline.status).toBe(200);
+    expect(baseline.json.disputedCount).toBe(0);
     expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "role", name: "Software Engineer", employer: "North Pier", from: "2020", to: "2022" }, passage: "Software Engineer at North Pier." })).toBe("added");
     expect(suggest(app.home, { source: `${d2.link}#line=1`, change: { do: "fact", kind: "role", name: "Software Engineer", employer: "North Pier", from: "2020", to: "2022" }, passage: "Software Engineer at North Pier (2)." })).toBe("added");
     expect(suggest(app.home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Principal Engineer", employer: "North Pier", from: "2020", to: "2022" }, passage: "Principal Engineer at North Pier." })).toBe("added");
@@ -597,7 +607,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
   });
 
   it("counts disputedCount past 500 waiting rows for a multi-source filed role conflicting with a waiting role on its 2nd source", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "f1.txt", text: "Bulk Line.\nPort Planner at North Pier." });
     const d2 = addDocument(app.home, { name: "f2.txt", text: "Port Planner at North Pier.\nDock Architect at North Pier." });
     write(app.home, (db) => {
@@ -615,7 +625,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
   });
 
   it("counts disputedCount past 500 waiting rows for an invalidated node targeted by a waiting tie", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "inv1.txt", text: "Bulk Line.\nRust at Old Yard." });
     seedBulkWaiting(app.home, d1.link);
     expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "tie", kind: "skill", name: "Rust", to: { kind: "employer", name: "Old Yard" } }, passage: "Rust at Old Yard." })).toBe("added");
@@ -630,7 +640,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
   });
 
   it("counts disputedCount past 500 waiting rows for an ASCII denied skill vs non-ASCII waiting suggestion", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "uni1.txt", text: "Bulk Line.\nNot Cafe.\nCafé skill." });
     write(app.home, (db) => {
       const sk = upsertCareerNode({ kind: "skill", name: "Cafe", confirmationState: "proposed" }, { db, now: "2026-06-01T00:00:00.000Z" });
@@ -645,7 +655,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
   });
 
   it("counts disputedCount past 500 waiting rows for a tie with both $.employer and $.to.employer spelling conflict", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "tie1.txt", text: "Bulk Line.\nProject Alpha for Client Beta at North Piers and North Pier." });
     seedBulkWaiting(app.home, d1.link);
     expect(
@@ -661,7 +671,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
   });
 
   it("counts disputedCount past 500 waiting rows when an unrelated promotion stay coexists with a conflicting one_or_two stay", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "ms1.txt", text: "Bulk Line.\nPort Planner 2018-2019 at North Pier.\nDock Architect 2018-2019 at North Pier.\nPort Planner 2021-2023 at North Pier." });
     const d2 = addDocument(app.home, { name: "ms2.txt", text: "Dock Architect 2021-2023 at North Pier." });
     seedBulkWaiting(app.home, d1.link);
@@ -676,7 +686,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
   });
 
   it("counts disputedCount past 500 waiting rows when two active employer nodes share an alias and core", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "ea1.txt", text: "Bulk Line.\nWorked at North Pier.\nWorked at North Piers." });
     write(app.home, (db) => {
       const e1 = upsertCareerNode({ kind: "employer", name: "North Pier", confirmationState: "owner_confirmed" }, { db, now: "2026-06-01T00:00:00.000Z" });
@@ -691,9 +701,8 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
   });
 
-  it("counts disputedCount past 500 waiting rows for sub-year disjoint stays sharing a year, employer-less filed roles, and owner-confirmed denials on held docs", async () => {
-    // Sub-year disjoint stays (2021-01..2021-05 promotion vs 2021-07..2021-12 one_or_two)
-    const app = await started({ passesOpen: true, seed: false });
+  it("counts disputedCount past 500 waiting rows for sub-year disjoint stays sharing a year", async () => {
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const d1 = addDocument(app.home, { name: "sy1.txt", text: "Bulk Line.\nPort Planner Jan-May 2021.\nDock Architect Jan-May 2021.\nPort Planner Jul-Dec 2021." });
     const d2 = addDocument(app.home, { name: "sy2.txt", text: "Dock Architect Jul-Dec 2021." });
     seedBulkWaiting(app.home, d1.link);
@@ -706,8 +715,26 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
   });
 
+  it("counts disputedCount past 500 waiting rows for an employer-less filed role whose title contains ' at '", async () => {
+    const app = await started({ passesOpen: true, seed: false, clean: true });
+    const d1 = addDocument(app.home, { name: "el1.txt", text: "Bulk Line.\nVP at Large." });
+    const d2 = addDocument(app.home, { name: "el2.txt", text: "VP at Large at North Pier.\nDock Architect at North Pier." });
+    const d3 = addDocument(app.home, { name: "el3.txt", text: "Dock Architect at North Pier (3)." });
+    write(app.home, (db) => {
+      const role = upsertCareerNode({ kind: "role", name: "VP at Large", validFrom: "2020", validTo: "2022", confirmationState: "proposed" }, { db, now: "2026-06-01T00:00:00.000Z" });
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${d1.link}#line=2`, passage: "VP at Large." }, { db, now: "2026-06-01T00:00:00.000Z" });
+      indexFacts(db);
+    });
+    seedBulkWaiting(app.home, d1.link);
+    expect(suggest(app.home, { source: `${d2.link}#line=1`, change: { do: "fact", kind: "role", name: "VP at Large", employer: "North Pier", from: "2020", to: "2022" }, passage: "VP at Large at North Pier." })).toBe("added");
+    expect(suggest(app.home, { source: `${d3.link}#line=1`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "North Pier", from: "2020", to: "2022" }, passage: "Dock Architect at North Pier (3)." })).toBe("added");
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
+
   it("counts disputedCount past 500 waiting rows for an owner-confirmed denial whose backing paper is held", async () => {
-    const app = await started({ passesOpen: true, seed: false });
+    const app = await started({ passesOpen: true, seed: false, clean: true });
     const dHeld = addDocument(app.home, { name: "held-deny.txt", text: "Did not work at South Quay." });
     const d1 = addDocument(app.home, { name: "sq1.txt", text: "Bulk Line.\nRust at South Quay." });
     seedBulkWaiting(app.home, d1.link);
