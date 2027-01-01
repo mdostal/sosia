@@ -8,10 +8,13 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { runAuto, takeAgain, undoAuto } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
+import { richCareer } from "../demo-career.ts";
 import {
   CAREER_NODE_KINDS,
   addCareerEvidence,
+  careerNodeKey,
   invalidateCareerNode,
   linkCareerNodes,
   upsertCareerNode,
@@ -19,9 +22,14 @@ import {
 } from "../graph/index.ts";
 import { holdEvidence } from "../held.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { addLinkedInLoose } from "../material/linkedin.ts";
+import { startReading, waitForReading } from "../material/reading.ts";
+import type { ModelClient } from "../model/client.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { addDocument, addTranscript, holdRecording, write } from "../record.ts";
 import { allSpans } from "../spans.ts";
+import { careerStateSnapshot, counted } from "../state.ts";
+import { relationOf, TieSchema } from "../ties.ts";
 import { accountedPieces, trays, type TrayRow } from "../untied.ts";
 import { putTie } from "./tie-rows.ts";
 
@@ -411,4 +419,211 @@ describe("trays (src/untied.ts)", () => {
     expect(serialized).not.toContain("Alchemy");
     expect(serialized).not.toContain("Deniedcraft");
   });
+
+  it("D34: waiting far-end ties (project->client, skill->client, skill->certification) and active evidenced_by edges keep both ends out of untied", () => {
+    const home = freshTwin("d34-far-end-and-evidenced-by");
+    const paper = addDocument(
+      home,
+      {
+        name: "notes.txt",
+        text: [
+          "Offline Atlas Runtime built for Brackenhill Coastal Council.",
+          "Used PostgreSQL for Spatial Indexing Specialist.",
+          "Used SQL for Relational Storage Architecture.",
+          "Used MapLibre for Saltmere Harbour Authority.",
+        ].join("\n"),
+      },
+      AT,
+    );
+    const heldDoc = addDocument(home, { name: "private.txt", text: "Used HiddenSkill for HiddenCert." }, AT);
+
+    let sqlId = 0;
+    let relCertId = 0;
+    let pgId = 0;
+    let spatialCertId = 0;
+    let clientAId = 0;
+    let clientBId = 0;
+    let projId = 0;
+    let cert2014Id = 0;
+    let cert2022Id = 0;
+    let hiddenSkillId = 0;
+    let hiddenCertId = 0;
+
+    write(home, (db) => {
+      const on = { db, ...AT };
+      const yes = { confirmationState: "owner_confirmed" as const };
+      const prop = { confirmationState: "proposed" as const };
+
+      // Active taken_in (proposed) evidenced_by edge: SQL -> Relational Storage Architecture (dated cert).
+      sqlId = upsertCareerNode({ kind: "skill", name: "SQL", ...prop }, on).id;
+      relCertId = upsertCareerNode({ kind: "certification", name: "Relational Storage Architecture", validFrom: "2021", ...yes }, on).id;
+      const evEdge = linkCareerNodes({ fromId: sqlId, toId: relCertId, relation: "evidenced_by", ...prop }, on);
+      addCareerEvidence({ edgeId: evEdge.id }, { sourceKind: "document", source: `${paper.link}#line=3`, passage: "Used SQL for Relational Storage Architecture." }, on);
+
+      // Waiting skill -> certification tie: PostgreSQL -> Spatial Indexing Specialist.
+      pgId = upsertCareerNode({ kind: "skill", name: "PostgreSQL", ...yes }, on).id;
+      spatialCertId = upsertCareerNode({ kind: "certification", name: "Spatial Indexing Specialist", validFrom: "2022", ...yes }, on).id;
+      putTie(db, `${paper.link}#line=2`, { kind: "skill", name: "PostgreSQL", to: { kind: "certification", name: "Spatial Indexing Specialist" } });
+
+      // Waiting project -> client tie (no employer on project): Offline Atlas Runtime -> Brackenhill Coastal Council.
+      projId = upsertCareerNode({ kind: "project", name: "Offline Atlas Runtime", validFrom: "2023", ...yes }, on).id;
+      clientAId = upsertCareerNode({ kind: "client", name: "Brackenhill Coastal Council", ...yes }, on).id;
+      putTie(db, `${paper.link}#line=1`, { kind: "project", name: "Offline Atlas Runtime", to: { kind: "client", name: "Brackenhill Coastal Council" } });
+
+      // Waiting skill -> client tie: MapLibre -> Saltmere Harbour Authority.
+      upsertCareerNode({ kind: "skill", name: "MapLibre", ...yes }, on);
+      clientBId = upsertCareerNode({ kind: "client", name: "Saltmere Harbour Authority", ...yes }, on).id;
+      putTie(db, `${paper.link}#line=4`, { kind: "skill", name: "MapLibre", to: { kind: "client", name: "Saltmere Harbour Authority" } });
+
+      // Certificate disambiguation: two certs with same name & different years; waiting tie names only the 2022 one.
+      cert2014Id = upsertCareerNode({ kind: "certification", name: "Harbour Safety", identityKey: "harbour-safety-2014", validFrom: "2014", attributes: { issuer: "Port Guild" }, ...yes }, on).id;
+      cert2022Id = upsertCareerNode({ kind: "certification", name: "Harbour Safety", identityKey: "harbour-safety-2022", validFrom: "2022", attributes: { issuer: "Maritime Board" }, ...yes }, on).id;
+      expect(cert2014Id).not.toBe(cert2022Id);
+      upsertCareerNode({ kind: "skill", name: "Radar Plotting", ...yes }, on);
+      putTie(db, `${paper.link}#line=2`, {
+        kind: "skill",
+        name: "Radar Plotting",
+        to: { kind: "certification", name: "Harbour Safety", from: "2022", issuer: "Maritime Board" },
+      });
+
+      // Held waiting tie must NOT remove a visible skill or certification from untied.
+      hiddenSkillId = upsertCareerNode({ kind: "skill", name: "HiddenSkill", ...yes }, on).id;
+      hiddenCertId = upsertCareerNode({ kind: "certification", name: "HiddenCert", validFrom: "2020", ...yes }, on).id;
+      putTie(db, `${heldDoc.link}#line=1`, { kind: "skill", name: "HiddenSkill", to: { kind: "certification", name: "HiddenCert" } });
+    });
+
+    holdPaper(home, heldDoc.id);
+    write(home, (db) => holdEvidence(db));
+
+    const first = readDb(home, (db) => ({ trays: trays(db), accounted: accountedPieces(db) }));
+    const untiedLinks = new Set(first.trays.untied.map((r) => r.link));
+
+    // Active evidenced_by + waiting far/near ties keep all tied nodes out of untied.
+    expect(untiedLinks.has(`sosia:fact/${sqlId}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${relCertId}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${pgId}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${spatialCertId}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${projId}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${clientAId}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${clientBId}`)).toBe(false);
+
+    // Certificate disambiguation: 2022 cert is tied; 2014 cert remains untied.
+    expect(untiedLinks.has(`sosia:fact/${cert2022Id}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${cert2014Id}`)).toBe(true);
+
+    // Held waiting tie does NOT tie either visible node.
+    expect(untiedLinks.has(`sosia:fact/${hiddenSkillId}`)).toBe(true);
+    expect(untiedLinks.has(`sosia:fact/${hiddenCertId}`)).toBe(true);
+
+    expect(first.accounted.missing).toEqual([]);
+    expect(first.accounted.doubleCounted).toEqual([]);
+    expect(first.accounted.total).toBe(first.accounted.visibleFacts.length);
+
+    // Withdrawing Spatial Indexing Specialist (far end of waiting tie) returns PostgreSQL to untied.
+    write(home, (db) => {
+      invalidateCareerNode(spatialCertId, {}, { db, ...AT });
+    });
+    const afterWithdraw = readDb(home, (db) => ({ trays: trays(db), accounted: accountedPieces(db) }));
+    expect(afterWithdraw.trays.untied.map((r) => r.link)).toContain(`sosia:fact/${pgId}`);
+    expect(afterWithdraw.accounted.missing).toEqual([]);
+    expect(afterWithdraw.accounted.doubleCounted).toEqual([]);
+  });
+
+  it("D34 rich-career probe: every skill, certification, client and project has a tie OR stands in untied (none in neither, none in both) across pass, Undo all, and Take it in again", async () => {
+    const richHome = path.join(dir, "rich-d34-untied");
+    const career = richCareer();
+    makeDemo({ home: richHome, career: "rich" });
+    addLinkedInLoose(
+      richHome,
+      {
+        name: "marlo-quill-linkedin",
+        files: career.linkedin.map(({ part, csv }) => ({ name: part, bytes: Buffer.from(csv, "utf8") })),
+      },
+      AT,
+    );
+    const scriptedClient: ModelClient = {
+      model: "scripted-rich-career",
+      async ask(prompt) {
+        const match = /^The document is called:\s*(.+)$/m.exec(prompt);
+        const name = match?.[1]?.trim() ?? "";
+        return career.answers[name] ?? JSON.stringify({ suggestions: [], ties: [] });
+      },
+    };
+    startReading(richHome, scriptedClient, { now: () => Date.parse(NOW) });
+    await waitForReading(richHome);
+    // With PASSES_OPEN = true, startReading automatically runs the follow-on careful pass; if none ran yet, run one.
+    const activeAuto = readDb(richHome, (db) => (db.prepare("SELECT COUNT(*) AS n FROM auto_accepts WHERE state = 'active'").get() as { n: number }).n);
+    if (activeAuto === 0) {
+      const passRes = await runAuto(richHome, { level: "careful", now: NOW, open: true });
+      expect(passRes.taken).toBeGreaterThan(0);
+    }
+
+    const assertD34 = (stage: string) => {
+      readDb(richHome, (db) => {
+        const result = trays(db);
+        const accounted = accountedPieces(db);
+        expect(accounted.missing, `${stage}: missing`).toEqual([]);
+        expect(accounted.doubleCounted, `${stage}: doubleCounted`).toEqual([]);
+        expect(accounted.total, `${stage}: total`).toBe(accounted.visibleFacts.length);
+
+        const untiedIds = new Set(result.untied.filter((r) => r.link.startsWith("sosia:fact/")).map((r) => Number(r.link.slice(11))));
+        const repoIds = new Set(result.projectsFromRepositories.filter((r) => r.link.startsWith("sosia:fact/")).map((r) => Number(r.link.slice(11))));
+        const snapshot = careerStateSnapshot(db);
+        const nodes = db
+          .prepare("SELECT id, kind, name, attributes, invalidated_at FROM career_nodes WHERE invalidated_at IS NULL")
+          .all() as Array<{ id: number; kind: CareerNodeKind; name: string; attributes: string; invalidated_at: string | null }>;
+        const visibleNodes = nodes.filter((n) => {
+          const st = snapshot.nodeStates({ nodeId: n.id }).state;
+          return st !== "denied" && st !== "held";
+        });
+        const visibleIds = new Set(visibleNodes.map((n) => n.id));
+
+        const tiedByEdge = new Set<number>();
+        for (const edge of snapshot.edges) {
+          if (!visibleIds.has(edge.a) || !visibleIds.has(edge.b)) continue;
+          const st = snapshot.edgeStates.get(edge.id);
+          if (!st || (!counted(st) && st.state !== "waits")) continue;
+          tiedByEdge.add(edge.a);
+          tiedByEdge.add(edge.b);
+        }
+
+        const tiedByWaiting = new Set<string>();
+        const sugRows = db
+          .prepare("SELECT from_source, what, NULLIF(sources, '[]') AS sources FROM suggestions WHERE state = 'waiting' AND instr(what, '\"tie\"')")
+          .all() as Array<{ from_source: string; what: string; sources: string | null }>;
+        for (const sRow of sugRows) {
+          const free =
+            sRow.sources === null
+              ? snapshot.holds(sRow.from_source) === null
+              : (JSON.parse(sRow.sources) as Array<{ source: string }>).some((item) => snapshot.holds(item.source) === null);
+          if (!free) continue;
+          const parsed = TieSchema.safeParse(JSON.parse(sRow.what));
+          if (!parsed.success || !relationOf(parsed.data.kind, parsed.data.to.kind)) continue;
+          tiedByWaiting.add(`${parsed.data.kind}|${careerNodeKey(parsed.data.kind, parsed.data.name)}`);
+          tiedByWaiting.add(`${parsed.data.to.kind}|${careerNodeKey(parsed.data.to.kind, parsed.data.to.name)}`);
+        }
+
+        const inNeither: string[] = [];
+        const inBoth: string[] = [];
+        for (const node of visibleNodes) {
+          if (node.kind !== "skill" && node.kind !== "certification" && node.kind !== "client" && node.kind !== "project") continue;
+          if (repoIds.has(node.id)) continue;
+          const hasTie = tiedByEdge.has(node.id) || tiedByWaiting.has(`${node.kind}|${careerNodeKey(node.kind, node.name)}`);
+          const inUntied = untiedIds.has(node.id);
+          if (!hasTie && !inUntied) inNeither.push(`${node.kind}:${node.name}`);
+          if (hasTie && inUntied) inBoth.push(`${node.kind}:${node.name}`);
+        }
+        expect(inNeither, `${stage}: in neither`).toEqual([]);
+        expect(inBoth, `${stage}: in both`).toEqual([]);
+      });
+    };
+
+    assertD34("after careful pass");
+    const undone = await undoAuto(richHome, { all: true }, { open: true });
+    expect(undone.undone.length).toBeGreaterThan(0);
+    assertD34("after Undo all");
+    const again = await takeAgain(richHome, undone.press!, { open: true });
+    expect(again.leftOut).toEqual([]);
+    assertD34("after Take it in again");
+  }, 60_000);
 });

@@ -3,11 +3,13 @@
 // never appear. Every fact on file stands in the years, in one tray, or in both with `alsoInYears: true` (counted once).
 import type { DatabaseSync } from "node:sqlite";
 
+import { sameCertificate } from "./certificates.ts";
 import { themes } from "./connections.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { careerNodeKey, datesOfRow, severalEmployers, type CareerNodeKind } from "./graph/index.ts";
 import { allSpans, type AllSpans, type Span } from "./spans.ts";
 import { careerStateSnapshot, counted } from "./state.ts";
+import { relationOf, TieSchema, type TieEnd } from "./ties.ts";
 
 export interface TrayRow {
   link: string;
@@ -97,20 +99,138 @@ const joinNames = (names: string[]): string | undefined => {
 const compareRows = (a: TrayRow, b: TrayRow): number =>
   a.name.localeCompare(b.name, "en") || a.why.localeCompare(b.why, "en") || (a.link < b.link ? -1 : a.link > b.link ? 1 : 0);
 
-/** Waiting tie suggestions for non-skill kinds (e.g. certification, client) whose sources are not held. */
-function waitingTieKeys(db: DatabaseSync, holds: (source: string) => string | null): Set<string> {
-  const found = new Set<string>();
+/** Visible fact IDs referenced by any schema-valid, non-held waiting tie suggestion (near or far end), excluding ties whose other end is denied or held on file. */
+function waitingTiedNodeIds(
+  db: DatabaseSync,
+  holds: (source: string) => string | null,
+  allNodes: readonly NodeRow[],
+  visibleIds: ReadonlySet<number>,
+  employerKeys: ReadonlyMap<string, number>,
+  employersByNode: ReadonlyMap<number, ReadonlySet<number>>,
+  datesByNode: ReadonlyMap<number, ReturnType<typeof datesOfRow>>,
+  several: (id: number) => boolean,
+): Set<number> {
+  const found = new Set<number>();
   if (!hasTable(db, "suggestions")) return found;
   const rows = db
     .prepare("SELECT from_source, what, NULLIF(sources, '[]') AS sources FROM suggestions WHERE state = 'waiting' AND (instr(what, '\"tie\"') OR instr(what, '\\u'))")
     .all() as Array<{ from_source: string; what: string; sources: string | null }>;
-  const record = (obj: Record<string, unknown> | null): void => {
-    if (!obj || obj.do !== "tie" || typeof obj.kind !== "string" || typeof obj.name !== "string") return;
-    if (obj.kind === "certification" || obj.kind === "client") {
-      const name = obj.name.trim();
-      if (name) found.add(`${obj.kind}|${careerNodeKey(obj.kind, name)}`);
-    }
+  if (!rows.length) return found;
+
+  const nodesByKey = new Map<string, NodeRow[]>();
+  const addByKey = (key: string, node: NodeRow): void => {
+    const list = nodesByKey.get(key);
+    if (list) list.push(node);
+    else nodesByKey.set(key, [node]);
   };
+  for (const node of allNodes) {
+    addByKey(`${node.kind}|${careerNodeKey(node.kind, node.name)}`, node);
+    if (node.kind === "employer" && node.attributes.includes("aliases")) {
+      const attrs = parseObject(node.attributes);
+      if (attrs && Array.isArray(attrs.aliases)) {
+        for (const alias of attrs.aliases) {
+          if (typeof alias === "string" && alias.trim()) {
+            addByKey(`employer|${careerNodeKey("employer", alias)}`, node);
+          }
+        }
+      }
+    }
+  }
+
+  const nodeById = new Map<number, NodeRow>(allNodes.map((n) => [n.id, n]));
+  const attrCache = new Map<number, Record<string, unknown> | null>();
+  const attrsOf = (node: NodeRow): Record<string, unknown> | null => {
+    if (!attrCache.has(node.id)) attrCache.set(node.id, parseObject(node.attributes));
+    return attrCache.get(node.id)!;
+  };
+
+  const matchEnd = (end: TieEnd): { visible: NodeRow[]; hidden: boolean } => {
+    const key = `${end.kind}|${careerNodeKey(end.kind, end.name)}`;
+    const raw = nodesByKey.get(key) ?? [];
+    const seen = new Set<number>();
+    const candidates: NodeRow[] = [];
+    for (const node of raw) {
+      if (!seen.has(node.id)) {
+        seen.add(node.id);
+        candidates.push(node);
+      }
+    }
+    if (end.kind === "employer") {
+      const mapped = employerKeys.get(careerNodeKey("employer", end.name));
+      if (mapped !== undefined && !seen.has(mapped)) {
+        const emp = nodeById.get(mapped);
+        if (emp) {
+          seen.add(emp.id);
+          candidates.push(emp);
+        }
+      }
+    }
+    if (!candidates.length) return { visible: [], hidden: false };
+
+    const filtered = candidates.filter((node) => {
+      if (end.kind === "certification" && (end.issuer || end.credentialId || end.from)) {
+        const attrs = attrsOf(node);
+        const dates = datesByNode.get(node.id) ?? datesOfRow(node, several);
+        const wanted = {
+          name: end.name,
+          ...(end.from ? { from: end.from } : {}),
+          ...(end.issuer ? { issuer: end.issuer } : {}),
+          ...(end.credentialId ? { credentialId: end.credentialId } : {}),
+        };
+        const onFile = {
+          name: node.name,
+          ...(typeof attrs?.issuer === "string" && attrs.issuer.trim() ? { issuer: attrs.issuer.trim() } : {}),
+          ...(typeof attrs?.credentialId === "string" && attrs.credentialId.trim() ? { credentialId: attrs.credentialId.trim() } : {}),
+          ...(dates.from ? { from: dates.from } : {}),
+          ...(dates.to ? { to: dates.to } : {}),
+        };
+        return sameCertificate(wanted, onFile);
+      }
+      if (end.employer) {
+        const wantedEmpKey = careerNodeKey("employer", end.employer);
+        const wantedEmpId = employerKeys.get(wantedEmpKey);
+        const emps = employersByNode.get(node.id);
+        if (emps && emps.size > 0) {
+          const matchesEmp = [...emps].some((empId) => {
+            if (wantedEmpId !== undefined && empId === wantedEmpId) return true;
+            const emp = nodeById.get(empId);
+            return Boolean(emp && careerNodeKey("employer", emp.name) === wantedEmpKey);
+          });
+          if (!matchesEmp) return false;
+        } else {
+          const attrs = attrsOf(node);
+          if (typeof attrs?.suggestionEmployer === "string" && attrs.suggestionEmployer.trim()) {
+            const sugKey = careerNodeKey("employer", attrs.suggestionEmployer);
+            const sugEmpId = employerKeys.get(sugKey);
+            if (sugKey !== wantedEmpKey && (wantedEmpId === undefined || sugEmpId !== wantedEmpId)) return false;
+          }
+        }
+      }
+      if (end.from && end.kind !== "certification") {
+        const dates = datesByNode.get(node.id) ?? datesOfRow(node, several);
+        if (dates.from && !dates.from.startsWith(end.from) && !end.from.startsWith(dates.from)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) return { visible: [], hidden: false };
+    const visible = filtered.filter((n) => visibleIds.has(n.id));
+    return { visible, hidden: visible.length === 0 };
+  };
+
+  const record = (obj: Record<string, unknown> | null): void => {
+    if (!obj || obj.do !== "tie") return;
+    const parsed = TieSchema.safeParse(obj);
+    if (!parsed.success) return;
+    const tie = parsed.data;
+    if (!relationOf(tie.kind, tie.to.kind)) return;
+    const near = matchEnd({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) });
+    const far = matchEnd(tie.to);
+    if (near.hidden || far.hidden) return;
+    for (const node of near.visible) found.add(node.id);
+    for (const node of far.visible) found.add(node.id);
+  };
+
   for (const row of rows) {
     if (row.sources === null) {
       if (holds(row.from_source) !== null) continue;
@@ -243,6 +363,10 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
 
     if (WORK_TARGET_KINDS.has(b.kind)) workEdgesByNode.add(edge.a);
     if (WORK_TARGET_KINDS.has(a.kind)) workEdgesByNode.add(edge.b);
+    if (edge.relation === "evidenced_by" || edge.relation === "practiced_in" || edge.relation === "uses_skill") {
+      workEdgesByNode.add(edge.a);
+      workEdgesByNode.add(edge.b);
+    }
   }
 
   // Fallback employer stored in suggestion attributes for roles and projects (matches src/spans.ts).
@@ -294,12 +418,12 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
     }
   }
 
-  // Waiting tie suggestions for certifications / clients.
-  const otherWaitingTies = waitingTieKeys(db, snapshot.holds);
-
   // Dates for every visible node.
   const datesByNode = new Map<number, ReturnType<typeof datesOfRow>>();
   for (const node of visibleNodes) datesByNode.set(node.id, datesOfRow(node, several));
+
+  // Waiting tie suggestions for every schema-valid tie (near and far ends).
+  const waitingTiedIds = waitingTiedNodeIds(db, snapshot.holds, allNodes, visibleIds, employerKeys, employersByNode, datesByNode, several);
 
   // Drawn in "What you did".
   const drawnDidIds = new Set<number>();
@@ -338,7 +462,7 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
     anySpanSkillIds.has(node.id) ||
     anySpanWorkIds.has(node.id) ||
     workEdgesByNode.has(node.id) ||
-    otherWaitingTies.has(`${node.kind}|${careerNodeKey(node.kind, node.name)}`);
+    waitingTiedIds.has(node.id);
 
   const whoOf = (id: number): string | undefined => {
     const empIds = employersByNode.get(id);
@@ -387,6 +511,7 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
     }
 
     if (node.kind === "project") {
+      const tied = hasEmployerEdge(node.id) || hasAnyTie(node);
       if (repoProjectIds.has(node.id)) {
         const formatted = formatYears(dates.from, dates.to, dates.end);
         projectsFromRepositories.push({
@@ -399,7 +524,7 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
         recordDirectTray(link);
       } else if (drawnDidIds.has(node.id)) {
         drawnLinks.add(link);
-        if (!hasEmployerEdge(node.id)) {
+        if (!tied) {
           untied.push({
             link,
             kind: "project",
@@ -409,7 +534,7 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
           });
           recordDirectTray(link, true);
         }
-      } else if (hasEmployerEdge(node.id)) {
+      } else if (tied) {
         const who = whoOf(node.id);
         undatedWork.push({
           link,
