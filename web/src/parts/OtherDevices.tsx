@@ -1,5 +1,6 @@
-// Settings: "On my other devices" (PANT-4501).
-// Off by default. A separate node is preferred; host Serve stays an explicit fallback.
+// Settings: "On my other devices" (PANT-4501, PANT-4811).
+// Off by default. The tailnet name is Vulcan's front door's; Sosia runs no Tailscale of its own
+// and only says yes or no to paired devices coming through it.
 import { useEffect, useState } from "react";
 
 import { ApiError, get, send } from "../api.ts";
@@ -12,37 +13,41 @@ export interface PairedDevice {
   lastSeenAt: string | null;
 }
 
-export type TailscaleView =
-  | { state: "missing"; message: string }
-  | { state: "signed_out"; message: string }
-  | { state: "stuck"; message: string }
-  | { state: "ready"; hostname: string; servePort: number };
-
 export interface DevicesView {
+  /** The owner's yes to paired devices over the tailnet. */
   enabled: boolean;
-  mode?: "node" | "host";
-  node?: {
-    state: "stopped" | "starting" | "signed_out" | "ready" | "missing" | "error";
-    message?: string;
-    authUrl?: string;
-    hostname?: string;
-    renamed?: boolean;
-  };
+  /** The tailnet address while the front door has it up and the owner said yes. */
   address: string | null;
-  /** Turned on, but the other devices cannot reach Sosia now: why. */
-  problem: string | null;
+  /** What Vulcan's front door says about Sosia's tailnet name; null when no front door runs. */
+  tailnet: { state: string; message: string | null } | null;
+  /** Sosia's local name, when it has one. */
+  name: string | null;
+  /** The command that turns the tailnet name on in Vulcan. */
+  command: string | null;
+  /** What an earlier Sosia set up for the tailnet itself, until the owner takes it down. */
+  old: { mode: "node" | "host"; commandOff: string | null } | null;
   devices: PairedDevice[];
   pairing: { expiresAt: string } | null;
-  tailscale: TailscaleView;
-  commandOn: string | null;
-  commandOff: string | null;
 }
+
+/** The front door's states, in plain words, for when it sends no message of its own. */
+const STATE_WORDS: Record<string, string> = {
+  off: "The tailnet name is off in Vulcan.",
+  starting: "Vulcan is putting Sosia on your tailnet. This can take a moment.",
+  checking: "Vulcan is checking Sosia's tailnet name.",
+  ready: "Sosia is on your tailnet.",
+  no_helper: "Vulcan is missing the part that puts apps on your tailnet. Update Vulcan.",
+  not_supported: "This Vulcan cannot put apps on your tailnet yet. Update Vulcan.",
+  not_on_windows: "Tailnet names do not work on Windows yet.",
+  unsafe: "Vulcan stopped Sosia's tailnet name because it was not safe. Look in Vulcan.",
+  error: "Vulcan could not put Sosia on your tailnet. Look in Vulcan.",
+};
 
 export function OtherDevices() {
   const [view, setView] = useState<DevicesView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState<"on" | "off" | "node" | null>(null);
+  const [confirm, setConfirm] = useState<"off" | "old" | null>(null);
   const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [elsewhere, setElsewhere] = useState("");
@@ -62,52 +67,35 @@ export function OtherDevices() {
     );
   }
 
-  const runToggle = async (next: "on" | "off") => {
+  const act = async (run: () => Promise<DevicesView>, failed: string) => {
     setBusy(true);
     setError("");
     try {
-      const updated = await send<DevicesView>("POST", next === "on" ? "/api/devices/enable" : "/api/devices/disable");
-      setView(updated);
+      setView(await run());
       setConfirm(null);
-      if (next === "off") setCode(null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not change this setting.");
-      // It may have changed all the same: turning off closes Sosia first, then asks Tailscale.
-      setConfirm(null);
-      await get<DevicesView>("/api/devices").then(setView, () => undefined);
+      setError(e instanceof ApiError ? e.message : failed);
     } finally {
       setBusy(false);
     }
   };
 
-  const runNode = async (action: "start" | "complete") => {
-    setBusy(true);
-    setError("");
-    try {
-      let updated = action === "start"
-        ? await send<DevicesView>("POST", "/api/devices/node/start", { consent: true })
-        : await get<DevicesView>("/api/devices");
-      // Keep enrollment state even if enabling HTTPS fails, so retry and stop
-      // still target the active private node rather than the old consent screen.
-      setView(updated);
-      setConfirm(null);
-      if (updated.node?.state === "ready") {
-        updated = await send<DevicesView>("POST", "/api/devices/node/enable");
-        setView(updated);
-      }
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not connect Sosia to Tailscale. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const toggle = (next: "on" | "off") =>
+    act(async () => {
+      const updated = await send<DevicesView>("POST", next === "on" ? "/api/devices/enable" : "/api/devices/disable");
+      if (next === "off") setCode(null);
+      return updated;
+    }, "Could not change this setting.");
+
+  const look = () => act(() => get<DevicesView>("/api/devices"), "Could not ask Vulcan.");
+
+  const forgetOld = () => act(() => send<DevicesView>("DELETE", "/api/devices/old"), "Could not remove the old setup.");
 
   const issueCode = async () => {
     setBusy(true);
     setError("");
     try {
-      const issued = await send<{ code: string; expiresAt: string }>("POST", "/api/devices/code");
-      setCode(issued);
+      setCode(await send<{ code: string; expiresAt: string }>("POST", "/api/devices/code"));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not make a pairing code.");
     } finally {
@@ -155,123 +143,98 @@ export function OtherDevices() {
     }
   };
 
-  const ts = view.tailscale;
-  const node = view.node;
-  const onNode = view.enabled && view.mode === "node";
-  const nodePending = view.enabled ? onNode && (node?.state === "starting" || node?.state === "signed_out") : node?.state === "starting" || node?.state === "signed_out" || node?.state === "ready";
+  const door = view.tailnet;
+  const doorWords = door ? (door.message ?? STATE_WORDS[door.state] ?? STATE_WORDS.error) : null;
 
   return (
     <section aria-labelledby="other-devices">
       <h2 id="other-devices">On my other devices</h2>
       <p className="soft">
-        Open your twin from your phone or another computer on your Tailscale network. Sosia stays on this computer and never opens itself to the public internet.
+        Open your twin from your phone or another computer on your Tailscale network. Vulcan gives Sosia its name there; Sosia stays on this computer and never opens itself to the public internet. Each device still needs pairing here.
       </p>
 
-      {!view.enabled && <p className="soft">Access from other devices is off.</p>}
-
-      {view.problem && (
-        <p role="alert" className="mo-appear">
-          {view.problem}
-        </p>
-      )}
-      {view.problem && onNode && !nodePending && (
-        <p>
-          <button type="button" className="btn mo-press" disabled={busy} onClick={() => runNode("start")}>
-            Set it up again
-          </button>
-        </p>
-      )}
-      {view.problem && !onNode && view.commandOn && confirm !== "on" && (
-        <p>
-          <button type="button" className="btn mo-press" disabled={busy} onClick={() => setConfirm("on")}>
-            Set it up again
-          </button>
-        </p>
-      )}
-
-      {!view.enabled && !nodePending && confirm !== "node" && (
-        <p>
-          <button type="button" className="btn mo-press" disabled={busy} onClick={() => setConfirm("node")}>
-            Give Sosia its own address
-          </button>
-        </p>
-      )}
-
-      {confirm === "node" && (
-        <div className="mo-appear">
-          <h3>Sosia’s own place on your Tailscale network</h3>
-          <p>Sosia will add a separate device named <strong>sosia</strong> to your Tailscale network, with its own private connection settings. You sign in to Tailscale once to approve it. This does not change this computer’s Tailscale connection.</p>
-          <p>If the name is already taken, Tailscale may give it another name. We will show the actual address here.</p>
-          <div className="row">
-            <button type="button" className="btn mo-press" disabled={busy} onClick={() => runNode("start")}>Add Sosia to my Tailscale network</button>
-            <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
-          </div>
+      {view.old && (
+        <div className="mo-appear" role="status">
+          <h3>Sosia’s old tailnet setup</h3>
+          {view.old.mode === "node" ? (
+            <p>
+              An earlier Sosia added its own device named <strong>sosia</strong> to your Tailscale network. Sosia no longer starts it. Remove that device in the Tailscale admin console, under Machines, then remove its leftover settings here.
+            </p>
+          ) : (
+            <>
+              <p>An earlier Sosia served itself with this computer’s Tailscale. Run this on this computer to take that entry out of Tailscale, then remove the note here:</p>
+              {view.old.commandOff && (
+                <p>
+                  <code>{view.old.commandOff}</code>
+                </p>
+              )}
+            </>
+          )}
+          {confirm !== "old" ? (
+            <p>
+              <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm("old")}>
+                Remove the old setup
+              </button>
+            </p>
+          ) : (
+            <div className="row">
+              <button type="button" className="btn mo-press" disabled={busy} onClick={forgetOld}>
+                {view.old.mode === "node" ? "Remove its settings" : "Remove the note"}
+              </button>
+              <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm(null)}>
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {node?.message && <p role={node.state === "error" ? "alert" : "status"}>{node.message}</p>}
-      {nodePending && (
-        <div className="mo-appear">
-          <p role="status">{node?.state === "ready" ? "Sosia is signed in. Finish connecting to open it on your other devices." : node?.state === "starting" ? "Sosia is connecting to Tailscale. This can take a moment." : "Sign in to Tailscale to approve Sosia, then come back here."}</p>
-          {node?.authUrl && <p><a href={node.authUrl} target="_blank" rel="noreferrer">Sign in to Tailscale (opens a new tab)</a></p>}
-          <div className="row">
-            <button type="button" className="btn mo-press" disabled={busy} onClick={() => runNode("complete")}>{node?.state === "ready" ? "Finish connecting" : node?.state === "starting" ? "Look again" : "I’ve signed in"}</button>
-            {!view.enabled && <button type="button" className="text-button" disabled={busy} onClick={() => runToggle("off")}>Cancel setup</button>}
-          </div>
-        </div>
-      )}
-
-      {!view.enabled && node?.state === "error" && (
-        <p><button type="button" className="text-button" disabled={busy} onClick={() => runToggle("off")}>Cancel setup</button></p>
-      )}
-
-      {!view.enabled && !nodePending && confirm !== "node" && (
-        <div>
-          <h3>Use this computer’s address instead</h3>
-          <p className="soft">This fallback uses the computer’s existing Tailscale connection and an HTTPS port.</p>
-          {ts.state !== "ready" && <p role="status">{ts.message}</p>}
-          {ts.state === "ready" && confirm !== "on" && <p><button type="button" className="text-button" disabled={busy} onClick={() => setConfirm("on")}>Use this computer’s address</button></p>}
-        </div>
-      )}
-
-      {confirm === "on" && view.commandOn && (
-        <div className="mo-appear">
-          <p>Sosia will run this command to put HTTPS in front of your twin on your tailnet only:</p>
+      {!view.enabled && (
+        <>
+          <p className="soft">Access from other devices is off.</p>
           <p>
-            <code>{view.commandOn}</code>
+            <button type="button" className="btn mo-press" disabled={busy} onClick={() => toggle("on")}>
+              Let paired devices in
+            </button>
           </p>
-          <div className="row">
-            <button type="button" className="btn mo-press" disabled={busy} onClick={() => runToggle("on")}>
-              Run this command
-            </button>
-            <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm(null)}>
-              Cancel
-            </button>
-          </div>
-        </div>
+        </>
       )}
 
       {view.enabled && (
         <div className="mo-appear">
+          {doorWords && <p role={door!.state === "ready" ? "status" : "alert"}>{doorWords}</p>}
+          {!view.address && view.command && (
+            <>
+              <p>{door ? "To give Sosia its tailnet name, run this in a terminal:" : "Sosia gets its tailnet name from Vulcan. With Vulcan installed and Tailscale signed in, run this in a terminal:"}</p>
+              <p>
+                <code>{view.command}</code>
+              </p>
+              <p>
+                <button type="button" className="text-button" disabled={busy} onClick={look}>
+                  Look again
+                </button>
+              </p>
+            </>
+          )}
+          {!view.address && !view.command && <p className="soft">Sosia has no local name on this computer, so Vulcan cannot give it a tailnet name.</p>}
+
           {view.address && (
             <>
-          {onNode && node?.renamed && <p role="status">Tailscale assigned Sosia a different name: <strong>{node.hostname}</strong>. Use the address below.</p>}
-          <p>
-            Address: <code>{view.address}</code>{" "}
-            <button type="button" className="text-button" onClick={copyAddress}>
-              {copied ? "Copied" : "Copy"}
-            </button>
-          </p>
-          <p>
-            <QrCode value={view.address} label={`QR code for ${view.address}`} />
-          </p>
-          <p className="soft">Does it not open there? In Tailscale on that device, turn on “Use Tailscale DNS settings”. The name only leads here with it.</p>
-
-          <p>
-            <button type="button" className="btn mo-press" disabled={busy} onClick={issueCode}>
-              Pair a device
-            </button>
-          </p>
+              <p>
+                Address: <code>{view.address}</code>{" "}
+                <button type="button" className="text-button" onClick={copyAddress}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </p>
+              <p>
+                <QrCode value={view.address} label={`QR code for ${view.address}`} />
+              </p>
+              <p className="soft">Does it not open there? In Tailscale on that device, turn on “Use Tailscale DNS settings”. The name only leads here with it.</p>
+              <p>
+                <button type="button" className="btn mo-press" disabled={busy} onClick={issueCode}>
+                  Pair a device
+                </button>
+              </p>
             </>
           )}
 
@@ -292,12 +255,7 @@ export function OtherDevices() {
                   <li key={d.id}>
                     {renaming?.id === d.id ? (
                       <form className="row" onSubmit={saveRename}>
-                        <input
-                          aria-label="Device name"
-                          value={renaming.name}
-                          onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
-                          required
-                        />
+                        <input aria-label="Device name" value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} required />
                         <button type="submit" className="btn mo-press" disabled={busy}>
                           Save
                         </button>
@@ -332,19 +290,10 @@ export function OtherDevices() {
             </p>
           ) : (
             <div className="mo-appear">
-              {onNode ? <p>Turn off Sosia’s separate connection? Your computer’s Tailscale connection stays as it is.</p> : view.commandOff ? (
-                <>
-                  <p>Sosia will run this command to close tailnet access:</p>
-                  <p>
-                    <code>{view.commandOff}</code>
-                  </p>
-                </>
-              ) : (
-                <p>Sosia stops answering your other devices. It has no address of its own in Tailscale to take away.</p>
-              )}
+              <p>Sosia stops answering your other devices at once. The tailnet name stays in Vulcan until you turn it off there.</p>
               <div className="row">
-                <button type="button" className="btn mo-press" disabled={busy} onClick={() => runToggle("off")}>
-                  {onNode ? "Turn off Sosia’s connection" : view.commandOff ? "Run this command" : "Turn it off"}
+                <button type="button" className="btn mo-press" disabled={busy} onClick={() => toggle("off")}>
+                  Turn it off
                 </button>
                 <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm(null)}>
                   Cancel
