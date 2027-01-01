@@ -5,6 +5,7 @@ import { ApiError, get, send, type Accepted, type FactRow, type ModelAnswer, typ
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
+import { HomeReadingLine } from "../parts/ReadPapers.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { heldSays } from "../parts/Turns.tsx";
@@ -77,6 +78,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   return (
     <>
       <h1>Your twin</h1>
+      {loaded.state === "ready" && <HomeReadingLine onSessionEnded={onSessionEnded} />}
       {loaded.state === "ready" && <ModelStopped />}
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "newer" && <State kind="newer_format" />}

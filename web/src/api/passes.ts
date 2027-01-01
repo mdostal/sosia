@@ -17,6 +17,10 @@ export interface AutoLook extends AutoSettings {
     other: number;
     openDates: number;
   };
+  /** Of the lines a pass would take, how many of each kind (role, project, skill, tie, ...). */
+  countsByKind: Record<string, number>;
+  /** How many more lines "wide" would take in compared with "careful". */
+  wideWouldAdd: number;
   examples: Array<{
     kind: string;
     name: string;
@@ -34,8 +38,8 @@ export interface AutoPass {
   stopped: boolean;
 }
 
-/** Which lines of the log: one, those at an employer on file, those of one pass, or all. */
-export type AutoWhich = { line: number } | { job: number } | { pass: number } | { all: true };
+/** Which lines of the log: one, those at an employer on file (optionally within one pass), those of one pass, or all. */
+export type AutoWhich = { line: number } | { job: number; pass?: number } | { pass: number } | { all: true };
 
 export interface LeftLine {
   id: number;
@@ -73,6 +77,26 @@ export interface AutoAgain {
   stopped: boolean;
 }
 
+export interface AutoLogSource {
+  link: string;
+  title: string;
+  place: string | null;
+  passage: string;
+}
+
+export interface AutoLogJob {
+  /** Stable key for selecting this job within its pass. */
+  key: string;
+  pass: number;
+  /** Employer career_node id when on file, else null. */
+  jobId: number | null;
+  /** Live employer name, or "No employer named". */
+  name: string;
+  count: number;
+  inUse: number;
+  minSources: number;
+}
+
 export interface AutoLogPass {
   id: number;
   startedAt: string;
@@ -82,6 +106,7 @@ export interface AutoLogPass {
   accepted: number;
   inUse: number;
   status: "running" | "done" | "stopped";
+  jobs: AutoLogJob[];
 }
 
 export interface AutoLogLine {
@@ -95,6 +120,18 @@ export interface AutoLogLine {
   sources: number;
   openDates: string[];
   at: string;
+  /** Present on undone lines so the screen can ask to take it in again. */
+  press: string | null;
+  /** True when an active line's sources collapsed into one family since it was taken in. */
+  oneSourceNow: boolean;
+  /** Date range read live, or null (always null when held). */
+  when: string | null;
+  /** Employer career_node id when on file and unheld, else null. */
+  jobId: number | null;
+  /** Matches AutoLogJob.key for this line's pass. */
+  jobKey: string;
+  /** Unheld sources for this line, opening in SourcePanel (always empty when held). */
+  sourcesList: AutoLogSource[];
 }
 
 export interface AutoLog extends AutoSettings {
@@ -104,4 +141,14 @@ export interface AutoLog extends AutoSettings {
   lines: AutoLogLine[];
   /** Give it back as `before` for the next page. */
   next: number | null;
+  /** Waiting lines left for the owner because sources disagree. */
+  disputedCount: number;
+  /** Total lines across all passes. */
+  totalLines: number;
+  /** Total active lines across all passes. */
+  totalInUse: number;
+  /** Total passes in the log. */
+  totalPasses: number;
+  /** ISO timestamp when automatic acceptance was turned off, or null. */
+  offSince: string | null;
 }

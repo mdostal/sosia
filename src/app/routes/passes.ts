@@ -1,56 +1,102 @@
-// Routes for automatic acceptance (story rt-27b, D78): GET /api/auto, POST /api/auto/look|set|run|undo|again.
-// Owner-only; never opens passes (never passes `open: true`); never leaks paper words in any error response.
+// Routes for automatic acceptance (rt-27b, rt-28a, D78): GET /api/auto, POST /api/auto/look|set|run|undo|again.
+// Owner-only; never opens passes in production (`PASSES_OPEN` stays false); never leaks paper words in any error response.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
 import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoSettings, AutoUndo } from "../../../web/src/api/passes.ts";
-import { AUTO_LEVELS, autoLog, lookAuto, NotYetError, runAuto, setAuto, takeAgain, undoAuto } from "../../auto-accept.ts";
+import { AUTO_LEVELS, autoOverview, lookAuto, NotYetError, runAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
 import { getMeta } from "../../home.ts";
 import { MirrorError } from "../../record.ts";
 import { AppError, badRequest, decisionError, fail, json, openForRequest, readJson, withTwin } from "../http.ts";
 
 const POSITIVE = z.number().int().positive();
 const LEVEL = z.enum(AUTO_LEVELS);
+const PRESS = z.string().min(1).max(4096);
 
 const LookBody = z.object({ level: LEVEL.optional() }).strict();
 const SetBody = z
   .object({ enabled: z.boolean().optional(), level: LEVEL.optional() })
   .strict()
   .refine((v) => v.enabled !== undefined || v.level !== undefined);
-const RunBody = z.object({ level: LEVEL.optional() }).strict();
+const RunBody = z.object({ level: LEVEL.optional(), limit: POSITIVE.max(10_000).optional() }).strict();
 const WhichBody = z.union([
   z.object({ line: POSITIVE }).strict(),
-  z.object({ job: POSITIVE }).strict(),
+  z.object({ job: POSITIVE, pass: POSITIVE.optional() }).strict(),
   z.object({ pass: POSITIVE }).strict(),
   z.object({ all: z.literal(true) }).strict(),
 ]);
+const UndoBody = z.union([
+  z.object({ line: POSITIVE, limit: POSITIVE.max(500).optional(), press: PRESS.optional() }).strict(),
+  z.object({ job: POSITIVE, pass: POSITIVE.optional(), limit: POSITIVE.max(500).optional(), press: PRESS.optional() }).strict(),
+  z.object({ pass: POSITIVE, limit: POSITIVE.max(500).optional(), press: PRESS.optional() }).strict(),
+  z.object({ all: z.literal(true), limit: POSITIVE.max(500).optional(), press: PRESS.optional() }).strict(),
+]);
 const AgainBody = z.union([
-  z.object({ press: z.string().min(1).max(4096) }).strict(),
+  z.object({ press: PRESS }).strict(),
   WhichBody,
 ]);
 
 const defined = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 
+function assertNotMirror(home: string): void {
+  const db = openForRequest(home);
+  try {
+    if (getMeta(db, "mode") === "mirror") throw new MirrorError();
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Automatic acceptance routes:
- * - GET /api/auto?before= : switch and log, newest first, writes nothing (reads off while shut)
- * - POST /api/auto/look : what a pass would do, writes nothing (409 mirror on a copy of GigRadar)
- * - POST /api/auto/set | /run | /undo | /again : 409 not_yet while passes are shut
+ * - GET /api/auto?before=&limit=&pass=&job=&kind=&passes= : switch and log by pass and job, 50 lines a page, writes nothing (opens read-only on a copy of GigRadar)
+ * - POST /api/auto/look : what a pass would do, counts per kind, wideWouldAdd, 3 examples, writes nothing (409 mirror on a copy of GigRadar)
+ * - POST /api/auto/set | /run | /undo | /again : 409 mirror on a copy of GigRadar; 409 not_yet while passes are shut
  */
 export async function passesRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  opts: { home: string },
+  opts: { home: string; passesOpen?: boolean },
   pathname: string,
   searchParams: URLSearchParams,
 ): Promise<void> {
+  const openOpt = opts.passesOpen === true ? { open: true } : {};
   try {
     if (pathname === "/api/auto" && req.method === "GET") {
+      const query: AutoOverviewOptions = { ...openOpt };
       const rawBefore = searchParams.get("before");
-      if (rawBefore !== null && !/^[1-9]\d*$/.test(rawBefore)) throw badRequest("That is not a page of the log.");
-      const { value, importedAt } = withTwin(opts.home, (db): AutoLog => autoLog(db, rawBefore ? { before: Number(rawBefore) } : {}));
+      if (rawBefore !== null) {
+        if (!/^[1-9]\d*$/.test(rawBefore)) throw badRequest("That is not a page of the log.");
+        query.before = Number(rawBefore);
+      }
+      const rawLimit = searchParams.get("limit");
+      if (rawLimit !== null) {
+        if (!/^[1-9]\d*$/.test(rawLimit) || Number(rawLimit) > 50) throw badRequest("A page holds up to 50 lines.");
+        query.limit = Number(rawLimit);
+      }
+      const rawPass = searchParams.get("pass");
+      if (rawPass !== null) {
+        if (!/^[1-9]\d*$/.test(rawPass)) throw badRequest("That is not a pass.");
+        query.pass = Number(rawPass);
+      }
+      const rawPasses = searchParams.get("passes");
+      if (rawPasses !== null) {
+        if (!/^[1-9]\d*$/.test(rawPasses) || Number(rawPasses) > 200) throw badRequest("Too many passes asked at once.");
+        query.passesLimit = Number(rawPasses);
+      }
+      const rawJob = searchParams.get("job");
+      if (rawJob !== null) {
+        if (!rawJob || rawJob.length > 200) throw badRequest("That is not a job.");
+        query.job = rawJob;
+      }
+      const rawKind = searchParams.get("kind");
+      if (rawKind !== null) {
+        if (!rawKind || rawKind.length > 40) throw badRequest("That is not a kind.");
+        query.kind = rawKind;
+      }
+      const { value, importedAt } = withTwin(opts.home, (db): AutoLog => autoOverview(db, query));
       return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
     }
     if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
@@ -58,41 +104,49 @@ export async function passesRoute(
     if (pathname === "/api/auto/look") {
       const parsed = LookBody.safeParse(await readJson(req, 4096, "what to look at"));
       if (!parsed.success) throw badRequest("Choose careful or wide, or send an empty object.");
-      const db = openForRequest(opts.home);
-      try {
-        if (getMeta(db, "mode") === "mirror") throw new MirrorError();
-      } finally {
-        db.close();
-      }
-      const look: AutoLook = await lookAuto(opts.home, parsed.data.level);
+      assertNotMirror(opts.home);
+      const look: AutoLook = await lookAuto(opts.home, parsed.data.level, openOpt);
       return json(res, 200, look);
     }
 
     if (pathname === "/api/auto/set") {
       const parsed = SetBody.safeParse(await readJson(req, 4096, "automatic acceptance"));
       if (!parsed.success) throw badRequest("Say enabled, level, or both.");
-      const settings: AutoSettings = setAuto(opts.home, defined(parsed.data));
+      assertNotMirror(opts.home);
+      const settings: AutoSettings = setAuto(opts.home, defined(parsed.data), openOpt);
       return json(res, 200, settings);
     }
 
     if (pathname === "/api/auto/run") {
       const parsed = RunBody.safeParse(await readJson(req, 4096, "a pass"));
       if (!parsed.success) throw badRequest("Choose careful or wide, or send an empty object.");
-      const pass: AutoPass = await runAuto(opts.home, defined(parsed.data));
+      assertNotMirror(opts.home);
+      const pass: AutoPass = await runAuto(opts.home, { ...defined(parsed.data), ...openOpt });
       return json(res, 200, pass);
     }
 
     if (pathname === "/api/auto/undo") {
-      const parsed = WhichBody.safeParse(await readJson(req, 4096, "what to undo"));
+      const parsed = UndoBody.safeParse(await readJson(req, 4096, "what to undo"));
       if (!parsed.success) throw badRequest("Name one line, one job, one pass, or all.");
-      const undone: AutoUndo = await undoAuto(opts.home, parsed.data);
+      assertNotMirror(opts.home);
+      const { limit, press, ...which } = parsed.data;
+      const undone: AutoUndo = await undoAuto(opts.home, defined(which) as Parameters<typeof undoAuto>[1], {
+        ...(limit !== undefined ? { limit } : {}),
+        ...(press !== undefined ? { press } : {}),
+        ...openOpt,
+      });
       return json(res, 200, undone);
     }
 
     if (pathname === "/api/auto/again") {
       const parsed = AgainBody.safeParse(await readJson(req, 4096, "what to take in again"));
       if (!parsed.success) throw badRequest("Name a press, one line, one job, one pass, or all.");
-      const again: AutoAgain = await takeAgain(opts.home, "press" in parsed.data ? parsed.data.press : parsed.data);
+      assertNotMirror(opts.home);
+      const again: AutoAgain = await takeAgain(
+        opts.home,
+        "press" in parsed.data ? parsed.data.press : (defined(parsed.data) as Parameters<typeof takeAgain>[1]),
+        openOpt,
+      );
       return json(res, 200, again);
     }
 

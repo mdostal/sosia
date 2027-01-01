@@ -104,6 +104,7 @@ import { cardQuestionsRoute } from "./routes/card-questions.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { papersRoute } from "./routes/papers.ts";
 import { passesRoute } from "./routes/passes.ts";
+import { readingRoute } from "./routes/reading.ts";
 import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
@@ -2214,6 +2215,7 @@ async function handle(
   if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
   if (pathname === "/api/papers" || pathname.startsWith("/api/papers/")) return papersRoute(req, res, opts, pathname, searchParams, Boolean(remote));
+  if (pathname === "/api/reading" || pathname.startsWith("/api/reading/")) return readingRoute(req, res, { home: opts.home, clientFor: (setting) => clientFor(opts, setting) }, pathname);
   if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return passesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
@@ -2294,6 +2296,8 @@ export interface ServerOptions {
   tailnetNode?: TailnetNode;
   /** Override the pairing manager (tests). */
   pairing?: PairingManager;
+  /** Test-only: lets automatic-acceptance routes run while PASSES_OPEN stays false. Never set in production. */
+  passesOpen?: boolean;
 }
 
 export interface AppServer {

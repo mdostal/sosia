@@ -19,7 +19,8 @@ import { careerAnswer } from "../../src/model/fake.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
-import { checkPapers } from "../../src/paper-hold.ts";
+import { checkPapers, holdPaper } from "../../src/paper-hold.ts";
+import { runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
 import { addDocument, noteProgram, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
@@ -32,7 +33,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "reading"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -493,6 +494,166 @@ if (scenario === "job-cards-130") {
   db.close();
 }
 
+// "auto-*": made-up twins for the automatic acceptance log and undo in Waiting (rt-28a).
+if (scenario === "auto-none") {
+  createTwin(twinDbPath(home), "own").close();
+}
+
+if (scenario === "auto-few" || scenario === "auto-mirror") {
+  createTwin(twinDbPath(home), "own").close();
+  const d1 = addDocument(home, {
+    name: "cv-2026.pdf",
+    text: [
+      "Curriculum Vitae — Rowan Halstead, wooden craft specialist and marine joiner.",
+      "Kestrel Boats",
+      "Lead boatbuilder at Kestrel Boats 2020-2023, overseeing cedar strip hulls and timber shop schedules.",
+      "Spar lamination project at Kestrel Boats 2021-2022, building hollow Sitka spruce masts.",
+      "Tidewater Yard",
+      "Hull carpenter at Tidewater Yard 2017-2020, fairing clinker tenders and fitting oak ribs.",
+      "Never used Steam bending in the shop.",
+    ].join("\n"),
+  });
+  const d2 = addDocument(home, {
+    name: "workshop-diary.txt",
+    text: [
+      "Personal logbook of commissions, refits, and yard notes across coastal slipways.",
+      "Company record: Kestrel Boats (harbour basin slip 4).",
+      "Position held: Lead boatbuilder (2020 to 2023) with Kestrel Boats.",
+      "Commission completed: Spar lamination (2021 to 2022) for Kestrel Boats.",
+      "Earlier yard: Tidewater Yard near the estuary lock.",
+      "Position held: Hull carpenter (2017 to 2020) with Tidewater Yard.",
+      "Steam bending used on oak ribs.",
+    ].join("\n"),
+  });
+  suggest(home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "employer", name: "Kestrel Boats" }, passage: "Kestrel Boats", place: "line 2" });
+  suggest(home, { source: `${d2.link}#line=2`, change: { do: "fact", kind: "employer", name: "Kestrel Boats" }, passage: "Company record: Kestrel Boats (harbour basin slip 4).", place: "line 2" });
+  suggest(home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Lead boatbuilder", employer: "Kestrel Boats", from: "2020", to: "2023" }, passage: "Lead boatbuilder at Kestrel Boats 2020-2023, overseeing cedar strip hulls and timber shop schedules.", place: "line 3" });
+  suggest(home, { source: `${d2.link}#line=3`, change: { do: "fact", kind: "role", name: "Lead boatbuilder", employer: "Kestrel Boats", from: "2020", to: "2023" }, passage: "Position held: Lead boatbuilder (2020 to 2023) with Kestrel Boats.", place: "line 3" });
+  suggest(home, { source: `${d1.link}#line=4`, change: { do: "fact", kind: "project", name: "Spar lamination", employer: "Kestrel Boats", from: "2021", to: "2022" }, passage: "Spar lamination project at Kestrel Boats 2021-2022, building hollow Sitka spruce masts.", place: "line 4" });
+  suggest(home, { source: `${d2.link}#line=4`, change: { do: "fact", kind: "project", name: "Spar lamination", employer: "Kestrel Boats", from: "2021", to: "2022" }, passage: "Commission completed: Spar lamination (2021 to 2022) for Kestrel Boats.", place: "line 4" });
+  suggest(home, { source: `${d1.link}#line=5`, change: { do: "fact", kind: "employer", name: "Tidewater Yard" }, passage: "Tidewater Yard", place: "line 5" });
+  suggest(home, { source: `${d2.link}#line=5`, change: { do: "fact", kind: "employer", name: "Tidewater Yard" }, passage: "Earlier yard: Tidewater Yard near the estuary lock.", place: "line 5" });
+  suggest(home, { source: `${d1.link}#line=6`, change: { do: "fact", kind: "role", name: "Hull carpenter", employer: "Tidewater Yard", from: "2017", to: "2020" }, passage: "Hull carpenter at Tidewater Yard 2017-2020, fairing clinker tenders and fitting oak ribs.", place: "line 6" });
+  suggest(home, { source: `${d2.link}#line=6`, change: { do: "fact", kind: "role", name: "Hull carpenter", employer: "Tidewater Yard", from: "2017", to: "2020" }, passage: "Position held: Hull carpenter (2017 to 2020) with Tidewater Yard.", place: "line 6" });
+  await runAuto(home, { level: "careful", open: true });
+  // Confirm one line so undoing Kestrel Boats shows the kept-yes receipt.
+  const db = new DatabaseSync(twinDbPath(home));
+  const lead = db.prepare("SELECT id FROM career_nodes WHERE kind = 'role' AND name = 'Lead boatbuilder'").get() as { id: number } | undefined;
+  if (lead) sayYes(db, lead.id);
+  db.close();
+  // Add one disputed skill waiting in "For you" (one paper affirms it, another denies it).
+  suggest(home, { source: `${d2.link}#line=7`, change: { do: "fact", kind: "skill", name: "Steam bending" }, passage: "Steam bending used on oak ribs.", place: "line 7" });
+  suggest(home, { source: `${d1.link}#line=7`, change: { do: "evidence", kind: "skill", name: "Steam bending", stance: "denies" }, passage: "Never used Steam bending in the shop.", place: "line 7" });
+  if (scenario === "auto-mirror") {
+    const mdb = new DatabaseSync(twinDbPath(home));
+    setMeta(mdb, "mode", "mirror");
+    mdb.close();
+  }
+}
+
+if (scenario === "auto-full") {
+  createTwin(twinDbPath(home), "own").close();
+  // Pass 1: Gullwing Ferries with 54 projects + 1 role (tests 50-line pagination), plus a held undone line.
+  const linesA: string[] = [
+    "Engineering Resume — maritime fleet maintenance dossier.",
+    "Gullwing Ferries",
+    "Senior marine engineer at Gullwing Ferries 2019-2024.",
+  ];
+  const linesB: string[] = [
+    "Annual shipyard inspection ledger and drydock certificates for coastal passenger vessels.",
+    "Employer listed: Gullwing Ferries Ltd.",
+    "Title confirmed: Senior marine engineer (2019 to 2024) at Gullwing Ferries.",
+  ];
+  for (let i = 1; i <= 54; i++) {
+    const pname = `Vessel refit ${String(i).padStart(2, "0")}`;
+    linesA.push(`${pname} at Gullwing Ferries — propeller shaft alignment batch ${i}.`);
+    linesB.push(`Drydock signoff #${i + 300}: ${pname} completed for Gullwing Ferries fleet.`);
+  }
+  const docA = addDocument(home, { name: "gullwing-cv.pdf", text: linesA.join("\n") });
+  const docB = addDocument(home, { name: "gullwing-ledger.txt", text: linesB.join("\n") });
+  const heldDoc = addDocument(home, { name: "held-bench-note.txt", text: "Bench notes from autumn rigging season.\nSecretClinicSkill practised during sea trials." });
+  const heldDoc2 = addDocument(home, { name: "held-bench-letter.txt", text: "Harbour master summary from winter mooring review.\nNoted SecretClinicSkill during hull refit." });
+
+  suggest(home, { source: `${docA.link}#line=2`, change: { do: "fact", kind: "employer", name: "Gullwing Ferries" }, passage: "Gullwing Ferries", place: "line 2" });
+  suggest(home, { source: `${docB.link}#line=2`, change: { do: "fact", kind: "employer", name: "Gullwing Ferries" }, passage: "Employer listed: Gullwing Ferries Ltd.", place: "line 2" });
+  suggest(home, { source: `${docA.link}#line=3`, change: { do: "fact", kind: "role", name: "Senior marine engineer", employer: "Gullwing Ferries", from: "2019", to: "2024" }, passage: "Senior marine engineer at Gullwing Ferries 2019-2024.", place: "line 3" });
+  suggest(home, { source: `${docB.link}#line=3`, change: { do: "fact", kind: "role", name: "Senior marine engineer", employer: "Gullwing Ferries", from: "2019", to: "2024" }, passage: "Title confirmed: Senior marine engineer (2019 to 2024) at Gullwing Ferries.", place: "line 3" });
+  for (let i = 1; i <= 54; i++) {
+    const pname = `Vessel refit ${String(i).padStart(2, "0")}`;
+    suggest(home, { source: `${docA.link}#line=${i + 3}`, change: { do: "fact", kind: "project", name: pname, employer: "Gullwing Ferries" }, passage: `${pname} at Gullwing Ferries — propeller shaft alignment batch ${i}.`, place: `line ${i + 3}` });
+    suggest(home, { source: `${docB.link}#line=${i + 3}`, change: { do: "fact", kind: "project", name: pname, employer: "Gullwing Ferries" }, passage: `Drydock signoff #${i + 300}: ${pname} completed for Gullwing Ferries fleet.`, place: `line ${i + 3}` });
+  }
+  suggest(home, { source: `${heldDoc.link}#line=2`, change: { do: "fact", kind: "skill", name: "SecretClinicSkill" }, passage: "SecretClinicSkill practised during sea trials.", place: "line 2" });
+  suggest(home, { source: `${heldDoc2.link}#line=2`, change: { do: "fact", kind: "skill", name: "SecretClinicSkill" }, passage: "Noted SecretClinicSkill during hull refit.", place: "line 2" });
+  await runAuto(home, { level: "careful", open: true });
+
+  // Undo SecretClinicSkill and hold both its papers so it appears as an undone held line without leaking its name.
+  const dbFull = new DatabaseSync(twinDbPath(home));
+  const secretAccept = dbFull
+    .prepare("SELECT a.id FROM auto_accepts a JOIN career_nodes n ON a.target = ('sosia:fact/' || n.id) WHERE n.name = 'SecretClinicSkill'")
+    .get() as { id: number } | undefined;
+  dbFull.close();
+  if (secretAccept) await undoAuto(home, { line: secretAccept.id });
+  holdPaper(home, heldDoc.link);
+  holdPaper(home, heldDoc2.link);
+
+  // Pass 2: Bramblewick Cycles with 3 lines + one disputed line left for owner.
+  const docC = addDocument(home, {
+    name: "bramble-resume.pdf",
+    text: [
+      "Resume summary of bespoke steel bicycle building.",
+      "Bramblewick Cycles",
+      "Frame builder at Bramblewick Cycles 2015-2019.",
+      "Tandem jig project at Bramblewick Cycles.",
+      "Never used Carbon weave.",
+    ].join("\n"),
+  });
+  const docD = addDocument(home, {
+    name: "bramble-portfolio.txt",
+    text: [
+      "Trade exhibition booklet and workshop inventory for Midlands cycle makers.",
+      "Workshop: Bramblewick Cycles, Coventry lane.",
+      "Craftsman role: Frame builder (2015 to 2019) at Bramblewick Cycles.",
+      "Custom fixture: Tandem jig built for Bramblewick Cycles.",
+    ].join("\n"),
+  });
+  suggest(home, { source: `${docC.link}#line=2`, change: { do: "fact", kind: "employer", name: "Bramblewick Cycles" }, passage: "Bramblewick Cycles", place: "line 2" });
+  suggest(home, { source: `${docD.link}#line=2`, change: { do: "fact", kind: "employer", name: "Bramblewick Cycles" }, passage: "Workshop: Bramblewick Cycles, Coventry lane.", place: "line 2" });
+  suggest(home, { source: `${docC.link}#line=3`, change: { do: "fact", kind: "role", name: "Frame builder", employer: "Bramblewick Cycles", from: "2015", to: "2019" }, passage: "Frame builder at Bramblewick Cycles 2015-2019.", place: "line 3" });
+  suggest(home, { source: `${docD.link}#line=3`, change: { do: "fact", kind: "role", name: "Frame builder", employer: "Bramblewick Cycles", from: "2015", to: "2019" }, passage: "Craftsman role: Frame builder (2015 to 2019) at Bramblewick Cycles.", place: "line 3" });
+  suggest(home, { source: `${docC.link}#line=4`, change: { do: "fact", kind: "project", name: "Tandem jig", employer: "Bramblewick Cycles" }, passage: "Tandem jig project at Bramblewick Cycles.", place: "line 4" });
+  suggest(home, { source: `${docD.link}#line=4`, change: { do: "fact", kind: "project", name: "Tandem jig", employer: "Bramblewick Cycles" }, passage: "Custom fixture: Tandem jig built for Bramblewick Cycles.", place: "line 4" });
+  await runAuto(home, { level: "careful", open: true });
+  const dbDisp = new DatabaseSync(twinDbPath(home));
+  const cw = upsertCareerNode({ kind: "skill", name: "Carbon weave", summary: null }, { db: dbDisp });
+  addCareerEvidence({ nodeId: cw.id }, { sourceKind: "document", source: "shop-notes.txt", passage: "Used Carbon weave on forks." }, { db: dbDisp });
+  dbDisp.close();
+  suggest(home, { source: `${docC.link}#line=5`, change: { do: "evidence", kind: "skill", name: "Carbon weave", stance: "denies" }, passage: "Never used Carbon weave.", place: "line 5" });
+}
+
+if (scenario === "auto-many") {
+  createTwin(twinDbPath(home), "own").close();
+  // 7 passes with 2 lines each (14 lines total) and turned off afterwards so offSince + Earlier passes both show.
+  for (let p = 1; p <= 7; p++) {
+    const firm = `Harbour Works ${p}`;
+    const role = `Skipper ${p}`;
+    const d1 = addDocument(home, {
+      name: `harbour-${p}-cv.pdf`,
+      text: `Maritime CV chapter ${p} detailing coastal voyages.\n${firm}\n${role} at ${firm} ${2010 + p}-${2011 + p}.`,
+    });
+    const d2 = addDocument(home, {
+      name: `harbour-${p}-log.txt`,
+      text: `Deck officer logbook entry #${p * 17} signed by port captain.\nEmployer: ${firm} dockyard.\nRank: ${role} (${2010 + p} to ${2011 + p}) for ${firm}.`,
+    });
+    suggest(home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "employer", name: firm }, passage: firm, place: "line 2" });
+    suggest(home, { source: `${d2.link}#line=2`, change: { do: "fact", kind: "employer", name: firm }, passage: `Employer: ${firm} dockyard.`, place: "line 2" });
+    suggest(home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: role, employer: firm, from: String(2010 + p), to: String(2011 + p) }, passage: `${role} at ${firm} ${2010 + p}-${2011 + p}.`, place: "line 3" });
+    suggest(home, { source: `${d2.link}#line=3`, change: { do: "fact", kind: "role", name: role, employer: firm, from: String(2010 + p), to: String(2011 + p) }, passage: `Rank: ${role} (${2010 + p} to ${2011 + p}) for ${firm}.`, place: "line 3" });
+    await runAuto(home, { level: "careful", open: true });
+  }
+  setAuto(home, { enabled: false }, { open: true });
+}
+
 // "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.
 if (scenario === "voice") {
   const voice = openVoice(home);
@@ -639,6 +800,162 @@ if (scenario === "release-b") {
   saveModel(home, { provider: "address", model: "made-up-career-reader", address: readerAddress });
 }
 
+// "reading": own twin for rt-74 E2E with made-up papers across kinds, a close version,
+// a held personal paper, a cert without paper, a cert whose paper is held, and a stand-in
+// reader that delays briefly so tests can observe running -> stop -> go on -> done.
+if (scenario === "reading") {
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Nadia Okafor"]));
+  initDb.close();
+
+  const resumeBase = [
+    "Nadia Okafor",
+    "Work Experience",
+    "Lead ceramicist at Cedar Kiln Studio from 2019-03 to 2024-06.",
+    "Managed gas and wood kiln firings, formulated stoneware glazes, taught weekend glazing classes, ordered clay bodies from Harbour Clay Works, and kept weekly firing logs for every stoneware and porcelain batch across the studio workshop.",
+  ].join("\n");
+  const resumeLong = [
+    resumeBase,
+    "Press assistant at North Quay Press from 2016-01 to 2019-02.",
+    "Set lead type, balanced ink rollers, and maintained the flatbed proof press for harbour timetables and coastal almanacs.",
+  ].join("\n");
+
+  const resumeDoc = addDocument(home, { name: "nadia-resume-2025.txt", text: resumeLong });
+  addDocument(home, { name: "nadia-resume-short.txt", text: resumeBase });
+  const siteDoc = addDocument(home, {
+    name: "nadia-studio-page.txt",
+    text: "Cedar Kiln Studio portfolio page showing stoneware bowls and glaze chemistry notes.",
+  });
+  addDocument(home, {
+    name: "glaze-notes.txt",
+    text: "Mixed iron slip and ash glaze for the winter kiln firing at Cedar Kiln Studio.",
+  });
+  addDocument(home, {
+    name: "workshop-memo.txt",
+    text: "Repaired the pugmill belt and logged stoneware shrinkage measurements.",
+  });
+  const heldPersonal = addDocument(home, {
+    name: "nadia-private-diary.txt",
+    text: "SECRET_HELD_WORD_42 private personal diary entry never sent to model.",
+  });
+  const heldCert = addDocument(home, {
+    name: "kiln-inspection-cert.pdf",
+    text: "Kiln Guild certifies Nadia Okafor in Kiln inspection. SECRET_CERT_WORD_99.",
+  });
+
+  // Mark siteDoc as a saved website page so "Your website" shows 1 in.
+  fs.writeFileSync(
+    path.join(home, "hardly-shown.json"),
+    `${JSON.stringify({ public: { [siteDoc.link]: "site" }, skip: [] }, null, 2)}\n`,
+  );
+
+  // Two certificates: one without paper on file, one whose paper is held.
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const harbour = upsertCareerNode({ kind: "certification", name: "Harbour safety", attributes: { issuer: "Harbour Guild" }, confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: harbour.id }, { sourceKind: "document", source: resumeDoc.link, passage: "Harbour safety" }, at);
+  const kiln = upsertCareerNode({ kind: "certification", name: "Kiln inspection", attributes: { issuer: "Kiln Guild" }, confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: kiln.id }, { sourceKind: "document", source: resumeDoc.link, passage: "Kiln inspection" }, at);
+  addCareerEvidence({ nodeId: kiln.id }, { sourceKind: "document", source: heldCert.link, passage: "Kiln Guild certifies Nadia Okafor in Kiln inspection." }, at);
+  db.close();
+
+  await checkPapers(home, { now: "2027-01-04T12:00:00Z" });
+  const holdDb = new DatabaseSync(twinDbPath(home));
+  const markHeld = holdDb.prepare(
+    `INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (?, 'held', 'owner', '2027-01-04T12:00:00Z')`,
+  );
+  markHeld.run(heldPersonal.id);
+  markHeld.run(heldCert.id);
+  holdDb.close();
+
+  const extractPrompt = (messages: unknown): string => {
+    if (!Array.isArray(messages)) return "";
+    return messages
+      .map((m) => {
+        const content = (m as { content?: unknown })?.content;
+        if (typeof content === "string") return content;
+        if (Array.isArray(content)) return content.map((part) => (typeof (part as { text?: unknown })?.text === "string" ? (part as { text: string }).text : "")).join("\n");
+        return "";
+      })
+      .join("\n");
+  };
+
+  reader = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+      res.statusCode = 404;
+      res.end("{}");
+      return;
+    }
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => (body += chunk));
+    req.on("end", () => {
+      const prompt = extractPrompt((JSON.parse(body) as { messages?: unknown }).messages);
+      if (prompt.includes("SECRET_HELD_WORD_42") || prompt.includes("SECRET_CERT_WORD_99")) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: "Held paper leaked to model" }));
+        return;
+      }
+      const suggestions: Array<Record<string, unknown>> = [];
+      if (prompt.includes("Lead ceramicist at Cedar Kiln Studio")) {
+        suggestions.push(
+          {
+            kind: "role",
+            name: "Lead ceramicist",
+            employer: "Cedar Kiln Studio",
+            from: "2019-03",
+            to: "2024-06",
+            passage: "Lead ceramicist at Cedar Kiln Studio from 2019-03 to 2024-06.",
+          },
+          {
+            kind: "skill",
+            name: "Stoneware glazes",
+            passage: "Managed gas and wood kiln firings, formulated stoneware glazes",
+          },
+        );
+      } else if (prompt.includes("glaze chemistry")) {
+        suggestions.push({
+          kind: "skill",
+          name: "Glaze chemistry",
+          passage: "Cedar Kiln Studio portfolio page showing stoneware bowls and glaze chemistry notes.",
+        });
+      } else if (prompt.includes("iron slip")) {
+        suggestions.push({
+          kind: "skill",
+          name: "Ash glaze",
+          passage: "Mixed iron slip and ash glaze for the winter kiln firing at Cedar Kiln Studio.",
+        });
+      } else if (prompt.includes("pugmill belt")) {
+        suggestions.push({
+          kind: "skill",
+          name: "Kiln maintenance",
+          passage: "Repaired the pugmill belt and logged stoneware shrinkage measurements.",
+        });
+      }
+      const content = prompt.includes("You read a document") ? JSON.stringify({ suggestions, ties: [] }) : "OK";
+      const timer = setTimeout(() => {
+        if (res.writableEnded) return;
+        res.end(
+          JSON.stringify({
+            id: "made-up-reading",
+            object: "chat.completion",
+            created: 0,
+            model: "made-up-reader",
+            choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          }),
+        );
+      }, 900);
+      res.on("close", () => {
+        if (!res.writableEnded) clearTimeout(timer);
+      });
+    });
+  });
+  readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
+  saveModel(home, { provider: "address", model: "made-up-reader", address: readerAddress });
+}
+
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.
 const noHeimdall = http.createServer();
 const heimdallPort = await listen(noHeimdall);
@@ -660,7 +977,7 @@ if (scenario === "desktop") {
     return home;
   });
 }
-const server = await startServer({ desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
+const server = await startServer({ desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}) })}\n`);
 
 const stop = async () => {

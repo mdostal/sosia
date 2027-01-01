@@ -39,10 +39,13 @@ import {
 /** Ephemeral UI state for a paper's hold control. Never stored on disk. */
 export type HoldNow = null | "saving" | "slow" | "held" | "free" | "failed";
 
+/** Where a hold/release write was triggered so its inline status/error stays beside that control. */
+export type HoldWhere = "held" | "added" | "panel" | "read-goes" | "read-held";
+
 export interface HoldOverride {
   hold: Hold;
   now: HoldNow;
-  loudWhere: "held" | "added" | "panel" | null;
+  loudWhere: HoldWhere | null;
 }
 
 const SLOW_MS = 240;
@@ -214,8 +217,8 @@ export interface PaperHoldStore {
   liveAlert: string;
   holdFor: (link: string, fallback: Hold) => Hold;
   nowFor: (link: string) => HoldNow;
-  loudFor: (link: string, where: "held" | "added" | "panel") => boolean;
-  toggle: (id: number, name: string, current: Hold, where: "held" | "added" | "panel") => Promise<void>;
+  loudFor: (link: string, where: HoldWhere) => boolean;
+  toggle: (id: number, name: string, current: Hold, where: HoldWhere) => Promise<void>;
   syncFromPanel: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void;
   loadMore: () => Promise<string | null>;
   retryList: () => Promise<boolean>;
@@ -319,7 +322,7 @@ export function usePaperHolds({
   );
   const nowFor = useCallback((link: string): HoldNow => overrides.get(link)?.now ?? null, [overrides]);
   const loudFor = useCallback(
-    (link: string, where: "held" | "added" | "panel"): boolean => overrides.get(link)?.loudWhere === where,
+    (link: string, where: HoldWhere): boolean => overrides.get(link)?.loudWhere === where,
     [overrides],
   );
 
@@ -331,7 +334,7 @@ export function usePaperHolds({
   }, []);
 
   const toggle = useCallback(
-    async (id: number, name: string, current: Hold, where: "held" | "added" | "panel") => {
+    async (id: number, name: string, current: Hold, where: HoldWhere) => {
       const link = `sosia:document/${id}`;
       if (busyLinks.current.has(link)) return;
       if (Date.now() < (cooldownUntil.current.get(link) ?? 0)) return;

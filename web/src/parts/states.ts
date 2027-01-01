@@ -1,4 +1,5 @@
 import type { Hold, HoldReason } from "../api/papers.ts";
+import type { ReadingSourceKind, ReadingStopCode, SourceKindId } from "../api/reading.ts";
 
 // The words for every shared state (ap-01, .pHive/design/app-look/11-states.html).
 // Each one says what happened and what to do. Unknown is never "no".
@@ -255,3 +256,145 @@ export const holdSaid = (name: string, hold: Hold, now: "held" | "free" | "faile
       : now === "free"
         ? `Let go: ${name}. ${HOLD_BACK}`
         : "";
+
+// ---- Taken in automatically: the log and undo in Waiting (rt-28a, .pHive/design/career-automatic/brief.md).
+// Always says "pass" / "passes", never "round". No ratings here (rt-86).
+
+export const AUTO_LOG_WORDS = {
+  lead: "A quiet record of what Sosia took in because your sources agree. Nothing here asks for your yes, and nothing here counts as your yes.",
+  settingsLink: "Settings",
+  settingsFullLink: "Automatic acceptance in Settings",
+  emptyHeading: "Nothing taken in yet",
+  emptyBody: "Nothing taken in yet. It starts after your papers are read.",
+  emptySub:
+    "When your sources agree, lines taken in automatically appear here so you can inspect or undo them at any time. None of it counts as your yes.",
+  offNote: "No new passes run while it is off. Everything already taken in stays here, and stays undoable.",
+  turnOn: "Turn it back on",
+  disputed: (n: number): string =>
+    n === 1
+      ? "1 line was left for you, because sources disagree."
+      : `${n.toLocaleString("en")} lines were left for you, because sources disagree.`,
+  lookInForYou: "Look in For you",
+  undo: "Undo",
+  takeInAgain: "Take it in again",
+  undoJob: "Undo this job",
+  takeJobAgain: "Take this job in again",
+  undoPass: "Undo this pass",
+  takePassAgain: "Take this pass in again",
+  undoAll: "Undo all",
+  takeAllAgain: "Take all in again",
+  undoAllHeading: (n: number): string =>
+    `Undo all ${n.toLocaleString("en")} ${n === 1 ? "line" : "lines"} taken in automatically?`,
+  undoAllBody:
+    "They go back to waiting for your yes, and later passes will not take them in again unless you say so. Lines you confirmed or changed stay as you left them.",
+  undoAllConfirm: (n: number): string => `Yes, undo all ${n.toLocaleString("en")}`,
+  cancel: "Cancel",
+  stop: "Stop",
+  goOn: (left: number): string => `Go on (${left.toLocaleString("en")} left)`,
+  takeAgainCount: (n: number): string => `Take the ${n.toLocaleString("en")} in again`,
+  undoRunningHeading: (done: number, total: number): string =>
+    `Undoing: ${done.toLocaleString("en")} of ${total.toLocaleString("en")}`,
+  undoRunningLead: "Running in steps of 50. You can stop at any time; what is already undone stays undone.",
+  undoStoppedHeading: (done: number, total: number): string =>
+    `Stopped at ${done.toLocaleString("en")} of ${total.toLocaleString("en")}`,
+  undoStoppedLead: (done: number, left: number): string =>
+    `${done.toLocaleString("en")} undone, ${left.toLocaleString("en")} as before.`,
+  keptHeading: (undone: number, kept: number): string =>
+    `${undone.toLocaleString("en")} undone. ${kept.toLocaleString("en")} stayed, because you worked on ${kept === 1 ? "it" : "them"}.`,
+  keptBody: "What you confirmed or changed stays as you left it.",
+  keptByYou: "Kept — you worked on it",
+  againHeading: (taken: number, leftOut: number): string =>
+    `${taken.toLocaleString("en")} taken in again. ${leftOut.toLocaleString("en")} left out.`,
+  againBody: "These were left out because something changed since the pass:",
+  undone: "Undone.",
+  oneSourceNow: "rests on one source now",
+  heldLine: "A line from a held source",
+  heldUndoneNote: "Undone — from a held source",
+  undoFailedTitle: "Could not undo that line.",
+  undoFailedBody: "Nothing was changed. The line stays as it was.",
+  againFailedTitle: "Could not take that line in again.",
+  againFailedBody: "Nothing was changed. The line stays undone.",
+  loadFailed: "Sosia could not read the automatic log just now.",
+  tryAgain: "Try again",
+  showMoreLines: "Show more",
+  earlierPasses: (n: number): string => `Earlier passes (${n.toLocaleString("en")} more)`,
+  jobSub: (count: number, minSources: number): string =>
+    `${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"} · ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
+  jobClosedLabel: (name: string, count: number, minSources: number): string =>
+    `${name}, ${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}, ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
+};
+
+// ---- Reading all papers (rt-74, .pHive/design/career-reading/brief.md).
+// One words module for Add (Read my papers) and Home (the one line).
+
+export const SOURCE_KIND_LABELS: Readonly<Record<SourceKindId, string>> = {
+  resumes: "Resumes",
+  linkedin: "LinkedIn export",
+  site: "Your website",
+  certificates: "Certificates",
+  said: "What you said",
+  notes: "Notes and other papers",
+};
+
+export const READ_SHUT_NOTE = "What was found waits with ?. One yes on the card of a job takes that job. There is no hurry.";
+export const READ_TIME_AFTER_FIVE = "How long it takes can be said after five papers.";
+export const READ_LEAVE_NOTE = "You can leave this page. Reading goes on in the background.";
+export const READ_RESTARTED_NOTE = "Went on by itself after Sosia restarted.";
+export const READ_CERT_NO_PAPER = "The certificate itself is not on file.";
+export const READ_CERT_HELD = "held, not shown";
+export const READ_SITE_ADD_NOTE = "Add another page by its address.";
+export const READ_MIRROR_HEAD = "Your twin is a copy from GigRadar.";
+export const READ_MIRROR_BODY = "Reading is done on your own twin; make this one your own in Settings first.";
+export const READ_LOAD_FAILED = "Sosia could not look at your papers.";
+export const READ_START_FAILED = "Sosia could not start reading.";
+export const READ_STOP_FAILED = "Sosia could not stop reading.";
+export const READ_CLOSE_OFFERED = (ofName: string): string => `Offered, not read. Close to ${ofName}, which is longer.`;
+
+export function readPlural(count: number, one: string, many = `${one}s`): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
+}
+
+export function readKindSummary(kind: ReadingSourceKind): string {
+  if (kind.in === 0) return "not added yet";
+  if (kind.byLine) {
+    return `${readPlural(kind.in, "piece")} in, taken in line by line`;
+  }
+  const unit = kind.id === "site" ? (kind.in === 1 ? "page in" : "pages in") : "in";
+  const parts: string[] = [];
+  if (kind.read === 0) {
+    parts.push(`${kind.in.toLocaleString("en")} ${unit}, none read`);
+  } else if (kind.notRead === 0 && kind.held === 0 && kind.close === 0) {
+    parts.push(`${kind.in.toLocaleString("en")} ${unit}, all read`);
+  } else {
+    parts.push(`${kind.in.toLocaleString("en")} ${unit}, ${kind.read.toLocaleString("en")} read`);
+  }
+  if (kind.held > 0) parts.push(`${kind.held.toLocaleString("en")} held`);
+  if (kind.close > 0) parts.push(`${kind.close.toLocaleString("en")} close ${kind.close === 1 ? "version" : "versions"}`);
+  return parts.join(", ");
+}
+
+export function readTimeLeft(ms: number): string {
+  const mins = Math.round(ms / 60_000);
+  if (mins <= 1) return "Less than a minute left";
+  if (mins < 60) return `About ${mins} minutes left`;
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (rem < 10) return hours === 1 ? "About an hour left" : `About ${hours} hours left`;
+  return `About ${hours} h ${rem} min left`;
+}
+
+export function readClockTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "later";
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+export function readStopHeading(code: ReadingStopCode | null, who: string | null): string {
+  const label = who ?? "your model";
+  if (code === "not_signed_in") return `Sign in to ${label}`;
+  if (code === "bad_key") return `Check the key for ${label}`;
+  if (code === "offline") return `Cannot reach ${label}`;
+  if (code === "model_not_running" || code === "unknown_model") return `${who ? label : "Your model"} is not running`;
+  if (code === "no_model") return "Choose a model before reading";
+  return "Reading stopped";
+}

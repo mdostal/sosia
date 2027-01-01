@@ -22,7 +22,9 @@ import {
 } from "../api.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { CARD_WORDS, oneSourceLinkWords } from "../parts/card-words.ts";
-import { openHref, recordHref } from "../route.ts";
+import { openHref, recordHref, waitingAutoHref } from "../route.ts";
+import type { AutoLog as AutoLogData } from "../api/passes.ts";
+import { AutoLog } from "../parts/AutoLog.tsx";
 import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
@@ -166,7 +168,21 @@ export function failure(error: unknown): string {
   return "Sosia could not save that. Nothing was changed.";
 }
 
-export function Waiting({ card = null, onSessionEnded }: { card?: number | null; onSessionEnded: () => void }) {
+export function Waiting({
+  card = null,
+  tab = null,
+  onSessionEnded,
+}: {
+  card?: number | null;
+  tab?: "auto" | null;
+  onSessionEnded: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState<"for-you" | "auto">(tab === "auto" ? "auto" : "for-you");
+  const [hasAutoTab, setHasAutoTab] = useState<boolean>(tab === "auto");
+  const [autoInitial, setAutoInitial] = useState<AutoLogData | null>(null);
+  const prevTabProp = useRef<"auto" | null>(tab);
+  const tabForYouRef = useRef<HTMLButtonElement>(null);
+  const tabAutoRef = useRef<HTMLButtonElement>(null);
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [open, setOpen] = useState<string | null>(null);
   const [decided, setDecided] = useState<Record<number, Decided>>({});
@@ -243,13 +259,30 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
         }
       };
 
-      const [facts, suggestions, initialCards, linked] = await Promise.all([
+      const fetchAutoLog = async (): Promise<{ available: boolean; data: AutoLogData | null }> => {
+        try {
+          const data = await get<AutoLogData>("/api/auto", { limit: 50 });
+          return { available: true, data };
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "session_ended") throw error;
+          if (error instanceof ApiError && error.status === 404) {
+            return { available: tab === "auto", data: null };
+          }
+          return { available: true, data: null };
+        }
+      };
+
+      const [facts, suggestions, initialCards, linked, autoRes] = await Promise.all([
         get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT }),
         get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT }),
         fetchInitialCards(),
         fetchSingleCard(),
+        fetchAutoLog(),
       ]);
       if (!live) return;
+
+      setHasAutoTab(autoRes.available || tab === "auto");
+      setAutoInitial(autoRes.data);
 
       let shownCards = initialCards.cards.slice(0, 3);
       let hasMore = initialCards.more || initialCards.cards.length > 3;
@@ -287,6 +320,52 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
       live = false;
     };
   }, [card, onSessionEnded]);
+
+  useEffect(() => {
+    if (prevTabProp.current === tab) return;
+    prevTabProp.current = tab;
+    if (tab === "auto") {
+      setHasAutoTab(true);
+      setActiveTab("auto");
+    } else {
+      setActiveTab("for-you");
+    }
+  }, [tab]);
+
+  const pickTab = useCallback((next: "for-you" | "auto", focusTab = false) => {
+    setActiveTab(next);
+    if (typeof window !== "undefined") {
+      const targetHash = next === "auto" ? waitingAutoHref() : "#/waiting";
+      if (window.location.hash !== targetHash) {
+        try {
+          window.history.replaceState(null, "", targetHash);
+        } catch {
+          // ignore history restrictions in non-standard test environments
+        }
+      }
+    }
+    if (focusTab) {
+      queueMicrotask(() => {
+        (next === "auto" ? tabAutoRef.current : tabForYouRef.current)?.focus();
+      });
+    }
+  }, []);
+
+  const onTabKeys = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        pickTab(activeTab === "for-you" ? "auto" : "for-you", true);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        pickTab("for-you", true);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        pickTab("auto", true);
+      }
+    },
+    [activeTab, pickTab],
+  );
 
   useEffect(() => {
     if (loaded.state !== "ready" || !pendingCardFocus.current) return;
@@ -544,11 +623,12 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
   const nothingToAsk = loaded.state === "ready" && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
   const twinScope = loaded.state === "ready" ? (loaded.twin.twinId ?? (loaded.demo ? "demo" : loaded.twin.mode)) : "own";
   const cardStoragePrefix = `sosia-card-ticks:${twinScope}:`;
+  const forYouCount = left > 0 ? left : careerCards.reduce((sum, slot) => sum + slot.card.lines.length, 0);
 
   return (
     <>
       <h1 ref={top} tabIndex={-1}>
-        {title(loaded, left, careerCards.length)}
+        {loaded.state === "ready" && activeTab === "auto" ? "Waiting" : title(loaded, left, careerCards.length)}
       </h1>
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "none" && <State kind="no_twin" />}
@@ -560,10 +640,79 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
       )}
       {loaded.state === "ready" && (
         <div className="waiting-page mo-appear">
-          {mirror && <State kind="mirror" />}
+          {mirror && activeTab === "for-you" && <State kind="mirror" />}
+          {mirror && activeTab === "auto" && (
+            <div className="auto-copy" role="note">
+              This twin is a copy of what GigRadar holds, so nothing can be undone here. Make it your own first, in{" "}
+              <a className="lk" href="#/settings">
+                Settings
+              </a>
+              .
+            </div>
+          )}
           <p role="status" className="visually-hidden">
             {news}
           </p>
+          {hasAutoTab && (
+            <div className="wait-tabs" role="tablist" aria-label="Waiting">
+              <button
+                ref={tabForYouRef}
+                type="button"
+                role="tab"
+                id="tab-for-you"
+                className="wait-tab"
+                aria-selected={activeTab === "for-you"}
+                aria-controls="panel-for-you"
+                tabIndex={activeTab === "for-you" ? 0 : -1}
+                onClick={() => pickTab("for-you")}
+                onKeyDown={onTabKeys}
+              >
+                {forYouCount > 0 ? (
+                  <>
+                    <span aria-hidden="true">For you</span>
+                    <span className="count" aria-hidden="true">
+                      {forYouCount.toLocaleString("en")}
+                    </span>
+                    <span className="visually-hidden">
+                      For you, {forYouCount.toLocaleString("en")} waiting for your yes
+                    </span>
+                  </>
+                ) : (
+                  "For you"
+                )}
+              </button>
+              <button
+                ref={tabAutoRef}
+                type="button"
+                role="tab"
+                id="tab-auto"
+                className="wait-tab"
+                aria-selected={activeTab === "auto"}
+                aria-controls="panel-auto"
+                tabIndex={activeTab === "auto" ? 0 : -1}
+                onClick={() => pickTab("auto")}
+                onKeyDown={onTabKeys}
+              >
+                Taken in automatically
+              </button>
+            </div>
+          )}
+          {activeTab === "auto" ? (
+            <div id="panel-auto" role="tabpanel" aria-labelledby="tab-auto">
+              <AutoLog
+                initial={autoInitial}
+                mirror={mirror}
+                onOpenSource={onOpen}
+                onJumpForYou={() => pickTab("for-you", true)}
+                onSessionEnded={onSessionEnded}
+              />
+            </div>
+          ) : (
+            <div
+              id={hasAutoTab ? "panel-for-you" : undefined}
+              role={hasAutoTab ? "tabpanel" : undefined}
+              aria-labelledby={hasAutoTab ? "tab-for-you" : undefined}
+            >
           {hasJobCardsSection && (
             <section className="wait-cards" aria-label="Job cards">
               {answeredMeanwhile && (
@@ -789,6 +938,8 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
           {moreError && <p role="alert">{moreError}</p>}
           {(loaded.facts.next || loaded.suggestions.next) && <button type="button" className="btn" disabled={loadingMore} onClick={showMore}>{loadingMore ? "Loading…" : "Show more"}</button>}
           <FromWebsite onSessionEnded={onSessionEnded} />
+            </div>
+          )}
         </div>
       )}
       {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}

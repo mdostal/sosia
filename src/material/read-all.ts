@@ -182,6 +182,7 @@ export interface ReadPaperEvent {
   kind: "read" | "unclear" | "failed" | "held" | "unlooked" | "gone";
   id: number;
   questions: number;
+  reason?: string;
 }
 
 export interface ReadAllOptions {
@@ -191,6 +192,7 @@ export interface ReadAllOptions {
   onProgress?: (report: Readonly<ReadAllReport>) => void;
   /** Internal hooks used by `reading.ts`. */
   onPlan?: (plan: Readonly<ReadPlan>) => void;
+  onPaperStart?: (paper: Readonly<WaitingPaper>) => void;
   onPaper?: (event: ReadPaperEvent, report: Readonly<ReadAllReport>) => void;
   onStop?: (code: ModelErrorCode | null, message: string) => void;
   by?: ReadingBy;
@@ -448,6 +450,7 @@ export async function readAll(home: string, reader: ModelClient | null, opts: Re
             opts.onProgress?.(report);
             continue;
           }
+          opts.onPaperStart?.(one);
           const outcome = await readDocument(home, one.id, reader, { signal, ...(opts.now ? { now: opts.now } : {}) });
           failsInARow = 0;
           report.suggested += outcome.suggestions.length;
@@ -455,7 +458,7 @@ export async function readAll(home: string, reader: ModelClient | null, opts: Re
           report.dropped += outcome.dropped;
           if (outcome.unreadable) {
             report.unclear += 1;
-            opts.onPaper?.({ kind: "unclear", id: one.id, questions: one.questions }, report);
+            opts.onPaper?.({ kind: "unclear", id: one.id, questions: one.questions, reason: "The answer could not be used." }, report);
           } else {
             report.read += 1;
             report.left -= 1;
@@ -484,7 +487,8 @@ export async function readAll(home: string, reader: ModelClient | null, opts: Re
           }
           report.failed += 1;
           failsInARow += 1;
-          opts.onPaper?.({ kind: "failed", id: one.id, questions: one.questions }, report);
+          const reason = error instanceof BusyError ? "Your twin was busy with a backup at that moment." : error.message;
+          opts.onPaper?.({ kind: "failed", id: one.id, questions: one.questions, reason }, report);
           if ((error instanceof ModelError && STOPS.has(error.code)) || failsInARow >= FAILS_IN_A_ROW) {
             recordStop(error instanceof ModelError ? error.code : null, error.message);
             halt.abort();
