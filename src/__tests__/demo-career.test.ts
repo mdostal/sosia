@@ -78,6 +78,8 @@ const PLAIN_COUNTS = {
   held_evidence: 2,
   held_recordings: 2,
   interviews: 0,
+  // Format 11 added this one, empty.
+  joins: 0,
   // Format 10 added these four, empty.
   owner_yes: 4,
   paper_holds: 0,
