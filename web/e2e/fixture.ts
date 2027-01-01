@@ -15,6 +15,8 @@ export interface Served {
   demoHome: string;
   /** "journey" only: the stand-in reader's address, in OpenAI's format. */
   readerAddress?: string;
+  /** "release-d" only: expected number of free non-close papers read on the rich career. */
+  expectedRead?: number;
 }
 
 const SERVE = fileURLToPath(new URL("./serve.ts", import.meta.url));

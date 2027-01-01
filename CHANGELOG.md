@@ -1,5 +1,15 @@
 # What changed
 
+## 0.16.0: reading your papers and automatic passes
+
+- **Read my papers** on Add lets your chosen model read every unread, unheld paper in one background run, with a quiet one-line status on Home; you can stop and continue at any time, shorter close versions are offered separately, and held papers (health, legal, tax, confidential, or someone else's writing) are never sent.
+- Automatic passes are on by default at **Careful** (Settings → Take in automatically, or `sosia auto`): after reading your papers or when turned back on, Sosia takes in waiting lines where at least two distinct sources agree and none disagrees, leaving open dates open and held papers untouched. Switch it off in Settings (or `sosia auto off`) to stop new passes at once, or switch to **Wide** after previewing what more it would take.
+- Nothing taken in automatically counts as your yes: every taken-in line carries the half-square mark and stands in **Waiting → Taken in automatically**, where you can undo one line, one job, one pass, or **Undo all**, and restore an undo with **Take it in again**.
+- LinkedIn positions and volunteering now keep title and employer apart so they meet the same job from your resume, and `Projects.csv` comes in as projects with their dates; older glued role names match without renaming what is on file.
+- Certificates detect their backing paper and group newer versions of the same certificate together, and structured lines in Markdown notes (`Used: <skill> at <employer>`, `Skills at <employer>: ...`, or `Skills: ...` under an employer or role heading) now suggest skill ties.
+- Below Timeline, **Not tied to any work** (alongside undated work, repository-only projects, and undated moments) gives every skill, certificate, client, and project without a tie a visible place so nothing falls between screens.
+- Two spellings of a technology are still two rows of their own rather than silently merged, and today's job bars on Timeline have no explanation box yet.
+
 ## 0.15.0: job cards in Waiting
 
 - Waiting now shows waiting work as job cards — grouped by employer, certificate giver, or "No employer named", up to three cards at a time — with numbered sources in the margin, undisputed lines pre-ticked (including single-source lines marked "one source so far"), disputed lines asking inline ("Which one is right?"), one Yes button per card with Undo until you leave the page, and unticked lines staying waiting rather than becoming a no.

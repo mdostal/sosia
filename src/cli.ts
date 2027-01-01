@@ -5,6 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
+import { AUTO_LEVELS, autoLog, type AutoLevel, lookAuto, runAuto, setAuto, takeAgain, undoAuto } from "./auto-accept.ts";
 import { LEFT_OUT, makeBackup, restoreBackup, unfinishedRestores } from "./backup.ts";
 import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
@@ -54,6 +55,9 @@ sosia writing status
 sosia writing list       every piece, with its link (sosia:writing/<n>), not its words
 sosia forget <link> [--yes]   says what goes with a document, recording or piece of writing; --yes removes it from
                          the record, the index, the files, the chats, the training set and this folder's backups, and keeps it out
+sosia auto look [--level careful|wide] | log   what automatic acceptance would take in, or its switch and what it took in; stores nothing
+sosia auto on | off | run [--level careful|wide]   turn automatic acceptance on or off, or run one pass
+sosia auto undo | again --line <id> | --pass <id> | --all   take back what a pass took in, or take it in again
 sosia voice cards add <file>   reads a deck of cards once (as training/voice.py cards writes it), prints counts only,
                          and deletes the file once voice.db has it
 sosia public             what a public copy would hold, what stays out, the other people it names, and how each copy made stands
@@ -269,7 +273,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, "gigradar-never-asked": { type: "boolean" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, max: { type: "string" }, share: { type: "boolean" }, copies: { type: "string", multiple: true }, corrections: { type: "string", multiple: true }, keep: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, "gigradar-never-asked": { type: "boolean" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, max: { type: "string" }, share: { type: "boolean" }, copies: { type: "string", multiple: true }, corrections: { type: "string", multiple: true }, keep: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" }, level: { type: "string" }, line: { type: "string" }, pass: { type: "string" }, all: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (values.help) return usageFor(command);
   if (command === "demo") {
@@ -355,6 +359,24 @@ async function main(): Promise<unknown> {
     // Said first, done only with --yes: forgetting cannot be undone.
     if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
     return { goes: forget(home, rest[0]), forgotten: true };
+  }
+  if (command === "auto") {
+    const [what] = rest, level = values.level as AutoLevel | undefined;
+    if (level !== undefined && !AUTO_LEVELS.includes(level)) throw new Error("--level is careful or wide");
+    const at = level ? { level } : {};
+    if (what === "look") return lookAuto(home, level);
+    if (what === "log") { const db = openTwin(home); try { return autoLog(db); } finally { db.close(); } }
+    if (what === "on") {
+      const settings = setAuto(home, { enabled: true, ...at });
+      const pass = await runAuto(home, at);
+      return { ...settings, pass };
+    }
+    if (what === "off") return setAuto(home, { enabled: false, ...at });
+    if (what === "run") return runAuto(home, at);
+    const id = values.line ?? values.pass;
+    if ((what !== "undo" && what !== "again") || [values.line, values.pass, values.all].filter((one) => one !== undefined).length !== 1 || (id !== undefined && !/^[1-9]\d*$/.test(id))) throw new Error(usageFor("auto"));
+    const which = values.all ? { all: true as const } : values.line ? { line: Number(id) } : { pass: Number(id) };
+    return what === "undo" ? undoAuto(home, which) : takeAgain(home, which);
   }
   if (command === "public") return publicCopy(home, rest, values.to);
   if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false, values.backup, values.gigradar, values["gigradar-never-asked"]);

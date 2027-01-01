@@ -244,7 +244,7 @@ describe("format 8 -> format 10 upgrade and way back", () => {
 describe("release 0.14.0 and current release words and version", () => {
   it("passes scripts/release plain-words and version checks", () => {
     const version = installedVersion();
-    expect(version).toBe("0.15.0");
+    expect(version).toBe("0.16.0");
 
     const webPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "web", "package.json"), "utf8")) as { version: string };
     expect(webPkg.version).toBe(version);
@@ -266,7 +266,7 @@ describe("release 0.14.0 and current release words and version", () => {
 
     // Commits with feat!: mark a breaking release; feat: marks an easy (non-breaking) release.
     expect(describeCommits(["feat!: release 0.14.0, what you worked with"]).kind).toBe("breaking");
-    expect(describeCommits(["feat: release 0.15.0, job cards in Waiting"]).kind).toBe("easy");
+    expect(describeCommits(["feat: release 0.16.0, reading your papers and automatic passes"]).kind).toBe("easy");
 
     // Required owner-facing statements for 0.14.0.
     const breaksText = (words014.breaks as string[]).join(" ");
@@ -277,7 +277,7 @@ describe("release 0.14.0 and current release words and version", () => {
     const all014Text = [words014.summary as string, ...(words014.changes as string[]), ...(words014.breaks as string[])].join(" ");
     expect(all014Text).toMatch(/cannot be answered yet.*not even with a no/i);
 
-    // Current release (0.15.0, non-breaking minor) notes pass plain-words with empty breaks.
+    // Current release (0.16.0, non-breaking minor) notes pass plain-words with empty breaks.
     const wordsNowPath = path.join(ROOT, "docs", "releases", `${version}.json`);
     expect(fs.existsSync(wordsNowPath), `missing ${wordsNowPath}`).toBe(true);
     const wordsNow = JSON.parse(fs.readFileSync(wordsNowPath, "utf8")) as { summary: unknown; changes: unknown; breaks: unknown };

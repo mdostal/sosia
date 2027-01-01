@@ -54,8 +54,8 @@ function sameTables(home: string, before: Map<string, string>): void {
   const after = tables(home);
   const names = [...new Set([...before.keys(), ...after.keys()])].sort();
   const moved = names.filter((name) => before.get(name) !== after.get(name));
-  // reindex rewrites FTS segment pages; the words in find_index match.
-  expect(moved.filter((name) => name !== "find_index_data" && name !== "find_index_idx")).toEqual([]);
+  // reindex rewrites FTS segment pages; the words in find_index match. Taking back an owner yes records `undone` (rt-67).
+  expect(moved.filter((name) => name !== "find_index_data" && name !== "find_index_idx" && name !== "undone")).toEqual([]);
 }
 
 const levelOf = (home: string, name: string): Level | null => {

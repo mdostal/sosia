@@ -1,10 +1,14 @@
-// Matching is centralized here. Titles are words, never parsed for an employer.
+// Matching is centralized here. Titles are words, except the one glued-title
+// rule for older LinkedIn roles ("<title> at <employer>" on the last whole-word
+// "at"): it matches a role with that title and employer only when one is on
+// file or waits, never renames any fact on file, and never guesses.
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { careerNodeKey } from './graph/index.ts';
 import { datesOf, readWrittenDate } from './graph/dates.ts';
 import { certificateKey, certificateNameKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
-import { sameTie, type Tie } from './ties.ts';
+import { sameTie, tieKey, type Tie } from './ties.ts';
 import { edgesShown } from './state.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
@@ -27,6 +31,42 @@ export function normalizedDates(change: Change): Change {
     }
     return result;
 }
+const GLUED_AT = /(?<=\s)at(?=\s)/gi;
+/**
+ * Splits an older glued role name ("<title> at <employer>") on the last whole-word
+ * "at" surrounded by whitespace. Only used when a matching role/employer is on file
+ * or waits — never to invent an employer or rename a fact.
+ */
+export function splitGluedRole(name: string): { title: string; employer: string } | null {
+    const trimmed = name.trim();
+    if (trimmed.length < 6)
+        return null;
+    let lastAt = -1;
+    for (const match of trimmed.matchAll(GLUED_AT))
+        lastAt = match.index!;
+    if (lastAt < 0)
+        return null;
+    const title = trimmed.slice(0, lastAt).trim();
+    const employer = trimmed.slice(lastAt + 2).trim();
+    return title && employer ? { title, employer } : null;
+}
+export function gluedRoleIdentity(change: Change, facts?: FactIdentities): Identity | null {
+    if (change.kind !== 'role' || (change.do === 'fact' && change.employer))
+        return null;
+    const parts = splitGluedRole(change.name);
+    if (!parts)
+        return null;
+    const key = careerNodeKey('role', parts.title);
+    const rawEmployer = careerNodeKey('employer', parts.employer);
+    if (!key || !rawEmployer)
+        return null;
+    return {
+        kind: 'role',
+        key,
+        employer: facts?.employerKeys.get(rawEmployer) ?? rawEmployer,
+        start: change.do === 'fact' ? (normalizedDates(change) as typeof change).from ?? null : null,
+    };
+}
 export function suggestionIdentity(change: Change, facts?: FactIdentities): Identity {
     const employer = change.do === 'fact' && SCOPED.has(change.kind) ? change.employer : undefined;
     const key = employer ? careerNodeKey('employer', employer) : null;
@@ -34,6 +74,40 @@ export function suggestionIdentity(change: Change, facts?: FactIdentities): Iden
 }
 export const identityKey = (id: Identity): string => JSON.stringify([id.kind, id.key, id.employer, id.start]);
 export const suggestionKey = (change: Change, facts?: FactIdentities): string => identityKey(suggestionIdentity(change, facts));
+/**
+ * One-way print of what a suggestion says (kind and folded names only, never a plain name or source).
+ * Stored in `undone.print` (D51, D52, rt-67). Stable across employer creation; aliases, glued roles
+ * and undated ties are matched alongside this print via `saysTheSame` / `sameTie` (D82).
+ */
+export function undonePrint(change: Change): string {
+    let payload: unknown;
+    switch (change.do) {
+        case 'tie':
+            payload = ['tie', tieKey(change)];
+            break;
+        case 'fact':
+            if (change.kind === 'certification') {
+                payload = ['fact', 'certification', certificateKey(normalizedDates(change) as Extract<Change, { do: 'fact' }>)];
+            } else {
+                const id = suggestionIdentity(change);
+                payload = ['fact', id.kind, id.key, id.employer, id.start];
+            }
+            break;
+        case 'level':
+            payload = ['level', change.kind, careerNodeKey(change.kind, change.name), change.level];
+            break;
+        case 'test':
+            payload = ['test', change.kind, careerNodeKey(change.kind, change.name), change.level, change.test];
+            break;
+        case 'evidence':
+            payload = ['evidence', change.kind, careerNodeKey(change.kind, change.name), change.stance];
+            break;
+        case 'facet':
+            payload = ['facet', change.kind, careerNodeKey(change.kind, change.name), change.facet, change.value];
+            break;
+    }
+    return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
 /** The name of what a claim is about, folded as the comparisons below fold it: two claims with another one never say the same. */
 export function namedKey({ kind, name }: Change | Tie, facts: FactIdentities): string {
     const key = kind === 'certification' ? certificateNameKey(name) : careerNodeKey(kind, name);
@@ -78,6 +152,7 @@ export interface FactIdentities {
     entries: Entry[];
     byKey: Map<string, Entry[]>;
     byId: Map<number, Entry[]>;
+    gluedByKey?: Map<string, Entry[]>;
     employerKeys: Map<string, string>;
 }
 function parseAttr(raw: string): Record<string, unknown> {
@@ -109,12 +184,13 @@ export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')
         list.push(`node:${row.to_id}`);
         employers.set(row.from_id, list);
     }
-    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), employerKeys };
+    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), gluedByKey: new Map(), employerKeys };
     for (const row of rows) {
         const attr = parseAttr(row.attributes);
         const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: typeof attr.suggestionEmployer === 'string' ? attr.suggestionEmployer : undefined, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
         const storedEmployer=typeof attr.suggestionEmployerId==='number' && rows.some(n=>n.id===attr.suggestionEmployerId&&n.kind==='employer') ? `node:${attr.suggestionEmployerId}` : identity.employer;
         const scopes = SCOPED.has(row.kind) ? employers.get(row.id) ?? [storedEmployer] : [null];
+        const glued = row.kind === 'role' ? gluedRoleIdentity({ do: 'fact', kind: 'role', name: row.name }, facts) : null;
         for (const employer of new Set(scopes)) {
             const entry = { row, identity: { ...identity, employer } };
             facts.entries.push(entry);
@@ -124,6 +200,11 @@ export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')
             const key = `${identity.kind}:${identity.key}`, byKey = facts.byKey.get(key) ?? [];
             byKey.push(entry);
             facts.byKey.set(key, byKey);
+            if (glued && (employer === null || employer === glued.employer)) {
+                const gluedEntries = facts.gluedByKey!.get(glued.key) ?? [];
+                gluedEntries.push({ row, identity: { ...identity, key: glued.key, employer: glued.employer } });
+                facts.gluedByKey!.set(glued.key, gluedEntries);
+            }
         }
     }
     return facts;
@@ -160,7 +241,15 @@ export function factMatches(change: Change, facts: FactIdentities, opts: { withd
         return { sure, maybe: sure };
     }
     const wanted = suggestionIdentity(change, facts);
-    const maybe = (facts.byKey.get(`${wanted.kind}:${wanted.key}`) ?? []).filter(({ row, identity: id }) => here(row) && (!wanted.employer || !id.employer || id.employer === wanted.employer) && (!saysStart(change) || maybeSameStart(id.start, wanted.start)));
+    const direct = (facts.byKey.get(`${wanted.kind}:${wanted.key}`) ?? []).filter(({ row, identity: id }) => here(row) && (!wanted.employer || !id.employer || id.employer === wanted.employer) && (!saysStart(change) || maybeSameStart(id.start, wanted.start)));
+    const gluedOnFile = wanted.kind === 'role' && wanted.employer
+        ? (facts.gluedByKey?.get(wanted.key) ?? []).filter(({ row, identity: id }) => here(row) && id.employer === wanted.employer && (!saysStart(change) || maybeSameStart(id.start, wanted.start)))
+        : [];
+    const glued = gluedRoleIdentity(change, facts);
+    const splitOnFile = glued
+        ? (facts.byKey.get(`role:${glued.key}`) ?? []).filter(({ row, identity: id }) => here(row) && id.employer === glued.employer && (!saysStart(change) || maybeSameStart(id.start, glued.start)))
+        : [];
+    const maybe = [...direct, ...gluedOnFile, ...splitOnFile];
     const rowsOf = (entries: Entry[]): FactRow[] => [...new Map(entries.map(e => [e.row.id, e.row])).values()];
     return { sure: rowsOf(maybe.filter(e => !saysStart(change) || sameStart(e.identity.start, wanted.start))), maybe: rowsOf(maybe) };
 }
@@ -225,5 +314,102 @@ export function sameSuggestionIdentity(a: Change, b: Change, facts: FactIdentiti
     if (a.kind === 'certification' && b.kind === 'certification')
         return sameCertificate(a.do === 'fact' ? normalizedDates(a) as CertificateIdentity : { name: a.name }, b.do === 'fact' ? normalizedDates(b) as CertificateIdentity : { name: b.name });
     const x = suggestionIdentity(a, facts), y = suggestionIdentity(b, facts);
-    return x.kind === y.kind && x.key === y.key && x.employer === y.employer && (saysStart(a) && saysStart(b) ? sameStart : maybeSameStart)(x.start, y.start);
+    const startOk = saysStart(a) && saysStart(b) ? sameStart : maybeSameStart;
+    if (x.kind === y.kind && x.key === y.key && x.employer === y.employer && startOk(x.start, y.start))
+        return true;
+    if (x.kind === 'role' && y.kind === 'role' && startOk(x.start, y.start)) {
+        const gx = gluedRoleIdentity(a, facts);
+        if (gx && y.employer && gx.key === y.key && gx.employer === y.employer)
+            return true;
+        const gy = gluedRoleIdentity(b, facts);
+        if (gy && x.employer && gy.key === x.key && gy.employer === x.employer)
+            return true;
+    }
+    return false;
+}
+
+/** Whether two fact claims agree on everything except their summary wording (D23). */
+export function sameFactExceptSummary(a: Extract<Change, { do: 'fact' }>, b: Extract<Change, { do: 'fact' }>, facts: FactIdentities): boolean {
+    const x = normalizedDates(a) as Extract<Change, { do: 'fact' }>;
+    const y = normalizedDates(b) as Extract<Change, { do: 'fact' }>;
+    const idX = suggestionIdentity(x, facts), idY = suggestionIdentity(y, facts);
+    let sameIdentity = idX.kind === idY.kind && idX.key === idY.key && idX.employer === idY.employer;
+    if (!sameIdentity && idX.kind === 'role' && idY.kind === 'role') {
+        const gx = gluedRoleIdentity(x, facts);
+        const gy = gluedRoleIdentity(y, facts);
+        sameIdentity =
+            (!!gx && !!idY.employer && gx.key === idY.key && gx.employer === idY.employer)
+            || (!!gy && !!idX.employer && gy.key === idX.key && gy.employer === idX.employer);
+    }
+    return sameIdentity
+        && (x.from ?? null) === (y.from ?? null)
+        && (x.to ?? null) === (y.to ?? null)
+        && (x.issuer ?? null) === (y.issuer ?? null)
+        && (x.credentialId ?? null) === (y.credentialId ?? null);
+}
+
+export interface WaitingFactCandidate<T = unknown> {
+    row: T;
+    change: Change;
+}
+
+/** Whether two facts' dates rule each other out: a role's starts disagree, or one ends before the other starts. */
+function datesExclude(kind: Change['kind'], a: Extract<Change, { do: 'fact' }>, b: Extract<Change, { do: 'fact' }>): boolean {
+    const x = normalizedDates(a) as Extract<Change, { do: 'fact' }>;
+    const y = normalizedDates(b) as Extract<Change, { do: 'fact' }>;
+    if (kind === 'role' && x.from && y.from && !startsMeet(x.from, y.from))
+        return true;
+    if (x.to && y.from && lastDay(x.to) < firstDay(y.from))
+        return true;
+    if (y.to && x.from && lastDay(y.to) < firstDay(x.from))
+        return true;
+    return false;
+}
+
+/**
+ * The single waiting row that can be meant when an incoming scoped fact gains an employer,
+ * or null when none or more than one (including another waiting row or an active visible fact
+ * on file) could be meant. Callers pass only visible (unheld) waiting rows.
+ */
+export function oneMeant<T>(
+    incoming: Change,
+    waiting: readonly WaitingFactCandidate<T>[],
+    facts: FactIdentities,
+    opts: { visible?: (nodeId: number) => boolean } = {},
+): WaitingFactCandidate<T> | null {
+    if (incoming.do !== 'fact' || !SCOPED.has(incoming.kind) || !incoming.employer)
+        return null;
+    const wanted = suggestionIdentity(incoming, facts);
+    const onFile = factMatches(incoming, facts).maybe.filter(node => {
+        if (opts.visible && !opts.visible(node.id))
+            return false;
+        const d = datesOf({ kind: node.kind, validFrom: node.valid_from, validTo: node.valid_to, attributes: parseAttr(node.attributes) });
+        return !datesExclude(incoming.kind, incoming, {
+            do: 'fact',
+            kind: node.kind,
+            name: node.name,
+            ...(d.from ? { from: d.from } : {}),
+            ...(d.to ? { to: d.to } : {}),
+        });
+    });
+    if (onFile.length > 0)
+        return null;
+    const matches: Array<{ candidate: WaitingFactCandidate<T>; gluedMatch: boolean }> = [];
+    for (const candidate of waiting) {
+        if (candidate.change.do !== 'fact' || candidate.change.kind !== incoming.kind)
+            continue;
+        const id = suggestionIdentity(candidate.change, facts);
+        const directMatch = id.key === wanted.key && (id.employer === null || id.employer === wanted.employer);
+        const glued = !directMatch && candidate.change.kind === 'role' ? gluedRoleIdentity(candidate.change, facts) : null;
+        const gluedMatch = !!glued && glued.key === wanted.key && glued.employer === wanted.employer;
+        if (!directMatch && !gluedMatch)
+            continue;
+        if (datesExclude(incoming.kind, incoming, candidate.change))
+            continue;
+        matches.push({ candidate, gluedMatch });
+    }
+    if (matches.length !== 1)
+        return null;
+    const only = matches[0]!;
+    return !only.gluedMatch && only.candidate.change.do === 'fact' && !only.candidate.change.employer ? only.candidate : null;
 }

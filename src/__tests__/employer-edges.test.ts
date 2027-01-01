@@ -8,6 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { autoOverview, runAuto, takeAgain, undoAuto } from "../auto-accept.ts";
+import { careerCards } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
 import { takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "../employer-edges.ts";
 import { forget } from "../forget.ts";
@@ -15,8 +17,10 @@ import { addCareerEvidence, invalidateCareerNode, linkCareerNodes, upsertCareerN
 import { evidenceHold } from "../held.ts";
 import { TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
-import { countWaiting } from "../owner.ts";
-import { accept, addDocument, addTranscript, holdRecording, suggest, takeBack, write, type Change } from "../record.ts";
+import { countWaiting, listFacts } from "../owner.ts";
+import { accept, addDocument, addTranscript, holdRecording, sayYesToFact, suggest, takeBack, write, type Change } from "../record.ts";
+import { stateOf } from "../state.ts";
+import { trays } from "../untied.ts";
 import { addEmployerEdges, upgradeTwin } from "../upgrade.ts";
 
 let root: string, home: string;
@@ -44,8 +48,9 @@ function rows(file = twinDbPath(home)): Record<string, Row[]> {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const out: Record<string, Row[]> = {};
+    // `undone` intentionally records taken-back owner yeses so passes skip them (rt-67).
     const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'find_index*' ORDER BY name")
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'find_index*' AND name <> 'undone' ORDER BY name")
       .all() as Array<{ name: string }>;
     for (const { name } of tables) {
       out[name] = (db.prepare(`SELECT * FROM "${name}" ORDER BY 1, 2`).all() as Row[]).map((row) => ({ ...row }));
@@ -764,5 +769,126 @@ describe("PR #241 review blocker regressions", () => {
     expect(all("SELECT * FROM career_edges WHERE id = ?", edgeId)).toEqual([]);
     expect(all("SELECT * FROM career_nodes WHERE id IN (?, ?)", roleId, empId)).toEqual([]);
     expect(all("SELECT * FROM suggestions WHERE id = ?", s1)).toEqual([]);
+  });
+});
+
+describe("automatic pass employer edges (D34)", () => {
+  const OPEN = { open: true } as const;
+
+  const twoAutoPapers = (change: Extract<Change, { do: "fact" }>, stem: string) => {
+    const label = change.employer ? `${change.name} at ${change.employer}` : change.name;
+    const d1 = addDocument(home, { name: `${stem}-1.txt`, text: `${label} (resume).` }, { now: NOW });
+    const d2 = addDocument(home, { name: `${stem}-2.txt`, text: `${label} (review).` }, { now: NOW });
+    suggest(home, { source: `${d1.link}#line=1`, change, passage: `${label} (resume).` }, { now: NOW });
+    suggest(home, { source: `${d2.link}#line=1`, change, passage: `${label} (review).` }, { now: NOW });
+    return [d1, d2] as const;
+  };
+
+  it("writes proposed role_at and part_of edges + proposed madeEmployer with piece_copy evidence, keeps projects out of untied, sets jobId, and round-trips undoAuto({ job }) + takeAgain", async () => {
+    twoAutoPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Moorhen Press", from: "2020" }, "auto-role");
+    twoAutoPapers({ do: "fact", kind: "project", name: "Pressroom Job Board", employer: "Moorhen Press", from: "2021" }, "auto-proj");
+    twoAutoPapers({ do: "fact", kind: "outcome", name: "Halved print setup time", employer: "Moorhen Press" }, "auto-out");
+
+    const pass = await runAuto(home, { level: "careful", now: NOW, ...OPEN });
+    expect(pass.taken).toBe(3);
+
+    const emp = all("SELECT id, name, confirmation_state FROM career_nodes WHERE kind = 'employer' AND name = 'Moorhen Press'")[0]!;
+    expect(emp).toBeDefined();
+    expect(emp.confirmation_state).toBe("proposed");
+    const empId = Number(emp.id);
+
+    // Auto-created madeEmployer is taken_in (not waiting on cards or in waiting list).
+    expect(read((db) => stateOf(db, { nodeId: empId }))).toEqual({ state: "taken_in", takenIn: true });
+    expect(read((db) => listFacts(db, { waiting: true }).items.some((f) => f.name === "Moorhen Press"))).toBe(false);
+    expect(read((db) => careerCards(db).cards.some((c) => c.employer === "Moorhen Press"))).toBe(false);
+
+    // Every scoped fact has a proposed employer edge with piece_copy evidence and taken_in state.
+    const roleId = Number(all("SELECT id FROM career_nodes WHERE kind = 'role' AND name = 'Deck Officer'")[0]!.id);
+    const projId = Number(all("SELECT id FROM career_nodes WHERE kind = 'project' AND name = 'Pressroom Job Board'")[0]!.id);
+    const outId = Number(all("SELECT id FROM career_nodes WHERE kind = 'outcome' AND name = 'Halved print setup time'")[0]!.id);
+
+    const edges = all(
+      "SELECT id, from_id, to_id, relation, confirmation_state FROM career_edges WHERE to_id = ? AND invalidated_at IS NULL ORDER BY id",
+      empId,
+    );
+    expect(edges).toHaveLength(3);
+    expect(edges.map((e) => [Number(e.from_id), e.relation, e.confirmation_state]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
+      [roleId, "role_at", "proposed"],
+      [projId, "part_of", "proposed"],
+      [outId, "part_of", "proposed"],
+    ]);
+    for (const edge of edges) {
+      const edgeId = Number(edge.id);
+      expect(read((db) => stateOf(db, { edgeId }))).toEqual({ state: "taken_in", takenIn: true });
+      const evIds = all("SELECT id FROM career_evidence WHERE target = ?", `edge:${edgeId}`).map((r) => Number(r.id));
+      expect(evIds).toHaveLength(2);
+      for (const evId of evIds) {
+        expect(all("SELECT copy_id FROM piece_copy WHERE copy_id = ?", evId)).toHaveLength(1);
+      }
+    }
+
+    // Project with named employer must NOT fall into trays(db).untied.
+    const untiedNames = read((db) => trays(db).untied.map((row) => row.name));
+    expect(untiedNames).not.toContain("Pressroom Job Board");
+    expect(untiedNames).not.toContain("Deck Officer");
+    expect(untiedNames).not.toContain("Halved print setup time");
+
+    // autoOverview assigns the real numeric jobId (empId) to all three lines so per-job undo works.
+    const overview = read((db) => autoOverview(db, OPEN));
+    const moorhenLines = overview.lines.filter((line) => line.employer === "Moorhen Press");
+    expect(moorhenLines).toHaveLength(3);
+    for (const line of moorhenLines) expect(line.jobId).toBe(empId);
+
+    // Per-job undo cleans up all three facts, all three edges, the madeEmployer, and all piece_copy rows.
+    const undone = await undoAuto(home, { job: empId }, { now: LATER, ...OPEN });
+    expect(undone.undone).toHaveLength(3);
+    expect(undone.kept).toEqual([]);
+    expect(all("SELECT * FROM career_nodes WHERE name IN ('Moorhen Press', 'Deck Officer', 'Pressroom Job Board', 'Halved print setup time')")).toEqual([]);
+    expect(all("SELECT * FROM career_edges WHERE to_id = ?", empId)).toEqual([]);
+    expect(all("SELECT * FROM career_evidence WHERE target = ?", `node:${empId}`)).toEqual([]);
+    expect(all("SELECT * FROM piece_copy")).toEqual([]);
+
+    // takeAgain restores all three facts, the madeEmployer, and all three employer edges.
+    const restored = await takeAgain(home, undone.press, { now: THIRD, ...OPEN });
+    expect(restored.taken).toBe(3);
+    expect(restored.leftOut).toEqual([]);
+    const restoredEmp = all("SELECT id, confirmation_state FROM career_nodes WHERE kind = 'employer' AND name = 'Moorhen Press'")[0]!;
+    expect(restoredEmp.confirmation_state).toBe("proposed");
+    const restoredEdges = all(
+      "SELECT relation, confirmation_state FROM career_edges WHERE to_id = ? AND invalidated_at IS NULL ORDER BY relation",
+      Number(restoredEmp.id),
+    );
+    expect(restoredEdges).toEqual([
+      { relation: "part_of", confirmation_state: "proposed" },
+      { relation: "part_of", confirmation_state: "proposed" },
+      { relation: "role_at", confirmation_state: "proposed" },
+    ]);
+  });
+
+  it("undoAuto keeps a madeEmployer backed by another active line or owner confirmation", async () => {
+    twoAutoPapers({ do: "fact", kind: "role", name: "Kiln Stoker", employer: "Bramble Foundry", from: "2019" }, "keep-emp-1");
+    twoAutoPapers({ do: "fact", kind: "role", name: "Kiln Foreman", employer: "Bramble Foundry", from: "2021" }, "keep-emp-2");
+
+    const pass = await runAuto(home, { level: "careful", now: NOW, ...OPEN });
+    expect(pass.taken).toBe(2);
+
+    const empId = Number(all("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = 'Bramble Foundry'")[0]!.id);
+    const lines = read((db) => autoOverview(db, OPEN).lines);
+    const stokerLine = lines.find((l) => l.name === "Kiln Stoker")!;
+    const foremanLine = lines.find((l) => l.name === "Kiln Foreman")!;
+
+    // Undo only Kiln Stoker: Bramble Foundry and Kiln Foreman's role_at edge must remain intact.
+    const u1 = await undoAuto(home, { line: stokerLine.id }, { now: LATER, ...OPEN });
+    expect(u1.undone).toEqual([stokerLine.id]);
+    expect(all("SELECT id, confirmation_state FROM career_nodes WHERE id = ?", empId)).toEqual([{ id: empId, confirmation_state: "proposed" }]);
+    expect(all("SELECT id FROM career_edges WHERE to_id = ? AND relation = 'role_at'", empId)).toHaveLength(1);
+    expect(all("SELECT id FROM career_evidence WHERE target = ?", `node:${empId}`)).toHaveLength(2);
+
+    // Owner confirms Bramble Foundry directly: undoing Kiln Foreman must NOT remove the confirmed employer.
+    sayYesToFact(home, empId, { now: LATER });
+    const u2 = await undoAuto(home, { line: foremanLine.id }, { now: THIRD, ...OPEN });
+    expect(u2.undone).toEqual([foremanLine.id]);
+    expect(all("SELECT id, confirmation_state FROM career_nodes WHERE id = ?", empId)).toEqual([{ id: empId, confirmation_state: "owner_confirmed" }]);
+    expect(all("SELECT id FROM career_edges WHERE to_id = ?", empId)).toEqual([]);
   });
 });

@@ -34,6 +34,7 @@ import { open, prove, QuestionError, status, statusWithin } from "./twin.ts";
 import { knownProblem, openTwinOrSay } from "./twin-problem.ts";
 import { ChangeSchema, suggest, type NewSuggestion } from "./record.ts";
 import { installedVersion } from "./app/update.ts";
+import { AUTO_LEVELS, lookAuto } from "./auto-accept.ts";
 import { hardlyShown, othersHardlyShown, readHardlyShown } from "./hardly-shown.ts";
 
 const SIDE_GONE = "The owner gave this program a side of their life that is no longer there. Ask the owner to choose one again under Neighbours in Sosia's settings. Nothing was read.";
@@ -207,6 +208,20 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     "twin_hardly_shown",
     { description: `${HARDLY_SHOWN} ${PRIVATE}`, inputSchema: {}, annotations },
     () => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? hardlyShownFor(home, nameless(home)) : answer((db, side) => hardlyShown(db, readHardlyShown(home), side ? { side } : {}))),
+  );
+  server.registerTool(
+    "twin_auto_look",
+    {
+      description: `Counts of what an automatic acceptance pass would take in at this level, and whether passes are open. Stores nothing and gives counts only, with no names. ${PRIVATE}`,
+      inputSchema: { level: z.enum(AUTO_LEVELS).optional() },
+      annotations,
+    },
+    async ({ level }) => {
+      if (namesOn(home) && !isOwnerToken(home, opts.ownerToken)) return asText({ error: "Only the owner's own programs may look at automatic acceptance" });
+      openTwinOrSay(home).close();
+      const { examples: _examples, ...counts } = await lookAuto(home, level);
+      return asText(counts);
+    },
   );
   return server;
 }

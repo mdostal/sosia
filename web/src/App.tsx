@@ -180,11 +180,11 @@ function Screen({ route, onSessionEnded, onChanged, onGoneBack: wentBack }: { ro
   if (route.screen === "record") return <Record open={route.open} view={route.view} sort={route.sort} only={route.only} onSessionEnded={onSessionEnded} />;
   if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
-  if (route.screen === "add") return <Add open={route.open ?? null} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "waiting") return <Waiting card={route.card ?? null} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "add") return <Add open={route.open ?? null} focusReading={Boolean(route.read)} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "waiting") return <Waiting card={route.card ?? null} tab={route.tab ?? null} onSessionEnded={onSessionEnded} />;
   if (route.screen === "voice") return <HowYouSound onSessionEnded={onSessionEnded} />;
   if (route.screen === "timeline") return <Timeline at={route.at} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} onGoneBack={wentBack} />;
+  if (route.screen === "settings") return <Settings section={route.section ?? null} onSessionEnded={onSessionEnded} onGoneBack={wentBack} />;
   if (route.screen === "sides") return <Sides onSessionEnded={onSessionEnded} />;
   if (route.screen === "seen") return <WhoMaySee onSessionEnded={onSessionEnded} />;
   if (route.screen === "public") return <Public onSessionEnded={onSessionEnded} />;

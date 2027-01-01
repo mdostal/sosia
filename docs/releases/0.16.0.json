@@ -1,0 +1,11 @@
+{
+  "summary": "Read all your papers in one run and let Careful passes take in two-source work automatically, with every line marked apart from your yes and undoable in Waiting.",
+  "changes": [
+    "Read my papers on Add reads all unread, unheld papers in the background with a one-line status on Home; you can stop and continue any time, and held papers are never sent.",
+    "Automatic passes run at Careful by default after reading to take in waiting lines backed by at least two agreeing sources; turn them off any time under Settings, Take in automatically.",
+    "Nothing taken in automatically counts as your yes: every line keeps its half-square mark in Waiting, Taken in automatically, where Undo all and Take it in again work at any time.",
+    "LinkedIn positions and volunteering keep title and employer apart, Projects.csv comes in as dated projects, certificates group versions, and structured note lines suggest skill ties.",
+    "Not tied to any work below Timeline gives every untied skill, certificate, client, and project a visible place; two spellings of a technology are still two rows, and today's job bars have no explanation box yet."
+  ],
+  "breaks": []
+}

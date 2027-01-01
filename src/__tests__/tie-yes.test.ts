@@ -59,9 +59,10 @@ function read<T>(work: (db: DatabaseSync) => T): T {
 function dumpAllTables(): Record<string, Row[]> {
   const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
   try {
+    // `undone` intentionally records taken-back owner yeses so passes skip them (rt-67).
     const tables = (
       db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'find_index*' ORDER BY name")
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'find_index*' AND name <> 'undone' ORDER BY name")
         .all() as Array<{ name: string }>
     ).map((r) => r.name);
     const out: Record<string, Row[]> = {};

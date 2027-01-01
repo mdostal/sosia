@@ -624,14 +624,32 @@ export function headingInto(lines: string[], at: number, others: readonly string
   return text.length <= MAX_CARRIED ? text : null;
 }
 
+const isNoteSkills = (text: string): boolean =>
+  /^skills\s*:\s*\S/i.test(
+    text
+      .replace(/^\+\s+/, "")
+      .replace(/^\*\*([^*]+)\*\*\s*:\s*/, "$1: ")
+      .replace(/^\*\*([^*:]+):\*\*\s*/, "$1: "),
+  );
+
 /**
  * Whether lines `from` to `to` of a paper name both ends of the tie: both on
  * one line, or one in a heading that reaches the line with the other. What the
  * tie says to tell its far end apart (employer, giver, number, start) has to be
  * there as well. `others`: further employers and roles known from this paper;
- * a line that names one ends a heading's reach.
+ * a line that names one ends a heading's reach. `opts.note`: true only for
+ * structured Markdown notes (`src/material/notes.ts`), where a `Skills:` line
+ * under a reaching job heading names skills for that heading without changing
+ * how papers or resumes are read.
  */
-export function endsNamed(lines: string[], from: number, to: number, tie: Tie, others: readonly string[] = []): boolean {
+export function endsNamed(
+  lines: string[],
+  from: number,
+  to: number,
+  tie: Tie,
+  others: readonly string[] = [],
+  opts: { note?: boolean } = {},
+): boolean {
   type Name = { kind: CareerNodeKind; name: string; near: boolean };
   const employer = (name: string | undefined, near: boolean): Name[] => (name ? [{ kind: "employer", name, near }] : []);
   const far = tie.to;
@@ -696,10 +714,12 @@ export function endsNamed(lines: string[], from: number, to: number, tie: Tie, o
     if (together(text)) return true;
 
     // Under a heading. A bare name, a row of a table and another job's line are not under it.
-    if (CELLS.test(line.trim()) || headings.shape(at, true).is !== "body") continue;
+    if (CELLS.test(line.trim())) continue;
+    const noteSkills = Boolean(opts.note) && isNoteSkills(text);
+    if (!noteSkills && headings.shape(at, true).is !== "body") continue;
     const own = paper.reading(at);
     const said = GAP.test(line.slice(own.indent)) ? own.text : text;
-    if (own.bullet && !wordsOf(said).some((word) => /^\p{Ll}/u.test(word) && !JOINING.has(word)) && !DID.test(wordsOf(said)[0] ?? "")) continue;
+    if (!noteSkills && own.bullet && !wordsOf(said).some((word) => /^\p{Ll}/u.test(word) && !JOINING.has(word)) && !DID.test(wordsOf(said)[0] ?? "")) continue;
     const missing = names.filter((one) => !placesOf(said, one.kind, one.name, strict(one)).length);
     if (!missing.length) continue;
     const over = headings.reaching(at);
@@ -709,7 +729,7 @@ export function endsNamed(lines: string[], from: number, to: number, tie: Tie, o
     if (beside(linesOf(over).at(-1)!)) continue;
     const block = linesOf(over).filter((n) => at - n <= HEADING_REACH && !beside(n));
     // "Systems developer" under the owner's own name is a headline: a title alone is a job only with its dates.
-    if (far.kind === "role" && !far.employer && !over.block.date) continue;
+    if (!noteSkills && far.kind === "role" && !far.employer && !over.block.date) continue;
     const textOf = (n: number): string => paper.reading(n).text;
     const heads = block.map(textOf);
     // The thing is not in the passage: a line of the heading has to say all.

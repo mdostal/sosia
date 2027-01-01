@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { listAdded } from "../added.ts";
 import { goOn } from "../app/chats.ts";
+import { readingView } from "../app/routes/reading.ts";
+import { autoLog, keptLines, leftOutLines, lookAuto } from "../auto-accept.ts";
 import { makeBackup } from "../backup.ts";
 import { careerCards } from "../career-cards.ts";
 import { conflictsOf } from "../card-questions.ts";
@@ -100,6 +102,13 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("readBack", (db) => [0, 1, 2].flatMap((skip) => ["all intermediate", "yes to all", "maybe"].map((answer) => readBack(db, answer, { skip })))),
   place("careerCards", (db) => careerCards(db, { limit: 100 })),
   place("cardQuestions", (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines.flatMap((line) => conflictsOf(db, line)))),
+  place("lookAuto", (db) => [lookAuto(db, "careful"), lookAuto(db, "wide")]),
+  place("autoLog", (db) => autoLog(db)),
+  place("kept", (db) => {
+    const kept = keptLines(db);
+    return kept.some((line) => line.name === "Stoneware kiln") ? MARKER : kept;
+  }),
+  place("leftOut", (db) => leftOutLines(db)),
   place("listEvidence", (db) => listEvidence(db, { limit: 200 })),
   place("edge evidence", (db) => [
     ...all(db, "fact").flatMap((link) => {
@@ -113,6 +122,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("listRecordings", (db) => listRecordings(db, { limit: 200 })),
   place("readRecording", (db) => all(db, "recording").map((link) => readRecording(db, link))),
   place("listAdded", (db) => listAdded(db)),
+  place("readingView", (db) => readingView(db, homeOf(db))),
   place("themes", (db) => themes(db)),
   place("connections", (db) => connections(db)),
   place("spans", (db) => spans(db)),
@@ -260,6 +270,25 @@ function readFrom(home: string, source: string, recording: number | null): void 
     const waits = (print: string, what: object, sources: object[] = []) => suggest.run(source, JSON.stringify(what), SAID, JSON.stringify(sources), print, NOW);
     waits("job", { do: "fact", kind: "role", name: `${MARKER} smith`, employer: "Quill Kilns", from: "2018", to: "2021" });
     suggest.run(`${cv}#line=1`, JSON.stringify({ do: "fact", kind: "role", name: "Loom weaver", employer: "Quill Kilns", from: "2018", to: "2021" }), "Potter at Quill Kilns", "[]", "job-free", NOW);
+    // For lookAuto (wide, including examples), autoLog, leftOut (undone line whose name is read live while unheld), and kept (active auto line edited since).
+    suggest.run(source, JSON.stringify({ do: "fact", kind: "project", name: `${MARKER} kiln`, employer: "Quill Kilns" }), `${MARKER} kiln at Quill Kilns: ${SAID}`, "[]", "project-auto", NOW);
+    const undoneSug = Number(suggest.run(source, JSON.stringify({ do: "fact", kind: "project", name: `${MARKER} turner`, employer: "Quill Kilns" }), SAID, "[]", "project-undone", NOW).lastInsertRowid);
+    const passId = Number(db.prepare("INSERT INTO auto_passes (started_at, finished_at, level, rule_version, accepted_count, status, pid) VALUES (?, ?, 'careful', '2', 2, 'done', 1)").run(NOW, NOW).lastInsertRowid);
+    const acceptId = Number(db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', 'node:999999', 1, '[]', '[]', 1, ?, 'undone')").run(passId, NOW).lastInsertRowid);
+    db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(acceptId, undoneSug);
+    db.prepare('INSERT INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)').run(undoneSug, "marker-undone-print", `p_0000000000000001:1:${acceptId}`, NOW);
+    const keptProject = upsertCareerNode({ kind: "project", name: "Stoneware kiln", attributes: { life: "work" } }, on);
+    addCareerEvidence({ nodeId: keptProject.id }, from, on);
+    db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', ?, 1, '[]', '[]', 1, ?, 'active')").run(passId, `node:${keptProject.id}`, NOW);
+    // Active auto-accepted line backed by an unheld source PLUS a piece_copy and a quoting held_evidence row (Finding 1 regression).
+    const mixedProject = upsertCareerNode({ kind: "project", name: "Glaze Rack", attributes: { life: "work" } }, on);
+    addCareerEvidence({ nodeId: mixedProject.id }, { sourceKind: "document", source: `${cv}#line=1`, passage: "Glaze Rack at Quill Kilns" }, on);
+    const mixedCopied = addCareerEvidence({ nodeId: mixedProject.id }, { sourceKind: "document", source: `${cv}#line=1`, passage: `Mixed copy ${MARKER}` }, on);
+    db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(mixedCopied.id, potterEv.id);
+    if (here?.body || recording === null) {
+      addCareerEvidence({ nodeId: mixedProject.id }, { sourceKind: "document", source: "letter", passage: `Mixed quote: ${SAID}, again.` }, on);
+    }
+    db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', ?, 1, '[]', '[]', 2, ?, 'active')").run(passId, `node:${mixedProject.id}`, NOW);
     waits("skill", { do: "fact", kind: "skill", name: `${MARKER} firing` });
     waits("tie", { do: "tie", kind: "skill", name: `${MARKER} glazing`, to: { kind: "role", name: "Potter", employer: "Quill Kilns" } });
     // One that a free source says too, and one that a free source denies.
