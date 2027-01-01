@@ -717,17 +717,42 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
 
   it("counts disputedCount past 500 waiting rows for an employer-less filed role whose title contains ' at '", async () => {
     const app = await started({ passesOpen: true, seed: false, clean: true });
-    const d1 = addDocument(app.home, { name: "el1.txt", text: "Bulk Line.\nVP at Large." });
-    const d2 = addDocument(app.home, { name: "el2.txt", text: "VP at Large at North Pier.\nDock Architect at North Pier." });
-    const d3 = addDocument(app.home, { name: "el3.txt", text: "Dock Architect at North Pier (3)." });
+    const d1 = addDocument(app.home, { name: "el1.txt", text: "Bulk Line.\nVP at Large at North Pier Jul-Dec 2021.\nDock Architect at North Pier 2021-May." });
+    const d2 = addDocument(app.home, { name: "el2.txt", text: "VP at Large 2021-May." });
+    // Without the employer-less filed role on d2, the two waiting roles on d1 alone share a source (promotion, 0 disputes).
     write(app.home, (db) => {
-      const role = upsertCareerNode({ kind: "role", name: "VP at Large", validFrom: "2020", validTo: "2022", confirmationState: "proposed" }, { db, now: "2026-06-01T00:00:00.000Z" });
-      addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${d1.link}#line=2`, passage: "VP at Large." }, { db, now: "2026-06-01T00:00:00.000Z" });
+      const role = upsertCareerNode({ kind: "role", name: "VP at Large", validFrom: "2021", validTo: "2021-05", confirmationState: "proposed" }, { db, now: "2026-06-01T00:00:00.000Z" });
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${d2.link}#line=1`, passage: "VP at Large 2021-May." }, { db, now: "2026-06-01T00:00:00.000Z" });
       indexFacts(db);
     });
     seedBulkWaiting(app.home, d1.link);
-    expect(suggest(app.home, { source: `${d2.link}#line=1`, change: { do: "fact", kind: "role", name: "VP at Large", employer: "North Pier", from: "2020", to: "2022" }, passage: "VP at Large at North Pier." })).toBe("added");
-    expect(suggest(app.home, { source: `${d3.link}#line=1`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "North Pier", from: "2020", to: "2022" }, passage: "Dock Architect at North Pier (3)." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "role", name: "VP at Large", employer: "North Pier", from: "2021-07", to: "2021-12" }, passage: "VP at Large at North Pier Jul-Dec 2021." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "North Pier", from: "2021", to: "2021-05" }, passage: "Dock Architect at North Pier 2021-May." })).toBe("added");
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("counts disputedCount past 500 waiting rows for punctuation title variants sharing a careerNodeKey", async () => {
+    const app = await started({ passesOpen: true, seed: false, clean: true });
+    const d1 = addDocument(app.home, { name: "pv1.txt", text: "Bulk Line.\nLead engineers at North Pier.\nLead engineer at North Pier." });
+    const d2 = addDocument(app.home, { name: "pv2.txt", text: "Lead, engineers at North Pier." });
+    seedBulkWaiting(app.home, d1.link);
+    expect(suggest(app.home, { source: `${d2.link}#line=1`, change: { do: "fact", kind: "role", name: "Lead, engineers", employer: "North Pier", from: "2020", to: "2022" }, passage: "Lead, engineers at North Pier." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "role", name: "Lead engineers", employer: "North Pier", from: "2020", to: "2022" }, passage: "Lead engineers at North Pier." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Lead engineer", employer: "North Pier", from: "2020", to: "2022" }, passage: "Lead engineer at North Pier." })).toBe("added");
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("counts disputedCount past 500 waiting rows for a glued-title waiting role with an explicit employer", async () => {
+    const app = await started({ passesOpen: true, seed: false, clean: true });
+    const d1 = addDocument(app.home, { name: "gl1.txt", text: "Bulk Line.\nVP at North Pier 2020-2021.\nVice President 2022-2023.\nThe at North Pier 2020-2023." });
+    seedBulkWaiting(app.home, d1.link);
+    expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "role", name: "VP at North Pier", employer: "North Pier", from: "2020", to: "2021" }, passage: "VP at North Pier 2020-2021." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Vice President", employer: "North Pier", from: "2022", to: "2023" }, passage: "Vice President 2022-2023." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=4`, change: { do: "fact", kind: "role", name: "The at North Pier", employer: "North Pier", from: "2020", to: "2023" }, passage: "The at North Pier 2020-2023." })).toBe("added");
     const res = await app.here("GET", "/api/auto", { key: app.key });
     expect(res.status).toBe(200);
     expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);

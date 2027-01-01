@@ -3247,9 +3247,9 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
   // 6. `one_or_two` is only possible if `mergeRoleStays` can unite >= 2 distinct role titles at an employer.
   //    In `mergeRoleStays`, two role lines CANNOT unite if their claims satisfy `"promotion"`.
   //    Be strictly conservative:
-  //    - If any employer-less non-glued filed role exists (could attach to a card via `factMatches`), return `true`.
-  //    - Key waiting claims by exact `(from, to)` (never pooling sub-year stays by 4-digit year); if any title at an
-  //      employer has >1 distinct exact `(from, to)` or >1 filed node, return `true`.
+  //    - If any employer-less filed role or any glued-title ("... at ...") waiting/filed role exists, return `true`.
+  //    - Key waiting claims by exact `(title.trim().toLowerCase(), from, to)`; if any title at an employer has >1
+  //      distinct exact `(title.trim().toLowerCase(), from, to)` or >1 filed node, return `true`.
   //    - For every pair of distinct titles at an employer, require EVERY claim pair to satisfy `"promotion"`, else return `true`.
   if (roleRows.length > 0) {
     const sourceKey = sourceKeyOf(db);
@@ -3267,7 +3267,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
       const titleKey = careerNodeKey("role", title);
       let exactMap = byTitle.get(titleKey);
       if (!exactMap) byTitle.set(titleKey, (exactMap = new Map()));
-      const exactKey = `${from ?? ""}|${to ?? ""}`;
+      const exactKey = `${title.trim().toLowerCase()}|${from ?? ""}|${to ?? ""}`;
       let tuple = exactMap.get(exactKey);
       if (!tuple) {
         tuple = {
@@ -3285,7 +3285,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
       if (!free || free.change.do !== "fact" || free.change.kind !== "role") continue;
       const norm = normalizedDates(free.change);
       if (norm.do !== "fact") continue;
-      if (!norm.employer && splitGluedRole(norm.name)) return true;
+      if (splitGluedRole(norm.name)) return true;
       const empKey = norm.employer ? empKeyOf(norm.employer) : "";
       for (const s of free.sources) {
         addWaitingRoleClaim(empKey, norm.name, sourceKey(s.source), norm.from ?? null, norm.to ?? null);
