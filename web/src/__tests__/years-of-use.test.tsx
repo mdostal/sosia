@@ -3,7 +3,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Span, SpanRow, SpansAnswer, UndrawnAnswer } from "../api/spans.ts";
+import type { Span, SpanRow, SpansAnswer } from "../api/spans.ts";
 import { YearsOfUse } from "../parts/YearsOfUse.tsx";
 import { Timeline } from "../screens/Timeline.tsx";
 import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
@@ -101,6 +101,8 @@ const BRAZING_THEME = {
   strong: false,
 };
 
+const EMPTY_TRAYS = { undated: [], untied: [], projectsFromRepositories: [] };
+
 const CAREER_SPANS: SpansAnswer = {
   rows: [
     makeRow(101, "Ledgerline", [
@@ -110,6 +112,7 @@ const CAREER_SPANS: SpansAnswer = {
   ],
   held: 0,
   undrawn: 0,
+  trays: EMPTY_TRAYS,
 };
 
 function baseRoutes(spans: SpansAnswer | (() => { status?: number; body: unknown }) = CAREER_SPANS, extra: Routes = {}): Routes {
@@ -152,9 +155,10 @@ describe("What you worked with (rt-50)", () => {
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
     const group = heading.closest("section")!;
-    // Exact release (b) words under the heading (D79).
+    // Release (c) words under the heading: waiting for your yes, with no release-(b) "cannot take your answer yet" notice.
     expect(group.textContent).toContain("Sosia found these in your papers.");
-    expect(group.textContent).toContain("means: not yet, you have not said yes. This version cannot take your answer yet.");
+    expect(group.textContent).toContain("means: waiting for your yes. Press a bar to see where it is written and answer on its card.");
+    expect(group.textContent).not.toContain("cannot take your answer yet");
 
     const row = within(group).getByRole("heading", { level: 3, name: "Ledgerline" }).closest("li")!;
     const bars = Array.from(row.querySelectorAll<HTMLButtonElement>("button.it.use"));
@@ -219,7 +223,7 @@ describe("What you worked with (rt-50)", () => {
       ]);
     });
 
-    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
@@ -261,7 +265,7 @@ describe("What you worked with (rt-50)", () => {
       ]);
     });
 
-    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
@@ -279,7 +283,7 @@ describe("What you worked with (rt-50)", () => {
       makeRow(101, "Ledgerline", [makeSpan()]),
       makeRow(102, "SQL", [makeSpan({ from: "2014-01", to: "2016-02", draw: "filled", state: "taken_in", viaName: "Jig planner" })]),
     ];
-    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
@@ -291,7 +295,7 @@ describe("What you worked with (rt-50)", () => {
   it("shows the empty-before-paper state with Read a paper leading to Add, even with no dated facts", async () => {
     fakeServer(
       baseRoutes(
-        { rows: [], held: 0, undrawn: 0 },
+        { rows: [], held: 0, undrawn: 0, trays: EMPTY_TRAYS },
         {
           "/api/themes": { body: [] },
           "/api/facts": { body: { items: [], next: null } },
@@ -311,7 +315,7 @@ describe("What you worked with (rt-50)", () => {
   it("shows the empty-after-paper state with no Read a paper button when a paper is already on file", async () => {
     fakeServer(
       baseRoutes(
-        { rows: [], held: 0, undrawn: 0 },
+        { rows: [], held: 0, undrawn: 0, trays: EMPTY_TRAYS },
         {
           "/api/added": { body: { items: [{ link: "sosia:document/1", kind: "document", name: "notes.txt", date: "2026-06-01T09:00:00Z" }], next: null } },
         },
@@ -329,7 +333,7 @@ describe("What you worked with (rt-50)", () => {
     const rows: SpanRow[] = [
       makeRow(101, "Ledgerline", [makeSpan({ from: "2009", to: "2012", conflict: true, state: "waits", sources: 2 })]),
     ];
-    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
@@ -341,53 +345,38 @@ describe("What you worked with (rt-50)", () => {
     expect(group.textContent).toMatch(/Your sources differ|Sources differ/i);
   });
 
-  it("shows the undrawn line and opens names from /api/spans/undrawn in place, ten at a time", async () => {
+  it("leaves undrawn ties to the Work without dates tray instead of release (b)'s undrawn line", async () => {
     const user = userEvent.setup();
-    const page1: UndrawnAnswer = {
-      items: Array.from({ length: 10 }, (_, i) => ({
-        skill: 500 + i,
-        name: `UndrawnTech ${i + 1}`,
-        work: 700,
-        workName: "Undated workshop",
-        paper: `sosia:document/1#line=${i + 1}`,
-      })),
-      next: "509.700.0",
-    };
-    const page2: UndrawnAnswer = {
-      items: [
-        { skill: 510, name: "UndrawnTech 11", work: 700, workName: "Undated workshop", paper: "sosia:document/1#line=11" },
-        { skill: 511, name: "UndrawnTech 12", work: 700, workName: "Undated workshop", paper: "sosia:document/1#line=12" },
-      ],
-      next: null,
-    };
+    const undrawnTies = Array.from({ length: 12 }, (_, i) => ({
+      link: `sosia:document/1#line=${i + 1}`,
+      kind: "tie",
+      name: `UndrawnTech ${i + 1}`,
+      why: "used at Undated workshop, years not on file",
+      waiting: true as const,
+    }));
 
     fakeServer(
-      baseRoutes(
-        { ...CAREER_SPANS, undrawn: 12 },
-        {
-          "/api/spans/undrawn": (url) => ({ body: url.searchParams.get("after") ? page2 : page1 }),
-        },
-      ),
+      baseRoutes({
+        ...CAREER_SPANS,
+        undrawn: 12,
+        trays: { ...EMPTY_TRAYS, undated: undrawnTies },
+      }),
     );
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
     const group = heading.closest("section")!;
-    expect(group.textContent).toContain("12 more belong to a job whose years are not on file, so they are not drawn.");
+    expect(group.textContent).not.toContain("belong to a job whose years are not on file");
+    expect(within(group).queryByRole("button", { name: "Show their names" })).toBeNull();
 
-    const toggle = within(group).getByRole("button", { name: "Show their names" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(await within(group).findByText("UndrawnTech 1")).toBeTruthy();
-    expect(within(group).getByText("10 of 12 shown")).toBeTruthy();
-
-    const more = within(group).getByRole("button", { name: "Show 2 more" });
-    await user.click(more);
-    const eleventh = await within(group).findByRole("button", { name: /UndrawnTech 11/ });
-    expect(eleventh).toBeTruthy();
+    const trayBtn = screen.getByRole("button", { name: /Work without dates\s*12/ });
+    await user.click(trayBtn);
+    const trayBody = document.getElementById("tray-work")!;
+    expect(within(trayBody).getByText("UndrawnTech 1")).toBeTruthy();
+    expect(within(trayBody).getAllByText("used at Undated workshop, years not on file").length).toBeGreaterThan(0);
+    await user.click(within(trayBody).getByRole("button", { name: "Show all 12" }));
+    const eleventh = within(trayBody).getByRole("button", { name: "Open UndrawnTech 11" });
     expect(document.activeElement).toBe(eleventh);
-    expect(within(group).queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
   });
 
   it("opens the paper at its line in SourcePanel with the holding sentence, and Escape returns focus to the bar", async () => {
@@ -405,7 +394,9 @@ describe("What you worked with (rt-50)", () => {
     const panel = await screen.findByRole("complementary", { name: "Source" });
     expect(await within(panel).findByText("Built the timetable service on Ledgerline.")).toBeTruthy();
     expect(within(panel).getByText("Is this wrong? Hold the paper, and what was found in it goes from here.")).toBeTruthy();
-    expect(within(panel).getByText("This version cannot take your answer yet.")).toBeTruthy();
+    const answerLink = within(panel).getByRole("link", { name: "Answer on the card" });
+    expect(answerLink.getAttribute("href")).toBe("#/waiting?card=s501");
+    expect(panel.textContent).not.toContain("cannot take your answer yet");
     expect(server.calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:document/1#line=4")).toBe(true);
 
     await user.keyboard("{Escape}");
@@ -533,7 +524,7 @@ describe("What you worked with (rt-50)", () => {
         }),
       ]),
     );
-    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
@@ -600,7 +591,7 @@ describe("What you worked with (rt-50)", () => {
         makeSpan({ from: "2009-04", to: "2012-08", work: 201, via: "sosia:fact/201", viaName: "Systems developer", state: "yes", draw: "filled" }),
       ]),
     ];
-    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });

@@ -114,6 +114,7 @@ export function waitingGroups(db: DatabaseSync): Group[] {
   const groups = new Map<string, Group>();
   for (const { id, change: c, from } of waiting) {
     // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
+    // Ties are never asked as a skill level (rt-52); held edges stay out via waitingSaid and factIdentities.
     // Certificates need their giver, number and dates shown individually in Waiting.
     if (c.do === "facet" || c.do === "tie" || c.kind === "certification") continue;
     const factKey = aboutOf(c);

@@ -9,6 +9,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -39,7 +40,7 @@ export function onGoneBack(tell: () => void): () => void {
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
   if (body?.error?.code === "gone_back") goneBack?.();
-  if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.");
+  if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.", body);
   return body as T;
 }
 
@@ -151,6 +152,7 @@ export interface Status {
   held: Record<string, number>;
   mode: "own" | "mirror";
   importedAt: string | null;
+  twinId?: string;
 }
 
 export interface Freshness {
@@ -162,6 +164,8 @@ export interface Freshness {
 }
 
 export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
+
+export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 
 export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
 export interface FactRow {
@@ -186,6 +190,8 @@ export interface FactRow {
   datesRead: boolean;
   /** The employers it was at or belongs to. */
   employers: string[];
+  /** The state of each employer link, beside `employers`. */
+  employerStates?: PieceState[];
   lastPracticedAt: string | null;
   proof: 0 | 1 | 2 | 3;
   proofMeans: string;
@@ -464,7 +470,7 @@ export type Reason =
   | { why: "same passage"; source: string; link: string; date: string | null }
   | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
   | { why: "same document"; source: string; link: string; other: string; date: null }
-  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; link: string }
+  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; state?: PieceState; link: string }
   | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
 
 export interface Connection {
@@ -971,4 +977,49 @@ export interface SpeechSetupStatus {
   running: boolean;
   stage: string | null;
   error: string | null;
+}
+
+import type { Question } from "./api/card-questions.ts";
+export type { Question, QuestionChoice, QuestionKind } from "./api/card-questions.ts";
+
+/** Career cards (rt-25, rt-63, rt-18): employers, certificate givers, and "No employer named". */
+export type CardOf = "employer" | "giver" | "none";
+export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
+export interface DateCount { at: string; sources: number }
+export interface Place { link: string; name: string | null; passage: string; against?: true }
+export interface CareerLine {
+  key: string;
+  kind: LineKind;
+  name: string;
+  ids: number[];
+  fact: { id: number; link: string; name: string; confirmed: boolean; from: string | null; to: string | null } | null;
+  sources: number;
+  ticked: boolean;
+  against: boolean;
+  unplaced: boolean;
+  from: DateCount[];
+  to: DateCount[];
+  places: Place[];
+  under?: string;
+  needs?: string[];
+  question?: string;
+  questions?: Question[];
+}
+export interface CareerCard {
+  of: CardOf;
+  employer: string;
+  spellings: string[];
+  seen: string[];
+  sources: number;
+  lines: CareerLine[];
+}
+export interface CareerCards { cards: CareerCard[]; more: boolean; oneSource?: number }
+export interface CareerCardOne { card: CareerCard }
+export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
+export interface LineResult {
+  key: string;
+  state: "saved" | "changed" | "conflict";
+  message?: string;
+  fact?: number;
+  takeBack?: number[];
 }

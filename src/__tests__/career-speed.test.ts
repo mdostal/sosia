@@ -66,11 +66,11 @@ describe("the same answers as before", () => {
     const all = pages(few, 50), items = all.flatMap((page) => page.items);
     expect([all.length, items.length, items.filter((item) => item.held).length, items.reduce((n, item) => n + item.against.length, 0), digest(all)]).toMatchInlineSnapshot(`
       [
-        51,
-        2501,
-        33,
-        9866,
-        "edfdada3ca8595ae",
+        10,
+        488,
+        6,
+        5023,
+        "c5b4aeff47d18ad1",
       ]
     `);
     expect(pages(few, 200).flatMap((page) => page.items)).toEqual(items);
@@ -81,24 +81,25 @@ describe("the same answers as before", () => {
     expect([some.map((page) => page.items.reduce((n, item) => n + item.against.length, 0)), digest(some)]).toMatchInlineSnapshot(`
       [
         [
-          3874,
-          1627,
+          12068,
+          8499,
         ],
-        "70373385732d18cb",
+        "cbcc7e4c6b8ada43",
       ]
     `);
   }, 60_000);
 
   it("makes the same career cards", () => {
+    // Card line keys include the distinct source count (rt-62), plus D84 stay merging, D30 shared dates, and inline line questions (rt-64b / rt-18), refreshing the card digests below.
     const { cards } = read(few, (db) => careerCards(db, { limit: 100 }));
     expect([cards.length, cards.reduce((n, card) => n + card.lines.length, 0), digest(cards)]).toMatchInlineSnapshot(`
       [
-        21,
-        1061,
-        "a82ff43a13a8ca20",
+        24,
+        1033,
+        "d169291074770650",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"d690ada4b6dc7422"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"219945c323743cd7"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -138,29 +139,29 @@ describe("the same answers as before", () => {
       [
         [
           "Quarry Firm 18",
-          51,
-          2,
-          2,
-          "d36a600e26a4f01c",
+          45,
+          3,
+          4,
+          "5e163ed605dc75ed",
         ],
         [
           "Quarry Firm 1",
-          43,
-          3,
-          3,
-          "1f9979c449267671",
+          34,
+          6,
+          2,
+          "eb401975d3898060",
         ],
         [
-          "Quarry Firm 11",
-          51,
-          2,
-          6,
-          "1ac5005ced1b5e36",
+          "Quarry Firm 7",
+          45,
+          1,
+          3,
+          "c124852a6795e316",
         ],
-        "ff928cd6eb0445b5",
+        "3bb22bf113f8f2c5",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"3dadcc0b69c70950"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"edcfc7f8169e5c40"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {
@@ -235,17 +236,17 @@ describe("the same answers as before", () => {
         [
           "role",
           1,
+          true,
+        ],
+        [
+          "role",
+          1,
+          true,
+        ],
+        [
+          "role",
+          1,
           false,
-        ],
-        [
-          "role",
-          1,
-          true,
-        ],
-        [
-          "role",
-          1,
-          true,
         ],
       ]
     `);
@@ -260,8 +261,8 @@ describe("the same answers as before", () => {
         ],
         [
           "saved",
-          "conflict: A fact on file already says this, with these dates. Change the dates, or look at that fact first",
-          "conflict: A fact on file already says this, with these dates. Change the dates, or look at that fact first",
+          "changed: This line changed since it was shown. Look at it again",
+          "changed: This line changed since it was shown. Look at it again",
           "changed: This line changed since it was shown. Look at it again",
           "changed: This line changed since it was shown. Look at it again",
         ],
@@ -324,9 +325,10 @@ describe("the work is done once", () => {
   });
   it("reads for a page of 50 only what can stand against it", () => {
     for (const after of [undefined, "s15000"]) {
-      // Before: 53,454 and 53,458 rows parsed, 36,147 and 31,848 statements.
+      // Before rt-56: 53,454 and 53,458 rows parsed, 36,147 and 31,848 statements.
+      // With rt-63 leaving card-kind facts out of listWaiting, a page of 50 packs ~7 of the 8 role denials in career-load (~12k opposing role rows).
       const { parsed, made } = work((db) => listWaiting(db, { limit: 50, ...(after ? { after } : {}) }));
-      expect(parsed).toBeLessThan(10_000);
+      expect(parsed).toBeLessThan(15_000);
       expect(made).toBeLessThan(10_000);
     }
   }, 60_000);

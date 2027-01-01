@@ -7,12 +7,13 @@
 // owner's yes, or keep the owner's choices about the two lists. Unknown is "not on file", never "no".
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, get, send, type Connection, type HardlyShown, type Reason, type Status, type Theme } from "../api.ts";
+import { ApiError, get, send, type Connection, type HardlyShown, type PieceState, type Reason, type Status, type Theme } from "../api.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { fontSize, GAP, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
-import { Mark } from "../parts/Marks.tsx";
+import { Mark, SureMark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import type { SureState } from "../parts/states.ts";
 import { Tabs } from "../parts/Tabs.tsx";
 import { day } from "../parts/Turns.tsx";
 import { openHref } from "../route.ts";
@@ -54,12 +55,40 @@ function sourceName(source: string): string {
   return recording ? `recording ${recording[1]}` : source;
 }
 
+function edgeSureState(state: PieceState): SureState {
+  if (state === "yes") return "yes";
+  if (state === "taken_in") return "auto";
+  if (state === "held") return "held";
+  if (state === "denied") return "youno";
+  return "waiting";
+}
+
 function reasonSays(reason: Reason): string {
   if (reason.why === "same passage") return `In the same passage of ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
   if (reason.why === "within 10 turns") return `${plural(reason.turns, "turn")} apart in ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
   if (reason.why === "same document") return `In the same document, ${sourceName(reason.source)}`;
-  if (reason.why === "edge") return `On file: ${reason.relation.replace(/_/g, " ")}${reason.rationale ? `. ${reason.rationale}` : ""} (${reason.confirmation.replace(/_/g, " ")})`;
+  if (reason.why === "edge") {
+    const base = `On file: ${reason.relation.replace(/_/g, " ")}${reason.rationale ? `. ${reason.rationale}` : ""}`;
+    return reason.state ? base : `${base} (${reason.confirmation.replace(/_/g, " ")})`;
+  }
   return "Close in meaning, found by meaning, not by words";
+}
+
+function ReasonItem({ reason, onOpen }: { reason: Reason; onOpen: OnOpen }) {
+  return (
+    <>
+      <SourceLink link={reason.link} onOpen={onOpen}>
+        {reasonSays(reason)}
+      </SourceLink>
+      {reason.why === "edge" && reason.state && (
+        <>
+          {" "}
+          <SureMark state={edgeSureState(reason.state)} />
+          {reason.state === "gigradar" && <span className="mk-plain soft"> From GigRadar</span>}
+        </>
+      )}
+    </>
+  );
 }
 
 /** The years the slider stops at, from the first dated moment to the last. */
@@ -589,9 +618,7 @@ function LineAbout({ line, onPick, onOpen }: { line: Connection; onPick: (picked
       <ul className="map-reasons">
         {line.reasons.map((reason, i) => (
           <li key={`${reason.link} ${i}`}>
-            <SourceLink link={reason.link} onOpen={onOpen}>
-              {reasonSays(reason)}
-            </SourceLink>
+            <ReasonItem reason={reason} onOpen={onOpen} />
           </li>
         ))}
       </ul>
@@ -649,9 +676,7 @@ function WordList({ themes, onMapCount, connections, past, onOpen }: { themes: T
                             <ul>
                               {c.reasons.map((reason, i) => (
                                 <li key={`${reason.link} ${i}`}>
-                                  <SourceLink link={reason.link} onOpen={onOpen}>
-                                    {reasonSays(reason)}
-                                  </SourceLink>
+                                  <ReasonItem reason={reason} onOpen={onOpen} />
                                 </li>
                               ))}
                             </ul>

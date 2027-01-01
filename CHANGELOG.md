@@ -1,6 +1,13 @@
 # What changed
 
-## Unreleased
+## 0.15.0: job cards in Waiting
+
+- Waiting now shows waiting work as job cards — grouped by employer, certificate giver, or "No employer named", up to three cards at a time — with numbered sources in the margin, undisputed lines pre-ticked (including single-source lines marked "one source so far"), disputed lines asking inline ("Which one is right?"), one Yes button per card with Undo until you leave the page, and unticked lines staying waiting rather than becoming a no.
+- Pressing a `?` bar on Timeline opens its source and leads straight to its job card; saying yes takes the `?` away on Timeline, and Undo brings it back.
+- Two versions of one paper count once: close versions of the same resume, a web page and its saved download, and parts of a LinkedIn export now count as one source everywhere (cards, map, timeline spans, and "hardly shown") instead of making one piece of writing look like several sources; nothing already accepted or confirmed is withdrawn.
+- Two spellings of a technology are still two rows of their own rather than silently merged.
+- A certificate brings its skills again: certificates stand together under their certificate giver and bring the skills they back as ties you can answer on the card.
+- Your own reads (years of a skill, employers, Map, and Review) and neighbour doors now distinguish automatically taken-in ties from facts you confirmed with your yes.
 
 ## 0.14.0: what you worked with
 

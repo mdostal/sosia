@@ -19,7 +19,7 @@ test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2
   const group = await openTimeline(page, await serve("career"));
   await expect(group.getByRole("heading", { level: 2, name: "What you worked with" })).toBeVisible();
   await expect(group).toContainText("Sosia found these in your papers.");
-  await expect(group).toContainText("means: not yet, you have not said yes. This version cannot take your answer yet.");
+  await expect(group).toContainText("means: waiting for your yes. Press a bar to see where it is written and answer on its card.");
 
   const row = group.locator("li.row", { has: page.getByRole("heading", { level: 3, name: "Ledgerline" }) });
   const bars = row.locator("button.it.use");
@@ -49,7 +49,8 @@ test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("Built the timetable service on Ledgerline.");
   await expect(panel).toContainText("Is this wrong? Hold the paper, and what was found in it goes from here.");
-  await expect(panel).toContainText("This version cannot take your answer yet.");
+  await expect(panel.getByRole("link", { name: "Answer on the card" })).toBeVisible();
+  await expect(panel).not.toContainText("cannot take your answer yet");
 
   // Escape closes the panel and returns focus to the bar.
   await page.keyboard.press("Escape");
@@ -91,13 +92,14 @@ test("full (34 technologies) + undrawn (12): shows 12 wide, 8 phone, All opens r
   await expect(allBtn).toBeFocused();
   await expect(group.locator("li.row")).toHaveCount(12);
 
-  // Undrawn line + in-place pagination.
-  await expect(group).toContainText("12 more belong to a job whose years are not on file, so they are not drawn.");
-  await group.getByRole("button", { name: "Show their names" }).click();
-  await expect(group.locator(".names li")).toHaveCount(10);
-  await expect(group).toContainText("10 of 12 shown");
-  await group.getByRole("button", { name: "Show 2 more" }).click();
-  await expect(group.locator(".names li")).toHaveCount(12);
+  // Release (b)'s undrawn line is gone; undrawn ties stand in Work without dates (rt-05).
+  await expect(group).not.toContainText("belong to a job whose years are not on file");
+  const workTray = page.getByRole("button", { name: /Work without dates/ });
+  await workTray.click();
+  await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(10);
+  await expect(page.locator("#tray-work")).toContainText("used at Evening workshop tutor, years not on file");
+  await page.locator("#tray-work").getByRole("button", { name: /Show all 13/ }).click();
+  await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(13);
 
   // Keyboard: Tab from a technology name to its first bar, Enter opens SourcePanel, Escape returns focus to the bar.
   const firstSkill = group.locator("li.row .skill").first();
@@ -352,9 +354,11 @@ test("holding a paper from a Timeline bar SourcePanel refreshes bars and undrawn
   const group = await openTimeline(page, await serve("career-full"));
   await expect(group.locator("button.it.use").first()).toBeVisible();
 
-  // Open undrawn list first so cached undrawnItems must refresh when the backing paper is held.
-  await group.getByRole("button", { name: "Show their names" }).click();
-  await expect(group.locator(".names li")).toHaveCount(10);
+  // Open Work without dates tray first so tray rows must refresh when the backing paper is held.
+  const workTray = page.getByRole("button", { name: /Work without dates/ });
+  await workTray.click();
+  await expect(workTray.locator(".n")).toHaveText("13");
+  await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(10);
 
   // Open a bar's source panel and hold its backing paper.
   await group.locator("button.it.use").first().click();
@@ -362,31 +366,31 @@ test("holding a paper from a Timeline bar SourcePanel refreshes bars and undrawn
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: /Hold this paper/i }).click();
 
-  // Without reloading, paper-backed bars vanish (leaving only the 2 owner-confirmed ties) and the undrawn list closes cleanly.
+  // Without reloading, paper-backed bars vanish (leaving only the 2 owner-confirmed ties) and paper-backed undrawn ties leave the tray.
   await expect(group.getByText(/are held, not shown/i)).toBeVisible();
   await expect(group.locator("button.it.use")).toHaveCount(2);
   await expect(group.getByRole("button", { name: "All 34 technologies" })).toHaveCount(0);
-  await expect(group.locator(".names")).toHaveCount(0);
+  await expect(workTray.locator(".n")).toHaveText("1");
+  await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(1);
 
-  // Letting the paper go (after PaperHold's 400 ms anti-double-press cooldown) brings all 34 technologies and the undrawn toggle back in place without reloading.
+  // Letting the paper go (after PaperHold's 400 ms anti-double-press cooldown) brings all 34 technologies and all 13 undated items back in place without reloading.
   await page.waitForTimeout(450);
   await panel.getByRole("button", { name: /Let it go/i }).click();
   await expect(group.getByRole("button", { name: "All 34 technologies" })).toBeVisible();
-  await expect(group.getByRole("button", { name: "Show their names" })).toBeVisible();
+  await expect(workTray.locator(".n")).toHaveText("13");
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
 
-  // Opening SourcePanel from an undrawn tie and holding its paper must keep SourcePanel open and return focus to #yu-h on Escape.
-  await group.getByRole("button", { name: "Show their names" }).click();
-  await expect(group.locator(".names li")).toHaveCount(10);
-  await group.locator(".names li button").first().click();
+  // Opening SourcePanel from an undrawn tie in the tray and holding its paper keeps SourcePanel open and returns focus cleanly on Escape.
+  await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(10);
+  await page.locator("#tray-work").getByRole("button", { name: /^Open Craft tool 1$/ }).click();
   await expect(panel).toBeVisible();
   await page.waitForTimeout(450);
   await panel.getByRole("button", { name: /Hold this paper/i }).click();
-  await expect(group.locator(".names")).toHaveCount(0);
+  await expect(workTray.locator(".n")).toHaveText("1");
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("button", { name: /Let it go/i })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
-  await expect(page.locator("#yu-h")).toBeFocused();
+  await expect(workTray).toBeFocused();
 });

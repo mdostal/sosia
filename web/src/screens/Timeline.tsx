@@ -13,6 +13,7 @@ import { usePhone } from "../parts/Frame.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
+import { Trays } from "../parts/Trays.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 import { YearsOfUse, type OpenBarRequest, type SpansLoaded } from "../parts/YearsOfUse.tsx";
 
@@ -181,6 +182,7 @@ interface OpenSource {
   id: string | null;
   about?: Piece;
   fromBar: boolean;
+  suggestion?: number | null;
 }
 
 export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionEnded: () => void }) {
@@ -195,6 +197,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
   const [open, setOpen] = useState<OpenSource | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const openerId = useRef<string | null>(null);
+  const openerFallback = useRef<HTMLElement | null>(null);
   const loadSeq = useRef(0);
   const mounted = useRef(true);
 
@@ -327,27 +330,35 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
       ? opener.current
       : openerId.current
         ? document.querySelector<HTMLElement>(`[data-explain="${CSS.escape(openerId.current)}"]`)
-        : null;
+        : openerFallback.current?.isConnected
+          ? openerFallback.current
+          : null;
     if (el) focusQuietly(el);
     else if (openerId.current) focusQuietly(document.getElementById("yu-h"));
+    else if (openerFallback.current) focusQuietly(document.getElementById("off-h") ?? document.getElementById("yu-h"));
     opener.current = null;
     openerId.current = null;
+    openerFallback.current = null;
   }, []);
   const closeBar = useCallback((returnTo?: HTMLElement | null) => {
     setOpen(null);
     opener.current = null;
     openerId.current = null;
+    openerFallback.current = null;
     if (returnTo?.isConnected) returnTo.focus();
   }, []);
   const openSource = (link: string, from: HTMLElement) => {
     opener.current = from;
     openerId.current = null;
+    const trayPanel = from.closest<HTMLElement>("[id^='tray-']");
+    openerFallback.current = trayPanel?.previousElementSibling?.querySelector<HTMLElement>("button") ?? (from.closest(".off") ? document.getElementById("off-h") : null);
     setOpen({ link, id: null, fromBar: false });
   };
   const openBar = (req: OpenBarRequest) => {
     opener.current = req.opener;
     openerId.current = req.id;
-    setOpen({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar });
+    openerFallback.current = null;
+    setOpen({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar, suggestion: req.suggestion });
   };
 
   const refreshTimeline = useCallback(async () => {
@@ -409,6 +420,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
             isTied={isTied}
             mirror={mirror}
             openId={open?.id ?? null}
+            openLink={open?.link ?? null}
             shown={shown}
             scale={scale}
             zoom={zoom}
@@ -432,8 +444,9 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
         <SourcePanel
           link={open.link}
           about={open.about}
-          canAnswer={open.about ? false : undefined}
+          canAnswer={open.about ? !mirror : undefined}
           fromBar={open.fromBar}
+          suggestion={open.suggestion}
           mirror={mirror}
           onChanged={() => void refreshTimeline()}
           onForgotten={() => void refreshTimeline()}
@@ -452,6 +465,7 @@ interface DrawnProps {
   isTied: (t: Theme) => boolean;
   mirror: boolean;
   openId: string | null;
+  openLink: string | null;
   shown: string[];
   scale: Scale;
   zoom: "" | "mo-closer" | "mo-further";
@@ -471,9 +485,13 @@ interface DrawnProps {
 }
 
 function Drawn(props: DrawnProps) {
-  const { themes, did, spansLoaded, isTied, mirror, openId, shown, scale, zoom, focus, theme, picked, onScale, onFocus, onTheme, onPick, onShow, onOpen, onOpenBar, onCloseBar, onRetrySpans, onSessionEnded } = props;
+  const { themes, did, spansLoaded, isTied, mirror, openId, openLink, shown, scale, zoom, focus, theme, picked, onScale, onFocus, onTheme, onPick, onShow, onOpen, onOpenBar, onCloseBar, onRetrySpans, onSessionEnded } = props;
   const ribbons = useMemo(() => shown.map((link) => themes.find((t) => t.link === link)).filter((t): t is Theme => t !== undefined), [shown, themes]);
-  const { bars, undated: notDrawn } = useMemo(() => barsOf(did), [did]);
+  const repoLinks = useMemo(
+    () => new Set(spansLoaded.state === "ready" ? spansLoaded.data.trays.projectsFromRepositories.map((r) => r.link) : []),
+    [spansLoaded],
+  );
+  const { bars } = useMemo(() => barsOf(did.filter((f) => !repoLinks.has(f.link))), [did, repoLinks]);
 
   // The years run from the first dated thing to the last one on file. A bar whose end is not on file adds no year.
   const span = useMemo(() => {
@@ -498,19 +516,6 @@ function Drawn(props: DrawnProps) {
     const dates = ribbons.flatMap((t) => t.moments.flatMap((m) => (m.date ? [when(m.date)!.t] : [])));
     return dates.length ? Math.max(...dates) : span ? Date.UTC(span.last, 0, 1) : 0;
   }, [ribbons, span]);
-
-  const undated = useMemo(() => {
-    const pieces = new Map<string, { moment: Moment; themes: string[] }>();
-    for (const t of themes) {
-      for (const m of t.moments) {
-        if (m.date !== null) continue;
-        const piece = pieces.get(m.link) ?? { moment: m, themes: [] };
-        piece.themes.push(t.name);
-        pieces.set(m.link, piece);
-      }
-    }
-    return [...pieces.values()];
-  }, [themes]);
 
   const workKinds = useMemo(() => new Map(did.map((f) => [f.link, f.kind])), [did]);
 
@@ -555,17 +560,12 @@ function Drawn(props: DrawnProps) {
           <p>Nothing on file has a date yet, so there are no years to show. That does not mean nothing happened.</p>
         </>
       )}
-      {notDrawn.length > 0 && (
-        <p className="soft">
-          {notDrawn.length.toLocaleString("en")} of what you did has no date, so it is not drawn: {notDrawn.map(nameOf).join("; ")}.
-        </p>
-      )}
       <div className="tl-below">
         <MomentWords themes={themes} picked={picked} onOpen={onOpen} onSessionEnded={onSessionEnded} />
         <ThemeAbout theme={themes.find((t) => t.link === theme) ?? null} />
       </div>
       <AddTheme themes={themes} shown={shown} isTied={isTied} onShow={onShow} />
-      <Undated pieces={undated} onOpen={onOpen} />
+      <Trays loaded={spansLoaded} mirror={mirror} openLink={openLink} onOpen={onOpen} onRetry={onRetrySpans} />
     </>
   );
 }
@@ -1177,31 +1177,5 @@ function AddTheme({ themes, shown, isTied, onShow }: { themes: Theme[]; shown: s
         {said ?? `${plural(rest.length, "more theme", "more themes")} can be added.`}
       </p>
     </form>
-  );
-}
-
-function Undated({ pieces, onOpen }: { pieces: Array<{ moment: Moment; themes: string[] }>; onOpen: (link: string, from: HTMLElement) => void }) {
-  const [listed, setListed] = useState(false);
-  if (pieces.length === 0) return null;
-  return (
-    <div className="tl-undated">
-      <button type="button" className="btn mo-press" aria-expanded={listed} onClick={() => setListed((v) => !v)}>
-        {pieces.length === 1 ? "1 piece has no date" : `${pieces.length.toLocaleString("en")} pieces have no date`}: they stand in no year. {listed ? "Hide them" : "List them"}
-      </button>
-      {listed && (
-        <ul className="tl-undated-list mo-appear" aria-label="Without a date">
-          {pieces.map(({ moment, themes }) => (
-            <li key={moment.link}>
-              <span>
-                {sourceSays(moment)} · {themes.join(", ")}
-              </span>{" "}
-              <button type="button" className="btn mo-press" onClick={(e) => onOpen(moment.link, e.currentTarget)}>
-                Open
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }

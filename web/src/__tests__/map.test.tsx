@@ -192,4 +192,40 @@ describe("the map", () => {
     render(<SkillMap onSessionEnded={ended} />);
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
   });
+
+  it("shows a waiting tie reason with ? and the state words from the shared words module in both Map and List views", async () => {
+    const waitingLine = {
+      a: { link: WHEELS.link, name: "Wheel truing", kind: "skill" },
+      b: { link: BRAZE.link, name: "Brazing", kind: "skill" },
+      reasons: [
+        { why: "edge", relation: "uses_skill", rationale: null, confirmation: "proposed", state: "waits", link: "sosia:fact/1" },
+        { why: "edge", relation: "transfers_to", rationale: "Both align tubes.", confirmation: "proposed", state: "taken_in", link: "sosia:fact/1" },
+        { why: "edge", relation: "related_to", rationale: null, confirmation: "owner_confirmed", state: "yes", link: "sosia:fact/1" },
+        { why: "edge", relation: "part_of", rationale: null, confirmation: "proposed", state: "gigradar", link: "sosia:fact/1" },
+      ],
+    };
+    await open({ "/api/connections": { body: [waitingLine] } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Wheel truing and Brazing: linked on file" }));
+    const why = screen.getByRole("region", { name: "Why Wheel truing and Brazing are joined" });
+    const items = within(why).getAllByRole("listitem");
+    expect(items[0]!.textContent).toContain("On file: uses skill");
+    expect(items[0]!.textContent).toContain("?");
+    expect(items[0]!.textContent).toContain("Not yet");
+    expect(items[0]!.textContent).not.toContain("proposed");
+    expect(items[1]!.textContent).toContain("Taken in");
+    expect(items[1]!.textContent).not.toContain("proposed");
+    expect(items[2]!.textContent).toContain("Yes");
+    expect(items[3]!.textContent).toContain("?");
+    expect(items[3]!.textContent).toContain("From GigRadar");
+
+    // Same words and ? in List view
+    await user.click(screen.getByRole("button", { name: "List" }));
+    const list = screen.getByRole("list", { name: "Words" });
+    await user.click(within(list).getByRole("button", { name: /^Wheel truing/ }));
+    expect(list.textContent).toContain("?");
+    expect(list.textContent).toContain("Not yet");
+    expect(list.textContent).toContain("Taken in");
+    expect(list.textContent).toContain("From GigRadar");
+  });
 });

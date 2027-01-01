@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
+import { clearDistinctSourcesCache } from "./distinct-sources.ts";
 import { dropSkillMarks } from "./neighbours.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
@@ -123,6 +124,7 @@ function scrubTwinFile(file: string, prints: ReadonlySet<string>, preplanned?: P
     db.exec("BEGIN IMMEDIATE");
     apply(db, p);
     db.exec("COMMIT");
+    clearDistinctSourcesCache(db);
     db.exec("VACUUM");
     return { links: goneLinks(p), plan: p };
   } finally {

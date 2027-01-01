@@ -93,7 +93,8 @@ export const EDGE_DOORS: Array<{ name: string; reader: Reader; needs?: "evidence
 
 /**
  * Everything the doors answer about the whole twin, without what differs by the day or by the caller, as one string. An
- * edge's `state` was not told before rt-51 and is left out, so the same can be asked of the code from before it.
+ * edge's `state` (rt-51) and `employerStates` (rt-52) were not told before and are left out, so the same can be asked
+ * of the code from before them.
  */
 export function everyDoor(db: DatabaseSync): string {
   const links = (db.prepare("SELECT id FROM career_nodes ORDER BY id").all() as Array<{ id: number }>).map(({ id }) => `sosia:fact/${id}`);
@@ -112,6 +113,6 @@ export function everyDoor(db: DatabaseSync): string {
       skills: "skills" in skills ? skills.skills : skills,
       resume: resumeFacts(db, "Kiln watching wanted"),
       bears: bears(db, "Heat care"),
-    }, (key, value: unknown) => (["state", "freshness", "fresh", "daysSince"].includes(key) ? undefined : value));
+    }, (key, value: unknown) => (["state", "employerStates", "freshness", "fresh", "daysSince"].includes(key) ? undefined : value));
   } finally { store.close(); choices.close(); }
 }

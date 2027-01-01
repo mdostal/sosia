@@ -1,0 +1,4 @@
+/* The page in the piece beside the table. The page has the frame; the piece gives only the room. */
+@media(min-width:1280px){.panel{border-left:0;padding-left:0}.opened.pg{border-left-width:4px}}
+@media(max-width:1279px){.panel{border:0;padding:0;background:none;margin:8px 0 14px}}
+.panel .pg h2,.panel .pg h3{display:block}

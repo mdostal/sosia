@@ -42,7 +42,7 @@ import { twinUpgradeHeld } from "../upgrade.ts";
 import { UpgradeHeldError } from "../upgrade-held.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
+import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, countOneSourceFacts, MAX_SEEN } from "../career-cards.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
@@ -98,6 +98,7 @@ import { AppError, badRequest, decisionError, fail, json, notFound, openForReque
 import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
+import { cardQuestionsRoute } from "./routes/card-questions.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { papersRoute } from "./routes/papers.ts";
 import { spansRoute } from "./routes/spans.ts";
@@ -909,11 +910,32 @@ async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts:
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   try {
     if (req.method === "GET") {
-      if ([...searchParams.keys()].length > 0) return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
+      const keys = [...searchParams.keys()];
+      if (keys.length > 0) {
+        if (keys.length !== 1 || keys[0] !== "suggestion") {
+          return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
+        }
+        const raw = searchParams.get("suggestion") ?? "";
+        const id = /^[1-9]\d*$/.test(raw) ? Number(raw) : NaN;
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
+        }
+        const db = openForRequest(opts.home);
+        try {
+          if (getMeta(db, "mode") !== "own") throw new MirrorError();
+          const card = careerCardForSuggestion(db, id);
+          if (!card) return fail(res, 404, "not_found", "That suggestion is no longer waiting on a career card.");
+          return json(res, 200, { card });
+        } finally {
+          db.close();
+        }
+      }
       const db = openForRequest(opts.home);
       try {
         if (getMeta(db, "mode") !== "own") throw new MirrorError();
-        return json(res, 200, careerCards(db));
+        const page = careerCards(db);
+        const oneSource = page.cards.length === 0 ? countOneSourceFacts(db) : 0;
+        return json(res, 200, oneSource > 0 ? { ...page, oneSource } : page);
       } finally {
         db.close();
       }
@@ -2075,7 +2097,10 @@ async function handle(
     const extra = { ...(stopped.length ? { restoreStopped: stopped } : {}), ...(looking.on ? { demo: true } : {}), ...(openingSeen(ownOpts.home) ? {} : { opening: "new" }) };
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
     // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
-    const withWaiting = (db: DatabaseSync) => ({ ...status(db), suggestionsWaiting: countWaiting(db) });
+    const withWaiting = (db: DatabaseSync) => {
+      const twinId = getMeta(db, "twin_id");
+      return { ...status(db), suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
+    };
     let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
       read = withTwin(opts.home, withWaiting);
@@ -2150,6 +2175,7 @@ async function handle(
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
   if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
+  if (pathname === "/api/career-cards/answer-question") return cardQuestionsRoute(req, res, opts);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);

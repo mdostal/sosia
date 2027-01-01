@@ -299,7 +299,7 @@ describe("rt-58: the reading asks where a thing was used", () => {
     expect(outcome.unreadable).toBe(0);
   });
 
-  it("caps ties per part at 60, parses ties before suggestions, and keeps certificates filling skills", () => {
+  it("caps ties per part at 60, parses ties before suggestions, and turns certificate skills into ties", () => {
     expect(MAX_TIES_PER_PART).toBe(60);
     const ties = Array.from({ length: 65 }, (_, i) => ({
       do: "tie",
@@ -325,13 +325,14 @@ describe("rt-58: the reading asks where a thing was used", () => {
     );
     expect(parsed).not.toBeNull();
     expect(parsed!.ties).toHaveLength(60);
-    expect(parsed!.dropped).toBe(5);
+    // 5 from the 65 ties + 1 converted from the certificate's skills field (D37)
+    expect(parsed!.dropped).toBe(6);
     expect(parsed!.items).toHaveLength(1);
-    expect(parsed!.items[0]!.change).toMatchObject({
+    expect(parsed!.items[0]!.change).toEqual({
       do: "fact",
       kind: "certification",
       name: "Harbour Keeper Certificate",
-      skills: ["Ledgerline"],
+      issuer: "Tern Institute",
     });
 
     // Rejects invalid tie relations (e.g., role -> employer) and extra fields

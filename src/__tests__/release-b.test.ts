@@ -241,39 +241,49 @@ describe("format 8 -> format 10 upgrade and way back", () => {
   });
 });
 
-describe("release 0.14.0 words and version", () => {
-  it("passes scripts/release plain-words and breaking checks", () => {
+describe("release 0.14.0 and current release words and version", () => {
+  it("passes scripts/release plain-words and version checks", () => {
     const version = installedVersion();
-    expect(version).toBe("0.14.0");
+    expect(version).toBe("0.15.0");
 
     const webPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "web", "package.json"), "utf8")) as { version: string };
-    expect(webPkg.version).toBe("0.14.0");
+    expect(webPkg.version).toBe(version);
     const cargo = fs.readFileSync(path.join(ROOT, "desktop", "Cargo.toml"), "utf8");
-    expect(cargo).toMatch(/^version = "0\.14\.0"$/m);
-
-    const wordsPath = path.join(ROOT, "docs", "releases", `${version}.json`);
-    expect(fs.existsSync(wordsPath), `missing ${wordsPath}`).toBe(true);
-    const words = JSON.parse(fs.readFileSync(wordsPath, "utf8")) as { summary: unknown; changes: unknown; breaks: unknown };
+    expect(cargo).toMatch(new RegExp(`^version = "${version.replaceAll(".", "\\.")}"$`, "m"));
 
     // Exact plain-words check from scripts/release.
     const plain = (line: unknown): line is string =>
       typeof line === "string" && line.trim() !== "" && line.length <= 300 && !/PANT-|#\d|^[a-z]+(\([^)]*\))?!?:/.test(line);
 
-    expect(plain(words.summary)).toBe(true);
-    expect(Array.isArray(words.changes) && words.changes.length > 0).toBe(true);
-    expect(Array.isArray(words.breaks) && words.breaks.length > 0).toBe(true);
-    expect([...(words.changes as unknown[]), ...(words.breaks as unknown[])].every(plain)).toBe(true);
+    // Release 0.14.0 (breaking) notes remain intact and valid.
+    const words014Path = path.join(ROOT, "docs", "releases", "0.14.0.json");
+    expect(fs.existsSync(words014Path), `missing ${words014Path}`).toBe(true);
+    const words014 = JSON.parse(fs.readFileSync(words014Path, "utf8")) as { summary: unknown; changes: unknown; breaks: unknown };
+    expect(plain(words014.summary)).toBe(true);
+    expect(Array.isArray(words014.changes) && words014.changes.length > 0).toBe(true);
+    expect(Array.isArray(words014.breaks) && words014.breaks.length > 0).toBe(true);
+    expect([...(words014.changes as unknown[]), ...(words014.breaks as unknown[])].every(plain)).toBe(true);
 
-    // Commits with feat!: mark the release breaking and match non-empty breaks.
+    // Commits with feat!: mark a breaking release; feat: marks an easy (non-breaking) release.
     expect(describeCommits(["feat!: release 0.14.0, what you worked with"]).kind).toBe("breaking");
+    expect(describeCommits(["feat: release 0.15.0, job cards in Waiting"]).kind).toBe("easy");
 
-    // Required owner-facing statements.
-    const breaksText = (words.breaks as string[]).join(" ");
+    // Required owner-facing statements for 0.14.0.
+    const breaksText = (words014.breaks as string[]).join(" ");
     expect(breaksText).toMatch(/older running copy/i);
     expect(breaksText).toMatch(/sosia mcp/i);
     expect(breaksText).toMatch(/stops answering/i);
 
-    const allText = [words.summary as string, ...(words.changes as string[]), ...(words.breaks as string[])].join(" ");
-    expect(allText).toMatch(/cannot be answered yet.*not even with a no/i);
+    const all014Text = [words014.summary as string, ...(words014.changes as string[]), ...(words014.breaks as string[])].join(" ");
+    expect(all014Text).toMatch(/cannot be answered yet.*not even with a no/i);
+
+    // Current release (0.15.0, non-breaking minor) notes pass plain-words with empty breaks.
+    const wordsNowPath = path.join(ROOT, "docs", "releases", `${version}.json`);
+    expect(fs.existsSync(wordsNowPath), `missing ${wordsNowPath}`).toBe(true);
+    const wordsNow = JSON.parse(fs.readFileSync(wordsNowPath, "utf8")) as { summary: unknown; changes: unknown; breaks: unknown };
+    expect(plain(wordsNow.summary)).toBe(true);
+    expect(Array.isArray(wordsNow.changes) && wordsNow.changes.length > 0).toBe(true);
+    expect(Array.isArray(wordsNow.breaks) && wordsNow.breaks.length === 0).toBe(true);
+    expect((wordsNow.changes as unknown[]).every(plain)).toBe(true);
   });
 });

@@ -175,6 +175,8 @@ describe("privacy follows the original", () => {
     });
 
     withBoth((db, choices) => {
+      // Make role and employer facts visible so edge-evidence visibility depends on the original, not private endpoints.
+      chooseSourceSeen(choices, "facts", "public");
       // Before marking private, site evidence is public on first read.
       expect(seenLimit(db, choices)(originalLink)).toBe("public");
       expect(seenLimit(db, choices)(copyLink)).toBe("public");
@@ -420,6 +422,7 @@ describe("choices made on a copy are stored on the original", () => {
     });
 
     withBoth((db, choices) => {
+      chooseSourceSeen(choices, "facts", "public");
       const work = makeSide(choices, "Work", "work");
       const hobby = makeSide(choices, "Hobby", "outside");
 
