@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ApiError, get, send, type Accepted, type AgainstRow, type Change, type FactRow, type Level, type Page, type Status, type WaitingRow } from "../api.ts";
+import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { openHref } from "../route.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
@@ -13,7 +14,7 @@ import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
+type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
 /** What the owner decided here, by suggestion id. A yes keeps the fact it wrote, for the record's link. */
 type Decided = { state: "yes"; fact: string } | { state: "no"; kept?: boolean };
 type Opener = (link: string, button: HTMLButtonElement) => void;
@@ -113,10 +114,29 @@ function saidFact(fact: FactRow, what: "yes" | "no", rest: string): string {
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
 export const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
 
+/** The words of a test say what a yes does to the level on file, so a yes sends them along: the server refuses when they no longer hold. */
+export async function sayYes(row: WaitingRow, more: Record<string, unknown>, changed: (now: WaitingRow) => void): Promise<Accepted> {
+  try {
+    return await send<Accepted>("POST", "/api/suggestions/accept", { id: row.id, ...(row.change?.do === "test" ? { label: row.label } : {}), ...more });
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "changed") {
+      // The row shows the new words, so the next yes is a yes to those.
+      const page = await get<Page<WaitingRow>>("/api/waiting", { after: `s${row.id - 1}`, limit: 1 }).catch((later: unknown) => {
+        if (later instanceof ApiError && later.code === "session_ended") throw later;
+        // Why the yes was not stored is what the owner has to read, not that the new words could not be fetched.
+        return null;
+      });
+      const now = page?.items.find((one) => one.id === row.id);
+      if (now) changed(now);
+    }
+    throw error;
+  }
+}
+
 export function failure(error: unknown): string {
   const code = error instanceof ApiError ? error.code : "";
   if (code === "busy") return "Another part of Sosia is using the twin. Nothing was changed. Try again in a moment.";
-  if (code === "decided" && error instanceof ApiError) return error.message;
+  if ((code === "decided" || code === "changed") && error instanceof ApiError) return error.message;
   if (code === "not_found") return "This suggestion is no longer in the twin. Nothing was changed.";
   if (code === "mirror") return "GigRadar owns this twin. Nothing was changed.";
   if (code === "bad_request" && error instanceof ApiError) return error.message;
@@ -146,7 +166,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   useEffect(() => {
     let live = true;
     (async () => {
-      const { twin } = await get<{ twin: Status | null }>("/api/status");
+      const { twin } = await getStatus();
       if (!twin) return live && setLoaded({ state: "none" });
       const [facts, suggestions] = await Promise.all([get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT }), get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT })]);
       if (live) setLoaded({ state: "ready", twin, facts, suggestions });
@@ -155,7 +175,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
       if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none" });
-      setLoaded({ state: "failed" });
+      setLoaded({ state: "failed", why: whyNotOpen(error) });
     });
     return () => {
       live = false;
@@ -238,7 +258,9 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const yes = (row: WaitingRow, opts: { change?: Change; refuse?: number[]; target?: number | "new" } = {}, from = row.id) =>
     decide(from, async () => {
       const refuse = opts.refuse?.length ? { refuse: opts.refuse } : {};
-      const done = await send<Accepted>("POST", "/api/suggestions/accept", { id: row.id, ...(opts.target===undefined?{}:{target:opts.target}), ...(opts.change ? { change: opts.change } : {}), ...refuse });
+      const done = await sayYes(row, { ...(opts.target===undefined?{}:{target:opts.target}), ...(opts.change ? { change: opts.change } : {}), ...refuse }, (now) =>
+        setLoaded((old) => (old.state !== "ready" ? old : { ...old, suggestions: { ...old.suggestions, items: old.suggestions.items.map((one) => (one.id === now.id ? now : one)) } })),
+      );
       return (now) => ({ ...now, [row.id]: { state: "yes", fact: done.fact }, ...Object.fromEntries(done.refused.map((other) => [other, { state: "no" } as Decided])) });
     });
   const no = (row: WaitingRow, kept = false) =>
@@ -310,7 +332,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "failed" && (
         <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+          {loaded.why}
         </p>
       )}
       {loaded.state === "ready" && (

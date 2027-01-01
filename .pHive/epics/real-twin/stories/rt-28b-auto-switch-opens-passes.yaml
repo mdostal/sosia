@@ -1,0 +1,154 @@
+id: rt-28b-auto-switch-opens-passes
+epic: real-twin
+title: The switch, the notice, and passes open (PANT-4793)
+status: pending
+tracker_id: PANT-4793
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-28a-auto-log-and-undo
+description: |-
+  The switch, the first notice, and the end of "not yet". Automatic acceptance is on by default at `careful`; the owner can choose `wide` or turn it off. The last criterion of this story opens the passes.
+
+  - Settings gets one section at the address `#automatic`: on or off; `careful` or `wide`, each with one sentence, the number it would take now, and three examples; `wide` says how many more it would take. "Off stops new ones. What was taken in stays; undo it in the list."
+  - Home gets one notice after the first pass: "214 lines were taken in automatically, because your sources agree. None of it counts as your yes. Look · Undo all · Turn off". It goes after one of the three, or Close, and does not come back for that pass.
+  - src/auto-accept.ts: `PASSES_OPEN = true`, `enabled` true and `careful` when nothing was chosen.
+
+  States it must name: on, off (with its date), careful, wide with its number, notice, notice answered.
+
+  Do:
+  - run a pass each time the switch is turned on, and after a finished reading (rt-73)
+  - keep a choice of "off" for ever, also through an upgrade
+  - read an old "on" or "off" that was stored while passes were shut as not chosen
+  - make `#automatic` land on its section, also when Settings is opened at it
+
+  Do not change:
+  - an upgrade starts no pass, and neither does a start of the app
+  - what the levels take (rt-66)
+  - the order of the other sections of Settings: the groups are rt-87
+  - PASSES_OPEN before every other criterion holds
+
+  Run:
+  - npx vitest run src/__tests__/auto-accept.test.ts src/__tests__/app-passes.test.ts src/__tests__/reading.test.ts src/__tests__/upgrade.test.ts
+  - npm test -w web -- settings.test.tsx home.test.tsx auto-switch.test.tsx
+  - npm run e2e -w web -- auto-switch.spec.ts auto-log.spec.ts
+  - npm run typecheck && npm run typecheck -w web && npm test && npm test -w web
+  - scripts/verify
+
+  The rule of every screen story (D79): Drawn by brief D; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/app-passes.test.ts (rt-27b), src/app/routes/passes.ts (rt-27b), src/auto-accept.ts (rt-27b), .pHive/design/career-automatic/ (rt-34).
+  This story does not wait for these, so look whether they are on dev: src/__tests__/reading.test.ts (rt-73), src/material/reading.ts (rt-73). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: web/src/screens/Home.tsx before rt-74. Where the app's reading (rt-73) is not merged yet, the pass after a reading is wired by whichever of the two comes last. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given a new made-up twin, when Settings opens at `#automatic`, then the switch is on at careful, with the number it would take now and three examples.
+- Given `wide` is chosen, then it says how many more lines it would take, before anything is taken.
+- Given the switch is turned off, then the log keeps its lines, says since when it is off, and no pass runs after a reading.
+- Given it is turned on again, then one pass runs.
+- Given the first pass took in 214 lines, then Home has one notice with that number; after Look it is gone and stays gone.
+- Given Undo all from the notice, then it asks once with the number, and afterwards says how many stayed and why.
+- Given an example whose source is held, then it is not among the three.
+- Given a twin upgraded from format 8, when the app starts, then no pass runs until a reading ends or the switch is turned on.
+- Given a test sets the choice off and upgrades, then it is still off.
+- Given a copy of GigRadar, then the section opens and says why nothing is taken in there.
+- Given setting fails, then the switch stands as before, with what happened and Try again.
+- Given keys only, then the switch and the two levels are reached and changed, and the focus stays on them.
+- Given the built screens, when /plugin-hive:visual-qa compares them with brief D, then they match.
+- Given all of the above, when `PASSES_OPEN` is true in the last commit, then `sosia auto run` runs a pass, POST /api/auto/run answers with it, the words "Not yet" are gone from commands and routes, and scripts/verify ends with VERIFY OK.
+steps:
+- id: ui-design
+  description: Brief D is the story rt-34-brief-d-automatic. Read .pHive/design/career-automatic/ and check that all six states are drawn.
+  agent: ui-designer
+  delegates_to: design
+- id: research
+  description: Read web/src/screens/Settings.tsx (how an address lands on a section), Home.tsx, `autoSettings`, `setAuto` and `lookAuto`, and where rt-73 calls `runAuto`.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write web/src/__tests__/auto-switch.test.tsx, web/e2e/auto-switch.spec.ts with the six states, and the tests of when a pass runs and when not. Change the "Not yet" tests of rt-27b last.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Build the section, then the notice, then when a pass runs. PASSES_OPEN in a commit of its own, the last one.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Run /plugin-hive:visual-qa against career-automatic and Ariadne. Before the last commit, go through the rows of rt-53, rt-52, rt-66 and rt-67 once more: a pass over the switched made-up twin, every door before and after; the hostile paper; a stopped pass.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/auto-accept.ts
+    purpose: PASSES_OPEN, `autoSettings`, `setAuto`, `lookAuto`
+  - path: web/src/screens/Settings.tsx
+    purpose: one section more
+  - path: web/src/screens/Home.tsx
+    purpose: the notice
+  - path: src/material/reading.ts
+    purpose: (new in rt-73) calls a pass when it is done
+  - path: src/upgrade.ts
+    purpose: starts no pass
+files_to_modify:
+- file: src/auto-accept.ts
+  change: open; the default; the pass when the switch is turned on
+- file: web/src/parts/AutoSwitch.tsx
+  change: new
+- file: web/src/parts/AutoNotice.tsx
+  change: new
+- file: web/src/screens/Settings.tsx
+  change: one line
+- file: web/src/screens/Home.tsx
+  change: one line
+- file: src/app/routes/passes.ts
+  change: the notice answered
+- file: web/src/app.css
+  change: from tokens
+- file: src/__tests__/auto-accept.test.ts
+  change: '"Not yet" goes; when a pass runs'
+- file: src/__tests__/app-passes.test.ts
+  change: the same
+- file: web/src/__tests__/auto-switch.test.tsx
+  change: new
+- file: web/e2e/auto-switch.spec.ts
+  change: new
+- file: README.md
+  change: automatic acceptance, and how to turn it off
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "When a pass runs"; no other paragraph changed
+code_examples:
+- from: src/auto-accept.ts
+  snippet: 'export function autoSettings(db: DatabaseSync): AutoSettings {'
+- from: web/src/screens/Settings.tsx
+  snippet: '    <section aria-labelledby="cards-shown">'
+design_decisions:
+- Automatic acceptance is on by default at `careful` and can be turned off (D3, D17); PANT-4793's "off at first" is outdated.
+- The switch says how many more `wide` would take, with three examples (D26).
+- This story opens the passes, as its last criterion (D57, D76).
+- Turning on runs a pass; an upgrade never does.
+cross_cutting:
+- concern: documentation
+  action: 'README.md, .pHive/CONTEXT.md and docs/ARCHITECTURE.md: what careful and wide take, and that nothing of it is the owner''s yes.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- From this merge on, dev takes things in by itself. rt-52, rt-53, rt-66 and rt-67 must all be on dev first.
+- Counting what `wide` would add groups all waiting lines; it is asked when the section opens, not at every start.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '"rt-28b adds the switch and the notice on Home, and its last pull request opens the passes: PASSES_OPEN = true, on at careful."'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'Part 3, rt-28b: on, off, careful, wide with its number, notice, notice answered. Part 4: `#automatic` must land.'

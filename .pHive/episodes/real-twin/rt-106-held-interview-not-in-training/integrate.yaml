@@ -1,0 +1,6 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31T20:43:18Z"
+result: "One commit in a draft pull request to dev, standing on train/2."
+limitations:
+  - "The full suite was not run here: the computer is shared."

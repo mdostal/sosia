@@ -1,0 +1,13 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T19:38:33Z"
+artifacts:
+  - src/upgrade.ts
+  - src/home.ts
+  - src/forget.ts
+  - src/forget-twin.ts
+  - src/choices.ts
+notes: |-
+  Tags: v0.6.0 to v0.7.1 write format 4, v0.7.2 and v0.7.3 format 5, v0.8.0 to v0.12.0 format 8. No release wrote 1, 2, 3, 6 or 7: the table names the first that reads them.
+  forget cleans every file that begins twin.db.before-, so also before-back.
+  A write-ahead log left beside twin.db would be read into the old file after the rename: today's twin is taken alone first.

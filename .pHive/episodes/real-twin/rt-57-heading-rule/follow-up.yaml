@@ -1,0 +1,14 @@
+step_id: follow-up
+status: completed
+timestamp: "2026-12-31T18:51:49Z"
+artifacts:
+  - src/tie-heading.ts
+  - src/__tests__/tie-heading.test.ts
+  - docs/ARCHITECTURE.md
+red: "Nine new rows failed first: towns, several titles under one employer, running headers and footers."
+decisions:
+  - "The planner asked for three layouts to become a yes. A town or contract line belongs to the heading; a title without a firm takes the employer line above it; a running line is passed over."
+  - "Two capital words below the dates that no form tells for a town stay no: they may be the next firm."
+  - "A repeated line without a page number is a running line only when it is also the first or last line of the paper; a firm may stand twice."
+limitations:
+  - "Two wrong yeses are accepted by the planner and written in docs/ARCHITECTURE.md."

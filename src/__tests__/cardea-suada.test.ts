@@ -155,8 +155,8 @@ describe("Suada", () => {
     const { token } = withNeighbours(home, (db) => addNeighbour(db, { name: "Suada", reads: ["prove", "suggest"] }));
     const { call, tools } = await connect(home, { as: "Suada", token });
     // Nothing a neighbour can call says yes, says no, or takes a yes back.
-    expect(tools).toEqual(["twin_draft", "twin_draft_result", "twin_find", "twin_hardly_shown", "twin_open", "twin_prove", "twin_skills", "twin_status", "twin_suggest_test"]);
-    // Every tool is listed for every neighbour; the owner's rights decide which ones answer (neighbour-drafts.test.ts).
+    expect(tools).toEqual(["twin_hardly_shown", "twin_prove", "twin_suggest_test"]);
+    // Only what the owner lets it use is named (neighbour-tools.test.ts).
 
     const before = await call("twin_prove", { skill: "Brazing" });
     expect(before.answer).toHaveProperty("fresh");

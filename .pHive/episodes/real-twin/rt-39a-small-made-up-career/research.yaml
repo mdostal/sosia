@@ -1,0 +1,8 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/demo.ts
+  - src/record.ts
+  - src/yes.ts
+  - src/__tests__/demo.test.ts

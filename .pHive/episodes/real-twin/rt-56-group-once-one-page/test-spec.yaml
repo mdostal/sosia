@@ -1,0 +1,9 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/career-speed.test.ts
+  - src/__tests__/career-load.ts
+notes: |-
+  The digests were written by the unchanged code, in a copy of it outside the repo. On that code the 7 golden tests pass and
+  the 4 that count the work, the page and cards limit and the limit for 20 lines fail. The interview's next question was within 1 s already.

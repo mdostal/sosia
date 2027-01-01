@@ -1,0 +1,111 @@
+id: rt-72a-notes-give-ties
+epic: real-twin
+title: Notes give ties
+status: pending
+tracker_id: PANT-4866
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-58-reading-asks-for-ties
+description: |-
+  Notes another program keeps about the owner (rt-20) are read line by line by code, no model. Today they give skills, jobs and corrections, but not where a skill was used. With this story a note that says so gives a tie.
+
+  A line gives a tie when it names both ends itself:
+
+  - `Used: Ledgerline at Gullwing Ferries`
+  - `Skills at Gullwing Ferries: Ledgerline, Orderbase` gives one tie each
+  - a `Skills:` line under a heading that names an employer or a role of this note (`## Gullwing Ferries`), by `headingAbove` of src/tie-heading.ts (rt-57), with the same reach as in a paper
+
+  `NoteItem.change` may be a tie (`TieSchema`). It is kept through `suggestIn`, like the others, and waits for the owner.
+
+  Do:
+  - check both ends with `endsNamed` (src/tie-heading.ts), the rule papers follow
+  - keep the facts a line gave before: the skill is still suggested, the tie beside it
+  - use one `suggestionBatch` for the note, facts first, then ties
+
+  Do not change:
+  - which notes are listed or read, and what a refused folder says
+  - corrections: a "corrects" line never gives a tie
+  - the model: notes are read by code only
+  - `readingPrompt` and anything else about papers
+
+  Run:
+  - npx vitest run src/__tests__/notes.test.ts src/__tests__/notes-ties.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/tie-heading.ts (rt-57), src/ties.ts (rt-46a).
+
+  Side by side: changes src/material/notes.ts only. If a helper must be exported from src/material/suggest.ts, wait for rt-59, which changes that file. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- 'Given the note line "Used: Ledgerline at Gullwing Ferries", when it is read, then a tie waits with skill Ledgerline and employer Gullwing Ferries, with that line as its passage and the note as its source.'
+- 'Given "Skills: Ledgerline, Orderbase" under "## Gullwing Ferries", then two ties wait and two skills.'
+- Given the same line under "## Reading list", then only the two skills wait.
+- Given the same line with no heading above, then no tie.
+- Given a "corrects:" line that names both, then no tie.
+- Given the note read twice, then nothing is added the second time.
+- Given a note whose heading stands 61 lines above, then no tie.
+- Given a held source, then its ties are held with it.
+steps:
+- id: research
+  description: Read `parseNote` and `readTickedNotes` in src/material/notes.ts, src/tie-heading.ts and src/ties.ts.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/notes-ties.test.ts as a table of notes and expected ties.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add the three forms to `parseNote`; let `readTickedNotes` pass ties on.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try a note with a table, a heading in bold, code fences, and an employer named "At Sea". A line that merely mentions two names gives nothing.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/notes.ts
+    purpose: '`parseNote`, `readTickedNotes`'
+  - path: src/tie-heading.ts
+    purpose: (new in rt-57) `headingAbove`, `endsNamed`
+  - path: src/ties.ts
+    purpose: (new in rt-46a) `TieSchema`
+  - path: src/record.ts
+    purpose: '`suggestIn`, `suggestionBatch`'
+files_to_modify:
+- file: src/material/notes.ts
+  change: the three forms; ties passed on
+- file: src/__tests__/notes-ties.test.ts
+  change: new
+- file: README.md
+  change: the three forms of a line
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Notes give ties"; no other paragraph changed
+code_examples:
+- from: src/material/notes.ts
+  snippet: '    const skills = /^skills\s*:\s*(.+)$/i.exec(stripped);'
+design_decisions:
+- Both ends stand in the passage, or the far end in the heading above; code checks it (D21, D54).
+- What the owner wrote goes through the same tie rule as papers (O7).
+- Notes are in (d); interview answers and spoken words follow later (D75, D80).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "Notes give ties" with the three forms.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Notes are often written by a program about the owner. They wait like everything else and count as one source.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-72a: "src/material/notes.ts: the ties list".'

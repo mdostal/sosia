@@ -1,0 +1,8 @@
+step_id: self-check
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/marker-everywhere.test.ts
+notes: |-
+  Eight hold checks were taken out one at a time in a scratch copy, and the test failed each time: open, connections, forgetting, the
+  interview view, find, hardly shown, sides, and asking by the episode name. This is the builder's own check, not the independent review.

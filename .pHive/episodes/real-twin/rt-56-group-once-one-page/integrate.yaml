@@ -1,0 +1,9 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/career-speed.test.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  Rebased on release/0.13.0 (PR 224). Typecheck, the five test files the story names, first-loaded, held-everywhere and those of
+  the modules touched pass; check-public passes. The full gate and the independent review come after this step.

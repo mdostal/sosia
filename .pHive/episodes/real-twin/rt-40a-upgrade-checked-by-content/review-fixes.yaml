@@ -1,0 +1,15 @@
+step_id: review-fixes
+status: completed
+timestamp: "2026-12-31T18:57:29Z"
+artifacts:
+  - src/upgrade.ts
+  - src/graph/store.ts
+  - src/app/server.ts
+  - src/first-run.ts
+  - web/src/parts/cannot-open.ts
+  - src/__tests__/upgrade-check.test.ts
+  - web/src/__tests__/cannot-open.test.tsx
+notes: |-
+  Five blocking faults of the first review, and its notes. The new tests were seen to fail first (21 of 42, and all of the window's).
+  The upgrade leaves WAL mode, then holds the original exclusively until the rename; its counts and contents are read through SQLite.
+  Not possible: seeing a program that has an ordinary (not WAL) twin open but neither reads nor writes.

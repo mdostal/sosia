@@ -23,9 +23,11 @@ import { certificateWords, certificateDetails } from "./linked-certificates.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
+import { evidenceSetAside, originalOf } from "./held.ts";
 import type { Passage, SideOf } from "./model/for-model.ts";
-import { fromGigradar, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
-import { find, open, PROOF_MEANS, PROOF_OF, prove, status, type Hit, type Proof } from "./twin.ts";
+import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
+import { edgesShown } from "./state.ts";
+import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
 
 /** Sources that are out on the web already when Sosia first reads them: public until the owner says otherwise. */
 export const PUBLIC_TODAY: ReadonlySet<Source> = new Set<Source>(["site", "linkedin", "repo"]);
@@ -67,9 +69,13 @@ function resolve(info: PieceInfo, own: { seen: Seen; print: string } | null, byS
 
 function pieceFor(db: DatabaseSync, link: string): { piece: string; info: PieceInfo } {
   const piece = pieceOf(link);
-  const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
-  if (!piece || !info) throw new ChoiceError("Nothing is stored under that link.");
-  return { piece, info };
+  const mirror = fromGigradar(db);
+  const own = piece ? infoOf(db, piece, mirror) : null;
+  if (!piece || !own) throw new ChoiceError("Nothing is stored under that link.");
+  const original = originalOf(db, piece);
+  const info = original === piece ? own : infoOf(db, original, mirror);
+  if (!info) throw new ChoiceError("Nothing is stored under that link.");
+  return { piece: original, info };
 }
 
 const clientFact = (db: DatabaseSync, piece: string): boolean => {
@@ -91,14 +97,21 @@ export type SeenLimit = (link: string) => Seen;
 export function seenLimit(db: DatabaseSync, choices: DatabaseSync): SeenLimit {
   const mirror = fromGigradar(db);
   const bySource = sourceSeen(choices);
+  const aside = evidenceSetAside(db);
   const known = new Map<string, Seen>();
   return (link) => {
     const piece = pieceOf(link);
     if (!piece) return "private";
     let seen = known.get(piece);
     if (!seen) {
-      const info = infoOf(db, piece, mirror);
-      seen = info ? resolve(info, pieceSeen(choices, piece), bySource).seen : "private";
+      const ev = /^sosia:evidence\/(\d+)$/.exec(piece);
+      if (ev && aside.has(Number(ev[1]))) {
+        seen = "private";
+      } else {
+        const orig = originalOf(db, piece);
+        const info = infoOf(db, orig, mirror);
+        seen = info ? resolve(info, pieceSeen(choices, orig), bySource).seen : "private";
+      }
       known.set(piece, seen);
     }
     return seen;
@@ -170,10 +183,11 @@ export function othersView(db: DatabaseSync, choices: DatabaseSync): OthersView 
     });
   const own: OthersView["pieces"] = [];
   const again: OthersView["again"] = [];
+  const back = heldBack(db);
   for (const choice of piecesSeen(choices)) {
     const info = infoOf(db, choice.link, mirror);
     if (!info) continue;
-    (info.print === choice.print ? own : again).push({ link: choice.link, title: info.title, seen: choice.seen });
+    (info.print === choice.print ? own : again).push({ link: choice.link, title: back(choice.link, info).title, seen: choice.seen });
   }
   const yes = clientNames(choices);
   const clients = (db.prepare("SELECT id, name FROM career_nodes WHERE kind = 'client' AND invalidated_at IS NULL ORDER BY name COLLATE NOCASE").all() as Array<{ id: number; name: string }>).map((row) => {
@@ -243,11 +257,29 @@ function hitPassage(hit: Hit): Passage {
   return { link: hit.link, text: hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text, date: hit.date, who };
 }
 
+/** Whether an evidence row targeting `edge:<id>` may be shown to this neighbour. Non-edge evidence passes here. */
+function edgeEvidenceAllowed(db: DatabaseSync, limit: SeenLimit): (evidenceId: number) => boolean {
+  let shows: ((edgeId: number) => boolean) | undefined;
+  const targetOf = db.prepare("SELECT target FROM career_evidence WHERE id = ?");
+  const asideOf = db.prepare("SELECT 1 FROM evidence_set_aside WHERE evidence_id = ?");
+  return (id) => {
+    const row = targetOf.get(id) as { target: string } | undefined;
+    if (!row || !row.target.startsWith("edge:")) return true;
+    if (asideOf.get(id)) return false;
+    return (shows ??= edgesShown(db, "neighbour", (link) => limit(link) !== "private"))(Number(row.target.slice(5)));
+  };
+}
+
 /** Sorts hits by their level: public ones give passages, described ones an entry, private ones nothing. */
 function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit): Pick<OthersAnswer, "passages" | "described"> {
   const passages: Passage[] = [];
   const described: Described[] = [];
+  let edgeAllowed: ((id: number) => boolean) | undefined;
   for (const hit of hits) {
+    if (hit.kind === "evidence") {
+      const id = Number(pieceOf(hit.link)?.split("/")[1]);
+      if (!(edgeAllowed ??= edgeEvidenceAllowed(db, limit))(id)) continue;
+    }
     const allowed = limit(hit.link);
     const seen = allowed !== "private" && hit.kind === "fact" && SKILL_KINDS.has(hit.title.split(":")[0]!) ? "public" : allowed;
     if (seen === "public") {
@@ -291,7 +323,8 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
       if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });
       else if (seen === "described") described.push(describe(db, certificate.link));
     }
-    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
+    const shows = edgesShown(db, "neighbour", (link) => limit(link) !== "private");
+    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.filter((edge) => shows(edge.id)).flatMap((edge) => edge.evidence)];
     const done = new Set<number>();
     for (const item of items) {
       if (done.has(item.id)) continue;
@@ -304,6 +337,10 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
     return { passages, described };
   }
   if ("held" in result && result.held) return none;
+  if ("evidence" in result && result.evidence) {
+    const row = result.evidence as unknown as { id: number; target?: string };
+    if (row.target?.startsWith("edge:") && !edgeEvidenceAllowed(db, limit)(row.id)) return none;
+  }
   const seen = limit(result.link);
   if (seen === "private") return none;
   if (seen === "described") return { passages: [], described: [describe(db, result.link)] };
@@ -365,8 +402,8 @@ export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersC
       answer = proveFor(db, call.result, limit, call.requestedSkill);
       break;
     case "status": {
-      const skills = (db.prepare("SELECT id, fluency_tier FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number; fluency_tier: string | null }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private");
-      answer = { status: { skills: skills.length, skillsWithLevel: skills.filter(row => row.fluency_tier !== null && row.fluency_tier !== "rusty").length }, passages: [], described: [] };
+      const skills = (db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private"), levels = skillsWithLevel(db);
+      answer = { status: { skills: skills.length, skillsWithLevel: skills.filter(row => levels.has(Number(row.id))).length }, passages: [], described: [] };
       break;
     }
   }

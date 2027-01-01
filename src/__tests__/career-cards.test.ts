@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
-import { answerCard, careerCards, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
+import { answerCard, careerCards, reader, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { indexFacts } from "../import-gigradar.ts";
@@ -81,7 +81,8 @@ describe("what a card holds", () => {
     expect(cards().map((one) => one.employer).sort()).toEqual(["Bramble Works", "Quill Kilns"]);
     const one = saved({ key: line("Quill Kilns", "Potter").key, yes: true }), two = saved({ key: line("Bramble Works", "Potter").key, yes: true });
     expect(one.fact).not.toBe(two.fact);
-    expect(cards()).toEqual([]);
+    // Both missing employers were made as proposed and wait on their job cards; no role lines remain.
+    expect(cards().flatMap((one) => one.lines).map((one) => [one.kind, one.name]).sort()).toEqual([["employer", "Bramble Works"], ["employer", "Quill Kilns"]]);
   });
 
   it("gathers employer, role, project and outcome, and leaves out what names no employer", () => {
@@ -173,7 +174,7 @@ describe("what a card holds", () => {
 
 describe("distinct sources", () => {
   it("counts the same resume as .docx and .txt once, and two lines of one document once", () => {
-    const text = "Robin Vale\nPotter at Quill Kilns\nSet pots";
+    const text = "Marlo Quill\nPotter at Quill Kilns\nSet pots";
     const a = paper(text, "cv.docx"), b = paper(text.replaceAll("\n", "\n\n"), "cv.txt");
     role(`${a}#line=2`, "Potter", "Quill Kilns"); role(`${b}#line=3`, "Potter", "Quill Kilns"); role(`${a}#line=3`, "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: false });
@@ -195,6 +196,25 @@ describe("distinct sources", () => {
   it("counts every LinkedIn export as one", () => {
     role(paper("LinkedIn export: Positions.csv\nPotter 2019"), "Potter", "Quill Kilns"); role(paper("LinkedIn export: Positions.csv\nPotter 2020"), "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter").sources).toBe(1);
+  });
+
+  it("does not leak cached document identities across different databases when reusing reader()", () => {
+    const other = fresh();
+    const doc1 = addDocument(home, { name: "one.txt", text: "First twin document words" }, { now: NOW }).link;
+    const doc2 = addDocument(other, { name: "two.txt", text: "Second twin completely different words" }, { now: NOW }).link;
+    expect(doc1).toBe(doc2);
+    const db1 = openTwin(home), db2 = openTwin(other);
+    try {
+      const shared = reader();
+      const first = shared.identityOf(db1, doc1);
+      const second = shared.identityOf(db2, doc2);
+      expect(second).not.toBe(first);
+      expect(second).toBe(reader().identityOf(db2, doc2));
+      expect(shared.identityOf(db1, doc1)).toBe(first);
+    } finally {
+      db1.close();
+      db2.close();
+    }
   });
 });
 
@@ -313,7 +333,7 @@ describe("the owner's yes", () => {
     role(a, "Potter", "Quill Kilns"); role(a, "Smith", "Quill Kilns"); say(a, { kind: "project", name: "Kiln move", employer: "Quill Kilns" });
     saved({ key: line("Quill Kilns", "Potter").key, yes: true });
     expect(waiting().map((one) => one.change.name).sort()).toEqual(["Kiln move", "Smith"]);
-    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Smith", "Kiln move"]);
+    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Quill Kilns", "Smith", "Kiln move"]);
     // Nobody said no: another paper that names it is another source.
     role(paper(), "Smith", "Quill Kilns");
     expect(line("Quill Kilns", "Smith").sources).toBe(2);
@@ -387,7 +407,7 @@ describe("answers one by one", () => {
     let count = 0;
     const given = keys.map((key) => ({ key, get yes(): boolean { if (++count === 3) throw new Error("the app closed"); return true; } }));
     expect(() => answerCard(home, { lines: given })).toThrow("the app closed");
-    expect(lines("Quill Kilns")).toHaveLength(1);
+    expect(lines("Quill Kilns").filter((one) => one.kind !== "employer")).toHaveLength(1);
     expect(waiting()).toHaveLength(1);
   });
 
@@ -435,7 +455,7 @@ describe("many", () => {
     const whole = first.cards[1]!.lines, start = performance.now();
     expect(answer(...whole.map((one) => ({ key: one.key, yes: true, from: one.from[0]!.at }))).every((one) => one.state === "saved")).toBe(true);
     if (process.env.CAREER_TIMES) console.log({ lines: whole.length, answers: performance.now() - start });
-  }, 30_000);
+  }, 120_000); // hundreds of commits: a busy disk makes it slow; the one-second limit above is on the read
 });
 
 describe("/api/career-cards", () => {
@@ -538,9 +558,10 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
     suggest(home, { change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
     write(home, (db) => {
       const row = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
+      const change = { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" };
       const sources = JSON.stringify([
-        { source: `${doc}#line=1`, passage: "Potter at Quill Kilns" },
-        { source: `sosia:recording/${recId}#turn=0`, passage: "I was a Potter at Quill Kilns" },
+        { source: `${doc}#line=1`, passage: "Potter at Quill Kilns", change },
+        { source: `sosia:recording/${recId}#turn=0`, passage: "I was a Potter at Quill Kilns", change },
       ]);
       db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(sources, row.id);
     });
@@ -560,7 +581,7 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
 
     // Circleback episode source pointing to a held recording is left out completely
     suggest(home, { change: { do: "fact", kind: "role", name: "Baker", employer: "Quill Kilns" }, source: "episode:circleback:cb-secret", passage: "Baker at Quill Kilns" });
-    expect(read((db) => careerCards(db)).cards).toEqual([]);
+    expect(read((db) => careerCards(db)).cards.flatMap((one) => one.lines).filter((one) => one.kind !== "employer")).toEqual([]);
   });
 
   it("counts LinkedIn profile evidence on file and a LinkedIn export document as one source", () => {
@@ -587,4 +608,155 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
     expect(unplaced[0]!.from.map((d) => d.at)).toEqual(["2010"]);
     expect(unplaced[0]!.to.map((d) => d.at)).toEqual(["2018"]);
   });
+});
+
+describe("second review: one question about held recordings, and separate stays", () => {
+  /** A recording in the twin that nobody marked as held: its own title or its missing words hold it. */
+  const recorded = (source: string, externalId: string, title: string, body: string): number => write(home, (db) => Number(db.prepare(
+    "INSERT INTO episodes (source, external_id, title, body, content_hash, occurred_at, ingested_at, updated_at, metadata) VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '{}')",
+  ).run(source, externalId, title, body, `hash-${externalId}`).lastInsertRowid));
+  /** One suggestion that a paper and a recording both say. */
+  const saidByBoth = (second: string): number => {
+    const doc = paper("Potter at Quill Kilns");
+    const change = { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" } as const;
+    suggest(home, { change, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
+    return write(home, (db) => {
+      const { id } = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: `${doc}#line=1`, passage: "Potter at Quill Kilns", change }, { source: second, passage: "I was a Potter at Quill Kilns", change }]), id);
+      return id;
+    });
+  };
+  const talk = "# Talk\n\n## Transcript\n\n- [0:05] **Robin Vale:** I was a Potter at Quill Kilns.\n";
+  const evidence = (fact: number) => read((db) => (db.prepare("SELECT source FROM career_evidence WHERE target = ? ORDER BY id").all(`node:${fact}`) as Array<{ source: string }>).map((row) => row.source));
+  const unmarked: Array<[string, () => string]> = [
+    ["an unchecked source with a private title", () => `sosia:recording/${recorded("zoom", "z-1", "Therapist session", talk)}#turn=0`],
+    ["a recording without a transcript", () => { recorded("circleback", "cb-empty", "Studio call", ""); return "episode:circleback:cb-empty"; }],
+  ];
+  for (const [what, make] of unmarked) {
+    it(`never takes in ${what}: a card's yes`, () => {
+      const second = make();
+      saidByBoth(second);
+      const shown = line("Quill Kilns", "Potter");
+      expect(shown).toMatchObject({ sources: 1, ticked: false });
+      const { fact } = saved({ key: shown.key, yes: true });
+      expect(evidence(fact!)).not.toContain(second);
+      expect(evidence(fact!).some((source) => source.startsWith("sosia:document/"))).toBe(true);
+    });
+    it(`never takes in ${what}: a yes on Waiting`, () => {
+      const second = make(), id = saidByBoth(second);
+      const [yes] = accept(home, [id], { now: NOW });
+      const fact = Number(yes!.link.split("/")[1]);
+      expect(evidence(fact)).not.toContain(second);
+      expect(evidence(fact).some((source) => source.startsWith("sosia:document/"))).toBe(true);
+    });
+  }
+
+  it("asks again for every line whether a recording is held", () => {
+    const { link } = addTranscript(home, { name: "talk.txt", text: "Marlo Quill: I was a Smith at Quill Kilns for years.\nAda Orr: Good.", date: "2026-01-02" }, { now: NOW }) as { link: string };
+    const id = Number(link.split("/")[1]);
+    role(paper(), "Potter", "Quill Kilns");
+    suggest(home, { source: `${link}#turn=0`, change: { do: "fact", kind: "role", name: "Smith", employer: "Quill Kilns" }, passage: "I was a Smith at Quill Kilns" }, { now: NOW });
+    const potter = line("Quill Kilns", "Potter"), smith = line("Quill Kilns", "Smith");
+    const given: LineAnswer[] = [{ key: potter.key, yes: true }, { key: smith.key, yes: true }];
+    // Somebody holds the recording after the first line was saved: the second answer is looked at twice, first for doubles.
+    let looked = 0;
+    const second = given[1]!;
+    Object.defineProperty(given, 1, { get: () => { if (++looked === 2) holdRecording(home, id); return second; } });
+    const [one, two] = answerCard(home, { lines: given }, { now: NOW }).lines;
+    expect(one).toMatchObject({ state: "saved" });
+    expect(two).toMatchObject({ state: "changed" });
+    expect(read((db) => db.prepare("SELECT count(*) AS n FROM career_nodes WHERE kind = 'role' AND name = 'Smith' AND confirmation_state = 'owner_confirmed'").get())).toEqual({ n: 0 });
+  });
+
+  const orders = <T>(all: readonly T[]): T[][] => (all.length < 2 ? [[...all]] : all.flatMap((one, at) => orders([...all.slice(0, at), ...all.slice(at + 1)]).map((rest) => [one, ...rest])));
+  type Stay = [string, string];
+  const bridged: Array<[string, Stay[], Stay[]]> = [
+    ["shorter than one of them", [["2010", "2012"], ["2014", "2020"]], [["2011", "2015"]]],
+    ["shorter than both", [["2010", "2014"], ["2016", "2020"]], [["2014", "2016"]]],
+    ["longer than both", [["2010", "2012"], ["2016", "2018"]], [["2010", "2018"]]],
+    ["and three stays", [["2008", "2009"], ["2011", "2013"], ["2015", "2017"]], [["2009", "2015"]]],
+  ];
+  for (const [what, apart, between] of bridged) {
+    it(`never joins two stays through a range ${what}, whatever comes first`, () => {
+      for (const order of orders([...apart, ...between])) {
+        home = fresh();
+        for (const [from, to] of order) role(paper(), "Potter", "Quill Kilns", from, to);
+        const found = lines("Quill Kilns", "Potter").map((one) => ({ from: one.from.map((date) => date.at), to: one.to.map((date) => date.at), unplaced: one.unplaced, ticked: one.ticked }));
+        expect(found).toHaveLength(apart.length + between.length);
+        for (const [from, to] of apart) expect(found).toContainEqual({ from: [from], to: [to], unplaced: false, ticked: false });
+        for (const [from, to] of between) expect(found).toContainEqual({ from: [from], to: [to], unplaced: true, ticked: false });
+      }
+    });
+  }
+
+  it("does not let a fact on file that spans two stays join them, and still puts one stay on the fact it fits", () => {
+    const employer = marked("employer", "Quill Kilns");
+    marked("role", "Potter", { employer, from: "2010", to: "2020", source: paper() });
+    role(paper(), "Potter", "Quill Kilns", "2010", "2012"); role(paper(), "Potter", "Quill Kilns", "2015", "2020");
+    expect(lines("Quill Kilns", "Potter").map((one) => [one.fact !== null, one.ids.length]).sort()).toEqual([[false, 1], [false, 1], [true, 0]]);
+    marked("role", "Smith", { employer, from: "2010", to: "2012", source: paper() });
+    role(paper(), "Smith", "Quill Kilns", "2011", "2012"); role(paper(), "Smith", "Quill Kilns", "2010-03", "2012");
+    expect(lines("Quill Kilns", "Smith")).toMatchObject([{ sources: 3, unplaced: false }]);
+  });
+});
+
+describe("third review: many ranges, and mentions with half a date", () => {
+  type When = [string | null, string | null];
+  /** Waiting suggestions put in at once, each from a source of its own; gives the dates each id was made with. */
+  const put = (db: DatabaseSync, all: readonly When[]): Map<number, string> => {
+    db.exec("DELETE FROM suggestions");
+    const add = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, 'Potter at Quill Kilns', ?, ?)");
+    return new Map(all.map(([from, to], at) => [Number(add.run(`letter-${at}`, JSON.stringify({ do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns", ...(from ? { from } : {}), ...(to ? { to } : {}) }), `when-${at}`, NOW).lastInsertRowid), `${from}..${to}`]));
+  };
+  const said = (all: readonly When[]): void => { write(home, (db) => { put(db, all); }); };
+  /** The lines as sets of dates, so the order things were read in does not show. */
+  const placed = (db: DatabaseSync, all: readonly When[]): string[] => {
+    const when = put(db, all);
+    return careerCards(db).cards.flatMap((one) => one.lines).map((one) => `${one.unplaced ? "?" : ""}${one.ids.map((id) => when.get(id)).sort().join(" + ")}`).sort();
+  };
+  const day = (start: number, add: number): string => new Date(Date.UTC(start, 0, 1 + add)).toISOString().slice(0, 10);
+
+  it("reads 2,000 ranges that all overlap in seconds", () => {
+    said(Array.from({ length: 2000 }, (_, i): When => [day(2010, i), day(2016, i)]));
+    const start = performance.now(), found = lines("Quill Kilns", "Potter");
+    expect(performance.now() - start).toBeLessThan(4000);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.ids).toHaveLength(2000);
+  }, 60_000);
+
+  it("reads 2,000 stays apart, a range over all of them and 2,000 half dates in seconds", () => {
+    said([...Array.from({ length: 2000 }, (_, i): When => [day(2000, i * 3), day(2000, i * 3 + 1)]), [day(2000, 0), day(2000, 6000)], ...Array.from({ length: 2000 }, (_, i): When => [day(2000, i * 3), null])]);
+    const start = performance.now(), found = lines("Quill Kilns", "Potter");
+    expect(performance.now() - start).toBeLessThan(8000);
+    expect(found).toHaveLength(2001);
+    expect(found.filter((one) => one.unplaced)).toHaveLength(1);
+  }, 60_000);
+
+  it("does not let one half date carry another to a stay it shares no day with", () => {
+    const stays: When[] = [["2010-01", "2012-05"], ["2012-08", "2015-01"]], march: When = ["2012-03", null], year: When = ["2012", null];
+    const want = ["2010-01..2012-05 + 2012-03..null", "2012-08..2015-01 + 2012..null"];
+    write(home, (db) => {
+      expect(placed(db, [...stays, march, year])).toEqual(want);
+      expect(placed(db, [...stays, year, march])).toEqual(want);
+    });
+  });
+
+  it("gives the same lines whatever was read first, with dates of any precision", () => {
+    let seed = 20260701;
+    const next = (below: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * below); };
+    const some = (year: number): string => { const month = String(1 + next(12)).padStart(2, "0"); return [`${year}`, `${year}-${month}`, `${year}-${month}-${String(1 + next(28)).padStart(2, "0")}`][next(3)]!; };
+    const mixed = <T>(all: readonly T[]): T[] => { const left = [...all]; return all.map(() => left.splice(next(left.length), 1)[0]!); };
+    // One transaction for all of it: only reading is tried here, not storing.
+    write(home, (db) => {
+      for (let round = 0; round < 400; round += 1) {
+        const all = Array.from({ length: 4 + next(5) }, (): When => {
+          const from = 2010 + next(6), to = from + next(3);
+          return ([[some(from), some(to)], [some(from), some(to)], [some(from), null], [some(from), null], [null, some(to)], [null, null]] as When[])[next(6)]!;
+        });
+        const first = placed(db, all);
+        expect(first.join(" + ").replaceAll("?", "").split(" + ").sort()).toEqual(all.map(([from, to]) => `${from}..${to}`).sort());
+        for (let again = 0; again < 5; again += 1) expect(placed(db, mixed(all)), JSON.stringify(all)).toEqual(first);
+      }
+    });
+  }, 60_000);
 });

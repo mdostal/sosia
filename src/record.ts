@@ -16,29 +16,35 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
 import { certificateNameKey, certificateKey, certificateCovers, sameCertificate, exactCertificate, type CertificateIdentity } from "./certificates.ts";
-import { unfinishedRestores } from "./backup.ts";
+import { unfinishedRestores } from "./backup-leftovers.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
+import { takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
-import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier, type LifeMark } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, invalidateCareerEdge, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
-import { holdEvidence, originOf, recordingHold } from "./held.ts";
+import { evidenceHolds, holdEvidence } from "./held.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
 import { placeOf, slideNumbers } from "./material/slides.ts";
+import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
+import { checkPaperIn } from "./paper-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
-import type { Level } from "./twin.ts";
+import { endsNamed } from "./tie-heading.ts";
+import { endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
+import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
+import { followHolds } from "./writing-holds.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
 
-import { refusalIndex, refusedAcross, recordRefusal } from "./suggestion-refusals.ts";
+import { type LineRefusal, refusalIndex, refusedAcross, refusedTie, recordRefusal } from "./suggestion-refusals.ts";
 export { changeKey } from "./suggestion-identity.ts";
-export { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
+export { refusalIndex, refusedAcross, refusedTie } from "./suggestion-refusals.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
 const name = z.string().trim().min(1);
@@ -55,11 +61,12 @@ export const ChangeSchema = z.discriminatedUnion("do", [
   // A passed test (so-13): the level it shows, and the test's name. The suggestion's source is the test result's address.
   z.object({ do: z.literal("test"), kind, name, level, test: z.string().trim().min(1).max(200) }).strict(),
 ]);
-/** What a suggestion can hold: those, and the owner's own words on one facet of a thing, from an answer in an interview (so-24). Only src/interview/session.ts makes these. */
+/** What a suggestion can hold: those, the owner's own words on one facet of a thing (so-24), and a tie between two things (rt-46b). */
 export const KeptChangeSchema = z.discriminatedUnion("do", [
   ChangeSchema.options[0].extend({ from: z.string().optional(), to: z.string().optional() }),
   ChangeSchema.options[1], ChangeSchema.options[2], ChangeSchema.options[3],
   z.object({ do: z.literal("facet"), kind, name, facet: z.enum(CAREER_FACETS), value: z.string().trim().min(1).max(20_000) }).strict(),
+  TieSchema,
 ]);
 /** Owner edits accept written dates only after comparison with the stored suggestion. */
 export const EditedChangeSchema = z.discriminatedUnion("do", [
@@ -78,7 +85,7 @@ function editedChange(input: EditedChange, own: Change): Change {
   }
   return change;
 }
-const NewKeptChangeSchema = z.discriminatedUnion("do", [...ChangeSchema.options, KeptChangeSchema.options[4]]);
+const NewKeptChangeSchema = z.discriminatedUnion("do", [...ChangeSchema.options, KeptChangeSchema.options[4], KeptChangeSchema.options[5]]);
 export type Change = z.infer<typeof KeptChangeSchema>;
 
 export interface NewSuggestion {
@@ -109,6 +116,33 @@ export interface Suggestion {
 
 /** The level the owner says, as the graph keeps it. */
 const TIER_OF: Readonly<Record<Level, FluencyTier>> = { entry: "exposure", intermediate: "working", advanced: "proficient", expert: "architect" };
+const LEVEL_RANK: Readonly<Record<Level, number>> = { entry: 0, intermediate: 1, advanced: 2, expert: 3 };
+
+/** The level on file for the fact with this key (changeKey), or null when there is none of the four. */
+export function levelOnFile(db: DatabaseSync, kind: CareerNodeKind, key: string | null): Level | null {
+  const row = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ?").get(kind, key) as { id: number } | undefined;
+  return levelOf(tierOnFile(db, row?.id ?? null));
+}
+
+/** The level a yes leaves: a passed test never lowers the one on file. */
+export const levelAfterTest = (onFile: Level | null, passed: Level): Level => (onFile && LEVEL_RANK[onFile] > LEVEL_RANK[passed] ? onFile : passed);
+
+/**
+ * What a yes does to the level, in the words Waiting and a review's read-back use.
+ * `passed`: the levels of the tests it takes in. One test that raises the level says so by itself.
+ */
+export function yesWill(onFile: Level | null, after: Level, passed: readonly Level[]): string {
+  const moves = !onFile ? `goes to ${after}` : onFile === after ? `stays ${after}` : `goes from ${onFile} to ${after}`;
+  const raises = onFile !== null && LEVEL_RANK[after] > LEVEL_RANK[onFile] && passed.length === 1 && passed[0] === after;
+  if (!passed.length || raises) return moves;
+  return `${moves}; the ${passed.length === 1 ? "test is" : "tests are"} added as proof`;
+}
+
+/** For a test in a review: the level the whole answer leaves the skill at, and whether the owner said that level themselves. */
+export interface Leaves {
+  level: Level;
+  said: boolean;
+}
 
 export class MirrorError extends Error {
   constructor() {
@@ -133,9 +167,10 @@ export class DecisionError extends Error {
 export function fingerprint(s: Pick<NewSuggestion, "source" | "change" | "program">): string {
   const c = s.change;
   if (c.do === "fact" && c.kind === "certification") return createHash("sha256").update(certificateKey(c)).digest("hex");
-  const value = c.do === "test" ? [c.level,c.test] : c.do === "level" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
   // Feed grouping is separate; refusals are decided only by suggestion-refusals.ts.
   const source = s.program === "gigradar" ? "gigradar" : s.source.trim();
+  if (c.do === "tie") return createHash("sha256").update(JSON.stringify([source, "tie", tieKey(c)])).digest("hex");
+  const value = c.do === "test" ? [c.level,c.test] : c.do === "level" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
   return createHash("sha256").update(JSON.stringify([source, c.do, c.kind, changeKey(c), value])).digest("hex");
 }
 
@@ -146,6 +181,7 @@ export function fingerprint(s: Pick<NewSuggestion, "source" | "change" | "progra
  */
 function askedBefore(db: DatabaseSync, s: Pick<NewSuggestion, "source" | "change">, facts: ReturnType<typeof factIdentities>): SuggestionRow | undefined {
   const c = s.change;
+  if (c.do === "tie") return undefined;
   const old = createHash("sha256").update(JSON.stringify([s.source.trim(), c.do, c.kind, careerNodeKey(c.kind, c.name), c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null])).digest("hex");
   for (const print of new Set([fingerprint(s), old])) {
     const row = db.prepare("SELECT * FROM suggestions WHERE fingerprint = ?").get(print) as SuggestionRow | undefined;
@@ -176,10 +212,62 @@ export function suggestionBatch(db: DatabaseSync) {
   }
   const refusals=refusalIndex(db);
   const waves=new Map<string,SuggestionRow[]>();
-  for(const row of db.prepare("SELECT s.* FROM suggestions s WHERE EXISTS (SELECT 1 FROM piece_origin p WHERE p.piece='sosia:suggestion/' || s.id AND p.program='gigradar') OR s.from_source LIKE 'gigradar:%' OR EXISTS (SELECT 1 FROM json_each(s.sources) WHERE json_extract(value,'$.program')='gigradar')").all() as SuggestionRow[]) {
+  for(const row of db.prepare("SELECT s.* FROM suggestions s WHERE COALESCE(json_extract(s.what, '$.do'), '') <> 'tie' AND (EXISTS (SELECT 1 FROM piece_origin p WHERE p.piece='sosia:suggestion/' || s.id AND p.program='gigradar') OR s.from_source LIKE 'gigradar:%' OR EXISTS (SELECT 1 FROM json_each(s.sources) WHERE json_extract(value,'$.program')='gigradar'))").all() as SuggestionRow[]) {
     const key=suggestionBucket(KeptChangeSchema.parse(JSON.parse(row.what)),refusals.facts), list=waves.get(key)??[]; list.push(row); waves.set(key,list);
   }
-  return { certificates, waves, refusals };
+  return {
+    certificates,
+    waves,
+    refusals,
+    holds: sourceHolds(db),
+    documents: new Map<number, CachedDocument | null>(),
+    paperTies: new Map<string, SuggestionRow[]>(),
+  };
+}
+
+interface CachedDocument {
+  name: string;
+  text: string;
+  words: string;
+  lineOf: number[];
+  lines: string[];
+  slides: number | null;
+}
+
+function squeezeWithLines(text: string): { words: string; lineOf: number[] } {
+  let words = "";
+  const lineOf: number[] = [];
+  let line = 1;
+  let space = false;
+  for (const ch of text) {
+    if (/\s/.test(ch)) {
+      if (ch === "\n") line++;
+      space = words.length > 0;
+      continue;
+    }
+    if (space) {
+      words += " ";
+      lineOf.push(line);
+      space = false;
+    }
+    words += ch;
+    for (let i = 1; i < ch.length; i++) lineOf.push(line);
+    lineOf.push(line);
+  }
+  return { words, lineOf };
+}
+
+function cachedDocument(db: DatabaseSync, id: number, batch?: ReturnType<typeof suggestionBatch>): CachedDocument | null {
+  if (batch?.documents.has(id)) return batch.documents.get(id)!;
+  const row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(id) as { name: string; text: string } | undefined;
+  if (!row) {
+    batch?.documents.set(id, null);
+    return null;
+  }
+  const lines = row.text.split("\n");
+  const entry: CachedDocument = { name: row.name, text: row.text, ...squeezeWithLines(row.text), lines, slides: slideNumbers(row.name, lines)?.at(-1) ?? null };
+  batch?.documents.set(id, entry);
+  return entry;
 }
 
 /** A document, or one line or slide of it (1 is the first). */
@@ -195,13 +283,26 @@ function interviewTurn(db: DatabaseSync, source: string): { recording: number; t
 /** Words only; spaces and line breaks do not count. */
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** The twin as a writer() has it open between two writes. */
+interface Connection { db?: DatabaseSync; file?: string; version?: number; untouched?: boolean }
+
+/**
+ * Several writes, one after the other, for what is read once and used in all of them. Each is a write() of its own, and
+ * the lock is free in between. `untouched`: nobody else changed the twin since the write before, so what was read then
+ * still holds, but for what that write did itself. Never keep it longer than the call it was made for.
+ */
+export function writer(home: string): { write<T>(work: (db: DatabaseSync, untouched: boolean) => T): T; close(): void } {
+  const on: Connection = {};
+  return { write: (work) => write(home, (db) => work(db, on.untouched === true), { on }), close: () => { if (on.db?.isOpen) on.db.close(); } };
+}
+
 /**
  * Runs one write. Refused while a restore is stopped half way, on anything
  * that is not a twin of this format, and on a mirror. Takes the lock, so a
  * restore, backup or import that runs makes it wait: the caller gets a
  * BusyError and nothing was written.
  */
-export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lockHeld?: boolean } = {}): T {
+export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lockHeld?: boolean; on?: Connection } = {}): T {
   const stopped = (): void => {
     const left = unfinishedRestores(home);
     if (left.length) throw new Error(`A restore was stopped before it finished; nothing was written. ${left[0]!.say}`);
@@ -212,22 +313,33 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
   const release = opts.lockHeld ? () => {} : takeLock(home, "record");
   try {
     stopped();
-    const file = twinDbPath(home);
+    const file = twinDbPath(home), { on } = opts;
+    if (on) {
+      // A restore puts another file in its place: one that was open before it is not the twin any more.
+      const { dev, ino } = fs.statSync(file, { bigint: true }), print = `${dev}:${ino}`;
+      if (on.file !== print) { on.db?.close(); delete on.db; delete on.version; on.file = print; }
+    }
     // A reader can hold the file for a moment: wait for it, then say what is running, never "database is locked".
-    const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    const db = on?.db ?? new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    if (on) on.db = db;
     try {
       return busyAsBusyError(home, () => {
         db.exec("PRAGMA foreign_keys = ON");
         assertTwin(db, file);
         if (getMeta(db, "mode") !== "own") throw new MirrorError();
         db.exec("BEGIN IMMEDIATE");
+        // Changes when another connection wrote, never for what this one wrote.
+        const version = on && (db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+        if (on) on.untouched = on.version === version;
         const result = work(db);
         db.exec("COMMIT");
+        // Read under the lock, kept only now: work that stopped half way may not have read what somebody else changed.
+        if (on) on.version = version!;
         return result;
       });
     } finally {
       if (db.isTransaction) db.exec("ROLLBACK");
-      db.close();
+      if (!on) db.close();
     }
   } finally {
     release();
@@ -246,11 +358,14 @@ export function addDocumentIn(db: DatabaseSync, home: string, input: { name: str
   if (!squeeze(text)) throw new Error("The document is empty");
   const hash = createHash("sha256").update(text).digest("hex");
   keptOut(home, "document", [hash]);
+  const now = opts.now ?? new Date().toISOString();
+  const name = input.name.trim() || "document";
   const added = db
     .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
-    .run(input.name.trim() || "document", hash, input.file ?? null, text, opts.now ?? new Date().toISOString());
-  const { id } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
-  return { id, link: `sosia:document/${id}`, added: Number(added.changes) > 0 };
+    .run(name, hash, input.file ?? null, text, now);
+  const row = db.prepare("SELECT id, name FROM documents WHERE hash = ?").get(hash) as { id: number; name: string };
+  checkPaperIn(db, Number(row.id), row.name, text, { now });
+  return { id: row.id, link: `sosia:document/${row.id}`, added: Number(added.changes) > 0 };
 }
 
 /**
@@ -269,12 +384,251 @@ export function suggest(home: string, s: NewSuggestion, opts: { now?: string } =
   }
 }
 
+/** Whether the passage stands word for word in its source (recording turn, commit, or document) and its line/slide is in range. */
+function passageHolds(db: DatabaseSync, source: string, passage: string, holds?: ReturnType<typeof sourceHolds>, batch?: ReturnType<typeof suggestionBatch>): boolean {
+  const trimmed = source.trim();
+  const turn = RECORDING_TURN.exec(trimmed);
+  if (turn) {
+    // A turn quoted as a source is the owner's, says it, and is not held. A turn taken back is no passage any more.
+    const row = db.prepare("SELECT text FROM passages WHERE recording_id = ? AND seq = ? AND own = 1").get(Number(turn[1]), Number(turn[2])) as { text: string } | undefined;
+    if (!row || (holds ?? sourceHolds(db))(trimmed) !== null || !squeeze(row.text).includes(squeeze(passage))) return false;
+  }
+  const commit = COMMIT.exec(trimmed);
+  if (commit) {
+    const row = db.prepare("SELECT text FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { text: string } | undefined;
+    if (!row || !squeeze(row.text).includes(squeeze(passage))) return false;
+    if (commit[2] && (Number(commit[2]) < 1 || Number(commit[2]) > row.text.split("\n").length)) return false;
+  }
+  const doc = DOCUMENT.exec(trimmed);
+  if (doc) {
+    const entry = cachedDocument(db, Number(doc[1]), batch);
+    // Nothing is taken from a held paper: nobody reads it.
+    if (!entry || (holds ?? sourceHolds(db))(trimmed) !== null || !entry.words.includes(squeeze(passage))) return false;
+    if (doc[2]) {
+      // The place must be one that opens: a slide of a presentation, or a line of any document.
+      const last = /#slide=/.test(doc[0]) ? (entry.slides ?? 0) : entry.lines.length;
+      if (Number(doc[2]) < 1 || Number(doc[2]) > last) return false;
+    }
+  }
+  return true;
+}
+
+/** Every line span (1-indexed) where `passage` stands in `words`/`lineOf`, apart from spaces and line breaks. */
+function passageSpansIn(words: string, lineOf: number[], passage: string): Array<{ from: number; to: number }> {
+  const want = squeeze(passage);
+  if (!want) return [];
+  const spans: Array<{ from: number; to: number }> = [];
+  for (let at = words.indexOf(want); at >= 0; at = words.indexOf(want, at + 1)) {
+    spans.push({ from: lineOf[at]!, to: lineOf[at + want.length - 1]! });
+  }
+  return spans;
+}
+
+/** Every line span (1-indexed) where `passage` stands in `text`, apart from spaces and line breaks. */
+function passageSpans(text: string, passage: string): Array<{ from: number; to: number }> {
+  const { words, lineOf } = squeezeWithLines(text);
+  return passageSpansIn(words, lineOf, passage);
+}
+
+/** Whether the source's passage (and reaching job heading, for documents/commits) names both ends of the tie. */
+function tieEndsNamed(db: DatabaseSync, source: string, passage: string, tie: Tie, batch?: ReturnType<typeof suggestionBatch>): boolean {
+  const doc = DOCUMENT.exec(source);
+  if (doc) {
+    const entry = cachedDocument(db, Number(doc[1]), batch);
+    if (!entry) return false;
+    const all = passageSpansIn(entry.words, entry.lineOf, passage);
+    const lineNum = doc[2] && /#line=/.test(doc[0]) ? Number(doc[2]) : null;
+    const spans = lineNum !== null ? all.filter((span) => span.from <= lineNum && lineNum <= span.to) : all;
+    return spans.some((span) => endsNamed(entry.lines, span.from, span.to, tie));
+  }
+  const commit = COMMIT.exec(source);
+  if (commit) {
+    const row = db.prepare("SELECT text FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { text: string } | undefined;
+    if (!row) return false;
+    const lines = row.text.split("\n");
+    const all = passageSpans(row.text, passage);
+    const lineNum = commit[2] ? Number(commit[2]) : null;
+    const spans = lineNum !== null ? all.filter((span) => span.from <= lineNum && lineNum <= span.to) : all;
+    return spans.some((span) => endsNamed(lines, span.from, span.to, tie));
+  }
+  const lines = passage.split("\n");
+  return endsNamed(lines, 1, lines.length, tie);
+}
+
+const fullerDate = (a: string | undefined, b: string | undefined): string | undefined =>
+  !a ? b : !b ? a : b.length > a.length ? b : a;
+
+/** Whether `fuller` carries every optional detail of `sparser` at equal or greater precision (both already match by `sameTie`). */
+const subsumesTie = (fuller: Tie, sparser: Tie): boolean =>
+  (!sparser.employer || Boolean(fuller.employer)) &&
+  (!sparser.to.employer || Boolean(fuller.to.employer)) &&
+  (!sparser.to.from || (fuller.to.from !== undefined && fuller.to.from.length >= sparser.to.from.length)) &&
+  (!sparser.to.issuer || Boolean(fuller.to.issuer)) &&
+  (!sparser.to.credentialId || Boolean(fuller.to.credentialId));
+
+/** Keeps every detail either version of the same tie states (D82: fuller claim wins on a waiting row). */
+function fullerTie(kept: Tie, incoming: Tie): Tie {
+  const from = fullerDate(kept.to.from, incoming.to.from);
+  const to: Tie["to"] = {
+    ...kept.to,
+    ...(!kept.to.employer && incoming.to.employer ? { employer: incoming.to.employer } : {}),
+    ...(from ? { from } : {}),
+    ...(!kept.to.issuer && incoming.to.issuer ? { issuer: incoming.to.issuer } : {}),
+    ...(!kept.to.credentialId && incoming.to.credentialId ? { credentialId: incoming.to.credentialId } : {}),
+  };
+  return {
+    ...kept,
+    ...(!kept.employer && incoming.employer ? { employer: incoming.employer } : {}),
+    to,
+  };
+}
+
+/** Suggests one tie: one row per paper and tie, keeping the fuller claim when the same tie arrives again (D82). */
+function suggestTie(
+  db: DatabaseSync,
+  s: NewSuggestion,
+  tie: Tie,
+  refusals: ReturnType<typeof refusalIndex>,
+  opts: { now?: string; batch?: ReturnType<typeof suggestionBatch>; touched?: Set<number> },
+): "added" | "seen" | "refused" {
+  const source = s.source.trim();
+  const passage = s.passage.trim();
+  if (!relationOf(tie.kind, tie.to.kind)) return "refused";
+  const holds = opts.batch?.holds ?? sourceHolds(db);
+  if (holds(source) !== null) return "refused";
+  if (refusedTie(tie, refusals)) return "seen";
+  if (!passageHolds(db, source, passage, holds, opts.batch)) return "refused";
+  if (!tieEndsNamed(db, source, passage, tie, opts.batch)) return "refused";
+
+  const paper = source.split("#")[0]!;
+  let fromPaper = opts.batch?.paperTies.get(paper);
+  if (!fromPaper) {
+    const likePaper = `${paper.replace(/[\\%_]/g, (c) => `\\${c}`)}#%`;
+    fromPaper = db
+      .prepare(
+        `SELECT * FROM suggestions
+         WHERE json_extract(what, '$.do') = 'tie'
+           AND state IN ('waiting', 'yes')
+           AND (from_source = ? OR from_source LIKE ? ESCAPE '\\')
+         ORDER BY id`,
+      )
+      .all(paper, likePaper) as unknown as SuggestionRow[];
+    opts.batch?.paperTies.set(paper, fromPaper);
+  }
+  const matches = fromPaper.filter((row) => {
+    const kept = KeptChangeSchema.parse(JSON.parse(row.what));
+    return kept.do === "tie" && sameTie(kept, tie, refusals.facts);
+  });
+  if (matches.length > 0) {
+    const waiting = matches.filter((row) => row.state === "waiting");
+    if (waiting.length === 1) {
+      const row = waiting[0]!;
+      const kept = KeptChangeSchema.parse(JSON.parse(row.what)) as Tie;
+      const merged = fullerTie(kept, tie);
+      if (JSON.stringify(merged) !== JSON.stringify(kept)) {
+        const storedSources = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
+        const storedProgram =
+          (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ??
+          storedSources.find((entry) => entry.program)?.program ??
+          programOf(row.from_source);
+        const strictlySubsumes = subsumesTie(tie, kept) && !subsumesTie(kept, tie);
+        const nextWhat = strictlySubsumes ? tie : merged;
+        let nextSource = row.from_source;
+        let nextPassage = row.passage;
+        let nextPlace = row.place;
+        let nextSources = row.sources ?? "[]";
+        if (strictlySubsumes) {
+          nextSource = source;
+          nextPassage = passage;
+          nextPlace = s.place ?? null;
+          nextSources = storedProgram
+            ? JSON.stringify([{ source: nextSource, passage: nextPassage, place: nextPlace, change: nextWhat, program: storedProgram }])
+            : "[]";
+        } else if (source === row.from_source && passage === row.passage) {
+          nextPlace = row.place ?? s.place ?? null;
+          if (storedSources.length > 0) {
+            const entries = storedSources.map((entry) =>
+              entry.source === source && entry.passage === passage ? { ...entry, place: entry.place ?? nextPlace, change: nextWhat } : entry,
+            );
+            nextSources = JSON.stringify(entries);
+          }
+        } else {
+          const entries: SuggestionSource[] = storedSources.length
+            ? storedSources.map((entry) => ({ ...entry }))
+            : [{ source: row.from_source, passage: row.passage, place: row.place, change: kept }];
+          const existing = entries.find((entry) => entry.source === source && entry.passage === passage);
+          if (existing) {
+            existing.change = existing.change?.do === "tie" ? fullerTie(existing.change, tie) : tie;
+            existing.place = existing.place ?? s.place ?? null;
+          } else {
+            entries.push({ source, passage, place: s.place ?? null, change: tie, ...(s.program ? { program: s.program } : {}) });
+          }
+          nextSources = JSON.stringify(entries);
+        }
+        const nextPrint = fingerprint({ source: nextSource, change: nextWhat, ...(storedProgram ? { program: storedProgram } : {}) });
+        const taken = db.prepare("SELECT 1 FROM suggestions WHERE fingerprint = ? AND id <> ?").get(nextPrint, row.id);
+        const finalPrint = taken ? row.fingerprint : nextPrint;
+        const serializedWhat = JSON.stringify(nextWhat);
+        db.prepare("UPDATE suggestions SET from_source = ?, what = ?, passage = ?, place = ?, sources = ?, fingerprint = ? WHERE id = ?").run(
+          nextSource,
+          serializedWhat,
+          nextPassage,
+          nextPlace,
+          nextSources,
+          finalPrint,
+          row.id,
+        );
+        row.from_source = nextSource;
+        row.what = serializedWhat;
+        row.passage = nextPassage;
+        row.place = nextPlace;
+        row.sources = nextSources;
+        row.fingerprint = finalPrint;
+        opts.touched?.add(row.id);
+      }
+    }
+    return "seen";
+  }
+
+  const now = opts.now ?? new Date().toISOString();
+  const print = fingerprint({ source, change: tie, ...(s.program ? { program: s.program } : {}) });
+  const serializedWhat = JSON.stringify(tie);
+  const added = db
+    .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
+    .run(source, serializedWhat, passage, s.place ?? null, print, now);
+  if (Number(added.changes)) {
+    const id = Number(added.lastInsertRowid);
+    opts.touched?.add(id);
+    let storedSources = "[]";
+    if (s.program) {
+      noteProgram(db, `sosia:suggestion/${id}`, s.program);
+      storedSources = JSON.stringify([{ source, passage, place: s.place ?? null, change: tie, program: s.program }]);
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(storedSources, id);
+    }
+    fromPaper.push({
+      id,
+      from_source: source,
+      what: serializedWhat,
+      passage,
+      place: s.place ?? null,
+      fingerprint: print,
+      state: "waiting",
+      made_at: now,
+      decided_at: null,
+      undo: null,
+      sources: storedSources,
+    });
+  }
+  return Number(added.changes) ? "added" : "seen";
+}
+
 /** suggest(), inside a write that is running. */
 export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: string; batch?: ReturnType<typeof suggestionBatch>; touched?: Set<number> } = {}): "added" | "seen" | "refused" {
   const change = NewKeptChangeSchema.parse(s.change);
   const passage = s.passage.trim();
   if (!passage || !s.source.trim()) return "refused";
   const refusals = opts.batch?.refusals ?? refusalIndex(db);
+  if (change.do === "tie") return suggestTie(db, s, change, refusals, opts);
   if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db, refusals.facts) === null) {
     // Only a no may wait for a certificate that itself still waits, and only when the no could be kept (deniedCertificate).
     const hasWaitingCert = change.do === "evidence" && change.stance === "denies" && factMatches(change, refusals.facts, { withdrawn: true }).sure.length <= 1 && (
@@ -288,31 +642,9 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   }
   if (refusedAcross(db, change, refusals, s.source.trim())) return "seen";
   if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
-  const turn = RECORDING_TURN.exec(s.source.trim());
-  if (turn) {
-    // A turn quoted as a source is the owner's, says it, and is not held. A turn taken back is no passage any more.
-    const row = db.prepare("SELECT text FROM passages WHERE recording_id = ? AND seq = ? AND own = 1 AND recording_id NOT IN (SELECT recording_id FROM held_recordings)").get(Number(turn[1]), Number(turn[2])) as { text: string } | undefined;
-    if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
-  }
-  const doc = DOCUMENT.exec(s.source.trim());
-  const commit = COMMIT.exec(s.source.trim());
-  if (commit) {
-    const row = db.prepare("SELECT text FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { text: string } | undefined;
-    if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
-    if (commit[2] && (Number(commit[2]) < 1 || Number(commit[2]) > row.text.split("\n").length)) return "refused";
-  }
-  if (doc) {
-    const row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(Number(doc[1])) as { name: string; text: string } | undefined;
-    if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
-    if (doc[2]) {
-      // The place must be one that opens: a slide of a presentation, or a line of any document.
-      const lines = row.text.split("\n");
-      const last = /#slide=/.test(doc[0]) ? (slideNumbers(row.name, lines)?.at(-1) ?? 0) : lines.length;
-      if (Number(doc[2]) < 1 || Number(doc[2]) > last) return "refused";
-    }
-  }
+  if (!passageHolds(db, s.source, passage, opts.batch?.holds, opts.batch)) return "refused";
   if (change.do === "fact" && change.kind === "certification") {
-    if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new Error("Certificate earned date must not be after its expiry date");
+    if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new QuestionError("Certificate earned date must not be after its expiry date");
     const rows = opts.batch?.certificates.get(certificateNameKey(change.name)) ?? (opts.batch ? [] : db.prepare("SELECT * FROM suggestions WHERE json_extract(what, '$.kind') = 'certification' ORDER BY id").all() as unknown as SuggestionRow[]);
     const matches = rows.filter((row) => { const old = KeptChangeSchema.parse(JSON.parse(row.what)); return old.do === "fact" && old.kind === "certification" && sameCertificate(normalizedDates(old) as CertificateIdentity, change); });
     // A no covers its own detail, not every later credential with that name.
@@ -380,35 +712,86 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
 export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
 export interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
 export function sourcesOf(row: SuggestionRow): SuggestionSource[] {
-  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
-  return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: KeptChangeSchema.parse(JSON.parse(row.what)) }];
+  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[], own = (): Change => KeptChangeSchema.parse(JSON.parse(row.what));
+  if (stored.length === 1) return [{ ...stored[0]!, change: stored[0]!.change ?? own() }];
+  return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: own() }];
+}
+
+type CertificateFact = Extract<Change, { do: "fact" }>;
+/** The source that says most of a certificate goes first, whichever came first. */
+const byDetail = (a: { change: CertificateFact; source: string }, b: { change: CertificateFact; source: string }): number => {
+  const precision = ({ change }: { change: CertificateFact }) => [change.issuer, change.credentialId, change.from, change.to].reduce<number>((n, field) => n + (field ? 100 + field.length : 0), 0);
+  return precision(b) - precision(a) || certificateKey(a.change).localeCompare(certificateKey(b.change)) || a.source.localeCompare(b.source);
+};
+/** Two sources of one certificate as one: the most detail either gives, and the skills of both. */
+function together(a: CertificateFact, b: CertificateFact): CertificateFact {
+  const both = exactCertificate(normalizedDates(a) as CertificateFact, normalizedDates(b) as CertificateFact);
+  if (both.skills || b.skills) both.skills = [...new Set([...(both.skills ?? []), ...(b.skills ?? [])])];
+  return both;
+}
+
+/** What a suggestion says as far as it may be shown. */
+export interface Said {
+  change: Change;
+  /** The source it is shown from: the first one, or the first that does not wait. */
+  from: SuggestionSource;
+  /** Every source that does not wait. */
+  sources: SuggestionSource[];
+}
+
+/**
+ * What a suggestion says and who says it, without the sources that wait. Whoever shows, matches or stores what a
+ * suggestion says asks here, never the row. When one of several waits, its words may be in what they say together
+ * (`row.what`), so only the free ones speak, whichever came first: those of a certificate are put together again.
+ * Null when all wait, and when no free one kept its own words (rows from before that): nothing tells them apart.
+ */
+export function saidFreely(row: SuggestionRow, holds: Holds): Said | null {
+  const own = KeptChangeSchema.parse(JSON.parse(row.what)), all = sourcesOf(row), sources = all.filter((source) => holds(source.source) === null);
+  if (!sources.length) return null;
+  if (sources.length === all.length) return { change: own, from: { source: row.from_source, passage: row.passage, place: row.place }, sources };
+  const speak = sources.filter((source): source is SuggestionSource & { change: Change } => source.change !== undefined);
+  const from = speak.find((source) => source.source === row.from_source) ?? speak[0];
+  if (!from) return null;
+  if (own.do !== "fact" || own.kind !== "certification") return { change: from.change, from, sources };
+  return { change: (speak as Array<SuggestionSource & { change: CertificateFact }>).sort(byDetail).map((source) => source.change).reduce(together), from, sources };
+}
+/** saidFreely() for a yes, which needs something to say. */
+function freely(row: SuggestionRow, holds: Holds): Said {
+  const said = saidFreely(row, holds);
+  if (!said) throw new DecisionError("decided", `Suggestion ${row.id} comes from a recording that is held. Let the recording in first`);
+  return said;
 }
 
 /** Reconsider only undecided sources: a sparse source must not choose a giver
  * just because that giver arrived first. Original source changes let it split
  * back out when a second incompatible credential arrives later. */
 function regroupCertificates(db: DatabaseSync, waiting: SuggestionRow[], incoming: SuggestionSource & { change: Extract<Change, { do: "fact" }> }, now: string, touched = new Set<number>()): "added" | "seen" {
-  type Part = SuggestionSource & { change: Extract<Change, { do: "fact" }>; row?: SuggestionRow };
+  type Part = SuggestionSource & { row?: SuggestionRow };
+  /** What is grouped: one source with its own words, or an older row whose sources kept none, which stays whole. */
+  type Unit = { change: CertificateFact; source: string; parts: Part[] };
   const rows = waiting.filter((row) => {
     const c = KeptChangeSchema.parse(JSON.parse(row.what));
     return c.do === "fact" && c.kind === "certification" && sameCertificate({ name: c.name }, { name: incoming.change.name });
   });
-  const parts: Part[] = rows.flatMap((row) => sourcesOf(row).map((source) => ({ ...source, change: (source.change ?? KeptChangeSchema.parse(JSON.parse(row.what))) as Part["change"], row })));
-  if (parts.some((part) => part.source === incoming.source && part.passage === incoming.passage && certificateCovers(normalizedDates(part.change) as CertificateIdentity, incoming.change))) return "seen";
-  parts.push(incoming);
-  const precision = (part: Part) => [part.change.issuer, part.change.credentialId, part.change.from, part.change.to].reduce<number>((n, field) => n + (field ? 100 + field.length : 0), 0);
-  parts.sort((a, b) => precision(b) - precision(a) || certificateKey(a.change).localeCompare(certificateKey(b.change)) || a.source.localeCompare(b.source));
-  const groups: Array<{ change: Part["change"]; parts: Part[] }> = [];
-  for (const part of parts) {
-    const change = normalizedDates(part.change) as Part["change"];
+  const units = rows.flatMap((row): Unit[] => {
+    const parts: Part[] = sourcesOf(row).map((source) => ({ ...source, row }));
+    // What they say together is never written down as what one of them said: another of them may be held later.
+    if (parts.some((part) => !part.change)) return [{ change: KeptChangeSchema.parse(JSON.parse(row.what)) as CertificateFact, source: row.from_source, parts }];
+    return parts.map((part) => ({ change: part.change as CertificateFact, source: part.source, parts: [part] }));
+  });
+  if (units.some((unit) => unit.parts.some((part) => part.source === incoming.source && part.passage === incoming.passage && certificateCovers(normalizedDates(part.change ?? unit.change) as CertificateIdentity, incoming.change)))) return "seen";
+  units.push({ change: incoming.change, source: incoming.source, parts: [incoming] });
+  units.sort(byDetail);
+  const groups: Array<{ change: CertificateFact; parts: Part[] }> = [];
+  for (const unit of units) {
+    const change = normalizedDates(unit.change) as CertificateFact;
     const matches = groups.filter((group) => sameCertificate(normalizedDates(group.change) as CertificateIdentity, change));
     const known = activeCertificates(db).filter((node) => sameCertificate(node, change));
     if (matches.length === 1 && known.length <= 1 && (!known[0] || sameCertificate(normalizedDates(matches[0]!.change) as CertificateIdentity, known[0]))) {
       const group = matches[0]!;
-      group.change = exactCertificate(normalizedDates(group.change) as Part["change"], change);
-      if (group.change.skills || change.skills) group.change.skills = [...new Set([...(group.change.skills ?? []), ...(change.skills ?? [])])];
-      group.parts.push(part);
-    } else groups.push({ change: part.change, parts: [part] });
+      group.change = together(group.change, change);
+      group.parts.push(...unit.parts);
+    } else groups.push({ change: unit.change, parts: [...unit.parts] });
   }
   const used = new Set<number>();
   let added = false;
@@ -466,22 +849,40 @@ interface Marked {
   id: number;
   owner_confirmed: number;
   stance: string | null;
+  /** Left out in a yes from before a test could take over a passage that was on file as something else. */
+  source_kind?: string;
+}
+
+/** What a yes to a tie changed, kept in the suggestion until it is taken back. */
+interface EdgeUndo {
+  id: number;
+  /** The edge's row before the yes; null when the yes made it. */
+  was: Row | null;
+  fromId: number;
+  toId: number;
+  added: number[];
+  marked: Marked[];
 }
 
 interface Undo {
   forgotten?: boolean;
   /** Counts every yes, so a yes taken back knows whether a later one changed the same fact. */
   seq: number;
-  nodeId: number;
+  /** Omitted on a tie yes so taking back an earlier fact yes is never blocked by a later tie yes. */
+  nodeId?: number;
   /** The fact's row before the yes; null when the yes made it. */
-  node: Row | null;
-  yes: Row | null;
+  node?: Row | null;
+  yes?: Row | null;
+  /** A yes to a tie: the edge it made or updated, and the evidence it added or marked. */
+  edge?: EdgeUndo;
   /** The evidence the yes added: all a take-back removes. */
   added?: number[];
   /** Evidence links created by this yes; pre-existing links are left alone. */
   certificateEdges?: number[];
-  /** Links to an employer this yes closed or made, as they were; `was` is undefined for one it made. */
-  employerEdges?: Array<{ id: number; was?: string | null }>;
+  /** Links to an employer this yes closed, opened, confirmed or made, with copies in `added`; `was` is undefined when a yes made the edge. */
+  employerEdges?: EmployerEdge[];
+  /** Employer created as `proposed` when not yet on file, with this yes's copied evidence ids. */
+  madeEmployer?: MadeEmployer;
   /** Evidence that was there before and that the yes marked, as it was. No passages: a held passage must not live on here. */
   marked?: Marked[];
   /** Written before `added`: every piece of evidence before the yes, passages included. Read only to take an old yes back. */
@@ -506,6 +907,19 @@ function waitingRow(db: DatabaseSync, id: number): SuggestionRow {
   return row;
 }
 
+/** What waits as the owner may answer it. A page opened before a recording was held can still send its yes: nothing is stored, and it waits as before. */
+function waitingFreely(db: DatabaseSync, id: number, holds: Holds): { row: SuggestionRow; own: Change } {
+  const row = waitingRow(db, id);
+  return { row, own: freely(row, holds).change };
+}
+
+/** One no. It covers what the owner could read: what a source that waits says stays open. */
+function refuseOne(db: DatabaseSync, id: number, now: string, holds: Holds, opts: { line?: LineRefusal; facts?: ReturnType<typeof factIdentities> } = {}): void {
+  const row = waitingRow(db, id), said = saidFreely(row, holds);
+  const part = said && said.sources.length < sourcesOf(row).length ? { change: said.change, sources: said.sources.map(({ source, change }) => ({ source, ...(change ? { change } : {}) })) } : undefined;
+  recordRefusal(db, id, now, { ...opts, ...(part ? { said: part } : {}) });
+}
+
 /** The kind of source a passage comes from: a document, or what the fact already says of that source. */
 function sourceKindOf(db: DatabaseSync, target: string, source: string): CareerEvidence["sourceKind"] {
   if (DOCUMENT.test(source)) return "document";
@@ -523,28 +937,174 @@ function reindex(db: DatabaseSync, nodeId: number, evidenceIds: Iterable<number>
   // In one pass: a link has no index here, so each one on its own would read the whole table.
   db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(links));
   db.prepare("INSERT INTO find_index (text, link, kind) SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END, 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE id = ? AND invalidated_at IS NULL").run(nodeId);
+  const holds = evidenceHolds(db);
+  const free = (db.prepare("SELECT id, source FROM career_evidence WHERE target = ?").all(`node:${nodeId}`) as Array<{ id: number; source: string }>).filter((item) => holds(item) === null).map((item) => item.id);
   db.prepare(
     `INSERT INTO find_index (text, link, kind)
        SELECT e.passage, 'sosia:evidence/' || e.id, 'evidence' FROM career_evidence e
-       WHERE e.target = ? AND e.id NOT IN (SELECT evidence_id FROM held_evidence)
+       WHERE e.id IN (SELECT value FROM json_each(?))
          AND NOT EXISTS (SELECT 1 FROM career_nodes n WHERE n.id = ? AND n.invalidated_at IS NOT NULL)`,
-  ).run(`node:${nodeId}`, nodeId);
+  ).run(JSON.stringify(free), nodeId);
 }
 
-const said = (change: Change): string => {
+const said = (change: Change, leaves: Leaves | null): string => {
   switch (change.do) {
     case "level":
       return `${change.name} at ${change.level} level`;
-    case "test":
-      return `${change.name} at ${change.level} level, shown by a passed test (${change.test})`;
+    case "test": {
+      if (!leaves || leaves.level === change.level) return `${change.name} at ${change.level} level, shown by a passed test (${change.test})`;
+      // The skill is at another level than the test: only the test was passed at this one.
+      return `${change.name}${leaves.said ? ` at ${leaves.level} level;` : ":"} a test was passed at ${change.level} level (${change.test})`;
+    }
     case "evidence":
       return `${change.name}: ${change.stance === "denies" ? "no" : "yes"}`;
     case "fact":
       return change.name;
     case "facet":
       return `${change.name}, ${change.facet}`;
+    case "tie":
+      return `${change.name} and ${change.to.name}`;
   }
 };
+
+/** Clears undone rows with this suggestion's print when the owner says yes (D81). */
+function clearUndone(db: DatabaseSync, row: Pick<SuggestionRow, "id" | "fingerprint">): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undone'").get()) return;
+  db.prepare("DELETE FROM undone WHERE print IN (SELECT print FROM undone WHERE suggestion_id = ?) OR print = ?").run(row.id, row.fingerprint);
+}
+
+/** Puts newly added free evidence on an edge into find_index. */
+function reindexEdgeEvidence(db: DatabaseSync, edgeId: number, evidenceIds: readonly number[]): void {
+  if (!evidenceIds.length) return;
+  const links = evidenceIds.map((id) => `sosia:evidence/${id}`);
+  db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(links));
+  const edge = db.prepare("SELECT invalidated_at FROM career_edges WHERE id = ?").get(edgeId) as { invalidated_at: string | null } | undefined;
+  if (!edge || edge.invalidated_at !== null) return;
+  const holds = evidenceHolds(db);
+  const rows = db
+    .prepare("SELECT id, source FROM career_evidence WHERE target = ? AND id IN (SELECT value FROM json_each(?))")
+    .all(`edge:${edgeId}`, JSON.stringify(evidenceIds)) as Array<{ id: number; source: string }>;
+  const free = rows.filter((item) => holds(item) === null).map((item) => item.id);
+  if (!free.length) return;
+  db.prepare(
+    "INSERT INTO find_index (text, link, kind) SELECT passage, 'sosia:evidence/' || id, 'evidence' FROM career_evidence WHERE id IN (SELECT value FROM json_each(?))",
+  ).run(JSON.stringify(free));
+}
+
+/**
+ * Accepts a tie suggestion inside a running write transaction: resolves both
+ * ends on file, creates or reuses the edge (only the owner revives a withdrawn
+ * one), attaches free source passages (marking copies in `piece_copy`) plus the
+ * owner row when `by === "owner"`, runs `holdEvidence`, indexes edge evidence,
+ * and saves an undo entry without `nodeId`.
+ */
+export function acceptTie(
+  db: DatabaseSync,
+  row: SuggestionRow,
+  tie: Tie,
+  now: string,
+  by: "owner" | "auto" = "owner",
+  opts: { holds?: Holds; answer?: string } = {},
+): { id: number; link: string } {
+  const rel = relationOf(tie.kind, tie.to.kind);
+  if (!rel) throw new DecisionError("decided", "These two kinds have no tie");
+  const holds = opts.holds ?? sourceHolds(db);
+  const sources = sourcesOf(row).filter((source) => holds(source.source) === null);
+  if (!sources.length) throw new DecisionError("decided", `Suggestion ${row.id} comes from a held source. Let it in first`);
+
+  const facts = factIdentities(db);
+  const near = endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts);
+  if (near === "none") throw new DecisionError("not_found", `${tie.name} is not on file yet`);
+  if (near === "several") throw new DecisionError("decided", `${tie.name}: which stay?`);
+  const far = endOnFile(tie.to, facts);
+  if (far === "none") throw new DecisionError("not_found", `${tie.to.name} is not on file yet`);
+  if (far === "several") throw new DecisionError("decided", `${tie.to.name}: which stay?`);
+
+  const fromId = rel.fromNear ? near.id : far.id;
+  const toId = rel.fromNear ? far.id : near.id;
+  const existing = liveEdge(db, near.id, far.id, rel.relation);
+  if (existing?.invalidatedAt && by !== "owner") {
+    throw new DecisionError("decided", "This tie was withdrawn; only the owner can bring it back");
+  }
+  const was = existing ? one(db, "SELECT * FROM career_edges WHERE id = ?", existing.id) : null;
+  const edge =
+    existing ??
+    linkCareerNodes({ fromId, toId, relation: rel.relation, confirmationState: by === "owner" ? "owner_confirmed" : "proposed" }, { db, now });
+  if (by === "owner") {
+    db.prepare("UPDATE career_edges SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, edge.id);
+  }
+
+  const edgeTarget = `edge:${edge.id}`;
+  const evidenceBefore = many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ? ORDER BY id", edgeTarget) as unknown as Marked[];
+  const had = new Map(evidenceBefore.map((item) => [Number(item.id), item]));
+  const from = sources[0]!;
+  const program =
+    (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ??
+    programOf(from.source);
+  if (!was && program) noteProgram(db, `sosia:edge/${edge.id}`, program);
+
+  const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
+  const findOriginal = db.prepare("SELECT id FROM career_evidence WHERE source = ? AND passage = ? AND id <> ? ORDER BY id LIMIT 1");
+  const rootOf = hasPieceCopy ? db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?") : null;
+  const linkCopy = hasPieceCopy ? db.prepare("INSERT OR IGNORE INTO piece_copy (copy_id, original_id) VALUES (?, ?)") : null;
+  const onEdge = { edgeId: edge.id };
+  for (const source of madeForYes(row) ? [] : sources) {
+    const passage = source.passage.trim();
+    const evidence = addCareerEvidence(
+      onEdge,
+      { sourceKind: sourceKindOf(db, edgeTarget, source.source), source: source.source, passage, ownerConfirmed: by === "owner" },
+      { db, now },
+    );
+    if (!had.has(evidence.id)) {
+      if (linkCopy && rootOf) {
+        const orig = findOriginal.get(source.source, passage, evidence.id) as { id: number } | undefined;
+        if (orig) {
+          const rootRow = rootOf.get(orig.id) as { original_id: number } | undefined;
+          linkCopy.run(evidence.id, rootRow ? Number(rootRow.original_id) : Number(orig.id));
+        }
+      }
+      const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
+      if (sourceProgram) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
+    }
+  }
+  if (by === "owner") {
+    const answer = opts.answer;
+    const ownerEvidence = addCareerEvidence(
+      onEdge,
+      {
+        sourceKind: "owner",
+        source: `sosia:suggestion/${row.id}`,
+        passage: `The owner said it on ${now.slice(0, 10)}: ${said(tie, null)}.${answer ? ` In their words: "${answer}"` : ""}`,
+        stance: "affirms",
+      },
+      { db, now },
+    );
+    if (program && !had.has(ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
+  }
+
+  const afterRows = many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ?", edgeTarget) as unknown as Marked[];
+  const added = afterRows.map((item) => Number(item.id)).filter((id) => !had.has(id));
+  const afterMap = new Map(afterRows.map((item) => [Number(item.id), item]));
+  const marked = evidenceBefore.filter((item) => {
+    const later = afterMap.get(Number(item.id));
+    return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance || later.source_kind !== item.source_kind);
+  });
+
+  if (added.length) {
+    holdEvidence(db, added);
+    reindexEdgeEvidence(db, edge.id, added);
+  }
+
+  const undo: Undo = {
+    seq: nextSeq(db),
+    setAside: [],
+    change: tie,
+    edge: { id: edge.id, was, fromId: edge.fromId, toId: edge.toId, added, marked },
+  };
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = ? WHERE id = ?").run(now, JSON.stringify(undo), by, row.id);
+  if (by === "owner") clearUndone(db, row);
+  return { id: row.id, link: `sosia:edge/${edge.id}` };
+}
 
 /**
  * The owner's yes to their own words on one facet: the words go after what is
@@ -560,12 +1120,30 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
   saveCareerFacet({ nodeId, facet: change.facet, status: "answered", value: joinWords(before?.value, change.value), source: row.from_source }, { db, now });
   addCareerEvidence({ nodeId }, { sourceKind: "owner", source: row.from_source, passage: row.passage }, { db, now });
   const after = many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id));
-  // A yes given while the recording is held (a page opened before) shows none of its words.
-  holdEvidence(db, after.filter((id) => !had.has(id)));
-  reindex(db, nodeId, after);
   const undo: Undo = { seq: nextSeq(db), nodeId, node, yes: null, added: after.filter((id) => !had.has(id)), marked: [], setAside: [], change, facet: { had: before && { status: before.status, source: before.source, updatedAt: before.updatedAt } } };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  clearUndone(db, row);
   return { id: row.id, link: `sosia:fact/${nodeId}` };
+}
+
+/** After the yeses of one transaction, once for all of them: what they added is held or not, and their facts are in the index. */
+function indexYeses(db: DatabaseSync, ids: readonly number[]): void {
+  const undos = (db.prepare("SELECT undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ undo: string }>).map((row) => JSON.parse(row.undo) as Undo);
+  holdEvidence(
+    db,
+    undos.flatMap((undo) => [
+      ...(undo.added ?? []),
+      ...(undo.edge?.added ?? []),
+      ...(undo.employerEdges?.flatMap((edge) => edge.added ?? []) ?? []),
+      ...(undo.madeEmployer?.added ?? []),
+    ]),
+  );
+  const nodeIds = new Set<number>();
+  for (const undo of undos) {
+    if (undo.nodeId !== undefined) nodeIds.add(undo.nodeId);
+    if (undo.madeEmployer) nodeIds.add(undo.madeEmployer.id);
+  }
+  for (const nodeId of nodeIds) reindex(db, nodeId, many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id)));
 }
 
 const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
@@ -588,18 +1166,21 @@ function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do
   const shown = facts.byId.get(id)?.[0]?.identity.employer;
   if (!none && (!wanted || facts.byId.get(id)?.some((entry) => entry.identity.employer === wanted))) return [];
   const moved: NonNullable<Undo["employerEdges"]> = [];
-  for (const edge of db.prepare("SELECT e.id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id = ?").all(id, shown ?? null) as Array<{ id: number }>) {
+  // A write, on every edge there is: `shown` leaves out one that is held.
+  for (const edge of db.prepare("SELECT e.id, e.confirmation_state, e.updated_at FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id = ?").all(id, shown ?? null) as Array<{ id: number; confirmation_state: string; updated_at: string }>) {
     db.prepare("UPDATE career_edges SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, edge.id);
-    moved.push({ id: edge.id, was: null });
+    moved.push({ id: edge.id, was: null, wasState: edge.confirmation_state, wasUpdatedAt: edge.updated_at });
   }
   db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.suggestionEmployer', '$.suggestionEmployerId') WHERE id = ?").run(id);
   const to = wanted?.startsWith("node:") ? Number(wanted.slice(5)) : null;
-  if (none || to === null || !moved.length) return moved;
+  if (none || to === null) return moved;
+  const target = db.prepare("SELECT invalidated_at FROM career_nodes WHERE id = ? AND kind = 'employer'").get(to) as { invalidated_at: string | null } | undefined;
+  if (!target || target.invalidated_at) return moved;
   const relation = change.kind === "role" ? "role_at" : "part_of";
-  const had = db.prepare("SELECT id, invalidated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?").get(id, to, relation) as { id: number; invalidated_at: string | null } | undefined;
+  const had = db.prepare("SELECT id, invalidated_at, confirmation_state, updated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?").get(id, to, relation) as { id: number; invalidated_at: string | null; confirmation_state: string; updated_at: string } | undefined;
   const edge = linkCareerNodes({ fromId: id, toId: to, relation, confirmationState: "owner_confirmed" }, { db, now });
   db.prepare("UPDATE career_edges SET invalidated_at = NULL WHERE id = ?").run(edge.id);
-  moved.push(had ? { id: edge.id, was: had.invalidated_at } : { id: edge.id });
+  moved.push(had ? { id: edge.id, was: had.invalidated_at, wasState: had.confirmation_state, wasUpdatedAt: had.updated_at } : { id: edge.id });
   return moved;
 }
 
@@ -625,13 +1206,19 @@ function deniedCertificate(change: Change, db: DatabaseSync, facts: ReturnType<t
   return sure[0]?.key ?? freeKey({ do: "fact", kind: change.kind, name: change.name }, db);
 }
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target, index = true): { id: number; link: string } {
+/** One yes. The caller ends with indexYeses(). */
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, holds: Holds, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target, answered?: Leaves): { id: number; link: string } {
   change = normalizedDates(change);
-  const kept = KeptChangeSchema.parse(JSON.parse(row.what));
+  // Only what the free sources say: a word of a held one must not choose the fact this goes onto.
+  const { change: kept, from, sources } = freely(row, holds);
   if (kept.do === "facet" || change.do === "facet") {
     // The owner's own words have no other wording than the one they typed.
     if (kept.do !== "facet" || JSON.stringify(kept) !== JSON.stringify(change)) throw new DecisionError("decided", `Suggestion ${row.id} is the owner's own words, so they are kept as said`);
     return acceptFacet(db, row, kept, now);
+  }
+  if (kept.do === "tie" || change.do === "tie") {
+    if (kept.do !== "tie" || JSON.stringify(kept) !== JSON.stringify(change) || edited) throw new DecisionError("decided", `Suggestion ${row.id} is a tie and cannot be edited`);
+    return acceptTie(db, row, kept, now, "owner", { holds, ...(answer ? { answer } : {}) });
   }
   if(edited && change.do!=='fact' && change.name!==kept.name) throw new DecisionError('decided','Rename the fact in Record before editing this evidence or level');
   if (edited && change.kind !== kept.kind) throw new DecisionError("decided", "An edit must keep the kind of fact");
@@ -675,9 +1262,19 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   // On file only as a no under its name (deniedCertificate): the certificate the owner now says yes to brings its own details.
   const fills = !!certificate && !!before && onlyDenied(db, before);
   const target = before ? `node:${Number(before.id)}` : null;
-  const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
+  const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
   const yesBefore = before ? one(db, "SELECT * FROM owner_yes WHERE node_id = ?", Number(before.id)) : null;
   const denies = change.do === "evidence" && change.stance === "denies";
+  const tierBefore = tierOnFile(db, before ? Number(before.id) : null);
+  let leaves: Leaves | null = null;
+  if (change.do === "level") leaves = { level: change.level, said: true };
+  if (change.do === "test") {
+    // Another level than the test had is the owner's own.
+    const said = edited && kept.do === "test" && kept.level !== change.level;
+    leaves = answered ?? { level: said ? change.level : levelAfterTest(levelOf(tierBefore), change.level), said };
+  }
+  /** What the owner says yes to: a level that only waited, or was withdrawn, does not come in with it. */
+  const tier = leaves ? TIER_OF[leaves.level] : tierBefore;
 
   const employerEdges = before && edited && change.do === "fact" ? moveEmployer(db, Number(before.id), change, identities, cleared, now) : [];
   const node = upsertCareerNode(
@@ -692,7 +1289,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
         validFrom: before ? before.valid_from as string | null : change.from ?? null,
         validTo: before ? before.valid_to as string | null : change.to ?? null,
       } : {}),
-      ...(change.do === "level" || change.do === "test" ? { fluencyTier: TIER_OF[change.level] } : {}),
+      ...(leaves ? { fluencyTier: TIER_OF[leaves.level] } : {}),
       confirmationState: "owner_confirmed",
     },
     { db, now },
@@ -722,6 +1319,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   }
   // The graph never clears a withdrawal: the owner's yes does.
   db.prepare("UPDATE career_nodes SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, node.id);
+  // What was withdrawn had no level on file, so it comes back without its old one.
+  if (before?.invalidated_at && !leaves) db.prepare("UPDATE career_nodes SET fluency_tier = NULL WHERE id = ?").run(node.id);
   const certificateEdges: number[] = [];
   for (const skillName of certificate?.skills ?? []) {
     const skill = one(db, "SELECT id FROM career_nodes WHERE kind = 'skill' AND key = ? AND invalidated_at IS NULL", careerNodeKey("skill", skillName));
@@ -731,42 +1330,59 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   }
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
-  const program = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(row.from_source);
+  const program = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(from.source);
   if (!before && program) noteProgram(db, `sosia:fact/${node.id}`, program);
-  for (const source of madeForYes(row) ? [] : sourcesOf(row)) {
-    const origin = originOf(db, { source: source.source, sourceKind: "document" });
-    if (origin.from === "recording that cannot be found" || (origin.from === "recording" && recordingHold(db, Number(origin.link.split("/")[1])) !== null)) continue;
+  // The sources the lists show: what they hide, a yes does not take in.
+  for (const source of madeForYes(row) ? [] : sources) {
     const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
+    // The same words were on file already, not as a test.
+    if (change.do === "test") db.prepare("UPDATE career_evidence SET source_kind = 'test' WHERE id = ?").run(evidence.id);
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
   }
-  const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
+  const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change, leaves)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
-    .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
+    .run(node.id, now, tier);
 
   // Two sources that disagree: the owner's yes picks this one. The others still open; they no longer count.
-  const against = (db.prepare("SELECT id, stance FROM career_evidence WHERE target = ? AND source <> ? AND source <> ? AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)").all(nodeTarget, row.from_source, `sosia:suggestion/${row.id}`) as Array<{ id: number; stance: string | null }>)
+  const against = (db.prepare("SELECT id, stance FROM career_evidence WHERE target = ? AND source <> ? AND source <> ? AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)").all(nodeTarget, from.source, `sosia:suggestion/${row.id}`) as Array<{ id: number; stance: string | null }>)
     .filter((item) => (denies ? item.stance !== "denies" : item.stance === "denies"))
     .map((item) => item.id);
   const aside = db.prepare("INSERT INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, ?, ?)");
   for (const id of against) aside.run(id, row.id, now);
 
   const after = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(nodeTarget) as Array<{ id: number }>).map((item) => item.id);
-  const already = new Set(evidenceBefore.map((item) => Number(item.id)));
-  holdEvidence(db, after.filter((item) => !already.has(Number(item))));
-  if (index) reindex(db, node.id, after);
+
+  let madeEmployer: MadeEmployer | undefined;
+  const namedEmployer =
+    !noEmployer && SCOPED.has(change.kind)
+      ? (change.do === "fact" ? change.employer : undefined) ?? (kept.do === "fact" ? kept.employer : undefined)
+      : undefined;
+  if (namedEmployer) {
+    const edgeResult = writeEmployerEdge(db, node.id, namedEmployer, row, "owner", now, { change });
+    if (edgeResult) {
+      const existing = employerEdges.find((edge) => edge.id === edgeResult.edge.id);
+      if (existing) {
+        if (edgeResult.edge.added?.length) existing.added = edgeResult.edge.added;
+      } else {
+        employerEdges.push(edgeResult.edge);
+      }
+      if (edgeResult.madeEmployer) madeEmployer = edgeResult.madeEmployer;
+    }
+  }
 
   const seq = nextSeq(db);
   const had = new Map(evidenceBefore.map((item) => [Number(item.id), item]));
   const added = after.filter((item) => !had.has(item));
-  const afterRows = new Map((many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ?", nodeTarget) as unknown as Marked[]).map((item) => [Number(item.id), item]));
+  const afterRows = new Map((many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ?", nodeTarget) as unknown as Marked[]).map((item) => [Number(item.id), item]));
   const marked = evidenceBefore.filter((item) => {
     const later = afterRows.get(Number(item.id));
-    return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance);
+    return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance || later.source_kind !== item.source_kind);
   });
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}) };
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  clearUndone(db, row);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
 
@@ -800,7 +1416,8 @@ export interface CardLine {
  */
 export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { fact: number; takeBack: number[] } {
   const rows = line.ids.map((id) => waitingRow(db, id));
-  const own = (row: SuggestionRow): Change => KeptChangeSchema.parse(JSON.parse(row.what));
+  const holds = sourceHolds(db);
+  const own = (row: SuggestionRow): Change => freely(row, holds).change;
   const waits = line.fact === null ? null : one(db, "SELECT * FROM career_nodes WHERE id = ?", line.fact);
   const evidenceOf = (id: number): Marked[] => many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", `node:${id}`) as unknown as Marked[];
   const stood = waits && waits.confirmation_state !== "owner_confirmed" ? { node: waits, yes: one(db, "SELECT * FROM owner_yes WHERE node_id = ?", line.fact), evidence: evidenceOf(line.fact!) } : null;
@@ -809,7 +1426,7 @@ export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { f
   const edit = line.edit || line.fact === null;
   const lead = rows.find((row) => own(row).do === "fact") ?? (line.edit ? undefined : rows[0]) ?? cardRow(db, line.change, now);
   const plain = own(lead).do !== "fact";
-  const first = acceptOne(db, lead, edit && !plain ? line.change : own(lead), now, undefined, edit && !plain, undefined, false, line.fact ?? (line.apart ? "new" : undefined), false);
+  const first = acceptOne(db, lead, edit && !plain ? line.change : own(lead), now, holds, undefined, edit && !plain, undefined, false, line.fact ?? (line.apart ? "new" : undefined));
   const fact = Number(first.link.slice("sosia:fact/".length));
   if (stood) {
     // Both the yes to the fact and this one are taken back at once.
@@ -820,9 +1437,8 @@ export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { f
     db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), lead.id);
   }
   const rest = rows.filter((row) => row.id !== lead.id);
-  for (const row of rest) acceptOne(db, row, own(row), now, undefined, false, undefined, false, fact, false);
-  // Once for the whole line, not again for each of its sources.
-  reindex(db, fact, evidenceOf(fact).map((item) => Number(item.id)));
+  for (const row of rest) acceptOne(db, row, own(row), now, holds, undefined, false, undefined, false, fact);
+  indexYeses(db, [lead.id, ...rest.map((row) => row.id)]);
   return { fact, takeBack: [lead.id, ...rest.map((row) => row.id)].reverse() };
 }
 
@@ -835,32 +1451,33 @@ export function refuseLineIn(db: DatabaseSync, line: { ids: readonly number[]; f
   const rows = line.ids.map((id) => waitingRow(db, id));
   if (line.fact !== null) sayNoIn(db, line.fact, now);
   const said = { from: line.change.from ?? null, to: line.change.to ?? null, fact: line.about };
-  const facts = factIdentities(db);
-  for (const row of rows.length ? rows : [cardRow(db, line.change, now)]) recordRefusal(db, row.id, now, { line: said, facts });
+  const facts = factIdentities(db), holds = sourceHolds(db);
+  for (const row of rows.length ? rows : [cardRow(db, line.change, now)]) refuseOne(db, row.id, now, holds, { line: said, facts });
 }
 
 /**
  * The owner's yes, to one or more suggestions, in one transaction. `change`
  * is the owner's own wording of a single suggestion, used in its place.
  * `refuse`: waiting suggestions on the other side of a dispute, given a no
- * in the same transaction.
+ * in the same transaction. `check`: runs first in the transaction, and stops
+ * it when what the owner was shown no longer holds.
  */
-export function accept(home: string, ids: readonly number[], opts: { change?: EditedChange; refuse?: readonly number[]; now?: string; target?: Target } = {}): Array<{ id: number; link: string }> {
+export function accept(home: string, ids: readonly number[], opts: { change?: EditedChange; refuse?: readonly number[]; now?: string; target?: Target; check?: (db: DatabaseSync) => void } = {}): Array<{ id: number; link: string }> {
   if ((opts.change || opts.target!==undefined) && ids.length !== 1) throw new Error("A change of wording is for one suggestion at a time");
   const refused = opts.refuse ?? [];
   if (refused.some((id) => ids.includes(id))) throw new Error("A suggestion cannot get a yes and a no at once");
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
+    opts.check?.(db);
+    const holds = sourceHolds(db);
     // The other side of a dispute that was still waiting: a no in the same transaction, so the dispute is settled at once.
-    for (const id of refused) {
-      waitingRow(db, id);
-      recordRefusal(db, id, now);
-    }
-    return ids.map((id) => {
-      const row = waitingRow(db, id);
-      const own = KeptChangeSchema.parse(JSON.parse(row.what));
-      return acceptOne(db, row, opts.change ? editedChange(opts.change, own) : own, now, undefined, !!opts.change, opts.target, opts.change?.do === "fact" && opts.change.employer === null);
+    for (const id of refused) refuseOne(db, id, now, holds);
+    const yes = ids.map((id) => {
+      const { row, own } = waitingFreely(db, id, holds);
+      return acceptOne(db, row, opts.change ? editedChange(opts.change, own) : own, now, holds, undefined, !!opts.change, opts.target, opts.change?.do === "fact" && opts.change.employer === null);
     });
+    indexYeses(db, ids);
+    return yes;
   });
 }
 
@@ -871,7 +1488,9 @@ export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>
     const source = `sosia:owner/${randomUUID()}`;
     db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(source, JSON.stringify(checked), checked.summary ?? checked.name, createHash("sha256").update(source).digest("hex"), opts.now ?? new Date().toISOString());
     const row = db.prepare("SELECT * FROM suggestions WHERE from_source = ?").get(source) as SuggestionRow;
-    return acceptOne(db, row, checked, opts.now ?? new Date().toISOString(), undefined, true);
+    const yes = acceptOne(db, row, checked, opts.now ?? new Date().toISOString(), sourceHolds(db), undefined, true);
+    indexYeses(db, [yes.id]);
+    return yes;
   });
 }
 
@@ -879,6 +1498,7 @@ export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>
 export interface Decision {
   id: number;
   change?: Change;
+  leaves?: Leaves;
 }
 
 /** What the owner's answer may hold, as evidence, at most. */
@@ -889,28 +1509,27 @@ export const SAID_MAX = 4000;
  * none. `said` is the owner's answer in their own words; each yes keeps it as
  * the owner's evidence. A change of wording stays on the same fact: same kind,
  * same name. A suggestion cannot get a yes and a no at once, and none is
- * decided twice.
+ * decided twice. `check` as in accept().
  */
-export function decide(home: string, input: { yes: readonly Decision[]; no?: readonly number[]; said?: string; now?: string }): { yes: Array<{ id: number; link: string }>; no: number[] } {
+export function decide(home: string, input: { yes: readonly Decision[]; no?: readonly number[]; said?: string; now?: string; check?: (db: DatabaseSync) => void }): { yes: Array<{ id: number; link: string }>; no: number[] } {
   const no = [...(input.no ?? [])];
   const yesIds = input.yes.map((item) => item.id);
   if (new Set([...yesIds, ...no]).size !== yesIds.length + no.length) throw new Error("A suggestion cannot get a yes and a no at once");
   const said = input.said?.trim().slice(0, SAID_MAX) || undefined;
   const now = input.now ?? new Date().toISOString();
   return write(home, (db) => {
-    for (const id of no) {
-      waitingRow(db, id);
-      recordRefusal(db, id, now);
-    }
+    input.check?.(db);
+    const holds = sourceHolds(db);
+    for (const id of no) refuseOne(db, id, now, holds);
     const yes = input.yes.map((item) => {
-      const row = waitingRow(db, item.id);
-      const own = KeptChangeSchema.parse(JSON.parse(row.what));
+      const { row, own } = waitingFreely(db, item.id, holds);
       const change = item.change ? editedChange(item.change, own) : null;
       if (change && (change.kind !== own.kind || careerNodeKey(change.kind, change.name) !== careerNodeKey(own.kind, own.name))) {
         throw new Error(`A change of wording must stay on the same fact (suggestion ${item.id})`);
       }
-      return acceptOne(db, row, change ?? own, now, said, !!item.change);
+      return acceptOne(db, row, change ?? own, now, holds, said, !!item.change, undefined, false, undefined, item.leaves);
     });
+    indexYeses(db, yesIds);
     return { yes, no };
   });
 }
@@ -919,10 +1538,8 @@ export function decide(home: string, input: { yes: readonly Decision[]; no?: rea
 export function refuse(home: string, ids: readonly number[], opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
   write(home, (db) => {
-    for (const id of ids) {
-      waitingRow(db, id);
-      recordRefusal(db, id, now);
-    }
+    const holds = sourceHolds(db);
+    for (const id of ids) refuseOne(db, id, now, holds);
   });
 }
 
@@ -1001,9 +1618,98 @@ function sayNoIn(db: DatabaseSync, nodeId: number, now: string): void {
   reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
 }
 
+/**
+ * The owner's no to a tie on file. The edge is withdrawn, not removed:
+ * neither end is touched, its evidence leaves the index, it hides from every
+ * reader, and re-suggesting the same pair from another paper is seen.
+ */
+export function sayNoToTie(home: string, edgeId: number, opts: { now?: string } = {}): void {
+  const now = opts.now ?? new Date().toISOString();
+  write(home, (db) => sayNoToTieIn(db, edgeId, now));
+}
+
+/** Whether a graph edge is a tie edge (matching relationOf in either direction, treating uses_skill and practiced_in as equivalent). */
+function isTieEdge(fromKind: CareerNodeKind, toKind: CareerNodeKind, relation: string): boolean {
+  const matches = (rel: ReturnType<typeof relationOf>): boolean =>
+    rel !== null &&
+    (rel.relation === relation ||
+      ((rel.relation === "uses_skill" || rel.relation === "practiced_in") &&
+        (relation === "uses_skill" || relation === "practiced_in")));
+  return matches(relationOf(fromKind, toKind)) || matches(relationOf(toKind, fromKind));
+}
+
+/** sayNoToTie(), inside a write that is running. */
+function sayNoToTieIn(db: DatabaseSync, edgeId: number, now: string): void {
+  const edge = db
+    .prepare(
+      `SELECT e.id, e.relation, e.invalidated_at, f.kind AS from_kind, t.kind AS to_kind
+       FROM career_edges e
+       LEFT JOIN career_nodes f ON f.id = e.from_id
+       LEFT JOIN career_nodes t ON t.id = e.to_id
+       WHERE e.id = ?`,
+    )
+    .get(edgeId) as
+    | { id: number; relation: string; invalidated_at: string | null; from_kind: CareerNodeKind | null; to_kind: CareerNodeKind | null }
+    | undefined;
+  if (!edge) throw new DecisionError("not_found", `No tie ${edgeId}`);
+  if (!edge.from_kind || !edge.to_kind || !isTieEdge(edge.from_kind, edge.to_kind, edge.relation)) {
+    throw new DecisionError("decided", `Edge ${edgeId} is not a tie`);
+  }
+  if (edge.invalidated_at) throw new DecisionError("decided", `Tie ${edgeId} was said no to already`);
+  invalidateCareerEdge(edge.id, { db, now });
+  const evIds = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`edge:${edge.id}`) as Array<{ id: number }>).map((item) => Number(item.id));
+  if (evIds.length) {
+    const links = evIds.map((id) => `sosia:evidence/${id}`);
+    db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(links));
+  }
+}
+
 function putBack(db: DatabaseSync, table: string, row: Row): void {
   const columns = Object.keys(row);
   db.prepare(`INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => row[c] ?? null));
+}
+
+/** Takes a yes to a tie back: restores the edge and its evidence to the row, and puts the tie back to waiting. */
+function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: EdgeUndo }): void {
+  const { edge } = undo;
+  const later = db
+    .prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.edge.id') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1")
+    .get(row.id, edge.id, undo.seq) as { id: number } | undefined;
+  if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same tie; take that one back first`);
+
+  const target = `edge:${edge.id}`;
+  db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?").run(row.id);
+  const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
+  const dropEv = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
+  const dropHeld = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
+  const dropOrigin = db.prepare("DELETE FROM piece_origin WHERE piece = ?");
+  const dropCopy = hasPieceCopy ? db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?") : null;
+  const dropAside = db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?");
+  const dropIndex = db.prepare("DELETE FROM find_index WHERE link = ?");
+  for (const evidenceId of edge.added) {
+    dropEv.run(evidenceId, target);
+    dropHeld.run(evidenceId);
+    dropOrigin.run(`sosia:evidence/${evidenceId}`);
+    dropCopy?.run(evidenceId, evidenceId);
+    dropAside.run(evidenceId);
+    dropIndex.run(`sosia:evidence/${evidenceId}`);
+  }
+  const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ?, source_kind = COALESCE(?, source_kind) WHERE id = ? AND target = ?");
+  for (const item of edge.marked) {
+    unmark.run(item.owner_confirmed, item.stance, item.source_kind ?? null, item.id, target);
+  }
+  if (edge.was === null) {
+    removeCareerEdge(edge.id, { db });
+    dropOrigin.run(`sosia:edge/${edge.id}`);
+  } else {
+    const { id: edgeId, ...fields } = edge.was;
+    const columns = Object.keys(fields);
+    db.prepare(`UPDATE career_edges SET ${columns.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`).run(
+      ...columns.map((c) => fields[c] ?? null),
+      edgeId ?? edge.id,
+    );
+  }
+  waitAgain(db, row);
 }
 
 /** Takes a yes back: every row it changed is as it was before, and the suggestion waits again. */
@@ -1014,47 +1720,91 @@ export function takeBack(home: string, id: number): void {
     if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
     const undo = JSON.parse(row.undo) as Undo;
     if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
-    const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, undo.nodeId, undo.seq) as { id: number } | undefined;
+    if (undo.edge) {
+      takeBackTie(db, row, undo as Undo & { edge: EdgeUndo });
+      return;
+    }
+    const nodeId = undo.nodeId;
+    if (nodeId === undefined) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
+    const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, nodeId, undo.seq) as { id: number } | undefined;
     if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
 
-    const target = `node:${undo.nodeId}`;
+    // When this fact goes with the take-back (undo.node === null), first take back every accepted tie on it, newest seq first (D35).
+    if (!undo.node && !undo.facet) {
+      const ties = (
+        db
+          .prepare(
+            `SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.edge.fromId') = ?
+             UNION
+             SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.edge.toId') = ?`,
+          )
+          .all(nodeId, nodeId) as unknown as SuggestionRow[]
+      )
+        .map((tieRow) => ({ row: tieRow, undo: tieRow.undo ? (JSON.parse(tieRow.undo) as Undo) : null }))
+        .filter((item): item is { row: SuggestionRow; undo: Undo & { edge: EdgeUndo } } => Boolean(item.undo?.edge))
+        .sort((a, b) => b.undo.seq - a.undo.seq);
+      for (const tie of ties) {
+        if (tie.undo.forgotten) throw new DecisionError("decided", "Part of a tie on this fact was forgotten; it cannot be restored");
+        takeBackTie(db, tie.row, tie.undo);
+      }
+    }
+
+    const target = `node:${nodeId}`;
+    const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
     const now = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(target) as Array<{ id: number }>).map((item) => item.id);
     // Only what the yes did is undone. Evidence the owner removed since stays removed; nothing is put back.
     const before = new Set((undo.evidence ?? []).map((evidence) => Number(evidence.id)));
     const added = undo.added ?? now.filter((evidenceId) => !before.has(evidenceId));
-    const marked = undo.marked ?? (undo.evidence ?? []).map((evidence) => ({ id: Number(evidence.id), owner_confirmed: Number(evidence.owner_confirmed), stance: (evidence.stance as string | null) ?? null }));
+    const marked: Marked[] = undo.marked ?? (undo.evidence ?? []).map((evidence) => ({ id: Number(evidence.id), owner_confirmed: Number(evidence.owner_confirmed), stance: (evidence.stance as string | null) ?? null }));
     db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?").run(id);
     const drop = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
-    for (const evidenceId of added) { drop.run(evidenceId, target); db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evidenceId}`); }
+    const dropCopy = hasPieceCopy ? db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?") : null;
+    for (const evidenceId of added) {
+      drop.run(evidenceId, target);
+      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evidenceId}`);
+      dropCopy?.run(evidenceId, evidenceId);
+    }
     const unhold = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
     for (const evidenceId of added) unhold.run(evidenceId);
-    const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ? WHERE id = ? AND target = ?");
-    for (const item of marked) unmark.run(item.owner_confirmed, item.stance, item.id, target);
+    const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ?, source_kind = COALESCE(?, source_kind) WHERE id = ? AND target = ?");
+    for (const item of marked) unmark.run(item.owner_confirmed, item.stance, item.source_kind ?? null, item.id, target);
     if (undo.facet && undo.change.do === "facet") {
       // Only this answer's words go; what was there before, and a yes said to the thing itself since, stay.
       const { facet, value } = undo.change;
-      const onFile = listCareerFacets(undo.nodeId, { db }).find((item) => item.facet === facet) ?? null;
+      const onFile = listCareerFacets(nodeId, { db }).find((item) => item.facet === facet) ?? null;
       const left = withoutWords(onFile?.value ?? null, value);
       const { had } = undo.facet;
-      const base = { nodeId: undo.nodeId, facet };
+      const base = { nodeId, facet };
       if (onFile && left !== null) {
         // Words are left: what stood before the yes, or what was written since.
-        const stood = had?.status === "answered" ? had : { status: "answered" as const, source: onFile.source === row.from_source ? `sosia:fact/${undo.nodeId}` : onFile.source, updatedAt: onFile.updatedAt };
-        restoreCareerFacet(undo.nodeId, facet, { ...base, ...stood, value: left }, { db });
-      } else restoreCareerFacet(undo.nodeId, facet, had?.status === "skipped" ? { ...base, ...had, value: null } : null, { db });
-      reindex(db, undo.nodeId, now);
+        const stood = had?.status === "answered" ? had : { status: "answered" as const, source: onFile.source === row.from_source ? `sosia:fact/${nodeId}` : onFile.source, updatedAt: onFile.updatedAt };
+        restoreCareerFacet(nodeId, facet, { ...base, ...stood, value: left }, { db });
+      } else restoreCareerFacet(nodeId, facet, had?.status === "skipped" ? { ...base, ...had, value: null } : null, { db });
+      reindex(db, nodeId, now);
       waitAgain(db, row);
       return;
     }
-    for (const edge of undo.certificateEdges ?? []) db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, undo.nodeId);
-    for (const edge of undo.employerEdges ?? []) {
-      if (edge.was === undefined) db.prepare("DELETE FROM career_edges WHERE id = ? AND from_id = ?").run(edge.id, undo.nodeId);
-      else db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ? AND from_id = ?").run(edge.was, edge.id, undo.nodeId);
+    const dropTargetEvidence = (targetKey: string): void => {
+      const evIds = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(targetKey) as Array<{ id: number }>).map((item) => Number(item.id));
+      for (const evId of evIds) {
+        db.prepare("DELETE FROM career_evidence WHERE id = ?").run(evId);
+        db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(evId);
+        db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evId}`);
+        dropCopy?.run(evId, evId);
+        db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?").run(evId);
+        db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:evidence/${evId}`);
+      }
+    };
+    for (const edge of undo.certificateEdges ?? []) {
+      dropTargetEvidence(`edge:${edge}`);
+      db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, nodeId);
+      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:edge/${edge}`);
     }
-    db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(undo.nodeId);
+    takeBackEmployer(db, id, undo);
+    db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
-      const live = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(undo.nodeId) as { attributes: string } | undefined;
+      const live = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(nodeId) as { attributes: string } | undefined;
       const kept = live ? JSON.parse(live.attributes) as Record<string, unknown> : {};
       const raw = undo.node.attributes;
       const restored = typeof raw === "string" ? JSON.parse(raw) as Record<string, unknown> : raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
@@ -1063,14 +1813,20 @@ export function takeBack(home: string, id: number): void {
         else delete restored[key];
       }
       undo.node.attributes = JSON.stringify(restored);
-      const { id: nodeId, ...fields } = undo.node;
+      const { id: restoredId, ...fields } = undo.node;
       const columns = Object.keys(fields);
-      db.prepare(`UPDATE career_nodes SET ${columns.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`).run(...columns.map((c) => fields[c] ?? null), nodeId ?? undo.nodeId);
+      db.prepare(`UPDATE career_nodes SET ${columns.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`).run(...columns.map((c) => fields[c] ?? null), restoredId ?? nodeId);
     } else {
-      db.prepare("DELETE FROM career_nodes WHERE id = ?").run(undo.nodeId);
-      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${undo.nodeId}`);
+      // Remove evidence of every remaining edge touching this node before DELETE FROM career_nodes cascades career_edges.
+      for (const edge of db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(nodeId, nodeId) as Array<{ id: number }>) {
+        dropTargetEvidence(`edge:${edge.id}`);
+        db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:edge/${edge.id}`);
+      }
+      dropTargetEvidence(target);
+      db.prepare("DELETE FROM career_nodes WHERE id = ?").run(nodeId);
+      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${nodeId}`);
     }
-    reindex(db, undo.nodeId, now);
+    reindex(db, nodeId, now);
     waitAgain(db, row);
   });
 }
@@ -1082,7 +1838,7 @@ function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
     return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
   });
   if (gone) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
-  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(row.id);
+  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL, accepted_by = NULL WHERE id = ?").run(row.id);
 }
 
 // ---- Material the owner adds (story ap-09) ----
@@ -1138,6 +1894,7 @@ export function addFileIn(db: DatabaseSync, home: string, input: { name: string;
     writeKept(home, kept, input.bytes);
     const added = db.prepare("INSERT INTO documents (name, hash, file, text, added_at, read_note) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING").run(name, hash, kept, read.text, now, read.note ?? null);
     const row = db.prepare("SELECT id, name, text, read_note FROM documents WHERE hash = ?").get(hash) as { id: number; name: string; text: string; read_note: "pictures only" | null };
+    checkPaperIn(db, Number(row.id), row.name, row.text, { now });
     return {
       as: "document",
       link: `sosia:document/${row.id}`,
@@ -1260,10 +2017,12 @@ export function unnameSpeaker(home: string, recording: number | string, speaker:
 
 /** The owner has looked and it is not private: it may be searched, once their voice is named in it. */
 export function releaseRecording(home: string, recording: number | string) {
-  return choose(home, recording, (choices) => {
+  const result = choose(home, recording, (choices) => {
     const { heldByOwner: _drop, ...rest } = choices;
     return { ...rest, notPrivate: true };
   });
+  followHolds(home);
+  return result;
 }
 
 /** The owner holds it again: nothing in it is searched, whatever else is true. */

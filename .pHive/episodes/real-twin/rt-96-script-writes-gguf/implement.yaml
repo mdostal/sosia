@@ -1,0 +1,11 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - training/voice.py
+  - docs/ARCHITECTURE.md
+decisions:
+  - The pin covers the two scripts one by one and both imported folders by one sum. Only the checked bytes are run, from a temporary copy.
+  - The snapshot's folder is found through config.json. huggingface_hub 2.9 calls a snapshot incomplete when files training never fetches (LICENSE, README) are missing.
+  - A failed second conversion keeps the earlier finished pair.
+  - An adapter that names another base model is refused, because the .json would say something untrue.

@@ -1,0 +1,130 @@
+id: rt-91-mnemosyne-packed
+epic: real-twin
+title: Mnemosyne pinned and packed
+status: pending
+tracker_id: PANT-4887
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  Mnemosyne, the program behind search by meaning, comes inside Sosia's packages at one pinned release. Nothing in the app starts it yet.
+
+  It waits for a tagged Mnemosyne release (PANT-4799) that has: a layer file, /lookup, /forget and saving by link; MNEMOSYNE_PARENT_PID (it stops when that process is gone); secure_delete and wal_checkpoint(TRUNCATE) after a forget; its instance id in /health; min_score per instance; --port 0. Without that tag this story does not start. No commit of a branch is pinned instead.
+
+  - vendor/mnemosyne.json (new): { repo, tag, commit, licence, files: [...], sha256 }: the release's source archive and the list of what is taken from it.
+  - scripts/vendor.ts (rt-89): stageMnemosyne(root, serverDir, cache) fetches the archive, checks size and sha256 before it is unpacked, unpacks into its own empty folder without following links, and stages only src/, bin/*.mjs, package.json and LICENSE to <serverDir>/vendor/mnemosyne/.
+  - package.json: better-sqlite3 becomes Sosia's own dependency, pinned to the exact version Mnemosyne's release asks for (MIT). So the lock file and scripts/check-licences see it, and Mnemosyne finds it one folder up. It is not an npm git dependency: that would bring tsx, esbuild and the MCP SDK.
+  - scripts/package-check.ts: copyDependencies drops prebuilt programs for other systems inside a package. runsHere looks only at a package's own lists, so add a filter by file: a path under prebuilds/ or build/ that names another platform or processor stays out.
+  - The package check starts the packed one with the packed Node and nothing else on the computer: node <serverDir>/vendor/mnemosyne/src/server.mjs --home <empty folder> --host 127.0.0.1 --port 0, with MNEMOSYNE_API_TOKEN, MNEMOSYNE_ADMIN_TOKEN and MNEMOSYNE_LOCAL_ONLY=1; reads <home>/instance.json, asks /health, saves one made-up sentence, looks it up, forgets it, stops it, and finds no process left and the sentence nowhere in the folder's bytes. Its embedder is the packed llama-server of rt-89 when that is on dev; else its answer by words is enough here.
+  - Figures of both packages before and after in the pull request.
+  Windows gets no layers (rt-89), so nothing is staged there.
+
+  Do:
+  - try the start on Linux and on a Mac; the native part of better-sqlite3 must be signed with the rest there
+
+  Do not change:
+  - no code under src/ starts it: rt-92
+  - `mnemosyne install` is never used: it writes outside its folder
+  - what rt-89 packs
+  - Sosia's own database access stays node:sqlite
+
+  Run:
+  - npx vitest run src/__tests__/vendor.test.ts src/__tests__/desktop.test.ts src/__tests__/public-check.test.ts
+  - npm run typecheck && npm test
+  - scripts/check-licences
+  - scripts/package (Linux, and on a Mac)
+  - scripts/package-linux
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: marked bounded-slice: beside it runs rt-90 (src/, web/). Not beside a release story, which writes package.json too. It follows rt-89 in scripts/: if rt-89 is not merged, wait for it, because scripts/vendor.ts comes from there. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given an archive with other bytes than pinned, when staged, then the build fails naming Mnemosyne and nothing is staged.
+- Given the staged folder, when listed, then it has src/, bin/, package.json and LICENSE, and no node_modules, no tests and no .env.
+- Given better-sqlite3 with prebuilt files for four systems, when copied on linux-x64, then only the one that loads here is in the package.
+- Given the built package on a computer without Node, npm or Mnemosyne, when the check starts it, then /health answers with an instance id, and saving, lookup and forget work.
+- Given the check has ended, when processes and files are looked at, then nothing runs and the made-up sentence is in no file of its folder.
+- Given a Mac, when the packed app starts it, then the native part loads; if it cannot, the pull request says what macOS said and stays draft.
+- Given scripts/check-licences, when it runs, then it reads vendor/mnemosyne.json and better-sqlite3 and passes.
+steps:
+- id: research
+  description: 'Read scripts/vendor.ts and the manifests of rt-89, copyDependencies and runsHere in scripts/package-check.ts, and section 2 of career-findings-layers.md. Read the tagged release''s own notes and package.json: which better-sqlite3, which files the server imports.'
+  agent: researcher
+- id: test-spec
+  description: Extend src/__tests__/vendor.test.ts with an archive made in the test, and the filter with a made-up package folder. No test downloads anything.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Manifest, staging, dependency, filter, then the package check.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Security review: checksum before unpacking, no link followed, nothing fetched at run time, tokens not on a command line. Read the list of packed files.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: scripts/vendor.ts
+    purpose: new, from rt-89
+  - path: scripts/package-check.ts
+    purpose: stageServer, copyDependencies, runsHere
+  - path: scripts/public-check.ts
+    purpose: checkLicences
+  - path: scripts/package
+    purpose: the check of the built package
+  - path: desktop/Entitlements.plist
+    purpose: what the Mac bundle may load
+  - path: .pHive/epics/real-twin/docs/career-findings-layers.md
+    purpose: what was measured of Mnemosyne
+files_to_modify:
+- file: vendor/mnemosyne.json
+  change: new
+- file: scripts/vendor.ts
+  change: stageMnemosyne
+- file: scripts/package-check.ts
+  change: the filter for other systems
+- file: scripts/package
+  change: stage it and check its start
+- file: package.json
+  change: better-sqlite3, exact version
+- file: package-lock.json
+  change: the same
+- file: src/__tests__/vendor.test.ts
+  change: new cases
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Mnemosyne in the package"; no other paragraph changed
+code_examples:
+- from: scripts/package-check.ts
+  snippet: |-
+    // npm may leave the build for another libc beside ours; it can't load here and linuxdeploy stops at it.
+    if (!runsHere(pkg)) continue;
+    fs.cpSync(src, path.join(dest, ...name.split("/")), { recursive: true, dereference: true, filter: keepInDependency });
+design_decisions:
+- The layers ship inside the app; nothing is fetched on first start (D10).
+- A pinned archive, not an npm git dependency (architect, part 6).
+- 'A tag, not a branch: what is packed can be named.'
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Mnemosyne in the package" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: supply-chain
+  action: Pinned by tag, commit and sha256; checked before unpacking; its licence file ships with it.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- PANT-4799 decides when this starts; rt-90 does not wait for it.
+- 'better-sqlite3 is a native module: its version must fit the packed Node. The check with the packed Node is the proof.'
+references:
+- path: .pHive/epics/real-twin/docs/career-architect-review.md
+  relevant_excerpt: Pin and pack. Not an npm git dependency … Instead vendor/mnemosyne.json = { repo, tag, commit, files, sha256 } … better-sqlite3 becomes Sosia's own pinned dependency

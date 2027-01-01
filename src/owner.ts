@@ -8,11 +8,12 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
 import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
-import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
-import { getMeta } from "./home.ts";
-import { CHECKED_SOURCES, metadataOf } from "./index-recordings.ts";
-import { changeKey, KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
-import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
+import { evidenceHolds, evidenceSetAside, originOf, type EvidenceHolds, type Origin } from "./held.ts";
+import { getMeta, WAITING_NOT_TIED } from "./home.ts";
+import { metadataOf } from "./index-recordings.ts";
+import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
+import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
+import { counted, edgesShown, statesFor } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -25,7 +26,6 @@ interface Paging {
   limit?: number;
 }
 
-const LEVELS: Record<FluencyTier, Level | null> = { exposure: "entry", working: "intermediate", proficient: "advanced", architect: "expert", rusty: null };
 
 const limitOf = (limit: number | undefined): number => Math.min(Math.max(Math.trunc(limit ?? 50), 1), 200);
 /** Pages go by id, so a page never repeats or skips a row, whatever is filtered. */
@@ -87,16 +87,16 @@ export interface FactRow {
 }
 
 /** The employers of each fact, in one read. A withdrawn link or employer names nobody. */
-function employersOf(db: DatabaseSync, ids: number[]): Map<number, string[]> {
+function employersOf(db: DatabaseSync, ids: number[], shows: (edgeId: number) => boolean): Map<number, string[]> {
   const rows = db
     .prepare(
-      `SELECT DISTINCT e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+      `SELECT e.id AS edge, e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL
        ORDER BY e.id`,
     )
-    .all(JSON.stringify(ids)) as Array<{ id: number; name: string }>;
+    .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; name: string }>;
   const found = new Map<number, string[]>();
-  for (const { id, name } of rows) found.set(id, [...(found.get(id) ?? []), name]);
+  for (const { edge, id, name } of rows) if (shows(edge) && !found.get(id)?.includes(name)) found.set(id, [...(found.get(id) ?? []), name]);
   return found;
 }
 
@@ -122,9 +122,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   }
   const rows = db
     .prepare(
-      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at,
-         (SELECT count(*) FROM career_evidence e WHERE e.target = 'node:' || n.id AND e.id NOT IN (SELECT evidence_id FROM held_evidence)) AS shown,
-         (SELECT count(*) FROM career_evidence e WHERE e.target = 'node:' || n.id AND e.id IN (SELECT evidence_id FROM held_evidence)) AS held
+      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
        FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id LIMIT ?`,
     )
     .all(...args, limit + 1) as Array<{
@@ -136,36 +134,38 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     confirmation_state: ConfirmationState;
     invalidated_at: string | null;
     last_practiced_at: string | null;
-    shown: number;
-    held: number;
   }>;
+  const holds = evidenceHolds(db), pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
   const nodes = getCareerNodes(rows.slice(0, limit).map((row) => row.id), { db });
   const nodeOf = new Map(nodes.map((node) => [node.id, node]));
   const standing = standings(db, nodes);
   const now = new Date();
-  const employers = employersOf(db, nodes.map((node) => node.id));
+  const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states));
   const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
     const ids = JSON.stringify(nodes.map(n => n.id));
     const dated = [
-      ...db.prepare(`SELECT e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
-        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
-      ...db.prepare(`SELECT e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
-        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
+        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
+        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
     ];
-    for (const row of dated) pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
+    // A held edge gives no years, and neither does one that only waits.
+    for (const row of dated) if (counted(states({ edgeId: row.edge }))) pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
   }
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
     const node = nodeOf.get(row.id);
     const proof = stands?.proof ?? 0;
+    const evidence = pieces.all(`node:${row.id}`) as Array<{ id: number; source: string }>, held = evidence.filter((piece) => holds(piece) !== null).length;
     return {
       link: `sosia:fact/${row.id}`,
       kind: row.kind,
       name: row.name,
       summary: row.summary,
-      level: row.fluency_tier ? LEVELS[row.fluency_tier] : null,
+      // The level that stands, as prove() gives it: not one that was only proposed since, and none for a withdrawn fact.
+      level: stands?.level ?? null,
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
       saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${row.id}`) !== undefined,
@@ -182,8 +182,8 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       proofMeans: PROOF_MEANS[proof],
       answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
       fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
-      evidence: Number(row.shown) + (certificates.get(row.id) ?? []).length,
-      held: Number(row.held),
+      evidence: evidence.length - held + (certificates.get(row.id) ?? []).length,
+      held,
       life: lifeOf(node?.attributes),
       lifeWords: lifeWords(lifeOf(node?.attributes)),
       ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(row.id) ?? [], now.toISOString())),
@@ -220,6 +220,11 @@ export function listEvidence(db: DatabaseSync, opts: Paging & { fact?: number | 
       OR e.target IN (SELECT 'version:' || v.id FROM career_skill_versions v WHERE v.skill_id = ?)
       OR e.target IN (SELECT 'edge:' || g.id FROM career_edges g WHERE g.from_id = ? OR g.to_id = ?))`);
     args.push(String(id), id, id, id);
+    // An edge that is held says nothing here either, not even that a piece of it waits.
+    const shows = edgesShown(db, "owner");
+    const away = (db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(id, id) as Array<{ id: number }>).filter((edge) => !shows(edge.id)).map((edge) => `edge:${edge.id}`);
+    where.push("e.target NOT IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(away));
   }
   const rows = db.prepare(`SELECT e.* FROM career_evidence e WHERE ${where.join(" AND ")} ORDER BY e.id LIMIT ?`).all(...args, limit + 1) as Array<{
     id: number;
@@ -240,13 +245,15 @@ export function listEvidence(db: DatabaseSync, opts: Paging & { fact?: number | 
       if (row) return `sosia:fact/${row.skill_id}`;
     }
     if (kind === "edge") {
+      // Only which fact a piece belongs to: a held one is listed without its words, and nothing says that it is of an edge.
       const row = db.prepare("SELECT from_id FROM career_edges WHERE id = ?").get(id) as { from_id: number } | undefined;
       if (row) return `sosia:fact/${row.from_id}`;
     }
     return target;
   };
+  const holds = evidenceHolds(db);
   const items = rows.map((row): EvidenceRow => {
-    const held = evidenceHold(db, row.id);
+    const held = holds(row);
     return {
       link: `sosia:evidence/${row.id}`,
       fact: factOf(row.target),
@@ -261,47 +268,6 @@ export function listEvidence(db: DatabaseSync, opts: Paging & { fact?: number | 
     };
   });
   return page(items, limit, (row) => Number(row.link.split("/")[1]));
-}
-
-interface EpisodeRow {
-  id: number;
-  source: string;
-  title: string;
-  occurred_at: string;
-  body: string;
-  metadata: string;
-}
-const EPISODE = "SELECT id, source, title, occurred_at, body, metadata FROM episodes";
-
-const ownerNames = (db: DatabaseSync): string[] => {
-  try {
-    const names = JSON.parse(getMeta(db, "owner_names") ?? "[]") as unknown;
-    return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
-  } catch {
-    return [];
-  }
-};
-
-/**
- * A recording's turns and why it waits. Recordings the import checked have
- * their passages and their hold stored. Any other source is checked here, on
- * reading, by the same rules, so every source counts and none slips past.
- */
-function recordingOf(db: DatabaseSync, row: EpisodeRow, names: () => string[]): { turns: Array<Turn & { seq: number; own: boolean }>; held: string | null } {
-  const stored = db.prepare("SELECT seq, at_seconds, speaker, text, own FROM passages WHERE recording_id = ? ORDER BY seq").all(row.id) as Array<{
-    seq: number;
-    at_seconds: number | null;
-    speaker: string;
-    text: string;
-    own: number;
-  }>;
-  const checked = (CHECKED_SOURCES as readonly string[]).includes(row.source);
-  if (checked) {
-    return { turns: stored.map((turn) => ({ seq: Number(turn.seq), atSeconds: turn.at_seconds, speaker: turn.speaker, text: turn.text, own: turn.own === 1 })), held: recordingHold(db, row.id) ?? (stored.length ? null : "no transcript") };
-  }
-  const owners = names();
-  const turns = parseTranscript(row.body);
-  return { turns: turns.map((turn, seq) => ({ ...turn, seq, own: isOwner(turn.speaker, owners) })), held: recordingHold(db, row.id) ?? holdReason(row.title, turns, owners) };
 }
 
 const urlOf = (metadata: string): string | null => {
@@ -416,19 +382,37 @@ export interface WaitingRow {
   against: AgainstRow[];
 }
 
-export const RECORDING_SOURCE = /^sosia:recording\/(\d+)/;
-
 /** A document source by its name and line, or slide, as the owner reads it; null for anything else, or a document no longer here. */
-export function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
-  const document = source === null ? null : DOCUMENT.exec(source);
-  if (!document || !hasTable(db, "documents")) return null;
-  const row = db.prepare("SELECT name FROM documents WHERE id = ?").get(Number(document[1])) as { name: string } | undefined;
-  if (!row) return null;
-  return document[2] === undefined ? row.name : `${row.name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
+export const sourceNameOf = (db: DatabaseSync, source: string | null): string | null => sourceNames(db)(source);
+/** sourceNameOf() for the many sources of one read. Never keep it longer: a document can go. */
+export function sourceNames(db: DatabaseSync): (source: string | null) => string | null {
+  const known = new Map<number, string | null>(), holds = sourceHolds(db), read = hasTable(db, "documents") ? db.prepare("SELECT name FROM documents WHERE id = ?") : null;
+  return (source) => {
+    const document = source === null ? null : DOCUMENT.exec(source);
+    if (!document || !read) return null;
+    const id = Number(document[1]);
+    if (!known.has(id)) known.set(id, holds(source!) === null ? (read.get(id) as { name: string } | undefined)?.name ?? null : null);
+    const name = known.get(id)!;
+    return name === null || document[2] === undefined ? name : `${name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
+  };
 }
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
+/** What a yes to a test does to the level on file. When the owner still has to say which fact it is, that level is not known yet. */
+function testWords(db: DatabaseSync, change: Extract<Change, { do: "test" }>, key: string | null, unclear: boolean): string {
+  if (unclear) return `${change.name}: a test was passed at ${change.level} level; it never lowers the level`;
+  const onFile = levelOnFile(db, change.kind, key);
+  return `${change.name}: ${yesWill(onFile, levelAfterTest(onFile, change.level), [change.level])}`;
+}
 const wording = (change: Change): string =>
-  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+  change.do === "tie"
+    ? `${change.name} and ${change.to.name}`
+    : change.do === "facet"
+      ? `${change.name}, ${change.facet}`
+      : change.do === "level"
+        ? `${change.name}, at ${change.level} level`
+        : change.do === "evidence"
+          ? (change.stance === "denies" ? `Not ${change.name}` : change.name)
+          : change.name;
 
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
@@ -437,7 +421,7 @@ const wording = (change: Change): string =>
 export function countWaiting(db: DatabaseSync): number {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
   return (
-    (hasTable(db, "suggestions") ? count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'") : 0) +
+    (hasTable(db, "suggestions") ? count(`SELECT count(*) AS n FROM suggestions WHERE ${WAITING_NOT_TIED}`) : 0) +
     (hasTable(db, "consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0)
   );
 }
@@ -453,36 +437,22 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
   if (after !== undefined && !/^s?\d+$/.test(after)) throw new Error(`Not a cursor from this list: ${after}`);
   const inSuggestions = after === undefined || after.startsWith("s");
   const items: WaitingRow[] = [];
-  const episode = hasTable(db, "episodes") ? db.prepare(`${EPISODE} WHERE id = ?`) : null;
-  const heldOf = (id: number | null): { link: string | null; held: string | null } => {
-    const recording = id === null ? undefined : (episode?.get(id) as EpisodeRow | undefined);
-    return recording ? { link: `sosia:recording/${recording.id}`, held: recordingOf(db, recording, () => ownerNames(db)).held } : { link: null, held: null };
-  };
+  // Asked once per source for the whole page, and by every part of it.
+  const holds = sourceHolds(db), evidenceHeld = evidenceHolds(db, holds), nameOf = sourceNames(db);
 
   if (inSuggestions && hasTable(db, "suggestions")) {
     const from = after === undefined ? 0 : Number(after.slice(1));
-    const rows = db.prepare("SELECT id, from_source, what, passage, place, made_at, sources FROM suggestions WHERE state = 'waiting' AND id > ? ORDER BY id LIMIT ?").all(from, limit + 1) as Array<{
-      id: number;
-      from_source: string;
-      what: string;
-      passage: string;
-      place: string | null;
-      made_at: string;
-      sources: string;
-    }>;
-    const facts = factIdentities(db);
-    const waitingByName = new Map<string, Array<{ id: number; from_source: string; passage: string; change: Change; key: string | null }>>();
+    const rows = db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} AND id > ? ORDER BY id LIMIT ?`).all(from, limit + 1) as unknown as SuggestionRow[];
+    const facts = factIdentities(db), page = rows.map((row) => waitsAs(row, holds));
+    const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {
-      for (const row of db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>) {
-        const change = KeptChangeSchema.parse(JSON.parse(row.what));
-        const name = nameKey(change), group = waitingByName.get(name) ?? [];
-        group.push({ ...row, change, key: changeKey(change, db, facts) }); waitingByName.set(name, group);
+      for (const row of couldOppose(db, page)) {
+        const other = waitsAs(row, holds), name = nameKey(other.change), group = waitingByName.get(name) ?? [];
+        group.push(other); waitingByName.set(name, group);
       }
     }
-    for (const row of rows) {
-      const change = KeptChangeSchema.parse(JSON.parse(row.what));
-      const recording = RECORDING_SOURCE.exec(row.from_source);
-      const held = recording ? heldOf(Number(recording[1])).held : null;
+    for (const [at, row] of rows.entries()) {
+      const { held, change, from } = page[at]!;
       const key = changeKey(change, db, facts);
       const known=change.kind==='certification'?matchingFact(change,facts):undefined;
       const matches=factChoices(change,facts);
@@ -494,34 +464,36 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         ...(held || !existing ? {} : { existing: {...existing,confirmed:!!existing.confirmed} }),
         id: row.id,
         type: "suggestion",
-        sources: (JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string; place: string | null; change?: Change }>).map(source => {
-          const recording = RECORDING_SOURCE.exec(source.source);
-          const held = recording ? heldOf(Number(recording[1])).held : null;
-          return { ...(held || !source.change ? {} : { change: source.change }), source: source.source, passage: held ? null : source.passage, place: held ? null : source.place, held, sourceName: held ? null : sourceNameOf(db, source.source) };
+        // One that waits is left out while another says it, and so is its count. When none may speak, all of them are hidden.
+        sources: (JSON.parse(row.sources ?? "[]") as SuggestionSource[]).filter((source) => held || holds(source.source) === null).map((source) => {
+          const why = held && (holds(source.source) ?? held);
+          return { ...(why || !source.change ? {} : { change: source.change }), source: source.source, passage: why ? null : source.passage, place: why ? null : source.place, held: why, sourceName: why ? null : nameOf(source.source) };
         }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
-        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${wording(change)}`,
+        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${change.do === "test" ? testWords(db, change, key, matches.length > 0) : wording(change)}`,
         date: row.made_at,
-        from: row.from_source,
-        fromName: sourceNameOf(db, row.from_source),
+        from: from.source,
+        fromName: nameOf(from.source),
         held,
-        passage: held ? null : row.passage,
-        place: held ? null : row.place,
+        passage: held ? null : from.passage,
+        place: held ? null : from.place,
         change: held ? null : change,
         against: held || opts.against === false || (key === null && change.kind !== "certification")
           ? []
           : againstOf(
               db,
               row.id,
-              row.from_source,
+              from.source,
               change,
               key === null ? [] : nodesOf(db, change, key, facts),
               (waitingByName.get(nameKey(change)) ?? []).filter((other) =>
                 change.kind === "certification"
                   ? sameSuggestionIdentity(change, other.change, facts)
-                  : scopeless(change) || scopeless(other.change) || other.key === key,
+                  : scopeless(change) || scopeless(other.change) || changeKey(other.change, db, facts) === key,
               ),
+              evidenceHeld,
+              nameOf,
             ),
       });
     }
@@ -535,8 +507,9 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
       .prepare("SELECT id, episode_id, kind, label, created_at FROM consolidation_proposals WHERE status = 'proposed' AND id > ? ORDER BY id LIMIT ?")
       .all(from, room) as Array<{ id: number; episode_id: number | null; kind: string; label: string; created_at: string }>;
     for (const row of rows) {
-      const { link, held } = heldOf(row.episode_id);
-      items.push({ id: row.id, type: "proposal", link: `suggestion/${row.id}`, kind: row.kind, label: held ? null : row.label, date: row.created_at, from: link, fromName: null, held, passage: null, place: null, change: null, against: [] });
+      const link = row.episode_id === null ? null : `sosia:recording/${row.episode_id}`, held = link && holds(link);
+      // A recording that is not here has nothing to open.
+      items.push({ id: row.id, type: "proposal", link: `suggestion/${row.id}`, kind: row.kind, label: held ? null : row.label, date: row.created_at, from: held === GONE ? null : link, fromName: null, held, passage: null, place: null, change: null, against: [] });
     }
   }
   if (items.length <= limit) return { items, next: null };
@@ -545,8 +518,54 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
   return { items: shown, next: last.type === "suggestion" ? `s${last.id}` : String(last.id) };
 }
 
-/** The words of a fact, without its employer and start. A certificate's giver and number stay part of it. */
-const nameKey = (change: Change): string => `${change.kind}:${change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name)}`;
+/** The words Waiting has now for one suggestion: null when it is held, undefined when it does not wait. */
+export const waitingLabel = (db: DatabaseSync, id: number): string | null | undefined =>
+  listWaiting(db, { after: `s${id - 1}`, limit: 1, against: false }).items.find((row) => row.type === "suggestion" && row.id === id)?.label;
+
+/** A waiting suggestion as Waiting reads it. `held`: none of its sources may speak; its change then only finds what it is about. */
+interface Waits { id: number; held: string | null; change: Change; from: SuggestionSource }
+function waitsAs(row: SuggestionRow, holds: Holds): Waits {
+  const said = saidFreely(row, holds);
+  if (said) return { id: row.id, held: null, change: said.change, from: said.from };
+  const held = holds(row.from_source) ?? sourcesOf(row).map((source) => holds(source.source)).find((why) => why !== null)!;
+  return { id: row.id, held, change: KeptChangeSchema.parse(JSON.parse(row.what)), from: { source: row.from_source, passage: row.passage, place: row.place } };
+}
+
+/** What each waiting suggestion says that may speak, oldest first, for who needs only that and not a row of the window. */
+export function waitingSaid(db: DatabaseSync): Waits[] {
+  if (!hasTable(db, "suggestions")) return [];
+  const holds = sourceHolds(db);
+  return (db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} ORDER BY id`).all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
+}
+
+/** The words of a fact, without its employer and start. A certificate's giver and number stay part of it; a tie names both ends. */
+const nameKey = (change: Change): string =>
+  change.do === "tie"
+    ? `${change.kind}:${careerNodeKey(change.kind, change.name)}:${change.to.kind}:${change.to.kind === "certification" ? certificateNameKey(change.to.name) : careerNodeKey(change.to.kind, change.to.name)}`
+    : `${change.kind}:${change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name)}`;
+/**
+ * The waiting suggestions that could say the opposite of one on this page: the same name, the other stance. Of all the
+ * others only their names are looked at, since 30,000 can wait. A suggestion can have a source with words of its own,
+ * and speaks with those when the others are held (saidFreely), so each of its names counts. Who really says the
+ * opposite is for againstOf.
+ */
+function couldOppose(db: DatabaseSync, page: readonly Waits[]): SuggestionRow[] {
+  const free = page.filter((one) => !one.held).map((one) => one.change);
+  const wanted = new Set(free.map((change) => `${denies(change) ? 0 : 1} ${nameKey(change)}`));
+  const sides = JSON.stringify([...new Set(free.map((change) => `${denies(change) ? 0 : 1} ${change.kind}`))]);
+  const side = (json: string, at: string): string => `(json_extract(${json}, '${at}.do') = 'evidence' AND json_extract(${json}, '${at}.stance') = 'denies') || ' ' || json_extract(${json}, '${at}.kind')`;
+  const said = db.prepare(`SELECT id, side, name FROM (
+      SELECT id, ${side("what", "$")} AS side, json_extract(what, '$.name') AS name FROM suggestions WHERE ${WAITING_NOT_TIED}
+      UNION ALL SELECT s.id, ${side("e.value", "$.change")}, json_extract(e.value, '$.change.name') FROM suggestions s, json_each(s.sources) e WHERE s.state = 'waiting' AND json_extract(s.what, '$.do') <> 'tie' AND json_array_length(s.sources) > 1
+    ) WHERE side IN (SELECT value FROM json_each(?))`).all(sides) as Array<{ id: number; side: string; name: string }>;
+  const keys = new Map<string, boolean>();
+  const isWanted = ({ side, name }: { side: string; name: string }): boolean => {
+    const key = `${side} ${name}`;
+    if (!keys.has(key)) keys.set(key, wanted.has(`${side.slice(0, 2)}${nameKey({ kind: side.slice(2), name } as Change)}`));
+    return keys.get(key)!;
+  };
+  return db.prepare("SELECT * FROM suggestions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify([...new Set(said.filter(isWanted).map((one) => one.id))])) as unknown as SuggestionRow[];
+}
 /** A denial cannot name an employer or a start: it may mean any fact with that name, so it is shown beside each. */
 const scopeless = (change: Change): boolean => change.do === "evidence" && change.kind !== "certification";
 function nodesOf(db: DatabaseSync, change: Change, key: string, facts: ReturnType<typeof factIdentities>): number[] {
@@ -555,41 +574,27 @@ function nodesOf(db: DatabaseSync, change: Change, key: string, facts: ReturnTyp
 }
 
 /** What says the opposite of one suggestion, on file and waiting. Set-aside evidence no longer counts, so it is left out. */
-function againstOf(db: DatabaseSync, id: number, source: string, change: Change, nodes: readonly number[], waiting: Array<{ id: number; from_source: string; passage: string; change: Change }>): AgainstRow[] {
+function againstOf(db: DatabaseSync, id: number, source: string, change: Change, nodes: readonly number[], waiting: readonly Waits[], evidenceHeld: EvidenceHolds, nameOf: ReturnType<typeof sourceNames>): AgainstRow[] {
   const no = denies(change);
   const opposite = (stance: string | null): boolean => (no ? stance !== "denies" : stance === "denies");
   const rows: AgainstRow[] = [];
+  const aside = evidenceSetAside(db);
   for (const node of nodes) {
-    const aside = hasTable(db, "evidence_set_aside") ? "AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)" : "";
-    const evidence = db.prepare(`SELECT id, source, passage, stance FROM career_evidence WHERE target = 'node:' || ? ${aside} ORDER BY id`).all(String(node)) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
+    const evidence = db.prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = 'node:' || ? ORDER BY id").all(String(node)) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
     for (const piece of evidence) {
       // The same pieces a yes would set aside (record.ts): for a "no", every piece that does not deny.
-      if (!opposite(piece.stance) || piece.source === source) continue;
-      const held = evidenceHold(db, piece.id);
-      rows.push({ link: `sosia:evidence/${piece.id}`, suggestion: null, source: held ? null : piece.source, sourceName: held ? null : sourceNameOf(db, piece.source), says: held ? null : piece.passage, held, stance: no ? "affirms" : "denies" });
+      if (aside.has(Number(piece.id)) || !opposite(piece.stance) || piece.source === source) continue;
+      const held = evidenceHeld(piece);
+      rows.push({ link: `sosia:evidence/${piece.id}`, suggestion: null, source: held ? null : piece.source, sourceName: held ? null : nameOf(piece.source), says: held ? null : piece.passage, held, stance: no ? "affirms" : "denies" });
     }
   }
   for (const other of waiting) {
     if (other.id === id) continue;
     if (!opposite(denies(other.change) ? "denies" : "affirms")) continue;
-    const recording = RECORDING_SOURCE.exec(other.from_source);
-    const held = recording ? recordingHoldOf(db, Number(recording[1])) : null;
-    rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : other.from_source, sourceName: held ? null : sourceNameOf(db, other.from_source), says: held ? null : other.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
+    const { held, from } = other;
+    rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : from.source, sourceName: held ? null : nameOf(from.source), says: held ? null : from.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
   }
   return rows;
-}
-
-export function recordingHoldOf(db: DatabaseSync, id: number): string | null {
-  const recording = hasTable(db, "episodes") ? (db.prepare(`${EPISODE} WHERE id = ?`).get(id) as EpisodeRow | undefined) : undefined;
-  return recording ? recordingOf(db, recording, () => ownerNames(db)).held : null;
-}
-
-/** Whether a source link (recording or Circleback episode) points to a held or missing recording. */
-export function sourceHeld(db: DatabaseSync, source: string): string | null {
-  const origin = originOf(db, { source, sourceKind: "document" });
-  if (origin.from === "recording that cannot be found") return "its recording cannot be found";
-  if (origin.from !== "recording") return null;
-  return recordingHoldOf(db, Number(origin.link.split("/")[1]));
 }
 
 /** Owner window only: certificate numbers never belong to the program door. */

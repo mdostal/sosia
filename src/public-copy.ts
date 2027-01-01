@@ -28,10 +28,11 @@ import {
   sourceSeen,
 } from "./choices.ts";
 import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
-import { originOf } from "./held.ts";
+import { evidenceSetAside, heldEvidence, originalOf, originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
-import { fromGigradar, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
+import { fromGigradar, heldBack, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
+import { edgesShown } from "./state.ts";
 import { getCareerNode } from "./graph/index.ts";
 import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, proveNode } from "./twin.ts";
 
@@ -234,7 +235,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0, outsideWork: 0 };
   const waiting: PlanItem[] = [];
   out.held =
-    Number((db.prepare("SELECT count(*) AS n FROM held_evidence").get() as { n: number }).n) +
+    heldEvidence(db).size +
     Number((db.prepare("SELECT count(*) AS n FROM held_recordings").get() as { n: number }).n);
   const clientNames = (db.prepare("SELECT name FROM career_nodes WHERE kind = 'client'").all() as Array<{ name: string }>).map((row) => row.name);
 
@@ -243,20 +244,32 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const things = new Set((db.prepare("SELECT name FROM career_nodes WHERE kind <> 'client' AND invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'").all() as Array<{ name: string }>).map((row) => fold(row.name)));
 
   // First, which pieces are marked public.
+  const aside = evidenceSetAside(db);
   const marked = new Map<string, PieceInfo>();
   for (const link of allPieces(db)) {
     const info = infoOf(db, link, mirror);
     if (!info) continue;
+    const ev = /^sosia:evidence\/(\d+)$/.exec(link);
+    if (ev && aside.has(Number(ev[1]))) continue;
+    const orig = originalOf(db, link);
+    const origInfo = orig === link ? info : infoOf(db, orig, mirror);
+    if (!origInfo) continue;
     // Whoever reads the copy may ask for work: what is marked outside work goes only when the owner let it into a side about work.
     if (hiddenFromWork(db, choices, link)) {
       out.outsideWork += 1;
       continue;
     }
-    const mark = markOf(info, pieceSeen(choices, link), bySource);
+    const mark = markOf(origInfo, pieceSeen(choices, orig), bySource);
     if (mark === "public") marked.set(link, info);
     else out[mark] += 1;
   }
 
+  const visible = seenLimit(db, choices);
+  const showsEdge = edgesShown(
+    db,
+    "public",
+    (link) => marked.has(link) || (infoOf(db, link, mirror)?.skill === true && visible(link) !== "private" && !hiddenFromWork(db, choices, link)),
+  );
   const found: PublicPiece[] = [];
   // The owner's no is an answer: such a fact waits for nothing.
   const denied = deniedFacts(db);
@@ -271,7 +284,8 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
     const [, kind, raw] = /^sosia:(\w+)\/(\d+)$/.exec(link)!;
     const id = Number(raw);
     if (kind === "evidence") {
-      const row = db.prepare("SELECT source, source_kind, passage FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: string; passage: string };
+      const row = db.prepare("SELECT target, source, source_kind, passage FROM career_evidence WHERE id = ?").get(id) as { target: string; source: string; source_kind: string; passage: string };
+      if (row.target.startsWith("edge:") && !showsEdge(Number(row.target.slice(5)))) continue;
       const origin = originOf(db, { source: row.source, sourceKind: row.source_kind as never });
       const words = scrub(row.passage);
       let title: string;
@@ -319,7 +333,6 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const byLink = new Map(found.map((piece) => [piece.link, piece]));
 
   // Then the skills a public piece backs; their proof counts only public pieces.
-  const visible = seenLimit(db, choices);
   const skills: PublicSkill[] = [];
   const nodes = db.prepare(`SELECT id, kind, name FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${SKILL_KINDS.map(() => "?").join(", ")}) ORDER BY name, id`).all(...SKILL_KINDS) as Array<{ id: number; kind: string; name: string }>;
   for (const node of nodes) {
@@ -351,12 +364,12 @@ const itemOf = (piece: PublicPiece): PlanItem => ({ link: piece.link, title: pie
 
 /** A piece that goes no more, as the owner's own twin has it now. */
 function itemNow(db: DatabaseSync, link: string): PlanItem {
-  const info = infoOf(db, link, fromGigradar(db));
+  const found = infoOf(db, link, fromGigradar(db)), info = found && heldBack(db)(link, found);
   if (!info) return { link, title: null, words: null, from: null };
   const [, kind, id] = /^sosia:(\w+)\/(\d+)$/.exec(link) ?? [];
   if (kind === "evidence") {
     const row = db.prepare("SELECT passage FROM career_evidence WHERE id = ?").get(Number(id)) as { passage: string } | undefined;
-    return { link, title: info.title, words: start(row?.passage ?? ""), from: FROM[info.sources.at(-1) ?? ""] ?? FROM.document! };
+    return { link, title: info.title, words: info === found ? start(row?.passage ?? "") : null, from: FROM[info.sources.at(-1) ?? ""] ?? FROM.document! };
   }
   return { link, title: info.title, words: null, from: kind === "recording" ? FROM.recordings! : FROM.facts! };
 }
@@ -574,12 +587,21 @@ export function copiesHolding(home: string, links: readonly string[]): CopyState
  */
 export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState[] {
   if (!fs.existsSync(path.join(home, "choices.db"))) return [];
+  const file = path.resolve(publicPath(home));
+  const ownLoc = copyLocation(file);
+  const check = openChoices(home);
+  let records: PublicCopyRecord[];
+  try {
+    records = publicCopies(check);
+  } finally {
+    check.close();
+  }
+  const own = records.find((item) => copyLocation(item.file) === ownLoc);
+  const others = records.filter((item) => copyLocation(item.file) !== ownLoc);
+  if (!(own && fs.existsSync(file)) && !others.length) return [];
   return withBoth(home, (db, choices) => {
-    const records = publicCopies(choices);
-    const file = path.resolve(publicPath(home));
-    const own = records.find((item) => copyLocation(item.file) === copyLocation(file));
+    const { content } = contentOf(db, choices);
     if (own && fs.existsSync(file)) {
-      const { content } = contentOf(db, choices);
       const keepPiece = new Map(own.pieces);
       const keepSkill = new Map(own.skills);
       const pieces = content.pieces.filter((piece) => keepPiece.get(piece.link) === piecePrint(piece));
@@ -595,7 +617,8 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
       writeFile(file, shrunk, madeAt);
       record(choices, own.file, shrunk, madeAt);
     }
-    return planFrom(db, choices).plan.copies.filter((copy) => copyLocation(copy.file) !== copyLocation(file) && copy.state === "replace");
+    if (!others.length) return [];
+    return others.map((item) => stateOf(item, content)).filter((copy) => copy.state === "replace");
   });
 }
 

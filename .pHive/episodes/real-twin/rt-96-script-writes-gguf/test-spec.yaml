@@ -1,0 +1,7 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - training/test_voice.py
+red: All 13 new tests failed before implementation (voice.CONVERTER did not exist); the 12 older ones passed.
+changed_later: The stand-in for the model lookup moved from snapshot_download to hf_hub_download of config.json, with the same demand for local files only. See implement.

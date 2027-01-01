@@ -1,0 +1,136 @@
+id: rt-88-slice-2-out
+epic: real-twin
+title: Slice 2 out, and on the owner's twin
+status: pending
+tracker_id: PANT-4884
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-81-opened-other-pieces
+- rt-104-certificates-in-record
+- rt-83-questions-on-home
+- rt-85-say-where-and-join-forms
+- rt-86-judging
+- rt-87-home-and-settings-as-drawn
+- rt-103-certificate-typed-screen
+description: |-
+  Slice 2 goes out, and stands on the owner's own twin: the drawn timeline and Record, questions, joining, judging, Settings in groups.
+
+  Release, worked in the repo:
+  - scripts/verify on dev; /plugin-hive:polish-audit over Home, Timeline, Record, Waiting and Settings; its important findings mended first.
+  - A test over every fact of the rich made-up career (D34): each role, project and result whose claim named an employer has its edge; each skill, certificate, client and project has a tie or stands in "Not tied to any work". Run it again after a join and after its undo. It is in src/__tests__/release-d.test.ts (rt-75); add the join and its undo there.
+  - rt-84 brings format 11: the release is breaking (`feat!`). LAST_VERSION in src/upgrade-back.ts gets 10 → the last release that wrote format 10. The upgrade is tried on a made-up own twin of format 10 written by that release, and the way back too.
+  - CHANGELOG.md, docs/releases/<version>.json, pictures in docs/pictures made from the made-up career, README where a screen is named.
+  - scripts/release, then --publish from main.
+
+  Live, by the planner, on the owner's own twin, in this order:
+  1. A backup with the app's own backup, outside the twin folder; restore it once into an empty folder under /pantheon and open it there. Only then go on.
+  2. Note the counts before (below).
+  3. Update the installed app the way an owner does. It is a breaking release: updaters hold it back until the owner says yes; ask for that yes and wait.
+  4. Note the counts after, compare, and write both into the epic's folder as numbers and places only.
+  5. Anything odd goes into /plugin-hive:triage without a name from the twin. When a count is wrong: the way back (`sosia upgrade back`, or Settings, Your records), and stop.
+  Counts: facts by kind; ties by state; facts tied, and in "Not tied to any work", and in neither (must be 0); held papers; open questions; the badge of Waiting; the time to open Timeline, Record and one job page. No join and no rating is made for the owner.
+
+  Do:
+  - write the words an owner reads in docs/releases/<version>.json: summary, changes, breaks, in plain words
+  - run scripts/check-answers on the same src before scripts/release
+  - publish only from main, when main is origin/main
+  - send the owner a short note: what is new, what is still odd, what waits for them
+
+  Do not change:
+  - no code beyond the findings of the polish audit and LAST_VERSION
+  - nothing is answered, joined or judged on the owner's twin by an agent
+  - no release from a branch
+
+  Run:
+  - npx vitest run src/__tests__/upgrade-back.test.ts src/__tests__/upgrade.test.ts src/__tests__/join.test.ts src/__tests__/release-d.test.ts
+  - scripts/verify
+  - scripts/check-answers
+  - scripts/release
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. The release half is worked like any story: no real twin, no SOSIA_HOME, no /pantheon/state. The live half is done by the planner alone, never by a builder: always after a backup that was restored once, and it writes down counts and places only, never a name, a title or a word from the twin. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: a release stands alone; nothing merges to dev while it runs.
+acceptance_criteria:
+- Given a made-up twin of format 10, when the built app opens it, then it is upgraded, every count is the same, and the snapshot is there.
+- Given that twin after the upgrade, when it goes back, then it is format 10 and the version to install is named.
+- Given the rich made-up career, when the test over every fact runs, before a join, after it and after its undo, then the number in neither is 0.
+- Given the release notes, when an owner who knows no word of ours reads them, then they learn what is new, what it breaks (an older Sosia cannot open the twin afterwards) and how to go back.
+- Given the live backup, when it was restored once, then its counts were the twin's, before the update began.
+- Given the counts after the update, when compared, then no fact, tie, yes or hold is lost, and in neither is 0.
+- Given what was written down about the live step, when it is read, then it has numbers and places and no name.
+steps:
+- id: research
+  description: Read what merged since the last tag, scripts/release and the last file in docs/releases/. List what an owner will see, and what breaks.
+  agent: researcher
+- id: test-spec
+  description: Make the made-up twin of format 10 with the last release and write down its counts; add the case to the upgrade tests.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Run the polish audit and mend its important findings; write changelog and release words; run scripts/verify, scripts/check-answers and scripts/release.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Read the release words as an owner would. Check the package for made-up data only, and that the upgrade and the way back were tried on a twin the last release wrote.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: 'The planner: merge dev to main by pull request, scripts/release --publish from main, then the live half above, step by step. Stop at the first count that does not fit.'
+  agent: orchestrator
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: scripts/release
+    purpose: builds, checks and publishes a release
+  - path: docs/releases/0.12.0.json
+    purpose: the form of the words an owner reads
+  - path: CHANGELOG.md
+    purpose: written by the release story only
+  - path: scripts/verify
+    purpose: the whole check
+  - path: scripts/check-answers
+    purpose: answers about the demo twin, for the same src
+  - path: src/upgrade-back.ts
+    purpose: 'new, from rt-43: LAST_VERSION'
+  - path: .pHive/audits/
+    purpose: where polish-audit puts its report
+files_to_modify:
+- file: CHANGELOG.md
+  change: the entry of this release
+- file: docs/releases/<version>.json
+  change: 'new: the owner''s words'
+- file: package.json
+  change: the version, with web/, desktop/ and the lock file as scripts/release asks
+- file: src/upgrade-back.ts
+  change: LAST_VERSION for format 10 (the file is from rt-43)
+- file: src/__tests__/release-d.test.ts
+  change: D34 after a join and after its undo (the file is from rt-75)
+- file: README.md
+  change: new pictures and names of screens
+- file: docs/pictures/
+  change: from the made-up career only
+code_examples:
+- from: scripts/release
+  snippet: // The commits alone decide whether a release is breaking. What the owner reads comes from docs/releases/<version>.json.
+design_decisions:
+- A breaking release needs the owner's yes before it reaches their app (CLAUDE.md, feat!).
+- D34 is checked on counts, live, and as a test over every fact.
+- Live steps write down counts and places, never contents.
+cross_cutting:
+- concern: documentation
+  action: CHANGELOG.md, docs/releases/<version>.json, README.md and the pictures are written here.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Format 11 is a second breaking release after (b), which D65 wanted to avoid before slice 2; it comes with slice 2, once.
+- 'The Mac build needs a Mac for signing: without one the Mac package is held back and the note says so.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'V14 judging, Home, Settings … rt-88; D34 nothing in neither: test over every fact, rt-41, rt-05, rt-75, rt-88'

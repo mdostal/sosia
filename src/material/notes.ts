@@ -15,6 +15,7 @@ import { CAREER_NODE_KINDS, type CareerNodeKind } from "../graph/schema.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { readIntake } from "../intake.ts";
+import { checkPaperIn } from "../paper-hold.ts";
 import { ChangeSchema, fileName, keptOut, listSuggestions, MirrorError, noteProgram, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
 import { activeCertificates, factIdentities, sameSuggestionIdentity, SCOPED, suggestionIdentity, type FactIdentities } from "../suggestion-identity.ts";
 import { MAX_FILE_BYTES, tidy } from "./read.ts";
@@ -585,7 +586,7 @@ const sameAs = (change: Change, passage: string): string =>
   JSON.stringify([
     change.do,
     change.kind,
-    change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name),
+    change.do !== "tie" && change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name),
     change.do === "evidence" ? change.stance : null,
     squeeze(passage),
   ]);
@@ -608,6 +609,7 @@ function resolveUntypedCorrection(name: string, candidates: readonly Change[], f
   };
   for (const { row, identity } of facts.entries) if (!row.invalidated_at && row.kind !== "certification") look(row.kind, identity.key, identity.employer);
   for (const change of candidates) {
+    if (change.do === "tie") continue;
     if (change.kind === "certification") {
       if (sameSuggestionIdentity({ do: "evidence", kind: change.kind, name, stance: "denies" }, change, facts)) found.set(change.kind, name);
     } else if (change.do === "fact" || !SCOPED.has(change.kind)) {
@@ -682,7 +684,7 @@ export function readTickedNotes(
 
     // What an untyped correction can be about, beside the facts on file.
     const candidates: Change[] = activeCertificates(db).map(({ name }) => ({ do: "fact", kind: "certification", name }));
-    for (const s of listSuggestions(db, "waiting")) candidates.push(s.change);
+    for (const s of listSuggestions(db, "waiting")) if (s.change.do !== "tie") candidates.push(s.change);
     for (const entry of valid) {
       for (const item of entry.parsed.items) candidates.push(item.change);
     }
@@ -702,7 +704,9 @@ export function readTickedNotes(
       const inserted = db
         .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
         .run(docName, hash, null, note.text, now);
-      const { id: documentId } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
+      const row = db.prepare("SELECT id, name FROM documents WHERE hash = ?").get(hash) as { id: number; name: string };
+      const documentId = row.id;
+      checkPaperIn(db, Number(documentId), row.name, note.text, { now });
       const docLink = `sosia:document/${documentId}`;
       // Never overwrite an existing document's origin when re-reading an unchanged note.
       if (Number(inserted.changes) > 0 || !db.prepare("SELECT 1 FROM piece_origin WHERE piece = ?").get(docLink)) {

@@ -1,0 +1,148 @@
+id: rt-104-certificates-in-record
+epic: real-twin
+title: 'Certificates in Record: version, paper, giver'
+status: pending
+tracker_id: PANT-4878
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-82-record-jobs-projects-technologies
+- rt-71a-certificate-paper-and-version
+description: |-
+  A certificate in Record says which version it is, who gave it, and whether the certificate itself is on file.
+
+  web/src/screens/Record.tsx, the tab Certificates:
+  - Columns: Certificate, Version, Given by, Date, Sources, Your yes. The version is read from the name by the rule src/certificates.ts and rt-71a use ("4" and "5" after one name are versions; "Level 2" is part of the name); there is no field for it. No version in the name: "not on file".
+  - When one giver has three or more certificates they stand as a group under the giver's name with their number; others stand alone. Groups are open; the choice to close one is kept for the visit.
+  - "Which version?": when conflictsOf (rt-64b) has that question for a certificate, the row says "Version 4 or 5: which one?" and leads to the question.
+  On the opened page (Page.tsx, narrow in the 320 px piece): "Where it is written" ends with "The certificate itself is not on file" and the button Add it, when no source is the certificate itself. Add it opens Add with this certificate named; it changes nothing by itself. When the paper is there, it opens at its line. A certificate without any paper that the owner typed says "your own word".
+
+  src/owner.ts: a certificate row gains `version: string | null`, `issuer: string | null`, `paper: Place | null`. `paper` comes from paperOf(db, factId) (src/certificates.ts, rt-71a), through documentHeld: a held paper is not named, and the row then says "held, not shown" and not "not on file".
+
+  The rule of every screen story:
+  Drawn by brief G; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - with a version, without one, and "which one?"
+  - the certificate itself on file, not on file, and held
+  - a giver's group of three, and single ones
+  - typed by the owner
+  - empty
+  - error
+
+  Do:
+  - say "not on file", never "missing", "invalid" or "no"
+
+  Do not change:
+  - how two certificates are told apart (src/certificates.ts, rt-71a)
+  - the other tabs of Record
+  - no route: Add's own routes take the paper
+
+  Run:
+  - npx vitest run src/__tests__/certificates.test.ts src/__tests__/owner.test.ts
+  - npm test -w web -- certificates.test.tsx record.test.tsx
+  - npm run e2e -w web -- record.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it follows rt-82 in web/src/screens/Record.tsx. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given "Orderbase Administrator 4" and "Orderbase Basics", when listed, then Version says 4 and "not on file".
+- Given three certificates given by Ledgerline and one by Thistledown, when listed, then the three stand in a group "Ledgerline, 3" and the one alone.
+- Given a certificate named only in a resume, when opened, then the last line is "The certificate itself is not on file" with Add it, and the resume is still listed as a source.
+- Given the uploaded certificate that names the owner, the giver and this certificate and no other, when opened, then that line is gone and the paper opens at its line.
+- Given that paper is held, when opened, then neither its name nor its words appear, and the line says a held source is not shown.
+- 'Given sources that say version 4 and version 5, when listed, then the row asks "Version 4 or 5: which one?", and after the answer the name carries the version chosen.'
+- Given a certificate typed by the owner, when opened, then it says "your own word".
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief G (rt-37-brief-g-record) in .pHive/design/career-record/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read src/certificates.ts as rt-71a left it, today's Certificates tab, and the drawing of brief G.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Add the cases to certificates.test.ts, owner.test.ts and web/src/__tests__/certificates.test.tsx; one Playwright walk.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First the three fields, then the columns and groups, then the last line of the page.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check that no wording calls an unproven certificate false, and that a held paper's name is nowhere. Then run /plugin-hive:visual-qa against .pHive/design/career-record/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/certificates.ts
+    purpose: the version in a name; paperOf and isPaperOf from rt-71a
+  - path: web/src/screens/Record.tsx
+    purpose: as rt-82 left it
+  - path: src/owner.ts
+    purpose: listFacts
+  - path: web/src/parts/Page.tsx
+    purpose: new, from rt-18, widened by rt-79
+  - path: .pHive/design/career-record/
+    purpose: 'new, from rt-37: the drawing'
+files_to_modify:
+- file: src/owner.ts
+  change: version, issuer, paper
+- file: web/src/api.ts
+  change: the three fields
+- file: web/src/screens/Record.tsx
+  change: columns and groups
+- file: web/src/parts/Page.tsx
+  change: the line about the certificate itself
+- file: src/__tests__/owner.test.ts
+  change: new cases
+- file: web/src/__tests__/certificates.test.tsx
+  change: new cases
+- file: web/e2e/record.spec.ts
+  change: the walk
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Certificates in Record"; no other paragraph changed
+code_examples:
+- from: src/twin.ts
+  snippet: |-
+    const fact = {
+      ...detail,
+      node: detail.node.kind === "certification" ? { ...certificateNode, attributes: { issuer: … } } : detail.node,
+      certificates: linkedCertificates(db, id),
+design_decisions:
+- A certificate without its paper says "The certificate itself is not on file" (D19).
+- 'When a source is the certificate itself: D29.'
+- The version stays in the name; "Which version?" renames the certificate (D71).
+- This is what was left of rt-16 for Record (D79).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Certificates in Record" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A version is guessed from a number in a name ("Top 100"): use only the rule that src/certificates.ts tests, and add a row to its test when a case is wrong.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '2.5 Certificates: version, paper, giver'
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: O3 Certificates … with issuer, version and date where known, or named as "no paper found".

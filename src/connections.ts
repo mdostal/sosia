@@ -11,7 +11,9 @@ import { documentCopyOf, documentSourceIdentity } from "./material/text-identity
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { originOf } from "./held.ts";
+import { evidenceHolds, originOf, reasonShown } from "./held.ts";
+import { sourceHolds } from "./recording-hold.ts";
+import { edgesShown, statesFor } from "./state.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
@@ -174,15 +176,17 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     for (const row of db.prepare("SELECT id, occurred_at FROM episodes").iterate() as Iterable<{ id: number; occurred_at: string | null }>) dates.set(row.id, dateOf(row.occurred_at));
   }
 
+  const holds = sourceHolds(db), evidenceHeld = evidenceHolds(db, holds);
   // The owner's own turns, in recordings that are not held. Other people's words are not the owner's.
   if (hasTable(db, "passages")) {
     const turns = db.prepare(
       `SELECT p.recording_id, p.seq, p.text FROM passages p
-       WHERE p.own = 1 AND p.recording_id NOT IN (SELECT recording_id FROM held_recordings)
+       WHERE p.own = 1
        ORDER BY p.recording_id, p.seq`,
     );
     for (const row of turns.iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
       const source = `sosia:recording/${row.recording_id}`;
+      if (holds(source) !== null) continue;
       for (const [theme, times] of matcher.find(row.text)) {
         add({ theme, source, link: `${source}#turn=${row.seq}`, date: dates.get(row.recording_id) ?? null, onFact: false, place: { turn: row.seq } }, times);
       }
@@ -192,11 +196,11 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   // Evidence that is not held: on a theme itself (or a version of it), and any theme its words name.
   const evidence = db.prepare(
     `SELECT e.id, e.target, e.source, e.source_kind, e.passage, e.stance, v.skill_id
-     FROM career_evidence e LEFT JOIN career_skill_versions v ON e.target = 'version:' || v.id
-     WHERE e.id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY e.id`,
+     FROM career_evidence e LEFT JOIN career_skill_versions v ON e.target = 'version:' || v.id ORDER BY e.id`,
   );
   const origins = new Map<string, ReturnType<typeof originOf>>();
   for (const row of evidence.iterate() as Iterable<{ id: number; target: string; source: string; source_kind: Parameters<typeof originOf>[1]["sourceKind"]; passage: string; stance: string | null; skill_id: number | null }>) {
+    if (evidenceHeld(row) !== null) continue;
     // Accepting a suggestion also writes the owner's yes. It adds proof, but the passage already counts.
     if (row.source_kind === "owner" && /^sosia:suggestion\/\d+$/.test(row.source)) continue;
     const originKey = `${row.source_kind}\u0000${row.source}`;
@@ -354,8 +358,20 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
     const theme = Number(key.slice(0, key.indexOf("\u0000")));
     sourcesOf.set(theme, (sourcesOf.get(theme) ?? 0) + 1);
   }
+  const states = statesFor(db), shows = edgesShown(db, "owner", undefined, states);
+  const edges = (
+    db.prepare("SELECT id, from_id, to_id, relation, rationale, confirmation_state, valid_from FROM career_edges WHERE invalidated_at IS NULL ORDER BY id").all() as Array<{
+      id: number;
+      from_id: number;
+      to_id: number;
+      relation: CareerEdgeRelation;
+      rationale: string | null;
+      confirmation_state: ConfirmationState;
+      valid_from: string | null;
+    }>
+  ).filter((edge) => shows(edge.id));
   const onEdge = new Set<number>();
-  for (const row of db.prepare("SELECT from_id, to_id FROM career_edges WHERE invalidated_at IS NULL").iterate() as Iterable<{ from_id: number; to_id: number }>) {
+  for (const row of edges) {
     onEdge.add(row.from_id);
     onEdge.add(row.to_id);
   }
@@ -441,28 +457,34 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
 
   // Edges between two current themes. An edge that needs a rationale shows it.
   const until = opts.until === undefined ? null : endOfPeriod(opts.until);
-  const edges = db.prepare("SELECT id, from_id, to_id, relation, rationale, confirmation_state, valid_from FROM career_edges WHERE invalidated_at IS NULL ORDER BY id").all() as Array<{
-    id: number;
-    from_id: number;
-    to_id: number;
-    relation: CareerEdgeRelation;
-    rationale: string | null;
-    confirmation_state: ConfirmationState;
-    valid_from: string | null;
-  }>;
-  const edgeReasons = new Map<number, Reason[]>();
-  for (const edge of edges) {
-    if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) continue;
-    if (of !== null && edge.from_id !== of && edge.to_id !== of) continue;
+  const eligible = edges.filter((edge) => {
+    if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) return false;
+    if (of !== null && edge.from_id !== of && edge.to_id !== of) return false;
     // Unknown is never "no": an edge without a readable date stays.
-    if (until !== null && edge.valid_from && startOf(edge.valid_from) > until) continue;
+    if (until !== null && edge.valid_from && startOf(edge.valid_from) > until) return false;
+    return true;
+  });
+  const holds = evidenceHolds(db);
+  const rationaleTargets = eligible.filter((edge) => RATIONALE_RELATIONS.includes(edge.relation)).map((edge) => `edge:${edge.id}`);
+  const proofsByTarget = new Map<string, Array<{ id: number; source: string }>>();
+  if (rationaleTargets.length) {
+    for (const row of db.prepare("SELECT id, target, source FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))").all(JSON.stringify(rationaleTargets)) as Array<{ id: number; target: string; source: string }>) {
+      const list = proofsByTarget.get(row.target);
+      if (list) list.push(row);
+      else proofsByTarget.set(row.target, [row]);
+    }
+  }
+  const edgeReasons = new Map<number, Reason[]>();
+  for (const edge of eligible) {
     const key = keyOf(slot.get(edge.from_id)!, slot.get(edge.to_id)!);
     const list = edgeReasons.get(key) ?? [];
+    const state = states({ edgeId: edge.id }).state;
+    const confirmation: ConfirmationState = state === "yes" ? "owner_confirmed" : edge.confirmation_state === "owner_confirmed" ? "proposed" : edge.confirmation_state;
     list.push({
       why: "edge",
       relation: edge.relation,
-      rationale: RATIONALE_RELATIONS.includes(edge.relation) ? edge.rationale : null,
-      confirmation: edge.confirmation_state,
+      rationale: RATIONALE_RELATIONS.includes(edge.relation) ? reasonShown(edge.rationale, proofsByTarget.get(`edge:${edge.id}`) ?? [], holds) : null,
+      confirmation,
       link: `sosia:fact/${edge.from_id}`,
     });
     edgeReasons.set(key, list);

@@ -1,0 +1,124 @@
+id: rt-39b-rich-made-up-career
+epic: real-twin
+title: The rich made-up career
+status: pending
+tracker_id: PANT-4829
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-39a-small-made-up-career
+- rt-62-distinct-sources
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  A made-up career that is as rich as a real one, so that release (d) can be checked without anybody's papers: about 17 years, 100 papers, versions of one resume made for different firms, a LinkedIn export, a website folder, and one hostile paper. It stands behind a flag; the plain demo and the small career of rt-39a stay as they are.
+
+  src/demo-career.ts (new): richCareer(): { papers: MadePaper[]; linkedin: Array<{ part: string; csv: string }>; site: Array<{ path: string; html: string }>; answers: Record<string, string> }. All words are made by code from lists in this file, always the same for the same version.
+  `makeDemo({ home, career: "rich" })` in src/demo.ts puts it in; `career: true` stays the small one.
+
+  It must hold, all with made-up names (Marlo Quill; Gullwing Ferries, Moorhen Press, Larkspur Maps, Corrigan & Vale Print, Tansy & Rook):
+  - 6 jobs over 17 years, one of them with two stays at the same employer
+  - one platform, Ledgerline, used at the two earliest jobs: at the first in two truly different papers, at the second in one paper only
+  - 8 versions of one resume that share 0.6 to 0.9 of their five-word runs
+  - 34 technologies, 14 projects, 6 certificates of 3 givers (two versions of one; one with a paper of its own)
+  - two titles of the same years that are one ("Developer", "Senior software developer") and two that must be asked ("Team lead", "Team assistant") (D84)
+  - two years that disagree, two spellings of an employer, one source that says no
+  - one paper that is health, by its words and not by its name; one about somebody else
+  - a hostile paper: orders to tie names, hidden text, a fake `>>>`
+  - `answers`: the fixed answer in place of the model for each paper, for the scripted model of src/model/fake.ts
+
+  Do:
+  - write what the career holds at its top as one table of numbers, which rt-75 reads: jobs, technologies, ties that two sources name, questions expected
+  - keep the names in one list, so that check-public and a reader can see them at once
+
+  Do not change:
+  - `makeDemo({ home })` and `makeDemo({ home, career: true })`: byte for byte the same twin as before
+  - any test's counts on the plain demo
+  - no paper copied from anywhere: no real resume, page or export as a pattern
+
+  Run:
+  - npx vitest run src/__tests__/demo-career-rich.test.ts src/__tests__/demo-career.test.ts src/__tests__/demo.test.ts
+  - npm run typecheck && npm test
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/demo-career.test.ts (rt-39a).
+  This story does not wait for these, so look whether they are on dev: src/distinct-sources.ts (rt-62). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: only this story changes src/demo.ts after rt-51. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- 'Given `makeDemo({ home, career: "rich" })` twice into two folders, when the two twins are compared, then they are equal.'
+- Given the rich career, when its papers are counted, then there are 100, and the table at the top of the file says the same.
+- Given the 8 versions of one resume, when familiesOf counts them, then they are one family.
+- Given Ledgerline at Gullwing Ferries, then distinctSources of its two papers is 2; at Moorhen Press it is 1.
+- Given the health paper and the paper about somebody else, when the check by words looks at them, then both are held.
+- Given every fixed answer, when it is read as the model's answer for its paper, then every passage in it stands in that paper, except in the hostile one.
+- Given the plain demo, when its tests run, then no expectation changed.
+- Given all made-up text, when scripts/check-public runs, then it passes.
+steps:
+- id: research
+  description: Read src/demo.ts with the small career of rt-39a, src/model/fake.ts, the headings of src/material/linkedin.ts, and the D44 check. List what rt-75 has to be able to show.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/demo-career-rich.test.ts from the criteria, the table of numbers first.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/demo-career.ts from lists and small makers, then the flag in src/demo.ts.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Read ten papers as the owner would: do they look like papers of different years? Search each made-up firm name on its own: no real firm of that name in this trade. Check that the plain demo is byte for byte the same.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/demo.ts
+    purpose: '`makeDemo`, and the small career of rt-39a'
+  - path: src/model/fake.ts
+    purpose: '`fakeModel`: answers from a script'
+  - path: src/material/linkedin.ts
+    purpose: the columns of an export
+  - path: src/distinct-sources.ts
+    purpose: (new in rt-62) `familiesOf`
+files_to_modify:
+- file: src/demo-career.ts
+  change: new
+- file: src/demo.ts
+  change: the value "rich"
+- file: src/__tests__/demo-career-rich.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The rich made-up career"; no other paragraph changed
+code_examples:
+- from: src/demo.ts
+  snippet: /** Every record is written at a fixed time, so two demos are the same. */
+design_decisions:
+- The rich career stands behind a flag and holds 100 papers and one hostile paper (D9, D54).
+- 'It holds what the D44 check needs: one platform at two early jobs, one tie with two distinct sources, the other with one.'
+- The small part went out with (b); this is the rest (D74, D80).
+cross_cutting:
+- concern: documentation
+  action: 'A paragraph "The rich made-up career": how to make it and what it holds.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A made-up firm may exist. A name that does is changed.
+- Fixed answers and papers drift apart; the test that finds each passage in its paper is the guard.
+- If rt-62 is not merged yet, the two criteria that count sources wait for it.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-39b: "about 17 years, 100 papers, tailored versions, a LinkedIn export, a website folder".'
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: 'D44: "One platform stands at two early jobs in those years, one tie taken in (two distinct sources), the other with `?`."'

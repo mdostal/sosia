@@ -1,0 +1,96 @@
+id: rt-31-brief-b-years-and-trays
+epic: real-twin
+title: 'Brief B: years of use and trays'
+status: pending
+tracker_id: PANT-4820
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-30-brief-a-marks
+parallel_allowed: false
+description: |-
+  Brief B: "What you worked with" on today's timeline, and the trays. rt-50 builds the group for release (b); the trays are built in (c).
+
+  The call, word for word:
+
+  /plugin-hive:design "design the group What you worked with inside TODAY's timeline (web/src/screens/Timeline.tsx, not the drawn rows): bars per work, filled or outline, the row rule, the quieter group for talks only, and the trays of real-twin with a fourth, Not tied to any work. States: 34 technologies over 17 years with one platform at two early jobs; few; empty before and after reading; most ties waiting; disputed years; error. Show also how the same rows sit in the drawn timeline, so slice 2 keeps them. Follow 1.1, 1.2 and 5 of career-ui-review.md in .pHive/epics/real-twin/docs" --topic career-years --include-constraints
+
+  Add to the end of the text in quotes, before it is given out: "Two more states: release b, where nothing can be answered, with its sentence, and without trays, with the line of undrawn ones; words in part 4 of career-ui-plan-review.md."
+
+  Rules for every brief (career-ui-review.md, part 5): start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed in this review. Made-up names of the drawing only. HTML buttons, not SVG shapes (in B today's SVG jobs stay and the new rows are HTML on the same years); 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. Then `/plugin-hive:design-review`. No second yes is awaited (D8).
+
+  Do:
+  - run /plugin-hive:design for real, with the text above; never draw it by hand in its place
+  - then /plugin-hive:design-review; answer each finding or say why not
+  - land the drawing, its motion.yaml entries and its line in .pHive/design/index.yaml on dev through a pull request
+
+  Do not change:
+  - the approved drawing in .pHive/design/real-twin/, except what the brief names
+  - no code under src/ or web/src/
+  - no second yes from the owner is awaited (D8)
+
+  Run:
+  - /plugin-hive:design-review on the new drawing
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it writes .pHive/design/index.yaml like the other briefs, and waits for brief A's pieces.
+acceptance_criteria:
+- 'Given the drawing, when opened at 1440 and 390, light and dark, then these states are there: 34 technologies over 17 years with one platform at two early jobs; few; empty before and after reading; most ties waiting; disputed years; error.'
+- Given the two states of release (b), then one shows that nothing can be answered, with its sentence, and one shows no trays and the line of undrawn ones, in the words of part 4 of the UI plan review.
+- Given the drawing, then it shows how the same rows sit in the drawn timeline.
+- Given the trays, then there are four, the fourth "Not tied to any work".
+- Given the design review, then no contrast is below 4.5 for text or 3 for shapes.
+steps:
+- id: research
+  description: Read web/src/screens/Timeline.tsx, .pHive/design/real-twin/ and its source build, brief A's pieces, parts 1.1, 1.2 and 5 of the UI review and part 4 of the UI plan review.
+  agent: ui-designer
+- id: design
+  description: Run the call with --topic career-years, with the addition.
+  agent: ui-designer
+  depends_on:
+  - research
+- id: design-review
+  description: 'Run /plugin-hive:design-review: contrast and motion, light and dark, every state of the call present; a second round answers the findings.'
+  agent: reviewer
+  depends_on:
+  - design
+- id: integrate
+  description: Commit the drawing on a branch from dev, open the draft pull request to dev.
+  agent: developer
+  depends_on:
+  - design-review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Timeline.tsx
+    purpose: today's timeline, which the group sits in
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look
+  - path: .pHive/design/index.yaml
+    purpose: the register of drawings
+files_to_modify:
+- file: .pHive/design/career-years/brief.md
+  change: 'new: the brief and its drawings, written by the design skill'
+- file: .pHive/design/index.yaml
+  change: the entry for career-years
+- file: .pHive/brand/motion.yaml
+  change: only the entries the call names
+code_examples: []
+design_decisions:
+- 'D79: the two states of release (b) are added to brief B.'
+- 'D74: the trays are drawn here and built in (c).'
+cross_cutting:
+- concern: accessibility
+  action: Contrast 4.5 for text and 3 for shapes; full use with keys; every movement has a less-motion form.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Drawing the new timeline instead of today's would leave rt-50 with nothing to follow.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '- **B:** "Two more states: release b, where nothing can be answered, with its sentence, and without trays, with the line of undrawn ones; words in part 4 of career-ui-plan-review.md."'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '# B. Years of use on today''s timeline (slice 1)'
