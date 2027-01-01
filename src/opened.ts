@@ -1,0 +1,791 @@
+// `opened`: the tree under a job (story rt-78, PANT-4873).
+// Reads everything in one go with one statesFor, one edgesShown, and one source-family map.
+// Never writes to the database, never invents screen prose, and never leaks held pieces.
+import type { DatabaseSync } from "node:sqlite";
+
+import type { Question } from "./card-questions.ts";
+import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
+import { sourceKeyOf } from "./distinct-sources.ts";
+import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
+import { careerNodeKey, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
+import { datesOfRow, severalEmployers } from "./graph/store.ts";
+import { sourceNames } from "./owner.ts";
+import { sourceHolds } from "./recording-hold.ts";
+import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
+import { firstDay } from "./suggestion-identity.ts";
+import { waitingTiesByFarEnd, type WaitingTieSource, type WaitingTieTarget } from "./ties.ts";
+
+export interface OpenedLine {
+  name: string | null;
+  link: string;
+  suggestion?: string;
+  state: PieceState;
+  takenIn: boolean;
+  from: string | null;
+  to: string | null;
+  sources: number[];
+  conflict?: Question;
+  under?: OpenedGroup[];
+}
+
+export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks";
+
+export interface OpenedGroup {
+  kind: GroupKind;
+  lines: OpenedLine[];
+}
+
+export interface Opened {
+  fact: {
+    id: number;
+    link: string;
+    kind: CareerNodeKind;
+    name: string;
+    from: string | null;
+    to: string | null;
+    state: PieceState;
+    takenIn: boolean;
+    conflict?: Question;
+  };
+  groups: OpenedGroup[];
+  numbered: Array<Place & { n: number; also: Place[] }>;
+  held: number;
+}
+
+interface NodeRow {
+  id: number;
+  kind: CareerNodeKind;
+  name: string;
+  attributes: string;
+  valid_from: string | null;
+  valid_to: string | null;
+  invalidated_at: string | null;
+}
+
+interface EdgeRow {
+  id: number;
+  from_id: number;
+  to_id: number;
+  relation: CareerEdgeRelation;
+}
+
+interface EvidenceRow {
+  id: number;
+  target: string;
+  source: string;
+  source_kind: string;
+  passage: string;
+  stance: string | null;
+}
+
+interface LineCandidate {
+  /** Fact node id on file, or null for a waiting-tie-only line. */
+  nodeId: number | null;
+  kind: CareerNodeKind;
+  name: string;
+  link: string;
+  suggestionId?: number;
+  state: PieceState;
+  takenIn: boolean;
+  from: string | null;
+  to: string | null;
+  edgeIds: number[];
+  includeNodeEvidence: boolean;
+  waitingSources: WaitingTieSource[];
+  underCandidates?: Map<GroupKind, Map<string, LineCandidate>>;
+}
+
+const TECH_KINDS = new Set<CareerNodeKind>(["skill", "concept", "methodology"]);
+const TECH_RELATIONS = new Set<CareerEdgeRelation>(["uses_skill", "practiced_in", "learned_in"]);
+const CERT_RELATIONS = new Set<CareerEdgeRelation>(["evidenced_by", "learned_in", "part_of"]);
+const RESULT_RELATIONS = new Set<CareerEdgeRelation>(["achieved", "evidenced_by", "part_of"]);
+const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
+
+const EMPLOYER_GROUP_ORDER: readonly GroupKind[] = ["roles", "projects", "technologies", "clients", "certificates", "results"];
+const ROLE_GROUP_ORDER: readonly GroupKind[] = ["employers", "projects", "technologies", "clients", "certificates", "results"];
+const PROJECT_UNDER_ORDER: readonly GroupKind[] = ["technologies", "clients", "results"];
+
+const STATE_RANK: Record<PieceState, number> = {
+  yes: 0,
+  gigradar: 1,
+  taken_in: 2,
+  waits: 3,
+  denied: 4,
+  held: 5,
+};
+
+function mergeStated(a: Stated, b: Stated): Stated {
+  const best = STATE_RANK[a.state] <= STATE_RANK[b.state] ? a : b;
+  const takenIn = best.state === "yes" ? false : a.takenIn || b.takenIn;
+  return { state: best.state, takenIn };
+}
+
+function parseAliases(attributes: string): string[] {
+  if (!attributes.includes("aliases")) return [];
+  try {
+    const parsed = JSON.parse(attributes) as { aliases?: unknown };
+    return Array.isArray(parsed.aliases) ? parsed.aliases.filter((a): a is string => typeof a === "string" && a.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function stripFragment(source: string): string {
+  const cut = source.indexOf("#");
+  return (cut < 0 ? source : source.slice(0, cut)).trim();
+}
+
+function bestWaitingLink(sources: readonly WaitingTieSource[], suggestionId: number): string {
+  let best = `sosia:suggestion/${suggestionId}`;
+  let bestRank = 0;
+  for (const s of sources) {
+    let rank = 1;
+    if (/^sosia:document\/\d+#/.test(s.link)) rank = 4;
+    else if (/^sosia:document\/\d+$/.test(s.link)) rank = 3;
+    else if (/^(?:sosia:|https?:)/.test(s.link)) rank = 2;
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = s.link;
+    }
+  }
+  return best;
+}
+
+function compareCandidates(a: LineCandidate, b: LineCandidate): number {
+  if (a.from !== null && b.from !== null) {
+    const fa = firstDay(a.from);
+    const fb = firstDay(b.from);
+    if (fa !== fb) return fa < fb ? -1 : 1;
+    if (a.from !== b.from) return a.from < b.from ? -1 : 1;
+  } else if (a.from !== null) {
+    return -1;
+  } else if (b.from !== null) {
+    return 1;
+  }
+  const byName = a.name.localeCompare(b.name, "en");
+  if (byName !== 0) return byName;
+  return a.link < b.link ? -1 : a.link > b.link ? 1 : 0;
+}
+
+function loadNodes(db: DatabaseSync, ids: Iterable<number>, cache: Map<number, NodeRow | null>): void {
+  const missing: number[] = [];
+  for (const id of ids) {
+    if (!cache.has(id)) missing.push(id);
+  }
+  if (!missing.length) return;
+  for (const id of missing) cache.set(id, null);
+  const rows = db
+    .prepare("SELECT id, kind, name, attributes, valid_from, valid_to, invalidated_at FROM career_nodes WHERE id IN (SELECT value FROM json_each(?))")
+    .all(JSON.stringify(missing)) as unknown as NodeRow[];
+  for (const row of rows) {
+    cache.set(Number(row.id), { ...row, id: Number(row.id) });
+  }
+}
+
+function loadEdgesTouching(db: DatabaseSync, nodeIds: readonly number[]): EdgeRow[] {
+  if (!nodeIds.length) return [];
+  const jsonIds = JSON.stringify(nodeIds);
+  const rows = db
+    .prepare(
+      `SELECT id, from_id, to_id, relation
+       FROM career_edges
+       WHERE from_id IN (SELECT value FROM json_each(?))
+          OR to_id IN (SELECT value FROM json_each(?))
+       ORDER BY id`,
+    )
+    .all(jsonIds, jsonIds) as unknown as EdgeRow[];
+  const deduped: EdgeRow[] = [];
+  const seen = new Set<number>();
+  for (const row of rows) {
+    const id = Number(row.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    deduped.push({ id, from_id: Number(row.from_id), to_id: Number(row.to_id), relation: row.relation });
+  }
+  return deduped;
+}
+
+/**
+ * Opens one fact as its tree of roles, projects, technologies, clients, certificates and results.
+ * Returns `null` for an unknown, withdrawn or held fact id. Reads only.
+ */
+export function opened(db: DatabaseSync, id: number): Opened | null {
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+
+  const nodeCache = new Map<number, NodeRow | null>();
+  loadNodes(db, [id], nodeCache);
+  const root = nodeCache.get(id);
+  if (!root || root.invalidated_at !== null) return null;
+
+  // Single-pass shared read context for the entire page.
+  const holds = sourceHolds(db);
+  const states = statesFor(db, holds);
+  const shows = edgesShown(db, "owner", undefined, states);
+  const rootStated = states({ nodeId: id });
+  if (rootStated.state === "held") return null;
+
+  const sourceKey = sourceKeyOf(db);
+  const nameOf = sourceNames(db);
+  const evHolds = evidenceHolds(db, holds);
+  const aside = evidenceSetAside(db);
+  const several = severalEmployers(db);
+
+  const datesCache = new Map<number, { from: string | null; to: string | null }>();
+  const datesOfNode = (node: NodeRow): { from: string | null; to: string | null } => {
+    let found = datesCache.get(node.id);
+    if (!found) {
+      const d = datesOfRow(node, several);
+      found = { from: d.from, to: d.to };
+      datesCache.set(node.id, found);
+    }
+    return found;
+  };
+
+  const rootDates = datesOfNode(root);
+  const factBase: Opened["fact"] = {
+    id: root.id,
+    link: `sosia:fact/${root.id}`,
+    kind: root.kind,
+    name: root.name,
+    from: rootDates.from,
+    to: rootDates.to,
+    state: rootStated.state,
+    takenIn: rootStated.takenIn,
+  };
+
+  // Source numbering helper (1-indexed in first-use order; close versions in `also`).
+  interface NumberedEntry {
+    n: number;
+    link: string;
+    name: string | null;
+    passage: string;
+    also: Place[];
+    seenBases: Set<string>;
+  }
+  const numberedEntries: NumberedEntry[] = [];
+  const familyToEntry = new Map<string, NumberedEntry>();
+  const registerSource = (rawSource: string, sourceKind: string | undefined, passage: string, link: string): number => {
+    const family = sourceKey(rawSource, sourceKind);
+    const base = stripFragment(rawSource);
+    let entry = familyToEntry.get(family);
+    if (!entry) {
+      entry = {
+        n: numberedEntries.length + 1,
+        link,
+        name: nameOf(rawSource),
+        passage,
+        also: [],
+        seenBases: new Set([base]),
+      };
+      familyToEntry.set(family, entry);
+      numberedEntries.push(entry);
+    } else if (!entry.seenBases.has(base)) {
+      entry.seenBases.add(base);
+      entry.also.push({ link, name: nameOf(rawSource), passage });
+    }
+    return entry.n;
+  };
+
+  const toNumbered = (): Opened["numbered"] =>
+    numberedEntries.map(({ n, link, name, passage, also }) => ({ n, link, name, passage, also }));
+
+  const loadFreeEvidence = (targets: readonly string[]): Map<string, EvidenceRow[]> => {
+    const byTarget = new Map<string, EvidenceRow[]>();
+    if (!targets.length) return byTarget;
+    const rows = db
+      .prepare("SELECT id, target, source, source_kind, passage, stance FROM career_evidence WHERE target IN (SELECT value FROM json_each(?)) ORDER BY id")
+      .all(JSON.stringify(targets)) as unknown as EvidenceRow[];
+    for (const row of rows) {
+      const evId = Number(row.id);
+      if (aside.has(evId) || row.stance === "denies" || INTERNAL_SOURCE.test(row.source) || evHolds({ id: evId, source: row.source }) !== null) {
+        continue;
+      }
+      const list = byTarget.get(row.target);
+      if (list) list.push({ ...row, id: evId });
+      else byTarget.set(row.target, [{ ...row, id: evId }]);
+    }
+    return byTarget;
+  };
+
+  const evLinkOf = (ev: EvidenceRow): string =>
+    ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`;
+
+  // Any kind other than employer or role returns the fact with empty groups (rt-81 fills those).
+  if (root.kind !== "employer" && root.kind !== "role") {
+    const evMap = loadFreeEvidence([`node:${root.id}`]);
+    for (const ev of evMap.get(`node:${root.id}`) ?? []) {
+      registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
+    }
+    return { fact: factBase, groups: [], numbered: toNumbered(), held: 0 };
+  }
+
+  // ---- Graph traversal (every edge gated by `shows(edge.id)`) ----
+  const visiblePairs = new Set<string>();
+  const deniedPairs = new Set<string>();
+  const heldPairCandidates = new Set<string>();
+  const pairKey = (parentId: number, childId: number): string => `${parentId}|${childId}`;
+
+  const addCandidate = (
+    bucket: Map<GroupKind, Map<string, LineCandidate>>,
+    groupKind: GroupKind,
+    node: NodeRow,
+    edgeId: number,
+    edgeStated: Stated,
+    includeNodeEvidence: boolean,
+  ): LineCandidate => {
+    let map = bucket.get(groupKind);
+    if (!map) {
+      map = new Map();
+      bucket.set(groupKind, map);
+    }
+    const key = `node:${node.id}`;
+    const existing = map.get(key);
+    if (existing) {
+      const merged = mergeStated({ state: existing.state, takenIn: existing.takenIn }, edgeStated);
+      existing.state = merged.state;
+      existing.takenIn = merged.takenIn;
+      if (!existing.edgeIds.includes(edgeId)) existing.edgeIds.push(edgeId);
+      return existing;
+    }
+    const d = datesOfNode(node);
+    const created: LineCandidate = {
+      nodeId: node.id,
+      kind: node.kind,
+      name: node.name,
+      link: `sosia:fact/${node.id}`,
+      state: edgeStated.state,
+      takenIn: edgeStated.takenIn,
+      from: d.from,
+      to: d.to,
+      edgeIds: [edgeId],
+      includeNodeEvidence,
+      waitingSources: [],
+    };
+    map.set(key, created);
+    return created;
+  };
+
+  /** Evaluates an edge anchored at `parentId` whose far end is `otherId`. Returns the live, visible node + edge state, or null. */
+  const inspectEdge = (
+    parentId: number,
+    edge: EdgeRow,
+    expectedMatch: (other: NodeRow) => boolean,
+  ): { other: NodeRow; stated: Stated } | null => {
+    const otherId = edge.from_id === parentId ? edge.to_id : edge.from_id;
+    const other = nodeCache.get(otherId);
+    if (!other || other.invalidated_at !== null) return null;
+    if (!expectedMatch(other)) return null;
+
+    const edgeStated = states({ edgeId: edge.id });
+    const otherStated = states({ nodeId: other.id });
+    const pk = pairKey(parentId, other.id);
+
+    if (!shows(edge.id)) {
+      if (edgeStated.state === "held" && otherStated.state !== "denied") {
+        heldPairCandidates.add(pk);
+      } else if (edgeStated.state === "denied") {
+        deniedPairs.add(pk);
+      }
+      return null;
+    }
+    if (otherStated.state === "held") {
+      heldPairCandidates.add(pk);
+      return null;
+    }
+    if (otherStated.state === "denied") return null;
+
+    visiblePairs.add(pk);
+    return { other, stated: edgeStated };
+  };
+
+  const topGroups = new Map<GroupKind, Map<string, LineCandidate>>();
+  const visibleRoles: NodeRow[] = [];
+  const visibleProjects: NodeRow[] = [];
+  const visibleEmployers: NodeRow[] = [];
+  const projectCandidates = new Map<number, LineCandidate>();
+  const visibleTargetOtherKeys = new Set<string>();
+  const deniedTargetOtherKeys = new Set<string>();
+
+  const notePairKindKey = (target: Set<string>, parentId: number, otherKind: CareerNodeKind, otherName: string): void => {
+    target.add(`${parentId}|${otherKind}|${careerNodeKey(otherKind, otherName)}`);
+  };
+
+  const classifyProjectUnder = (projId: number, edges: readonly EdgeRow[], underMap: Map<GroupKind, Map<string, LineCandidate>>, rollCertsTo?: Map<GroupKind, Map<string, LineCandidate>>): void => {
+    for (const edge of edges) {
+      if (edge.from_id !== projId && edge.to_id !== projId) continue;
+      const otherId = edge.from_id === projId ? edge.to_id : edge.from_id;
+      const other = nodeCache.get(otherId);
+      if (!other || other.invalidated_at !== null) continue;
+
+      let groupKind: GroupKind | null = null;
+      let targetBucket = underMap;
+      let includeNodeEv = false;
+      if (TECH_KINDS.has(other.kind) && TECH_RELATIONS.has(edge.relation)) {
+        groupKind = "technologies";
+      } else if (other.kind === "client" && (edge.relation === "part_of" || edge.relation === "client_of")) {
+        groupKind = "clients";
+      } else if (other.kind === "outcome" && RESULT_RELATIONS.has(edge.relation)) {
+        groupKind = "results";
+        includeNodeEv = true;
+      } else if (rollCertsTo && other.kind === "certification" && CERT_RELATIONS.has(edge.relation)) {
+        groupKind = "certificates";
+        targetBucket = rollCertsTo;
+        includeNodeEv = true;
+      }
+      if (!groupKind) continue;
+
+      const checked = inspectEdge(projId, edge, () => true);
+      if (!checked) {
+        if (deniedPairs.has(pairKey(projId, other.id))) {
+          notePairKindKey(deniedTargetOtherKeys, projId, other.kind, other.name);
+        }
+        continue;
+      }
+      notePairKindKey(visibleTargetOtherKeys, projId, other.kind, other.name);
+      addCandidate(targetBucket, groupKind, checked.other, edge.id, checked.stated, includeNodeEv);
+    }
+  };
+
+  const classifyDirectMember = (parentId: number, edges: readonly EdgeRow[], bucket: Map<GroupKind, Map<string, LineCandidate>>): void => {
+    for (const edge of edges) {
+      if (edge.from_id !== parentId && edge.to_id !== parentId) continue;
+      const otherId = edge.from_id === parentId ? edge.to_id : edge.from_id;
+      const other = nodeCache.get(otherId);
+      if (!other || other.invalidated_at !== null) continue;
+
+      let groupKind: GroupKind | null = null;
+      let includeNodeEv = false;
+      if (TECH_KINDS.has(other.kind) && TECH_RELATIONS.has(edge.relation)) {
+        groupKind = "technologies";
+      } else if (other.kind === "client" && (edge.relation === "client_of" || edge.relation === "part_of")) {
+        groupKind = "clients";
+      } else if (other.kind === "certification" && CERT_RELATIONS.has(edge.relation)) {
+        groupKind = "certificates";
+        includeNodeEv = true;
+      } else if (other.kind === "outcome" && RESULT_RELATIONS.has(edge.relation)) {
+        groupKind = "results";
+        includeNodeEv = true;
+      }
+      if (!groupKind) continue;
+
+      const checked = inspectEdge(parentId, edge, () => true);
+      if (!checked) {
+        if (deniedPairs.has(pairKey(parentId, other.id))) {
+          notePairKindKey(deniedTargetOtherKeys, parentId, other.kind, other.name);
+        }
+        continue;
+      }
+      notePairKindKey(visibleTargetOtherKeys, parentId, other.kind, other.name);
+      addCandidate(bucket, groupKind, checked.other, edge.id, checked.stated, includeNodeEv);
+    }
+  };
+
+  if (root.kind === "employer") {
+    visibleEmployers.push(root);
+    const hop1 = loadEdgesTouching(db, [root.id]);
+    loadNodes(db, hop1.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+
+    for (const edge of hop1) {
+      if (edge.relation === "role_at" && edge.to_id === root.id) {
+        const checked = inspectEdge(root.id, edge, (o) => o.kind === "role");
+        if (checked) {
+          addCandidate(topGroups, "roles", checked.other, edge.id, checked.stated, true);
+          if (!visibleRoles.some((r) => r.id === checked.other.id)) visibleRoles.push(checked.other);
+        }
+        continue;
+      }
+      if (edge.relation === "part_of" && edge.to_id === root.id) {
+        const checked = inspectEdge(root.id, edge, (o) => o.kind === "project");
+        if (checked) {
+          const cand = addCandidate(topGroups, "projects", checked.other, edge.id, checked.stated, true);
+          if (!cand.underCandidates) cand.underCandidates = new Map();
+          projectCandidates.set(checked.other.id, cand);
+          if (!visibleProjects.some((p) => p.id === checked.other.id)) visibleProjects.push(checked.other);
+        }
+        continue;
+      }
+    }
+    classifyDirectMember(root.id, hop1, topGroups);
+
+    // Hop 2: ONE batched query for all visible roles and projects.
+    const secondIds = [...visibleRoles.map((r) => r.id), ...visibleProjects.map((p) => p.id)];
+    if (secondIds.length) {
+      const hop2 = loadEdgesTouching(db, secondIds);
+      loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+      for (const proj of visibleProjects) {
+        classifyProjectUnder(proj.id, hop2, projectCandidates.get(proj.id)!.underCandidates!, topGroups);
+      }
+      for (const role of visibleRoles) {
+        classifyDirectMember(role.id, hop2, topGroups);
+      }
+    }
+  } else {
+    // root.kind === "role"
+    const hop1 = loadEdgesTouching(db, [root.id]);
+    loadNodes(db, hop1.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+
+    for (const edge of hop1) {
+      if (edge.relation === "role_at" && edge.from_id === root.id) {
+        const checked = inspectEdge(root.id, edge, (o) => o.kind === "employer");
+        if (checked) {
+          addCandidate(topGroups, "employers", checked.other, edge.id, checked.stated, true);
+          if (!visibleEmployers.some((e) => e.id === checked.other.id)) visibleEmployers.push(checked.other);
+        }
+      }
+    }
+    classifyDirectMember(root.id, hop1, topGroups);
+
+    // Hop 2: projects belonging to this role's visible employer(s).
+    if (visibleEmployers.length) {
+      const hop2 = loadEdgesTouching(db, visibleEmployers.map((e) => e.id));
+      loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+      for (const emp of visibleEmployers) {
+        for (const edge of hop2) {
+          if (edge.relation === "part_of" && edge.to_id === emp.id) {
+            const checked = inspectEdge(emp.id, edge, (o) => o.kind === "project");
+            if (checked) {
+              const cand = addCandidate(topGroups, "projects", checked.other, edge.id, checked.stated, true);
+              if (!cand.underCandidates) cand.underCandidates = new Map();
+              projectCandidates.set(checked.other.id, cand);
+              if (!visibleProjects.some((p) => p.id === checked.other.id)) visibleProjects.push(checked.other);
+            }
+          }
+        }
+      }
+
+      // Hop 3: each project's `under` (technologies, clients, results).
+      if (visibleProjects.length) {
+        const hop3 = loadEdgesTouching(db, visibleProjects.map((p) => p.id));
+        loadNodes(db, hop3.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+        for (const proj of visibleProjects) {
+          classifyProjectUnder(proj.id, hop3, projectCandidates.get(proj.id)!.underCandidates!);
+        }
+      }
+    }
+  }
+
+  // ---- Waiting ties from `suggestions` (single batched scan via src/ties.ts) ----
+  const employerNames = visibleEmployers.flatMap((e) => [e.name, ...parseAliases(e.attributes)]);
+  const tieTargets: WaitingTieTarget[] = [];
+  if (root.kind === "employer") {
+    tieTargets.push({ id: root.id, kind: "employer", name: root.name, aliases: parseAliases(root.attributes) });
+    for (const role of visibleRoles) {
+      tieTargets.push({ id: role.id, kind: "role", name: role.name, employerNames, from: datesOfNode(role).from });
+    }
+  } else {
+    tieTargets.push({ id: root.id, kind: "role", name: root.name, employerNames, from: rootDates.from });
+  }
+  for (const proj of visibleProjects) {
+    tieTargets.push({ id: proj.id, kind: "project", name: proj.name, employerNames, from: datesOfNode(proj).from });
+  }
+
+  const waitingTies = waitingTiesByFarEnd(db, tieTargets, holds);
+  const projectIdSet = new Set(visibleProjects.map((p) => p.id));
+
+  for (const hit of waitingTies.hits) {
+    const otherKey = careerNodeKey(hit.otherKind, hit.otherName);
+    const pairTag = `${hit.targetId}|${hit.otherKind}|${otherKey}`;
+    if (deniedTargetOtherKeys.has(pairTag) || visibleTargetOtherKeys.has(pairTag)) continue;
+
+    let targetBucket: Map<GroupKind, Map<string, LineCandidate>>;
+    let groupKind: GroupKind | null = null;
+
+    if (projectIdSet.has(hit.targetId)) {
+      targetBucket = projectCandidates.get(hit.targetId)!.underCandidates!;
+      if (TECH_KINDS.has(hit.otherKind)) groupKind = "technologies";
+      else if (hit.otherKind === "client") groupKind = "clients";
+    } else {
+      targetBucket = topGroups;
+      if (TECH_KINDS.has(hit.otherKind)) groupKind = "technologies";
+      else if (hit.otherKind === "client") groupKind = "clients";
+      else if (hit.otherKind === "certification") groupKind = "certificates";
+    }
+    if (!groupKind) continue;
+
+    // On an employer page, deduplicate waiting tech against any visible stored tech already in topGroups.
+    let map = targetBucket.get(groupKind);
+    if (!map) {
+      map = new Map();
+      targetBucket.set(groupKind, map);
+    }
+    const alreadyStored = [...map.values()].some(
+      (c) => c.nodeId !== null && c.kind === hit.otherKind && careerNodeKey(c.kind, c.name) === otherKey,
+    );
+    if (alreadyStored) continue;
+
+    const waitKey = `wait:${hit.otherKind}:${otherKey}`;
+    const existing = map.get(waitKey);
+    if (existing) {
+      if (hit.suggestionId < (existing.suggestionId ?? Infinity)) {
+        existing.suggestionId = hit.suggestionId;
+      }
+      existing.waitingSources.push(...hit.sources);
+      existing.link = bestWaitingLink(existing.waitingSources, existing.suggestionId!);
+    } else {
+      map.set(waitKey, {
+        nodeId: null,
+        kind: hit.otherKind,
+        name: hit.otherName,
+        link: bestWaitingLink(hit.sources, hit.suggestionId),
+        suggestionId: hit.suggestionId,
+        state: "waits",
+        takenIn: false,
+        from: null,
+        to: null,
+        edgeIds: [],
+        includeNodeEvidence: false,
+        waitingSources: [...hit.sources],
+      });
+    }
+  }
+
+  // ---- D36 finest-end rule: technologies on a project do not repeat in top-level technologies ----
+  const projectTechKeys = new Set<string>();
+  const projectResultNodeIds = new Set<number>();
+  for (const proj of visibleProjects) {
+    const under = projectCandidates.get(proj.id)?.underCandidates;
+    if (!under) continue;
+    for (const tech of under.get("technologies")?.values() ?? []) {
+      projectTechKeys.add(`${tech.kind}|${careerNodeKey(tech.kind, tech.name)}`);
+    }
+    for (const res of under.get("results")?.values() ?? []) {
+      if (res.nodeId !== null) projectResultNodeIds.add(res.nodeId);
+    }
+  }
+  const topTech = topGroups.get("technologies");
+  if (topTech && projectTechKeys.size) {
+    for (const [k, cand] of topTech) {
+      if (projectTechKeys.has(`${cand.kind}|${careerNodeKey(cand.kind, cand.name)}`)) {
+        topTech.delete(k);
+      }
+    }
+  }
+  const topResults = topGroups.get("results");
+  if (topResults && projectResultNodeIds.size) {
+    for (const [k, cand] of topResults) {
+      if (cand.nodeId !== null && projectResultNodeIds.has(cand.nodeId)) {
+        topResults.delete(k);
+      }
+    }
+  }
+
+  // ---- Held count (only unseen held edges/children/waiting ties; zero names/words) ----
+  let heldCount = 0;
+  for (const pk of heldPairCandidates) {
+    if (!visiblePairs.has(pk)) heldCount += 1;
+  }
+  for (const wk of waitingTies.heldKeys) {
+    const parts = wk.split("|");
+    const targetId = Number(parts[0]);
+    const otherKind = parts[2] as CareerNodeKind;
+    const otherKey = parts[3]!;
+    if (!visibleTargetOtherKeys.has(`${targetId}|${otherKind}|${otherKey}`)) {
+      heldCount += 1;
+    }
+  }
+
+  // ---- Sort groups & lines BEFORE assigning source numbers (first-use order) ----
+  const groupOrder = root.kind === "employer" ? EMPLOYER_GROUP_ORDER : ROLE_GROUP_ORDER;
+  const sortedGroups: Array<{ kind: GroupKind; candidates: LineCandidate[] }> = [];
+  for (const gk of groupOrder) {
+    const map = topGroups.get(gk);
+    if (!map || map.size === 0) continue;
+    const list = [...map.values()].sort(compareCandidates);
+    sortedGroups.push({ kind: gk, candidates: list });
+  }
+
+  // ---- Batch-load ALL evidence for the page in ONE query ----
+  const evidenceTargets = new Set<string>([`node:${root.id}`]);
+  const pageFactIds = new Set<number>([root.id]);
+
+  const collectEvidenceTargets = (cand: LineCandidate): void => {
+    if (cand.nodeId !== null) {
+      pageFactIds.add(cand.nodeId);
+      if (cand.includeNodeEvidence) evidenceTargets.add(`node:${cand.nodeId}`);
+    }
+    for (const eid of cand.edgeIds) evidenceTargets.add(`edge:${eid}`);
+    if (cand.underCandidates) {
+      for (const gk of PROJECT_UNDER_ORDER) {
+        const sub = cand.underCandidates.get(gk);
+        if (!sub) continue;
+        for (const subCand of sub.values()) collectEvidenceTargets(subCand);
+      }
+    }
+  };
+  for (const g of sortedGroups) {
+    for (const cand of g.candidates) collectEvidenceTargets(cand);
+  }
+
+  const evidenceByTarget = loadFreeEvidence([...evidenceTargets]);
+
+  // ---- Evaluate card conflicts once for all facts on this page ----
+  const conflicts = conflictsForEmployerFacts(
+    db,
+    visibleEmployers.map((e) => e.id),
+    pageFactIds,
+    { holds, evHolds, aside, nameOf, sourceKey, states, shows },
+  );
+
+  // ---- Assign source numbers in display order and materialize OpenedLines ----
+  for (const ev of evidenceByTarget.get(`node:${root.id}`) ?? []) {
+    registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
+  }
+
+  const materializeLine = (cand: LineCandidate): OpenedLine => {
+    const nums = new Set<number>();
+    for (const eid of cand.edgeIds) {
+      for (const ev of evidenceByTarget.get(`edge:${eid}`) ?? []) {
+        nums.add(registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev)));
+      }
+    }
+    if (cand.includeNodeEvidence && cand.nodeId !== null) {
+      for (const ev of evidenceByTarget.get(`node:${cand.nodeId}`) ?? []) {
+        nums.add(registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev)));
+      }
+    }
+    for (const ws of cand.waitingSources) {
+      nums.add(registerSource(ws.source, undefined, ws.passage, ws.link));
+    }
+
+    let under: OpenedGroup[] | undefined;
+    if (cand.underCandidates) {
+      const builtUnder: OpenedGroup[] = [];
+      for (const gk of PROJECT_UNDER_ORDER) {
+        const subMap = cand.underCandidates.get(gk);
+        if (!subMap || subMap.size === 0) continue;
+        const subLines = [...subMap.values()].sort(compareCandidates).map(materializeLine);
+        builtUnder.push({ kind: gk, lines: subLines });
+      }
+      if (builtUnder.length) under = builtUnder;
+    }
+
+    const conflict = cand.nodeId !== null ? conflicts.get(cand.nodeId) : undefined;
+    return {
+      name: cand.name,
+      link: cand.link,
+      ...(cand.suggestionId !== undefined ? { suggestion: `s${cand.suggestionId}` } : {}),
+      state: cand.state,
+      takenIn: cand.takenIn,
+      from: cand.from,
+      to: cand.to,
+      sources: [...nums].sort((a, b) => a - b),
+      ...(conflict ? { conflict } : {}),
+      ...(under ? { under } : {}),
+    };
+  };
+
+  const groups: OpenedGroup[] = sortedGroups.map((g) => ({
+    kind: g.kind,
+    lines: g.candidates.map(materializeLine),
+  }));
+
+  const rootConflict = conflicts.get(root.id);
+  const fact: Opened["fact"] = rootConflict ? { ...factBase, conflict: rootConflict } : factBase;
+
+  return {
+    fact,
+    groups,
+    numbered: toNumbered(),
+    held: heldCount,
+  };
+}

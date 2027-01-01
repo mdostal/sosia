@@ -12,7 +12,8 @@ import { sameCertificate } from "./certificates.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdge, type DbOption } from "./graph/index.ts";
 import { CAREER_NODE_KINDS, type CareerEdgeRelation, type CareerNodeKind, type ConfirmationState } from "./graph/schema.ts";
-import type { FactIdentities, FactRow } from "./suggestion-identity.ts";
+import type { Holds } from "./recording-hold.ts";
+import { splitGluedRole, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 // As at the top of record.ts.
 const kind = z.enum(CAREER_NODE_KINDS);
@@ -252,4 +253,361 @@ export function liveEdge(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/** One fact on file that waiting ties may point to (or originate from, for `project -> client`). */
+export interface WaitingTieTarget {
+  id: number;
+  kind: CareerNodeKind;
+  name: string;
+  /** Additional spellings (e.g. employer aliases). */
+  aliases?: readonly string[];
+  /** Employer names/aliases that own this role/project/outcome. */
+  employerNames?: readonly string[];
+  /** Start date on file, used to tell two stays of one role title apart. */
+  from?: string | null;
+}
+
+/** One free (unheld) source passage backing a waiting tie. */
+export interface WaitingTieSource {
+  source: string;
+  passage: string;
+  link: string;
+}
+
+/** One waiting tie matched to a requested target fact. */
+export interface WaitingTieHit {
+  targetId: number;
+  matched: "far" | "near";
+  otherKind: CareerNodeKind;
+  otherName: string;
+  suggestionId: number;
+  sources: WaitingTieSource[];
+}
+
+/** Waiting ties matching any of the requested targets, plus how many unique held ties were left out. */
+export interface WaitingTiesResult {
+  hits: WaitingTieHit[];
+  held: number;
+  /** Dedup keys (`<targetId>|<matched>|<otherKind>|<otherKey>`) for held waiting ties. */
+  heldKeys: Set<string>;
+}
+
+const VALID_KINDS = new Set<string>(CAREER_NODE_KINDS);
+const ISO_DATE_RE = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/;
+
+function trimNonEmpty(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function isValidIsoDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const read = readWrittenDate(value);
+  return !!read && "at" in read && read.at === value;
+}
+
+/** Fast structural equivalent of `TieSchema` (avoids Zod overhead when scanning tens of thousands of waiting rows). */
+function parseFastTie(raw: unknown): Tie | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.do !== "tie" || typeof obj.kind !== "string" || !VALID_KINDS.has(obj.kind)) return null;
+  for (const k in obj) {
+    if (k !== "do" && k !== "kind" && k !== "name" && k !== "employer" && k !== "to") return null;
+  }
+  const nearName = trimNonEmpty(obj.name);
+  if (!nearName) return null;
+  let nearEmployer: string | undefined;
+  if (obj.employer !== undefined) {
+    const emp = trimNonEmpty(obj.employer);
+    if (!emp) return null;
+    nearEmployer = emp;
+  }
+  const toRaw = obj.to;
+  if (!toRaw || typeof toRaw !== "object" || Array.isArray(toRaw)) return null;
+  const to = toRaw as Record<string, unknown>;
+  if (typeof to.kind !== "string" || !VALID_KINDS.has(to.kind)) return null;
+  for (const k in to) {
+    if (k !== "kind" && k !== "name" && k !== "employer" && k !== "from" && k !== "issuer" && k !== "credentialId") return null;
+  }
+  const farName = trimNonEmpty(to.name);
+  if (!farName) return null;
+  let farEmployer: string | undefined;
+  if (to.employer !== undefined) {
+    const emp = trimNonEmpty(to.employer);
+    if (!emp) return null;
+    farEmployer = emp;
+  }
+  let farFrom: string | undefined;
+  if (to.from !== undefined) {
+    const f = trimNonEmpty(to.from);
+    if (!f || !isValidIsoDate(f)) return null;
+    farFrom = f;
+  }
+  let issuer: string | undefined;
+  if (to.issuer !== undefined) {
+    const iss = trimNonEmpty(to.issuer);
+    if (!iss) return null;
+    issuer = iss;
+  }
+  let credentialId: string | undefined;
+  if (to.credentialId !== undefined) {
+    const cid = trimNonEmpty(to.credentialId);
+    if (!cid) return null;
+    credentialId = cid;
+  }
+  const nearKind = obj.kind as CareerNodeKind;
+  const farKind = to.kind as CareerNodeKind;
+  if (!relationOf(nearKind, farKind)) return null;
+  return {
+    do: "tie",
+    kind: nearKind,
+    name: nearName,
+    ...(nearEmployer !== undefined ? { employer: nearEmployer } : {}),
+    to: {
+      kind: farKind,
+      name: farName,
+      ...(farEmployer !== undefined ? { employer: farEmployer } : {}),
+      ...(farFrom !== undefined ? { from: farFrom } : {}),
+      ...(issuer !== undefined ? { issuer } : {}),
+      ...(credentialId !== undefined ? { credentialId } : {}),
+    },
+  };
+}
+
+interface RawStoredSource {
+  source?: unknown;
+  passage?: unknown;
+  change?: unknown;
+}
+
+/**
+ * Reads waiting tie suggestions whose far end (or near end, for `project -> client`) matches one of `targets`,
+ * in a single read-only scan over `suggestions`. Held sources are filtered with `holds` matching `saidFreely`
+ * semantics so a held source never leaks words or names, and unique held ties are counted only in `held`/`heldKeys`.
+ */
+export function waitingTiesByFarEnd(
+  db: NonNullable<DbOption["db"]>,
+  targets: readonly WaitingTieTarget[],
+  holds: Holds,
+): WaitingTiesResult {
+  const hits: WaitingTieHit[] = [];
+  const heldKeys = new Set<string>();
+  if (!targets.length) return { hits, held: 0, heldKeys };
+
+  const hasTable = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'suggestions'").get());
+  if (!hasTable) return { hits, held: 0, heldKeys };
+
+  interface IndexedTarget {
+    id: number;
+    kind: CareerNodeKind;
+    from: string | null;
+    employerKeys: Set<string>;
+  }
+  const byKindKey = new Map<string, IndexedTarget[]>();
+  const employerKeysAll = new Set<string>();
+  const addTarget = (kind: CareerNodeKind, rawName: string, entry: IndexedTarget): void => {
+    const k = `${kind}|${careerNodeKey(kind, rawName)}`;
+    const list = byKindKey.get(k);
+    if (list) {
+      if (!list.some((item) => item.id === entry.id)) list.push(entry);
+    } else {
+      byKindKey.set(k, [entry]);
+    }
+  };
+
+  for (const target of targets) {
+    const empKeys = new Set<string>();
+    if (target.kind === "employer") {
+      const k = careerNodeKey("employer", target.name);
+      empKeys.add(k);
+      employerKeysAll.add(k);
+      for (const alias of target.aliases ?? []) {
+        const ak = careerNodeKey("employer", alias);
+        empKeys.add(ak);
+        employerKeysAll.add(ak);
+      }
+    } else {
+      for (const emp of target.employerNames ?? []) {
+        empKeys.add(careerNodeKey("employer", emp));
+      }
+    }
+    const entry: IndexedTarget = {
+      id: target.id,
+      kind: target.kind,
+      from: target.from ?? null,
+      employerKeys: empKeys,
+    };
+    addTarget(target.kind, target.name, entry);
+    if (target.kind === "employer") {
+      for (const alias of target.aliases ?? []) addTarget("employer", alias, entry);
+    }
+  }
+
+  const keyCache = new Map<string, string>();
+  const cachedKey = (kind: CareerNodeKind, rawName: string): string => {
+    const cacheId = `${kind}\0${rawName}`;
+    let found = keyCache.get(cacheId);
+    if (found === undefined) {
+      found = careerNodeKey(kind, rawName);
+      keyCache.set(cacheId, found);
+    }
+    return found;
+  };
+
+  const matchEnd = (end: TieEnd): IndexedTarget | null => {
+    let key = cachedKey(end.kind, end.name);
+    let wantedEmpKey = end.employer ? cachedKey("employer", end.employer) : null;
+    let cands = byKindKey.get(`${end.kind}|${key}`);
+    if (!cands && end.kind === "role" && !wantedEmpKey) {
+      const glued = splitGluedRole(end.name);
+      if (glued) {
+        const gEmp = cachedKey("employer", glued.employer);
+        if (employerKeysAll.has(gEmp)) {
+          key = cachedKey("role", glued.title);
+          wantedEmpKey = gEmp;
+          cands = byKindKey.get(`role|${key}`);
+        }
+      }
+    }
+    if (!cands?.length) return null;
+    const filtered = cands.filter((cand) => {
+      if (wantedEmpKey && cand.kind !== "employer" && cand.employerKeys.size > 0 && !cand.employerKeys.has(wantedEmpKey)) {
+        return false;
+      }
+      if (end.from && cand.from !== null && !startsAgree(cand.from, end.from)) {
+        return false;
+      }
+      return true;
+    });
+    return filtered.length === 1 ? filtered[0]! : null;
+  };
+
+  const matchTie = (tie: Tie): Array<{ targetId: number; matched: "far" | "near"; otherKind: CareerNodeKind; otherName: string }> => {
+    const out: Array<{ targetId: number; matched: "far" | "near"; otherKind: CareerNodeKind; otherName: string }> = [];
+    const farMatch = matchEnd(tie.to);
+    if (farMatch) {
+      out.push({ targetId: farMatch.id, matched: "far", otherKind: tie.kind, otherName: tie.name });
+    }
+    if (tie.kind === "project" && tie.to.kind === "client") {
+      const nearMatch = matchEnd({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) });
+      if (nearMatch) {
+        out.push({ targetId: nearMatch.id, matched: "near", otherKind: tie.to.kind, otherName: tie.to.name });
+      }
+    }
+    return out;
+  };
+
+  const stmt = db.prepare(
+    `SELECT id, from_source, what, passage, sources
+     FROM suggestions
+     WHERE state = 'waiting'
+       AND (instr(what, '"tie"') > 0 OR instr(what, '\\u') > 0)
+     ORDER BY id`,
+  );
+  stmt.setReturnArrays(true);
+  const rows = stmt.all() as unknown as Array<[number, string, string, string, string | null]>;
+
+  const freeKeys = new Set<string>();
+  const toLink = (source: string, id: number): string =>
+    /^(?:sosia:|https?:)/.test(source) ? source : `sosia:suggestion/${id}`;
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    const id = Number(row[0]);
+    const fromSource = row[1];
+    const whatRaw = row[2];
+    const passage = row[3];
+    const sourcesJson = row[4];
+
+    let parsedRaw: unknown;
+    try {
+      parsedRaw = JSON.parse(whatRaw);
+    } catch {
+      continue;
+    }
+    const ownTie = parseFastTie(parsedRaw);
+    if (!ownTie) continue;
+
+    // Fast reject before parsing `sources` or checking holds when this tie cannot touch any target.
+    const roughMatches = matchTie(ownTie);
+    if (!roughMatches.length) continue;
+
+    let stored: RawStoredSource[] = [];
+    if (sourcesJson && sourcesJson !== "[]") {
+      try {
+        const parsed = JSON.parse(sourcesJson) as unknown;
+        if (Array.isArray(parsed)) stored = parsed as RawStoredSource[];
+      } catch {
+        stored = [];
+      }
+    }
+
+    interface SourceEntry {
+      source: string;
+      passage: string;
+      change?: Tie;
+    }
+    const allSources: SourceEntry[] = [];
+    if (stored.length === 1) {
+      const s = stored[0]!;
+      if (typeof s.source === "string" && typeof s.passage === "string") {
+        const sc = s.change !== undefined ? parseFastTie(s.change) ?? ownTie : ownTie;
+        allSources.push({ source: s.source, passage: s.passage, change: sc });
+      }
+    } else if (stored.length > 1) {
+      for (const s of stored) {
+        if (typeof s.source !== "string" || typeof s.passage !== "string") continue;
+        const sc = s.change !== undefined ? parseFastTie(s.change) ?? undefined : undefined;
+        allSources.push({ source: s.source, passage: s.passage, ...(sc ? { change: sc } : {}) });
+      }
+    }
+    if (!allSources.length) {
+      allSources.push({ source: fromSource, passage, change: ownTie });
+    }
+
+    const freeSources = allSources.filter((s) => holds(s.source) === null);
+    let effectiveTie: Tie | null = null;
+    if (freeSources.length === allSources.length) {
+      effectiveTie = ownTie;
+    } else if (freeSources.length > 0) {
+      const speak = freeSources.filter((s): s is SourceEntry & { change: Tie } => s.change !== undefined);
+      const lead = speak.find((s) => s.source === fromSource) ?? speak[0];
+      if (lead) effectiveTie = lead.change;
+    }
+
+    if (!effectiveTie) {
+      for (const m of roughMatches) {
+        heldKeys.add(`${m.targetId}|${m.matched}|${m.otherKind}|${careerNodeKey(m.otherKind, m.otherName)}`);
+      }
+      continue;
+    }
+
+    const matches = effectiveTie === ownTie ? roughMatches : matchTie(effectiveTie);
+    if (!matches.length) continue;
+
+    const cleanSources: WaitingTieSource[] = freeSources.map((s) => ({
+      source: s.source,
+      passage: s.passage,
+      link: toLink(s.source, id),
+    }));
+    for (const m of matches) {
+      const key = `${m.targetId}|${m.matched}|${m.otherKind}|${careerNodeKey(m.otherKind, m.otherName)}`;
+      freeKeys.add(key);
+      hits.push({
+        targetId: m.targetId,
+        matched: m.matched,
+        otherKind: m.otherKind,
+        otherName: m.otherName,
+        suggestionId: id,
+        sources: cleanSources,
+      });
+    }
+  }
+
+  // If a tie is also backed by a free suggestion for the same target & other end, do not count it as held.
+  for (const key of freeKeys) heldKeys.delete(key);
+
+  return { hits, held: heldKeys.size, heldKeys };
 }
