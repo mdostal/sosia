@@ -1066,4 +1066,44 @@ describe("PR #265 review blocker regressions", () => {
     expect(afterUndoQ1.attributes.aliases).toBeUndefined();
     expect(allAnswerRows()).toEqual([]);
   });
+
+  it("refreshes spellingClusters mid-batch when an existing unconfirmed employer node with ids: [] is confirmed in answerCard", () => {
+    const pNode = paper("Gullwing Ferries is an unconfirmed employer on file.");
+    const empId = write(home, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "proposed" }, on);
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: `${pNode.link}#line=1`, passage: "Gullwing Ferries" }, on);
+      return emp.id;
+    });
+    // A role on Gullwing Ferries plus a near-spelling employer so Gullwing Ferries participates in a spelling cluster.
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2018", "2021");
+    role(paper().link, "Night dispatch lead", "Gullwing Ferry Co", "2019", "2020");
+
+    // Answer the employer_spelling question as "other" (different firms) so Gullwing Ferries' employer line is tickable.
+    const coRole = line("Gullwing Ferry Co", "Night dispatch lead");
+    const spellQ = questionsFor(coRole).find((q) => q.kind === "employer_spelling")!;
+    expect(spellQ).toBeDefined();
+    answerQuestion(home, { print: spellQ.print, question: spellQ.question, choice: "other" }, AT);
+
+    const gfCard = card("Gullwing Ferries");
+    const empLine = gfCard.lines.find((l) => l.kind === "employer")!;
+    const roleLine = gfCard.lines.find((l) => l.kind === "role" && l.name === "Systems developer")!;
+    expect(empLine.ids).toEqual([]);
+    expect(empLine.fact?.id).toBe(empId);
+    expect(empLine.fact?.confirmed).toBe(false);
+
+    // Confirm both the ids: [] employer line AND the role line in a single batch.
+    const saved = answerCard(
+      home,
+      {
+        lines: [
+          { key: empLine.key, yes: true },
+          { key: roleLine.key, yes: true },
+        ],
+      },
+      AT,
+    );
+    expect(saved.lines.map((r) => r.state)).toEqual(["saved", "saved"]);
+    expect(read((db) => getCareerNode(empId, { db })?.confirmationState)).toBe("owner_confirmed");
+  });
 });

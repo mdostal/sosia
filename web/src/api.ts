@@ -9,6 +9,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -39,7 +40,7 @@ export function onGoneBack(tell: () => void): () => void {
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
   if (body?.error?.code === "gone_back") goneBack?.();
-  if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.");
+  if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.", body);
   return body as T;
 }
 
@@ -151,6 +152,7 @@ export interface Status {
   held: Record<string, number>;
   mode: "own" | "mirror";
   importedAt: string | null;
+  twinId?: string;
 }
 
 export interface Freshness {
@@ -977,7 +979,10 @@ export interface SpeechSetupStatus {
   error: string | null;
 }
 
-/** Career cards (rt-25, rt-63): employers, certificate givers, and "No employer named". */
+import type { Question } from "./api/card-questions.ts";
+export type { Question, QuestionChoice, QuestionKind } from "./api/card-questions.ts";
+
+/** Career cards (rt-25, rt-63, rt-18): employers, certificate givers, and "No employer named". */
 export type CardOf = "employer" | "giver" | "none";
 export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
 export interface DateCount { at: string; sources: number }
@@ -998,6 +1003,7 @@ export interface CareerLine {
   under?: string;
   needs?: string[];
   question?: string;
+  questions?: Question[];
 }
 export interface CareerCard {
   of: CardOf;
@@ -1007,7 +1013,8 @@ export interface CareerCard {
   sources: number;
   lines: CareerLine[];
 }
-export interface CareerCards { cards: CareerCard[]; more: boolean }
+export interface CareerCards { cards: CareerCard[]; more: boolean; oneSource?: number }
+export interface CareerCardOne { card: CareerCard }
 export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
 export interface LineResult {
   key: string;

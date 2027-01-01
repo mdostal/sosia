@@ -34,6 +34,7 @@ export interface OpenBarRequest {
   link: string;
   about: Piece;
   fromBar: boolean;
+  suggestion?: number | null;
   opener: HTMLElement | null;
 }
 
@@ -703,14 +704,14 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
           ) : (
             <>
               Sosia found these in your papers. <SureMark state="waiting" alone quiet />
-              <span className="visually-hidden">?</span> means: not yet, you have not said yes. This version cannot take your answer yet.
+              <span className="visually-hidden">?</span> means: waiting for your yes. Press a bar to see where it is written and answer on its card.
             </>
           )}
         </p>
       )}
       {rows.length > 0 && (
         <div className="keys">
-          {keyStates.length > 0 && <MarkKey states={keyStates} canAnswer={false} />}
+          {keyStates.length > 0 && <MarkKey states={keyStates} canAnswer={!mirror} />}
           {hasYes && (
             <ul className="mk-key" aria-label={keyStates.length > 0 ? "Confirmed mark" : "What the marks mean"}>
               <li className="no-mark">
@@ -829,13 +830,13 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
                 {row.spans.map((span, idx) => {
                   const id = spanKey(span, idx);
                   const piece = spanToPiece(row.name, span, workKinds);
-                  const words = explainWords(piece, { on: "chart", canAnswer: false });
+                  const words = explainWords(piece, { on: "chart", canAnswer: !mirror });
                   const [whenFirst = "", ...restWhen] = words.whenParts;
                   const st = drawn(piece, "chart") ?? "waiting";
                   const isDispute = st === "conflict" || st === "disagree";
                   const link = spanLink(span);
                   const heard =
-                    st === "yes" ? "you said yes" : st === "auto" ? "taken in automatically" : st === "waiting" || st === "one" ? waitsWords(false) : SURE[st].word;
+                    st === "yes" ? "you said yes" : st === "auto" ? "taken in automatically" : st === "waiting" || st === "one" ? waitsWords(!mirror) : SURE[st].word;
                   return (
                     <li key={id}>
                       <button
@@ -843,7 +844,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
                         className="role"
                         data-explain={id}
                         aria-expanded={openId === id}
-                        onClick={(e) => link && onOpen({ id, link, about: piece, fromBar: true, opener: e.currentTarget })}
+                        onClick={(e) => link && onOpen({ id, link, about: piece, fromBar: true, suggestion: span.suggestion, opener: e.currentTarget })}
                       >
                         <span className="m">{!isDispute && SURE[st].shape ? <SureMark state={st} alone quiet /> : null}</span>
                         <span className={fresh ? "w mo-appear" : "w"}>
@@ -908,7 +909,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
             id={sId}
             piece={sPiece}
             open={openId === sId}
-            canAnswer={false}
+            canAnswer={!mirror}
             className="skill mo-press"
             onPress={() => {
               const opener = groupRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(sId)}"]`) ?? null;
@@ -930,12 +931,12 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
                   id={bar.id}
                   piece={bar.piece}
                   open={openId === bar.id}
-                  canAnswer={false}
+                  canAnswer={!mirror}
                   className={`it use${cutClass}`}
                   ref={(el) => setPx(el, { left: bar.left, top: bar.lane * bar.high + 1, width: bar.right - bar.left })}
                   onPress={() => {
                     const opener = groupRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(bar.id)}"]`) ?? null;
-                    if (link) onOpen({ id: bar.id, link, about: bar.piece, fromBar: true, opener });
+                    if (link) onOpen({ id: bar.id, link, about: bar.piece, fromBar: true, suggestion: bar.span.suggestion, opener });
                   }}
                 >
                   {bar.hasShape && <SureMark state={bar.state} alone quiet />}
@@ -1010,7 +1011,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
           )}
         </div>
       )}
-      <Explain within={groupRef} piece={pieceById} outline={outlineFor} avoid={avoidFor} openId={openId} top={explainTop} canAnswer={false} />
+      <Explain within={groupRef} piece={pieceById} outline={outlineFor} avoid={avoidFor} openId={openId} top={explainTop} canAnswer={!mirror} />
     </section>
   );
 }

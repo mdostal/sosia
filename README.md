@@ -193,7 +193,9 @@ sosia repo list
 
 Nothing becomes true in your twin without your yes. A program may suggest a fact, a level, or a source that says yes or no to a skill (`twin_suggest` over `sosia mcp`), always with the words it read and where. A suggestion changes no answer until you decide it, and the same suggestion never comes back after a no.
 
-**Waiting** in the window shows each suggestion beside those words; **Where it comes from** opens its source. Each one has its own buttons:
+**Waiting** in the window shows waiting work as **job cards** — grouped by employer, certificate giver, or **No employer named**, up to three cards at a time, with numbered sources in the margin that open the paper at its line. Undisputed lines start ticked (leaving a line unticked keeps it waiting, never a no), disputed lines ask inline with **Which one is right?**, and one **Yes** saves the ticked lines on a card (with **Undo** until you leave the page). Pressing a `?` bar on **Timeline** opens its source and leads straight to its job card.
+
+Other waiting suggestions (plain skills, levels, tests and evidence) stand below beside their words; **Where it comes from** opens each source. Each one has its own buttons:
 
 - **Yes** puts it on your record at once, as you said it, with its words as evidence. **See it on the record** goes there.
 - **No** keeps it out, and it is not suggested again.
