@@ -490,6 +490,18 @@ moments:
     less_motion: "The same, 120 ms"
     why: "It takes hours. A bar that runs by itself would promise a time nobody knows, and the end is a receipt, not a party."
     build: "One progress element, named by the words above it. No waiting mark beside it: the paper's name says what is being done. Stop, Go on and the title are never inside what fades, since they take the focus. With another number of papers (one held, pages taken) the bar is at its new place at once. What is the same stays the same element, so nothing fades twice. A list or the pages of a website open as in row-open; a failure is error. The line on Home does not move (career-reading)."
+  - id: card-parts
+    name: "Saving a large job card in parts"
+    trigger: "Yes on a card over 100 lines, each saved part, a failure mid-way, or Go on"
+    moves: "The progress bar steps forward only when a part is saved, and stands still in between. Counts change at once. When a part fails, the alert appears where the status stood and the bar stops at what was saved. Only when the last part is saved does waiting-yes join the twin's half"
+    class: [mo-progress, mo-appear, mo-meet, mo-tick]
+    properties: [clip-path, opacity, transform, stroke-dashoffset]
+    duration: "quick for each part and status; meet and open for waiting-yes at the end"
+    settle: "4 px, once, only when the whole card is saved"
+    easing: "linear for the bar, fade for status, travel then soft at the end"
+    less_motion: "The bar steps at once, status fades in 120 ms, and the finished receipt fades in already joined"
+    why: "Ends are sent first in parts so a large card never blocks or loses work. Only the completed card looks joined; a stopped card shows honestly what is saved and what still waits."
+    build: "One progress element inside role=status; counts are announced at each part, never per line. Go on and Undo stay outside what fades so focus rings are at full strength. Failed parts follow error (career-questions)."
 
 never_moves:
   - "Text somebody is reading"
