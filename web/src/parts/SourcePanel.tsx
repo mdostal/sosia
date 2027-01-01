@@ -26,7 +26,10 @@ const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = false, onClose, onSessionEnded, onForgotten, onChanged, onHoldChanged }: { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; onForgotten?: () => void; onChanged?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [reloadCount, setReloadCount] = useState(0);
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLElement | null>(null);
+  const setPanel = useCallback((el: HTMLElement | null) => {
+    panel.current = el;
+  }, []);
   const heading = useRef<HTMLHeadingElement>(null);
   const restoreInert = useRef<(() => void) | null>(null);
   const phone = usePhone();
@@ -142,8 +145,8 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
     return () => document.removeEventListener("keydown", onKey);
   }, [closePanel]);
 
-  return (
-    <aside ref={panel} className="source mo-source" role={isDialog ? "dialog" : undefined} aria-modal={isDialog ? true : undefined} aria-label="Source">
+  const content = (
+    <>
       <div className="source-head">
         {about ? (
           <ExplainHead piece={about} canAnswer={canAnswer} ref={heading} />
@@ -208,6 +211,16 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
       {loaded.state === "open" && <ItsSide key={`side ${link} ${marks}`} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt onForgotten={forgotten} key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
       {!onHoldChanged && docId !== null && <PaperLiveRegions status={paperHold.panelStatus} alert={paperHold.panelAlert} />}
+    </>
+  );
+
+  return isDialog ? (
+    <div ref={setPanel} className="source mo-source" role="dialog" aria-modal={true} aria-label="Source">
+      {content}
+    </div>
+  ) : (
+    <aside ref={setPanel} className="source mo-source" aria-label="Source">
+      {content}
     </aside>
   );
 }

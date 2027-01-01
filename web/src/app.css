@@ -3865,7 +3865,7 @@ fieldset.seen-it {
   .tl-chart {
     min-width: 800px;
   }
-  .frame-phone .source {
+  .frame-phone .source[role="dialog"] {
     bottom: 0;
     z-index: 10;
   }
