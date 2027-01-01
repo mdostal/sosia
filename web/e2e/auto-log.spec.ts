@@ -22,7 +22,8 @@ async function checkNoOverflow(page: Page): Promise<void> {
 test("empty state (none): quiet message with Settings link and zero axe violations", async ({ page, serve }) => {
   await openWindow(page, await serve("auto-none"));
   await openAutoTab(page);
-  await expect(page.getByRole("heading", { level: 2, name: "Nothing has been taken in automatically" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Nothing taken in yet" })).toBeVisible();
+  await expect(page.getByText("Nothing taken in yet. It starts after your papers are read.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Automatic acceptance in Settings" })).toHaveAttribute("href", "#/settings");
   // No badge on Taken in automatically tab; never says "round".
   await expect(page.getByRole("tab", { name: "Taken in automatically" })).toHaveText("Taken in automatically");
@@ -36,9 +37,19 @@ test("few lines, undo, take in again, kept-yes receipt, disputed jump, and sourc
   await openAutoTab(page);
 
   // Few mode (< 10 lines): lines show immediately, with half-square mark and zero mo-meet / mo-tick.
+  await expect(page.getByRole("tab", { name: /For you, \d+ waiting for your yes/ })).toBeVisible();
   await expect(page.getByText("Lead boatbuilder")).toBeVisible();
   await expect(page.getByText("Spar lamination")).toBeVisible();
   await expect(page.locator("#panel-auto .mo-meet, #panel-auto .mo-tick")).toHaveCount(0);
+
+  // Escape immediately from an open job button closes the inline job and restores focus to it.
+  const kestrelBtn = page.getByRole("button", { name: /Kestrel Boats, .* at least 2 sources each/ });
+  await kestrelBtn.focus();
+  await page.keyboard.press("Escape");
+  await expect(kestrelBtn).toHaveAttribute("aria-expanded", "false");
+  await expect(kestrelBtn).toBeFocused();
+  await kestrelBtn.click();
+  await expect(kestrelBtn).toHaveAttribute("aria-expanded", "true");
 
   // Disputed count banner jumps to For you.
   await expect(page.getByText(/1 line was left for you, because sources disagree\./)).toBeVisible();
@@ -53,12 +64,13 @@ test("few lines, undo, take in again, kept-yes receipt, disputed jump, and sourc
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
 
-  // Undo one line: stays struck through, focus moves to Take it in again, restoring returns focus to Undo.
+  // Undo one line: stays struck through with "Undone.", focus moves to Take it in again, restoring returns focus to Undo.
   await sparRow.getByRole("button", { name: "Undo Spar lamination" }).click();
   const takeAgain = sparRow.getByRole("button", { name: "Take it in again, Spar lamination" });
   await expect(takeAgain).toBeVisible();
   await expect(takeAgain).toBeFocused();
   await expect(sparRow).toHaveClass(/is-undone/);
+  await expect(sparRow.getByText("Undone.", { exact: true })).toBeVisible();
 
   await takeAgain.click();
   const undoBtn = sparRow.getByRole("button", { name: "Undo Spar lamination" });
@@ -90,7 +102,9 @@ test("full log: pass/job grouping, 50-line pagination, kind filter, held privacy
   expect(await page.locator("#panel-auto").textContent()).not.toContain("SecretClinicSkill");
 
   // Select Gullwing Ferries in Pass 1 (55+ lines -> paginated at 50 with Show more).
-  await page.getByRole("button", { name: /Gullwing Ferries/ }).click();
+  const gullwingBtn = page.getByRole("button", { name: /Gullwing Ferries, \d+ lines, at least 2 sources each/ });
+  await expect(gullwingBtn).toContainText("at least 2 sources each");
+  await gullwingBtn.click();
   await expect(page.getByRole("heading", { level: 3, name: "Gullwing Ferries" })).toBeVisible();
   await expect(page.locator(".auto-detail li.auto-line")).toHaveCount(50);
   await page.getByRole("button", { name: "Show more" }).click();
@@ -147,6 +161,7 @@ test("mirror opens read-only with copy banner, zero write buttons, 44px touch ta
   await expect(page.locator(".auto-copy")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Take .* again/ })).toHaveCount(0);
+  await expect(page.locator(".auto-detail-head")).toHaveCount(0);
 
   // Sources still open on mirror.
   const row = page.locator("li.auto-line", { hasText: "Lead boatbuilder" });

@@ -667,8 +667,19 @@ export function Waiting({
                 onClick={() => pickTab("for-you")}
                 onKeyDown={onTabKeys}
               >
-                For you
-                {forYouCount > 0 && <span className="count">{forYouCount.toLocaleString("en")}</span>}
+                {forYouCount > 0 ? (
+                  <>
+                    <span aria-hidden="true">For you</span>
+                    <span className="count" aria-hidden="true">
+                      {forYouCount.toLocaleString("en")}
+                    </span>
+                    <span className="visually-hidden">
+                      For you, {forYouCount.toLocaleString("en")} waiting for your yes
+                    </span>
+                  </>
+                ) : (
+                  "For you"
+                )}
               </button>
               <button
                 ref={tabAutoRef}

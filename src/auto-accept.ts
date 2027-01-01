@@ -785,6 +785,8 @@ function rulesNow(db: DatabaseSync) {
     isUndone,
     refused,
     holds,
+    evHolds,
+    aside,
     bySomebodyElse,
     states,
     noteMade,
@@ -1345,7 +1347,7 @@ function computeStaySupport(
   };
 
   const alreadyOnFinerEdgeStmt = rules.db.prepare(
-    `SELECT e.id AS edge_id, f.id AS far_id, t.id AS near_id, t.kind AS near_kind, t.name AS near_name
+    `SELECT ev.id AS ev_id, ev.source AS ev_source, e.id AS edge_id, f.id AS far_id, t.id AS near_id, t.kind AS near_kind, t.name AS near_name
      FROM career_evidence ev
      JOIN career_edges e ON ev.target = 'edge:' || e.id
      JOIN career_nodes f ON f.id = e.from_id
@@ -1359,6 +1361,8 @@ function computeStaySupport(
   );
   const alreadyOnFinerEdge = (source: string, passage: string, nearKind: AutoTieCandidate["nearKind"], nearKey: string): boolean => {
     const rows = alreadyOnFinerEdgeStmt.all(source, passage.trim()) as Array<{
+      ev_id: number;
+      ev_source: string;
       edge_id: number;
       far_id: number;
       near_id: number;
@@ -1367,6 +1371,8 @@ function computeStaySupport(
     }>;
     return rows.some(
       (r) =>
+        !rules.aside.has(Number(r.ev_id)) &&
+        rules.evHolds({ id: Number(r.ev_id), source: r.ev_source }) === null &&
         r.near_kind === nearKind &&
         careerNodeKey(r.near_kind, r.near_name) === nearKey &&
         rules.states({ edgeId: Number(r.edge_id) }).state !== "held" &&
@@ -2050,13 +2056,13 @@ const edgeOf = (row: Pick<Logged, "target">): number => Number(row.target.slice(
 const suggestionsOf = (db: DatabaseSync, accept: number): number[] =>
   (db.prepare("SELECT suggestion_id AS id FROM auto_accept_suggestions WHERE accept_id = ? ORDER BY suggestion_id").all(accept) as Array<{ id: number }>).map((row) => row.id);
 
-const PRESS_RE = /^(p_[0-9a-f]{16}):(\d+):([0-9,-]*)$/;
+const PRESS_RE = /^(p_[0-9a-f]{16}):(\d+):([0-9,-]*)(?::k:([0-9,-]+))?$/;
 function newPressToken(): string {
   return `p_${randomBytes(8).toString("hex")}`;
 }
-function encodePress(token: string, acceptIds: readonly number[]): string {
-  const sorted = [...new Set(acceptIds.filter((id) => Number.isInteger(id) && id > 0))].sort((a, b) => a - b);
-  if (!sorted.length) return `${token}:0:`;
+function encodeRanges(ids: readonly number[]): { count: number; encoded: string } {
+  const sorted = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))].sort((a, b) => a - b);
+  if (!sorted.length) return { count: 0, encoded: "" };
   const ranges: string[] = [];
   let start = sorted[0]!;
   let end = start;
@@ -2071,32 +2077,42 @@ function encodePress(token: string, acceptIds: readonly number[]): string {
     }
   }
   ranges.push(start === end ? `${start}` : `${start}-${end}`);
-  return `${token}:${sorted.length}:${ranges.join(",")}`;
+  return { count: sorted.length, encoded: ranges.join(",") };
 }
-function parsePress(press: string): { token: string; count: number; acceptIds: number[] } | null {
+function parseRanges(raw: string): number[] | null {
+  const ids: number[] = [];
+  if (!raw) return ids;
+  for (const part of raw.split(",")) {
+    const dash = part.indexOf("-");
+    if (dash === -1) {
+      const id = Number(part);
+      if (!Number.isSafeInteger(id) || id <= 0) return null;
+      ids.push(id);
+    } else {
+      const a = Number(part.slice(0, dash));
+      const b = Number(part.slice(dash + 1));
+      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= 0 || b < a || b - a > 100_000) return null;
+      for (let id = a; id <= b; id++) ids.push(id);
+    }
+  }
+  return ids;
+}
+function encodePress(token: string, acceptIds: readonly number[], keptIds: readonly number[] = []): string {
+  const undone = encodeRanges(acceptIds);
+  const kept = encodeRanges(keptIds);
+  const base = `${token}:${undone.count}:${undone.encoded}`;
+  return kept.count > 0 ? `${base}:k:${kept.encoded}` : base;
+}
+function parsePress(press: string): { token: string; count: number; acceptIds: number[]; keptIds: number[] } | null {
   const match = PRESS_RE.exec(press);
   if (!match) return null;
   const token = match[1]!;
   const count = Number(match[2]!);
-  const raw = match[3]!;
-  const acceptIds: number[] = [];
-  if (raw) {
-    for (const part of raw.split(",")) {
-      const dash = part.indexOf("-");
-      if (dash === -1) {
-        const id = Number(part);
-        if (!Number.isSafeInteger(id) || id <= 0) return null;
-        acceptIds.push(id);
-      } else {
-        const a = Number(part.slice(0, dash));
-        const b = Number(part.slice(dash + 1));
-        if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= 0 || b < a || b - a > 100_000) return null;
-        for (let id = a; id <= b; id++) acceptIds.push(id);
-      }
-    }
-  }
-  if (acceptIds.length !== count) return null;
-  return { token, count, acceptIds };
+  const acceptIds = parseRanges(match[3]!);
+  if (!acceptIds || acceptIds.length !== count) return null;
+  const keptIds = match[4] ? parseRanges(match[4]) : [];
+  if (!keptIds) return null;
+  return { token, count, acceptIds, keptIds };
 }
 
 /** Employer node ids that a node stands at (itself if employer, via employer edges, or via suggestionEmployer). */
@@ -2214,6 +2230,8 @@ export async function undoAuto(
     const resumed = opts.press ? parsePress(opts.press) : null;
     const pressToken = resumed?.token ?? newPressToken();
     const priorAcceptIds = resumed?.acceptIds ?? [];
+    const priorKeptIds = resumed?.keptIds ?? [];
+    const priorKeptSet = new Set<number>(priorKeptIds);
     const workingPress = `${pressToken}:0:`;
 
     // Pre-read candidate lines, their suggestion links, and every referenced suggestion ONCE for the whole undo (S4).
@@ -2221,7 +2239,7 @@ export async function undoAuto(
       for (const { pid } of db.prepare("SELECT pid FROM auto_passes WHERE status = 'running'").all() as Array<{ pid: number | null }>) {
         if (pid !== null && pid !== process.pid && alive(pid)) throw new DecisionError("decided", "An automatic pass runs already");
       }
-      const primary = chosen(db, which, "active");
+      const primary = chosen(db, which, "active").filter((row) => !priorKeptSet.has(row.id));
       if (!primary.length) {
         return {
           ids: [] as number[],
@@ -2299,7 +2317,7 @@ export async function undoAuto(
     });
 
     if (!plan.ids.length) {
-      return { undone: [], press: encodePress(pressToken, priorAcceptIds), kept: [], left: 0, stopped: false };
+      return { undone: [], press: encodePress(pressToken, priorAcceptIds, priorKeptIds), kept: [], left: 0, stopped: false };
     }
 
     const undone: number[] = [];
@@ -2422,13 +2440,17 @@ export async function undoAuto(
     for (let i = processedIndex; i < plan.ids.length; i++) {
       if (!handled.has(plan.ids[i]!)) left++;
     }
-    const finalPress = encodePress(pressToken, [...priorAcceptIds, ...undone]);
-    if (plan.hasUndone && undone.length > 0) {
+    const finalPress = encodePress(
+      pressToken,
+      [...priorAcceptIds, ...undone],
+      [...priorKeptIds, ...kept.map((item) => item.id)],
+    );
+    if (plan.hasUndone && (undone.length > 0 || (priorAcceptIds.length > 0 && kept.length > 0))) {
       await writeWhenFree(home, (db) => {
         db.prepare("UPDATE undone SET press = ? WHERE press LIKE ?").run(finalPress, `${pressToken}:%`);
       });
     }
-    return { undone, press: finalPress, kept, left, stopped };
+    return { undone, press: finalPress, kept, left, stopped: stopped && left > 0 };
   } finally {
     undoing.delete(twin);
   }
@@ -2909,21 +2931,26 @@ function sourcesOfAccept(
   db: DatabaseSync,
   row: { id: number; target: string; state: "active" | "undone" },
   holds: Holds,
+  evHolds: ReturnType<typeof evidenceHolds>,
+  aside: ReadonlySet<number>,
   docNames: Map<number, string>,
   epCache: { byId: Map<number, string>; byExt: Map<string, { id: number; title: string }> },
 ): AutoLogSource[] {
   const raw: Array<{ source: string; passage: string; place: string | null; evId?: number }> = [];
+  let hasEvidenceRows = false;
   if (row.state !== "undone" && hasTable(db, "career_evidence")) {
     const evRows = db
       .prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id")
       .all(row.target) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
+    hasEvidenceRows = evRows.length > 0;
     for (const ev of evRows) {
       if (ev.stance === "denies") continue;
-      if (holds(ev.source) !== null) continue;
-      raw.push({ source: ev.source, passage: ev.passage, place: null, evId: Number(ev.id) });
+      const evId = Number(ev.id);
+      if (aside.has(evId) || /^sosia:(?:suggestion|fact)\//.test(ev.source) || evHolds({ id: evId, source: ev.source }) !== null) continue;
+      raw.push({ source: ev.source, passage: ev.passage, place: null, evId });
     }
   }
-  if (!raw.length) {
+  if (!raw.length && (row.state === "undone" || !hasEvidenceRows)) {
     const sugRows = db
       .prepare("SELECT s.from_source, s.passage, s.place, s.sources FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ? ORDER BY s.id")
       .all(row.id) as Array<{ from_source: string; passage: string; place: string | null; sources: string | null }>;
@@ -2931,10 +2958,10 @@ function sourcesOfAccept(
       const listed = JSON.parse(sug.sources ?? "[]") as Array<{ source: string; passage?: string; place?: string | null }>;
       if (listed.length) {
         for (const item of listed) {
-          if (holds(item.source) !== null) continue;
+          if (/^sosia:(?:suggestion|fact)\//.test(item.source) || holds(item.source) !== null) continue;
           raw.push({ source: item.source, passage: item.passage ?? sug.passage, place: item.place ?? sug.place });
         }
-      } else if (holds(sug.from_source) === null) {
+      } else if (!/^sosia:(?:suggestion|fact)\//.test(sug.from_source) && holds(sug.from_source) === null) {
         raw.push({ source: sug.from_source, passage: sug.passage, place: sug.place });
       }
     }
@@ -3224,6 +3251,8 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
 
   const hasActiveOnPage = pageRows.some((r) => r.state === "active");
   const oneSourceIds = hasActiveOnPage ? new Set<number>(onOneSource(db)) : new Set<number>();
+  const evHolds = evidenceHolds(db, holds);
+  const aside = evidenceSetAside(db);
   const docNames = new Map<number, string>();
   const epCache = { byId: new Map<number, string>(), byExt: new Map<string, { id: number; title: string }>() };
 
@@ -3237,7 +3266,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
           : row.target.startsWith("edge:")
             ? `sosia:edge/${edgeOf(row)}`
             : null;
-    const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, docNames, epCache);
+    const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, evHolds, aside, docNames, epCache);
     const when = name === null ? null : whenOfAccept(db, row, holds);
     return {
       id: Number(row.id),

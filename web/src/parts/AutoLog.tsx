@@ -12,7 +12,8 @@ const NARROW = "(max-width: 1099px)";
 const PAGE_LIMIT = 50;
 const VISIBLE_PASSES = 5;
 const STEP_SIZE = 50;
-const SINGLE_PRESS = /^p_[0-9a-f]{16}:1:\d+$/;
+const SINGLE_PRESS = /^p_[0-9a-f]{16}:1:\d+(?::k:[0-9,-]+)?$/;
+const attrEscape = (value: string): string => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
 const KIND_FILTERS: Array<[string, string]> = [
   ["all", "All"],
@@ -88,6 +89,7 @@ export interface AutoLogProps {
 interface LongUndoState {
   phase: "running" | "stopped";
   which: { all: true } | { pass: number } | { job: number; pass?: number };
+  scopeKey: string;
   done: number;
   total: number;
   left: number;
@@ -441,13 +443,13 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
     let remaining = Math.max(0, totalCount - done);
 
     if (useStepped) {
-      setLongUndo({ phase: "running", which, done, total: totalCount, left: remaining, press, kept });
+      setLongUndo({ phase: "running", which, scopeKey, done, total: totalCount, left: remaining, press, kept });
     }
 
     try {
       for (;;) {
         if (stopRef.current) {
-          setLongUndo({ phase: "stopped", which, done, total: totalCount, left: remaining, press, kept });
+          setLongUndo({ phase: "stopped", which, scopeKey, done, total: totalCount, left: remaining, press, kept });
           announce(AUTO_LOG_WORDS.undoStoppedLead(done, remaining));
           scheduleFocus("[data-go-on-undo]");
           await reloadCurrent(pickedJobKey);
@@ -459,14 +461,20 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
         const res = await send<AutoUndo>("POST", "/api/auto/undo", body);
         done += res.undone.length;
         if (res.press) press = res.press;
+        let freshKeptCount = 0;
         if (res.kept.length) {
-          kept = [...kept, ...res.kept];
-          setKeptLineIds((prev) => new Set([...prev, ...res.kept.map((k) => k.id)]));
+          const seenKept = new Set(kept.map((k) => k.id));
+          const freshKept = res.kept.filter((k) => !seenKept.has(k.id));
+          freshKeptCount = freshKept.length;
+          if (freshKept.length) {
+            kept = [...kept, ...freshKept];
+            setKeptLineIds((prev) => new Set([...prev, ...freshKept.map((k) => k.id)]));
+          }
         }
         remaining = res.left;
         if (press) setLastPressByScope((prev) => ({ ...prev, [scopeKey]: press! }));
 
-        if (!useStepped || remaining === 0 || (res.undone.length === 0 && res.kept.length === 0)) {
+        if (!useStepped || remaining === 0 || (res.undone.length === 0 && freshKeptCount === 0)) {
           setLongUndo(null);
           if (kept.length > 0) {
             setKeptReceipt({ undoneCount: done, kept, press });
@@ -480,11 +488,11 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
           await reloadCurrent(pickedJobKey);
           return;
         }
-        setLongUndo({ phase: "running", which, done, total: totalCount, left: remaining, press, kept });
+        setLongUndo({ phase: "running", which, scopeKey, done, total: totalCount, left: remaining, press, kept });
       }
     } catch (error) {
       const message = handleApiError(error, "Sosia could not undo just now.");
-      setLongUndo(done > 0 ? { phase: "stopped", which, done, total: totalCount, left: remaining, press, kept } : null);
+      setLongUndo(done > 0 ? { phase: "stopped", which, scopeKey, done, total: totalCount, left: remaining, press, kept } : null);
       setBulkError({
         message,
         retry: () => void runSteppedUndo(which, totalCount, scopeKey, done > 0 ? { done, press, kept } : undefined),
@@ -552,11 +560,11 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
         }
         return next;
       });
-      scheduleFocus(`[data-job-pick="${job.key}"]`);
+      scheduleFocus(`[data-job-pick="${attrEscape(job.key)}"]`);
     } else {
       setPickedJobKey(job.key);
       if (needsJobFetch) void fetchJobPage(pass.id, job.key, { kind: kindFilter });
-      scheduleFocus(`#job-h-${CSS.escape(job.key)}`);
+      scheduleFocus(`[data-job-head="${attrEscape(job.key)}"]`);
     }
   };
 
@@ -755,48 +763,51 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
     const jobScope = `job:${pass.id}:${job.jobId ?? "none"}`;
     const jobPress = lastPressByScope[jobScope];
     const headId = `job-h-${job.key}`;
+    const showHead = !(inline && (mirror || job.jobId === null));
     const body = (
       <>
-        <div className="auto-detail-head">
-          <div className={inline ? "visually-hidden" : undefined}>
-            <h3 id={headId} tabIndex={-1}>
-              {job.name}
-            </h3>
-            <p className="auto-detail-meta">
-              Pass {pass.id} · {day(pass.startedAt)} · {AUTO_LOG_WORDS.jobSub(job.count, job.minSources)}
-            </p>
-          </div>
-          {!mirror && job.jobId !== null && (
-            <div className="auto-detail-acts">
-              {allUndone ? (
-                <button
-                  type="button"
-                  className="btn mo-press"
-                  disabled={busy}
-                  data-take-again-job={job.key}
-                  onClick={() =>
-                    void runTakeAgainScope(
-                      jobPress ? { press: jobPress } : { job: job.jobId!, pass: pass.id },
-                      `[data-undo-job="${job.key}"]`,
-                    )
-                  }
-                >
-                  {AUTO_LOG_WORDS.takeJobAgain}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn mo-press"
-                  disabled={busy}
-                  data-undo-job={job.key}
-                  onClick={() => void runSteppedUndo({ job: job.jobId!, pass: pass.id }, job.inUse, jobScope)}
-                >
-                  {AUTO_LOG_WORDS.undoJob}
-                </button>
-              )}
+        {showHead && (
+          <div className="auto-detail-head">
+            <div className={inline ? "visually-hidden" : undefined}>
+              <h3 id={headId} data-job-head={job.key} tabIndex={-1}>
+                {job.name}
+              </h3>
+              <p className="auto-detail-meta">
+                Pass {pass.id} · {day(pass.startedAt)} · {AUTO_LOG_WORDS.jobSub(job.count, job.minSources)}
+              </p>
             </div>
-          )}
-        </div>
+            {!mirror && job.jobId !== null && (
+              <div className="auto-detail-acts">
+                {allUndone ? (
+                  <button
+                    type="button"
+                    className="btn mo-press"
+                    disabled={busy}
+                    data-take-again-job={job.key}
+                    onClick={() =>
+                      void runTakeAgainScope(
+                        jobPress ? { press: jobPress } : { job: job.jobId!, pass: pass.id },
+                        `[data-undo-job="${attrEscape(job.key)}"]`,
+                      )
+                    }
+                  >
+                    {AUTO_LOG_WORDS.takeJobAgain}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn mo-press"
+                    disabled={busy}
+                    data-undo-job={job.key}
+                    onClick={() => void runSteppedUndo({ job: job.jobId!, pass: pass.id }, job.inUse, jobScope)}
+                  >
+                    {AUTO_LOG_WORDS.undoJob}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {page.loading && page.lines.length === 0 ? (
           <p className="soft" role="status">
             Opening lines…
@@ -828,22 +839,7 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
 
     if (inline) {
       return (
-        <div
-          className="auto-inline-lines mo-appear"
-          data-inline-for={job.key}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              setOpenJobs((prev) => {
-                const next = new Set(prev);
-                next.delete(job.key);
-                return next;
-              });
-              scheduleFocus(`[data-job-pick="${job.key}"]`);
-            }
-          }}
-        >
+        <div className="auto-inline-lines mo-appear" data-inline-for={job.key}>
           {body}
         </div>
       );
@@ -927,7 +923,26 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
                 const isPicked = !narrow && !fewMode && picked?.job.key === job.key;
                 const isOpen = (narrow || fewMode) && openJobs.has(job.key);
                 return (
-                  <li key={job.key} className="auto-job">
+                  <li
+                    key={job.key}
+                    className="auto-job"
+                    onKeyDown={
+                      isOpen
+                        ? (e) => {
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setOpenJobs((prev) => {
+                                const next = new Set(prev);
+                                next.delete(job.key);
+                                return next;
+                              });
+                              scheduleFocus(`[data-job-pick="${attrEscape(job.key)}"]`);
+                            }
+                          }
+                        : undefined
+                    }
+                  >
                     <button
                       type="button"
                       className="auto-job-btn"
@@ -936,9 +951,12 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
                       aria-expanded={narrow || fewMode ? isOpen : undefined}
                       onClick={() => pickJob(pass, job)}
                     >
-                      <span className="auto-job-text">
+                      <span className="auto-job-text" aria-hidden="true">
                         <span className="auto-job-name">{job.name}</span>
                         <span className="auto-job-sub">{AUTO_LOG_WORDS.jobSub(job.count, job.minSources)}</span>
+                      </span>
+                      <span className="visually-hidden">
+                        {AUTO_LOG_WORDS.jobClosedLabel(job.name, job.count, job.minSources)}
                       </span>
                       <span className="auto-job-chev" aria-hidden="true">
                         <ChevronIcon />
@@ -1147,7 +1165,7 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
                   className="btn mo-press"
                   data-go-on-undo
                   onClick={() =>
-                    void runSteppedUndo(longUndo.which, longUndo.total, "all", {
+                    void runSteppedUndo(longUndo.which, longUndo.total, longUndo.scopeKey, {
                       done: longUndo.done,
                       press: longUndo.press,
                       kept: longUndo.kept,

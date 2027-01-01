@@ -148,7 +148,7 @@ describe("rt-28a route and Waiting tabs", () => {
 
     render(<Waiting onSessionEnded={() => {}} />);
     const tablist = await screen.findByRole("tablist", { name: "Waiting" });
-    const forYouTab = within(tablist).getByRole("tab", { name: /For you/ });
+    const forYouTab = within(tablist).getByRole("tab", { name: /For you, 1 waiting for your yes/ });
     const autoTab = within(tablist).getByRole("tab", { name: "Taken in automatically" });
 
     // For you counts ONLY waiting items (1), never the 14 auto lines.
@@ -164,7 +164,8 @@ describe("rt-28a route and Waiting tabs", () => {
     fireEvent.keyDown(forYouTab, { key: "ArrowRight" });
     await waitFor(() => expect(autoTab.getAttribute("aria-selected")).toBe("true"));
     expect(window.location.hash).toBe("#/waiting?tab=auto");
-    expect(await screen.findByText("Kestrel Boats")).toBeTruthy();
+    const jobBtn = await screen.findByRole("button", { name: "Kestrel Boats, 14 lines, at least 2 sources each" });
+    expect(jobBtn.textContent).toContain("14 lines · at least 2 sources each");
 
     // Home returns to For you; End jumps back to Taken in automatically.
     fireEvent.keyDown(autoTab, { key: "Home" });
@@ -178,7 +179,8 @@ describe("rt-28a AutoLog states", () => {
   it("State 1 (none): shows quiet empty state with link to Settings", async () => {
     serveWaiting(makeAutoLog({ enabled: false, totalLines: 0, totalPasses: 0, passes: [], lines: [] }));
     render(<Waiting tab="auto" onSessionEnded={() => {}} />);
-    expect(await screen.findByRole("heading", { level: 2, name: "Nothing has been taken in automatically" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 2, name: "Nothing taken in yet" })).toBeTruthy();
+    expect(screen.getByText("Nothing taken in yet. It starts after your papers are read.")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Automatic acceptance in Settings" });
     expect(link.getAttribute("href")).toBe("#/settings");
     expect(document.body.textContent).not.toMatch(/\bround\b/i);
@@ -280,7 +282,9 @@ describe("rt-28a AutoLog states", () => {
 
     const takeAgainBtn = await screen.findByRole("button", { name: "Take it in again, Lead boatbuilder" });
     await waitFor(() => expect(takeAgainBtn).toBe(document.activeElement));
-    expect(takeAgainBtn.closest("li")?.classList.contains("is-undone")).toBe(true);
+    const undoneItem = takeAgainBtn.closest("li")!;
+    expect(undoneItem.classList.contains("is-undone")).toBe(true);
+    expect(within(undoneItem).getByText("Undone.")).toBeTruthy();
 
     await userEvent.click(takeAgainBtn);
     const restoredUndo = await screen.findByRole("button", { name: "Undo Lead boatbuilder" });
@@ -523,19 +527,130 @@ describe("rt-28a AutoLog states", () => {
       "mirror",
     );
 
-    render(<Waiting tab="auto" onSessionEnded={() => {}} />);
+    const { container } = render(<Waiting tab="auto" onSessionEnded={() => {}} />);
     expect(await screen.findByText(/This twin is a copy of what GigRadar holds/)).toBeTruthy();
     expect(screen.getByText("Lead boatbuilder")).toBeTruthy();
 
-    // Zero write controls on mirror.
+    // Zero write controls and zero empty inline detail header bars on mirror.
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Take .* again/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Turn it back on" })).toBeNull();
+    expect(container.querySelectorAll(".auto-detail-head").length).toBe(0);
 
     // Sources still unfold and open in SourcePanel.
-    await userEvent.click(screen.getByRole("button", { name: /2 sources/ }));
+    await userEvent.click(screen.getByRole("button", { name: "2 sources" }));
     const openPaper = await screen.findByRole("button", { name: /resume-1\.pdf/ });
     await userEvent.click(openPaper);
     expect(await screen.findByRole("complementary", { name: "Source" })).toBeTruthy();
+  });
+
+  it("Go on after stopping a stepped pass undo preserves pass scope and deduplicates kept lines", async () => {
+    const job = makeJob({ key: "p1:e10", pass: 1, name: "Kestrel Boats", count: 120 });
+    const data = makeAutoLog({
+      totalLines: 120,
+      totalInUse: 120,
+      totalPasses: 1,
+      passes: [makePass(1, [job])],
+      lines: [makeLine({ id: 1, pass: 1, jobKey: "p1:e10", name: "Lead boatbuilder" })],
+    });
+
+    const undoPayloads: Array<Record<string, unknown>> = [];
+    const againPayloads: Array<Record<string, unknown>> = [];
+    let calls = 0;
+    let passInUse = 120;
+    const gate: { release: (() => void) | null } = { release: null };
+    const { fetch: baseFetch } = serveWaiting(() => ({
+      body: makeAutoLog({
+        ...data,
+        totalInUse: passInUse,
+        passes: [makePass(1, [makeJob({ key: "p1:e10", pass: 1, name: "Kestrel Boats", count: 120, inUse: passInUse })], { accepted: 120, inUse: passInUse })],
+      }),
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const url = new URL(String(input), "http://127.0.0.1:4000/");
+        if (url.pathname === "/api/auto/undo") {
+          calls += 1;
+          undoPayloads.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+          if (calls === 1) {
+            await new Promise<void>((resolve) => {
+              gate.release = resolve;
+            });
+            passInUse = 70;
+            const res: AutoUndo = {
+              undone: Array.from({ length: 49 }, (_, i) => i + 2),
+              kept: [{ id: 1, name: "Lead boatbuilder", reason: "You said yes to it." }],
+              left: 70,
+              press: "p_1111111111111111:49:2-50:k:1",
+              stopped: true,
+            };
+            return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
+          passInUse = 1;
+          const res: AutoUndo = {
+            undone: Array.from({ length: 70 }, (_, i) => i + 51),
+            kept: [{ id: 1, name: "Lead boatbuilder", reason: "You said yes to it." }],
+            left: 0,
+            press: "p_1111111111111111:119:2-120:k:1",
+            stopped: false,
+          };
+          return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (url.pathname === "/api/auto/again") {
+          againPayloads.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+          return new Response(JSON.stringify({ taken: 119, leftOut: [], left: [], stopped: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    render(<Waiting tab="auto" onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo this pass" }));
+
+    await waitFor(() => expect(calls).toBe(1));
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    gate.release?.();
+
+    const goOnBtn = await screen.findByRole("button", { name: "Go on (70 left)" });
+    await userEvent.click(goOnBtn);
+
+    // Kept receipt deduplicates id=1 (1 stayed, not 2) and preserves pass scope!
+    expect(await screen.findByRole("heading", { level: 3, name: "119 undone. 1 stayed, because you worked on it." })).toBeTruthy();
+    expect(undoPayloads).toEqual([
+      { pass: 1, limit: 50 },
+      { pass: 1, limit: 50, press: "p_1111111111111111:49:2-50:k:1" },
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Take the 119 in again" }));
+    await waitFor(() => expect(againPayloads).toEqual([{ press: "p_1111111111111111:119:2-120:k:1" }]));
+  });
+
+  it("Escape immediately from an open job button closes the inline job and restores focus to it", async () => {
+    const job = makeJob({ key: "p1:e10", pass: 1, name: "Kestrel Boats", count: 2 });
+    const data = makeAutoLog({
+      totalLines: 2,
+      totalInUse: 2,
+      totalPasses: 1,
+      passes: [makePass(1, [job])],
+      lines: [
+        makeLine({ id: 1, pass: 1, jobKey: "p1:e10", name: "Lead boatbuilder" }),
+        makeLine({ id: 2, pass: 1, jobKey: "p1:e10", name: "Spar lamination" }),
+      ],
+    });
+    serveWaiting(data);
+
+    render(<Waiting tab="auto" onSessionEnded={() => {}} />);
+    const jobBtn = await screen.findByRole("button", { name: "Kestrel Boats, 2 lines, at least 2 sources each" });
+    expect(jobBtn.getAttribute("aria-expanded")).toBe("true");
+    jobBtn.focus();
+    fireEvent.keyDown(jobBtn, { key: "Escape" });
+
+    await waitFor(() => expect(jobBtn.getAttribute("aria-expanded")).toBe("false"));
+    expect(jobBtn).toBe(document.activeElement);
+    expect(screen.queryByText("Lead boatbuilder")).toBeNull();
   });
 });

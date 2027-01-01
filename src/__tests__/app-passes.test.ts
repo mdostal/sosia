@@ -16,9 +16,11 @@ import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
 import { PASSES_OPEN } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
+import { addCareerEvidence } from "../graph/index.ts";
+import { holdEvidence } from "../held.ts";
 import { openTwin, twinDbPath } from "../home.ts";
 import { holdPaper } from "../paper-hold.ts";
-import { addDocument, refuse, sayYesToFact, suggest } from "../record.ts";
+import { addDocument, refuse, sayYesToFact, suggest, write } from "../record.ts";
 
 const HOST = "example-passes.example.test";
 
@@ -418,5 +420,106 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     expect(onRes.json.enabled).toBe(true);
     const logOn = await app.here("GET", "/api/auto", { key: app.key });
     expect(logOn.json.offSince).toBeNull();
+  });
+
+  it("hides piece_copy, quoting held_evidence, and set-aside passages from GET /api/auto on a mixed active line", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const d1 = addDocument(app.home, { name: "free-a.txt", text: "Glaze Rack built at Quill Kilns." });
+    const d2 = addDocument(app.home, { name: "free-b.txt", text: "Glaze Rack maintained at Quill Kilns." });
+    const secretLine = "Confidential clinic note about amberglaze treatment on every second bowl.";
+    const heldDoc = addDocument(app.home, { name: "private-clinic.txt", text: secretLine });
+    const change = { do: "fact" as const, kind: "project" as const, name: "Glaze Rack", employer: "Quill Kilns" };
+    expect(suggest(app.home, { source: `${d1.link}#line=1`, change, passage: "Glaze Rack built at Quill Kilns." })).toBe("added");
+    expect(suggest(app.home, { source: `${d2.link}#line=1`, change, passage: "Glaze Rack maintained at Quill Kilns." })).toBe("added");
+
+    const ran = await app.here("POST", "/api/auto/run", { key: app.key, body: { level: "careful" } });
+    expect(ran.status).toBe(200);
+    expect(ran.json.taken).toBe(1);
+
+    const before = await app.here("GET", "/api/auto", { key: app.key });
+    const line = before.json.lines.find((l: any) => l.name === "Glaze Rack");
+    const nodeId = Number(line.link.slice("sosia:fact/".length));
+
+    write(app.home, (db) => {
+      const on = { db, now: "2026-07-01T10:00:00.000Z" };
+      const origHeld = addCareerEvidence({ nodeId }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Held original HELD_COPY_SECRET" }, on);
+      const copied = addCareerEvidence({ nodeId }, { sourceKind: "document", source: `${d1.link}#line=1`, passage: "Copied passage HELD_COPY_SECRET" }, on);
+      db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(copied.id, origHeld.id);
+      addCareerEvidence({ nodeId }, { sourceKind: "document", source: "letter", passage: `Quoted here: ${secretLine}` }, on);
+      const setAsideEv = addCareerEvidence({ nodeId }, { sourceKind: "document", source: `${d2.link}#line=1`, passage: "Retired passage SET_ASIDE_SECRET" }, on);
+      db.prepare("INSERT OR IGNORE INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, 1, ?)").run(setAsideEv.id, "2026-07-01T10:00:00.000Z");
+    });
+    holdPaper(app.home, heldDoc.id);
+    write(app.home, (db) => {
+      holdEvidence(db);
+    });
+
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    const mixedLine = res.json.lines.find((l: any) => l.name === "Glaze Rack");
+    expect(mixedLine).toBeTruthy();
+    expect(mixedLine.sourcesList.length).toBeGreaterThanOrEqual(2);
+    const serialized = JSON.stringify(res.json);
+    expect(serialized).not.toContain("HELD_COPY_SECRET");
+    expect(serialized).not.toContain("amberglaze");
+    expect(serialized).not.toContain("SET_ASIDE_SECRET");
+  });
+
+  it("advances stepped POST /api/auto/undo past >= limit kept lines without looping or duplicating kept receipts", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
+    const d1 = addDocument(app.home, { name: "step-1.txt", text: names.map((n) => `${n} at Gullwing Ferries.`).join("\n") });
+    const d2 = addDocument(app.home, { name: "step-2.txt", text: names.map((n) => `${n} confirmed at Gullwing Ferries.`).join("\n") });
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i]!;
+      const change = { do: "fact" as const, kind: "project" as const, name, employer: "Gullwing Ferries" };
+      expect(suggest(app.home, { source: `${d1.link}#line=${i + 1}`, change, passage: `${name} at Gullwing Ferries.` })).toBe("added");
+      expect(suggest(app.home, { source: `${d2.link}#line=${i + 1}`, change, passage: `${name} confirmed at Gullwing Ferries.` })).toBe("added");
+    }
+
+    const ran = await app.here("POST", "/api/auto/run", { key: app.key, body: { level: "careful" } });
+    expect(ran.status).toBe(200);
+    expect(ran.json.taken).toBe(6);
+
+    // Confirm the 3 newest lines (front of orderedPrimary because chosen orders id DESC).
+    const log = await app.here("GET", "/api/auto", { key: app.key });
+    const newestThree = log.json.lines.slice(0, 3);
+    for (const line of newestThree) {
+      sayYesToFact(app.home, Number(line.link.slice("sosia:fact/".length)));
+    }
+
+    let press: string | undefined;
+    const lefts: number[] = [];
+    const keptIds: number[] = [];
+    const undoneIds: number[] = [];
+    let steps = 0;
+    for (;;) {
+      steps += 1;
+      expect(steps).toBeLessThanOrEqual(10);
+      const res = await app.here("POST", "/api/auto/undo", {
+        key: app.key,
+        body: { all: true, limit: 2, ...(press ? { press } : {}) },
+      });
+      expect(res.status).toBe(200);
+      press = res.json.press;
+      lefts.push(res.json.left);
+      keptIds.push(...res.json.kept.map((k: any) => k.id));
+      undoneIds.push(...res.json.undone);
+      if (res.json.left === 0) {
+        expect(res.json.stopped).toBe(false);
+        break;
+      }
+      expect(res.json.stopped).toBe(true);
+    }
+
+    expect(lefts).toEqual([4, 2, 0]);
+    expect(keptIds).toHaveLength(3);
+    expect(new Set(keptIds).size).toBe(3);
+    expect(undoneIds).toHaveLength(3);
+
+    const again = await app.here("POST", "/api/auto/again", { key: app.key, body: { press } });
+    expect(again.status).toBe(200);
+    expect(again.json.taken).toBe(3);
+    expect(again.json.leftOut).toEqual([]);
   });
 });

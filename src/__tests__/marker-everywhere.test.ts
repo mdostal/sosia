@@ -278,6 +278,15 @@ function readFrom(home: string, source: string, recording: number | null): void 
     const keptProject = upsertCareerNode({ kind: "project", name: "Stoneware kiln", attributes: { life: "work" } }, on);
     addCareerEvidence({ nodeId: keptProject.id }, from, on);
     db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', ?, 1, '[]', '[]', 1, ?, 'active')").run(passId, `node:${keptProject.id}`, NOW);
+    // Active auto-accepted line backed by an unheld source PLUS a piece_copy and a quoting held_evidence row (Finding 1 regression).
+    const mixedProject = upsertCareerNode({ kind: "project", name: "Glaze Rack", attributes: { life: "work" } }, on);
+    addCareerEvidence({ nodeId: mixedProject.id }, { sourceKind: "document", source: `${cv}#line=1`, passage: "Glaze Rack at Quill Kilns" }, on);
+    const mixedCopied = addCareerEvidence({ nodeId: mixedProject.id }, { sourceKind: "document", source: `${cv}#line=1`, passage: `Mixed copy ${MARKER}` }, on);
+    db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(mixedCopied.id, potterEv.id);
+    if (here?.body || recording === null) {
+      addCareerEvidence({ nodeId: mixedProject.id }, { sourceKind: "document", source: "letter", passage: `Mixed quote: ${SAID}, again.` }, on);
+    }
+    db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', ?, 1, '[]', '[]', 2, ?, 'active')").run(passId, `node:${mixedProject.id}`, NOW);
     waits("skill", { do: "fact", kind: "skill", name: `${MARKER} firing` });
     waits("tie", { do: "tie", kind: "skill", name: `${MARKER} glazing`, to: { kind: "role", name: "Potter", employer: "Quill Kilns" } });
     // One that a free source says too, and one that a free source denies.

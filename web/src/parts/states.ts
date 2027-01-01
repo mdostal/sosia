@@ -263,10 +263,10 @@ export const AUTO_LOG_WORDS = {
   lead: "A quiet record of what Sosia took in because your sources agree. Nothing here asks for your yes, and nothing here counts as your yes.",
   settingsLink: "Settings",
   settingsFullLink: "Automatic acceptance in Settings",
-  emptyHeading: "Nothing has been taken in automatically",
-  emptyBody:
-    "When automatic acceptance is on and your papers agree, lines Sosia took in show up here, pass by pass. Everything stays undoable, one line, one job, one pass, or all of them.",
-  emptySub: "Until you turn it on, everything waits for your yes under For you.",
+  emptyHeading: "Nothing taken in yet",
+  emptyBody: "Nothing taken in yet. It starts after your papers are read.",
+  emptySub:
+    "When your sources agree, lines taken in automatically appear here so you can inspect or undo them at any time. None of it counts as your yes.",
   offNote: "No new passes run while it is off. Everything already taken in stays here, and stays undoable.",
   turnOn: "Turn it back on",
   disputed: (n: number): string =>
@@ -305,7 +305,7 @@ export const AUTO_LOG_WORDS = {
   againHeading: (taken: number, leftOut: number): string =>
     `${taken.toLocaleString("en")} taken in again. ${leftOut.toLocaleString("en")} left out.`,
   againBody: "These were left out because something changed since the pass:",
-  undone: "Undone",
+  undone: "Undone.",
   oneSourceNow: "rests on one source now",
   heldLine: "A line from a held source",
   heldUndoneNote: "Undone — from a held source",
@@ -318,7 +318,7 @@ export const AUTO_LOG_WORDS = {
   showMoreLines: "Show more",
   earlierPasses: (n: number): string => `Earlier passes (${n.toLocaleString("en")} more)`,
   jobSub: (count: number, minSources: number): string =>
-    `${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"} · ${minSources >= 2 ? `from ${minSources} or more sources` : "from 1 or more sources"}`,
+    `${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"} · ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
   jobClosedLabel: (name: string, count: number, minSources: number): string =>
-    `${name}, ${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}, ${minSources >= 2 ? `${minSources} or more sources` : "1 or more sources"}`,
+    `${name}, ${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}, ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
 };

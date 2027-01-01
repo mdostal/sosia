@@ -575,6 +575,53 @@ describe("AC 8 (S4): 1,000-line undo speed, progress, stop at 400 with left 600 
     expect(distinctPresses).toEqual([{ press: part2.press }]);
     expect(liveFacts()).toEqual([]);
   }, 30_000);
+
+  it("stepped undo with limit advances past >= limit kept lines without looping or duplicating kept receipts", async () => {
+    for (let i = 1; i <= 6; i++) {
+      twoFactPapers({ do: "fact", kind: "project", name: `Stepped Project ${i}`, employer: "Gullwing Ferries" }, `stepped-${i}`);
+    }
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(6);
+
+    // Owner confirms the 3 newest lines (highest accept ids, which sit at the front of orderedPrimary).
+    const accepts = rows("SELECT id, target FROM auto_accepts WHERE state = 'active' ORDER BY id DESC") as Array<{ id: number; target: string }>;
+    const confirmedAcceptIds = accepts.slice(0, 3).map((r) => Number(r.id));
+    for (const row of accepts.slice(0, 3)) {
+      sayYesToFact(home, Number(row.target.slice("node:".length)), { now: T1 });
+    }
+
+    let press: string | undefined;
+    const lefts: number[] = [];
+    const keptIds: number[] = [];
+    const undoneIds: number[] = [];
+    let steps = 0;
+    for (;;) {
+      steps += 1;
+      expect(steps).toBeLessThanOrEqual(10);
+      const res = await undoAuto(home, { all: true }, { limit: 2, ...(press ? { press } : {}), ...OPEN });
+      press = res.press;
+      lefts.push(res.left);
+      keptIds.push(...res.kept.map((k) => k.id));
+      undoneIds.push(...res.undone);
+      if (res.left === 0) {
+        expect(res.stopped).toBe(false);
+        break;
+      }
+      expect(res.stopped).toBe(true);
+    }
+
+    expect(lefts).toEqual([4, 2, 0]);
+    expect(keptIds).toEqual(confirmedAcceptIds);
+    expect(new Set(keptIds).size).toBe(3);
+    expect(undoneIds).toHaveLength(3);
+    expect(rows("SELECT count(*) AS n FROM auto_accepts WHERE state = 'undone'")[0]!.n).toBe(3);
+    expect(rows("SELECT count(*) AS n FROM auto_accepts WHERE state = 'active'")[0]!.n).toBe(3);
+
+    // Taking in again by the final press restores the 3 undone lines cleanly.
+    const again = await takeAgain(home, press!, { now: T2, ...OPEN });
+    expect(again.taken).toBe(3);
+    expect(again.leftOut).toEqual([]);
+  });
 });
 
 describe("AC 9: GigRadar undo removes only the pass's sources and takenIn mark", () => {
