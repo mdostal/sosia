@@ -1,0 +1,126 @@
+<!-- screen: Add | Add -->
+<style>
+.dz{display:flex;justify-content:space-between;align-items:center;gap:24px;margin-top:20px;padding:24px;background:var(--you-field);color:var(--on-you-field);border:2px solid var(--on-you);border-radius:var(--radius-large)}.dz .btn{background:var(--lift);color:var(--ink);border-color:var(--ink);white-space:nowrap}
+.ways{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:24px;margin:16px 0 8px}.ways a{color:var(--ink);text-decoration:none;min-height:44px}.ways b{text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px}.ways span{display:block;margin-top:4px;color:var(--soft)}
+main>div>section{margin-top:36px}main h2+ul{margin-top:10px}main h2+p{margin:4px 0 12px;max-width:68ch}
+@media(max-width:1000px){.ways{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.dz{display:block;padding:18px}.dz .btn{margin-top:14px}.ways{grid-template-columns:minmax(0,1fr);gap:6px}main>div>section{margin-top:28px}}
+</style>
+<main><div id="page"></div></main>
+<script>
+// ?state=<see Data.STATES>  &list=goes|held|close|failed  &site=<see Data.SITES>  &live=1 (papers get done, one every 0.9 s)  &fail=1 (the next press is not kept)
+// To see what happens by itself, from the console: comes("limit"), comes("signed_out"), comes("offline"), comes("model_down"), comes("other"), comes("no_model").
+const $ = (q) => document.querySelector(q), LIVE = 900, REST = 400, copy = (x) => JSON.parse(JSON.stringify(x));
+let { r, list: papers } = Data.get(ask.get("state") ?? "before"), fails = ask.get("fail") === "1", timer = 0, live = false, faded = false;
+const of = (id) => papers.find((p) => p.id === id), isHeld = (p) => Hold.held(p.h), mirror = r.state === "mirror", first = papers.filter(isHeld);
+let list = null, kept = {}, shown = 10, fresh = 99999, sought = "", site = null, siteOpen = false, siteNew = false, opener = null, loud = null;
+const now = new Map(), rest = new Map(); let calm = 0;
+
+/** Changes what is there into `html` and leaves alone what is the same: the focus, what was typed and what is being read stay, and nothing fades twice. */
+const key = (n) => n.nodeType === 1 ? n.id || n.dataset.k || n.dataset.row || n.nodeName : "#";
+const morph = (old, next) => { for (const a of [...old.attributes]) if (!next.hasAttribute(a.name) && !(a.name === "style" && old.dataset.room)) old.removeAttribute(a.name); for (const a of next.attributes) if (old.getAttribute(a.name) !== a.value && !(a.name === "value" && old.nodeName === "INPUT")) old.setAttribute(a.name, a.value); if (old.type === "checkbox") old.checked = next.checked; kids(old, next); };
+const kids = (old, next) => { let at = old.firstChild; for (const n of [...next.childNodes]) { let m = at; while (m && (m.nodeType !== n.nodeType || key(m) !== key(n))) m = m.nextSibling; if (!m) { old.insertBefore(n, at); continue; } while (at !== m) { const gone = at; at = at.nextSibling; gone.remove(); } at = m.nextSibling; if (m.nodeType === 1) morph(m, n); else if (m.data !== n.data) m.data = n.data; } while (at) { const gone = at; at = at.nextSibling; gone.remove(); } };
+const put = (box, html) => { const t = document.createElement("template"); t.innerHTML = `<div>${html}</div>`; kids(box, t.content.firstChild); };
+
+const WAYS = [["Just talk", "Tell a story. Your twin listens."], ["Paste text", "A document, or a transcript of a talk."], ["Add a web page", "One of your own public pages, by its address."], ["Answer questions", "What waits for your yes or no."], ["Connect", "Other programs, if you have them."]];
+// The box, the ways and the last parts are as today; the held list is that of career-hold.
+$("#page").innerHTML = `<h1>Give your twin something to learn from</h1><div class="dz"><div><h2>Drop files here</h2><p style="margin:0">Papers, talks, notes, documents, transcripts, a LinkedIn export.</p></div><button type="button" class="btn">Choose files</button></div>
+<div class="ways">${WAYS.map(([a, b]) => `<a href="#"${a === "Add a web page" ? ' id="one-page"' : ""}><b>${a}</b><span>${b}</span></a>`).join("")}</div>
+<section class="rp" id="read" aria-labelledby="read-h"><h2 id="read-h">Read my papers</h2><div class="rp-two"><div class="now" id="card"></div><div class="in" id="in"></div></div><div id="under"></div></section>
+<section class="heldlist" id="heldpart"></section>
+<section><h2>Sound and video</h2><p class="soft">Writing out recordings is set up on this computer.</p></section>
+<section><h2>Added lately</h2><p class="soft">As today, with Hold this paper on each line.</p></section>`;
+$("#main").insertAdjacentHTML("afterend", '<p class="vh" role="status" id="says"></p><p class="vh" role="alert" id="fails"></p>');
+const say = (t) => { $("#says").textContent = t; }, alarm = (t) => { $("#fails").textContent = t; };
+const heldPart = () => mirror ? "<h2>Held papers</h2><p>This twin is a copy of what GigRadar holds, so no paper can be held here.</p>" : `<h2 id="held">Held papers${r.held ? `, ${r.held}` : ""}</h2>${first.length ? `<p class="soft sm" id="does">${Hold.DOES}</p><ul class="held-rows" aria-labelledby="held">${first.map((p) => `<li class="f" data-row="h-${p.id}"><b><a class="src" href="#">${esc(p.name)}</a></b><span class="st${loud === `h-${p.id}` ? " mo-appear" : ""}">${isHeld(p) ? Hold.why(p.h) : Hold.BACK}</span><span class="do">${Hold.button(p, p.h, now.get(p.id), { about: "does" })}</span>${now.get(p.id) === `failed h-${p.id}` ? Hold.notSaved(p, p.h) : ""}</li>`).join("")}</ul>` : `<p>${r.held ? "What you hold now stands here when you open Add again." : "None is held. Hold one on its line under Added lately, or when you open it."}</p>`}`;
+
+// ---- The lists
+const going = (p) => !p.done && !isHeld(p) && p.h.state !== "not_looked_at" && (!p.close || p.too), doing = () => (r.state === "going" ? papers.find(going) : null);
+const LISTS = { goes: () => papers.filter((p) => (r.after ? going(p) : (going(p) || p.done) && !p.failed && !isHeld(p))), held: () => papers.filter(isHeld), close: () => papers.filter((p) => p.close && !p.too && !p.done && !isHeld(p)), failed: () => papers.filter((p) => p.failed) };
+const NAMES = { goes: () => (r.state === "done" || r.state === "pass" ? "Read" : r.n ? "Read or going" : r.nobody ? "Would go" : "Going"), held: () => "Held", close: () => "Close versions", failed: () => "Could not be read" };
+const number = (k) => ({ goes: r.all - (r.after ? 0 : r.failed), held: r.held, close: r.close, failed: r.failed })[k];
+const goesTo = (h) => r.nobody && !Hold.held(h) && h.state === "free" ? "<b>Would go to the one you choose.</b>" : Hold.does(h).replace("Does not go to your Claude", r.nobody ? "Does not go" : "Does not go to your Claude").replace("your Claude", Reading.who(r));
+const says = (p) => list === "failed" ? (p.failed ? Data.WHY[p.name] : "Goes again.") : isHeld(p) ? goesTo(p.h) : p.done ? "Read." : p.close && !p.too ? `<b>Offered, not read.</b> Close to ${esc(p.close)}, which is longer.` : p === doing() ? "<b>Being read now.</b>" : goesTo(p.h);
+const swap = (p, what, words) => `<button type="button" class="lk mo-press" data-${what}="${p.id}">${words}<span class="vh">: ${esc(p.name)}</span></button>`;
+const act = (p) => list === "failed" ? "" : p.close && !isHeld(p) ? (p.done ? "" : p.too ? swap(p, "leave", "Leave it out") : swap(p, "too", "Read this one too")) : Hold.button(p, p.h, null, { about: "does-l" });
+const line = (p, i) => `<li class="f" data-row="${p.id}"><b>${esc(p.name)}<small>${Data.one[p.kind]}</small></b><span class="st${loud === p.id || i >= fresh ? " mo-appear" : ""}">${says(p)}</span><span class="do">${act(p)}</span>${now.get(p.id) === `failed ${p.id}` ? Hold.notSaved(p, p.h) : ""}</li>`;
+const hits = () => kept[list].map(of).filter((p) => p && p.name.toLowerCase().includes(sought.toLowerCase()));
+const rows = () => { const h = hits(); return h.length ? `<ul class="rows" data-k="rows-${list}" aria-label="${esc(NAMES[list]())}">${h.slice(0, shown).map(line).join("")}</ul>${h.length > 10 ? `<div class="more">${shown < h.length ? `<button type="button" class="btn" data-more>Show ${Math.min(10, h.length - shown)} more</button>` : ""}<span>${Math.min(shown, h.length)} of ${h.length} shown</span></div>` : ""}` : `<p>${sought ? `No paper here has “${esc(sought)}” in its name.` : "None."}</p>`; };
+const ABOUT = { goes: () => `The text of these ${r.state === "done" || r.state === "pass" ? `went to ${Reading.who(r)}` : r.nobody ? "would go to the one you choose" : `goes to ${Reading.who(r)}`}. A paper you hold is not read and not searched, and nothing from it is shown or used.`, held: () => `These never go to ${r.nobody ? "anybody" : Reading.who(r)}. Let one go, and it can be read.`, close: () => "They say nearly the same as a longer paper, so reading them costs time and proves nothing new.", failed: () => "They are on file as before." };
+const tabs = () => `<div class="tabs" role="group" aria-label="Which papers">${["goes", "held", "close", "failed"].filter((k) => k === list || k === "goes" || k === "held" || kept[k] || number(k)).map((k) => { const t = `${NAMES[k]()}, ${number(k)}`; return `<button type="button" class="mo-press" data-tab="${k}" data-k="tab-${k}" aria-pressed="${k === list}"><span class="w" data-w="${t}">${t}</span></button>`; }).join("")}</div>`;
+const listPart = () => `<div class="under" data-k="under-list"><div class="head"><h3 id="under-h" tabindex="-1">Which papers are read</h3><button type="button" class="btn" data-shut>Close</button></div><div id="tabs">${tabs()}</div><p class="soft sm" id="does-l">${ABOUT[list]()}</p>${list === "failed" && r.failed && r.state !== "going" ? `<div class="do1" data-k="again" style="margin:4px 0 14px"><button type="button" class="btn mo-press" data-do="retry">Read ${r.failed === 1 ? "this one" : `these ${r.failed}`} again</button></div>` : ""}${kept[list].length > 10 ? `<label class="find" data-k="find-${list}">Find a paper by its name<input class="field" type="search" id="find" value="${esc(sought)}" autocomplete="off"></label>` : ""}<div id="rows">${rows()}</div></div>`;
+const sitePart = () => `<div class="under" data-k="under-site">${Site.view(site)}</div>`;
+
+/** Everything from the same numbers. What is in view stays where it is: the pressed line, or what has the focus, or what stands in the middle of the window. */
+const draw = ({ hold = null, jump = false } = {}) => { Data.count(r, papers); r.doc = doing()?.name ?? ""; const was = r.state; Data.later(r, papers); if (was !== r.state) faded = true; r.siteSays = site && !siteOpen ? Site.says(site) : "";
+  const inView = (e) => { const b = e?.getBoundingClientRect(); return b && b.height && b.bottom > 0 && b.top < innerHeight; }, fixed = (e) => e?.closest(".stopbar, .bar, .take") && getComputedStyle(e.closest(".stopbar, .bar, .take")).position !== "static", a = document.activeElement;
+  const mid = hold ?? (a?.closest("main") && a.id !== "main" && inView(a) && !fixed(a) ? a : document.elementsFromPoint(innerWidth / 2, innerHeight / 2).find((e) => e.closest("main") && !["main", "page"].includes(e.id) && !fixed(e))), top = mid?.getBoundingClientRect().top;
+  const live1 = live && r.state !== "before", c = $("#card"), bar = c.querySelector(".gone progress")?.max; put(c, Reading.card(r, { fade: faded, live: live1 })); if (bar && bar !== r.all) c.classList.add("still"); // another total: the bar is at its new place at once
+  put($("#in"), Reading.kinds(r)); if (r.state !== "empty") put($("#heldpart"), heldPart());
+  const had = $("#under").firstElementChild?.dataset.k; put($("#under"), list ? listPart() : siteOpen ? sitePart() : ""); const u = $("#under").firstElementChild; if (u && u.dataset.k !== had && !jump) for (const e of u.children) if (!e.matches(".head, form") && !e.querySelector("[tabindex]") && !e.matches("[tabindex]")) e.classList.add("mo-appear");
+  for (const b of document.querySelectorAll("[data-list]")) b.setAttribute("aria-expanded", String(b.dataset.list === list)); $("[data-site]")?.setAttribute("aria-expanded", String(siteOpen));
+  if (c.matches(".still")) { void c.offsetWidth; requestAnimationFrame(() => c.classList.remove("still")); }
+  if (top !== undefined && mid.isConnected && !jump) { const d = mid.getBoundingClientRect().top - top; if (Math.abs(d) > 1) scrollBy(0, d); } faded = false; loud = null; fresh = 99999; };
+const focus = (e, top = false) => { e = typeof e === "string" ? $(e) : e; if (!e) return; e.focus({ preventScroll: true }); (top && e.closest(".head") || e).scrollIntoView({ block: "nearest" }); calm = performance.now() + REST; };
+const openList = (k, from) => { if (k !== list) { shown = 10; sought = ""; } if (siteOpen) siteOpen = false; list = k; kept[k] = LISTS[k]().map((p) => p.id); opener = from ?? opener; };
+const shut = () => { const back = opener; list = null; siteOpen = false; kept = {}; if (site && ["ask", "notype", "away", "unreached", "notext", "mirror"].includes(site.state) || site?.state === "done") site = null; draw(); focus($(back) ?? $("#now")); };
+
+// ---- Holding, and the close versions
+const resting = (id) => performance.now() < (rest.get(id) ?? 0), rested = (id) => rest.set(id, performance.now() + REST);
+const held = (id, where) => { if (resting(id)) return; rested(id); const p = of(id), was = isHeld(p); alarm("");
+  if (fails) { fails = false; now.set(id, `failed ${where}`); draw(); $(`[data-row="${where}"] .nosave`).scrollIntoView({ block: "nearest" }); alarm(Hold.said(p, p.h, "failed")); return; }
+  p.h = was ? { state: "free", by: null, reason: null } : { state: "held", by: "owner", reason: "owner" }; now.set(id, was ? "free" : "held"); loud = where; const li = $(`[data-row="${where}"]`); room(li); draw({ hold: li }); focusIn(li); say(`${Hold.said(p, p.h, now.get(id))}${r.nobody || ["done", "pass"].includes(r.state) ? "" : ` ${Reading.s(r.left, "paper goes", "papers go")} to ${Reading.who(r)}.`}`); };
+const room = (li) => { li.dataset.room = "1"; li.style.minHeight = `${li.getBoundingClientRect().height}px`; }, focusIn = (li) => { const b = li.querySelector(".do button"); if (document.activeElement !== b) b?.focus({ preventScroll: true }); };
+const too = (id, on) => { if (resting(id)) return; rested(id); const p = of(id), li = $(`[data-row="${id}"]`); p.too = on; loud = id; room(li); draw({ hold: li }); focusIn(li); say(on ? `${p.name} goes with the ${r.after ? "next reading" : "others"}.` : `${p.name} is left out.`); };
+
+// ---- The reading
+const phone = () => { const b = $(".stopbar"); return b && getComputedStyle(b).position === "fixed"; };
+/** Another state. If the focus was in the card it stays on the button there, or goes to the title; elsewhere it stays where it is. */
+const change = (next, { mine = false } = {}) => { const inCard = mine || $("#card").contains(document.activeElement); Object.assign(r, next); faded = true; if (list === "failed" && r.state === "going") { list = null; } draw(); if (list) { kept[list] = [...new Set([...kept[list], ...LISTS[list]().map((p) => p.id)])]; draw(); }
+  if (inCard) { const b = $("#card .do1 .btn"), seen = b && getComputedStyle(b.closest(".do1")).display !== "none"; if (seen && mine) { b.focus({ preventScroll: true }); if (!phone()) b.scrollIntoView({ block: "nearest" }); } else if (seen && phone()) b.focus({ preventScroll: true }); else focus("#now"); calm = performance.now() + REST; }
+  say(Reading.said(r)); };
+const stopTimer = () => { clearInterval(timer); timer = 0; }, run = () => { stopTimer(); live = true; timer = setInterval(tick, LIVE); };
+/** What happens by itself: the limit, a lost connection. */
+const comes = (state) => { stopTimer(); live = true; change({ state, next: "15:10", nobody: state === "no_model", restarted: false, trouble: null, who: state === "model_down" ? "the model on this computer" : r.who, stopped: "The key was refused. Check that it is whole and still valid, or make a new one." }); };
+const tick = () => { if (r.state !== "going") return; const p = doing(), tenth = Math.floor((10 * r.n) / r.all); if (p) p.done = true; Data.count(r, papers); if (r.n >= 5) r.msPerPaper ??= 77000; const f = r.found ?? { jobs: 0, tech: 0 }; r.found = { jobs: Math.min(9, r.n % 6 === 1 ? f.jobs + 1 : f.jobs), tech: Math.min(63, f.tech + (r.n % 2) * 2) };
+  if (!r.left) { stopTimer(); change({ state: "pass" }); setTimeout(() => { if (r.state === "pass") change({ state: "done", receipt: r.n > 100 ? [214, 5, 180] : [9, 0, 4] }); }, LIVE); return; }
+  draw(); if (Math.floor((10 * r.n) / r.all) > tenth && r.all > 9) say(`Paper ${r.n + 1} of ${r.all}.`); };
+const go = (what) => { alarm("");
+  if (what === "again") { ({ r, list: papers } = Data.get("before")); draw(); return focus("#now"); }
+  if (what === "see") { live = false; draw(); $("#read").scrollIntoView({ block: "start" }); $("#now").focus({ preventScroll: true }); return; }
+  if (what === "retry") { for (const p of papers) if (p.failed) p.done = p.failed = false; r.base = papers.filter((p) => p.done).length; list = null; what = "start"; r.after = false; }
+  if (what === "start") { if (fails) { fails = false; r.trouble = "start"; draw(); alarm("The reading did not start. Nothing was sent, and nothing was changed."); return focus('[data-do="start"]'); } if (r.after) { for (const p of papers) p.failed = false; r.msPerPaper = null; r.found = null; } live = true; change({ state: "going", trouble: null, restarted: false, after: false }, { mine: true }); return run(); }
+  if (what === "stop") { if (fails) { fails = false; r.trouble = "stop"; draw(); return alarm("Not stopped. It is still reading. Press Stop again."); } stopTimer(); live = true; change({ state: "stopped", byOwner: true, trouble: null, restarted: false }, { mine: true }); } };
+
+// ---- The website. It goes on while this part is closed; the line "Your website" says how far it is.
+let siteTimer = 0; const at = () => { const a = document.activeElement; return siteOpen && ($("#under").contains(a) || a === document.body); };
+const show = (w, to = "#under-h", mine = false) => { const here = mine || at(); site = w; draw(); if (siteOpen && here) focus(to, true); };
+const openSite = () => { opener = "[data-site]"; list = null; siteOpen = true; const going = site && site.state !== "ask"; if (!site) site = copy(mirror ? Data.SITES.mirror : Data.SITES.ask); draw(); focus(going ? ($("#site-now") ? "#site-now" : "#under-h") : ".under .field", true); if (!$(".under .field") && !going) focus("#under-h", true); };
+const find = (typed) => { clearTimeout(siteTimer); if (!/^https:\/\/[^.\s]+\.\S+/.test(typed)) { show({ ...Data.SITES.notype, typed }, ".under .field", true); return alarm("That is no address of a website."); } alarm(""); show(copy(Data.SITES.looking), "#site-now", true); siteTimer = setTimeout(() => { if (site?.state !== "looking") return; const w = copy(Data.SITES.had); w.pages.forEach((p, i) => { if (taken.has(p.url)) Object.assign(p, { had: true, on: false }); }); show(w); say(`${w.pages.length} pages found on ${w.host}.`); }, 1500); };
+const taken = new Set(), add = (p) => { taken.add(p.url); const name = p.url.replace("https://", ""); if (!of(Data.page(name, "site").id)) papers.push(Data.page(name, "site")); };
+const takeThem = () => { const picked = site.pages.filter((p) => p.on), n = picked.length; if (!n) return say("Tick the pages you want."); show({ ...copy(Data.SITES.taking), at: 1, of: n }, "#site-now", true);
+  const step = () => { if (site?.state !== "taking") return; if (++site.at <= n) { draw(); siteTimer = setTimeout(step, 180); return; } const bad = n > 1 && picked.some((p) => p.title === "Teaching") ? copy(Data.MISS) : []; for (const p of picked) if (!bad.some((b) => b.url === p.url)) add(p); show({ ...Data.SITES.taken, state: "done", taken: n - bad.length, missed: bad }, "#site-now"); say(`${n - bad.length} taken.${bad.length ? ` ${bad.length} could not be read.` : ""}`); }; siteTimer = setTimeout(step, 180); };
+
+document.addEventListener("keydown", (e) => { if (["Enter", " "].includes(e.key) && (e.repeat || performance.now() < calm) && e.target.closest("button, input, a") && e.target.type !== "checkbox" && !(e.key === " " && e.target.matches("input"))) return e.preventDefault();
+  if (e.key !== "Escape" || !(list || siteOpen) || !$("#under").contains(e.target)) return; if (e.target.id === "find" && e.target.value) { e.preventDefault(); e.target.value = ""; sought = ""; draw(); return say("All papers of this list."); } shut(); });
+document.addEventListener("submit", (e) => { e.preventDefault(); if (performance.now() >= calm && e.target.matches("[data-find]")) find(e.target.querySelector("input").value.trim()); });
+document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.tick !== undefined) { site.pages[t.dataset.tick].on = t.checked; draw(); } });
+document.addEventListener("input", (e) => { if (e.target.id === "find") { sought = e.target.value.trim(); shown = 10; draw(); say(sought ? `${hits().length} found.` : ""); } });
+document.addEventListener("click", (e) => { const a = e.target.closest('a[href="#"]'); if (a) { e.preventDefault(); if ("one" in a.dataset) { $("#one-page").focus(); $("#one-page").scrollIntoView({ block: "center" }); } return; }
+  const b = e.target.closest("button"), d = b?.dataset; if (!b || e.detail > 1 || performance.now() < calm) return;
+  if (d.do === "to-start") { shut(); focus($('#card [data-do="start"]') ?? $("#now")); if (!phone()) $("#card").scrollIntoView({ block: "nearest" }); }
+  else if (d.do === "site-stop") { clearTimeout(siteTimer); show({ ...Data.SITES.ask, typed: `https://${site.host}` }, ".under .field", true); }
+  else if (d.do) go(d.do);
+  else if (d.list) { if (d.list === list) return shut(); openList(d.list, `#card [data-list="${d.list}"]`); draw(); focus("#under-h", true); }
+  else if (d.tab) { openList(d.tab); draw(); calm = performance.now() + REST; }
+  else if ("shut" in d) shut(); else if (d.hold || d.again) held(d.hold ?? d.again, b.closest("[data-row]").dataset.row); else if (d.too) too(d.too, true); else if (d.leave) too(d.leave, false);
+  else if ("more" in d) { fresh = shown; shown += 10; const n = fresh; draw(); const li = $("#rows .rows").children[n]; focus(li.querySelector("button") ?? b); li.scrollIntoView({ block: "nearest" }); }
+  else if ("site" in d) siteOpen ? shut() : openSite(); else if ("other" in d) show(copy(Data.SITES.ask), ".under .field", true); else if ("take" in d) takeThem();
+  else if ("all" in d || "none" in d) { for (const p of site.pages) p.on = "all" in d ? !p.had : false; draw(); say(`${Site.ticked(site)} ticked.`); }
+  else if (d.retry) { const [m] = site.missed.splice(Number(d.retry), 1); site.taken++; add(m); show(site, "#site-now", true); say(`${site.taken} taken.`); }
+  else if ("seen" in d) b.closest(".athome").remove(); });
+if (ask.get("site")) { opener = "[data-site]"; site = copy(Data.SITES[ask.get("site")]); siteOpen = ask.get("closed") === null; if (site.state === "done") for (const x of Data.SITES.list.pages.filter((y) => !(site.missed ?? []).some((m) => m.url === y.url)).slice(0, site.taken)) add(x); } if (ask.get("list")) openList(ask.get("list"), `#card [data-list="${ask.get("list")}"]`);
+draw({ jump: true }); if (ask.get("comes")) { r.state = "going"; draw({ jump: true }); }
+if (ask.get("live") && r.state === "going") run(); if (ask.get("comes")) comes(ask.get("comes"));
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>
