@@ -16,7 +16,7 @@ import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { ownTurnsPrompt, readOwnTurns, TURNS_PER_PART } from "../interview/own-turns.ts";
 import { startInterview, turnLink } from "../interview/session.ts";
 import { PART_CHARS } from "../material/suggest.ts";
-import type { ModelClient } from "../model/client.ts";
+import { ModelError, type ModelClient } from "../model/client.ts";
 import { fakeModel } from "../model/fake.ts";
 import { addTranscript, holdRecording, listSuggestions, MirrorError, nameSpeaker, releaseRecording, unnameSpeaker, write } from "../record.ts";
 
@@ -599,6 +599,204 @@ describe("edge cases", () => {
     const again = await readOwnTurns(home, recording, model, at);
     expect(again.asked).toBe(0);
     expect(asked.length).toBe(outcome.asked);
+  });
+
+  it("does not mark a split turn read when slice 1 is unreadable, skips its remaining slices, and recovers all ties on retry", async () => {
+    const home = makeTwin();
+    const filler = Array.from({ length: 498 }, (_, i) => `Sentence ${i + 1} talks about harbour maintenance and morning tide charts today.`).join(" ");
+    const firstTieText = "At Gullwing Ferries I built the ticket desk in Ledgerline.";
+    const lastTieText = "At Moorhen Press I moved the print queue to Cobalt.";
+    const longTurn = `${firstTieText} ${filler} ${filler} ${lastTieText}`;
+    const recording = addCall(home, "split-unreadable.txt", [[OWNER, longTurn]]);
+
+    let calls = 0;
+    const flakyModel: ModelClient = {
+      model: "scripted-flaky",
+      async ask() {
+        calls++;
+        if (calls === 1) return "NOT VALID JSON";
+        return JSON.stringify({ ties: [] });
+      },
+    };
+
+    const first = await readOwnTurns(home, recording, flakyModel, at);
+    expect(first).toEqual({ recording, read: [], ties: 0, dropped: 0, repeats: 0, unreadable: 1, asked: 1 });
+    expect(calls).toBe(1);
+    expect(tiesWaiting(home)).toEqual([]);
+    const meta1 = read(home, (db) => JSON.parse((db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(recording) as { metadata: string }).metadata) as { ownTurnsRead?: { turns: number[] } });
+    expect(meta1.ownTurnsRead?.turns ?? []).not.toContain(0);
+
+    // Retry with a working model reads every slice, recovers ties from both ends, and marks turn 0 read.
+    const workingAsked: string[] = [];
+    const workingModel: ModelClient = {
+      model: "scripted-working",
+      async ask(prompt) {
+        workingAsked.push(prompt);
+        const ties = [];
+        if (prompt.includes(firstTieText)) ties.push(tie("Ledgerline", "Gullwing Ferries", firstTieText));
+        if (prompt.includes(lastTieText)) ties.push(tie("Cobalt", "Moorhen Press", lastTieText));
+        return JSON.stringify({ ties });
+      },
+    };
+    const second = await readOwnTurns(home, recording, workingModel, at);
+    expect(workingAsked.length).toBeGreaterThan(1);
+    expect(second).toMatchObject({ recording, read: [0], ties: 2, unreadable: 0, asked: workingAsked.length });
+    expect(tiesWaiting(home)).toHaveLength(2);
+
+    // Already read: subsequent call makes zero requests.
+    const third = await readOwnTurns(home, recording, workingModel, at);
+    expect(third).toEqual({ recording, read: [], ties: 0, dropped: 0, repeats: 0, unreadable: 0, asked: 0 });
+  });
+
+  it("caps repeated unreadable answers so an always-unreadable short or split turn does not cost requests forever", async () => {
+    const home = makeTwin();
+    const filler = Array.from({ length: 498 }, (_, i) => `Sentence ${i + 1} talks about harbour maintenance and morning tide charts today.`).join(" ");
+    const shortRec = addCall(home, "always-unreadable-short.txt", [[OWNER, "At Gullwing Ferries I built the ticket desk in Ledgerline."]]);
+    const longRec = addCall(home, "always-unreadable-long.txt", [[OWNER, `${filler} ${filler}`]]);
+
+    const alwaysBroken: ModelClient = {
+      model: "scripted-broken",
+      async ask() {
+        return "I cannot return JSON for this.";
+      },
+    };
+
+    for (const rec of [shortRec, longRec]) {
+      const r1 = await readOwnTurns(home, rec, alwaysBroken, at);
+      expect(r1).toMatchObject({ recording: rec, read: [], unreadable: 1, asked: 1 });
+      const r2 = await readOwnTurns(home, rec, alwaysBroken, at);
+      expect(r2).toMatchObject({ recording: rec, read: [], unreadable: 1, asked: 1 });
+      // Third run stops re-sending the turn without falsely marking it as read.
+      const r3 = await readOwnTurns(home, rec, alwaysBroken, at);
+      expect(r3).toEqual({ recording: rec, read: [], ties: 0, dropped: 0, repeats: 0, unreadable: 0, asked: 0 });
+      const meta = read(home, (db) => JSON.parse((db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(rec) as { metadata: string }).metadata) as { ownTurnsRead?: { turns: number[] } });
+      expect(meta.ownTurnsRead?.turns ?? []).toEqual([]);
+    }
+  });
+
+  it("does not send slice 2 or mark a split turn read when slice 1 is dropped by unnameSpeaker and the speaker is re-claimed before slice 2", async () => {
+    const home = makeTwin();
+    const filler = Array.from({ length: 498 }, (_, i) => `Sentence ${i + 1} talks about harbour maintenance and morning tide charts today.`).join(" ");
+    const firstTieText = "At Gullwing Ferries I built the ticket desk in Ledgerline.";
+    const lastTieText = "At Moorhen Press I moved the print queue to Cobalt.";
+    const longSpeaker2Turn = `${firstTieText} ${filler} ${filler} ${lastTieText}`;
+    const recording = addCall(home, "split-unname-reclaim.txt", [
+      [OWNER, "Short opening remark."],
+      ["Speaker 2", longSpeaker2Turn],
+    ]);
+    nameSpeaker(home, recording, "Speaker 2");
+
+    // Simulate a concurrent re-claim after slice 1's write and before slice 2 starts.
+    let unnamedDuringSlice1 = false;
+    let reclaimedBeforeSlice2 = false;
+    const signal = {
+      get aborted(): boolean {
+        if (unnamedDuringSlice1 && !reclaimedBeforeSlice2) {
+          reclaimedBeforeSlice2 = true;
+          nameSpeaker(home, recording, "Speaker 2");
+        }
+        return false;
+      },
+    } as AbortSignal;
+
+    const asked: string[] = [];
+    const model: ModelClient = {
+      model: "scripted-unname-reclaim",
+      async ask(prompt) {
+        asked.push(prompt);
+        if (prompt.includes(firstTieText)) {
+          unnamedDuringSlice1 = true;
+          unnameSpeaker(home, recording, "Speaker 2");
+          return JSON.stringify({ ties: [tie("Ledgerline", "Gullwing Ferries", firstTieText)] });
+        }
+        return JSON.stringify({
+          ties: prompt.includes(lastTieText) ? [tie("Cobalt", "Moorhen Press", lastTieText)] : [],
+        });
+      },
+    };
+
+    const first = await readOwnTurns(home, recording, model, { ...at, signal });
+    // Part 0 (turn 0) + slice 1 of turn 1 ran; remaining slices of turn 1 were skipped even after re-claim.
+    expect(reclaimedBeforeSlice2).toBe(true);
+    expect(first).toMatchObject({ recording, read: [0], ties: 0, dropped: 1, asked: 2 });
+    expect(asked).toHaveLength(2);
+    expect(tiesWaiting(home)).toEqual([]);
+    const meta1 = read(home, (db) => JSON.parse((db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(recording) as { metadata: string }).metadata) as { ownTurnsRead?: { turns: number[] } });
+    expect(meta1.ownTurnsRead?.turns).toEqual([0]);
+
+    // Next run reads the whole turn 1 again and keeps ties from both slice 1 and the final slice.
+    const retryModel: ModelClient = {
+      model: "scripted-retry",
+      async ask(prompt) {
+        const ties = [];
+        if (prompt.includes(firstTieText)) ties.push(tie("Ledgerline", "Gullwing Ferries", firstTieText));
+        if (prompt.includes(lastTieText)) ties.push(tie("Cobalt", "Moorhen Press", lastTieText));
+        return JSON.stringify({ ties });
+      },
+    };
+    const second = await readOwnTurns(home, recording, retryModel, at);
+    expect(second).toMatchObject({ recording, read: [1], ties: 2, repeats: 0 });
+    expect(tiesWaiting(home)).toHaveLength(2);
+  });
+
+  it("leaves a split turn unread on ModelError or stop between slices and does not duplicate slice 1 ties on retry", async () => {
+    const filler = Array.from({ length: 498 }, (_, i) => `Sentence ${i + 1} talks about harbour maintenance and morning tide charts today.`).join(" ");
+    const firstTieText = "At Gullwing Ferries I built the ticket desk in Ledgerline.";
+    const lastTieText = "At Moorhen Press I moved the print queue to Cobalt.";
+    const longTurn = `${firstTieText} ${filler} ${filler} ${lastTieText}`;
+
+    // Case 1: ModelError on slice 2 after slice 1 succeeded.
+    const homeErr = makeTwin();
+    const recErr = addCall(homeErr, "split-model-error.txt", [[OWNER, longTurn]]);
+    let errCalls = 0;
+    const failingSlice2: ModelClient = {
+      model: "scripted-fail-2",
+      async ask(prompt) {
+        errCalls++;
+        if (errCalls === 1) return JSON.stringify({ ties: [tie("Ledgerline", "Gullwing Ferries", firstTieText)] });
+        throw new ModelError("offline", "Connection lost");
+      },
+    };
+    await expect(readOwnTurns(homeErr, recErr, failingSlice2, at)).rejects.toThrow(ModelError);
+    expect(tiesWaiting(homeErr)).toHaveLength(1);
+    const metaErr = read(homeErr, (db) => JSON.parse((db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(recErr) as { metadata: string }).metadata) as { ownTurnsRead?: { turns: number[] } });
+    expect(metaErr.ownTurnsRead?.turns ?? []).toEqual([]);
+
+    const retryAll: ModelClient = {
+      model: "scripted-full",
+      async ask(prompt) {
+        const ties = [];
+        if (prompt.includes(firstTieText)) ties.push(tie("Ledgerline", "Gullwing Ferries", firstTieText));
+        if (prompt.includes(lastTieText)) ties.push(tie("Cobalt", "Moorhen Press", lastTieText));
+        return JSON.stringify({ ties });
+      },
+    };
+    const afterErr = await readOwnTurns(homeErr, recErr, retryAll, at);
+    expect(afterErr).toMatchObject({ recording: recErr, read: [0], ties: 1, repeats: 1 });
+    expect(tiesWaiting(homeErr)).toHaveLength(2);
+
+    // Case 2: AbortSignal stops between slice 1 and slice 2 after slice 1 succeeded.
+    const homeStop = makeTwin();
+    const recStop = addCall(homeStop, "split-abort.txt", [[OWNER, longTurn]]);
+    const controller = new AbortController();
+    let stopCalls = 0;
+    const stoppingAfter1: ModelClient = {
+      model: "scripted-stop-1",
+      async ask() {
+        stopCalls++;
+        controller.abort();
+        return JSON.stringify({ ties: [tie("Ledgerline", "Gullwing Ferries", firstTieText)] });
+      },
+    };
+    await expect(readOwnTurns(homeStop, recStop, stoppingAfter1, { ...at, signal: controller.signal })).rejects.toThrow("The reading was stopped.");
+    expect(stopCalls).toBe(1);
+    expect(tiesWaiting(homeStop)).toHaveLength(1);
+    const metaStop = read(homeStop, (db) => JSON.parse((db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(recStop) as { metadata: string }).metadata) as { ownTurnsRead?: { turns: number[] } });
+    expect(metaStop.ownTurnsRead?.turns ?? []).toEqual([]);
+
+    const afterStop = await readOwnTurns(homeStop, recStop, retryAll, at);
+    expect(afterStop).toMatchObject({ recording: recStop, read: [0], ties: 1, repeats: 1 });
+    expect(tiesWaiting(homeStop)).toHaveLength(2);
   });
 
   it("makes zero model calls for a recording with zero owner turns", async () => {

@@ -21,6 +21,9 @@ import { turnLink } from "./session.ts";
 /** How many owner turns one prompt carries at most. */
 export const TURNS_PER_PART = 5;
 
+/** How many unreadable answers a single turn may get before later runs stop re-sending it. */
+export const MAX_UNREADABLE_ATTEMPTS = 2;
+
 export interface OwnTurnsRead {
   recording: number;
   /** The owner turn numbers that were read and marked in this call. */
@@ -56,15 +59,53 @@ interface Part {
 interface ReadMark {
   hash: string;
   turns: number[];
+  unreadable?: Record<string, number>;
   at: string;
 }
 
-function readMarkOf(raw: string | null, contentHash: string): Set<number> {
+interface ReadState {
+  done: Set<number>;
+  unreadable: Map<number, number>;
+}
+
+function readStateOf(raw: string | null, contentHash: string): ReadState {
   const entry = metadataOf(raw).ownTurnsRead;
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return new Set();
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return { done: new Set(), unreadable: new Map() };
+  }
   const mark = entry as Partial<ReadMark>;
-  if (mark.hash !== contentHash || !Array.isArray(mark.turns)) return new Set();
-  return new Set(mark.turns.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0));
+  if (mark.hash !== contentHash || !Array.isArray(mark.turns)) {
+    return { done: new Set(), unreadable: new Map() };
+  }
+  const done = new Set(mark.turns.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0));
+  const unreadable = new Map<number, number>();
+  if (mark.unreadable && typeof mark.unreadable === "object" && !Array.isArray(mark.unreadable)) {
+    for (const [key, value] of Object.entries(mark.unreadable)) {
+      const seq = Number(key);
+      if (
+        Number.isInteger(seq) &&
+        seq >= 0 &&
+        String(seq) === key &&
+        typeof value === "number" &&
+        Number.isInteger(value) &&
+        value > 0 &&
+        !done.has(seq)
+      ) {
+        unreadable.set(seq, value);
+      }
+    }
+  }
+  return { done, unreadable };
+}
+
+function buildReadMark(contentHash: string, done: Set<number>, unreadable: Map<number, number>, at: string): ReadMark {
+  const entries = [...unreadable.entries()].filter(([seq, count]) => count > 0 && !done.has(seq)).sort(([a], [b]) => a - b);
+  return {
+    hash: contentHash,
+    turns: [...done].sort((a, b) => a - b),
+    ...(entries.length ? { unreadable: Object.fromEntries(entries.map(([seq, count]) => [String(seq), count])) } : {}),
+    at,
+  };
 }
 
 /** Splits an oversized single turn into slices of at most `maxChars`, preferring sentence then word boundaries. */
@@ -181,14 +222,14 @@ function planRecording(db: DatabaseSync, recording: number): RecordingPlan | nul
     .prepare(`SELECT metadata, content_hash FROM episodes WHERE id = ? AND ${CHECKED_SQL}`)
     .get(recording) as { metadata: string | null; content_hash: string } | undefined;
   if (!row) return null;
-  const alreadyRead = readMarkOf(row.metadata, row.content_hash);
+  const { done, unreadable } = readStateOf(row.metadata, row.content_hash);
   // Only turns marked as the owner's (`own = 1` in passages), never any other speaker's turn.
   const rows = db
     .prepare("SELECT seq, text FROM passages WHERE recording_id = ? AND own = 1 ORDER BY seq")
     .all(recording) as Array<{ seq: number; text: string }>;
   const unread = rows
     .map((turn) => ({ seq: Number(turn.seq), text: turn.text }))
-    .filter((turn) => !alreadyRead.has(turn.seq));
+    .filter((turn) => !done.has(turn.seq) && (unreadable.get(turn.seq) ?? 0) < MAX_UNREADABLE_ATTEMPTS);
   if (!unread.length) return null;
   return { contentHash: row.content_hash, parts: chunkTurns(unread) };
 }
@@ -201,12 +242,23 @@ function mayContinue(db: DatabaseSync, recording: number, contentHash: string): 
   return Boolean(row && row.content_hash === contentHash);
 }
 
-function livePartFor(db: DatabaseSync, recording: number, contentHash: string, part: Part): "stop" | Part {
+interface LivePart extends Part {
+  skipped: number[];
+}
+
+function livePartFor(db: DatabaseSync, recording: number, contentHash: string, part: Part): "stop" | LivePart {
   if (!mayContinue(db, recording, contentHash)) return "stop";
   const own = ownTurnsNow(db, recording);
+  const items: TurnSlice[] = [];
+  const skipped: number[] = [];
+  for (const item of part.items) {
+    if (own.has(item.seq)) items.push(item);
+    else skipped.push(item.seq);
+  }
   return {
-    items: part.items.filter((item) => own.has(item.seq)),
+    items,
     finishes: part.finishes.filter((seq) => own.has(seq)),
+    skipped,
   };
 }
 
@@ -217,17 +269,29 @@ function livePartFor(db: DatabaseSync, recording: number, contentHash: string, p
  * Throws MirrorError on a mirror (before anything is sent), and the model's
  * own ModelError when it cannot answer. Sends nothing for a held or unchecked
  * recording, and re-checks the hold and which turns are still the owner's
- * before every part and before writing.
+ * before every part and before writing. A turn split across slices is marked
+ * read only when every slice was sent and answered readably while still the
+ * owner's.
  */
 export async function readOwnTurns(home: string, recording: number, reader: ModelClient, opts: OwnTurnsOptions = {}): Promise<OwnTurnsRead> {
   const outcome: OwnTurnsRead = { recording, read: [], ties: 0, dropped: 0, repeats: 0, unreadable: 0, asked: 0 };
   const plan = using(home, (db) => planRecording(db, recording));
   if (!plan) return outcome;
 
+  // Turns that had any slice skipped, dropped at write, or answered unreadably in this run.
+  const failed = new Set<number>();
+
   for (const [i, part] of plan.parts.entries()) {
     if (opts.signal?.aborted) throw new ModelError("failed", "The reading was stopped.");
-    const live = using(home, (db) => livePartFor(db, recording, plan.contentHash, part));
+    const remaining: Part = {
+      items: part.items.filter((item) => !failed.has(item.seq)),
+      finishes: part.finishes.filter((seq) => !failed.has(seq)),
+    };
+    if (!remaining.items.length) continue;
+
+    const live = using(home, (db) => livePartFor(db, recording, plan.contentHash, remaining));
     if (live === "stop") break;
+    for (const seq of live.skipped) failed.add(seq);
     if (!live.items.length) continue;
 
     outcome.asked++;
@@ -235,6 +299,29 @@ export async function readOwnTurns(home: string, recording: number, reader: Mode
     const parsed = readAnswer(said);
     if (!parsed) {
       outcome.unreadable++;
+      for (const item of live.items) failed.add(item.seq);
+      let stopped = false;
+      write(home, (db) => {
+        if (!mayContinue(db, recording, plan.contentHash)) {
+          stopped = true;
+          return;
+        }
+        const stillOwn = ownTurnsNow(db, recording);
+        const seqs = [...new Set(live.items.map((item) => item.seq))].filter((seq) => stillOwn.has(seq));
+        if (!seqs.length) return;
+        const row = db
+          .prepare(`SELECT metadata, content_hash FROM episodes WHERE id = ? AND ${CHECKED_SQL}`)
+          .get(recording) as { metadata: string | null; content_hash: string } | undefined;
+        if (!row || row.content_hash !== plan.contentHash) return;
+        const meta = metadataOf(row.metadata);
+        const { done, unreadable } = readStateOf(row.metadata, plan.contentHash);
+        for (const seq of seqs) {
+          if (!done.has(seq)) unreadable.set(seq, (unreadable.get(seq) ?? 0) + 1);
+        }
+        const nextMark = buildReadMark(plan.contentHash, done, unreadable, opts.now ?? new Date().toISOString());
+        db.prepare("UPDATE episodes SET metadata = ? WHERE id = ?").run(JSON.stringify({ ...meta, ownTurnsRead: nextMark }), recording);
+      });
+      if (stopped) break;
       continue;
     }
     outcome.dropped += parsed.dropped;
@@ -261,6 +348,9 @@ export async function readOwnTurns(home: string, recording: number, reader: Mode
         return;
       }
       const stillOwn = ownTurnsNow(db, recording);
+      for (const item of live.items) {
+        if (!stillOwn.has(item.seq)) failed.add(item.seq);
+      }
       const batch = tieOrder.length ? suggestionBatch(db) : undefined;
       for (const { entry } of tieOrder) {
         if (!stillOwn.has(entry.seq)) {
@@ -276,20 +366,19 @@ export async function readOwnTurns(home: string, recording: number, reader: Mode
         else if (kept === "seen") outcome.repeats++;
         else outcome.dropped++;
       }
-      const finished = live.finishes.filter((seq) => stillOwn.has(seq));
+      const finished = live.finishes.filter((seq) => stillOwn.has(seq) && !failed.has(seq));
       if (finished.length) {
         const row = db
           .prepare(`SELECT metadata, content_hash FROM episodes WHERE id = ? AND ${CHECKED_SQL}`)
-          .get(recording) as { metadata: string; content_hash: string } | undefined;
+          .get(recording) as { metadata: string | null; content_hash: string } | undefined;
         if (row && row.content_hash === plan.contentHash) {
           const meta = metadataOf(row.metadata);
-          const done = readMarkOf(row.metadata, plan.contentHash);
-          for (const seq of finished) done.add(seq);
-          const nextMark: ReadMark = {
-            hash: plan.contentHash,
-            turns: [...done].sort((a, b) => a - b),
-            at: opts.now ?? new Date().toISOString(),
-          };
+          const { done, unreadable } = readStateOf(row.metadata, plan.contentHash);
+          for (const seq of finished) {
+            done.add(seq);
+            unreadable.delete(seq);
+          }
+          const nextMark = buildReadMark(plan.contentHash, done, unreadable, opts.now ?? new Date().toISOString());
           db.prepare("UPDATE episodes SET metadata = ? WHERE id = ?").run(JSON.stringify({ ...meta, ownTurnsRead: nextMark }), recording);
           outcome.read.push(...finished);
         }
