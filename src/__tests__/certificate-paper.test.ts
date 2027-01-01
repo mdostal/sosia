@@ -10,6 +10,7 @@ import { answerQuestion, conflictsOf, takeBackAnswer } from "../card-questions.t
 import { answerCard, careerCards } from "../career-cards.ts";
 import {
   certificateKey,
+  certificateSkills,
   isPaperOf,
   paperOf,
   sameCertificate,
@@ -683,5 +684,415 @@ describe("one, two, or a question on cards", () => {
     suggestCert("https://example.invalid/v4", { name: "Harbour safety 4", issuer: GIVER });
     suggestCert("https://example.invalid/v5", { name: "Harbour safety 5", issuer: GIVER });
     expect(read((db) => listSuggestions(db, "waiting"))).toHaveLength(2);
+  });
+
+  it("saves waiting v4 + v5 + tie -> v5 cleanly when owner picks v4 (bundled and across reload)", () => {
+    const setupTwin = (targetHome: string) => {
+      const doc1 = addText(targetHome, { name: "tie-c1-a.txt", text: "Harbour safety 4 from Tidewell Institute" });
+      const doc2 = addText(targetHome, { name: "tie-c1-b.txt", text: "Harbour safety 5 from Tidewell Institute; Knot tying" });
+      suggestFromLines(targetHome, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+      suggestFromLines(targetHome, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+      suggestFromLines(targetHome, {
+        document: doc2.id,
+        from: 1,
+        change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+      });
+    };
+
+    const openCards = (targetHome: string) => {
+      const db = openTwin(targetHome);
+      try {
+        return careerCards(db, { limit: 50 }).cards;
+      } finally {
+        db.close();
+      }
+    };
+
+    // Part A: bundled save in one answerCard call.
+    setupTwin(home);
+    const before = openCards(home).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = before.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    const four = q.choices.find((c) => c.label === "Harbour safety 4")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: four.choice }, { now: NOW });
+
+    const afterQ = openCards(home).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certLine = afterQ.lines.find((l) => l.kind === "certification")!;
+    const tieLine = afterQ.lines.find((l) => l.kind === "tie")!;
+    expect(certLine.name).toBe("Harbour safety 4");
+    expect(tieLine.under).toBe(certLine.key);
+    expect(tieLine.needs).toEqual([certLine.key]);
+
+    const res = answerCard(home, {
+      lines: [
+        { key: certLine.key, yes: true },
+        { key: tieLine.key, yes: true },
+      ],
+    }, { now: NOW });
+    expect(res.lines.map((l) => l.state)).toEqual(["saved", "saved"]);
+
+    const certs = read((db) => listCareerNodes({ kind: "certification" }, { db }));
+    expect(certs).toHaveLength(1);
+    expect(certs[0]!.name).toBe("Harbour safety 4");
+    expect(read((db) => certificateSkills(db, certs[0]!.id))).toEqual(["Knot tying"]);
+    expect(openCards(home).filter((c) => c.of === "giver")).toEqual([]);
+    expect(read((db) => listSuggestions(db, "waiting"))).toEqual([]);
+
+    // Part B: save cert first, reload card, then save waiting tie -> v5 onto confirmed v4 without synthesizing duplicate.
+    const home2 = fs.mkdtempSync(path.join(os.tmpdir(), "cert-paper-c1b-"));
+    try {
+      makeDemo({ home: home2, mode: "own" });
+      write(home2, (db) => setMeta(db, "owner_names", JSON.stringify([OWNER])));
+      setupTwin(home2);
+      const c2Before = openCards(home2).find((c) => c.of === "giver" && c.employer === GIVER)!;
+      const cert2Before = c2Before.lines.find((l) => l.kind === "certification")!;
+      const db2 = openTwin(home2);
+      const q2 = (() => { try { return conflictsOf(db2, cert2Before).find((one) => one.kind === "version")!; } finally { db2.close(); } })();
+      answerQuestion(home2, { print: cert2Before.key, question: q2.question, choice: q2.choices.find((c) => c.label === "Harbour safety 4")!.choice }, { now: NOW });
+
+      const c2AfterQ = openCards(home2).find((c) => c.of === "giver" && c.employer === GIVER)!;
+      const cert2 = c2AfterQ.lines.find((l) => l.kind === "certification")!;
+      expect(answerCard(home2, { lines: [{ key: cert2.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+      const c2Reload = openCards(home2).find((c) => c.of === "giver" && c.employer === GIVER)!;
+      const cert2Reload = c2Reload.lines.filter((l) => l.kind === "certification");
+      const tie2Reload = c2Reload.lines.filter((l) => l.kind === "tie");
+      expect(cert2Reload).toHaveLength(1);
+      expect(cert2Reload[0]!.fact?.confirmed).toBe(true);
+      expect(cert2Reload[0]!.name).toBe("Harbour safety 4");
+      expect(tie2Reload).toHaveLength(1);
+      expect(tie2Reload[0]!.under).toBe(cert2Reload[0]!.key);
+      expect(tie2Reload[0]!.needs).toBeUndefined();
+
+      expect(answerCard(home2, { lines: [{ key: tie2Reload[0]!.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+      expect(openCards(home2).filter((c) => c.of === "giver")).toEqual([]);
+      const db2End = openTwin(home2);
+      try {
+        expect(listSuggestions(db2End, "waiting")).toEqual([]);
+        const certs2 = listCareerNodes({ kind: "certification" }, { db: db2End });
+        expect(certs2).toHaveLength(1);
+        expect(certs2[0]!.name).toBe("Harbour safety 4");
+        expect(certificateSkills(db2End, certs2[0]!.id)).toEqual(["Knot tying"]);
+      } finally {
+        db2End.close();
+      }
+    } finally {
+      fs.rmSync(home2, { recursive: true, force: true });
+    }
+  });
+
+  it("saves waiting v4 + v5 + ties to both v4 and v5 for the same skill under either version choice", () => {
+    for (const pickLabel of ["Harbour safety 4", "Harbour safety 5"] as const) {
+      const twinHome = fs.mkdtempSync(path.join(os.tmpdir(), "cert-paper-c2-"));
+      try {
+        makeDemo({ home: twinHome, mode: "own" });
+        write(twinHome, (db) => setMeta(db, "owner_names", JSON.stringify([OWNER])));
+        const doc1 = addText(twinHome, { name: "both-a.txt", text: "Harbour safety 4 from Tidewell Institute; Knot tying" });
+        const doc2 = addText(twinHome, { name: "both-b.txt", text: "Harbour safety 5 from Tidewell Institute; Knot tying" });
+        suggestFromLines(twinHome, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+        suggestFromLines(twinHome, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+        suggestFromLines(twinHome, {
+          document: doc1.id,
+          from: 1,
+          change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 4", issuer: GIVER } },
+        });
+        suggestFromLines(twinHome, {
+          document: doc2.id,
+          from: 1,
+          change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+        });
+
+        const readTwin = <T>(fn: (db: DatabaseSync) => T): T => {
+          const db = openTwin(twinHome);
+          try {
+            return fn(db);
+          } finally {
+            db.close();
+          }
+        };
+
+        const beforeCard = readTwin((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+        const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+        const q = readTwin((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+        const picked = q.choices.find((c) => c.label === pickLabel)!;
+        answerQuestion(twinHome, { print: certBefore.key, question: q.question, choice: picked.choice }, { now: NOW });
+
+        const afterQ = readTwin((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+        const certLine = afterQ.lines.find((l) => l.kind === "certification")!;
+        const tieLines = afterQ.lines.filter((l) => l.kind === "tie");
+        expect(certLine.name).toBe(pickLabel);
+        expect(tieLines).toHaveLength(1);
+        expect(tieLines[0]!.under).toBe(certLine.key);
+
+        const res = answerCard(twinHome, {
+          lines: [
+            { key: certLine.key, yes: true },
+            { key: tieLines[0]!.key, yes: true },
+          ],
+        }, { now: NOW });
+        expect(res.lines.map((l) => l.state)).toEqual(["saved", "saved"]);
+        expect(readTwin((db) => careerCards(db, { limit: 50 }).cards).filter((c) => c.of === "giver")).toEqual([]);
+        expect(readTwin((db) => listSuggestions(db, "waiting"))).toEqual([]);
+
+        const certs = readTwin((db) => listCareerNodes({ kind: "certification" }, { db }));
+        expect(certs).toHaveLength(1);
+        expect(certs[0]!.name).toBe(pickLabel);
+        expect(readTwin((db) => certificateSkills(db, certs[0]!.id))).toEqual(["Knot tying"]);
+      } finally {
+        fs.rmSync(twinHome, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("saves confirmed v4 + waiting v5 + tie -> v5 cleanly when owner keeps v4 (one call and across reload)", () => {
+    const setupCase3 = (targetHome: string) => {
+      const doc1 = addText(targetHome, { name: "c3-v4.txt", text: "Harbour safety 4 from Tidewell Institute" });
+      const doc2 = addText(targetHome, { name: "c3-v5.txt", text: "Harbour safety 5 from Tidewell Institute; Knot tying" });
+      suggestFromLines(targetHome, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+      const dbInit = openTwin(targetHome);
+      const s4 = (() => { try { return listSuggestions(dbInit, "waiting")[0]!.id; } finally { dbInit.close(); } })();
+      accept(targetHome, [s4]);
+      suggestFromLines(targetHome, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+      suggestFromLines(targetHome, {
+        document: doc2.id,
+        from: 1,
+        change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+      });
+    };
+
+    // Part A: single answerCard call saving both cert line and tie line.
+    setupCase3(home);
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    const four = q.choices.find((c) => c.label === "Harbour safety 4")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: four.choice }, { now: NOW });
+
+    const afterQ = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certLine = afterQ.lines.find((l) => l.kind === "certification")!;
+    const tieLine = afterQ.lines.find((l) => l.kind === "tie")!;
+    expect(certLine.name).toBe("Harbour safety 4");
+    expect(tieLine.under).toBe(certLine.key);
+
+    const res = answerCard(home, {
+      lines: [
+        { key: certLine.key, yes: true },
+        { key: tieLine.key, yes: true },
+      ],
+    }, { now: NOW });
+    expect(res.lines.map((l) => l.state)).toEqual(["saved", "saved"]);
+    expect(read((db) => careerCards(db, { limit: 50 }).cards).filter((c) => c.of === "giver")).toEqual([]);
+    expect(read((db) => listSuggestions(db, "waiting"))).toEqual([]);
+
+    const certs = read((db) => listCareerNodes({ kind: "certification" }, { db }));
+    expect(certs).toHaveLength(1);
+    expect(certs[0]!.name).toBe("Harbour safety 4");
+    expect(read((db) => certificateSkills(db, certs[0]!.id))).toEqual(["Knot tying"]);
+
+    // Part B: save cert line first, reload card -> tie stays attached to confirmed v4 (no synthesized v5 duplicate).
+    const home2 = fs.mkdtempSync(path.join(os.tmpdir(), "cert-paper-c3b-"));
+    try {
+      makeDemo({ home: home2, mode: "own" });
+      write(home2, (db) => setMeta(db, "owner_names", JSON.stringify([OWNER])));
+      setupCase3(home2);
+      const read2 = <T>(fn: (db: DatabaseSync) => T): T => {
+        const db = openTwin(home2);
+        try {
+          return fn(db);
+        } finally {
+          db.close();
+        }
+      };
+      const c2Before = read2((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+      const cert2Before = c2Before.lines.find((l) => l.kind === "certification")!;
+      const q2 = read2((db) => conflictsOf(db, cert2Before)).find((one) => one.kind === "version")!;
+      answerQuestion(home2, { print: cert2Before.key, question: q2.question, choice: q2.choices.find((c) => c.label === "Harbour safety 4")!.choice }, { now: NOW });
+
+      const c2AfterQ = read2((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+      const cert2 = c2AfterQ.lines.find((l) => l.kind === "certification")!;
+      expect(answerCard(home2, { lines: [{ key: cert2.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+      const c2Reload = read2((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+      const certsShown = c2Reload.lines.filter((l) => l.kind === "certification");
+      const tiesShown = c2Reload.lines.filter((l) => l.kind === "tie");
+      expect(certsShown).toHaveLength(1);
+      expect(certsShown[0]!.fact?.confirmed).toBe(true);
+      expect(certsShown[0]!.name).toBe("Harbour safety 4");
+      expect(tiesShown).toHaveLength(1);
+      expect(tiesShown[0]!.under).toBe(certsShown[0]!.key);
+      expect(tiesShown[0]!.needs).toBeUndefined();
+
+      expect(answerCard(home2, { lines: [{ key: tiesShown[0]!.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+      expect(read2((db) => careerCards(db, { limit: 50 }).cards).filter((c) => c.of === "giver")).toEqual([]);
+      expect(read2((db) => listSuggestions(db, "waiting"))).toEqual([]);
+      const certs2 = read2((db) => listCareerNodes({ kind: "certification" }, { db }));
+      expect(certs2).toHaveLength(1);
+      expect(certs2[0]!.name).toBe("Harbour safety 4");
+      expect(read2((db) => certificateSkills(db, certs2[0]!.id))).toEqual(["Knot tying"]);
+    } finally {
+      fs.rmSync(home2, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps tie -> v4 attached to confirmed v5 node after rename (and restores cleanly on undo)", () => {
+    const doc1 = addText(home, { name: "c4-v4.txt", text: "Harbour safety 4 from Tidewell Institute; Knot tying" });
+    const doc2 = addText(home, { name: "c4-v5.txt", text: "Harbour safety 5 from Tidewell Institute" });
+    suggestFromLines(home, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+    const s4 = read((db) => listSuggestions(db, "waiting"))[0]!.id;
+    accept(home, [s4]);
+    suggestFromLines(home, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+    suggestFromLines(home, {
+      document: doc1.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 4", issuer: GIVER } },
+    });
+
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    const five = q.choices.find((c) => c.label === "Harbour safety 5")!;
+
+    // Answer version -> v5 (renames confirmed node to "Harbour safety 5").
+    const answered = answerQuestion(home, { print: certBefore.key, question: q.question, choice: five.choice }, { now: NOW });
+    expect(read((db) => listCareerNodes({ kind: "certification" }, { db }))[0]!.name).toBe("Harbour safety 5");
+
+    // On reload, tie -> v4 stays attached to the confirmed v5 node with NO phantom v4 end!
+    const afterRename = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certsAfterRename = afterRename.lines.filter((l) => l.kind === "certification");
+    const tiesAfterRename = afterRename.lines.filter((l) => l.kind === "tie");
+    expect(certsAfterRename).toHaveLength(1);
+    expect(certsAfterRename[0]!.name).toBe("Harbour safety 5");
+    expect(tiesAfterRename).toHaveLength(1);
+    expect(tiesAfterRename[0]!.under).toBe(certsAfterRename[0]!.key);
+    expect(tiesAfterRename[0]!.needs).toBeUndefined();
+
+    // Undo of version question restores "Harbour safety 4", reopens the question, and keeps the tie attached.
+    takeBackAnswer(home, answered.print, q.question, { now: NOW });
+    expect(read((db) => listCareerNodes({ kind: "certification" }, { db }))[0]!.name).toBe("Harbour safety 4");
+    const afterUndo = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certAfterUndo = afterUndo.lines.find((l) => l.kind === "certification")!;
+    const tieAfterUndo = afterUndo.lines.find((l) => l.kind === "tie")!;
+    expect(certAfterUndo.name).toBe("Harbour safety 4");
+    expect(read((db) => conflictsOf(db, certAfterUndo)).some((one) => one.kind === "version")).toBe(true);
+    expect(tieAfterUndo.under).toBe(certAfterUndo.key);
+
+    // Re-answer v5 and save both lines cleanly.
+    const qAgain = read((db) => conflictsOf(db, certAfterUndo)).find((one) => one.kind === "version")!;
+    answerQuestion(home, { print: certAfterUndo.key, question: qAgain.question, choice: qAgain.choices.find((c) => c.label === "Harbour safety 5")!.choice }, { now: NOW });
+
+    const readyCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const readyCert = readyCard.lines.find((l) => l.kind === "certification")!;
+    const readyTie = readyCard.lines.find((l) => l.kind === "tie")!;
+    const res = answerCard(home, {
+      lines: [
+        { key: readyCert.key, yes: true },
+        { key: readyTie.key, yes: true },
+      ],
+    }, { now: NOW });
+    expect(res.lines.map((l) => l.state)).toEqual(["saved", "saved"]);
+    expect(read((db) => careerCards(db, { limit: 50 }).cards).filter((c) => c.of === "giver")).toEqual([]);
+    expect(read((db) => listSuggestions(db, "waiting"))).toEqual([]);
+
+    const certs = read((db) => listCareerNodes({ kind: "certification" }, { db }));
+    expect(certs).toHaveLength(1);
+    expect(certs[0]!.name).toBe("Harbour safety 5");
+    expect(read((db) => certificateSkills(db, certs[0]!.id))).toEqual(["Knot tying"]);
+  });
+
+  it("keeps tie -> v4 attached after renaming a directly filed v4 node to v5 (no prior v4 suggestion)", () => {
+    const doc1 = addText(home, { name: "c4d-v4.txt", text: "Harbour safety 4 from Tidewell Institute; Knot tying" });
+    const doc2 = addText(home, { name: "c4d-v5.txt", text: "Harbour safety 5 from Tidewell Institute" });
+    addCertNode(
+      { name: "Harbour safety 4", issuer: GIVER },
+      { confirmed: true, evidence: [{ source: `sosia:document/${doc1.id}#line=1`, passage: "Harbour safety 4 from Tidewell Institute; Knot tying" }] },
+    );
+    suggestFromLines(home, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+    suggestFromLines(home, {
+      document: doc1.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 4", issuer: GIVER } },
+    });
+
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: q.choices.find((c) => c.label === "Harbour safety 5")!.choice }, { now: NOW });
+
+    const afterRename = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certsShown = afterRename.lines.filter((l) => l.kind === "certification");
+    const tiesShown = afterRename.lines.filter((l) => l.kind === "tie");
+    expect(certsShown).toHaveLength(1);
+    expect(certsShown[0]!.name).toBe("Harbour safety 5");
+    expect(tiesShown).toHaveLength(1);
+    expect(tiesShown[0]!.under).toBe(certsShown[0]!.key);
+    expect(tiesShown[0]!.needs).toBeUndefined();
+
+    const res = answerCard(home, {
+      lines: [
+        { key: certsShown[0]!.key, yes: true },
+        { key: tiesShown[0]!.key, yes: true },
+      ],
+    }, { now: NOW });
+    expect(res.lines.map((l) => l.state)).toEqual(["saved", "saved"]);
+    const certs = read((db) => listCareerNodes({ kind: "certification" }, { db }));
+    expect(certs).toHaveLength(1);
+    expect(certs[0]!.name).toBe("Harbour safety 5");
+    expect(read((db) => certificateSkills(db, certs[0]!.id))).toEqual(["Knot tying"]);
+  });
+
+  it("does not silently attach a lone tie -> v5 to a confirmed v4 certificate when no version merge occurred", () => {
+    const doc1 = addText(home, { name: "lone-v4.txt", text: "Harbour safety 4 from Tidewell Institute" });
+    const doc2 = addText(home, { name: "lone-v5.txt", text: "Harbour safety 5 from Tidewell Institute; Knot tying" });
+    addCertNode(
+      { name: "Harbour safety 4", issuer: GIVER },
+      { confirmed: true, evidence: [{ source: `sosia:document/${doc1.id}#line=1`, passage: "Harbour safety 4 from Tidewell Institute" }] },
+    );
+    suggestFromLines(home, {
+      document: doc2.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+    });
+
+    const giverCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthEnd = giverCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 5")!;
+    const tieLine = giverCard.lines.find((l) => l.kind === "tie")!;
+    expect(synthEnd).toBeDefined();
+    expect(synthEnd.fact).toBeNull();
+    expect(tieLine.under).toBe(synthEnd.key);
+    expect(tieLine.needs).toEqual([synthEnd.key]);
+  });
+
+  it("keeps an undated v5 separate when a 2014 slot merged v4 + v5 and a 2019 slot holds v5, regardless of arrival order", () => {
+    for (const v4First of [true, false]) {
+      const twinHome = fs.mkdtempSync(path.join(os.tmpdir(), "cert-paper-slot-order-"));
+      try {
+        makeDemo({ home: twinHome, mode: "own" });
+        write(twinHome, (db) => setMeta(db, "owner_names", JSON.stringify([OWNER])));
+        const dA = addText(twinHome, { name: "slot-a.txt", text: "Harbour safety 4 (2014) at Tidewell Institute" });
+        const dB = addText(twinHome, { name: "slot-b.txt", text: "Harbour safety 5 (2014) at Tidewell Institute" });
+        const dC = addText(twinHome, { name: "slot-c.txt", text: "Harbour safety 5 (2019) at Tidewell Institute" });
+        const dD = addText(twinHome, { name: "slot-d.txt", text: "Harbour safety 5 at Tidewell Institute" });
+
+        if (v4First) {
+          suggestFromLines(twinHome, { document: dA.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER, from: "2014" } });
+          suggestFromLines(twinHome, { document: dB.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER, from: "2014" } });
+        } else {
+          suggestFromLines(twinHome, { document: dB.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER, from: "2014" } });
+          suggestFromLines(twinHome, { document: dA.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER, from: "2014" } });
+        }
+        suggestFromLines(twinHome, { document: dC.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER, from: "2019" } });
+        suggestFromLines(twinHome, { document: dD.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+
+        const db = openTwin(twinHome);
+        try {
+          const lines = careerCards(db, { limit: 50 }).cards.flatMap((c) => c.lines.filter((l) => l.kind === "certification"));
+          expect(lines).toHaveLength(3);
+        } finally {
+          db.close();
+        }
+      } finally {
+        fs.rmSync(twinHome, { recursive: true, force: true });
+      }
+    }
   });
 });

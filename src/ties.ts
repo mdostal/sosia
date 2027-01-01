@@ -97,6 +97,27 @@ function parseAttr(raw: string): Record<string, unknown> {
   }
 }
 
+/** Whether a live certification row on file matches a tie's certificate end (optionally across versions). */
+export function certRowMatchesTieEnd(row: FactRow, end: TieEnd, opts?: { versions?: boolean }): boolean {
+  if (row.kind !== "certification" || row.invalidated_at || end.kind !== "certification") return false;
+  const attr = parseAttr(row.attributes);
+  const dates = datesOf({ kind: "certification", validFrom: row.valid_from, validTo: row.valid_to, attributes: attr });
+  const wanted = {
+    name: end.name,
+    ...(end.from ? { from: end.from } : {}),
+    ...(end.issuer ? { issuer: end.issuer } : {}),
+    ...(end.credentialId ? { credentialId: end.credentialId } : {}),
+  };
+  const onFile = {
+    name: row.name,
+    ...(typeof attr.issuer === "string" && attr.issuer.trim() ? { issuer: attr.issuer.trim() } : {}),
+    ...(typeof attr.credentialId === "string" && attr.credentialId.trim() ? { credentialId: attr.credentialId.trim() } : {}),
+    ...(dates.from ? { from: dates.from } : {}),
+    ...(dates.to ? { to: dates.to } : {}),
+  };
+  return sameCertificate(wanted, onFile, opts);
+}
+
 /**
  * The live fact on file that one end of a tie names: its row when exactly one
  * live fact fits, "none" when none is live (missing or withdrawn), or "several"
@@ -114,25 +135,10 @@ export function endOnFile(end: TieEnd, facts: FactIdentities): FactRow | "none" 
     return live.length === 1 ? live[0]! : live.length > 1 ? "several" : "none";
   }
   if (end.kind === "certification") {
-    const wanted = {
-      name: end.name,
-      ...(end.from ? { from: end.from } : {}),
-      ...(end.issuer ? { issuer: end.issuer } : {}),
-      ...(end.credentialId ? { credentialId: end.credentialId } : {}),
-    };
     const seen = new Map<number, FactRow>();
     for (const { row } of facts.entries) {
       if (row.kind !== "certification" || row.invalidated_at || seen.has(row.id)) continue;
-      const attr = parseAttr(row.attributes);
-      const dates = datesOf({ kind: "certification", validFrom: row.valid_from, validTo: row.valid_to, attributes: attr });
-      const onFile = {
-        name: row.name,
-        ...(typeof attr.issuer === "string" ? { issuer: attr.issuer } : {}),
-        ...(typeof attr.credentialId === "string" ? { credentialId: attr.credentialId } : {}),
-        ...(dates.from ? { from: dates.from } : {}),
-        ...(dates.to ? { to: dates.to } : {}),
-      };
-      if (sameCertificate(wanted, onFile)) seen.set(row.id, row);
+      if (certRowMatchesTieEnd(row, end)) seen.set(row.id, row);
     }
     const live = [...seen.values()];
     return live.length === 1 ? live[0]! : live.length > 1 ? "several" : "none";
