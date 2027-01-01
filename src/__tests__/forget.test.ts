@@ -17,7 +17,8 @@ import { forget, ForgottenError, whatGoes } from "../forget.ts";
 import { openTwin, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
-import { accept, addFile, addText, addTranscript, listSuggestions, sayYesToFact, suggestFromLines } from "../record.ts";
+import { joinFacts, undoJoin } from "../join.ts";
+import { accept, addFile, addText, addTranscript, listSuggestions, sayYesToFact, suggestFromLines, write } from "../record.ts";
 import { find, prove } from "../twin.ts";
 import { addWriting, listWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { gigradarDb, HELD_TURN, OWNER } from "./held-fixture.ts";
@@ -320,4 +321,48 @@ it.each(["scratch", "part", "legacy"])("refuses forget as busy over a live or un
   const before = everyFile(home);
   expect(() => forget(home, notes.link, { now: NOW })).toThrow(BusyError);
   expect(everyFile(home)).toEqual(before);
+});
+
+it("scrubs joins rows and moved evidence across twin, snapshot, and backup while keeping undo working for the rest", async () => {
+  const home = twin();
+  const keepDoc = addText(home, { name: "keep.txt", text: "Built Press tools for the harbour mill." }, { now: NOW });
+  const goneDoc = addText(home, { name: "gone.txt", text: `Maintained PressTools at ${MARKER} dock.` }, { now: NOW });
+  const stayDoc = addText(home, { name: "stay.txt", text: "Documented PressTools rigging tables." }, { now: NOW });
+
+  const { keepId, dropId, goneEvId, stayEvId } = write(home, (db) => {
+    const at = { db, now: NOW };
+    const keep = upsertCareerNode({ kind: "skill", name: "Press tools", confirmationState: "owner_confirmed" }, at);
+    const drop = upsertCareerNode({ kind: "skill", name: "PressTools", confirmationState: "inferred" }, at);
+    addCareerEvidence({ nodeId: keep.id }, { sourceKind: "document", source: keepDoc.link, passage: "Built Press tools for the harbour mill." }, at);
+    const goneEv = addCareerEvidence({ nodeId: drop.id }, { sourceKind: "document", source: goneDoc.link, passage: `Maintained PressTools at ${MARKER} dock.` }, at);
+    const stayEv = addCareerEvidence({ nodeId: drop.id }, { sourceKind: "document", source: stayDoc.link, passage: "Documented PressTools rigging tables." }, at);
+    return { keepId: keep.id, dropId: drop.id, goneEvId: goneEv.id, stayEvId: stayEv.id };
+  });
+
+  const { join } = joinFacts(home, keepId, dropId, { now: new Date(NOW) });
+  const snapshot = path.join(home, "twin.db.before-format-10-2026-07-01T10-00-00Z");
+  fs.copyFileSync(twinDbPath(home), snapshot);
+  await makeBackup({ home, now: new Date(NOW) });
+
+  forget(home, goneDoc.link, { now: NOW });
+
+  expect(holding(home, MARKER)).toEqual([]);
+  for (const file of [twinDbPath(home), snapshot]) {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT moved FROM joins WHERE id = ?").get(join) as { moved: string };
+      const moved = JSON.parse(row.moved) as Array<{ t: string; id?: number }>;
+      expect(moved.some((e) => e.t === "ev_node" && e.id === goneEvId)).toBe(false);
+      expect(moved.some((e) => e.t === "ev_node" && e.id === stayEvId)).toBe(true);
+    } finally {
+      db.close();
+    }
+  }
+
+  // Undo still works cleanly for the surviving moved evidence!
+  undoJoin(home, join, { now: new Date("2026-07-01T11:00:00.000Z") });
+  read(home, (db) => {
+    const target = db.prepare("SELECT target FROM career_evidence WHERE id = ?").get(stayEvId) as { target: string };
+    expect(target.target).toBe(`node:${dropId}`);
+  });
 });

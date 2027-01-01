@@ -32,6 +32,7 @@ import { edgesShown, stateOf, statesFor } from "./state.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, evidenceHolds, evidenceSetAside, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
+import { joinedInto } from "./joined.ts";
 import { recordingHold, recordingHoldOf, sourceHolds } from "./recording-hold.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
@@ -189,8 +190,22 @@ export function open(db: DatabaseSync, link: string) {
   const id = Number(rawId);
   if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place), `sosia:document/${id}`, unit === "slide" ? "slide" : "line");
   if (kind === "fact") {
-    const detail = getCareerNodeDetail(id, { db });
+    let targetId = id;
+    let joinedFrom: string | undefined;
+    let detail = getCareerNodeDetail(id, { db });
     if (!detail) return null;
+    if (detail.node.invalidatedAt !== null) {
+      const keptId = joinedInto(db, id);
+      if (keptId !== null) {
+        const keptDetail = getCareerNodeDetail(keptId, { db });
+        if (keptDetail) {
+          targetId = keptId;
+          detail = keptDetail;
+          joinedFrom = link;
+        }
+      }
+    }
+    const resolvedLink = `sosia:fact/${targetId}`;
     // Old certificate keys can contain the number; identity is internal to the graph.
     const { key: _key, ...certificateNode } = detail.node;
     // Held evidence stays out of the fact too, wherever it hangs: on the fact, a version or an edge.
@@ -200,9 +215,9 @@ export function open(db: DatabaseSync, link: string) {
     const fact = {
       ...detail,
       node: detail.node.kind === "certification" ? { ...certificateNode, attributes: { issuer: typeof detail.node.attributes.issuer === "string" ? detail.node.attributes.issuer : null } } : detail.node,
-      certificates: linkedCertificates(db, id),
+      certificates: linkedCertificates(db, targetId),
       evidence: shown(db, detail.evidence, holds),
-      facets: facetsShown(db, id, detail.facets, source),
+      facets: facetsShown(db, targetId, detail.facets, source),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence, holds) })),
       edges: detail.edges.filter((edge) => shows(edge.id)).map((edge) => {
         const state = states({ edgeId: edge.id }).state;
@@ -212,7 +227,7 @@ export function open(db: DatabaseSync, link: string) {
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
     const autoAccepted = states({ nodeId: detail.node.id }).takenIn;
-    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, ...(autoAccepted ? { autoAccepted: true as const } : {}), fact };
+    return { link: resolvedLink, ...(joinedFrom ? { joinedFrom } : {}), visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, ...(autoAccepted ? { autoAccepted: true as const } : {}), fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { target: string; source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;

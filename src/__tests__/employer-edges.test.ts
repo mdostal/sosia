@@ -73,12 +73,12 @@ function offer(source: string, change: Change, passage: string, now = NOW): numb
   return Number(all("SELECT max(id) AS id FROM suggestions")[0]!.id);
 }
 
-/** Strips format 10 tables/indexes and sets user_version = 9 so upgradeTwin runs step 9. */
+/** Strips format 10/11 tables/indexes and sets user_version = 9 so upgradeTwin runs step 9. */
 function downgradeToFormat9(file = twinDbPath(home)): void {
   const db = new DatabaseSync(file);
   try {
-    const indexes = ["piece_copy_original", "suggestions_waiting_not_tied", "suggestions_yes_edge_from", "suggestions_yes_edge_to", "suggestions_yes_node", "undone_press", "undone_print"];
-    const tables = ["piece_copy", "paper_holds", "undone", "question_answers"];
+    const indexes = ["joins_drop", "piece_copy_original", "suggestions_waiting_not_tied", "suggestions_yes_edge_from", "suggestions_yes_edge_to", "suggestions_yes_node", "undone_press", "undone_print"];
+    const tables = ["joins", "piece_copy", "paper_holds", "undone", "question_answers"];
     db.exec(`${indexes.map((name) => `DROP INDEX IF EXISTS ${name};`).join("")} ${tables.map((name) => `DROP TABLE IF EXISTS ${name};`).join("")} ALTER TABLE held_evidence DROP COLUMN source; PRAGMA user_version = 9;`);
   } finally {
     db.close();

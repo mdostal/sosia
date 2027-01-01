@@ -198,7 +198,7 @@ describe("what going back would lose", () => {
   });
 
   it("names a version for every format there is", () => {
-    expect(LAST_VERSION).toEqual({ 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0" });
+    expect(LAST_VERSION).toEqual({ 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0", 11: "0.17.0" });
     expect(LAST_VERSION[TWIN_FORMAT]).toBeDefined();
   });
 });

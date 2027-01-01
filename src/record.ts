@@ -1576,23 +1576,32 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     },
     { db, now },
   );
+  const joinedNameMatch =
+    !edited &&
+    !!before &&
+    change.do === "fact" &&
+    change.kind !== "certification" &&
+    careerNodeKey(change.kind, change.name) !== careerNodeKey(change.kind, String(before.name)) &&
+    Boolean(identities.joinedAliasOf?.get(`${change.kind}:${careerNodeKey(change.kind, change.name)}`)?.has(Number(before.id)));
   if (before && (edited || fills || before.confirmation_state !== "owner_confirmed") && change.do === "fact" && kept.do === "fact") {
     if(edited || fills || change.kind!=="certification") db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.start', '$.end') WHERE id=?").run(node.id);
     for (const [field, column] of [["name", "name"], ["summary", "summary"], ["from", "valid_from"], ["to", "valid_to"]] as const) {
+      if (field === "name" && joinedNameMatch) continue;
       db.prepare(`UPDATE career_nodes SET ${column} = ? WHERE id = ?`).run(change[field] ?? null, node.id);
     }
   }
   if (before && (edited || fills || (change.kind !== 'certification' && before.confirmation_state !== 'owner_confirmed')) && change.do === 'fact') {
     // The employer comes from the fact itself, links included: an edit of something else leaves it alone.
     const id=Number(before.id), had=employerOf(id,identities) ?? undefined, employer=cleared ? undefined : change.employer ?? had;
-    const meant={...change,employer}, was={do:'fact',kind:change.kind,name:String(before.name),employer:had,from:identities.byId.get(id)?.[0]?.identity.start ?? undefined} as Change;
+    const effectiveName = joinedNameMatch ? String(before.name) : change.name;
+    const meant={...change,name:effectiveName,employer}, was={do:'fact',kind:change.kind,name:String(before.name),employer:had,from:identities.byId.get(id)?.[0]?.identity.start ?? undefined} as Change;
     const same=change.kind!=='certification' && suggestionKey(meant,identities)===suggestionKey(was,identities);
     const newKey = change.kind === 'certification' ? certificateKey(change) : same ? key : graphKey(meant);
     const holder=db.prepare('SELECT id FROM career_nodes WHERE kind=? AND key=? AND id<>?').get(change.kind,newKey,id) as {id:number}|undefined;
     // An older fact can have another key, so facts are compared by what they are.
     const collision=change.kind==='certification' ? holder : !same && factMatches(meant,identities).sure.some(other=>other.id!==id);
     if(collision) throw new DecisionError('decided','That name and dates already identify another fact. Review both facts separately');
-    if(change.kind==='employer' && change.name!==before.name) {
+    if(change.kind==='employer' && effectiveName!==before.name) {
       const attributes=JSON.parse(String(before.attributes));
       const aliases=[...new Set([...(Array.isArray(attributes.aliases)?attributes.aliases:[]),String(before.name)])];
       db.prepare("UPDATE career_nodes SET attributes=json_set(attributes,'$.aliases',json(?)) WHERE id=?").run(JSON.stringify(aliases),node.id);

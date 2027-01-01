@@ -13,6 +13,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **The door** — the reads others may call: `find`, `open`, `prove`, `status`.
 - **Link** — an address such as `sosia:fact/12` or `sosia:recording/7#turn=3`. It survives an import.
 - **Fact** — one node of the career graph: a skill, a role, a project and so on.
+- **Join** — merging two facts of the same joinable kind (`keep` and `drop`) into one in `twin.db` (format 11, `joins` table): `drop`'s edges, evidence, versions and facets move onto `keep`, `drop` is withdrawn without deletion, later papers and links follow `drop` to `keep`, and `undoJoin` puts every moved row back unless a later change rests on it.
 - **Evidence** — a passage from a source that backs or denies a fact.
 - **Level** — how good the owner is: entry, intermediate, advanced or expert, or not set.
 - **Proof** — how well a skill is backed, 0 (only mentioned) to 3 (there is something to show). Separate from level.

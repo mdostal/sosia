@@ -154,6 +154,12 @@ export interface FactIdentities {
     byId: Map<number, Entry[]>;
     gluedByKey?: Map<string, Entry[]>;
     employerKeys: Map<string, string>;
+    /** Active `drop_id`s joined into another fact (never treated as owner refusals). */
+    joinedDrops?: Set<number>;
+    /** Active `drop_id -> final keep_id` mapping. */
+    joinedTo?: Map<number, number>;
+    /** `${kind}:${dropKey}` -> Set of `keep_id`s matched via an active join (never renamed on unedited accept). */
+    joinedAliasOf?: Map<string, Set<number>>;
 }
 function parseAttr(raw: string): Record<string, unknown> {
     try {
@@ -165,12 +171,53 @@ function parseAttr(raw: string): Record<string, unknown> {
 }
 export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')): FactIdentities {
     const rows = db.prepare('SELECT n.*, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
+    const rowsById = new Map<number, FactRow>(rows.map(r => [r.id, r]));
+    const joinedTo = new Map<number, number>();
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get()) {
+        const direct = new Map<number, number>();
+        for (const j of db.prepare('SELECT drop_id, keep_id FROM joins WHERE undone_at IS NULL ORDER BY id').all() as Array<{ drop_id: number; keep_id: number }>) {
+            direct.set(Number(j.drop_id), Number(j.keep_id));
+        }
+        for (const dropId of direct.keys()) {
+            let cur = dropId, target: number | null = null;
+            const seen = new Set<number>([dropId]);
+            while (direct.has(cur)) {
+                const next = direct.get(cur)!;
+                if (seen.has(next)) break;
+                seen.add(next);
+                target = next;
+                cur = next;
+            }
+            if (target !== null && rowsById.has(target)) joinedTo.set(dropId, target);
+        }
+    }
+    const joinedDrops = new Set<number>(joinedTo.keys());
+    const joinedAliasOf = new Map<string, Set<number>>();
+    const noteJoinAlias = (aliasKey: string, keepId: number): void => {
+        let set = joinedAliasOf.get(aliasKey);
+        if (!set) { set = new Set(); joinedAliasOf.set(aliasKey, set); }
+        set.add(keepId);
+    };
+
     const employerKeys = new Map<string, string>();
-    for (const row of rows.filter(r => r.kind === 'employer')) {
+    const employerRows = rows.filter(r => r.kind === 'employer');
+    for (const row of employerRows) {
+        if (joinedTo.has(row.id)) continue;
         const attr = parseAttr(row.attributes), aliases = Array.isArray(attr.aliases) ? attr.aliases : [];
         for (const name of [row.name, ...aliases])
             if (typeof name === 'string')
                 employerKeys.set(careerNodeKey('employer', name), `node:${row.id}`);
+    }
+    for (const row of employerRows) {
+        const target = joinedTo.get(row.id);
+        if (target === undefined) continue;
+        const attr = parseAttr(row.attributes), aliases = Array.isArray(attr.aliases) ? attr.aliases : [];
+        for (const name of [row.name, ...aliases]) {
+            if (typeof name !== 'string') continue;
+            const key = careerNodeKey('employer', name);
+            if (!employerKeys.has(key)) employerKeys.set(key, `node:${target}`);
+            noteJoinAlias(`employer:${key}`, target);
+        }
     }
     // A held or denied edge names no employer: not on a card, not in a question, and not as the reason one is asked. Whoever decides reads the same.
     const employers = new Map<number, string[]>();
@@ -184,11 +231,12 @@ export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')
         list.push(`node:${row.to_id}`);
         employers.set(row.from_id, list);
     }
-    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), gluedByKey: new Map(), employerKeys };
+    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), gluedByKey: new Map(), employerKeys, joinedDrops, joinedTo, joinedAliasOf };
     for (const row of rows) {
         const attr = parseAttr(row.attributes);
         const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: typeof attr.suggestionEmployer === 'string' ? attr.suggestionEmployer : undefined, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
-        const storedEmployer=typeof attr.suggestionEmployerId==='number' && rows.some(n=>n.id===attr.suggestionEmployerId&&n.kind==='employer') ? `node:${attr.suggestionEmployerId}` : identity.employer;
+        const rawEmpId = typeof attr.suggestionEmployerId === 'number' ? (joinedTo.get(attr.suggestionEmployerId) ?? attr.suggestionEmployerId) : null;
+        const storedEmployer = rawEmpId !== null && rowsById.get(rawEmpId)?.kind === 'employer' ? `node:${rawEmpId}` : identity.employer;
         const scopes = SCOPED.has(row.kind) ? employers.get(row.id) ?? [storedEmployer] : [null];
         const glued = row.kind === 'role' ? gluedRoleIdentity({ do: 'fact', kind: 'role', name: row.name }, facts) : null;
         for (const employer of new Set(scopes)) {
@@ -204,6 +252,36 @@ export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')
                 const gluedEntries = facts.gluedByKey!.get(glued.key) ?? [];
                 gluedEntries.push({ row, identity: { ...identity, key: glued.key, employer: glued.employer } });
                 facts.gluedByKey!.set(glued.key, gluedEntries);
+            }
+        }
+    }
+    // Map every actively joined drop's name onto its kept fact so later suggestions, ties and papers find `keep` without renaming it.
+    for (const [dropId, keepId] of joinedTo) {
+        const dropRow = rowsById.get(dropId);
+        const keepEntries = facts.byId.get(keepId);
+        if (!dropRow || !keepEntries?.length) continue;
+        const dropKey = careerNodeKey(dropRow.kind, dropRow.name);
+        const aliasMapKey = `${dropRow.kind}:${dropKey}`;
+        const list = facts.byKey.get(aliasMapKey) ?? [];
+        for (const keepEntry of keepEntries) {
+            if (!list.some(e => e.row.id === keepEntry.row.id && e.identity.employer === keepEntry.identity.employer)) {
+                list.push({ row: keepEntry.row, identity: { ...keepEntry.identity, key: dropKey } });
+            }
+        }
+        facts.byKey.set(aliasMapKey, list);
+        noteJoinAlias(aliasMapKey, keepId);
+        if (dropRow.kind === 'role') {
+            const dropGlued = gluedRoleIdentity({ do: 'fact', kind: 'role', name: dropRow.name }, facts);
+            if (dropGlued) {
+                const gluedList = facts.gluedByKey!.get(dropGlued.key) ?? [];
+                for (const keepEntry of keepEntries) {
+                    const emp = keepEntry.identity.employer ?? dropGlued.employer;
+                    if (!gluedList.some(e => e.row.id === keepEntry.row.id && e.identity.employer === emp)) {
+                        gluedList.push({ row: keepEntry.row, identity: { ...keepEntry.identity, key: dropGlued.key, employer: emp } });
+                    }
+                }
+                facts.gluedByKey!.set(dropGlued.key, gluedList);
+                noteJoinAlias(`role:${dropGlued.key}`, keepId);
             }
         }
     }
@@ -234,7 +312,7 @@ export function certificateIdentity(row: Pick<FactRow, 'name' | 'attributes' | '
  * owner is asked which it is. Withdrawn facts take part only when asked for.
  */
 export function factMatches(change: Change, facts: FactIdentities, opts: { withdrawn?: boolean } = {}): { sure: FactRow[]; maybe: FactRow[] } {
-    const here = (row: FactRow): boolean => !!opts.withdrawn || !row.invalidated_at;
+    const here = (row: FactRow): boolean => !facts.joinedDrops?.has(row.id) && (!!opts.withdrawn || !row.invalidated_at);
     if (change.kind === 'certification') {
         const wanted = change.do === 'fact' ? normalizedDates(change) as CertificateIdentity : { name: change.name };
         const sure = facts.entries.filter(e => e.row.kind === 'certification' && here(e.row) && sameCertificate(wanted, certificateIdentity(e.row))).map(e => e.row);

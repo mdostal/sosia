@@ -429,17 +429,17 @@ describe("AC 6 & AC 7: owner work kept with exact reasons; upgrades and passes a
       ]) {
         db.exec(`DROP INDEX IF EXISTS ${idx}`);
       }
-      for (const tbl of ["piece_copy", "paper_holds", "undone", "question_answers"]) {
+      for (const tbl of ["joins", "piece_copy", "paper_holds", "undone", "question_answers"]) {
         db.exec(`DROP TABLE IF EXISTS ${tbl}`);
       }
-      db.exec("ALTER TABLE held_evidence DROP COLUMN source; PRAGMA user_version = 9;");
+      db.exec("DROP INDEX IF EXISTS joins_drop; ALTER TABLE held_evidence DROP COLUMN source; PRAGMA user_version = 9;");
     } finally {
       db.close();
     }
 
     const report = upgradeTwin(home, { now: new Date(T1) });
     expect(report).not.toBeNull();
-    expect(report!.to).toBe(10);
+    expect(report!.to).toBe(11);
 
     const undone = await undoAuto(home, { all: true }, OPEN);
     expect(undone.kept).toEqual([]);
