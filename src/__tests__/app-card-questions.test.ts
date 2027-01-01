@@ -14,8 +14,10 @@ import type { TailscaleRunner } from "../app/tailscale.ts";
 import { careerCards } from "../career-cards.ts";
 import { conflictsOf } from "../card-questions.ts";
 import { makeDemo } from "../demo.ts";
+import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin, twinDbPath } from "../home.ts";
-import { addDocument, suggest } from "../record.ts";
+import { addDocument, suggest, write } from "../record.ts";
+import { putTie } from "./tie-rows.ts";
 
 const HOST = "example-box.example.test";
 const NOW = "2026-07-01T10:00:00.000Z";
@@ -230,5 +232,52 @@ describe("POST /api/career-cards/answer-question", () => {
     });
     expect(bad.status).toBe(400);
     checkClean(bad);
+  });
+
+  it("never leaks paper or firm words when an internal DecisionError occurs during POST /api/career-cards/answer-question", async () => {
+    const app = await started();
+    const p1 = addDocument(app.home, { name: "beacon-one.txt", text: "Beacon Ferrywork built for Solway Docks 2012" }, AT);
+    const p2 = addDocument(app.home, { name: "beacon-two.txt", text: "Beacon Ferrywork built for Solway Docks 2017" }, AT);
+    const pTie = addDocument(app.home, { name: "beacon-tie.txt", text: "Beacon Ferrywork delivered for Solway Docks at Gullwing Ferries" }, AT);
+
+    const { stay2 } = write(app.home, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, on);
+      // Two stays of the near project ("Beacon Ferrywork") AND two stays of the far client ("Solway Docks"):
+      // answering which_stay picks stay2 for the far end, then acceptTie hits DecisionError("Beacon Ferrywork: which stay?").
+      const proj1 = upsertCareerNode({ kind: "project", name: "Beacon Ferrywork", identityKey: "proj-1", validFrom: "2012", validTo: "2013", confirmationState: "owner_confirmed" }, on);
+      const proj2 = upsertCareerNode({ kind: "project", name: "Beacon Ferrywork", identityKey: "proj-2", validFrom: "2017", validTo: "2018", confirmationState: "owner_confirmed" }, on);
+      const cl1 = upsertCareerNode({ kind: "client", name: "Solway Docks", identityKey: "cl-1", validFrom: "2012", validTo: "2013", confirmationState: "owner_confirmed" }, on);
+      const cl2 = upsertCareerNode({ kind: "client", name: "Solway Docks", identityKey: "cl-2", validFrom: "2017", validTo: "2018", confirmationState: "owner_confirmed" }, on);
+      linkCareerNodes({ fromId: proj1.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, on);
+      linkCareerNodes({ fromId: proj2.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, on);
+      linkCareerNodes({ fromId: cl1.id, toId: emp.id, relation: "client_of", confirmationState: "owner_confirmed" }, on);
+      linkCareerNodes({ fromId: cl2.id, toId: emp.id, relation: "client_of", confirmationState: "owner_confirmed" }, on);
+      addCareerEvidence({ nodeId: cl1.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "Solway Docks 2012" }, on);
+      addCareerEvidence({ nodeId: cl2.id }, { sourceKind: "document", source: `${p2.link}#line=1`, passage: "Solway Docks 2017" }, on);
+      putTie(db, `${pTie.link}#line=1`, { kind: "project", name: "Beacon Ferrywork", employer: "Gullwing Ferries", to: { kind: "client", name: "Solway Docks", employer: "Gullwing Ferries" } });
+      return { stay2: cl2.id };
+    });
+
+    const db = openTwin(app.home);
+    let q: ReturnType<typeof conflictsOf>[number];
+    try {
+      const card = careerCards(db, { limit: 100 }).cards.find((c) => c.employer === "Gullwing Ferries")!;
+      const tieLine = card.lines.find((l) => l.kind === "tie")!;
+      q = conflictsOf(db, tieLine)[0]!;
+    } finally {
+      db.close();
+    }
+    expect(q.kind).toBe("which_stay");
+
+    const reply = await app.here("POST", "/api/career-cards/answer-question", {
+      key: app.key,
+      body: { print: q.print, question: q.question, choice: `node:${stay2}` },
+    });
+    expect(reply.status).toBe(409);
+    const bodyText = JSON.stringify(reply.json);
+    for (const forbidden of ["Beacon", "Ferrywork", "Solway", "Docks", "Gullwing", "Ferries"]) {
+      expect(bodyText).not.toContain(forbidden);
+    }
   });
 });

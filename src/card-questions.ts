@@ -94,7 +94,9 @@ interface QuestionUndo {
   prevTo?: string | null;
   prevUpdatedAt?: string | null;
   oldNameFrom?: number | null;
+  renamed?: true;
   aliasCountBefore?: number;
+  renamedFromAliasIndex?: number;
   refusedIds?: number[];
   setAsideIds?: number[];
   invalidatedFactId?: number;
@@ -188,6 +190,7 @@ const CORP_SUFFIX = new Set([
 ]);
 
 const NEAR_KINDS = new Set<string>(["skill", "concept", "methodology"]);
+const SCOPED_FACT_KINDS = new Set<string>(["role", "project", "outcome"]);
 
 function singularWord(word: string): string {
   if (!/^\p{L}{4,}$/u.test(word) || /(?:ss|us|is|ops)$/.test(word)) return word;
@@ -240,8 +243,118 @@ export function whichStayPrint(
   return hashPrint(["which_stay", tieKind, tieNameKey, farKind, farNameKey, employerKey, sortedUnique(stayNodeIds)]);
 }
 
-export function sourceNoPrint(scopeKey: string): string {
-  return hashPrint(["source_no", scopeKey]);
+export function sourceNoPrint(scopeKey: string, denialKeys: readonly string[] = []): string {
+  return hashPrint(["source_no", scopeKey, sortedUnique(denialKeys)]);
+}
+
+/** Picks the single canonical option of an answered employer_spelling cluster that folded spellings together. */
+export function answeredClusterPrimary(cluster: EmployerSpellingCluster): EmployerSpellingOption | null {
+  const ans = cluster.answered;
+  if (!ans || ans.state !== "answered" || !ans.answer) return null;
+  if (ans.answer !== "same" && !ans.answer.startsWith("s") && !ans.answer.startsWith("node:")) return null;
+  const existingNode = cluster.options.find((o) => o.nodeId !== null);
+  const chosenOpt = ans.answer.startsWith("s")
+    ? cluster.options.find((o) => o.suggestionIds.includes(Number(ans.answer!.slice(1))))
+    : ans.answer.startsWith("node:")
+      ? cluster.options.find((o) => o.nodeId === Number(ans.answer!.slice(5)))
+      : undefined;
+  return existingNode ?? chosenOpt ?? cluster.options[0] ?? null;
+}
+
+/**
+ * Resolves the canonical employer scope key shared by career-cards.ts and card-questions.ts:
+ * existing employer node (including aliases) first, then answered employer_spelling primary, else normalized key.
+ */
+export function canonicalEmployerScopeKey(empName: string | null | undefined, ctx: QuestionContext): string {
+  if (!empName) return "";
+  const raw = careerNodeKey("employer", empName);
+  if (!raw) return "";
+  const resolved = ctx.facts.employerKeys.get(raw);
+  if (resolved?.startsWith("node:")) {
+    const node = ctx.facts.byId.get(Number(resolved.slice(5)))?.[0]?.row;
+    if (node && !node.invalidated_at) return careerNodeKey("employer", node.name);
+  }
+  for (const cluster of ctx.spellingClusters) {
+    const primary = answeredClusterPrimary(cluster);
+    if (!primary) continue;
+    if (cluster.options.some((o) => o.key === raw)) {
+      if (primary.nodeId !== null) {
+        const node = ctx.facts.byId.get(primary.nodeId)?.[0]?.row;
+        if (node && !node.invalidated_at) return careerNodeKey("employer", node.name);
+      }
+      return primary.key;
+    }
+  }
+  return raw;
+}
+
+/** Deduplicated role title claim bucket keyed by (title, fromYear, toYear) with its set of distinct sources. */
+export interface TitleClaimTuple {
+  title: string;
+  from?: string;
+  to?: string;
+  sources: Set<string>;
+}
+
+/** Adds one role title claim into a (title, fromYear, toYear) tuple map so pairwise checks stay O(tuples^2). */
+export function addTitleClaimTuple(
+  map: Map<string, TitleClaimTuple>,
+  title: string,
+  source: string,
+  from?: string | null,
+  to?: string | null,
+): void {
+  const fy = from?.slice(0, 4) ?? "";
+  const ty = to?.slice(0, 4) ?? "";
+  const key = `${title.trim().toLowerCase()}|${fy}|${ty}`;
+  let entry = map.get(key);
+  if (!entry) {
+    entry = {
+      title,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      sources: new Set(),
+    };
+    map.set(key, entry);
+  }
+  entry.sources.add(source);
+}
+
+function sharesAnySource(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  for (const s of small) if (big.has(s)) return true;
+  return false;
+}
+
+function hasDistinctSources(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size === 0 || b.size === 0) return false;
+  if (a.size > 1 || b.size > 1) return true;
+  const [onlyA] = a;
+  const [onlyB] = b;
+  return onlyA !== onlyB;
+}
+
+/** Evaluates whether any source pair across two (title, fromYear, toYear) tuples yields `want` under titleRelation. */
+export function pairHasTitleRelation(
+  a: TitleClaimTuple,
+  b: TitleClaimTuple,
+  want: "one_name" | "promotion" | "one_or_two",
+): boolean {
+  if (sharesAnySource(a.sources, b.sources)) {
+    const rel = titleRelation(
+      { title: a.title, source: "same", ...(a.from ? { from: a.from } : {}), ...(a.to ? { to: a.to } : {}) },
+      { title: b.title, source: "same", ...(b.from ? { from: b.from } : {}), ...(b.to ? { to: b.to } : {}) },
+    );
+    if (rel === want) return true;
+  }
+  if (hasDistinctSources(a.sources, b.sources)) {
+    const rel = titleRelation(
+      { title: a.title, source: "a", ...(a.from ? { from: a.from } : {}), ...(a.to ? { to: a.to } : {}) },
+      { title: b.title, source: "b", ...(b.from ? { from: b.from } : {}), ...(b.to ? { to: b.to } : {}) },
+    );
+    if (rel === want) return true;
+  }
+  return false;
 }
 
 function hasQuestionAnswersTable(db: DatabaseSync): boolean {
@@ -686,7 +799,7 @@ function resolveEmployerNameKey(
   line: CareerLine,
   liveSugs: readonly LiveSuggestion[],
   liveFact: LiveFact | null,
-  ctx?: QuestionContext,
+  ctx: QuestionContext,
 ): { raw: string; canonical: string } {
   const empName =
     (line.kind === "employer" ? liveFact?.row.name ?? liveSugs[0]?.change.name ?? line.name : null) ??
@@ -695,23 +808,7 @@ function resolveEmployerNameKey(
     null;
   if (!empName) return { raw: "", canonical: "" };
   const raw = careerNodeKey("employer", empName);
-  if (ctx) {
-    for (const cluster of ctx.spellingClusters) {
-      const ans = cluster.answered;
-      if (!ans || ans.state !== "answered" || !ans.answer) continue;
-      if (ans.answer !== "same" && !ans.answer.startsWith("s") && !ans.answer.startsWith("node:")) continue;
-      if (!cluster.options.some((o) => o.key === raw)) continue;
-      const existingNode = cluster.options.find((o) => o.nodeId !== null);
-      const chosenOpt = ans.answer.startsWith("s")
-        ? cluster.options.find((o) => o.suggestionIds.includes(Number(ans.answer!.slice(1))))
-        : ans.answer.startsWith("node:")
-          ? cluster.options.find((o) => o.nodeId === Number(ans.answer!.slice(5)))
-          : undefined;
-      const preferred = existingNode ?? chosenOpt ?? cluster.options[0];
-      if (preferred) return { raw, canonical: preferred.key };
-    }
-  }
-  return { raw, canonical: raw };
+  return { raw, canonical: canonicalEmployerScopeKey(empName, ctx) };
 }
 
 function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionContext): InternalQuestion[] {
@@ -731,7 +828,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
 
   // 1. employer_spelling — ALWAYS asked first, before every other question of the card (AC 7).
   if (rawEmpNameKey) {
-    const cluster = ctx.spellingClusters.find((c) => c.options.some((o) => o.key === rawEmpNameKey));
+    const cluster = ctx.spellingClusters.find((c) => c.options.some((o) => o.key === rawEmpNameKey || o.key === empNameKey));
     if (cluster && cluster.answered?.state !== "answered") {
       const choices: QuestionChoice[] = cluster.options.map((opt) => ({
         choice: opt.suggestionIds.length ? `s${opt.suggestionIds[0]}` : `node:${opt.nodeId}`,
@@ -763,14 +860,16 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         : empKey;
 
       const candidates: FactRow[] = [];
-      for (const [entry] of ctx.facts.byId.values()) {
-        const { row, identity } = entry!;
+      for (const entries of ctx.facts.byId.values()) {
+        const first = entries[0];
+        if (!first) continue;
+        const { row } = first;
         if (row.invalidated_at || row.kind !== farKind) continue;
         const st = ctx.states({ nodeId: row.id }).state;
         if (st === "held" || st === "denied") continue;
         const rowKey = row.kind === "certification" ? certificateNameKey(row.name) : careerNodeKey(row.kind, row.name);
         if (rowKey !== farKey) continue;
-        if (farEmpKey && identity.employer && identity.employer !== farEmpKey) continue;
+        if (farEmpKey && SCOPED_FACT_KINDS.has(farKind) && !entries.some((e) => e.identity.employer === farEmpKey)) continue;
         if (firstTie.to.from) {
           const { from } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
           if (from && !startsMeet(from, firstTie.to.from)) continue;
@@ -864,22 +963,19 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
   // 3. one_or_two (role stay with conflicting titles via titleRelation from src/conflicts.ts).
   let hasOpenStayQuestion = false;
   if (line.kind === "role" && titleKeys.size >= 2) {
-    // Deduplicate claims by (nameKey, source, fromYear, toYear) for O(1) pairwise check on large ranges.
-    const uniqueClaims: TitleClaim[] = [];
-    const seenClaim = new Set<string>();
+    // Group claims by (title, fromYear, toYear) with source sets so pairwise checks stay O(tuples^2) instead of O(sources^2).
+    const tupleMap = new Map<string, TitleClaimTuple>();
     const titleLabels = new Map<string, string>();
     for (const c of titleClaims) {
       if (!titleLabels.has(c.nameKey)) titleLabels.set(c.nameKey, c.title);
-      const sig = `${c.nameKey}|${c.source}|${c.from?.slice(0, 4) ?? ""}|${c.to?.slice(0, 4) ?? ""}`;
-      if (seenClaim.has(sig)) continue;
-      seenClaim.add(sig);
-      uniqueClaims.push({ title: c.title, source: c.source, ...(c.from ? { from: c.from } : {}), ...(c.to ? { to: c.to } : {}) });
+      addTitleClaimTuple(tupleMap, c.title, c.source, c.from, c.to);
     }
+    const tuples = [...tupleMap.values()];
 
     let askOneOrTwo = false;
-    for (let i = 0; i < uniqueClaims.length && !askOneOrTwo; i++) {
-      for (let j = i + 1; j < uniqueClaims.length; j++) {
-        if (titleRelation(uniqueClaims[i]!, uniqueClaims[j]!) === "one_or_two") {
+    for (let i = 0; i < tuples.length && !askOneOrTwo; i++) {
+      for (let j = i + 1; j < tuples.length; j++) {
+        if (pairHasTitleRelation(tuples[i]!, tuples[j]!, "one_or_two")) {
           askOneOrTwo = true;
           break;
         }
@@ -1051,10 +1147,15 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
   const affirmingPlaces = dedupePlaces(allAffirmPlaces);
   if (denialPlaces.length && (affirmingPlaces.length || liveFact?.row.confirmation_state === "owner_confirmed")) {
     const scopeKey = liveFact ? `node:${liveFact.row.id}` : JSON.stringify([line.kind, empNameKey, sortedUnique(titleKeys.size ? titleKeys : [lineNameKey])]);
-    const qPrint = sourceNoPrint(scopeKey);
+    const denialSuggestionIds = sortedUnique(matchingDenials.map((d) => d.id));
+    const denialEvidenceIds = sortedUnique(liveFact?.denyEvidenceIds ?? []);
+    const denialKeys = [
+      ...denialSuggestionIds.map((id) => `s${id}`),
+      ...denialEvidenceIds.map((id) => `ev:${id}`),
+    ];
+    const qPrint = sourceNoPrint(scopeKey, denialKeys);
     if (ctx.answers.get(qPrint)?.state !== "answered") {
       const liveLabel = liveFact?.row.name ?? factSugs[0]?.change.name ?? line.name;
-      const denialSuggestionIds = sortedUnique(matchingDenials.map((d) => d.id));
       const affirmingSuggestionIds = sortedUnique(factSugs.map((s) => s.id));
       out.push({
         print: line.key,
@@ -1068,7 +1169,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         about: liveFact ? `node:${liveFact.row.id}` : null,
         sourceNoMeta: {
           denialSuggestionIds,
-          denialEvidenceIds: liveFact?.denyEvidenceIds ?? [],
+          denialEvidenceIds,
           affirmingSuggestionIds,
         },
       });
@@ -1183,296 +1284,344 @@ export function answerQuestion(
   }
 
   return write(home, (db) => {
-    const ctx = buildQuestionContext(db);
-    const existing = ctx.answers.get(input.question);
-    if (existing?.state === "answered") {
-      throw new CardQuestionError("decided", "That question was already answered.");
-    }
+    try {
+      const ctx = buildQuestionContext(db);
+      const existing = ctx.answers.get(input.question);
+      if (existing?.state === "answered") {
+        throw new CardQuestionError("decided", "That question was already answered.");
+      }
 
-    let target = findLineByPrint(db, input.print);
-    if (!target && opts.line && opts.line.key === input.print) {
-      validateProvidedLine(db, opts.line, ctx);
-      target = opts.line;
-    }
-    if (!target) {
-      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-    }
+      let target = findLineByPrint(db, input.print);
+      if (!target && opts.line && opts.line.key === input.print) {
+        validateProvidedLine(db, opts.line, ctx);
+        target = opts.line;
+      }
+      if (!target) {
+        throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+      }
 
-    const questions = evaluateQuestions(db, target, ctx);
-    const q = questions.find((one) => one.question === input.question);
-    if (!q) {
-      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-    }
+      const questions = evaluateQuestions(db, target, ctx);
+      const q = questions.find((one) => one.question === input.question);
+      if (!q) {
+        throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+      }
 
-    // Validate choice belongs to this exact question (or is unknown / later / same for employer_spelling).
-    const allowed = new Set(q.choices.map((c) => c.choice));
-    allowed.add("unknown");
-    allowed.add("later");
-    if (q.kind === "employer_spelling") allowed.add("same");
-    if (!allowed.has(input.choice)) {
-      throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
-    }
+      // Validate choice belongs to this exact question (or is unknown / later / same for employer_spelling).
+      const allowed = new Set(q.choices.map((c) => c.choice));
+      allowed.add("unknown");
+      allowed.add("later");
+      if (q.kind === "employer_spelling") allowed.add("same");
+      if (!allowed.has(input.choice)) {
+        throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
+      }
 
-    const seqBefore = currentMaxSeq(db);
-    const upsertAnswer = db.prepare(
-      `INSERT OR REPLACE INTO question_answers (question, kind, about, answer, suggestion_ids, undo, state, answered_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
+      const seqBefore = currentMaxSeq(db);
+      const upsertAnswer = db.prepare(
+        `INSERT OR REPLACE INTO question_answers (question, kind, about, answer, suggestion_ids, undo, state, answered_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
 
-    // "later": keep without marking answered; question remains open.
-    if (input.choice === "later") {
-      const undo: QuestionUndo = { kind: q.kind, shownPrint: input.print, afterPrint: input.print, later: true };
-      upsertAnswer.run(q.question, q.kind, q.about, "later", JSON.stringify(q.suggestionIds), JSON.stringify(undo), "later", now);
-      return { print: input.print, state: "later" };
-    }
+      // "later": keep without marking answered; question remains open.
+      if (input.choice === "later") {
+        const undo: QuestionUndo = { kind: q.kind, shownPrint: input.print, afterPrint: input.print, later: true };
+        upsertAnswer.run(q.question, q.kind, q.about, "later", JSON.stringify(q.suggestionIds), JSON.stringify(undo), "later", now);
+        return { print: input.print, state: "later" };
+      }
 
-    let about = q.about;
-    const undo: QuestionUndo = {
-      kind: q.kind,
-      shownPrint: input.print,
-      afterPrint: input.print,
-      seqBefore,
-      ...(q.suggestionIds.length ? { waitingIds: q.suggestionIds } : {}),
-    };
+      let about = q.about;
+      const undo: QuestionUndo = {
+        kind: q.kind,
+        shownPrint: input.print,
+        afterPrint: input.print,
+        seqBefore,
+        ...(q.suggestionIds.length ? { waitingIds: q.suggestionIds } : {}),
+      };
 
-    if (input.choice !== "unknown") {
-      if (q.kind === "dates") {
-        const picked = readDatesFromChoice(db, input.choice, ctx.holds);
-        if (target.fact) {
-          const row = db
-            .prepare("SELECT valid_from, valid_to, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
-            .get(target.fact.id) as { valid_from: string | null; valid_to: string | null; updated_at: string | null } | undefined;
-          if (!row) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-          undo.factId = target.fact.id;
-          undo.prevFrom = row.valid_from;
-          undo.prevTo = row.valid_to;
-          undo.prevUpdatedAt = row.updated_at;
-          const nextFrom = q.datesMeta?.fromDisagrees ? picked.from : row.valid_from;
-          const nextTo = q.datesMeta?.toDisagrees ? picked.to : row.valid_to;
-          db.prepare("UPDATE career_nodes SET valid_from = ?, valid_to = ?, updated_at = ? WHERE id = ?").run(
-            nextFrom,
-            nextTo,
-            now,
-            target.fact.id,
-          );
-          about = `node:${target.fact.id}`;
-        }
-      } else if (q.kind === "one_or_two") {
-        if (target.fact) undo.factId = target.fact.id;
-      } else if (q.kind === "employer_spelling") {
-        const cluster = q.spellingCluster!;
-        if (input.choice === "same" || input.choice.startsWith("s") || input.choice.startsWith("node:")) {
-          const existingNodeOpt = cluster.options.find((o) => o.nodeId !== null);
-          if (existingNodeOpt && existingNodeOpt.nodeId !== null) {
-            const nodeId = existingNodeOpt.nodeId;
-            const nodeRow = db
-              .prepare("SELECT id, name, attributes, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
-              .get(nodeId) as { id: number; name: string; attributes: string; updated_at: string | null } | undefined;
-            if (nodeRow) {
-              const attr = parseAttr(nodeRow.attributes);
-              const prevAliases = Array.isArray(attr.aliases) ? attr.aliases.filter((a): a is string => typeof a === "string") : [];
-              const otherSpellings = cluster.options.map((o) => o.label).filter((lbl) => lbl !== nodeRow.name);
-              const nextAliases = [...prevAliases];
-              for (const sp of otherSpellings) {
-                if (!nextAliases.includes(sp)) nextAliases.push(sp);
-              }
-              let nextName = nodeRow.name;
-              let oldNameFrom: number | null = null;
-              if (input.choice.startsWith("s")) {
-                const chosenSpelling = readEmployerFromSuggestion(db, Number(input.choice.slice(1)), ctx.holds);
-                if (chosenSpelling && chosenSpelling !== nodeRow.name) {
-                  oldNameFrom = existingNodeOpt.suggestionIds[0] ?? null;
-                  if (!nextAliases.includes(nodeRow.name)) nextAliases.push(nodeRow.name);
-                  nextName = chosenSpelling;
+      if (input.choice !== "unknown") {
+        if (q.kind === "dates") {
+          const picked = readDatesFromChoice(db, input.choice, ctx.holds);
+          if (target.fact) {
+            const row = db
+              .prepare("SELECT valid_from, valid_to, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+              .get(target.fact.id) as { valid_from: string | null; valid_to: string | null; updated_at: string | null } | undefined;
+            if (!row) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+            undo.factId = target.fact.id;
+            undo.prevFrom = row.valid_from;
+            undo.prevTo = row.valid_to;
+            undo.prevUpdatedAt = row.updated_at;
+            const nextFrom = q.datesMeta?.fromDisagrees ? picked.from : row.valid_from;
+            const nextTo = q.datesMeta?.toDisagrees ? picked.to : row.valid_to;
+            db.prepare("UPDATE career_nodes SET valid_from = ?, valid_to = ?, updated_at = ? WHERE id = ?").run(
+              nextFrom,
+              nextTo,
+              now,
+              target.fact.id,
+            );
+            about = `node:${target.fact.id}`;
+          }
+        } else if (q.kind === "one_or_two") {
+          if (target.fact) undo.factId = target.fact.id;
+        } else if (q.kind === "employer_spelling") {
+          const cluster = q.spellingCluster!;
+          if (input.choice === "same" || input.choice.startsWith("s") || input.choice.startsWith("node:")) {
+            const existingNodeOpt = cluster.options.find((o) => o.nodeId !== null);
+            if (existingNodeOpt && existingNodeOpt.nodeId !== null) {
+              const nodeId = existingNodeOpt.nodeId;
+              const nodeRow = db
+                .prepare("SELECT id, name, key, attributes, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+                .get(nodeId) as { id: number; name: string; key: string; attributes: string; updated_at: string | null } | undefined;
+              if (nodeRow) {
+                const attr = parseAttr(nodeRow.attributes);
+                const prevAliases = Array.isArray(attr.aliases) ? attr.aliases.filter((a): a is string => typeof a === "string") : [];
+                let nextName = nodeRow.name;
+                let nextKey = nodeRow.key;
+                let didRename = false;
+                if (input.choice.startsWith("s")) {
+                  const chosenSpelling = readEmployerFromSuggestion(db, Number(input.choice.slice(1)), ctx.holds);
+                  if (chosenSpelling && chosenSpelling !== nodeRow.name) {
+                    const candidateKey = careerNodeKey("employer", chosenSpelling);
+                    if (candidateKey !== nodeRow.key) {
+                      const clash = db
+                        .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
+                        .get(candidateKey, nodeId) as { id: number } | undefined;
+                      if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+                    }
+                    nextName = chosenSpelling;
+                    nextKey = candidateKey;
+                    didRename = true;
+                  }
                 }
+                const nextAliases = [...prevAliases];
+                let renamedFromAliasIndex: number | undefined;
+                if (didRename) {
+                  const existingIdx = nextAliases.indexOf(nodeRow.name);
+                  if (existingIdx >= 0) {
+                    renamedFromAliasIndex = existingIdx;
+                  } else {
+                    renamedFromAliasIndex = nextAliases.length;
+                    nextAliases.push(nodeRow.name);
+                  }
+                }
+                for (const sp of cluster.options.map((o) => o.label)) {
+                  if (sp !== nextName && !nextAliases.includes(sp)) nextAliases.push(sp);
+                }
+                undo.factId = nodeId;
+                undo.aliasCountBefore = prevAliases.length;
+                undo.prevUpdatedAt = nodeRow.updated_at;
+                if (renamedFromAliasIndex !== undefined) undo.renamedFromAliasIndex = renamedFromAliasIndex;
+                const nextAttr = { ...attr, aliases: nextAliases };
+                db.prepare("UPDATE career_nodes SET name = ?, key = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
+                  nextName,
+                  nextKey,
+                  JSON.stringify(nextAttr),
+                  now,
+                  nodeId,
+                );
+                if (didRename) {
+                  const evIds = (
+                    db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeId}`) as Array<{ id: number }>
+                  ).map((r) => r.id);
+                  reindexFact(db, nodeId, evIds);
+                }
+                about = `node:${nodeId}`;
               }
-              undo.factId = nodeId;
-              undo.aliasCountBefore = prevAliases.length;
-              undo.prevUpdatedAt = nodeRow.updated_at;
-              if (oldNameFrom !== null) undo.oldNameFrom = oldNameFrom;
-              const nextAttr = { ...attr, aliases: nextAliases };
-              db.prepare("UPDATE career_nodes SET name = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
-                nextName,
-                JSON.stringify(nextAttr),
-                now,
-                nodeId,
-              );
-              about = `node:${nodeId}`;
             }
           }
-        }
-      } else if (q.kind === "source_no") {
-        const meta = q.sourceNoMeta!;
-        if (input.choice === "stays") {
-          const refusedIds: number[] = [];
-          for (const id of meta.denialSuggestionIds) {
-            refuseOneIn(db, id, now, ctx.holds);
-            refusedIds.push(id);
-          }
-          const setAsideIds: number[] = [];
-          const refSugId = q.suggestionIds[0] ?? 0;
-          const insertAside = db.prepare("INSERT OR IGNORE INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, ?, ?)");
-          for (const evId of meta.denialEvidenceIds) {
-            insertAside.run(evId, refSugId, now);
-            setAsideIds.push(evId);
-          }
-          if (refusedIds.length) undo.refusedIds = refusedIds;
-          if (setAsideIds.length) undo.setAsideIds = setAsideIds;
-          // Waiting ids that must remain waiting for safe undo are the affirming suggestions only (denials were just refused).
-          undo.waitingIds = meta.affirmingSuggestionIds;
-        } else if (input.choice === "goes") {
-          const refusedIds: number[] = [];
-          for (const id of meta.affirmingSuggestionIds) {
-            refuseOneIn(db, id, now, ctx.holds);
-            refusedIds.push(id);
-          }
-          if (refusedIds.length) undo.refusedIds = refusedIds;
-          if (target.fact) {
-            const nodeRow = db
-              .prepare("SELECT updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
-              .get(target.fact.id) as { updated_at: string | null } | undefined;
-            if (nodeRow) {
-              undo.invalidatedFactId = target.fact.id;
+        } else if (q.kind === "source_no") {
+          const meta = q.sourceNoMeta!;
+          if (input.choice === "stays") {
+            const refusedIds: number[] = [];
+            for (const id of meta.denialSuggestionIds) {
+              refuseOneIn(db, id, now, ctx.holds);
+              refusedIds.push(id);
+            }
+            const setAsideIds: number[] = [];
+            const refSugId = q.suggestionIds[0] ?? 0;
+            const insertAside = db.prepare("INSERT OR IGNORE INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, ?, ?)");
+            for (const evId of meta.denialEvidenceIds) {
+              insertAside.run(evId, refSugId, now);
+              setAsideIds.push(evId);
+            }
+            if (refusedIds.length) undo.refusedIds = refusedIds;
+            if (setAsideIds.length) undo.setAsideIds = setAsideIds;
+            if (target.fact) {
               undo.factId = target.fact.id;
-              undo.prevUpdatedAt = nodeRow.updated_at;
-              db.prepare("UPDATE career_nodes SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, target.fact.id);
-              const evIds = (
-                db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${target.fact.id}`) as Array<{ id: number }>
-              ).map((r) => r.id);
-              reindexFact(db, target.fact.id, evIds);
               about = `node:${target.fact.id}`;
             }
-          }
-          // Waiting ids that must remain waiting are the denial suggestions (affirming ones were just refused).
-          undo.waitingIds = meta.denialSuggestionIds;
-        }
-      } else if (q.kind === "version") {
-        const newName = readNameFromChoice(db, input.choice, ctx.holds);
-        if (target.fact) {
-          const nodeRow = db
-            .prepare("SELECT id, name, key, valid_from, valid_to, attributes, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
-            .get(target.fact.id) as
-            | {
-                id: number;
-                name: string;
-                key: string;
-                valid_from: string | null;
-                valid_to: string | null;
-                attributes: string;
-                updated_at: string | null;
+            // Waiting ids that must remain waiting for safe undo are the affirming suggestions only (denials were just refused).
+            undo.waitingIds = meta.affirmingSuggestionIds;
+          } else if (input.choice === "goes") {
+            const refusedIds: number[] = [];
+            for (const id of meta.affirmingSuggestionIds) {
+              refuseOneIn(db, id, now, ctx.holds);
+              refusedIds.push(id);
+            }
+            if (refusedIds.length) undo.refusedIds = refusedIds;
+            if (target.fact) {
+              const nodeRow = db
+                .prepare("SELECT updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+                .get(target.fact.id) as { updated_at: string | null } | undefined;
+              if (nodeRow) {
+                undo.invalidatedFactId = target.fact.id;
+                undo.factId = target.fact.id;
+                undo.prevUpdatedAt = nodeRow.updated_at;
+                db.prepare("UPDATE career_nodes SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, target.fact.id);
+                const evIds = (
+                  db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${target.fact.id}`) as Array<{ id: number }>
+                ).map((r) => r.id);
+                reindexFact(db, target.fact.id, evIds);
+                about = `node:${target.fact.id}`;
               }
-            | undefined;
-          if (!nodeRow) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+            }
+            // Waiting ids that must remain waiting are the denial suggestions (affirming ones were just refused).
+            undo.waitingIds = meta.denialSuggestionIds;
+          }
+        } else if (q.kind === "version") {
+          const newName = readNameFromChoice(db, input.choice, ctx.holds);
+          if (target.fact) {
+            const nodeRow = db
+              .prepare("SELECT id, name, key, valid_from, valid_to, attributes, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
+              .get(target.fact.id) as
+              | {
+                  id: number;
+                  name: string;
+                  key: string;
+                  valid_from: string | null;
+                  valid_to: string | null;
+                  attributes: string;
+                  updated_at: string | null;
+                }
+              | undefined;
+            if (!nodeRow) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
 
-          // Find which suggestion carries the old name so undo NEVER stores the certificate name string (rt-40b / D71).
-          const oldKey = certificateNameKey(nodeRow.name);
-          let oldNameFrom: number | null = null;
-          for (const id of target.ids) {
-            const sRow = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
-            const free = sRow ? saidFreely(sRow, ctx.holds) : null;
-            if (free?.change.do === "fact" && certificateNameKey(free.change.name) === oldKey) {
-              oldNameFrom = id;
-              break;
+            undo.factId = nodeRow.id;
+            about = `node:${nodeRow.id}`;
+
+            if (newName !== nodeRow.name) {
+              // Find which suggestion carries the old name so undo NEVER stores the certificate name string (rt-40b / D71).
+              const oldKey = certificateNameKey(nodeRow.name);
+              let oldNameFrom: number | null = null;
+              for (const id of target.ids) {
+                const sRow = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+                const free = sRow ? saidFreely(sRow, ctx.holds) : null;
+                if (free?.change.do === "fact" && certificateNameKey(free.change.name) === oldKey) {
+                  oldNameFrom = id;
+                  break;
+                }
+              }
+              if (oldNameFrom === null) {
+                const priors = db
+                  .prepare("SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? ORDER BY id DESC")
+                  .all(target.fact.id) as unknown as SuggestionRow[];
+                for (const prior of priors) {
+                  const free = saidFreely(prior, ctx.holds);
+                  if (free?.change.do === "fact" && certificateNameKey(free.change.name) === oldKey) {
+                    oldNameFrom = prior.id;
+                    break;
+                  }
+                }
+              }
+
+              const attr = parseAttr(nodeRow.attributes);
+              const dates = datesOf({ kind: "certification", validFrom: nodeRow.valid_from, validTo: nodeRow.valid_to, attributes: attr });
+              const newKey = certificateKey({
+                name: newName,
+                ...(typeof attr.issuer === "string" && attr.issuer.trim() ? { issuer: attr.issuer.trim() } : {}),
+                ...(typeof attr.credentialId === "string" && attr.credentialId.trim() ? { credentialId: attr.credentialId.trim() } : {}),
+                ...(dates.from ? { from: dates.from } : {}),
+                ...(dates.to ? { to: dates.to } : {}),
+              });
+              const clash = db
+                .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
+                .get(newKey, nodeRow.id) as { id: number } | undefined;
+              if (clash) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
+              db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, newKey, now, nodeRow.id);
+              const evIds = (
+                db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
+              ).map((r) => r.id);
+              reindexFact(db, nodeRow.id, evIds);
+
+              undo.renamed = true;
+              undo.oldNameFrom = oldNameFrom;
+              undo.prevUpdatedAt = nodeRow.updated_at;
             }
           }
-          if (oldNameFrom === null) {
-            const prior = db
-              .prepare("SELECT id FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? ORDER BY id DESC LIMIT 1")
-              .get(target.fact.id) as { id: number } | undefined;
-            if (prior) oldNameFrom = prior.id;
-          }
+        } else if (q.kind === "which_stay") {
+          const stayId = Number(input.choice.slice("node:".length));
+          const tieIds = q.whichStayMeta!.tieSuggestionIds;
+          const tieRows = tieIds.map((id) => {
+            const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+            if (!row || row.state !== "waiting") throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+            const free = saidFreely(row, ctx.holds);
+            if (!free || free.change.do !== "tie") throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+            return { row, tie: free.change };
+          });
 
-          if (newName !== nodeRow.name) {
-            const attr = parseAttr(nodeRow.attributes);
-            const dates = datesOf({ kind: "certification", validFrom: nodeRow.valid_from, validTo: nodeRow.valid_to, attributes: attr });
-            const newKey = certificateKey({
-              name: newName,
-              ...(typeof attr.issuer === "string" && attr.issuer.trim() ? { issuer: attr.issuer.trim() } : {}),
-              ...(typeof attr.credentialId === "string" && attr.credentialId.trim() ? { credentialId: attr.credentialId.trim() } : {}),
-              ...(dates.from ? { from: dates.from } : {}),
-              ...(dates.to ? { to: dates.to } : {}),
-            });
-            const clash = db
-              .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
-              .get(newKey, nodeRow.id) as { id: number } | undefined;
-            if (clash) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
-            db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, newKey, now, nodeRow.id);
-            const evIds = (
-              db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
-            ).map((r) => r.id);
-            reindexFact(db, nodeRow.id, evIds);
-          }
+          // If the near end is on file or is a near skill/concept/methodology that can be ensured, accept the tie onto stayId right away.
+          const firstTie = tieRows[0]!.tie;
+          const currentFacts = factIdentities(db);
+          let nearReady = false;
+          let skillTakeBack: number[] = [];
 
-          undo.factId = nodeRow.id;
-          undo.oldNameFrom = oldNameFrom;
-          undo.prevUpdatedAt = nodeRow.updated_at;
-          about = `node:${nodeRow.id}`;
-        }
-      } else if (q.kind === "which_stay") {
-        const stayId = Number(input.choice.slice("node:".length));
-        const tieIds = q.whichStayMeta!.tieSuggestionIds;
-        const tieRows = tieIds.map((id) => {
-          const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
-          if (!row || row.state !== "waiting") throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-          const free = saidFreely(row, ctx.holds);
-          if (!free || free.change.do !== "tie") throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-          return { row, tie: free.change };
-        });
-
-        // If the near end is on file or is a near skill/concept/methodology that can be ensured, accept the tie onto stayId right away.
-        const firstTie = tieRows[0]!.tie;
-        const currentFacts = factIdentities(db);
-        let nearReady = false;
-        let skillTakeBack: number[] = [];
-
-        const nearExisting = [...currentFacts.byId.values()].some(
-          ([entry]) =>
-            entry &&
-            !entry.row.invalidated_at &&
-            entry.row.kind === firstTie.kind &&
-            careerNodeKey(entry.row.kind, entry.row.name) === careerNodeKey(firstTie.kind, firstTie.name),
-        );
-        if (nearExisting) {
-          nearReady = true;
-        } else if (NEAR_KINDS.has(firstTie.kind)) {
-          const res = acceptLineIn(
-            db,
-            {
-              ids: [],
-              fact: null,
-              apart: true,
-              change: { do: "fact", kind: firstTie.kind, name: firstTie.name },
-              edit: true,
-            },
-            now,
+          const nearExisting = [...currentFacts.byId.values()].some(
+            ([entry]) =>
+              entry &&
+              !entry.row.invalidated_at &&
+              entry.row.kind === firstTie.kind &&
+              careerNodeKey(entry.row.kind, entry.row.name) === careerNodeKey(firstTie.kind, firstTie.name),
           );
-          skillTakeBack = res.takeBack;
-          nearReady = true;
-        }
+          if (nearExisting) {
+            nearReady = true;
+          } else if (NEAR_KINDS.has(firstTie.kind)) {
+            const res = acceptLineIn(
+              db,
+              {
+                ids: [],
+                fact: null,
+                apart: true,
+                change: { do: "fact", kind: firstTie.kind, name: firstTie.name },
+                edit: true,
+              },
+              now,
+            );
+            skillTakeBack = res.takeBack;
+            nearReady = true;
+          }
 
-        undo.stayId = stayId;
-        if (nearReady) {
-          const acceptedTieIds: number[] = [];
-          let lastEdgeLink: string | null = null;
-          for (const { row, tie } of tieRows) {
-            const accepted = acceptTie(db, row, tie, now, "owner", { holds: ctx.holds, farId: stayId });
-            acceptedTieIds.push(row.id);
-            lastEdgeLink = accepted.link;
+          undo.stayId = stayId;
+          if (nearReady) {
+            const acceptedTieIds: number[] = [];
+            let lastEdgeLink: string | null = null;
+            for (const { row, tie } of tieRows) {
+              const accepted = acceptTie(db, row, tie, now, "owner", { holds: ctx.holds, farId: stayId });
+              acceptedTieIds.push(row.id);
+              lastEdgeLink = accepted.link;
+            }
+            if (lastEdgeLink?.startsWith("sosia:edge/")) {
+              about = `edge:${lastEdgeLink.slice("sosia:edge/".length)}`;
+            }
+            undo.takeBack = [...acceptedTieIds.reverse(), ...skillTakeBack];
+            // Tie suggestions were just accepted into state='yes', so don't expect them to remain 'waiting' on undo.
+            delete undo.waitingIds;
           }
-          if (lastEdgeLink?.startsWith("sosia:edge/")) {
-            about = `edge:${lastEdgeLink.slice("sosia:edge/".length)}`;
-          }
-          undo.takeBack = [...acceptedTieIds.reverse(), ...skillTakeBack];
-          // Tie suggestions were just accepted into state='yes', so don't expect them to remain 'waiting' on undo.
-          delete undo.waitingIds;
         }
       }
-    }
 
-    const afterPrint = hashPrint(["answered", input.print, q.question, input.choice, now]);
-    undo.afterPrint = afterPrint;
-    upsertAnswer.run(q.question, q.kind, about, input.choice, JSON.stringify(q.suggestionIds), JSON.stringify(undo), "answered", now);
-    return { print: afterPrint, state: "answered" };
+      const afterPrint = hashPrint(["answered", input.print, q.question, input.choice, now]);
+      undo.afterPrint = afterPrint;
+      upsertAnswer.run(q.question, q.kind, about, input.choice, JSON.stringify(q.suggestionIds), JSON.stringify(undo), "answered", now);
+      return { print: afterPrint, state: "answered" };
+    } catch (error) {
+      if (error instanceof DecisionError) {
+        const code: CardQuestionErrorCode = error.code === "not_found" ? "changed" : "decided";
+        const msg =
+          error.code === "not_found"
+            ? "This line changed since it was shown. Look at it again."
+            : "This line could not be changed as requested. Look at it again.";
+        throw new CardQuestionError(code, msg);
+      }
+      throw error;
+    }
   });
 }
 
@@ -1483,135 +1632,177 @@ export function answerQuestion(
 export function takeBackAnswer(home: string, print: string, question: string, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
   write(home, (db) => {
-    if (!hasQuestionAnswersTable(db)) throw new CardQuestionError("not_found", "No answer is stored for that question.");
-    const row = db.prepare("SELECT * FROM question_answers WHERE question = ?").get(question) as QuestionAnswerRow | undefined;
-    if (!row) throw new CardQuestionError("not_found", "No answer is stored for that question.");
-    if (!row.undo) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
-
-    let undo: QuestionUndo;
     try {
-      undo = JSON.parse(row.undo) as QuestionUndo;
-    } catch {
-      throw new CardQuestionError("decided", "This answer cannot be taken back.");
-    }
+      if (!hasQuestionAnswersTable(db)) throw new CardQuestionError("not_found", "No answer is stored for that question.");
+      const row = db.prepare("SELECT * FROM question_answers WHERE question = ?").get(question) as QuestionAnswerRow | undefined;
+      if (!row) throw new CardQuestionError("not_found", "No answer is stored for that question.");
+      if (!row.undo) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
 
-    if (print !== undo.afterPrint && print !== undo.shownPrint) {
-      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-    }
-
-    if (undo.later) {
-      db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
-      return;
-    }
-
-    // Refuse if any waiting suggestion of the line was later accepted or decided.
-    if (undo.waitingIds?.length) {
-      const states = db
-        .prepare("SELECT id, state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
-        .all(JSON.stringify(undo.waitingIds)) as Array<{ id: number; state: string }>;
-      if (states.length !== undo.waitingIds.length || states.some((s) => s.state !== "waiting")) {
-        throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
-      }
-    }
-
-    // Refuse if a later yes touched the modified fact node.
-    if (undo.factId !== undefined && undo.seqBefore !== undefined) {
-      const laterYes = db
-        .prepare(
-          "SELECT id FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND CAST(json_extract(undo, '$.seq') AS INTEGER) > ? LIMIT 1",
-        )
-        .get(undo.factId, undo.seqBefore) as { id: number } | undefined;
-      if (laterYes) {
-        throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
-      }
-    }
-
-    // Undo which_stay accepted ties via takeBackIn (which also guards against later yeses on the edge/nodes).
-    if (undo.takeBack?.length) {
+      let undo: QuestionUndo;
       try {
-        for (const id of undo.takeBack) takeBackIn(db, id);
-      } catch (error) {
-        if (error instanceof DecisionError) {
+        undo = JSON.parse(row.undo) as QuestionUndo;
+      } catch {
+        throw new CardQuestionError("decided", "This answer cannot be taken back.");
+      }
+
+      if (print !== undo.afterPrint && print !== undo.shownPrint) {
+        throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+      }
+
+      if (undo.later) {
+        db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
+        return;
+      }
+
+      // Refuse if any waiting suggestion of the line was later accepted or decided.
+      if (undo.waitingIds?.length) {
+        const states = db
+          .prepare("SELECT id, state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(undo.waitingIds)) as Array<{ id: number; state: string }>;
+        if (states.length !== undo.waitingIds.length || states.some((s) => s.state !== "waiting")) {
           throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
         }
-        throw error;
       }
-    }
 
-    // Undo source_no refusals & evidence_set_aside & invalidation.
-    if (undo.refusedIds?.length) {
-      const rows = db
-        .prepare("SELECT id, state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
-        .all(JSON.stringify(undo.refusedIds)) as Array<{ id: number; state: string }>;
-      if (rows.length !== undo.refusedIds.length || rows.some((r) => r.state !== "no")) {
-        throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+      // Refuse if a later yes touched the modified fact node, or if the node was later invalidated.
+      if (undo.factId !== undefined && undo.seqBefore !== undefined) {
+        const laterYes = db
+          .prepare(
+            "SELECT id FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND CAST(json_extract(undo, '$.seq') AS INTEGER) > ? LIMIT 1",
+          )
+          .get(undo.factId, undo.seqBefore) as { id: number } | undefined;
+        if (laterYes) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+        if (undo.invalidatedFactId === undefined) {
+          const cur = db
+            .prepare("SELECT invalidated_at FROM career_nodes WHERE id = ?")
+            .get(undo.factId) as { invalidated_at: string | null } | undefined;
+          if (!cur || cur.invalidated_at) {
+            throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+          }
+        }
       }
-      const restore = db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?");
-      for (const id of undo.refusedIds) restore.run(id);
-    }
-    if (undo.setAsideIds?.length) {
-      const dropAside = db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?");
-      for (const evId of undo.setAsideIds) dropAside.run(evId);
-    }
-    if (undo.invalidatedFactId !== undefined) {
-      db.prepare("UPDATE career_nodes SET invalidated_at = NULL, updated_at = ? WHERE id = ?").run(
-        undo.prevUpdatedAt ?? now,
-        undo.invalidatedFactId,
-      );
-      const evIds = (
-        db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${undo.invalidatedFactId}`) as Array<{ id: number }>
-      ).map((r) => r.id);
-      reindexFact(db, undo.invalidatedFactId, evIds);
-    }
 
-    // Undo dates update on fact node.
-    if (undo.kind === "dates" && undo.factId !== undefined) {
-      db.prepare("UPDATE career_nodes SET valid_from = ?, valid_to = ?, updated_at = ? WHERE id = ?").run(
-        undo.prevFrom ?? null,
-        undo.prevTo ?? null,
-        undo.prevUpdatedAt ?? now,
-        undo.factId,
-      );
-    }
+      // Undo which_stay accepted ties via takeBackIn (which also guards against later yeses on the edge/nodes).
+      if (undo.takeBack?.length) {
+        for (const id of undo.takeBack) takeBackIn(db, id);
+      }
 
-    // Undo employer_spelling alias/name update on employer node.
-    if (undo.kind === "employer_spelling" && undo.factId !== undefined && undo.aliasCountBefore !== undefined) {
-      const nodeRow = db
-        .prepare("SELECT id, name, attributes FROM career_nodes WHERE id = ?")
-        .get(undo.factId) as { id: number; name: string; attributes: string } | undefined;
-      if (nodeRow) {
+      // Undo source_no refusals & evidence_set_aside & invalidation.
+      if (undo.refusedIds?.length) {
+        const rows = db
+          .prepare("SELECT id, state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(undo.refusedIds)) as Array<{ id: number; state: string }>;
+        if (rows.length !== undo.refusedIds.length || rows.some((r) => r.state !== "no")) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+        const restore = db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?");
+        for (const id of undo.refusedIds) restore.run(id);
+      }
+      if (undo.setAsideIds?.length) {
+        const dropAside = db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?");
+        for (const evId of undo.setAsideIds) dropAside.run(evId);
+      }
+      if (undo.invalidatedFactId !== undefined) {
+        db.prepare("UPDATE career_nodes SET invalidated_at = NULL, updated_at = ? WHERE id = ?").run(
+          undo.prevUpdatedAt ?? now,
+          undo.invalidatedFactId,
+        );
+        const evIds = (
+          db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${undo.invalidatedFactId}`) as Array<{ id: number }>
+        ).map((r) => r.id);
+        reindexFact(db, undo.invalidatedFactId, evIds);
+      }
+
+      // Undo dates update on fact node.
+      if (undo.kind === "dates" && undo.factId !== undefined) {
+        db.prepare("UPDATE career_nodes SET valid_from = ?, valid_to = ?, updated_at = ? WHERE id = ?").run(
+          undo.prevFrom ?? null,
+          undo.prevTo ?? null,
+          undo.prevUpdatedAt ?? now,
+          undo.factId,
+        );
+      }
+
+      // Undo employer_spelling alias/name update on employer node (restoring old name from aliases, zero paper words in undo).
+      if (undo.kind === "employer_spelling" && undo.factId !== undefined && undo.aliasCountBefore !== undefined) {
+        const nodeRow = db
+          .prepare("SELECT id, name, key, attributes, invalidated_at FROM career_nodes WHERE id = ?")
+          .get(undo.factId) as { id: number; name: string; key: string; attributes: string; invalidated_at: string | null } | undefined;
+        if (!nodeRow || nodeRow.invalidated_at) {
+          throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+        }
         const attr = parseAttr(nodeRow.attributes);
-        const aliases = Array.isArray(attr.aliases) ? attr.aliases.slice(0, undo.aliasCountBefore) : [];
+        const curAliases = Array.isArray(attr.aliases) ? attr.aliases.filter((a): a is string => typeof a === "string") : [];
         let restoredName = nodeRow.name;
-        if (undo.oldNameFrom !== undefined && undo.oldNameFrom !== null) {
+        let restoredKey = nodeRow.key;
+        let didRename = false;
+        if (undo.renamedFromAliasIndex !== undefined) {
+          const oldName = curAliases[undo.renamedFromAliasIndex];
+          if (!oldName) throw new CardQuestionError("decided", "This answer cannot be taken back.");
+          const oldKey = careerNodeKey("employer", oldName);
+          if (oldKey !== nodeRow.key) {
+            const clash = db
+              .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
+              .get(oldKey, nodeRow.id) as { id: number } | undefined;
+            if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+          }
+          restoredName = oldName;
+          restoredKey = oldKey;
+          didRename = true;
+        } else if (undo.oldNameFrom !== undefined && undo.oldNameFrom !== null) {
           const holds = sourceHolds(db);
           const oldEmp = readEmployerFromSuggestion(db, undo.oldNameFrom, holds);
           if (!oldEmp) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
+          const oldKey = careerNodeKey("employer", oldEmp);
+          if (oldKey !== nodeRow.key) {
+            const clash = db
+              .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
+              .get(oldKey, nodeRow.id) as { id: number } | undefined;
+            if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+          }
           restoredName = oldEmp;
+          restoredKey = oldKey;
+          didRename = true;
         }
-        db.prepare("UPDATE career_nodes SET name = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
+        const aliases = curAliases.slice(0, undo.aliasCountBefore);
+        const nextAttr = { ...attr };
+        if (aliases.length) nextAttr.aliases = aliases;
+        else delete nextAttr.aliases;
+        db.prepare("UPDATE career_nodes SET name = ?, key = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
           restoredName,
-          JSON.stringify({ ...attr, aliases }),
+          restoredKey,
+          JSON.stringify(nextAttr),
           undo.prevUpdatedAt ?? now,
           nodeRow.id,
         );
+        if (didRename) {
+          const evIds = (
+            db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
+          ).map((r) => r.id);
+          reindexFact(db, nodeRow.id, evIds);
+        }
       }
-    }
 
-    // Undo version rename on certificate node, reading old name live from oldNameFrom suggestion (rt-40b).
-    if (undo.kind === "version" && undo.factId !== undefined) {
-      if (undo.oldNameFrom === undefined || undo.oldNameFrom === null) {
-        throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
-      }
-      const oldRow = db.prepare("SELECT what FROM suggestions WHERE id = ?").get(undo.oldNameFrom) as { what: string } | undefined;
-      if (!oldRow) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
-      const oldChange = JSON.parse(oldRow.what) as Change;
-      if (oldChange.do !== "fact") throw new CardQuestionError("decided", "This answer cannot be taken back.");
-      const oldName = oldChange.name;
-      const nodeRow = db
-        .prepare("SELECT id, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
-        .get(undo.factId) as { id: number; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
-      if (nodeRow) {
+      // Undo version rename on certificate node, reading old name live through sourceHolds (rt-40b).
+      if (undo.kind === "version" && undo.factId !== undefined && undo.renamed) {
+        if (undo.oldNameFrom === undefined || undo.oldNameFrom === null) {
+          throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
+        }
+        const oldRow = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(undo.oldNameFrom) as SuggestionRow | undefined;
+        if (!oldRow) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
+        const holds = sourceHolds(db);
+        const free = saidFreely(oldRow, holds);
+        if (!free) throw new CardQuestionError("decided", "A source behind this answer is held; release it before taking this back.");
+        if (free.change.do !== "fact") throw new CardQuestionError("decided", "This answer cannot be taken back.");
+        const oldName = free.change.name;
+        const nodeRow = db
+          .prepare("SELECT id, valid_from, valid_to, attributes, invalidated_at FROM career_nodes WHERE id = ?")
+          .get(undo.factId) as { id: number; valid_from: string | null; valid_to: string | null; attributes: string; invalidated_at: string | null } | undefined;
+        if (!nodeRow || nodeRow.invalidated_at) {
+          throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+        }
         const attr = parseAttr(nodeRow.attributes);
         const dates = datesOf({ kind: "certification", validFrom: nodeRow.valid_from, validTo: nodeRow.valid_to, attributes: attr });
         const oldKey = certificateKey({
@@ -1621,6 +1812,10 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           ...(dates.from ? { from: dates.from } : {}),
           ...(dates.to ? { to: dates.to } : {}),
         });
+        const clash = db
+          .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
+          .get(oldKey, nodeRow.id) as { id: number } | undefined;
+        if (clash) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
         db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(
           oldName,
           oldKey,
@@ -1632,8 +1827,13 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         ).map((r) => r.id);
         reindexFact(db, nodeRow.id, evIds);
       }
-    }
 
-    db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
+      db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
+    } catch (error) {
+      if (error instanceof DecisionError) {
+        throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+      }
+      throw error;
+    }
   });
 }

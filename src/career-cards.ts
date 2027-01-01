@@ -5,18 +5,23 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import {
+  addTitleClaimTuple,
+  answeredClusterPrimary,
   buildQuestionContext,
+  canonicalEmployerScopeKey,
   conflictsOf,
   datesPrint,
   oneOrTwoPrint,
+  pairHasTitleRelation,
   versionPrint,
   whichStayPrint,
   type PreloadedLiveRow,
   type QuestionAnswerRow,
   type QuestionContext,
+  type TitleClaimTuple,
 } from "./card-questions.ts";
 import { certificateNameKey, exactCertificate, sameCertificate, type CertificateIdentity } from "./certificates.ts";
-import { datesDisagree, sharedDate, titleRelation, type TitleClaim } from "./conflicts.ts";
+import { datesDisagree, sharedDate } from "./conflicts.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
@@ -410,16 +415,14 @@ export function groupLines(db: DatabaseSync) {
   const refreshFolded = (): void => {
     foldedEmployers = new Map();
     for (const cluster of qCtx.spellingClusters) {
-      const ans = cluster.answered;
-      if (!ans || ans.state !== "answered" || !ans.answer) continue;
-      if (ans.answer !== "same" && !ans.answer.startsWith("s") && !ans.answer.startsWith("node:")) continue;
-      const existingNode = cluster.options.find((o) => o.nodeId !== null);
-      const chosenOpt = ans.answer.startsWith("s")
+      const primary = answeredClusterPrimary(cluster);
+      if (!primary) continue;
+      const ans = cluster.answered!;
+      const chosenOpt = ans.answer!.startsWith("s")
         ? cluster.options.find((o) => o.suggestionIds.includes(Number(ans.answer!.slice(1))))
-        : ans.answer.startsWith("node:")
+        : ans.answer!.startsWith("node:")
           ? cluster.options.find((o) => o.nodeId === Number(ans.answer!.slice(5)))
           : undefined;
-      const primary = existingNode ?? chosenOpt ?? cluster.options[0]!;
       const target = primary.nodeId !== null ? `node:${primary.nodeId}` : primary.key;
       const preferredName = chosenOpt?.label;
       for (const opt of cluster.options) {
@@ -814,7 +817,7 @@ export function groupLines(db: DatabaseSync) {
       }
 
       // Group role titles of one stay on this employer card using titleRelation (D84), respecting answered "two".
-      const empScopeKey = of === "employer" ? cardStableKey : "";
+      const empScopeKey = of === "employer" ? canonicalEmployerScopeKey(employer, qCtx) : "";
       const mergedFactLines = of === "employer" ? mergeRoleStays(rawFactLines, empScopeKey, employer, qCtx.answers) : rawFactLines;
       const factLines = mergedFactLines.map((line) => finalizeLineWithQuestions(db, line, empScopeKey, qCtx));
 
@@ -1910,23 +1913,16 @@ const yearsApart = (a: Dates, b: Dates): boolean => {
   return (!!at && !!bf && at < bf) || (!!bt && !!af && bt < af);
 };
 
-function claimsOfRoleLine(line: Line): TitleClaim[] {
-  const out: TitleClaim[] = [];
-  const seen = new Set<string>();
-  const add = (title: string, source: string, from: string | null, to: string | null): void => {
-    const sig = `${careerNodeKey("role", title)}|${source}|${from?.slice(0, 4) ?? ""}|${to?.slice(0, 4) ?? ""}`;
-    if (seen.has(sig)) return;
-    seen.add(sig);
-    out.push({ title, source, ...(from ? { from } : {}), ...(to ? { to } : {}) });
-  };
+function claimTuplesOfRoleLine(line: Line): TitleClaimTuple[] {
+  const map = new Map<string, TitleClaimTuple>();
   if (line.fact) {
     const src = line.fact.said[0]?.identity ?? `node:${line.fact.row.id}`;
-    add(line.fact.row.name, src, line.fact.from, line.fact.to);
+    addTitleClaimTuple(map, line.fact.row.name, src, line.fact.from, line.fact.to);
   }
   for (const item of line.items) {
-    for (const s of item.said) add(s.name, s.identity, s.from, s.to);
+    for (const s of item.said) addTitleClaimTuple(map, s.name, s.identity, s.from, s.to);
   }
-  return out;
+  return [...map.values()];
 }
 
 /** Chooses the offered title for a merged one-stay line: most distinct sources, else longest, else alphabetical. */
@@ -1971,7 +1967,7 @@ function mergeRoleStays(
 
   const n = eligibleIdx.length;
   const roleLines = eligibleIdx.map((idx) => lines[idx]!);
-  const claims = roleLines.map(claimsOfRoleLine);
+  const claims = roleLines.map(claimTuplesOfRoleLine);
   const titleKeys = roleLines.map((l) => careerNodeKey("role", l.name));
 
   // Fast exit if every eligible role line already shares the exact same title key.
@@ -1994,7 +1990,7 @@ function mergeRoleStays(
       let promotion = false;
       for (const ca of claims[i]!) {
         for (const cb of claims[j]!) {
-          if (titleRelation(ca, cb) === "promotion") {
+          if (pairHasTitleRelation(ca, cb, "promotion")) {
             promotion = true;
             break;
           }
@@ -2019,12 +2015,18 @@ function mergeRoleStays(
   for (const comp of components.values()) {
     if (comp.length < 2) continue;
     const compLines = comp.map((k) => roleLines[k]!);
-    const compClaims = comp.flatMap((k) => claims[k]!);
+    const compTupleMap = new Map<string, TitleClaimTuple>();
+    for (const k of comp) {
+      for (const t of claims[k]!) {
+        for (const s of t.sources) addTitleClaimTuple(compTupleMap, t.title, s, t.from, t.to);
+      }
+    }
+    const compTuples = [...compTupleMap.values()];
 
     let hasOneOrTwo = false;
-    for (let a = 0; a < compClaims.length && !hasOneOrTwo; a++) {
-      for (let b = a + 1; b < compClaims.length; b++) {
-        if (titleRelation(compClaims[a]!, compClaims[b]!) === "one_or_two") {
+    for (let a = 0; a < compTuples.length && !hasOneOrTwo; a++) {
+      for (let b = a + 1; b < compTuples.length; b++) {
+        if (pairHasTitleRelation(compTuples[a]!, compTuples[b]!, "one_or_two")) {
           hasOneOrTwo = true;
           break;
         }
@@ -2032,9 +2034,9 @@ function mergeRoleStays(
     }
 
     if (hasOneOrTwo) {
-      const allTitleKeys = [...new Set(compClaims.map((c) => careerNodeKey("role", c.title)))];
-      const allFromYears = [...new Set(compClaims.map((c) => c.from?.slice(0, 4)).filter((y): y is string => !!y))];
-      const allToYears = [...new Set(compClaims.map((c) => c.to?.slice(0, 4)).filter((y): y is string => !!y))];
+      const allTitleKeys = [...new Set(compTuples.map((c) => careerNodeKey("role", c.title)))];
+      const allFromYears = [...new Set(compTuples.map((c) => c.from?.slice(0, 4)).filter((y): y is string => !!y))];
+      const allToYears = [...new Set(compTuples.map((c) => c.to?.slice(0, 4)).filter((y): y is string => !!y))];
       const qPrint = oneOrTwoPrint(empGroupKey, allTitleKeys, allFromYears, allToYears);
       const ans = answers.get(qPrint);
       if (ans?.state === "answered" && ans.answer === "two") {

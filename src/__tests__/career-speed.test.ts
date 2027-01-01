@@ -96,10 +96,10 @@ describe("the same answers as before", () => {
       [
         24,
         1033,
-        "2566b1f8fa49e014",
+        "af701bba632f1fd6",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"710ffcd2d1fd48fa"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"7e0704e81b72511d"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -139,29 +139,29 @@ describe("the same answers as before", () => {
       [
         [
           "Quarry Firm 18",
-          44,
+          45,
           3,
-          5,
-          "6dd36fff4a4e9e49",
+          4,
+          "5e163ed605dc75ed",
         ],
         [
           "Quarry Firm 1",
           34,
-          5,
-          3,
-          "568d2152a9a5ad25",
+          6,
+          2,
+          "eb401975d3898060",
         ],
         [
           "Quarry Firm 7",
           45,
           1,
           3,
-          "57b7b386cb619be8",
+          "c124852a6795e316",
         ],
-        "328928f3c7b7b899",
+        "3bb22bf113f8f2c5",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"0f05a7dfb822a480"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"129ac1f3daf39349"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {

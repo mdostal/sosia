@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { AnswerQuestionReply, TakeBackQuestionReply } from "../../../web/src/api/card-questions.ts";
 import { answerQuestion, CardQuestionError, takeBackAnswer } from "../../card-questions.ts";
 import { twinDbPath } from "../../home.ts";
+import { DecisionError } from "../../record.ts";
 import { AppError, decisionError, fail, json, readJson } from "../http.ts";
 
 const AnswerBody = z
@@ -53,6 +54,11 @@ export async function cardQuestionsRoute(req: IncomingMessage, res: ServerRespon
     if (error instanceof CardQuestionError) {
       const status = error.code === "bad_request" ? 400 : error.code === "not_found" ? 404 : 409;
       return fail(res, status, error.code, error.message);
+    }
+    if (error instanceof DecisionError) {
+      const status = error.code === "not_found" ? 404 : 409;
+      const code = error.code === "not_found" ? "not_found" : "decided";
+      return fail(res, status, code, "This line could not be changed as requested. Look at it again.");
     }
     throw error instanceof AppError ? error : decisionError(error);
   }
