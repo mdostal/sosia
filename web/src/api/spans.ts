@@ -24,11 +24,30 @@ export interface Span {
   paper: string | null;
 }
 
+/** One row in a timeline tray (src/untied.ts). */
+export interface TrayRow {
+  link: string;
+  kind: string;
+  name: string;
+  why: string;
+  alsoInYears?: true;
+  who?: string;
+  dates?: string;
+  waiting?: true;
+}
+
+/** Everything that does not stand cleanly in the years (src/untied.ts). */
+export interface TraysAnswer {
+  undated: TrayRow[];
+  untied: TrayRow[];
+  projectsFromRepositories: TrayRow[];
+}
+
 /** One skill and every bar it has, the earliest first. */
 export interface SpanRow { skill: number; name: string; spans: Span[] }
 
 /** GET /api/spans. `held`: ties left out because their sources are held. `undrawn`: ties to work whose years are not on file. */
-export interface SpansAnswer { rows: SpanRow[]; held: number; undrawn: number }
+export interface SpansAnswer { rows: SpanRow[]; held: number; undrawn: number; trays: TraysAnswer }
 
 /** GET /api/spans/undrawn?after=, ten a page. Send `next` back as `after`. */
 export interface UndrawnAnswer {

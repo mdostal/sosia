@@ -17,6 +17,18 @@ function server() {
     "/api/status": { body: { twin: STATUS } },
     "/api/themes": { body: [] },
     "/api/facts": (url) => ({ body: { items: url.searchParams.get("kind") === "certification" ? [earned, undated] : [], next: null } }),
+    "/api/spans": {
+      body: {
+        rows: [],
+        undrawn: 0,
+        held: 0,
+        trays: {
+          undated: [{ link: "sosia:fact/92", kind: "certification", name: "Glaze Chemistry Certificate", why: "no date in any source" }],
+          untied: [],
+          projectsFromRepositories: [],
+        },
+      },
+    },
   });
 }
 it("Record has Certificates with giver, number, earned date and expiry, preserving unknowns", async () => {
@@ -37,7 +49,8 @@ it("Timeline draws a certificate at earning, never a bar to expiry, and leaves u
   expect(point).toBeTruthy();
   expect(point?.parentElement?.querySelector("title")?.textContent).toBe("Kiln Safety Certificate, earned 2019; expiry 2022");
   expect(container.querySelector("rect.job")).toBeNull();
-  expect(screen.getByText(/Glaze Chemistry Certificate/)).toBeTruthy();
+  await userEvent.click(await screen.findByRole("button", { name: /Work without dates/ }));
+  expect(screen.getByText("Glaze Chemistry Certificate")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Months" }));
   expect(container.querySelector("circle.job")).toBeNull();
 });

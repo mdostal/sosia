@@ -38,6 +38,7 @@ import { nextTalk, readBack } from "../review.ts";
 import { pieceSideView, SOURCES, sourcePieces, sidesView, type Source } from "../sides.ts";
 import { skillsFor } from "../skills.ts";
 import { spans, waitingSpans } from "../spans.ts";
+import { trays } from "../untied.ts";
 import { addWriting, openWriting } from "../writing.ts";
 import { bears, find, named, open, prove, readDocument, resumeFacts } from "../twin.ts";
 import { addEdges, EDGE_DOORS, letAllSee } from "./edge-doors.ts";
@@ -114,6 +115,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("connections", (db) => connections(db)),
   place("spans", (db) => spans(db)),
   place("waitingSpans", (db) => waitingSpans(db)),
+  place("trays", (db) => trays(db)),
   place("hardlyShown", (db) => hardlyShown(db, readHardlyShown(homeOf(db)))),
   place("markableDocuments", (db) => markableDocuments(db, readHardlyShown(homeOf(db)))),
   place("readDocument", (db) => all(db, "document").map((link) => readDocument(db, Number(link.split("/")[1])))),

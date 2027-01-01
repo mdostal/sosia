@@ -4987,3 +4987,300 @@ html:has(.yu-axis) {
     background: Highlight;
   }
 }
+
+/* ---------- timeline trays (rt-05, Brief B) ---------- */
+.off {
+  margin-top: var(--space-6);
+}
+
+.off h2 {
+  margin: 0 0 var(--space-1);
+  font: var(--weight-bold) var(--text-base) / 1.25 var(--font-heading);
+}
+
+.off h2:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.off h3 {
+  margin: 0;
+}
+
+.off .warn {
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-left: 4px solid var(--edge);
+  background: var(--lift);
+  max-width: 88ch;
+  font-size: var(--text-sm);
+}
+
+.off .tray {
+  border-top: 1.5px solid var(--edge);
+  margin-top: var(--space-3);
+}
+
+.off .tray > div {
+  border-bottom: 1.5px solid var(--edge);
+}
+
+.off button {
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.off .tray h3 button {
+  display: flex;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-1);
+  border: 0;
+  background: none;
+  font: 400 var(--text-sm) / 1.35 var(--font-body);
+}
+
+.off .tray h3 b {
+  font: var(--weight-bold) var(--text-base) / 1.3 var(--font-heading);
+}
+
+.off .tray h3 button:active b {
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 4px;
+}
+
+@media (hover: hover) {
+  .off .tray h3 button:hover b {
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 4px;
+  }
+}
+
+.off .tray .n {
+  flex: none;
+  min-width: 26px;
+  padding: 0 var(--space-2);
+  border: 1.5px solid var(--edge);
+  border-radius: 99px;
+  font: var(--weight-bold) var(--text-xs) / 22px var(--font-body);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.off .tray h3 .ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.off .tray [aria-expanded="true"] > .ic {
+  transform: rotate(90deg);
+}
+
+.off .about1 {
+  display: none;
+  margin: 0;
+  padding: 2px var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.off .pieces,
+.off .repos {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-1) var(--space-3) 34px;
+}
+
+.off .pieces > li {
+  border-top: 1px solid var(--line);
+}
+
+.off .p1 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto;
+  gap: var(--space-1) var(--space-6);
+  align-items: center;
+  padding: 5px 0;
+}
+
+.off .p1 b {
+  font: var(--weight-medium) var(--text-base) / 1.3 var(--font-heading);
+  overflow-wrap: break-word;
+}
+
+.off .p1 small {
+  display: block;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  overflow-wrap: break-word;
+}
+
+.off .p1 .mk-alone {
+  vertical-align: -0.15em;
+}
+
+.off .acts {
+  display: flex;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+
+.off .lk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: var(--min-target);
+  min-width: var(--min-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--source);
+  font: 400 var(--text-sm) / 1.3 var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.off .repos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 0 var(--space-6);
+}
+
+.off .repos li {
+  border-top: 1px solid var(--line);
+}
+
+.off .repos button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--min-target);
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 400 var(--text-sm) / 1.3 var(--font-body);
+}
+
+.off .repos button span {
+  color: var(--source);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
+
+.off .repos small {
+  color: var(--soft);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.off .morep {
+  margin: 0;
+  padding: var(--space-1) var(--space-1) var(--space-4) 34px;
+}
+
+.off .find1 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  align-items: center;
+  padding: var(--space-1) var(--space-1) var(--space-3) 34px;
+  overflow-anchor: none;
+}
+
+.off .find1 label {
+  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+}
+
+.off .find1 input {
+  min-height: var(--min-target);
+  width: min(100%, 320px);
+  padding: 0 var(--space-3);
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  color: var(--ink);
+  font: 400 var(--text-sm) / 1.2 var(--font-body);
+}
+
+.off .find1 p {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: var(--text-xs);
+  color: var(--soft);
+}
+
+.off [data-list] {
+  overflow-anchor: none;
+}
+
+@media (max-width: 1099px) {
+  .off .tray h3 .d {
+    display: none;
+  }
+
+  .off .tray h3 b {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .off .about1 {
+    display: block;
+  }
+
+  .off .pieces,
+  .off .repos,
+  .off .morep,
+  .off .find1 {
+    padding-left: var(--space-1);
+  }
+}
+
+@media (max-width: 760px) {
+  .off .tray .n {
+    margin-left: auto;
+  }
+
+  .off .p1 {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--space-3);
+  }
+
+  .off .p1 > :nth-child(2) {
+    grid-column: 1;
+  }
+
+  .off .p1 > .acts {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+
+  .off .find1 p {
+    flex: 1 0 100%;
+    min-height: 2.9em;
+    line-height: 1.4;
+  }
+}
+
+@media (forced-colors: active) {
+  .off .tray,
+  .off .tray > div,
+  .off .tray .n,
+  .off .find1 input,
+  .off .warn {
+    border-color: CanvasText;
+  }
+}

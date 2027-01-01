@@ -124,6 +124,10 @@ describe("/api/spans and /api/spans/undrawn", () => {
     const body = summary.json as SpansAnswer;
     expect(body.held).toBe(1);
     expect(body.undrawn).toBe(14);
+    expect(body.trays).toBeDefined();
+    expect(body.trays.undated.filter((row) => row.why.includes("years not on file"))).toHaveLength(14);
+    expect(Array.isArray(body.trays.untied)).toBe(true);
+    expect(Array.isArray(body.trays.projectsFromRepositories)).toBe(true);
     expect(body.rows.slice(0, 2).map((row) => row.name)).toEqual(["Kiln craft", "Ledgerline"]);
     expect(body.rows[0]!.spans).toMatchObject([{ viaName: "Apprentice", from: "2007", state: "waits", draw: "outline", edge: null }]);
     expect(body.rows[1]!.spans).toMatchObject([{ viaName: "Systems developer", from: "2009-04", state: "yes", draw: "filled" }]);

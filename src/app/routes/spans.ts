@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { SpanRow, SpansAnswer, UndrawnAnswer } from "../../../web/src/api/spans.ts";
 import { type AllSpans, allSpans, type Span } from "../../spans.ts";
+import { trays } from "../../untied.ts";
 import { badRequest, fail, json, withTwin } from "../http.ts";
 
 const PAGE = 10;
@@ -35,7 +36,13 @@ export function spansRoute(req: IncomingMessage, res: ServerResponse, opts: { ho
     const { value, importedAt } = withTwin(opts.home, (db) => make(allSpans(db)));
     json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   };
-  if (pathname === "/api/spans") return read<SpansAnswer>((all) => ({ rows: rowsOf(all), held: all.held, undrawn: undrawnOf(all).length }));
+  if (pathname === "/api/spans") {
+    const { value, importedAt } = withTwin(opts.home, (db) => {
+      const all = allSpans(db);
+      return { rows: rowsOf(all), held: all.held, undrawn: undrawnOf(all).length, trays: trays(db) } satisfies SpansAnswer;
+    });
+    return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+  }
   const said = searchParams.get("after") || null;
   if (said !== null && !/^-?\d{1,15}\.-?\d{1,15}\.\d{1,15}$/.test(said)) throw badRequest();
   const after = said?.split(".").map(Number);
