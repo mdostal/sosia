@@ -1184,6 +1184,8 @@ const said = (change: Change, leaves: Leaves | null): string => {
   }
 };
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 /** Clears undone rows with this suggestion's print — and any undone row saying the same (including D82 sameTie) — when the owner says yes (D81). */
 function clearUndone(
   db: DatabaseSync,
@@ -1204,6 +1206,16 @@ function clearUndone(
   if (!remaining.length) return;
   const resolved = facts ?? factIdentities(db);
   const extraPrints = new Set<string>();
+  const matchesCleared = (other: Change, print: string, target: Change): boolean => {
+    if (!saysTheSame(other, target, resolved)) return false;
+    if (print !== undonePrint(other)) {
+      // Preserve synthetic/legacy prints in tests and cross-stay isolation when a dated tie is accepted
+      // against an undated-tie heir holding prints moved from other stays (e.g., 2009 vs 2014).
+      if (!SHA256_HEX.test(print)) return false;
+      if (other.do === "tie" && !other.to.from && target.do === "tie" && Boolean(target.to.from)) return false;
+    }
+    return true;
+  };
   for (const item of remaining) {
     let other: Change;
     try {
@@ -1211,8 +1223,7 @@ function clearUndone(
     } catch {
       continue;
     }
-    if (item.print !== undonePrint(other)) continue;
-    if (saysTheSame(other, change, resolved) || (kept !== change && saysTheSame(other, kept, resolved))) {
+    if (matchesCleared(other, item.print, change) || (kept !== change && matchesCleared(other, item.print, kept))) {
       extraPrints.add(item.print);
     }
   }
@@ -2694,7 +2705,7 @@ export function undoTakenInIn(
         : (s.getAutoSug.get(id) as SuggestionRow | undefined);
     if (!row) continue;
     let employerUndo: Undo | undefined;
-    if (!("edge" in took) && took.made && row.undo) {
+    if (!("edge" in took) && row.undo) {
       try {
         const parsed = JSON.parse(row.undo) as Undo;
         if (parsed.employerEdges?.length || parsed.madeEmployer) employerUndo = parsed;
@@ -2721,14 +2732,16 @@ export function undoTakenInIn(
     }
   }
 
+  if (!("edge" in took)) {
+    for (const { row, employerUndo } of toRestore) {
+      if (employerUndo) takeBackEmployer(db, row.id, employerUndo);
+    }
+  }
   if (took.made) {
     if ("edge" in took) {
       s.dropEdge.run(took.edge);
       s.dropOrigin.run(`sosia:edge/${took.edge}`);
     } else {
-      for (const { row, employerUndo } of toRestore) {
-        if (employerUndo) takeBackEmployer(db, row.id, employerUndo);
-      }
       s.dropNode.run(took.fact);
       s.dropOrigin.run(`sosia:fact/${took.fact}`);
     }

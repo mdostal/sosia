@@ -41,7 +41,7 @@ import { careerNodeKey, type CareerEdgeRelation } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { bylinedBySomeoneElse, type HardlyShownChoices, readHardlyShown } from "./hardly-shown.ts";
 import { evidenceHolds, evidenceSetAside } from "./held.ts";
-import { getMeta, openTwin, setMeta, twinDbPath } from "./home.ts";
+import { getMeta, openTwin, setMeta, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { alive, BusyError } from "./lock.ts";
 import { stripHiddenHtml } from "./material/suggest.ts";
 import { documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
@@ -1851,6 +1851,8 @@ function takeOne(
   return took;
 }
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 /** Deletes undone rows for suggestions restored by takeAgain (by suggestion id, print, and saysTheSame/sameTie). */
 function clearUndoneForRestored(db: DatabaseSync, rows: readonly SuggestionRow[], facts: FactIdentities): void {
   if (!hasTable(db, "undone") || !rows.length) return;
@@ -1879,6 +1881,14 @@ function clearUndoneForRestored(db: DatabaseSync, rows: readonly SuggestionRow[]
     .all() as Array<{ print: string; what: string }>;
   if (!remaining.length) return;
   const extraPrints = new Set<string>();
+  const matchesCleared = (other: Change, print: string, target: Change): boolean => {
+    if (!saysTheSame(other, target, facts)) return false;
+    if (print !== undonePrint(other)) {
+      if (!SHA256_HEX.test(print)) return false;
+      if (other.do === "tie" && !other.to.from && target.do === "tie" && Boolean(target.to.from)) return false;
+    }
+    return true;
+  };
   for (const item of remaining) {
     let other: Change;
     try {
@@ -1886,8 +1896,7 @@ function clearUndoneForRestored(db: DatabaseSync, rows: readonly SuggestionRow[]
     } catch {
       continue;
     }
-    if (item.print !== undonePrint(other)) continue;
-    if (changes.some((c) => saysTheSame(other, c, facts))) extraPrints.add(item.print);
+    if (changes.some((c) => matchesCleared(other, item.print, c))) extraPrints.add(item.print);
   }
   if (extraPrints.size) {
     db.prepare("DELETE FROM undone WHERE print IN (SELECT value FROM json_each(?))").run(JSON.stringify([...extraPrints]));
@@ -1900,7 +1909,7 @@ const undoing = new Set<string>();
 
 /**
  * Closes any `auto_passes` row left `"running"` whose process is gone, marking it `"stopped"` (rt-67).
- * Uses a read-only pre-check so clean twins, mirrors, and shut passes take no write lock and change zero bytes.
+ * Uses a read-only pre-check so clean twins, mirrors, older-format twins, and shut passes take no write lock and change zero bytes.
  */
 export function closeStoppedPasses(home: string, opts: { now?: string } = {}): number {
   const file = twinDbPath(home);
@@ -1911,10 +1920,15 @@ export function closeStoppedPasses(home: string, opts: { now?: string } = {}): n
   let hasStale = false;
   const ro = new DatabaseSync(file, { readOnly: true });
   try {
-    const modeRow = hasTable(ro, "meta")
-      ? (ro.prepare("SELECT value FROM meta WHERE key = 'mode'").get() as { value: string } | undefined)
-      : undefined;
-    if (modeRow?.value !== "mirror" && hasTable(ro, "auto_passes")) {
+    const appId = Number((ro.prepare("PRAGMA application_id").get() as { application_id: number } | undefined)?.application_id);
+    const userVersion = Number((ro.prepare("PRAGMA user_version").get() as { user_version: number } | undefined)?.user_version);
+    if (
+      appId === TWIN_APPLICATION_ID &&
+      userVersion === TWIN_FORMAT &&
+      hasTable(ro, "twin_meta") &&
+      getMeta(ro, "mode") === "own" &&
+      hasTable(ro, "auto_passes")
+    ) {
       const rows = ro.prepare("SELECT id, pid FROM auto_passes WHERE status = 'running'").all() as Array<{ id: number; pid: number | null }>;
       hasStale = rows.some((row) => isStale(row.pid === null ? null : Number(row.pid)));
     }
@@ -1924,7 +1938,7 @@ export function closeStoppedPasses(home: string, opts: { now?: string } = {}): n
   if (!hasStale) return 0;
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
-    if (getMeta(db, "mode") === "mirror" || !hasTable(db, "auto_passes")) return 0;
+    if (getMeta(db, "mode") !== "own" || !hasTable(db, "auto_passes")) return 0;
     const rows = db.prepare("SELECT id, pid FROM auto_passes WHERE status = 'running'").all() as Array<{ id: number; pid: number | null }>;
     const close = db.prepare("UPDATE auto_passes SET status = 'stopped', finished_at = ? WHERE id = ?");
     let closed = 0;
@@ -1979,8 +1993,8 @@ export async function runAuto(
 /** Why what a pass did to a fact or tie has to stay: the owner confirmed, edited, or added to it since (not upgrades or passes). */
 export const ownerTouchedReason = workedOnSince;
 
-interface Logged { id: number; target: string; made: number; added: string }
-const LOGGED = "SELECT id, target, made, added FROM auto_accepts";
+interface Logged { id: number; line_kind: string; target: string; made: number; added: string }
+const LOGGED = "SELECT id, line_kind, target, made, added FROM auto_accepts";
 const factOf = (row: Pick<Logged, "target">): number => Number(row.target.slice("node:".length));
 const edgeOf = (row: Pick<Logged, "target">): number => Number(row.target.slice("edge:".length));
 const suggestionsOf = (db: DatabaseSync, accept: number): number[] =>
@@ -2204,8 +2218,26 @@ export async function undoAuto(
           suggestionRows.set(Number(sRow.id), sRow);
         }
       }
+      const primaryNodeIds = primary.filter((row) => row.target.startsWith("node:")).map((row) => factOf(row));
+      const employerNodes = new Set<number>(
+        primaryNodeIds.length
+          ? (
+              db
+                .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND id IN (SELECT value FROM json_each(?))")
+                .all(JSON.stringify(primaryNodeIds)) as Array<{ id: number }>
+            ).map((r) => Number(r.id))
+          : [],
+      );
+      // Undo in reverse dependency order: ties first, then non-employer facts (so takeBackEmployer removes
+      // upgrade-created role_at/part_of edges), then employer facts last (id DESC within each tier).
+      const undoTier = (row: Logged): number => {
+        if (row.target.startsWith("edge:")) return 0;
+        if (row.line_kind === "employer" || employerNodes.has(factOf(row))) return 2;
+        return 1;
+      };
+      const orderedPrimary = [...primary].sort((a, b) => undoTier(a) - undoTier(b) || b.id - a.id);
       return {
-        ids: primary.map((row) => row.id),
+        ids: orderedPrimary.map((row) => row.id),
         hasUndone: hasTable(db, "undone"),
         sugsByAccept,
         suggestionRows,

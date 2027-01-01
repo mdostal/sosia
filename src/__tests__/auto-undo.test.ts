@@ -754,3 +754,221 @@ describe("edge cases: double undo, double takeAgain, all forgotten, concurrent p
     expect(rows("SELECT u.suggestion_id FROM undone u LEFT JOIN suggestions s ON s.id = u.suggestion_id WHERE s.id IS NULL")).toEqual([]);
   });
 });
+
+describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmployerEdges undo order, and moved glued-role heir clearing", () => {
+  it("closeStoppedPasses and startServer return cleanly on a mirror twin with a dead-PID running pass without throwing MirrorError or changing bytes", async () => {
+    const mirrorHome = path.join(root, "mirror-twin");
+    const db = createTwin(twinDbPath(mirrorHome), "mirror");
+    try {
+      setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+      db.prepare("INSERT INTO auto_passes (started_at, level, rule_version, status, pid) VALUES (?, 'careful', '2', 'running', ?)").run(NOW, 2147483646);
+    } finally {
+      db.close();
+    }
+
+    const before = fs.readFileSync(twinDbPath(mirrorHome));
+    expect(closeStoppedPasses(mirrorHome, { now: T1 })).toBe(0);
+    expect(fs.readFileSync(twinDbPath(mirrorHome)).equals(before)).toBe(true);
+
+    const server = await startServer({ home: mirrorHome, demoHome: path.join(root, "demo"), session: new Session() });
+    try {
+      expect(fs.readFileSync(twinDbPath(mirrorHome)).equals(before)).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("closeStoppedPasses and startServer never silently upgrade a format-9 twin with a dead-PID running pass", async () => {
+    const f9Home = path.join(root, "format9-twin");
+    const db = createTwin(twinDbPath(f9Home), "own");
+    try {
+      setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+      db.prepare("INSERT INTO auto_passes (started_at, level, rule_version, status, pid) VALUES (?, 'careful', '2', 'running', ?)").run(NOW, 2147483646);
+      for (const idx of [
+        "piece_copy_original",
+        "suggestions_waiting_not_tied",
+        "suggestions_yes_edge_from",
+        "suggestions_yes_edge_to",
+        "suggestions_yes_node",
+        "undone_press",
+        "undone_print",
+      ]) {
+        db.exec(`DROP INDEX IF EXISTS ${idx}`);
+      }
+      for (const tbl of ["piece_copy", "paper_holds", "undone", "question_answers"]) {
+        db.exec(`DROP TABLE IF EXISTS ${tbl}`);
+      }
+      db.exec("ALTER TABLE held_evidence DROP COLUMN source; PRAGMA user_version = 9;");
+    } finally {
+      db.close();
+    }
+
+    const before = fs.readFileSync(twinDbPath(f9Home));
+    expect(closeStoppedPasses(f9Home, { now: T1 })).toBe(0);
+    expect(fs.readFileSync(twinDbPath(f9Home)).equals(before)).toBe(true);
+
+    const server = await startServer({ home: f9Home, demoHome: path.join(root, "demo"), session: new Session() });
+    try {
+      const check = new DatabaseSync(twinDbPath(f9Home), { readOnly: true });
+      try {
+        const version = Number((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+        expect(version).toBe(9);
+      } finally {
+        check.close();
+      }
+      expect(fs.readFileSync(twinDbPath(f9Home)).equals(before)).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("undoAuto({ all: true }) undoes both Role (id=1) and Employer (id=2) cleanly after addEmployerEdges upgrade even when Role was accepted before Employer", async () => {
+    // Pass 1 accepts Role (id=1) while Employer is not yet on file.
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "ord-role");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+
+    // Pass 2 accepts Employer (id=2).
+    twoFactPapers({ do: "fact", kind: "employer", name: "Gullwing Ferries" }, "ord-emp");
+    const p2 = await run("careful", { now: T1 });
+    expect(p2.taken).toBe(1);
+
+    // Upgrade links Role -> Employer via role_at edge stored in Role's suggestion undo.
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
+
+    const acceptsBefore = rows("SELECT id, line_kind FROM auto_accepts ORDER BY id");
+    expect(acceptsBefore).toEqual([
+      { id: 1, line_kind: "role" },
+      { id: 2, line_kind: "employer" },
+    ]);
+
+    const undone = await undoAuto(home, { all: true }, OPEN);
+    expect(undone.kept).toEqual([]);
+    expect(undone.undone).toEqual([1, 2]);
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+  });
+
+  it("keeps Employer too when Role (id=1) was confirmed by the owner after addEmployerEdges, preserving the kept Role's role_at edge", async () => {
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "ord-keep-role");
+    await run("careful");
+    twoFactPapers({ do: "fact", kind: "employer", name: "Gullwing Ferries" }, "ord-keep-emp");
+    await run("careful", { now: T1 });
+    write(home, (db) => {
+      addEmployerEdges(db, T1);
+    });
+    const role = liveFacts().find((f) => f.kind === "role")!;
+    sayYesToFact(home, Number(role.id), { now: T2 });
+
+    const undone = await undoAuto(home, { all: true }, OPEN);
+    expect(undone.undone).toEqual([]);
+    expect(undone.kept).toEqual([
+      expect.objectContaining({ id: 1, name: "Deck Officer", reason: "confirmed by the owner" }),
+      expect.objectContaining({ id: 2, name: "Gullwing Ferries", reason: "something was added to it since" }),
+    ]);
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
+  });
+
+  it("clears a forget-migrated (gluedHeir, splitPrint) undone row when the owner accepts a matching glued-role suggestion, so subsequent passes no longer skip it", async () => {
+    const splitRole: FactChange = { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" };
+    const gluedRole: FactChange = { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2020" };
+
+    const [d1, d2] = twoFactPapers(splitRole, "mig-split");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+    await undoAuto(home, { pass: p1.pass }, OPEN);
+
+    // Add a surviving glued-role heir and forget both original split-role papers.
+    const gluedHeir = addFactPaper(gluedRole, "CV: Systems developer at Gullwing Ferries (2020).", "mig-glued-heir.txt");
+    forget(home, d1.link, { now: T1 });
+    forget(home, d2.link, { now: T1 });
+    expect(rows("SELECT suggestion_id FROM undone")).toEqual([{ suggestion_id: gluedHeir.id }]);
+
+    // Owner accepts a separate matching glued-role suggestion -> moved undone row MUST be cleared!
+    const gluedAccept = addFactPaper(gluedRole, "Bio: Systems developer at Gullwing Ferries (2020).", "mig-glued-accept.txt");
+    accept(home, [gluedAccept.id], { now: T1 });
+    expect(rows("SELECT * FROM undone")).toEqual([]);
+
+    // Remove the accepted paper so the role is no longer already owner_confirmed, then verify
+    // subsequent passes no longer skip new papers for that role as undone.
+    forget(home, gluedAccept.link, { now: T1 });
+    twoFactPapers(splitRole, "mig-split-after");
+    expect(await lookAuto(home, "careful", OPEN)).toMatchObject({ counts: { undone: 0, take: 1 } });
+    expect(await run("careful", { now: T2 })).toMatchObject({ taken: 1 });
+  });
+
+  it("clears a forget-migrated (gluedHeir, splitPrint) undone row when takeAgain restores a matching role", async () => {
+    const splitRole: FactChange = { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" };
+    const gluedRole: FactChange = { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2020" };
+
+    // Auto-accept split role, undo it, and keep press for takeAgain.
+    const [d1, d2] = twoFactPapers(splitRole, "ta-split");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+    const undone = await undoAuto(home, { pass: p1.pass }, OPEN);
+
+    // Add a separate glued-role paper and another split-role paper; forget d1 & d2 so the undone print migrates to the glued heir (while another pair of split papers can be taken again).
+    const gluedHeir = addFactPaper(gluedRole, "CV: Systems developer at Gullwing Ferries (2020).", "ta-glued-heir.txt");
+    const [d3, d4] = twoFactPapers(splitRole, "ta-split-stay");
+    forget(home, d1.link, { now: T1 });
+    forget(home, d2.link, { now: T1 });
+    expect(rows("SELECT suggestion_id FROM undone ORDER BY suggestion_id")).toEqual(
+      [gluedHeir.id, d3.id, d4.id].sort((a, b) => a - b).map((id) => ({ suggestion_id: id })),
+    );
+
+    // takeAgain restores the split role via d3/d4 and MUST also clear the moved (gluedHeir, splitPrint) row!
+    const again = await takeAgain(home, undone.press, { now: T1, ...OPEN });
+    expect(again.taken).toBe(1);
+    expect(rows("SELECT * FROM undone")).toEqual([]);
+  });
+
+  it("preserves cross-stay isolation when accepting a dated tie against an undated-tie heir holding prints moved from two stays", async () => {
+    write(home, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, on);
+      const r2009 = upsertCareerNode(
+        { kind: "role", name: "Systems developer", identityKey: "role:sys-2009", validFrom: "2009", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        on,
+      );
+      const r2014 = upsertCareerNode(
+        { kind: "role", name: "Systems developer", identityKey: "role:sys-2014", validFrom: "2014", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        on,
+      );
+      linkCareerNodes({ fromId: r2009.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      linkCareerNodes({ fromId: r2014.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, on);
+      indexFacts(db);
+    });
+
+    const tie2009: Tie = { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009" } };
+    const tie2014: Tie = { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2014" } };
+    const tieOpen: Tie = { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" } };
+
+    const a1 = addTiePaper(tie2009, "2009 CV: Systems developer at Gullwing Ferries used Ledgerline.");
+    const a2 = addTiePaper(tie2009, "2009 Ref: Systems developer at Gullwing Ferries with Ledgerline.");
+    const b1 = addTiePaper(tie2014, "2014 CV: Systems developer at Gullwing Ferries used Ledgerline.");
+    const b2 = addTiePaper(tie2014, "2014 Ref: Systems developer at Gullwing Ferries with Ledgerline.");
+    const open = addTiePaper(tieOpen, "Summary: Systems developer at Gullwing Ferries used Ledgerline.");
+
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(2);
+    await undoAuto(home, { pass: p1.pass }, OPEN);
+
+    // Forget all dated papers -> both prints move onto the undated heir `open`.
+    for (const item of [a1, a2, b1, b2]) forget(home, item.link, { now: T1 });
+    expect(rows("SELECT suggestion_id FROM undone")).toEqual([{ suggestion_id: open.id }, { suggestion_id: open.id }]);
+
+    // Owner accepts a new 2009 tie -> clears ONLY the 2009 print; 2014 print remains intact!
+    const new2009 = addTiePaper(tie2009, "2009 Bio: Systems developer at Gullwing Ferries ran Ledgerline.");
+    accept(home, [new2009.id], { now: T1 });
+    expect(rows("SELECT suggestion_id FROM undone")).toEqual([{ suggestion_id: open.id }]);
+
+    // New 2014 papers are STILL skipped because the 2014 stay's undone print survived!
+    addTiePaper(tie2014, "2014 Bio: Systems developer at Gullwing Ferries ran Ledgerline.");
+    addTiePaper(tie2014, "2014 Note: Systems developer at Gullwing Ferries used Ledgerline.");
+    expect(await run("careful", { now: T2 })).toMatchObject({ taken: 0 });
+  });
+});
