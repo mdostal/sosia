@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
-import { answerCard, careerCards, reader, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
+import { answerCard, careerCards, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
+import { sourceKeyOf } from "../distinct-sources.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { indexFacts } from "../import-gigradar.ts";
@@ -198,19 +199,19 @@ describe("distinct sources", () => {
     expect(line("Quill Kilns", "Potter").sources).toBe(1);
   });
 
-  it("does not leak cached document identities across different databases when reusing reader()", () => {
+  it("does not leak cached document families across different twins with identical document ids", () => {
+    // Updated for rt-62: reader().identityOf moved to src/distinct-sources.ts (sourceKeyOf / familiesOf).
     const other = fresh();
     const doc1 = addDocument(home, { name: "one.txt", text: "First twin document words" }, { now: NOW }).link;
     const doc2 = addDocument(other, { name: "two.txt", text: "Second twin completely different words" }, { now: NOW }).link;
+    const doc3 = addDocument(other, { name: "three.txt", text: "Second twin completely different words\n\n" }, { now: NOW }).link;
     expect(doc1).toBe(doc2);
     const db1 = openTwin(home), db2 = openTwin(other);
     try {
-      const shared = reader();
-      const first = shared.identityOf(db1, doc1);
-      const second = shared.identityOf(db2, doc2);
-      expect(second).not.toBe(first);
-      expect(second).toBe(reader().identityOf(db2, doc2));
-      expect(shared.identityOf(db1, doc1)).toBe(first);
+      const k1 = sourceKeyOf(db1);
+      const k2 = sourceKeyOf(db2);
+      expect(k2(doc2)).toBe(k2(doc3));
+      expect(k1(doc1)).not.toBe(k1(doc3));
     } finally {
       db1.close();
       db2.close();
