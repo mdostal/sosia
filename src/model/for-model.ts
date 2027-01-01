@@ -8,7 +8,8 @@
 // recording gives one passage per turn, so a claim can point at the turn it
 // came from. The chat counts a claim only when its link is one of these.
 import type { CareerEdgeRelation } from "../graph/index.ts";
-import type { Hit, open, prove, status } from "../twin.ts";
+import { foldText, keyTokens } from "../graph/text-key.ts";
+import type { Hit, open, prove, resumeFacts, status } from "../twin.ts";
 
 export interface Passage {
   link: string;
@@ -23,13 +24,15 @@ export interface Passage {
 type ProveResult = ReturnType<typeof prove>;
 type OpenResult = ReturnType<typeof open>;
 type StatusResult = ReturnType<typeof status>;
+type ResumeResult = ReturnType<typeof resumeFacts>;
 
 /** Which door was called and what it answered. Tagged, so nothing is guessed from the answer's shape. */
 export type DoorCall =
   | { tool: "find"; result: readonly Hit[] }
-  | { tool: "open"; result: OpenResult }
+  | { tool: "open"; result: OpenResult; question?: string }
   /** `requestedSkill`: the name as it was asked, given back when the skill itself may not be told. */
   | { tool: "prove"; result: ProveResult; requestedSkill?: string }
+  | { tool: "resume"; result: ResumeResult; question?: string }
   | { tool: "status"; result: StatusResult };
 
 /** prove() as a model sees it: the four separate values and the counts, never mixed. Its words come as passages. */
@@ -54,6 +57,7 @@ export interface ProveAnswer {
 export interface ForModel {
   answer?: ProveAnswer;
   status?: StatusResult;
+  resume?: ResumeResult;
   passages: Passage[];
   /** With a side: how many pieces stayed out, because they are in another side or wait for one. Only numbers. */
   left?: { elsewhere: number; waiting: number };
@@ -77,7 +81,31 @@ export const IN_ANOTHER_SIDE = "Its proof is in another side of your life.";
  */
 export const NOT_ON_FILE = "Your twin has yet to learn this. You can add it now.";
 
+/** Added to a line or passage that rests on a tie taken in automatically, never checked by the owner (rt-53). */
+export const TAKEN_IN_NOTE = "(taken in automatically, not checked)";
+
+/**
+ * At most this many facts of one question go before the model (rt-53, S5).
+ * Starting value: keeps one wide job from flooding a model's context while leaving room for every fact the question names.
+ */
+export const MODEL_FACTS_MAX = 50;
+
+/**
+ * At most this many edges of one question go before the model (rt-53, S5).
+ * Starting value: bounds the links between those facts when a job has hundreds of ties.
+ */
+export const MODEL_EDGES_MAX = 200;
+
 const OWNER_KINDS = new Set(["answer", "owner"]);
+const SKILL_KINDS = new Set(["skill", "concept", "methodology"]);
+const JOB_KINDS = new Set(["employer", "role", "project"]);
+const asWords = (text: string): string => ` ${keyTokens(foldText(text.replace(/-/g, " "))).join(" ")} `;
+const namedIn = (question: string | undefined, name: string): boolean => {
+  if (!question) return false;
+  const needle = asWords(name);
+  return needle.trim().length > 0 && asWords(question).includes(needle);
+};
+const withTakenIn = (text: string, takenIn: boolean): string => (takenIn ? `${text} ${TAKEN_IN_NOTE}` : text);
 
 /** A fact in words: what it is, whether the owner said yes to it, and since when. */
 const STANDS: Readonly<Record<string, string>> = { owner_confirmed: "confirmed by the owner", proposed: "not confirmed by the owner yet", inferred: "not confirmed by the owner yet" };
@@ -116,7 +144,8 @@ const LINK_WORDS: Readonly<Record<CareerEdgeRelation, string>> = {
 function fromHit(hit: Hit): Passage {
   // Only the owner's own turns are in the word index, so a recording hit is the owner speaking.
   const who = hit.kind === "recording" ? "owner" : hit.kind === "fact" ? ENTRY.who : OWNER_KINDS.has(hit.standing) ? "owner" : "document";
-  const text = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text, hit.denied) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
+  const base = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text, hit.denied) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
+  const text = hit.kind === "evidence" && hit.takenIn ? withTakenIn(base, true) : base;
   return { link: hit.link, text, date: dateOf(hit.kind, hit.date), who, ...(hit.kind === "evidence" ? fromOf(hit.standing) : hit.kind === "fact" ? { from: ENTRY.from } : {}) };
 }
 
@@ -125,26 +154,46 @@ interface EvidenceLike {
   sourceKind: string;
   passage: string;
 }
-const fromEvidence = (item: EvidenceLike): Passage => ({ link: `sosia:evidence/${item.id}`, text: item.passage, date: null, who: OWNER_KINDS.has(item.sourceKind) ? "owner" : "document", ...fromOf(item.sourceKind) });
+const fromEvidence = (item: EvidenceLike, takenIn = false): Passage => ({ link: `sosia:evidence/${item.id}`, text: withTakenIn(item.passage, takenIn), date: null, who: OWNER_KINDS.has(item.sourceKind) ? "owner" : "document", ...fromOf(item.sourceKind) });
 
-function openPassages(result: OpenResult, limit?: SideOf): Passage[] {
+function openPassages(result: OpenResult, limit?: SideOf, question?: string): Passage[] {
   if (!result) return [];
   if ("fact" in result && result.fact) {
     // A withdrawn fact backs nothing, so there is nothing in it to quote.
     if (result.withdrawn) return [];
     const { node, evidence, versions } = result.fact;
     // `edgeShown` for the model, on what open() gave: a held or denied edge is not in it, and one that waits or leads to a withdrawn fact goes no further.
-    const edges = result.fact.edges.filter((edge) => edge.state !== "waits" && !edge.other.withdrawn);
+    const edges = result.fact.edges.filter((edge) => edge.state !== "waits" && edge.state !== "held" && edge.state !== "denied" && !edge.other.withdrawn);
     const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner"), date: null, ...ENTRY }];
-    const items = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.filter((edge) => !limit || limit(`sosia:fact/${edge.other.id}`) === "here").flatMap((edge) => edge.evidence)];
+    const items: Array<{ item: EvidenceLike; takenIn: boolean }> = [
+      ...evidence.map((item) => ({ item, takenIn: false })),
+      ...versions.flatMap((version) => version.evidence.map((item) => ({ item, takenIn: false }))),
+      ...edges
+        .filter((edge) => !limit || limit(`sosia:fact/${edge.other.id}`) === "here")
+        .flatMap((edge) => edge.evidence.map((item) => ({ item, takenIn: edge.state === "taken_in" }))),
+    ];
     const seen = new Set<number>();
-    for (const item of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item));
+    for (const { item, takenIn } of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item, takenIn));
     // The facts it is linked to, each under its own link, so a side leaves out what is not in it.
-    const linked = new Map(edges.map((edge) => [edge.other.id, edge]));
-    for (const edge of [...linked.values()].slice(0, LINKED_AT_MOST)) {
+    // Prefer an owner-confirmed or GigRadar edge over a taken-in edge to the same neighbour.
+    const linked = new Map<number, (typeof edges)[number]>();
+    for (const edge of edges) {
+      const prev = linked.get(edge.other.id);
+      if (!prev || (prev.state === "taken_in" && edge.state !== "taken_in")) linked.set(edge.other.id, edge);
+    }
+    let chosen = [...linked.values()];
+    if (question) {
+      const questionNamesSkill = JOB_KINDS.has(node.kind) && chosen.some((edge) => SKILL_KINDS.has(edge.other.kind) && namedIn(question, edge.other.name));
+      // Keep one tie from pulling in the unrelated skills of its job when the question names specific skill(s).
+      if (questionNamesSkill) chosen = chosen.filter((edge) => !SKILL_KINDS.has(edge.other.kind) || namedIn(question, edge.other.name));
+      chosen.sort((a, b) => Number(namedIn(question, b.other.name)) - Number(namedIn(question, a.other.name)));
+    }
+    const maxLinked = Math.min(LINKED_AT_MOST, MODEL_FACTS_MAX - 1, MODEL_EDGES_MAX);
+    for (const edge of chosen.slice(0, maxLinked)) {
       const [this_, other] = [`the ${node.kind} ${node.name}`, `the ${edge.other.kind} ${edge.other.name}`];
       const [from, to] = edge.fromId === node.id ? [this_, other] : [other, this_];
-      passages.push({ link: `sosia:fact/${edge.other.id}`, text: `Linked: ${from} ${LINK_WORDS[edge.relation]} ${to}`, date: null, ...ENTRY });
+      const text = withTakenIn(`Linked: ${from} ${LINK_WORDS[edge.relation]} ${to}`, edge.state === "taken_in");
+      passages.push({ link: `sosia:fact/${edge.other.id}`, text, date: null, ...ENTRY });
     }
     return passages;
   }
@@ -154,7 +203,8 @@ function openPassages(result: OpenResult, limit?: SideOf): Passage[] {
   if ("lines" in result) return [];
   if ("evidence" in result) {
     const row = result.evidence as { id: number; source_kind: string; passage: string } | null;
-    return row ? [fromEvidence({ id: row.id, sourceKind: row.source_kind, passage: row.passage })] : [];
+    const takenIn = "takenIn" in result && result.takenIn === true;
+    return row ? [fromEvidence({ id: row.id, sourceKind: row.source_kind, passage: row.passage }, takenIn)] : [];
   }
   if ("turns" in result) {
     return result.turns.map((turn) => ({
@@ -165,6 +215,78 @@ function openPassages(result: OpenResult, limit?: SideOf): Passage[] {
     }));
   }
   return [];
+}
+
+/** Shapes a resume result for the model: question-named facts first, no unrelated job skills, capped at MODEL_FACTS_MAX / MODEL_EDGES_MAX (S5). */
+function resumePart(result: ResumeResult, question?: string): ForModel {
+  const askedLinks = new Set(result.requirements.map((item) => item.link).filter((link): link is string => typeof link === "string"));
+  const directLinks = new Set<string>();
+  for (const edge of result.edges) {
+    if (askedLinks.has(edge.from)) directLinks.add(edge.to);
+    if (askedLinks.has(edge.to)) directLinks.add(edge.from);
+  }
+  const rankFact = (fact: ResumeResult["facts"][number]): number => {
+    if (askedLinks.has(fact.link)) return 0;
+    if (namedIn(question, fact.name)) return 1;
+    if (directLinks.has(fact.link)) return 2;
+    return 3;
+  };
+  // Never let one tie pull in unrelated skills of its job: only skills the question names stay.
+  const eligibleFacts = result.facts.filter((fact) => !SKILL_KINDS.has(fact.kind) || askedLinks.has(fact.link) || namedIn(question, fact.name));
+  const keptFacts = [...eligibleFacts].sort((a, b) => rankFact(a) - rankFact(b)).slice(0, MODEL_FACTS_MAX);
+  const keptLinks = new Set(keptFacts.map((fact) => fact.link));
+  const byLink = new Map(keptFacts.map((fact) => [fact.link, fact]));
+  const rankEdge = (edge: ResumeResult["edges"][number]): number => (askedLinks.has(edge.from) || askedLinks.has(edge.to) ? 0 : 1);
+  const keptEdges = result.edges
+    .filter((edge) => keptLinks.has(edge.from) && keptLinks.has(edge.to))
+    .sort((a, b) => rankEdge(a) - rankEdge(b))
+    .slice(0, MODEL_EDGES_MAX);
+
+  const passages: Passage[] = [];
+  const seenEvidence = new Set<string>();
+  for (const fact of keptFacts) {
+    passages.push({ link: fact.link, text: `${fact.kind}: ${fact.name}`, date: null, ...ENTRY });
+    for (const item of fact.evidence) {
+      if (seenEvidence.has(item.link)) continue;
+      seenEvidence.add(item.link);
+      passages.push({ link: item.link, text: item.says, date: null, who: OWNER_KINDS.has(item.from) ? "owner" : "document", ...fromOf(item.from) });
+    }
+  }
+  for (const edge of keptEdges) {
+    const from = byLink.get(edge.from);
+    const to = byLink.get(edge.to);
+    if (!from || !to) continue;
+    passages.push({
+      link: edge.to,
+      text: `Linked: the ${from.kind} ${from.name} ${LINK_WORDS[edge.relation]} the ${to.kind} ${to.name}`,
+      date: null,
+      ...ENTRY,
+    });
+  }
+  return {
+    resume: { requirements: result.requirements, facts: keptFacts, edges: keptEdges },
+    passages,
+  };
+}
+
+/** Per-question budget enforcing MODEL_FACTS_MAX distinct facts and MODEL_EDGES_MAX linked edges across tool calls (S5). */
+export interface QuestionBudget {
+  facts: Set<string>;
+  edges: number;
+}
+export const createQuestionBudget = (): QuestionBudget => ({ facts: new Set(), edges: 0 });
+export function capForQuestion(out: ForModel, budget: QuestionBudget): ForModel {
+  const passages: Passage[] = [];
+  for (const passage of out.passages) {
+    const isLinked = passage.text.startsWith("Linked:");
+    const isFact = passage.link.startsWith("sosia:fact/");
+    if (isLinked && budget.edges >= MODEL_EDGES_MAX) continue;
+    if (isFact && !budget.facts.has(passage.link) && budget.facts.size >= MODEL_FACTS_MAX) continue;
+    if (isFact) budget.facts.add(passage.link);
+    if (isLinked) budget.edges += 1;
+    passages.push(passage);
+  }
+  return { ...out, passages };
 }
 
 /** prove()'s separate values in words, so a sentence about a level or a proof has a passage to point at. */
@@ -243,9 +365,11 @@ function everything(call: DoorCall, limit?: SideOf): ForModel {
     case "find":
       return { passages: call.result.filter((hit) => !hit.ownerOnly).map(fromHit) };
     case "open":
-      return { passages: openPassages(call.result, limit) };
+      return { passages: openPassages(call.result, limit, call.question) };
     case "prove":
       return provePart(call.result);
+    case "resume":
+      return resumePart(call.result, call.question);
     case "status":
       return { status: Object.fromEntries(STATUS_KEYS.map((key) => [key, call.result[key]])) as StatusResult, passages: [] };
   }

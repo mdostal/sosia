@@ -24,9 +24,9 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
 import { evidenceSetAside, originalOf } from "./held.ts";
-import type { Passage, SideOf } from "./model/for-model.ts";
+import { TAKEN_IN_NOTE, type Passage, type SideOf } from "./model/for-model.ts";
 import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
-import { edgesShown } from "./state.ts";
+import { edgesShown, statesFor } from "./state.ts";
 import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
 
 /** Sources that are out on the web already when Sosia first reads them: public until the owner says otherwise. */
@@ -219,6 +219,8 @@ export interface Described {
   link: string;
   from: string;
   proof?: number;
+  /** True only when this piece rests on an edge taken in automatically, not checked by the owner (rt-53). */
+  takenIn?: true;
 }
 
 export interface OthersAnswer {
@@ -238,14 +240,15 @@ export type OthersCall =
 const OWNER_KINDS = new Set(["answer", "owner"]);
 const SKILL_KINDS = new Set(["skill", "methodology", "concept"]);
 
-function describe(db: DatabaseSync, link: string): Described {
+function describe(db: DatabaseSync, link: string, takenIn = false): Described {
   const piece = pieceOf(link) ?? link;
   const [, kind, id] = /^sosia:(fact|evidence|recording)\/(\d+)$/.exec(piece) ?? [];
+  const mark = takenIn ? { takenIn: true as const } : {};
   if (kind === "evidence") {
     const row = db.prepare("SELECT source_kind FROM career_evidence WHERE id = ?").get(Number(id)) as { source_kind: keyof typeof PROOF_OF } | undefined;
-    if (row) return { link: piece, from: row.source_kind, proof: PROOF_OF[row.source_kind] ?? 0 };
+    if (row) return { link: piece, from: row.source_kind, proof: PROOF_OF[row.source_kind] ?? 0, ...mark };
   }
-  return { link: piece, from: kind === "recording" ? "recording" : "fact" };
+  return { link: piece, from: kind === "recording" ? "recording" : "fact", ...mark };
 }
 
 function hitPassage(hit: Hit): Passage {
@@ -257,38 +260,48 @@ function hitPassage(hit: Hit): Passage {
   return { link: hit.link, text: hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text, date: hit.date, who };
 }
 
-/** Whether an evidence row targeting `edge:<id>` may be shown to this neighbour. Non-edge evidence passes here. */
-function edgeEvidenceAllowed(db: DatabaseSync, limit: SeenLimit): (evidenceId: number) => boolean {
+/** Whether an evidence row targeting `edge:<id>` may be shown to this neighbour, and whether its edge was taken in. Non-edge evidence passes here. */
+function edgeEvidenceCheck(
+  db: DatabaseSync,
+  limit: SeenLimit,
+  states: ReturnType<typeof statesFor>,
+): (evidenceId: number) => { allowed: boolean; takenIn: boolean } {
   let shows: ((edgeId: number) => boolean) | undefined;
   const targetOf = db.prepare("SELECT target FROM career_evidence WHERE id = ?");
   const asideOf = db.prepare("SELECT 1 FROM evidence_set_aside WHERE evidence_id = ?");
   return (id) => {
     const row = targetOf.get(id) as { target: string } | undefined;
-    if (!row || !row.target.startsWith("edge:")) return true;
-    if (asideOf.get(id)) return false;
-    return (shows ??= edgesShown(db, "neighbour", (link) => limit(link) !== "private"))(Number(row.target.slice(5)));
+    if (!row || !row.target.startsWith("edge:")) return { allowed: true, takenIn: false };
+    if (asideOf.get(id)) return { allowed: false, takenIn: false };
+    const edgeId = Number(row.target.slice(5));
+    if (!(shows ??= edgesShown(db, "neighbour", (link) => limit(link) !== "private", states))(edgeId)) return { allowed: false, takenIn: false };
+    return { allowed: true, takenIn: states({ edgeId }).state === "taken_in" };
   };
 }
 
 /** Sorts hits by their level: public ones give passages, described ones an entry, private ones nothing. */
-function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit): Pick<OthersAnswer, "passages" | "described"> {
+function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit, states: ReturnType<typeof statesFor>): Pick<OthersAnswer, "passages" | "described"> {
   const passages: Passage[] = [];
   const described: Described[] = [];
-  let edgeAllowed: ((id: number) => boolean) | undefined;
+  let checkEdge: ((id: number) => { allowed: boolean; takenIn: boolean }) | undefined;
   for (const hit of hits) {
+    let takenIn = false;
     if (hit.kind === "evidence") {
       const id = Number(pieceOf(hit.link)?.split("/")[1]);
-      if (!(edgeAllowed ??= edgeEvidenceAllowed(db, limit))(id)) continue;
+      const checked = (checkEdge ??= edgeEvidenceCheck(db, limit, states))(id);
+      if (!checked.allowed) continue;
+      takenIn = checked.takenIn;
     }
     const allowed = limit(hit.link);
     const seen = allowed !== "private" && hit.kind === "fact" && SKILL_KINDS.has(hit.title.split(":")[0]!) ? "public" : allowed;
     if (seen === "public") {
       const passage = hitPassage(hit);
+      if (takenIn) passage.text = `${passage.text} ${TAKEN_IN_NOTE}`;
       const details = hit.kind === "fact" ? certificateDetails(db, Number(pieceOf(hit.link)?.split("/")[1])) : null;
       if (details) { if (details.words) passage.text += `; ${details.words}`; passage.date = details.date; }
       passages.push(passage);
     }
-    else if (seen === "described" && !described.some((item) => item.link === pieceOf(hit.link))) described.push(describe(db, hit.link));
+    else if (seen === "described" && !described.some((item) => item.link === pieceOf(hit.link))) described.push(describe(db, hit.link, takenIn));
   }
   return { passages, described };
 }
@@ -300,7 +313,7 @@ interface EvidenceLike {
   createdAt: string;
 }
 
-function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenLimit): Pick<OthersAnswer, "passages" | "described"> {
+function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenLimit, states: ReturnType<typeof statesFor>): Pick<OthersAnswer, "passages" | "described"> {
   const none = { passages: [], described: [] };
   if (!result) return none;
   const passages: Passage[] = [];
@@ -323,30 +336,42 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
       if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });
       else if (seen === "described") described.push(describe(db, certificate.link));
     }
-    const shows = edgesShown(db, "neighbour", (link) => limit(link) !== "private");
-    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.filter((edge) => shows(edge.id)).flatMap((edge) => edge.evidence)];
+    const shows = edgesShown(db, "neighbour", (link) => limit(link) !== "private", states);
+    const items: Array<{ item: EvidenceLike; takenIn: boolean }> = [
+      ...evidence.map((item) => ({ item, takenIn: false })),
+      ...versions.flatMap((version) => version.evidence.map((item) => ({ item, takenIn: false }))),
+      ...edges.filter((edge) => shows(edge.id)).flatMap((edge) => {
+        const takenIn = states({ edgeId: edge.id }).state === "taken_in";
+        return edge.evidence.map((item) => ({ item, takenIn }));
+      }),
+    ];
     const done = new Set<number>();
-    for (const item of items) {
+    for (const { item, takenIn } of items) {
       if (done.has(item.id)) continue;
       done.add(item.id);
       const link = `sosia:evidence/${item.id}`;
       const seen = limit(link);
-      if (seen === "public") passages.push({ link, text: item.passage, date: item.createdAt, who: OWNER_KINDS.has(item.sourceKind) ? "owner" : "document" });
-      else if (seen === "described") described.push(describe(db, link));
+      if (seen === "public") passages.push({ link, text: takenIn ? `${item.passage} ${TAKEN_IN_NOTE}` : item.passage, date: item.createdAt, who: OWNER_KINDS.has(item.sourceKind) ? "owner" : "document" });
+      else if (seen === "described") described.push(describe(db, link, takenIn));
     }
     return { passages, described };
   }
   if ("held" in result && result.held) return none;
+  let edgeTakenIn = false;
   if ("evidence" in result && result.evidence) {
     const row = result.evidence as unknown as { id: number; target?: string };
-    if (row.target?.startsWith("edge:") && !edgeEvidenceAllowed(db, limit)(row.id)) return none;
+    if (row.target?.startsWith("edge:")) {
+      const checked = edgeEvidenceCheck(db, limit, states)(row.id);
+      if (!checked.allowed) return none;
+      edgeTakenIn = checked.takenIn;
+    }
   }
   const seen = limit(result.link);
   if (seen === "private") return none;
-  if (seen === "described") return { passages: [], described: [describe(db, result.link)] };
+  if (seen === "described") return { passages: [], described: [describe(db, result.link, edgeTakenIn)] };
   if ("evidence" in result && result.evidence) {
     const row = result.evidence as unknown as { id: number; source_kind: string; passage: string; created_at: string };
-    return { passages: [{ link: `sosia:evidence/${row.id}`, text: row.passage, date: row.created_at, who: OWNER_KINDS.has(row.source_kind) ? "owner" : "document" }], described: [] };
+    return { passages: [{ link: `sosia:evidence/${row.id}`, text: edgeTakenIn ? `${row.passage} ${TAKEN_IN_NOTE}` : row.passage, date: row.created_at, who: OWNER_KINDS.has(row.source_kind) ? "owner" : "document" }], described: [] };
   }
   if ("turns" in result && result.turns) {
     // Only the owner's own words: the others in a recording did not choose to be public.
@@ -357,12 +382,12 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
 }
 
 /** What may be said about one skill under these limits, client names still in it: forOthers() takes them out. */
-export function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit, requestedSkill = ""): OthersAnswer {
+export function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit, requestedSkill = "", states = statesFor(db)): OthersAnswer {
   // A lookup by an old name can resolve to a newly private name. Only echo
   // the caller's own text here, never the canonical name stored in the twin.
   if (result.answer !== "unknown" && limit(result.link) === "private")
     return { answer: { skill: requestedSkill, answer: "unknown", say: NOT_KNOWN }, passages: [], described: [] };
-  const mentions = sortHits(db, result.mentions, limit);
+  const mentions = sortHits(db, result.mentions, limit, states);
   if (result.answer === "unknown") return { answer: { skill: result.skill, answer: "unknown", say: NOT_KNOWN }, ...mentions };
   if (result.answer === "withdrawn") return { answer: { skill: result.skill, link: result.link, answer: "withdrawn", level: null, proof: 0, proofMeans: PROOF_MEANS[0], confirmed: false, say: NOT_KNOWN }, ...mentions };
   const evidence: NonNullable<OthersProve["evidence"]> = [];
@@ -390,16 +415,17 @@ export const withinSide = (limit: SeenLimit, side: SideOf): SeenLimit => (link) 
 /** What somebody else may see of one door answer, with every unnamed client's name taken out; with a side, of that side only. */
 export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersCall, side?: SideOf): OthersAnswer {
   const limit = side ? withinSide(seenLimit(db, choices), side) : seenLimit(db, choices);
+  const states = statesFor(db);
   let answer: OthersAnswer;
   switch (call.tool) {
     case "find":
-      answer = sortHits(db, call.result, limit);
+      answer = sortHits(db, call.result, limit, states);
       break;
     case "open":
-      answer = openFor(db, call.result, limit);
+      answer = openFor(db, call.result, limit, states);
       break;
     case "prove":
-      answer = proveFor(db, call.result, limit, call.requestedSkill);
+      answer = proveFor(db, call.result, limit, call.requestedSkill, states);
       break;
     case "status": {
       const skills = (db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private"), levels = skillsWithLevel(db);
@@ -489,7 +515,7 @@ function scrub<T>(value: T, names: readonly string[]): T {
 export function withoutWords(db: DatabaseSync, answer: OthersAnswer): OthersAnswer {
   const described = [...answer.described];
   for (const passage of answer.passages) {
-    const item = describe(db, passage.link);
+    const item = describe(db, passage.link, passage.text.endsWith(TAKEN_IN_NOTE));
     if (!described.some((have) => have.link === item.link)) described.push(item);
   }
   return {

@@ -19,7 +19,7 @@ import { checkDraftClaims, hasWords, LINKS, sentences, type LinkLook } from "../
 import { find, open, prove, status, statusWithin } from "../twin.ts";
 import { answeredBy, explain, ModelError, type ModelErrorCode } from "./client.ts";
 import type { ModelSetting } from "./config.ts";
-import { forModel, NOT_ON_FILE, type ForModel, type Passage, type SideOf } from "./for-model.ts";
+import { capForQuestion, createQuestionBudget, forModel, NOT_ON_FILE, type ForModel, type Passage, type SideOf } from "./for-model.ts";
 
 export type ToolName = "find" | "open" | "prove" | "status";
 
@@ -176,8 +176,11 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
   let lookups = 0;
   let found = 0;
   let notOnFile = false;
+  const question = [...conversation.said].reverse().find((turn) => turn.by === "owner")?.text;
+  const budget = createQuestionBudget();
   const record = (name: ToolName, out: ForModel): ForModel => {
-    for (const passage of out.passages) {
+    const capped = capForQuestion(out, budget);
+    for (const passage of capped.passages) {
       const texts = (conversation.texts ??= {});
       const seen = (texts[passage.link] ??= []);
       if (!seen.includes(passage.text)) seen.push(passage.text);
@@ -186,10 +189,10 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
       conversation.sent.push(passage.link);
     }
     lookups += 1;
-    found += out.passages.length;
-    if (out.answer?.answer === "unknown" || out.answer?.answer === "withdrawn") notOnFile = true;
-    pending.push({ kind: "looked", tool: name, passages: out.passages });
-    return out;
+    found += capped.passages.length;
+    if (capped.answer?.answer === "unknown" || capped.answer?.answer === "withdrawn") notOnFile = true;
+    pending.push({ kind: "looked", tool: name, passages: capped.passages });
+    return capped;
   };
   const tools: DoorTools = {
     find: ({ query, kind }) => record("find", forModel({ tool: "find", result: find(db, query, { limit: 10, ...(kind ? { kind } : {}) }) }, limit)),
@@ -201,7 +204,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
         return { error: "That is not a link to the twin." };
       }
       if (!result || limit?.(link) === "hidden") return { error: "Nothing is stored under that link." };
-      return record("open", forModel({ tool: "open", result }, limit));
+      return record("open", forModel({ tool: "open", result, ...(question ? { question } : {}) }, limit));
     },
     prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill, limit), requestedSkill: skill }, limit)),
     status: () => {
