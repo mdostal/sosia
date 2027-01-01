@@ -13,7 +13,7 @@ import { getMeta, WAITING_NOT_TIED } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
-import { counted, edgesShown, statesFor } from "./state.ts";
+import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -68,6 +68,8 @@ export interface FactRow {
   datesRead: boolean;
   /** The employers this role was at or this project belongs to, by links that still hold. */
   employers: string[];
+  /** The state of each employer link, in the same order as `employers`. */
+  employerStates: PieceState[];
   lastPracticedAt: string | null;
   /** How far it stands, as prove() says it: proof, what that proof means and the answer. Never one number. */
   proof: Proof;
@@ -86,8 +88,17 @@ export interface FactRow {
   practiceWords: string | null;
 }
 
-/** The employers of each fact, in one read. A withdrawn link or employer names nobody. */
-function employersOf(db: DatabaseSync, ids: number[], shows: (edgeId: number) => boolean): Map<number, string[]> {
+const EMPLOYER_STATE_RANK: Record<PieceState, number> = { yes: 4, gigradar: 3, taken_in: 2, waits: 1, denied: 0, held: 0 };
+
+/** The employers of each fact, in one read, each with its state. A withdrawn, held or denied link names nobody. */
+function employersOf(
+  db: DatabaseSync,
+  ids: number[],
+  shows: (edgeId: number) => boolean,
+  states: (piece: { edgeId: number }) => Stated,
+): Map<number, Array<{ name: string; state: PieceState }>> {
+  const found = new Map<number, Array<{ name: string; state: PieceState }>>();
+  if (!ids.length) return found;
   const rows = db
     .prepare(
       `SELECT e.id AS edge, e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
@@ -95,8 +106,18 @@ function employersOf(db: DatabaseSync, ids: number[], shows: (edgeId: number) =>
        ORDER BY e.id`,
     )
     .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; name: string }>;
-  const found = new Map<number, string[]>();
-  for (const { edge, id, name } of rows) if (shows(edge) && !found.get(id)?.includes(name)) found.set(id, [...(found.get(id) ?? []), name]);
+  for (const { edge, id, name } of rows) {
+    if (!shows(edge)) continue;
+    const { state } = states({ edgeId: edge });
+    const list = found.get(id);
+    const existing = list?.find((entry) => entry.name === name);
+    if (existing) {
+      if (EMPLOYER_STATE_RANK[state] > EMPLOYER_STATE_RANK[existing.state]) existing.state = state;
+      continue;
+    }
+    if (list) list.push({ name, state });
+    else found.set(id, [{ name, state }]);
+  }
   return found;
 }
 
@@ -140,7 +161,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   const nodeOf = new Map(nodes.map((node) => [node.id, node]));
   const standing = standings(db, nodes);
   const now = new Date();
-  const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states));
+  const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states), states);
   const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
@@ -151,14 +172,18 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       ...db.prepare(`SELECT e.id AS edge, e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
         WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
     ];
-    // A held edge gives no years, and neither does one that only waits.
-    for (const row of dated) if (counted(states({ edgeId: row.edge }))) pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
+    // Only the owner's yes or GigRadar's own record adds years (D25, D68); taken-in, waiting, held and denied edges are left out.
+    for (const row of dated) {
+      const { state } = states({ edgeId: row.edge });
+      if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
+    }
   }
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
     const node = nodeOf.get(row.id);
     const proof = stands?.proof ?? 0;
     const evidence = pieces.all(`node:${row.id}`) as Array<{ id: number; source: string }>, held = evidence.filter((piece) => holds(piece) !== null).length;
+    const employerEntries = employers.get(row.id) ?? [];
     return {
       link: `sosia:fact/${row.id}`,
       kind: row.kind,
@@ -176,7 +201,8 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       datesRead: node?.datesRead ?? false,
       ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
       certificates: (certificates.get(row.id) ?? []),
-      employers: employers.get(row.id) ?? [],
+      employers: employerEntries.map((entry) => entry.name),
+      employerStates: employerEntries.map((entry) => entry.state),
       lastPracticedAt: row.last_practiced_at,
       proof,
       proofMeans: PROOF_MEANS[proof],

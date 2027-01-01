@@ -163,6 +163,8 @@ export interface Freshness {
 
 export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
 
+export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
+
 export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
 export interface FactRow {
   certificates?: LinkedCertificate[];
@@ -186,6 +188,8 @@ export interface FactRow {
   datesRead: boolean;
   /** The employers it was at or belongs to. */
   employers: string[];
+  /** The state of each employer link, beside `employers`. */
+  employerStates?: PieceState[];
   lastPracticedAt: string | null;
   proof: 0 | 1 | 2 | 3;
   proofMeans: string;
@@ -464,7 +468,7 @@ export type Reason =
   | { why: "same passage"; source: string; link: string; date: string | null }
   | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
   | { why: "same document"; source: string; link: string; other: string; date: null }
-  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; link: string }
+  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; state?: PieceState; link: string }
   | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
 
 export interface Connection {

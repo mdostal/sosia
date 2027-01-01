@@ -827,3 +827,15 @@ Every accepted role, project and outcome that names an employer receives an expl
 ### Distinct sources
 
 `src/distinct-sources.ts` (`familiesOf`, `distinctSources`, `sourceKeyOf`, `clearDistinctSourcesCache`, and `onOneSource`) gives job cards (`src/career-cards.ts`), the map (`src/connections.ts`), "hardly shown" (`src/hardly-shown.ts`), and spans (`src/spans.ts`) one shared source-family count, held in memory only and keyed by `twin_id` plus a hash print of all document hashes and copy/page metadata (and cleared eagerly by `forget()` so nothing, not even page URLs, lingers in memory). Two papers belong to one family (connected components) when they share a `gigradar-copy:` chain, belong to a LinkedIn export, are versions of the same web page or a page and its saved download, have the same normalized text, or share at least **0.5** of the shorter paper's 5-word runs (starting value, D67) once both have at least **40** non-template runs (starting value, D67; postings are deduplicated by union-find family representative and runs appearing in more than 20 distinct unmerged families are ignored as shared template boilerplate); recordings stay distinct by recording link, a page written by somebody else counts as a source but never as the owner's own word in `frequentWords`, card line keys include the source count so stale answers return `"changed"`, and `onOneSource` lists active `auto_accepts` rows now resting on one family without withdrawing anything.
+
+
+### What the owner's own reads count
+
+Each owner read asks `statesFor(db)` once per request so the owner sees every unheld relation while never counting an automatic or waiting tie as confirmed (D25, D68, D81).
+
+| Read | Where | Rule |
+| --- | --- | --- |
+| Years of a skill | `pieceDates` in `src/owner.ts` (`listFacts`) | A tie (`uses_skill`, `practiced_in`, `learned_in`) to a dated project or course counts only when its state is `yes` or `gigradar` (a GigRadar tie keeps its years when a pass agrees with it); `taken_in`, `waits`, `held` and `denied` are left out. |
+| Employer of a piece | `employersOf` in `src/owner.ts` | Returns `{ name, state }[]` for edges allowed by `edgesShown(db, "owner")`; `/api/facts` keeps `employers` as `string[]` and puts each link's state beside it in `employerStates`. |
+| Map | `connections` in `src/connections.ts` and `web/src/screens/Map.tsx` | Edge reasons appear only when `edgesShown(db, "owner")` allows them (`held` and `denied` give no reason), each carrying `state`; the window renders the state with `SureMark` / `web/src/parts/states.ts` (a waiting tie with `?`) without changing the map's drawing. |
+| Review | `waitingGroups` in `src/review.ts` | Waiting ties are skipped (none asks a skill level for a tie), and held edges ask nothing. |
