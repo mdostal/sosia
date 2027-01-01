@@ -463,7 +463,10 @@ function deleteTargetEvidence(db: DatabaseSync, target: string): void {
  * edge reaches it, and the owner has said no yes to it; otherwise it stays as `proposed`.
  */
 export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: EmployerUndo): void {
+  const touchedEmployers = new Set<number>();
   for (const edge of undo.employerEdges ?? []) {
+    const edgeRow = db.prepare("SELECT to_id FROM career_edges WHERE id = ?").get(edge.id) as { to_id: number } | undefined;
+    if (edgeRow) touchedEmployers.add(Number(edgeRow.to_id));
     const edgeTarget = `edge:${edge.id}`;
     for (const evId of edge.added ?? []) deleteCopiedEvidence(db, evId, edgeTarget);
 
@@ -500,18 +503,35 @@ export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: Emp
       .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1")
       .get(suggestion, empId);
     const anyEdgeReaches = db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? OR to_id = ? LIMIT 1").get(empId, empId);
-    const empRow = db.prepare("SELECT confirmation_state FROM career_nodes WHERE id = ?").get(empId) as { confirmation_state: string } | undefined;
-    const ownerSaidYes =
-      empRow?.confirmation_state === "owner_confirmed" ||
+    const empRow = db
+      .prepare("SELECT confirmation_state, summary, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
+      .get(empId) as
+      | { confirmation_state: string; summary: string | null; valid_from: string | null; valid_to: string | null; attributes: string | null }
+      | undefined;
+    const empAttrs = parseJson(empRow?.attributes);
+    const ownerEdited =
+      !empRow ||
+      empRow.confirmation_state === "owner_confirmed" ||
+      empRow.summary !== null ||
+      empRow.valid_from !== null ||
+      empRow.valid_to !== null ||
+      (empAttrs !== null && Object.keys(empAttrs).some((k) => k !== "autoMadeEmployer")) ||
       Boolean(db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) ||
-      Boolean(db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(empId));
+      Boolean(db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(empId)) ||
+      Boolean(db.prepare("SELECT 1 FROM career_evidence WHERE target = ? LIMIT 1").get(empTarget)) ||
+      Boolean(db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(suggestion, empId)) ||
+      (Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get()) &&
+        Boolean(db.prepare("SELECT 1 FROM auto_accepts WHERE state = 'active' AND target = ? LIMIT 1").get(empTarget)));
 
-    if (!otherYesLists && !anyEdgeReaches && !ownerSaidYes) {
-      deleteTargetEvidence(db, empTarget);
+    if (!otherYesLists && !anyEdgeReaches && !ownerEdited) {
       db.prepare("DELETE FROM career_nodes WHERE id = ?").run(empId);
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${empId}`);
       db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:fact/${empId}`);
     }
+  }
+
+  for (const empId of touchedEmployers) {
+    pruneEmptyAutoMadeEmployer(db, empId);
   }
 }
 
@@ -522,12 +542,23 @@ export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: Emp
  */
 export function pruneEmptyAutoMadeEmployer(db: DatabaseSync, empId: number): boolean {
   const row = db
-    .prepare("SELECT kind, confirmation_state, invalidated_at, attributes FROM career_nodes WHERE id = ?")
-    .get(empId) as { kind: string; confirmation_state: string; invalidated_at: string | null; attributes: string | null } | undefined;
+    .prepare("SELECT kind, confirmation_state, invalidated_at, summary, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
+    .get(empId) as
+    | {
+        kind: string;
+        confirmation_state: string;
+        invalidated_at: string | null;
+        summary: string | null;
+        valid_from: string | null;
+        valid_to: string | null;
+        attributes: string | null;
+      }
+    | undefined;
   if (!row || row.kind !== "employer" || row.confirmation_state !== "proposed" || row.invalidated_at !== null) return false;
+  if (row.summary !== null || row.valid_from !== null || row.valid_to !== null) return false;
   const attrs = parseJson(row.attributes);
   if (!attrs || attrs.autoMadeEmployer !== true) return false;
-  if ("life" in attrs || "since" in attrs) return false;
+  if (Object.keys(attrs).some((k) => k !== "autoMadeEmployer")) return false;
   if (db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) return false;
   if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(empId)) return false;
   if (db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' LIMIT 1").get(`sosia:fact/${empId}`)) return false;

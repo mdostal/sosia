@@ -25,7 +25,7 @@ import {
 import { makeDemo } from "../demo.ts";
 import { richCareer } from "../demo-career.ts";
 import { forget } from "../forget.ts";
-import { addCareerEvidence, confirmCareerRows, invalidateCareerEdge, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
+import { addCareerEvidence, confirmCareerRows, invalidateCareerEdge, linkCareerNodes, saveCareerFacet, upsertCareerNode } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
 import { addLinkedInLoose } from "../material/linkedin.ts";
@@ -1485,6 +1485,228 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     expect(liveFacts().map((f) => [f.id, f.kind, f.name])).toEqual([[skillId, "skill", "Rust"]]);
     expect(liveEdges()).toEqual([]);
     expect(read((db) => listFacts(db, { waiting: true }).items)).toEqual([]);
+  });
+
+  it("PR #283 delta finding 1: interleaved 3-pass undo (Role1 -> Employer/Tie -> undo P1 -> Role2 -> undo P2 -> undo P3) leaves zero orphaned autoMadeEmployer", async () => {
+    // Subcase A: Pass 1 Role1 -> Pass 2 Employer -> undo Pass 1 -> Pass 3 Role2 -> undo Pass 2 -> undo Pass 3.
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, "d1a-role1");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+
+    twoFactPapers({ do: "fact", kind: "employer", name: "Solstice Co" }, "d1a-emp");
+    const p2 = await run("careful", { now: T1 });
+    expect(p2.taken).toBe(1);
+
+    const u1 = await undoAuto(home, { pass: p1.pass }, OPEN);
+    expect(u1.undone).toHaveLength(1);
+    expect(u1.kept).toEqual([]);
+    expect(liveFacts().some((f) => f.kind === "employer" && f.name === "Solstice Co")).toBe(true);
+
+    twoFactPapers({ do: "fact", kind: "role", name: "Chief Mate", employer: "Solstice Co", from: "2022" }, "d1a-role2");
+    const p3 = await run("careful", { now: T2 });
+    expect(p3.taken).toBe(1);
+
+    const u2 = await undoAuto(home, { pass: p2.pass }, OPEN);
+    expect(u2.undone).toHaveLength(1);
+    expect(u2.kept).toEqual([]);
+    expect(liveFacts().some((f) => f.kind === "employer" && f.name === "Solstice Co")).toBe(true);
+
+    const u3 = await undoAuto(home, { pass: p3.pass }, OPEN);
+    expect(u3.undone).toHaveLength(1);
+    expect(u3.kept).toEqual([]);
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+    expect(read((db) => listFacts(db, { waiting: true }).items)).toEqual([]);
+
+    // Subcase B: Pass 1 Role1 -> Pass 2 Tie -> undo Pass 1 -> Pass 3 Role2 -> undo Pass 2 -> undo Pass 3.
+    const homeTie = path.join(root, "d1-tie");
+    const dbTie = createTwin(twinDbPath(homeTie), "own");
+    setMeta(dbTie, "owner_names", JSON.stringify(["Marlo Quill"]));
+    const skillId = upsertCareerNode({ kind: "skill", name: "Rust", confirmationState: "owner_confirmed" }, { db: dbTie, now: NOW }).id;
+    indexFacts(dbTie);
+    dbTie.close();
+
+    const seedTwo = (change: Change, stem: string, at: string) => {
+      const text =
+        change.do === "fact"
+          ? `${change.name}${change.employer ? ` at ${change.employer}` : ""}`
+          : `${change.name}`;
+      const a = addDocument(homeTie, { name: `${stem}-a.txt`, text: `${text}\nFirst note about ${text}.` }, { now: at });
+      const b = addDocument(homeTie, { name: `${stem}-b.txt`, text: `${text}\nSecond note about ${text}.` }, { now: at });
+      suggest(homeTie, { source: `${a.link}#line=1`, change, passage: text }, { now: at });
+      suggest(homeTie, { source: `${b.link}#line=1`, change, passage: text }, { now: at });
+    };
+
+    seedTwo({ do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, "d1b-role1", NOW);
+    const tp1 = await runAuto(homeTie, { level: "careful", now: NOW, ...OPEN });
+    expect(tp1.taken).toBe(1);
+
+    const tieChange: Tie = { do: "tie", kind: "skill", name: "Rust", to: { kind: "employer", name: "Solstice Co" } };
+    const td1 = addDocument(homeTie, { name: "d1b-tie-1.txt", text: "Solstice Co\nBuilt services in Rust at Solstice Co." }, { now: T1 });
+    const td2 = addDocument(homeTie, { name: "d1b-tie-2.txt", text: "Solstice Co\nUsed Rust for Solstice Co tooling." }, { now: T1 });
+    suggest(homeTie, { source: `${td1.link}#line=2`, change: tieChange, passage: "Built services in Rust at Solstice Co." }, { now: T1 });
+    suggest(homeTie, { source: `${td2.link}#line=2`, change: tieChange, passage: "Used Rust for Solstice Co tooling." }, { now: T1 });
+    const tp2 = await runAuto(homeTie, { level: "careful", now: T1, ...OPEN });
+    expect(tp2.taken).toBe(1);
+
+    const tu1 = await undoAuto(homeTie, { pass: tp1.pass }, OPEN);
+    expect(tu1.undone).toHaveLength(1);
+    expect(tu1.kept).toEqual([]);
+
+    seedTwo({ do: "fact", kind: "role", name: "Chief Mate", employer: "Solstice Co", from: "2022" }, "d1b-role2", T2);
+    const tp3 = await runAuto(homeTie, { level: "careful", now: T2, ...OPEN });
+    expect(tp3.taken).toBe(1);
+
+    const tu2 = await undoAuto(homeTie, { pass: tp2.pass }, OPEN);
+    expect(tu2.undone).toHaveLength(1);
+    expect(tu2.kept).toEqual([]);
+
+    const tu3 = await undoAuto(homeTie, { pass: tp3.pass }, OPEN);
+    expect(tu3.undone).toHaveLength(1);
+    expect(tu3.kept).toEqual([]);
+
+    const dbCheck = openTwin(homeTie);
+    try {
+      const remaining = dbCheck
+        .prepare("SELECT id, kind, name FROM career_nodes WHERE invalidated_at IS NULL ORDER BY id")
+        .all() as Array<{ id: number; kind: string; name: string }>;
+      expect(remaining).toEqual([{ id: skillId, kind: "skill", name: "Rust" }]);
+      expect(dbCheck.prepare("SELECT id FROM career_edges WHERE invalidated_at IS NULL").all()).toEqual([]);
+      expect(listFacts(dbCheck, { waiting: true }).items).toEqual([]);
+    } finally {
+      dbCheck.close();
+    }
+  });
+
+  it("PR #283 delta finding 2: owner edits on autoMadeEmployer (summary, aliases, dates, facets, manual evidence) are preserved across both 1-pass and 2-pass undo", async () => {
+    const cases: Array<{
+      name: string;
+      edit: (db: DatabaseSync, empId: number) => void;
+      assertPreserved: (db: DatabaseSync, empId: number) => void;
+    }> = [
+      {
+        name: "summary",
+        edit: (db, empId) => {
+          db.prepare("UPDATE career_nodes SET summary = ? WHERE id = ?").run("Regional ferry operator", empId);
+        },
+        assertPreserved: (db, empId) => {
+          const row = db.prepare("SELECT summary FROM career_nodes WHERE id = ?").get(empId) as { summary: string | null } | undefined;
+          expect(row?.summary).toBe("Regional ferry operator");
+        },
+      },
+      {
+        name: "aliases (employer_spelling)",
+        edit: (db, empId) => {
+          const row = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(empId) as { attributes: string | null };
+          const attrs = row.attributes ? (JSON.parse(row.attributes) as Record<string, unknown>) : {};
+          attrs.aliases = ["Solstice Ltd"];
+          db.prepare("UPDATE career_nodes SET attributes = ? WHERE id = ?").run(JSON.stringify(attrs), empId);
+        },
+        assertPreserved: (db, empId) => {
+          const row = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(empId) as { attributes: string | null } | undefined;
+          expect(row).toBeDefined();
+          expect((JSON.parse(row!.attributes!) as Record<string, unknown>).aliases).toEqual(["Solstice Ltd"]);
+        },
+      },
+      {
+        name: "valid_from",
+        edit: (db, empId) => {
+          db.prepare("UPDATE career_nodes SET valid_from = ? WHERE id = ?").run("2020-01", empId);
+        },
+        assertPreserved: (db, empId) => {
+          const row = db.prepare("SELECT valid_from FROM career_nodes WHERE id = ?").get(empId) as { valid_from: string | null } | undefined;
+          expect(row?.valid_from).toBe("2020-01");
+        },
+      },
+      {
+        name: "career_facets",
+        edit: (db, empId) => {
+          saveCareerFacet({ nodeId: empId, facet: "domain", status: "answered", value: "Maritime", source: "sosia:owner" }, { db, now: T1 });
+        },
+        assertPreserved: (db, empId) => {
+          const facet = db.prepare("SELECT value FROM career_facets WHERE node_id = ? AND facet = 'domain'").get(empId) as
+            | { value: string | null }
+            | undefined;
+          expect(facet?.value).toBe("Maritime");
+        },
+      },
+      {
+        name: "manual evidence",
+        edit: (db, empId) => {
+          addCareerEvidence(
+            { nodeId: empId },
+            { sourceKind: "owner", source: "sosia:owner", passage: "Owner note on Solstice Co", ownerConfirmed: false },
+            { db, now: T1 },
+          );
+        },
+        assertPreserved: (db, empId) => {
+          const ev = db.prepare("SELECT passage FROM career_evidence WHERE target = ? AND source = 'sosia:owner'").get(`node:${empId}`) as
+            | { passage: string }
+            | undefined;
+          expect(ev?.passage).toBe("Owner note on Solstice Co");
+        },
+      },
+    ];
+
+    for (const [idx, scenario] of cases.entries()) {
+      // 1-pass path (takeBackEmployer deletes Role1 and checks madeEmployer)
+      const h1 = path.join(root, `d2-1pass-${idx}`);
+      const d1 = createTwin(twinDbPath(h1), "own");
+      setMeta(d1, "owner_names", JSON.stringify(["Marlo Quill"]));
+      d1.close();
+      const a1 = addDocument(h1, { name: "r1-a.txt", text: "Deck Officer at Solstice Co\nWorked at Solstice Co." }, { now: NOW });
+      const b1 = addDocument(h1, { name: "r1-b.txt", text: "Deck Officer at Solstice Co\nServed at Solstice Co." }, { now: NOW });
+      suggest(h1, { source: `${a1.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+      suggest(h1, { source: `${b1.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+      const p1 = await runAuto(h1, { level: "careful", now: NOW, ...OPEN });
+      expect(p1.taken).toBe(1);
+
+      const empId1 = write(h1, (db) => {
+        const id = Number((db.prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = 'Solstice Co'").get() as { id: number }).id);
+        scenario.edit(db, id);
+        return id;
+      });
+      await undoAuto(h1, { pass: p1.pass }, OPEN);
+      const check1 = openTwin(h1);
+      try {
+        scenario.assertPreserved(check1, empId1);
+      } finally {
+        check1.close();
+      }
+
+      // 2-pass path (Pass 1 Role1 -> Pass 2 Employer -> undo P1 -> edit emp -> undo P2 -> pruneEmptyAutoMadeEmployer)
+      const h2 = path.join(root, `d2-2pass-${idx}`);
+      const d2 = createTwin(twinDbPath(h2), "own");
+      setMeta(d2, "owner_names", JSON.stringify(["Marlo Quill"]));
+      d2.close();
+      const r2a = addDocument(h2, { name: "r2-a.txt", text: "Deck Officer at Solstice Co\nWorked at Solstice Co." }, { now: NOW });
+      const r2b = addDocument(h2, { name: "r2-b.txt", text: "Deck Officer at Solstice Co\nServed at Solstice Co." }, { now: NOW });
+      suggest(h2, { source: `${r2a.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+      suggest(h2, { source: `${r2b.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+      const rp1 = await runAuto(h2, { level: "careful", now: NOW, ...OPEN });
+      expect(rp1.taken).toBe(1);
+
+      const e2a = addDocument(h2, { name: "e2-a.txt", text: "Solstice Co\nAbout Solstice Co." }, { now: T1 });
+      const e2b = addDocument(h2, { name: "e2-b.txt", text: "Solstice Co\nMore about Solstice Co." }, { now: T1 });
+      suggest(h2, { source: `${e2a.link}#line=1`, change: { do: "fact", kind: "employer", name: "Solstice Co" }, passage: "Solstice Co" }, { now: T1 });
+      suggest(h2, { source: `${e2b.link}#line=1`, change: { do: "fact", kind: "employer", name: "Solstice Co" }, passage: "Solstice Co" }, { now: T1 });
+      const rp2 = await runAuto(h2, { level: "careful", now: T1, ...OPEN });
+      expect(rp2.taken).toBe(1);
+
+      await undoAuto(h2, { pass: rp1.pass }, OPEN);
+      const empId2 = write(h2, (db) => {
+        const id = Number((db.prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = 'Solstice Co'").get() as { id: number }).id);
+        scenario.edit(db, id);
+        return id;
+      });
+      await undoAuto(h2, { pass: rp2.pass }, OPEN);
+      const check2 = openTwin(h2);
+      try {
+        scenario.assertPreserved(check2, empId2);
+      } finally {
+        check2.close();
+      }
+    }
   });
 
   it("rich career probe (D34 / rt-75): LinkedIn + startReading + careful pass leaves zero missing employer edges and keeps Pressroom Job Board out of untied", async () => {
