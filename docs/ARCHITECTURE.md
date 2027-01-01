@@ -879,3 +879,7 @@ In the window, `web/src/parts/Page.tsx` provides the reusable page-with-margin l
 | Names differing only in a version (`versionsApart`), with no differing number or date | One card line with `"Which version?"` (answer renames) |
 | Names differing in a version with a differing number or date | Two certificates, no question |
 | Levels (`Rigging Level 2` / `3`), years (`2014` / `2019`), Roman numerals, exams, or course codes | Two certificates, no question |
+
+### Notes give ties
+
+`parseNote` and `readTickedNotes` in `src/material/notes.ts` emit `TieSchema` suggestions deterministically (no model) from three structured Markdown forms: `Used: <skill> at <employer>`, `Skills at <employer>: <skill>, ...`, and `Skills: <skill>, ...` under a reaching heading (`## ...` or bold heading within `HEADING_REACH` = 60 lines) that names an employer or role declared in the note or active (unheld, non-denied, non-withdrawn) on file. Every tie keeps its underlying skill fact, skips fenced code blocks, tables, and `corrects:` lines, and is validated with `headingAbove` and `endsNamed` (`src/tie-heading.ts`, with an opt-in note flag so paper/resume heading rules remain untouched); `readTickedNotes` writes each note in one `suggestionBatch` (facts, then corrections, then ties), deduplicates ties by `tieKey`, and keeps ties held whenever their source note is held.

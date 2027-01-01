@@ -431,7 +431,7 @@ function passageSpans(text: string, passage: string): Array<{ from: number; to: 
 }
 
 /** Whether the source's passage (and reaching job heading, for documents/commits) names both ends of the tie. */
-function tieEndsNamed(db: DatabaseSync, source: string, passage: string, tie: Tie, batch?: ReturnType<typeof suggestionBatch>): boolean {
+function tieEndsNamed(db: DatabaseSync, source: string, passage: string, tie: Tie, batch?: ReturnType<typeof suggestionBatch>, note = false): boolean {
   const doc = DOCUMENT.exec(source);
   if (doc) {
     const entry = cachedDocument(db, Number(doc[1]), batch);
@@ -439,7 +439,7 @@ function tieEndsNamed(db: DatabaseSync, source: string, passage: string, tie: Ti
     const all = passageSpansIn(entry.words, entry.lineOf, passage);
     const lineNum = doc[2] && /#line=/.test(doc[0]) ? Number(doc[2]) : null;
     const spans = lineNum !== null ? all.filter((span) => span.from <= lineNum && lineNum <= span.to) : all;
-    return spans.some((span) => endsNamed(entry.lines, span.from, span.to, tie));
+    return spans.some((span) => endsNamed(entry.lines, span.from, span.to, tie, [], note ? { note: true } : undefined));
   }
   const commit = COMMIT.exec(source);
   if (commit) {
@@ -489,7 +489,7 @@ function suggestTie(
   s: NewSuggestion,
   tie: Tie,
   refusals: ReturnType<typeof refusalIndex>,
-  opts: { now?: string; batch?: ReturnType<typeof suggestionBatch>; touched?: Set<number> },
+  opts: { now?: string; batch?: ReturnType<typeof suggestionBatch>; touched?: Set<number>; note?: boolean },
 ): "added" | "seen" | "refused" {
   const source = s.source.trim();
   const passage = s.passage.trim();
@@ -498,7 +498,7 @@ function suggestTie(
   if (holds(source) !== null) return "refused";
   if (refusedTie(tie, refusals)) return "seen";
   if (!passageHolds(db, source, passage, holds, opts.batch)) return "refused";
-  if (!tieEndsNamed(db, source, passage, tie, opts.batch)) return "refused";
+  if (!tieEndsNamed(db, source, passage, tie, opts.batch, opts.note)) return "refused";
 
   const paper = source.split("#")[0]!;
   let fromPaper = opts.batch?.paperTies.get(paper);
@@ -623,7 +623,7 @@ function suggestTie(
 }
 
 /** suggest(), inside a write that is running. */
-export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: string; batch?: ReturnType<typeof suggestionBatch>; touched?: Set<number> } = {}): "added" | "seen" | "refused" {
+export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: string; batch?: ReturnType<typeof suggestionBatch>; touched?: Set<number>; note?: boolean } = {}): "added" | "seen" | "refused" {
   const change = NewKeptChangeSchema.parse(s.change);
   const passage = s.passage.trim();
   if (!passage || !s.source.trim()) return "refused";
