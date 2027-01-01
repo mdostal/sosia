@@ -558,15 +558,12 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
       const { row, identity } = first!;
       if (row.invalidated_at) continue;
       const st = states({ nodeId: row.id }).state;
-      if (st === "held" || st === "denied") continue;
+      if (st === "held") continue;
       if (SCOPED_FACT_KINDS.has(row.kind) && identity.employer) {
         const empGroup = foldedEmployers.get(identity.employer)?.target ?? identity.employer;
         const empVisible =
           !empGroup.startsWith("node:") ||
-          (() => {
-            const empState = states({ nodeId: Number(empGroup.slice(5)) }).state;
-            return empState !== "held" && empState !== "denied";
-          })();
+          states({ nodeId: Number(empGroup.slice(5)) }).state !== "held";
         if (empVisible) noteScoped(row.kind, row.name, empGroup);
       }
       if (row.kind === "certification") {
@@ -782,7 +779,7 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
       const { row, identity } = first!;
       if (row.invalidated_at || !isFactKind(row.kind)) continue;
       const nodeState = states({ nodeId: row.id }).state;
-      if (nodeState === "held" || nodeState === "denied") continue;
+      if (nodeState === "held") continue;
       if (row.kind === "employer") {
         const group = `node:${row.id}`;
         const line = `employer|${group}`;
