@@ -790,8 +790,8 @@ function rulesNow(db: DatabaseSync) {
     });
   };
 
-  const madeEmployerIds = new Set<number>(
-    hasTable(db, "suggestions")
+  const madeEmployerIds = new Set<number>([
+    ...(hasTable(db, "suggestions")
       ? (
           db
             .prepare(
@@ -799,8 +799,15 @@ function rulesNow(db: DatabaseSync) {
             )
             .all() as Array<{ id: number }>
         ).map((r) => Number(r.id))
-      : [],
-  );
+      : []),
+    ...(
+      db
+        .prepare(
+          "SELECT id FROM career_nodes WHERE kind = 'employer' AND confirmation_state = 'proposed' AND invalidated_at IS NULL AND json_extract(attributes, '$.autoMadeEmployer') = 1",
+        )
+        .all() as Array<{ id: number }>
+    ).map((r) => Number(r.id)),
+  ]);
 
   const noteMade = (took: TookIn, change?: FactChange): void => {
     if ("fact" in took) {

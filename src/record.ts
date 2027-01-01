@@ -19,7 +19,7 @@ import { certificateNameKey, certificateKey, certificateCovers, sameCertificate,
 import { unfinishedRestores } from "./backup-leftovers.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
-import { takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
+import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
 import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, invalidateCareerEdge, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
@@ -1992,6 +1992,10 @@ function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: 
   for (const item of edge.marked) {
     unmark.run(item.owner_confirmed, item.stance, item.source_kind ?? null, item.id, target);
   }
+  const edgeEnds =
+    edge.was === null
+      ? (db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(edge.id) as { from_id: number; to_id: number } | undefined)
+      : undefined;
   if (edge.was === null) {
     removeCareerEdge(edge.id, { db });
     dropOrigin.run(`sosia:edge/${edge.id}`);
@@ -2006,6 +2010,10 @@ function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: 
   if (waitAgain(db, row)) {
     const change = KeptChangeSchema.parse(JSON.parse(row.what));
     noteOwnerTakeBackUndone(db, row, change, press ?? `tb_${randomBytes(8).toString("hex")}`, now ?? new Date().toISOString());
+  }
+  if (edgeEnds) {
+    pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.from_id));
+    pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.to_id));
   }
 }
 
@@ -2088,6 +2096,7 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
       } else restoreCareerFacet(nodeId, facet, had?.status === "skipped" ? { ...base, ...had, value: null } : null, { db });
       reindex(db, nodeId, now);
       if (waitAgain(db, row)) noteOwnerTakeBackUndone(db, row, KeptChangeSchema.parse(JSON.parse(row.what)), press, undoneAt);
+      pruneEmptyAutoMadeEmployer(db, nodeId);
       return;
     }
     const dropTargetEvidence = (targetKey: string): void => {
@@ -2134,6 +2143,7 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
     }
     reindex(db, nodeId, now);
     if (waitAgain(db, row)) noteOwnerTakeBackUndone(db, row, KeptChangeSchema.parse(JSON.parse(row.what)), press, undoneAt);
+    if (undo.node) pruneEmptyAutoMadeEmployer(db, nodeId);
 }
 
 /** A yes taken back waits again, unless it came from an answer the owner took back meanwhile, or was made for the yes: then it goes. Returns true when kept as waiting. */

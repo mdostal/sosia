@@ -39,6 +39,7 @@ import {
   listSuggestions,
   noteProgram,
   refuse,
+  sayNoToFact,
   sayOfFact,
   sayYesToFact,
   suggest,
@@ -1509,7 +1510,14 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     const u2 = await undoAuto(home, { pass: p2.pass }, OPEN);
     expect(u2.undone).toHaveLength(1);
     expect(u2.kept).toEqual([]);
-    expect(liveFacts().some((f) => f.kind === "employer" && f.name === "Solstice Co")).toBe(true);
+    // While Role2 (Pass 3) still rests on Solstice Co, Solstice Co must remain live with evidence and state 'taken_in' (never 0-evidence 'waits').
+    const empMid = liveFacts().find((f) => f.kind === "employer" && f.name === "Solstice Co");
+    expect(empMid).toBeDefined();
+    expect(read((db) => stateOf(db, { nodeId: Number(empMid!.id) }))).toEqual({ state: "taken_in", takenIn: true });
+    expect(
+      read((db) => (db.prepare("SELECT COUNT(*) AS n FROM career_evidence WHERE target = ?").get(`node:${empMid!.id}`) as { n: number }).n),
+    ).toBeGreaterThan(0);
+    expect(read((db) => listFacts(db, { waiting: true }).items)).toEqual([]);
 
     const u3 = await undoAuto(home, { pass: p3.pass }, OPEN);
     expect(u3.undone).toHaveLength(1);
@@ -1517,6 +1525,110 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     expect(liveFacts()).toEqual([]);
     expect(liveEdges()).toEqual([]);
     expect(read((db) => listFacts(db, { waiting: true }).items)).toEqual([]);
+
+    // Subcase C: sayNoToFact on madeEmployer -> undoAuto Role1 preserves withdrawn employer refusal.
+    const homeWithdraw = path.join(root, "d3-withdraw");
+    const dbW = createTwin(twinDbPath(homeWithdraw), "own");
+    setMeta(dbW, "owner_names", JSON.stringify(["Marlo Quill"]));
+    dbW.close();
+    const wa = addDocument(homeWithdraw, { name: "w-a.txt", text: "Deck Officer at Solstice Co\nWorked at Solstice Co." }, { now: NOW });
+    const wb = addDocument(homeWithdraw, { name: "w-b.txt", text: "Deck Officer at Solstice Co\nServed at Solstice Co." }, { now: NOW });
+    suggest(homeWithdraw, { source: `${wa.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+    suggest(homeWithdraw, { source: `${wb.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+    const wp1 = await runAuto(homeWithdraw, { level: "careful", now: NOW, ...OPEN });
+    expect(wp1.taken).toBe(1);
+    const wEmpId = (() => {
+      const db = openTwin(homeWithdraw);
+      try {
+        return Number((db.prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = 'Solstice Co'").get() as { id: number }).id);
+      } finally {
+        db.close();
+      }
+    })();
+    sayNoToFact(homeWithdraw, wEmpId, { now: T1 });
+    await undoAuto(homeWithdraw, { pass: wp1.pass }, OPEN);
+    const dbWCheck = openTwin(homeWithdraw);
+    try {
+      const wRow = dbWCheck.prepare("SELECT id, invalidated_at FROM career_nodes WHERE id = ?").get(wEmpId) as
+        | { id: number; invalidated_at: string | null }
+        | undefined;
+      expect(wRow?.id).toBe(wEmpId);
+      expect(wRow?.invalidated_at).not.toBeNull();
+    } finally {
+      dbWCheck.close();
+    }
+
+    // Subcase D: auto Role1 -> owner accept Employer (and Tie) -> undoAuto P1 -> owner takeBack Employer (and Tie) leaves zero orphaned autoMadeEmployer.
+    const homeOwnerEmp = path.join(root, "d3-owner-emp");
+    const dbOE = createTwin(twinDbPath(homeOwnerEmp), "own");
+    setMeta(dbOE, "owner_names", JSON.stringify(["Marlo Quill"]));
+    dbOE.close();
+    const oea = addDocument(homeOwnerEmp, { name: "oe-a.txt", text: "Deck Officer at Solstice Co\nWorked at Solstice Co." }, { now: NOW });
+    const oeb = addDocument(homeOwnerEmp, { name: "oe-b.txt", text: "Deck Officer at Solstice Co\nServed at Solstice Co." }, { now: NOW });
+    suggest(homeOwnerEmp, { source: `${oea.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+    suggest(homeOwnerEmp, { source: `${oeb.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+    const oep1 = await runAuto(homeOwnerEmp, { level: "careful", now: NOW, ...OPEN });
+    expect(oep1.taken).toBe(1);
+    const oec = addDocument(homeOwnerEmp, { name: "oe-c.txt", text: "Solstice Co\nAbout Solstice Co." }, { now: T1 });
+    suggest(homeOwnerEmp, { source: `${oec.link}#line=1`, change: { do: "fact", kind: "employer", name: "Solstice Co" }, passage: "Solstice Co" }, { now: T1 });
+    const empSug = (() => {
+      const db = openTwin(homeOwnerEmp);
+      try {
+        return listSuggestions(db, "waiting").find((s) => s.change.do === "fact" && s.change.kind === "employer")!;
+      } finally {
+        db.close();
+      }
+    })();
+    accept(homeOwnerEmp, [empSug.id], { now: T1 });
+    await undoAuto(homeOwnerEmp, { pass: oep1.pass }, OPEN);
+    takeBack(homeOwnerEmp, empSug.id);
+    const dbOECheck = openTwin(homeOwnerEmp);
+    try {
+      expect(dbOECheck.prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL").all()).toEqual([]);
+      expect(listFacts(dbOECheck, { waiting: true }).items).toEqual([]);
+    } finally {
+      dbOECheck.close();
+    }
+
+    const homeOwnerTie = path.join(root, "d3-owner-tie");
+    const dbOT = createTwin(twinDbPath(homeOwnerTie), "own");
+    setMeta(dbOT, "owner_names", JSON.stringify(["Marlo Quill"]));
+    const otSkillId = upsertCareerNode({ kind: "skill", name: "Rust", confirmationState: "owner_confirmed" }, { db: dbOT, now: NOW }).id;
+    indexFacts(dbOT);
+    dbOT.close();
+    const ota = addDocument(homeOwnerTie, { name: "ot-a.txt", text: "Deck Officer at Solstice Co\nWorked at Solstice Co." }, { now: NOW });
+    const otb = addDocument(homeOwnerTie, { name: "ot-b.txt", text: "Deck Officer at Solstice Co\nServed at Solstice Co." }, { now: NOW });
+    suggest(homeOwnerTie, { source: `${ota.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+    suggest(homeOwnerTie, { source: `${otb.link}#line=1`, change: { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, passage: "Deck Officer at Solstice Co" }, { now: NOW });
+    const otp1 = await runAuto(homeOwnerTie, { level: "careful", now: NOW, ...OPEN });
+    expect(otp1.taken).toBe(1);
+    const otc = addDocument(homeOwnerTie, { name: "ot-c.txt", text: "Solstice Co\nBuilt services in Rust at Solstice Co." }, { now: T1 });
+    suggest(
+      homeOwnerTie,
+      { source: `${otc.link}#line=2`, change: { do: "tie", kind: "skill", name: "Rust", to: { kind: "employer", name: "Solstice Co" } }, passage: "Built services in Rust at Solstice Co." },
+      { now: T1 },
+    );
+    const tieSug = (() => {
+      const db = openTwin(homeOwnerTie);
+      try {
+        return listSuggestions(db, "waiting").find((s) => s.change.do === "tie")!;
+      } finally {
+        db.close();
+      }
+    })();
+    accept(homeOwnerTie, [tieSug.id], { now: T1 });
+    await undoAuto(homeOwnerTie, { pass: otp1.pass }, OPEN);
+    takeBack(homeOwnerTie, tieSug.id);
+    const dbOTCheck = openTwin(homeOwnerTie);
+    try {
+      expect(dbOTCheck.prepare("SELECT id, kind, name FROM career_nodes WHERE invalidated_at IS NULL").all()).toEqual([
+        { id: otSkillId, kind: "skill", name: "Rust" },
+      ]);
+      expect(dbOTCheck.prepare("SELECT id FROM career_edges WHERE invalidated_at IS NULL").all()).toEqual([]);
+      expect(listFacts(dbOTCheck, { waiting: true }).items).toEqual([]);
+    } finally {
+      dbOTCheck.close();
+    }
 
     // Subcase B: Pass 1 Role1 -> Pass 2 Tie -> undo Pass 1 -> Pass 3 Role2 -> undo Pass 2 -> undo Pass 3.
     const homeTie = path.join(root, "d1-tie");

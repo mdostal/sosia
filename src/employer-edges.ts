@@ -339,7 +339,13 @@ export function writeEmployerEdge(
           db
             .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1")
             .get(yes.id, employerId),
-        ));
+        )) ||
+    (employerRow.confirmation_state === "proposed" &&
+      Boolean(
+        db
+          .prepare("SELECT 1 FROM career_nodes WHERE id = ? AND json_extract(attributes, '$.autoMadeEmployer') = 1 LIMIT 1")
+          .get(employerId),
+      ));
 
   const existingEdge = db
     .prepare("SELECT id, confirmation_state, invalidated_at, updated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?")
@@ -504,20 +510,29 @@ export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: Emp
       .get(suggestion, empId);
     const anyEdgeReaches = db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? OR to_id = ? LIMIT 1").get(empId, empId);
     const empRow = db
-      .prepare("SELECT confirmation_state, summary, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
+      .prepare("SELECT confirmation_state, invalidated_at, summary, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
       .get(empId) as
-      | { confirmation_state: string; summary: string | null; valid_from: string | null; valid_to: string | null; attributes: string | null }
+      | {
+          confirmation_state: string;
+          invalidated_at: string | null;
+          summary: string | null;
+          valid_from: string | null;
+          valid_to: string | null;
+          attributes: string | null;
+        }
       | undefined;
     const empAttrs = parseJson(empRow?.attributes);
     const ownerEdited =
       !empRow ||
       empRow.confirmation_state === "owner_confirmed" ||
+      empRow.invalidated_at !== null ||
       empRow.summary !== null ||
       empRow.valid_from !== null ||
       empRow.valid_to !== null ||
       (empAttrs !== null && Object.keys(empAttrs).some((k) => k !== "autoMadeEmployer")) ||
       Boolean(db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) ||
       Boolean(db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(empId)) ||
+      Boolean(db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' LIMIT 1").get(`sosia:fact/${empId}`)) ||
       Boolean(db.prepare("SELECT 1 FROM career_evidence WHERE target = ? LIMIT 1").get(empTarget)) ||
       Boolean(db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(suggestion, empId)) ||
       (Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get()) &&
