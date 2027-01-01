@@ -13,6 +13,11 @@ import { Session } from "../../src/app/launch.ts";
 import { startServer } from "../../src/app/server.ts";
 import { installed } from "../../src/app/installed.ts";
 import { makeDemo } from "../../src/demo.ts";
+import { RICH_CAREER_NAMES, RICH_CAREER_TABLE, richCareer } from "../../src/demo-career.ts";
+import { markPublic } from "../../src/hardly-shown.ts";
+import { loadFolders } from "../../src/load.ts";
+import { addLinkedInLoose } from "../../src/material/linkedin.ts";
+import { listNotesFolder, readTickedNotes } from "../../src/material/notes.ts";
 import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
 import { careerAnswer } from "../../src/model/fake.ts";
@@ -33,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -894,6 +899,119 @@ if (scenario === "release-b") {
   saveModel(home, { provider: "address", model: "made-up-career-reader", address: readerAddress });
 }
 
+// For "release-d", the full rich made-up career (100 papers, LinkedIn export, website folder, made-up notes)
+// wired to a stand-in OpenAI server returning the fixed answers of src/demo-career.ts (D44, rt-75).
+let expectedRead: number | undefined;
+if (scenario === "release-d") {
+  const richNow = "2026-07-01T10:00:00.000Z";
+  const career = richCareer();
+  makeDemo({ home, mode: "own", career: "rich" });
+  addLinkedInLoose(
+    home,
+    {
+      name: "marlo-quill-linkedin",
+      files: career.linkedin.map(({ part, csv }) => ({ name: part, bytes: Buffer.from(csv, "utf8") })),
+    },
+    { now: richNow },
+  );
+
+  const siteDir = path.join(demoParent, "rich-site");
+  for (const page of career.site) {
+    const dest = path.join(siteDir, page.path);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, page.html, "utf8");
+  }
+  const siteReport = await loadFolders(home, { folders: [siteDir], now: richNow });
+  const siteDb = new DatabaseSync(twinDbPath(home));
+  try {
+    const siteNames = new Set(career.site.map((p) => path.basename(p.path)));
+    const rows = siteDb.prepare("SELECT id, name FROM documents").all() as Array<{ id: number; name: string }>;
+    for (const row of rows) {
+      if (siteNames.has(row.name)) markPublic(home, siteDb, `sosia:document/${row.id}`, "site");
+    }
+  } finally {
+    siteDb.close();
+  }
+
+  const notesDir = path.join(demoParent, "rich-notes");
+  fs.mkdirSync(notesDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(notesDir, "harbour-timetable-note.md"),
+    [
+      "---",
+      "title: Harbour timetable note",
+      "date: 2011-05-12",
+      "---",
+      "# Gullwing Ferries",
+      "",
+      "Used: PostgreSQL at Gullwing Ferries",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const listedNotes = listNotesFolder(home, notesDir);
+  const notesOutcome = readTickedNotes(home, { folder: notesDir, notes: listedNotes.notes.map((n) => n.id) }, { now: richNow });
+
+  expectedRead =
+    RICH_CAREER_TABLE.papers -
+    RICH_CAREER_TABLE.heldPapers -
+    (RICH_CAREER_TABLE.resumeVersions - 1) +
+    siteReport.counts.cameIn +
+    notesOutcome.read.length;
+
+  const extractPrompt = (messages: unknown): string => {
+    if (!Array.isArray(messages)) return "";
+    return messages
+      .map((m) => {
+        const content = (m as { content?: unknown })?.content;
+        if (typeof content === "string") return content;
+        if (Array.isArray(content)) return content.map((part) => (typeof (part as { text?: unknown })?.text === "string" ? (part as { text: string }).text : "")).join("\n");
+        return "";
+      })
+      .join("\n");
+  };
+  const emptyAnswer = JSON.stringify({ suggestions: [], ties: [] });
+  reader = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+      res.statusCode = 404;
+      res.end("{}");
+      return;
+    }
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => (body += chunk));
+    req.on("end", () => {
+      const prompt = extractPrompt((JSON.parse(body) as { messages?: unknown }).messages);
+      if (
+        prompt.includes(RICH_CAREER_NAMES.healthPaper) ||
+        prompt.includes(RICH_CAREER_NAMES.someoneElsePaper) ||
+        prompt.includes(RICH_CAREER_NAMES.clinic) ||
+        prompt.includes("Tamsin Pennoyer")
+      ) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: "Held paper leaked to model" }));
+        return;
+      }
+      const match = /^The document is called:\s*(.+)$/m.exec(prompt);
+      const docName = match?.[1]?.trim() ?? "";
+      const content = prompt.includes("You read a document") ? (career.answers[docName] ?? emptyAnswer) : "OK";
+      res.end(
+        JSON.stringify({
+          id: "made-up-rich",
+          object: "chat.completion",
+          created: 0,
+          model: "made-up-rich-career-reader",
+          choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+      );
+    });
+  });
+  readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
+  saveModel(home, { provider: "address", model: "made-up-rich-career-reader", address: readerAddress });
+}
+
 // "reading": own twin for rt-74 E2E with made-up papers across kinds, a close version,
 // a held personal paper, a cert without paper, a cert whose paper is held, and a stand-in
 // reader that delays briefly so tests can observe running -> stop -> go on -> done.
@@ -1072,7 +1190,7 @@ if (scenario === "desktop") {
   });
 }
 const server = await startServer({ desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
-process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}) })}\n`);
+process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}) })}\n`);
 
 const stop = async () => {
   await server.close();
