@@ -259,7 +259,7 @@ describe("Read my papers on Add (rt-74)", () => {
       ),
     );
     render(<Add onSessionEnded={() => {}} />);
-    expect((await screen.findByRole("link", { name: /14\s*lines taken in automatically/i })).getAttribute("href")).toBe("#/record?view=facts&only=not-yet");
+    expect((await screen.findByRole("link", { name: /14\s*lines taken in automatically/i })).getAttribute("href")).toBe("#/waiting?tab=auto");
   });
 
   it("renders rate-limit waiting state with Try now and Stop, and lets the owner hold a paper from the Going tab", async () => {
@@ -629,6 +629,25 @@ describe("HomeReadingLine (rt-74)", () => {
 
     await user.click(within(region).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("region", { name: "Reading finished" })).toBeNull();
+  });
+
+  it("links Home finished receipt taken-in count directly to #/waiting?tab=auto when passes are open", async () => {
+    fakeServer({
+      "/api/reading": {
+        body: makeView({
+          state: "done",
+          hasStarted: true,
+          read: 9,
+          left: 0,
+          receipt: { passesOpen: true, takenIn: 14, questions: 4, oneSource: 11 },
+        }),
+      },
+    });
+    render(<HomeReadingLine onSessionEnded={() => {}} />);
+    const region = await screen.findByRole("region", { name: "Reading finished" });
+    expect(within(region).getByRole("link", { name: "14 lines taken in" }).getAttribute("href")).toBe("#/waiting?tab=auto");
+    expect(within(region).getByRole("link", { name: "4 open questions" }).getAttribute("href")).toBe("#/waiting");
+    expect(within(region).getByRole("link", { name: "11 facts with one source" }).getAttribute("href")).toBe("#/record?view=facts&sort=proof");
   });
 
   it("never puts mo-appear on .athome in pass, limit, or stopped-error states", async () => {

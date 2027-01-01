@@ -15,7 +15,7 @@ import {
 import { ApiError, get, send, type ReadByModel } from "../api.ts";
 import type { Hold } from "../api/papers.ts";
 import type { ReadingPaperItem, ReadingStateAnswer, ReadingView } from "../api/reading.ts";
-import { addOpenHref, addReadHref, recordHref } from "../route.ts";
+import { addOpenHref, addReadHref, recordHref, waitingAutoHref } from "../route.ts";
 import { Shape } from "./Marks.tsx";
 import { docIdOf, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, type PaperHoldStore } from "./PaperHold.tsx";
 import {
@@ -710,7 +710,7 @@ function ReadingCard({
     <>
       <div className="receipt">
         {view.receipt.passesOpen && view.receipt.takenIn !== null && (
-          <a href={recordHref({ view: "facts", only: "not-yet" })}>
+          <a href={waitingAutoHref()}>
             <b>{view.receipt.takenIn.toLocaleString("en")}</b>{" "}
             <span>{view.receipt.takenIn === 1 ? "line taken in automatically" : "lines taken in automatically"}</span>
           </a>
@@ -1693,7 +1693,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
           Finished reading your papers:{" "}
           {view.receipt.passesOpen && view.receipt.takenIn !== null && (
             <>
-              <a href={recordHref({ view: "facts", only: "not-yet" })}>
+              <a href={waitingAutoHref()}>
                 {readPlural(view.receipt.takenIn, "line")} taken in
               </a>
               {" · "}
