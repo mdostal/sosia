@@ -46,8 +46,8 @@ To load years of old papers at once, and let the model you chose read them:
 ```sh
 node src/cli.ts load /path/to/old-papers --look --leave-out private   # stores nothing; says what would come in and what not, and why
 node src/cli.ts load /path/to/old-papers --leave-out private          # stop it any time; it goes on where it was
-node src/cli.ts read --look      # how many questions that is for your model; sends nothing
-node src/cli.ts read --max 10    # ten papers; what it finds waits for your yes
+node src/cli.ts read --look      # how many questions that is for your model (work papers first, longest of each close family); sends nothing
+node src/cli.ts read --max 10    # ten papers, work papers and longest of each family first; what it finds waits for your yes
 node src/cli.ts auto look        # what automatic acceptance would take in; stores nothing
 node src/cli.ts auto on | run | undo --all   # not yet: automatic acceptance opens with its screen
 ```

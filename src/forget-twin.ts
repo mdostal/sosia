@@ -9,6 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { withoutWords } from "./facet-words.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
+import { notifyReadingForgot } from "./material/reading-cache.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 import { factIdentities, namedKey, saysTheSame } from "./suggestion-identity.ts";
@@ -489,6 +490,15 @@ export function apply(db: DatabaseSync, p: Plan): void {
     for (const mark of ["page-url:", "gigradar-copy:", "read-by-model:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
     ifTable("paper_holds", "DELETE FROM paper_holds WHERE document_id = ?", document.id);
     run("DELETE FROM documents WHERE id = ?", document.id);
+  }
+  if (p.documents.length) {
+    try {
+      const dbList = db.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>;
+      const mainFile = dbList.find((row) => row.name === "main")?.file;
+      if (mainFile) notifyReadingForgot(path.dirname(mainFile));
+    } catch {
+      /* never abort forgetting */
+    }
   }
   if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) {
     for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);
