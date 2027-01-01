@@ -1,6 +1,6 @@
 # Read my papers
 
-Brief C of the career plan. It stands on brief A (`../career-marks/`) and brief I (`../career-hold/`). rt-74 builds the reading, rt-70 the pages of a website, rt-73 does the work in the server. One rendition, now `v2`: the first design review changed it, section 10. Everybody and everything in it is made up.
+Brief C of the career plan. It stands on brief A (`../career-marks/`) and brief I (`../career-hold/`). rt-74 builds the reading, rt-70 the pages of a website, rt-73 does the work in the server. One rendition, now `v2`: the first design review changed it, section 10. Status: **approved** by the second pass (`.pHive/audits/design-review/2026-12-31T192500/report.md`). Everybody and everything in it is made up.
 
 **The test.** The owner said: "I'm not going to go through a thousand freaking items and click yes on them." So: one press starts it, it runs by itself, it says how far it is and what it found, and at the end only what the sources disagree about asks for an answer. Before the press it says how many papers go to their Claude, and which do not.
 
@@ -149,7 +149,7 @@ The owner gave a standing yes for what the drawing lacks (D8), so the design age
 
 ## 10. What the first review changed
 
-Report: `.pHive/audits/design-review/2026-12-31T143333/report.md`, by three reviewers who did not draw it: 3 blocking, 13 significant, 9 cosmetic. "Paper 38 of 131" was judged right.
+Report: `.pHive/audits/design-review/2026-12-31T143333/report.md`, by three reviewers who did not draw it: 3 blocking, 13 significant, 9 cosmetic. "Paper 38 of 131" was judged right. Second pass: `.pHive/audits/design-review/2026-12-31T192500/report.md` (**approved**, 0 blocking, 0 significant, 0 cosmetic).
 
 | Finding | Answer |
 | --- | --- |

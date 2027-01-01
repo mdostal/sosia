@@ -549,7 +549,7 @@ designs:
   status: drawn
   linked_story: rt-33-brief-c-read-my-papers
   created_at: "2026-12-31T14:20:00-06:00"
-  note: brief C of the career plan. Read my papers on Add, its line on Home, and the pages of a website. For rt-74, rt-70 and rt-73. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
+  note: brief C of the career plan. Read my papers on Add, its line on Home, and the pages of a website. For rt-74, rt-70 and rt-73. Version 2 is approved by the design review. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
   brief: .pHive/design/career-reading/brief.md
   brief_path: .pHive/design/career-reading/brief.md
   pieces: .pHive/design/career-reading/source/README.md
@@ -557,6 +557,7 @@ designs:
   motion: [papers-read, row-open, note-saved, error]
   rendition: v2
   selected_rendition: 2
+  review: .pHive/audits/design-review/2026-12-31T192500/report.md
   source: standalone
   export_paths:
   - .pHive/design/career-reading/v2-before-1440-dark.png
