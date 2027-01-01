@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { listAdded } from "../added.ts";
 import { goOn } from "../app/chats.ts";
+import { readingView } from "../app/routes/reading.ts";
 import { autoLog, keptLines, leftOutLines, lookAuto } from "../auto-accept.ts";
 import { makeBackup } from "../backup.ts";
 import { careerCards } from "../career-cards.ts";
@@ -121,6 +122,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("listRecordings", (db) => listRecordings(db, { limit: 200 })),
   place("readRecording", (db) => all(db, "recording").map((link) => readRecording(db, link))),
   place("listAdded", (db) => listAdded(db)),
+  place("readingView", (db) => readingView(db, homeOf(db))),
   place("themes", (db) => themes(db)),
   place("connections", (db) => connections(db)),
   place("spans", (db) => spans(db)),

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string } | { screen: "waiting"; card?: number | null } | { screen: "voice" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null } | { screen: "voice" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split(/\?(.*)/s);
@@ -13,7 +13,8 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/map") return { screen: "map" };
   if (path === "/add") {
     const open = params.get("open");
-    return open ? { screen: "add", open } : { screen: "add" };
+    const read = params.get("read") === "1";
+    return { screen: "add", ...(open ? { open } : {}), ...(read ? { read: true } : {}) };
   }
   if (path === "/waiting") {
     const rawCard = params.get("card") ?? "";
@@ -39,6 +40,8 @@ export function readRoute(hash: string = location.hash): Route {
 export const openHref = (link: string): string => `#/record?open=${encodeURIComponent(link)}`;
 /** The address that opens a paper in the source panel right on Add. */
 export const addOpenHref = (link: string): string => `#/add?open=${encodeURIComponent(link)}`;
+/** The address that lands on Add at the Read my papers card. */
+export const addReadHref = (): string => "#/add?read=1";
 /** The address of the record as it is shown: its view, sort and filter. */
 export function recordHref({ view, sort, only }: Partial<RecordState>): string {
   const params = new URLSearchParams();

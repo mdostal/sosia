@@ -255,3 +255,80 @@ export const holdSaid = (name: string, hold: Hold, now: "held" | "free" | "faile
       : now === "free"
         ? `Let go: ${name}. ${HOLD_BACK}`
         : "";
+
+// ---- Reading all papers (rt-74, .pHive/design/career-reading/brief.md).
+// One words module for Add (Read my papers) and Home (the one line).
+
+import type { ReadingSourceKind, ReadingStopCode, SourceKindId } from "../api/reading.ts";
+
+export const SOURCE_KIND_LABELS: Readonly<Record<SourceKindId, string>> = {
+  resumes: "Resumes",
+  linkedin: "LinkedIn export",
+  site: "Your website",
+  certificates: "Certificates",
+  said: "What you said",
+  notes: "Notes and other papers",
+};
+
+export const READ_SHUT_NOTE = "What was found waits with ?. One yes on the card of a job takes that job. There is no hurry.";
+export const READ_TIME_AFTER_FIVE = "How long it takes can be said after five papers.";
+export const READ_LEAVE_NOTE = "You can leave this page. Reading goes on in the background.";
+export const READ_RESTARTED_NOTE = "Went on by itself after Sosia restarted.";
+export const READ_CERT_NO_PAPER = "The certificate itself is not on file.";
+export const READ_CERT_HELD = "held, not shown";
+export const READ_SITE_ADD_NOTE = "Add another page by its address.";
+export const READ_MIRROR_HEAD = "Your twin is a copy from GigRadar.";
+export const READ_MIRROR_BODY = "Reading is done on your own twin; make this one your own in Settings first.";
+export const READ_LOAD_FAILED = "Sosia could not look at your papers.";
+export const READ_START_FAILED = "Sosia could not start reading.";
+export const READ_STOP_FAILED = "Sosia could not stop reading.";
+export const READ_CLOSE_OFFERED = (ofName: string): string => `Offered, not read. Close to ${ofName}, which is longer.`;
+
+export function readPlural(count: number, one: string, many = `${one}s`): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
+}
+
+export function readKindSummary(kind: ReadingSourceKind): string {
+  if (kind.in === 0) return "not added yet";
+  if (kind.byLine) {
+    return `${readPlural(kind.in, "piece")} in, taken in line by line`;
+  }
+  const unit = kind.id === "site" ? (kind.in === 1 ? "page in" : "pages in") : "in";
+  const parts: string[] = [];
+  if (kind.read === 0) {
+    parts.push(`${kind.in.toLocaleString("en")} ${unit}, none read`);
+  } else if (kind.notRead === 0 && kind.held === 0 && kind.close === 0) {
+    parts.push(`${kind.in.toLocaleString("en")} ${unit}, all read`);
+  } else {
+    parts.push(`${kind.in.toLocaleString("en")} ${unit}, ${kind.read.toLocaleString("en")} read`);
+  }
+  if (kind.held > 0) parts.push(`${kind.held.toLocaleString("en")} held`);
+  if (kind.close > 0) parts.push(`${kind.close.toLocaleString("en")} close ${kind.close === 1 ? "version" : "versions"}`);
+  return parts.join(", ");
+}
+
+export function readTimeLeft(ms: number): string {
+  const mins = Math.round(ms / 60_000);
+  if (mins <= 1) return "Less than a minute left";
+  if (mins < 60) return `About ${mins} minutes left`;
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (rem < 10) return hours === 1 ? "About an hour left" : `About ${hours} hours left`;
+  return `About ${hours} h ${rem} min left`;
+}
+
+export function readClockTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "later";
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+export function readStopHeading(code: ReadingStopCode | null, who: string | null): string {
+  const label = who ?? "your model";
+  if (code === "not_signed_in") return `Sign in to ${label}`;
+  if (code === "bad_key") return `Check the key for ${label}`;
+  if (code === "offline") return `Cannot reach ${label}`;
+  if (code === "model_not_running" || code === "unknown_model") return `${who ? label : "Your model"} is not running`;
+  if (code === "no_model") return "Choose a model before reading";
+  return "Reading stopped";
+}

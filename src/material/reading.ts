@@ -28,6 +28,7 @@ export const LIMIT_RETRY_MS = 60 * 60 * 1000;
 export const MS_PER_PAPER_MIN = 5;
 
 export type ReadingStatus = "going" | "stopped" | "limit" | "done";
+export type ReadingStopCode = ModelErrorCode | "incomplete" | "write_problem";
 
 export interface ReadingState {
   state: ReadingStatus;
@@ -38,6 +39,17 @@ export interface ReadingState {
   close: number;
   msPerPaper: number | null;
   stopped: string | null;
+}
+
+export interface ReadingRuntime {
+  hasStarted: boolean;
+  inFlightId: number | null;
+  restarted: boolean;
+  stopCode: ReadingStopCode | null;
+  nextRetryAt: string | null;
+  followOn: boolean;
+  failedPapers: ReadonlyMap<number, string>;
+  runBase: number;
 }
 
 export interface ReadingOptions {
@@ -51,6 +63,8 @@ export interface ReadingOptions {
   writeStateFile?: (file: string, content: string) => void;
   /** Optional follow-on pass runner (defaults to `runAuto`). */
   runPass?: (home: string, opts?: { stop?: () => boolean }) => Promise<unknown>;
+  /** Internal flag set by `resumeReading` so the UI can note reading went on by itself. */
+  _restarted?: boolean;
 }
 
 interface PersistedReading extends ReadingState {
@@ -70,6 +84,12 @@ interface ActiveRunner {
   followOn: boolean;
   refreshCounts: boolean;
   stopReason: "owner" | "shutdown" | null;
+  inFlight: number[];
+  restarted: boolean;
+  stopCode: ReadingStopCode | null;
+  nextRetryAt: string | null;
+  failedPapers: Map<number, string>;
+  runBase: number;
   abort: AbortController;
   retryTimer: ReturnType<typeof setTimeout> | null;
   done: Promise<void>;
@@ -97,6 +117,17 @@ const STOP_WORDS: Readonly<Record<ModelErrorCode, string>> = {
 const INCOMPLETE_WORDS = "Some papers could not be read. Press Go on to try them again.";
 const WRITE_PROBLEM_WORDS = "Sosia could not save its place while reading.";
 const VALID_STATES: ReadonlySet<string> = new Set<ReadingStatus>(["going", "stopped", "limit", "done"]);
+
+/** Recovers the machine stop code from the plain-word `stopped` message in `reading.json`. */
+export function stopCodeFromWords(stopped: string | null): ReadingStopCode | null {
+  if (!stopped) return null;
+  if (stopped === INCOMPLETE_WORDS) return "incomplete";
+  if (stopped === WRITE_PROBLEM_WORDS) return "write_problem";
+  for (const [code, words] of Object.entries(STOP_WORDS) as Array<[ModelErrorCode, string]>) {
+    if (words === stopped) return code;
+  }
+  return "failed";
+}
 
 const runners = new Map<string, ActiveRunner>();
 const activeFollowOns = new Map<string, Set<ActiveFollowOn>>();
@@ -296,12 +327,15 @@ function scheduleLimitRetry(runner: ActiveRunner, reader: ModelClient, opts: Rea
     clearTimeout(runner.retryTimer);
     runner.retryTimer = null;
   }
+  const wait = Math.max(0, delayMs);
+  runner.nextRetryAt = new Date(runner.now() + wait).toISOString();
   const timer = setTimeout(() => {
     runner.retryTimer = null;
+    runner.nextRetryAt = null;
     if (runner.stopReason !== null || runners.get(runner.key) !== runner) return;
     const attempt = retryOnePaper(runner, reader, opts);
     runner.done = attempt.catch(() => {});
-  }, Math.max(0, delayMs));
+  }, wait);
   timer.unref();
   runner.retryTimer = timer;
 }
@@ -344,15 +378,25 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
         runner.state.held = plan.actuallyHeld;
         runner.state.close = plan.passedOver.close;
       },
+      onPaperStart: (paper) => {
+        if (!runner.inFlight.includes(paper.id)) runner.inFlight.push(paper.id);
+      },
       onPaper: (event, rep) => {
+        runner.inFlight = runner.inFlight.filter((id) => id !== event.id);
         if (event.kind === "read") {
+          runner.failedPapers.delete(event.id);
           runRead += 1;
           runner.state.read += 1;
           runner.measured = baseMeasured + runRead;
           runner.elapsedMs = baseElapsed + Math.max(0, runner.now() - runStart);
           runner.state.msPerPaper = computeMsPerPaper(runner.elapsedMs, runner.measured);
         } else if (event.kind === "held") {
+          runner.failedPapers.delete(event.id);
           runner.state.held += 1;
+        } else if (event.kind === "unclear" || event.kind === "failed") {
+          runner.failedPapers.set(event.id, event.reason ?? "Could not be read.");
+        } else if (event.kind === "gone" || event.kind === "unlooked") {
+          runner.failedPapers.delete(event.id);
         }
         runner.state.left = rep.left;
         if (runner.stopReason === null && isCurrent()) persistRunner(runner);
@@ -362,6 +406,7 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
         stopped = true;
       },
     });
+    runner.inFlight = [];
 
     if (!isCurrent()) {
       releaseLock();
@@ -372,6 +417,8 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
       runner.state.state = "stopped";
       runner.state.byOwner = true;
       runner.state.stopped = null;
+      runner.stopCode = null;
+      runner.nextRetryAt = null;
       persistRunner(runner);
       releaseLock();
       runner.running = false;
@@ -387,6 +434,7 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
       runner.state.state = "limit";
       runner.state.byOwner = false;
       runner.state.stopped = STOP_WORDS.too_many;
+      runner.stopCode = "too_many";
       persistRunner(runner);
       releaseLock();
       runner.running = false;
@@ -396,6 +444,8 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
     if (stopped || report.stopped !== null) {
       runner.state.state = "stopped";
       runner.state.byOwner = false;
+      runner.stopCode = stopCode ?? "failed";
+      runner.nextRetryAt = null;
       runner.state.stopped = stopCode ? STOP_WORDS[stopCode] : STOP_WORDS.failed;
       persistRunner(runner);
       releaseLock();
@@ -406,6 +456,9 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
       runner.state.state = "done";
       runner.state.byOwner = false;
       runner.state.stopped = null;
+      runner.stopCode = null;
+      runner.nextRetryAt = null;
+      runner.failedPapers.clear();
       persistRunner(runner);
       releaseLock();
       runner.running = false;
@@ -416,9 +469,12 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
     runner.state.state = "going";
     runner.state.byOwner = false;
     runner.state.stopped = null;
+    runner.stopCode = null;
+    runner.nextRetryAt = null;
     persistRunner(runner);
     await executeReading(runner, reader, releaseLock, opts);
   } catch {
+    runner.inFlight = [];
     try {
       releaseLock();
     } catch {
@@ -428,6 +484,8 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
     if (isCurrent() && runner.stopReason === null) {
       runner.state.state = "stopped";
       runner.state.byOwner = false;
+      runner.stopCode = "write_problem";
+      runner.nextRetryAt = null;
       runner.state.stopped = WRITE_PROBLEM_WORDS;
       persistRunner(runner);
     }
@@ -468,15 +526,25 @@ async function executeReading(
         runner.state.close = plan.passedOver.close;
         if (runner.stopReason === null && isCurrent()) persistRunner(runner);
       },
+      onPaperStart: (paper) => {
+        if (!runner.inFlight.includes(paper.id)) runner.inFlight.push(paper.id);
+      },
       onPaper: (event, rep) => {
+        runner.inFlight = runner.inFlight.filter((id) => id !== event.id);
         if (event.kind === "read") {
+          runner.failedPapers.delete(event.id);
           runRead += 1;
           runner.state.read += 1;
           runner.measured = baseMeasured + runRead;
           runner.elapsedMs = baseElapsed + Math.max(0, runner.now() - runStart);
           runner.state.msPerPaper = computeMsPerPaper(runner.elapsedMs, runner.measured);
         } else if (event.kind === "held") {
+          runner.failedPapers.delete(event.id);
           runner.state.held += 1;
+        } else if (event.kind === "unclear" || event.kind === "failed") {
+          runner.failedPapers.set(event.id, event.reason ?? "Could not be read.");
+        } else if (event.kind === "gone" || event.kind === "unlooked") {
+          runner.failedPapers.delete(event.id);
         }
         runner.state.left = rep.left;
         if (runner.stopReason === null && isCurrent()) persistRunner(runner);
@@ -486,6 +554,7 @@ async function executeReading(
         stopped = true;
       },
     });
+    runner.inFlight = [];
 
     if (!isCurrent()) {
       return;
@@ -494,6 +563,8 @@ async function executeReading(
       runner.state.state = "stopped";
       runner.state.byOwner = true;
       runner.state.stopped = null;
+      runner.stopCode = null;
+      runner.nextRetryAt = null;
       persistRunner(runner);
       return;
     }
@@ -506,6 +577,7 @@ async function executeReading(
       runner.state.state = "limit";
       runner.state.byOwner = false;
       runner.state.stopped = STOP_WORDS.too_many;
+      runner.stopCode = "too_many";
       persistRunner(runner);
       letGo();
       runner.running = false;
@@ -515,6 +587,8 @@ async function executeReading(
     if (stopped || report.stopped !== null) {
       runner.state.state = "stopped";
       runner.state.byOwner = false;
+      runner.stopCode = stopCode ?? "failed";
+      runner.nextRetryAt = null;
       runner.state.stopped = stopCode ? STOP_WORDS[stopCode] : STOP_WORDS.failed;
       persistRunner(runner);
       return;
@@ -522,6 +596,8 @@ async function executeReading(
     if (report.left > 0) {
       runner.state.state = "stopped";
       runner.state.byOwner = false;
+      runner.stopCode = "incomplete";
+      runner.nextRetryAt = null;
       runner.state.stopped = INCOMPLETE_WORDS;
       persistRunner(runner);
       return;
@@ -529,6 +605,9 @@ async function executeReading(
     runner.state.state = "done";
     runner.state.byOwner = false;
     runner.state.stopped = null;
+    runner.stopCode = null;
+    runner.nextRetryAt = null;
+    runner.failedPapers.clear();
     persistRunner(runner);
     letGo();
     runner.running = false;
@@ -539,16 +618,21 @@ async function executeReading(
       runner.state.state = "stopped";
       runner.state.byOwner = true;
       runner.state.stopped = null;
+      runner.stopCode = null;
+      runner.nextRetryAt = null;
       persistRunner(runner);
     } else if (runner.stopReason === "shutdown") {
       persistRunner(runner);
     } else {
       runner.state.state = "stopped";
       runner.state.byOwner = false;
+      runner.stopCode = "write_problem";
+      runner.nextRetryAt = null;
       runner.state.stopped = WRITE_PROBLEM_WORDS;
       persistRunner(runner);
     }
   } finally {
+    runner.inFlight = [];
     letGo();
     runner.running = false;
   }
@@ -637,6 +721,12 @@ export function startReading(home: string, reader: ModelClient, opts: ReadingOpt
   const elapsedMs = prior?.elapsedMs ?? existing?.elapsedMs ?? 0;
   const measured = prior?.measured ?? existing?.measured ?? 0;
   const startedAt = prior?.startedAt ?? existing?.startedAt ?? new Date(clock()).toISOString();
+  const runBase =
+    prior?.state === "done" || existing?.state.state === "done"
+      ? plan.passedOver.readBefore
+      : existing && existing.runBase <= plan.passedOver.readBefore
+        ? existing.runBase
+        : 0;
 
   const initialState: ReadingState = {
     state: plan.waiting.length === 0 ? "done" : "going",
@@ -659,6 +749,12 @@ export function startReading(home: string, reader: ModelClient, opts: ReadingOpt
     followOn: false,
     refreshCounts: false,
     stopReason: null,
+    inFlight: [],
+    restarted: opts._restarted === true,
+    stopCode: null,
+    nextRetryAt: null,
+    failedPapers: new Map(),
+    runBase,
     abort: new AbortController(),
     retryTimer: null,
     done: Promise.resolve(),
@@ -703,6 +799,10 @@ export function stopReading(home: string): ReadingState {
     runner.state.state = "stopped";
     runner.state.byOwner = true;
     runner.state.stopped = null;
+    runner.stopCode = null;
+    runner.nextRetryAt = null;
+    runner.restarted = false;
+    runner.inFlight = [];
     persistRunner(runner);
     runner.abort.abort();
     return snapshotOf(runner.state);
@@ -782,6 +882,53 @@ export function readingState(home: string): ReadingState {
   };
 }
 
+/** In-memory runtime details for the reading UI (never persisted to reading.json). */
+export function readingRuntime(home: string): ReadingRuntime {
+  const key = resolveHome(home);
+  const runner = runners.get(key);
+  if (runner) {
+    return {
+      hasStarted: true,
+      inFlightId: runner.inFlight[0] ?? null,
+      restarted: runner.restarted,
+      stopCode: runner.stopCode ?? stopCodeFromWords(runner.state.stopped),
+      nextRetryAt: runner.nextRetryAt,
+      followOn: runner.followOn,
+      failedPapers: new Map(runner.failedPapers),
+      runBase: runner.runBase,
+    };
+  }
+  const persisted = readPersisted(key);
+  if (persisted) {
+    const stopCode = stopCodeFromWords(persisted.stopped);
+    const updatedMs = Date.parse(persisted.updatedAt);
+    const nextRetryAt =
+      persisted.state === "limit" && Number.isFinite(updatedMs)
+        ? new Date(updatedMs + LIMIT_RETRY_MS).toISOString()
+        : null;
+    return {
+      hasStarted: true,
+      inFlightId: null,
+      restarted: false,
+      stopCode,
+      nextRetryAt,
+      followOn: false,
+      failedPapers: new Map(),
+      runBase: 0,
+    };
+  }
+  return {
+    hasStarted: false,
+    inFlightId: null,
+    restarted: false,
+    stopCode: null,
+    nextRetryAt: null,
+    followOn: false,
+    failedPapers: new Map(),
+    runBase: 0,
+  };
+}
+
 /** Whether `home` has an unfinished reading that was not stopped by the owner and should resume on server start. */
 export function needsResume(home: string): boolean {
   const key = resolveHome(home);
@@ -832,6 +979,12 @@ export function resumeReading(home: string, reader: ModelClient | null, opts: Re
         followOn: false,
         refreshCounts: false,
         stopReason: null,
+        inFlight: [],
+        restarted: true,
+        stopCode: null,
+        nextRetryAt: null,
+        failedPapers: new Map(),
+        runBase: 0,
         abort: new AbortController(),
         retryTimer: null,
         done: Promise.resolve(),
@@ -862,6 +1015,12 @@ export function resumeReading(home: string, reader: ModelClient | null, opts: Re
       followOn: false,
       refreshCounts: false,
       stopReason: null,
+      inFlight: [],
+      restarted: true,
+      stopCode: "too_many",
+      nextRetryAt: null,
+      failedPapers: new Map(),
+      runBase: 0,
       abort: new AbortController(),
       retryTimer: null,
       done: Promise.resolve(),
@@ -877,7 +1036,7 @@ export function resumeReading(home: string, reader: ModelClient | null, opts: Re
   }
 
   try {
-    startReading(key, reader, opts);
+    startReading(key, reader, { ...opts, _restarted: true });
   } catch {
     // Busy (CLI reading), mirror, or unavailable twin: leave startup clean.
   }

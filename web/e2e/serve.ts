@@ -32,7 +32,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130", "reading"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -637,6 +637,162 @@ if (scenario === "release-b") {
   });
   readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
   saveModel(home, { provider: "address", model: "made-up-career-reader", address: readerAddress });
+}
+
+// "reading": own twin for rt-74 E2E with made-up papers across kinds, a close version,
+// a held personal paper, a cert without paper, a cert whose paper is held, and a stand-in
+// reader that delays briefly so tests can observe running -> stop -> go on -> done.
+if (scenario === "reading") {
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Nadia Okafor"]));
+  initDb.close();
+
+  const resumeBase = [
+    "Nadia Okafor",
+    "Work Experience",
+    "Lead ceramicist at Cedar Kiln Studio from 2019-03 to 2024-06.",
+    "Managed gas and wood kiln firings, formulated stoneware glazes, taught weekend glazing classes, ordered clay bodies from Harbour Clay Works, and kept weekly firing logs for every stoneware and porcelain batch across the studio workshop.",
+  ].join("\n");
+  const resumeLong = [
+    resumeBase,
+    "Press assistant at North Quay Press from 2016-01 to 2019-02.",
+    "Set lead type, balanced ink rollers, and maintained the flatbed proof press for harbour timetables and coastal almanacs.",
+  ].join("\n");
+
+  const resumeDoc = addDocument(home, { name: "nadia-resume-2025.txt", text: resumeLong });
+  addDocument(home, { name: "nadia-resume-short.txt", text: resumeBase });
+  const siteDoc = addDocument(home, {
+    name: "nadia-studio-page.txt",
+    text: "Cedar Kiln Studio portfolio page showing stoneware bowls and glaze chemistry notes.",
+  });
+  addDocument(home, {
+    name: "glaze-notes.txt",
+    text: "Mixed iron slip and ash glaze for the winter kiln firing at Cedar Kiln Studio.",
+  });
+  addDocument(home, {
+    name: "workshop-memo.txt",
+    text: "Repaired the pugmill belt and logged stoneware shrinkage measurements.",
+  });
+  const heldPersonal = addDocument(home, {
+    name: "nadia-private-diary.txt",
+    text: "SECRET_HELD_WORD_42 private personal diary entry never sent to model.",
+  });
+  const heldCert = addDocument(home, {
+    name: "kiln-inspection-cert.pdf",
+    text: "Kiln Guild certifies Nadia Okafor in Kiln inspection. SECRET_CERT_WORD_99.",
+  });
+
+  // Mark siteDoc as a saved website page so "Your website" shows 1 in.
+  fs.writeFileSync(
+    path.join(home, "hardly-shown.json"),
+    `${JSON.stringify({ public: { [siteDoc.link]: "site" }, skip: [] }, null, 2)}\n`,
+  );
+
+  // Two certificates: one without paper on file, one whose paper is held.
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const harbour = upsertCareerNode({ kind: "certification", name: "Harbour safety", attributes: { issuer: "Harbour Guild" }, confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: harbour.id }, { sourceKind: "document", source: resumeDoc.link, passage: "Harbour safety" }, at);
+  const kiln = upsertCareerNode({ kind: "certification", name: "Kiln inspection", attributes: { issuer: "Kiln Guild" }, confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: kiln.id }, { sourceKind: "document", source: resumeDoc.link, passage: "Kiln inspection" }, at);
+  addCareerEvidence({ nodeId: kiln.id }, { sourceKind: "document", source: heldCert.link, passage: "Kiln Guild certifies Nadia Okafor in Kiln inspection." }, at);
+  db.close();
+
+  await checkPapers(home, { now: "2027-01-04T12:00:00Z" });
+  const holdDb = new DatabaseSync(twinDbPath(home));
+  const markHeld = holdDb.prepare(
+    `INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (?, 'held', 'owner', '2027-01-04T12:00:00Z')`,
+  );
+  markHeld.run(heldPersonal.id);
+  markHeld.run(heldCert.id);
+  holdDb.close();
+
+  const extractPrompt = (messages: unknown): string => {
+    if (!Array.isArray(messages)) return "";
+    return messages
+      .map((m) => {
+        const content = (m as { content?: unknown })?.content;
+        if (typeof content === "string") return content;
+        if (Array.isArray(content)) return content.map((part) => (typeof (part as { text?: unknown })?.text === "string" ? (part as { text: string }).text : "")).join("\n");
+        return "";
+      })
+      .join("\n");
+  };
+
+  reader = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+      res.statusCode = 404;
+      res.end("{}");
+      return;
+    }
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => (body += chunk));
+    req.on("end", () => {
+      const prompt = extractPrompt((JSON.parse(body) as { messages?: unknown }).messages);
+      if (prompt.includes("SECRET_HELD_WORD_42") || prompt.includes("SECRET_CERT_WORD_99")) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: "Held paper leaked to model" }));
+        return;
+      }
+      const suggestions: Array<Record<string, unknown>> = [];
+      if (prompt.includes("Lead ceramicist at Cedar Kiln Studio")) {
+        suggestions.push(
+          {
+            kind: "role",
+            name: "Lead ceramicist",
+            employer: "Cedar Kiln Studio",
+            from: "2019-03",
+            to: "2024-06",
+            passage: "Lead ceramicist at Cedar Kiln Studio from 2019-03 to 2024-06.",
+          },
+          {
+            kind: "skill",
+            name: "Stoneware glazes",
+            passage: "Managed gas and wood kiln firings, formulated stoneware glazes",
+          },
+        );
+      } else if (prompt.includes("glaze chemistry")) {
+        suggestions.push({
+          kind: "skill",
+          name: "Glaze chemistry",
+          passage: "Cedar Kiln Studio portfolio page showing stoneware bowls and glaze chemistry notes.",
+        });
+      } else if (prompt.includes("iron slip")) {
+        suggestions.push({
+          kind: "skill",
+          name: "Ash glaze",
+          passage: "Mixed iron slip and ash glaze for the winter kiln firing at Cedar Kiln Studio.",
+        });
+      } else if (prompt.includes("pugmill belt")) {
+        suggestions.push({
+          kind: "skill",
+          name: "Kiln maintenance",
+          passage: "Repaired the pugmill belt and logged stoneware shrinkage measurements.",
+        });
+      }
+      const content = prompt.includes("You read a document") ? JSON.stringify({ suggestions, ties: [] }) : "OK";
+      const timer = setTimeout(() => {
+        if (res.writableEnded) return;
+        res.end(
+          JSON.stringify({
+            id: "made-up-reading",
+            object: "chat.completion",
+            created: 0,
+            model: "made-up-reader",
+            choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          }),
+        );
+      }, 900);
+      res.on("close", () => {
+        if (!res.writableEnded) clearTimeout(timer);
+      });
+    });
+  });
+  readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
+  saveModel(home, { provider: "address", model: "made-up-reader", address: readerAddress });
 }
 
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.
