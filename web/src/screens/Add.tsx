@@ -12,6 +12,7 @@ import { NotesFolder } from "../parts/NotesFolder.tsx";
 import { SpeechSetup } from "../parts/SpeechSetup.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { HeldPapers, holdOfAdded, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, PaperLiveRegions, usePaperHolds, type PaperHoldStore } from "../parts/PaperHold.tsx";
+import { ReadPapers } from "../parts/ReadPapers.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { HOLD_DOES_ADDED } from "../parts/states.ts";
 import { addOpenHref, openHref, recordingHref } from "../route.ts";
@@ -40,7 +41,7 @@ function outcome(added: Added): string {
 
 const said = (error: unknown, fallback: string) => (error instanceof ApiError && error.code !== "internal" ? error.message : fallback);
 
-export function Add({ open = null, onSessionEnded }: { open?: string | null; onSessionEnded: () => void }) {
+export function Add({ open = null, focusReading = false, onSessionEnded }: { open?: string | null; focusReading?: boolean; onSessionEnded: () => void }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [list, setList] = useState<List>({ state: "loading" });
   const [pasting, setPasting] = useState(false);
@@ -48,6 +49,7 @@ export function Add({ open = null, onSessionEnded }: { open?: string | null; onS
   const [over, setOver] = useState(false);
   const [mirror, setMirror] = useState(false);
   const [openLink, setOpenLink] = useState<string | null>(open);
+  const [readingTick, setReadingTick] = useState(0);
   const [narrow, setNarrow] = useState(() => (typeof matchMedia === "function" ? matchMedia("(max-width: 1099px)").matches : false));
   const openerRef = useRef<HTMLElement | null>(null);
   const latelyHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -94,7 +96,12 @@ export function Add({ open = null, onSessionEnded }: { open?: string | null; onS
   }, [ended]);
   useEffect(load, [load]);
 
-  const holds = usePaperHolds({ ended, onSynced: load });
+  const bumpReading = useCallback(() => setReadingTick((n) => n + 1), []);
+  const onSynced = useCallback(() => {
+    load();
+    bumpReading();
+  }, [load, bumpReading]);
+  const holds = usePaperHolds({ ended, onSynced });
 
   const openPaper = useCallback((link: string, trigger: HTMLElement | null) => {
     openerRef.current = trigger;
@@ -135,7 +142,8 @@ export function Add({ open = null, onSessionEnded }: { open?: string | null; onS
   const reloadAll = useCallback(() => {
     load();
     holds.refresh();
-  }, [holds, load]);
+    bumpReading();
+  }, [holds, load, bumpReading]);
 
   /** Sends the files one after another: a failure is that file's own. */
   const take = async (files: File[]) => {
@@ -263,6 +271,8 @@ export function Add({ open = null, onSessionEnded }: { open?: string | null; onS
       </div>
       {pasting && <Paste onAdded={reloadAll} ended={ended} />}
       {addingPage && <AddPageForm onAdded={reloadAll} ended={ended} />}
+
+      <ReadPapers holds={holds} mirror={mirror} focusReading={focusReading} refreshKey={readingTick} onOpenPaper={openPaper} onChooseFiles={() => document.getElementById("add-files")?.click()} onAddPage={() => setAddingPage(true)} onChanged={reloadAll} ended={ended} />
 
       <HeldPapers store={holds} mirror={mirror} onOpenPaper={openPaper} />
 
