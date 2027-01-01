@@ -12,9 +12,19 @@ import { statesFor } from "../../state.ts";
 import { certificateIdentity } from "../../suggestion-identity.ts";
 import { AppError, decisionError, fail, json, readJson } from "../http.ts";
 
+const noControlChars = (value: string): boolean => !/\p{Cc}/u.test(value);
+
+const textField = (max: number) =>
+  z
+    .string()
+    .refine(noControlChars)
+    .transform((value) => value.trim())
+    .pipe(z.string().min(1).max(max));
+
 const isoDate = z
   .string()
-  .trim()
+  .refine(noControlChars)
+  .transform((value) => value.trim())
   .refine((value) => {
     if (!/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(value)) return false;
     const read = readWrittenDate(value);
@@ -23,12 +33,12 @@ const isoDate = z
 
 const CertificateBody = z
   .object({
-    name: z.string().trim().min(1).max(300),
-    issuer: z.string().trim().min(1).max(300).optional(),
-    version: z.string().trim().min(1).max(100).optional(),
+    name: textField(300),
+    issuer: textField(300).optional(),
+    version: textField(100).optional(),
     from: isoDate.optional(),
     to: isoDate.optional(),
-    credentialId: z.string().trim().min(1).max(300).optional(),
+    credentialId: textField(300).optional(),
     another: z.boolean().optional(),
   })
   .strict();

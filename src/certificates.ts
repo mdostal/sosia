@@ -108,6 +108,8 @@ export function certificateVersionBase(name: string): string | null {
   return splitVersion(name)?.base ?? null;
 }
 
+const VERSION_PREFIX = "(?:v\\.?|ver\\.?|version)\\s*(?=\\d)";
+
 /** Puts a typed version into a certificate's name unless the name already ends with it. */
 export function nameWithVersion(name: string, version?: string): string {
   const cleanName = name.trim();
@@ -115,12 +117,12 @@ export function nameWithVersion(name: string, version?: string): string {
   if (!cleanName || !cleanVersion) return cleanName;
   const foldedName = cleanName.normalize("NFKC");
   const foldedVersion = cleanVersion.normalize("NFKC");
-  const bare = foldedVersion.replace(/^(?:v\.?|ver\.?|version)\s*/i, "") || foldedVersion;
+  const bare = foldedVersion.replace(new RegExp(`^${VERSION_PREFIX}`, "i"), "") || foldedVersion;
   const existing = versionIn(foldedName);
   if (existing && existing.toLowerCase() === bare.toLowerCase()) return cleanName;
   const escaped = bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const trailing = new RegExp(
-    `(?:^|[\\s,\\-–—:;])(?:\\(\\s*(?:(?:v\\.?|ver\\.?|version)\\s*)?${escaped}\\s*\\)|(?:(?:v\\.?|ver\\.?|version)\\s*)?${escaped})$`,
+    `(?:\\(\\s*(?:${VERSION_PREFIX})?${escaped}\\s*\\)|(?:^|[\\s,\\-–—:;])(?:${VERSION_PREFIX})?${escaped})$`,
     "iu",
   );
   if (trailing.test(foldedName)) return cleanName;
