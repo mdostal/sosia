@@ -5920,9 +5920,17 @@ html:has(.yu-axis) {
   font: 700 var(--text-base) / 1.25 var(--font-heading);
 }
 
-.rp h3:focus,
-.rp h4:focus {
+.rp h3:focus:not(:focus-visible),
+.rp h4:focus:not(:focus-visible) {
   outline: none;
+}
+
+.rp .lk,
+a.lk {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+  min-width: var(--min-target);
 }
 
 .rp-two {
@@ -6076,6 +6084,10 @@ html:has(.yu-axis) {
   margin-top: 12px;
 }
 
+.rp .now .nosave p {
+  margin: 0;
+}
+
 /* What is in, by kind. */
 .rp .in {
   container-type: inline-size;
@@ -6104,6 +6116,10 @@ html:has(.yu-axis) {
 
 .rp .kinds .act {
   justify-self: end;
+}
+
+.rp .kinds .act .lk {
+  justify-content: center;
 }
 
 .rp .kinds .more1 {
@@ -6218,6 +6234,10 @@ html:has(.yu-axis) {
 }
 
 .rp .rows .f > b a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+  min-width: var(--min-target);
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -6266,6 +6286,7 @@ html:has(.yu-axis) {
   display: inline-flex;
   align-items: center;
   min-height: var(--min-target);
+  min-width: var(--min-target);
   color: var(--ink);
 }
 

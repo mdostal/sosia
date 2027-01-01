@@ -317,7 +317,18 @@ describe("Read my papers on Add (rt-74)", () => {
       baseAddReplies(view, {
         "/api/documents/5/read": () => {
           readOneCalls.push("doc-5");
-          return { body: { document: "sosia:document/5", suggested: 1, repeats: 0, dropped: 0, unreadable: 0 } };
+          return {
+            body: {
+              ok: true,
+              document: 5,
+              suggestions: [],
+              ties: 0,
+              dropped: 0,
+              repeats: 0,
+              unreadable: 0,
+              asked: 0,
+            },
+          };
         },
       }),
     );
@@ -335,12 +346,234 @@ describe("Read my papers on Add (rt-74)", () => {
     expect(screen.getByText(/Offered, not read\. Close to nadia-resume-2025\.pdf, which is longer\./)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Read this one" }));
     await waitFor(() => expect(readOneCalls).toEqual(["doc-5"]));
+    expect(await screen.findByRole("button", { name: "Read" })).toBeTruthy();
 
     // Escape closes the list and returns focus to opener button
     underHeading.focus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Which papers are read" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(seeFailed));
+  });
+
+  it("shows D79 error alert (with Shape, role=alert, Nothing was changed, Try again) when close-version read returns HTTP 200 { ok: false, error }", async () => {
+    const user = userEvent.setup();
+    let attempt = 0;
+    fakeServer(
+      baseAddReplies(makeView(), {
+        "/api/documents/5/read": () => {
+          attempt += 1;
+          if (attempt === 1) {
+            return {
+              status: 200,
+              body: { ok: false, error: { code: "no_model", message: "No model is chosen yet." } },
+            };
+          }
+          return {
+            status: 200,
+            body: { ok: true, document: 5, suggestions: [], ties: 0, dropped: 0, repeats: 0, unreadable: 0, asked: 0 },
+          };
+        },
+      }),
+    );
+
+    render(<Add onSessionEnded={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "See close versions" }));
+    await user.click(await screen.findByRole("button", { name: "Read this one" }));
+
+    const under = document.getElementById("under")!;
+    const alert = await within(under).findByRole("alert");
+    expect(alert.querySelector("svg.mark-shape")).not.toBeNull();
+    expect(alert.textContent).toContain("No model is chosen yet.");
+    expect(alert.textContent).toContain("Nothing was changed.");
+    // Must NOT mark the close version as Read on { ok: false }
+    expect(within(under).queryByRole("button", { name: "Read" })).toBeNull();
+    expect(within(under).getByRole("button", { name: "Read this one" })).toBeTruthy();
+
+    // Retry via Try again succeeds
+    await user.click(within(alert).getByRole("button", { name: /Try again/i }));
+    await waitFor(() => expect(attempt).toBe(2));
+    expect(await within(under).findByRole("button", { name: "Read" })).toBeTruthy();
+  });
+
+  it("keeps row mounted and focused on Hold in Going and Release in Held, updates Going (N), and shows PaperHoldNotSaved on failure", async () => {
+    const user = userEvent.setup();
+    let view = makeView({
+      read: 100,
+      left: 2,
+      goes: [
+        { link: "sosia:document/1", name: "nadia-resume-2025.pdf", kind: "resumes", read: false },
+        { link: "sosia:document/2", name: "about-page.html", kind: "site", read: false },
+      ],
+    });
+    let failHold = false;
+    let failRelease = false;
+
+    fakeServer(
+      baseAddReplies(() => view, {
+        "/api/papers/hold": () => {
+          if (failHold) return { status: 500, body: { error: { code: "internal", message: "Disk full" } } };
+          view = {
+            ...view,
+            left: 1,
+            held: 2,
+            goes: [{ link: "sosia:document/2", name: "about-page.html", kind: "site", read: false }],
+          };
+          return { body: { document: "sosia:document/1", held: "owner" } };
+        },
+        "/api/papers/release": () => {
+          if (failRelease) return { status: 500, body: { error: { code: "internal", message: "Disk full" } } };
+          return { body: { document: "sosia:document/9", held: null } };
+        },
+      }),
+    );
+
+    render(<Add onSessionEnded={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "See which papers" }));
+
+    const under = document.getElementById("under")!;
+    // Going (N) excludes the 100 already-read papers
+    expect(within(under).getByRole("button", { name: "Going (2)" })).toBeTruthy();
+
+    // Fail hold first -> renders PaperHoldNotSaved in Going tab
+    failHold = true;
+    const holdBtn = within(under).getByRole("button", { name: "Hold this paper: nadia-resume-2025.pdf" });
+    await user.click(holdBtn);
+    expect(await within(under).findByText(/Not saved\./)).toBeTruthy();
+    expect(within(under).getByText(/It is not held, and nothing was changed\./)).toBeTruthy();
+    expect(within(under).getByRole("button", { name: /Try again: hold this paper: nadia-resume-2025\.pdf/i })).toBeTruthy();
+
+    // Succeed hold -> row stays mounted in place with "Let it go" focused, while Going (1) drops at once
+    failHold = false;
+    holdBtn.focus();
+    await user.click(holdBtn);
+    await waitFor(() => expect(within(under).getByRole("button", { name: "Going (1)" })).toBeTruthy());
+    const letGoBtn = within(under).getByRole("button", { name: "Let it go: nadia-resume-2025.pdf" });
+    expect(document.activeElement).toBe(letGoBtn);
+    expect(under.contains(document.activeElement)).toBe(true);
+
+    // Switch to Held tab: fail release -> renders PaperHoldNotSaved in Held tab
+    await user.click(within(under).getByRole("button", { name: /^Held \(/i }));
+    failRelease = true;
+    const releaseBtn = await within(under).findByRole("button", { name: "Let it go: clinic-visit.pdf" });
+    await user.click(releaseBtn);
+    expect(await within(under).findByText(/Not saved\./)).toBeTruthy();
+    expect(within(under).getByText(/It is still held, and nothing was changed\./)).toBeTruthy();
+
+    // Succeed release -> row stays in Held tab with "Hold this paper" focused
+    failRelease = false;
+    releaseBtn.focus();
+    await user.click(releaseBtn);
+    const reholdBtn = await within(under).findByRole("button", { name: "Hold this paper: clinic-visit.pdf" });
+    expect(within(under).getByText(/Let go\. Your twin may use it again\./)).toBeTruthy();
+    expect(document.activeElement).toBe(reholdBtn);
+    expect(under.contains(document.activeElement)).toBe(true);
+  });
+
+  it("ignores Stop pressed within 400ms of Start and honors Stop after 400ms", async () => {
+    const user = userEvent.setup();
+    let current = makeView({ left: 3, read: 0 });
+    const calls: string[] = [];
+
+    fakeServer(
+      baseAddReplies(() => current, {
+        "/api/reading/start": () => {
+          calls.push("start");
+          current = makeView({ state: "going", hasStarted: true, left: 3, read: 0, current: "nadia-resume-2025.pdf" });
+          return { body: { state: "going", byOwner: false, read: 0, left: 3, held: 1, close: 1, msPerPaper: null, stopped: null } };
+        },
+        "/api/reading/stop": () => {
+          calls.push("stop");
+          current = makeView({ state: "stopped", byOwner: true, hasStarted: true, left: 3, read: 0 });
+          return { body: { state: "stopped", byOwner: true, read: 0, left: 3, held: 1, close: 1, msPerPaper: null, stopped: null } };
+        },
+      }),
+    );
+
+    render(<Add onSessionEnded={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Read my papers" }));
+    const stopBtn = (await screen.findAllByRole("button", { name: "Stop" }))[0]!;
+
+    // Immediate Stop within 400ms cooldown must be ignored
+    await user.click(stopBtn);
+    expect(calls).toEqual(["start"]);
+    expect(screen.getByText("Reading nadia-resume-2025.pdf")).toBeTruthy();
+
+    // After 400ms cooldown, Stop succeeds
+    await new Promise((r) => setTimeout(r, 420));
+    await user.click(stopBtn);
+    await waitFor(() => expect(calls).toEqual(["start", "stop"]));
+    expect(await screen.findByRole("heading", { name: /Stopped at paper/ })).toBeTruthy();
+  });
+
+  it("follows D79 error contract on load failure, Start failure, and Stop failure", async () => {
+    const user = userEvent.setup();
+    let failLoad = true;
+    let failStart = true;
+    let failStop = true;
+    let current = makeView({ left: 3, read: 0 });
+
+    fakeServer(
+      baseAddReplies(() => current, {
+        "/api/reading": () =>
+          failLoad
+            ? { status: 500, body: { error: { code: "bad_state", message: "The paper index is busy." } } }
+            : { body: current },
+        "/api/reading/start": () => {
+          if (failStart) return { status: 500, body: { error: { code: "busy", message: "Another task is running." } } };
+          current = makeView({ state: "going", hasStarted: true, left: 3, read: 0, current: "nadia-resume-2025.pdf" });
+          return { body: { state: "going", byOwner: false, read: 0, left: 3, held: 1, close: 1, msPerPaper: null, stopped: null } };
+        },
+        "/api/reading/stop": () => {
+          if (failStop) return { status: 500, body: { error: { code: "internal", message: "Boom" } } };
+          current = makeView({ state: "stopped", byOwner: true, hasStarted: true, left: 3, read: 0 });
+          return { body: { state: "stopped", byOwner: true, read: 0, left: 3, held: 1, close: 1, msPerPaper: null, stopped: null } };
+        },
+      }),
+    );
+
+    render(<Add onSessionEnded={() => {}} />);
+    const section = await screen.findByRole("region", { name: "Read my papers" });
+
+    // Load failure: role="alert", Shape tone="no", what happened, "Nothing was changed.", Try again
+    await waitFor(() => expect(section.querySelector(".now[role='alert']")).not.toBeNull());
+    const loadAlert = section.querySelector<HTMLElement>(".now[role='alert']")!;
+    expect(loadAlert.querySelector("svg.mark-shape")).not.toBeNull();
+    expect(loadAlert.textContent).toContain("Sosia could not look at your papers.");
+    expect(loadAlert.textContent).toContain("The paper index is busy.");
+    expect(loadAlert.textContent).toContain("Nothing was changed.");
+
+    // Try again recovers load
+    failLoad = false;
+    await user.click(within(loadAlert).getByRole("button", { name: "Try again" }));
+    const startBtn = await within(section).findByRole("button", { name: "Read my papers" });
+
+    // Start failure: role="alert", Shape tone="no", what happened, "Nothing was sent, and nothing was changed.", Try again
+    await user.click(startBtn);
+    await waitFor(() => expect(section.querySelector(".now .nosave[role='alert']")).not.toBeNull());
+    const startAlert = section.querySelector<HTMLElement>(".now .nosave[role='alert']")!;
+    expect(startAlert.querySelector("svg.mark-shape")).not.toBeNull();
+    expect(startAlert.textContent).toContain("The reading did not start.");
+    expect(startAlert.textContent).toContain("Another task is running.");
+    expect(startAlert.textContent).toContain("Nothing was sent, and nothing was changed.");
+
+    // Try again starts reading
+    failStart = false;
+    await user.click(within(startAlert).getByRole("button", { name: "Try again" }));
+    const stopBtn = (await within(section).findAllByRole("button", { name: "Stop" }))[0]!;
+
+    // Stop failure (after 400ms cooldown): role="alert", Shape tone="no", "It is still reading", "Nothing was changed.", Try again
+    await new Promise((r) => setTimeout(r, 420));
+    await user.click(stopBtn);
+    await waitFor(() => expect(section.querySelector(".now .nosave[role='alert']")).not.toBeNull());
+    const stopAlert = section.querySelector<HTMLElement>(".now .nosave[role='alert']")!;
+    expect(stopAlert.querySelector("svg.mark-shape")).not.toBeNull();
+    expect(stopAlert.textContent).toContain("Not stopped.");
+    expect(stopAlert.textContent).toContain("It is still reading. Nothing was changed.");
+
+    // Try again stops reading
+    failStop = false;
+    await user.click(within(stopAlert).getByRole("button", { name: "Try again" }));
+    expect(await within(section).findByRole("heading", { name: /Stopped at paper/ })).toBeTruthy();
   });
 
   it("renders mirror notice without reading or holding actions", async () => {
@@ -361,6 +594,7 @@ describe("HomeReadingLine (rt-74)", () => {
     });
     const { unmount } = render(<HomeReadingLine onSessionEnded={() => {}} />);
     const region = await screen.findByRole("region", { name: "Reading your papers" });
+    expect(region.classList.contains("mo-appear")).toBe(false);
     expect(within(region).getByText(/Reading your papers — 2 of 8/)).toBeTruthy();
     expect(within(region).getByRole("link", { name: "See reading" }).getAttribute("href")).toBe("#/add?read=1");
     unmount();
@@ -373,7 +607,7 @@ describe("HomeReadingLine (rt-74)", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("shows finished receipt on Home (omitting takenIn while passes shut) until closed", async () => {
+  it("shows finished receipt on Home (omitting takenIn while passes shut) without mo-appear until closed", async () => {
     const user = userEvent.setup();
     fakeServer({
       "/api/reading": {
@@ -388,11 +622,26 @@ describe("HomeReadingLine (rt-74)", () => {
     });
     render(<HomeReadingLine onSessionEnded={() => {}} />);
     const region = await screen.findByRole("region", { name: "Reading finished" });
+    expect(region.classList.contains("mo-appear")).toBe(false);
     expect(within(region).queryByText(/taken in|0 lines/i)).toBeNull();
     expect(within(region).getByRole("link", { name: "4 open questions" }).getAttribute("href")).toBe("#/waiting");
     expect(within(region).getByRole("link", { name: "11 facts with one source" }).getAttribute("href")).toBe("#/record?view=facts&sort=proof");
 
     await user.click(within(region).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("region", { name: "Reading finished" })).toBeNull();
+  });
+
+  it("never puts mo-appear on .athome in pass, limit, or stopped-error states", async () => {
+    for (const view of [
+      makeView({ state: "done", followOn: true, hasStarted: true, read: 4, left: 0 }),
+      makeView({ state: "limit", hasStarted: true, read: 2, left: 2, stopCode: "too_many" }),
+      makeView({ state: "stopped", byOwner: false, hasStarted: true, read: 2, left: 2, stopCode: "offline" }),
+    ]) {
+      fakeServer({ "/api/reading": { body: view } });
+      const { unmount } = render(<HomeReadingLine onSessionEnded={() => {}} />);
+      const region = await screen.findByRole("region", { name: "Reading your papers" });
+      expect(region.classList.contains("mo-appear")).toBe(false);
+      unmount();
+    }
   });
 });

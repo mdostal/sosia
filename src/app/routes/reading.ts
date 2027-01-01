@@ -259,7 +259,6 @@ export function readingView(db: DatabaseSync, home: string): ReadingView {
     saidKind.read += 1;
   }
 
-  const waitingIds = new Set(plan.waiting.map((w) => w.id));
   const readFreeDocs: DocRow[] = [];
   const openUnread: Array<{ doc: DocRow; identity: string; length: number }> = [];
   const knownIdentities = new Set<string>();
@@ -363,7 +362,7 @@ export function readingView(db: DatabaseSync, home: string): ReadingView {
     kindMap.get(k)!.notRead += 1;
   }
 
-  // Going list: waiting papers in exact plan order, followed by already-read free papers.
+  // Going list: unread waiting papers going to the model, in exact plan order.
   const goes: ReadingPaperItem[] = [];
   for (const w of plan.waiting) {
     const doc = docById.get(w.id);
@@ -373,15 +372,6 @@ export function readingView(db: DatabaseSync, home: string): ReadingView {
       name: doc.name,
       kind: kindOfDoc.get(doc.id) ?? "notes",
       read: false,
-    });
-  }
-  for (const doc of readFreeDocs) {
-    if (waitingIds.has(doc.id)) continue;
-    goes.push({
-      link: `sosia:document/${doc.id}`,
-      name: doc.name,
-      kind: kindOfDoc.get(doc.id) ?? "notes",
-      read: true,
     });
   }
 

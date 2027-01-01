@@ -50,12 +50,46 @@ test("before start: shows counts, certs without leaking held names, close versio
   await expect(section).toContainText("nadia-resume-short.txt");
   await expect(section).toContainText("Offered, not read. Close to nadia-resume-2025.txt, which is longer.");
 
+  // Intercept close-version single read with HTTP 200 { ok: false, error } -> D79 alert, never marked "Read"
+  await page.route("**/api/documents/*/read", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, error: { code: "no_model", message: "No model is chosen yet." } }),
+    }),
+  );
+  await section.getByRole("button", { name: "Read this one" }).click();
+  const closeAlert = section.locator("#under [role='alert']");
+  await expect(closeAlert).toBeVisible();
+  await expect(closeAlert).toContainText("No model is chosen yet.");
+  await expect(closeAlert).toContainText("Nothing was changed.");
+  await expect(closeAlert.getByRole("button", { name: /Try again/i })).toBeVisible();
+  await expect(section.locator("#under").getByRole("button", { name: "Read", exact: true })).toHaveCount(0);
+  await expect(section.locator("#under").getByRole("button", { name: "Read this one", exact: true })).toBeVisible();
+  await page.unroute("**/api/documents/*/read");
+
+  // Hold from Going: row stays mounted in place with "Let it go" focused, while card & Going count drop at once
   await section.getByRole("button", { name: /^Going/i }).click();
+  await expect(section.getByRole("button", { name: "Going (4)" })).toBeVisible();
   await section.getByRole("button", { name: "Hold this paper: glaze-notes.txt" }).click();
   await expect(section.getByRole("heading", { name: "Read 3 papers" })).toBeVisible();
+  await expect(section.getByRole("button", { name: "Going (3)" })).toBeVisible();
+  const letGoInGoing = section.locator("#under").getByRole("button", { name: "Let it go: glaze-notes.txt" });
+  await expect(letGoInGoing).toBeVisible();
+  await expect(letGoInGoing).toBeFocused();
 
+  // Switch to Held tab and release glaze-notes.txt (after 400ms per-paper hold cooldown):
+  // row stays mounted in place with "Hold this paper" focused
   await section.getByRole("button", { name: /^Held \(/i }).click();
   await expect(section).toContainText("held, not shown");
+  const releaseInHeld = section.locator("#under").getByRole("button", { name: "Let it go: glaze-notes.txt" });
+  await expect(releaseInHeld).toBeVisible();
+  await page.waitForTimeout(450);
+  await releaseInHeld.click();
+  const reholdInHeld = section.locator("#under").getByRole("button", { name: "Hold this paper: glaze-notes.txt" });
+  await expect(reholdInHeld).toBeVisible();
+  await expect(reholdInHeld).toBeFocused();
+  await expect(section.getByRole("heading", { name: "Read 4 papers" })).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(underHeading).toHaveCount(0);
@@ -78,16 +112,25 @@ test("keyboard flow: start -> Home status -> deep link back -> Stop -> Go on -> 
   await expect(stopBtn).toBeFocused();
   await expect(section.getByRole("progressbar")).toBeVisible();
 
-  // Leave Add for Home while reading runs: Home shows one-line status linking to #/add?read=1.
+  // Leave Add for Home while reading runs: Home shows one-line status linking to #/add?read=1 (without mo-appear).
   await openHome(page);
   const homeLine = page.getByRole("region", { name: "Reading your papers" });
   await expect(homeLine).toBeVisible();
+  await expect(homeLine).not.toHaveClass(/\bmo-appear\b/);
   const seeReading = homeLine.getByRole("link", { name: "See reading" });
   await expect(seeReading).toHaveAttribute("href", "#/add?read=1");
 
-  // Click See reading -> lands on Add with #read-now focused.
-  await seeReading.click();
-  await expect(section.locator("#read-now")).toBeFocused();
+  // Keyboard-activate See reading -> lands on Add with #read-now focused and visible focus ring.
+  await seeReading.focus();
+  await page.keyboard.press("Enter");
+  const readNow = section.locator("#read-now");
+  await expect(readNow).toBeFocused();
+  const focusRing = await readNow.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+  });
+  expect(focusRing.style).not.toBe("none");
+  expect(focusRing.width).toBeGreaterThanOrEqual(2);
 
   // Stop reading -> focus moves to Go on; Home hides status when stopped by owner.
   await section.getByRole("button", { name: "Stop" }).click();
@@ -98,18 +141,21 @@ test("keyboard flow: start -> Home status -> deep link back -> Stop -> Go on -> 
   await openHome(page);
   await expect(page.getByRole("region", { name: "Reading your papers" })).toHaveCount(0);
 
-  // Return to Add, press Go on -> finishes with receipt (passes shut: never "0 lines").
+  // Return to Add, press Go on -> finishes with receipt (passes shut: never "0 lines") and Going (0).
   await openAdd(page);
   await section.getByRole("button", { name: "Go on" }).click();
   await expect(section.getByRole("heading", { name: "All 4 papers are read" })).toBeVisible({ timeout: 15_000 });
   await expect(section).not.toContainText(/0 lines|taken in automatically/i);
   await expect(section.getByRole("link", { name: /open questions waiting for you/i })).toHaveAttribute("href", "#/waiting");
   await expect(section.getByRole("link", { name: /facts with one source so far/i })).toHaveAttribute("href", "#/record?view=facts&sort=proof");
+  await section.getByRole("button", { name: "Which papers are read" }).click();
+  await expect(section.getByRole("button", { name: "Going (0)" })).toBeVisible();
 
-  // Home shows finished receipt until closed, and stays closed on reload.
+  // Home shows finished receipt (without mo-appear) until closed, and stays closed on reload.
   await openHome(page);
   const doneLine = page.getByRole("region", { name: "Reading finished" });
   await expect(doneLine).toBeVisible();
+  await expect(doneLine).not.toHaveClass(/\bmo-appear\b/);
   await expect(doneLine).not.toContainText(/0 lines|taken in/i);
   await doneLine.getByRole("button", { name: "Close" }).click();
   await expect(doneLine).toHaveCount(0);
@@ -145,7 +191,8 @@ test("phone 390px: reading card above What is in, sticky Stop bar sits above bot
   expect(navBox).not.toBeNull();
   expect(stopBox!.y + stopBox!.height).toBeLessThanOrEqual(navBox!.y + 2);
 
-  // Stop so it doesn't keep polling while we check widths.
+  // Stop (after 400ms cooldown) so it doesn't keep polling while we check widths.
+  await page.waitForTimeout(450);
   await stopbar.getByRole("button", { name: "Stop" }).click();
   await expect(section.getByRole("heading", { name: /Stopped at paper/ })).toBeVisible();
 
@@ -161,6 +208,68 @@ test("phone 390px: reading card above What is in, sticky Stop bar sits above bot
   });
   const overflow200 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow200).toBeLessThanOrEqual(1);
+});
+
+test("all interactive buttons and links in .rp and .athome meet 44x44px touch targets at 1440px and 390px", async ({ page, serve }) => {
+  const url = await serve("reading");
+  await openWindow(page, url);
+
+  async function checkTargets(selector: string, label: string) {
+    const violations = await page.evaluate((sel) => {
+      const root = document.querySelector(sel);
+      if (!root) return [`missing root ${sel}`];
+      const bad: string[] = [];
+      for (const el of root.querySelectorAll<HTMLElement>("a, button")) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        if (rect.height < 43.5 || rect.width < 43.5) {
+          bad.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim()}" => ${Math.round(rect.width)}x${Math.round(rect.height)}`);
+        }
+      }
+      return bad;
+    }, selector);
+    expect(violations, `${label} touch target failures`).toEqual([]);
+  }
+
+  for (const vp of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(vp);
+    await openAdd(page);
+    const section = page.getByRole("region", { name: "Read my papers" });
+    await expect(section.getByRole("heading", { name: "Read 4 papers" })).toBeVisible();
+    await checkTargets(".rp", `Add .rp before list (${vp.width}px)`);
+
+    // Open #under and verify Going, Held, and Close versions links/buttons
+    await section.getByRole("button", { name: "See which papers" }).click();
+    await expect(section.getByRole("heading", { name: "Which papers are read" })).toBeVisible();
+    await checkTargets(".rp", `Add .rp Going tab (${vp.width}px)`);
+
+    await section.getByRole("button", { name: /^Held \(/i }).click();
+    await checkTargets(".rp", `Add .rp Held tab (${vp.width}px)`);
+
+    await section.getByRole("button", { name: /^Close versions/i }).click();
+    await checkTargets(".rp", `Add .rp Close versions tab (${vp.width}px)`);
+
+    await section.getByRole("button", { name: "Close list" }).click();
+  }
+
+  // Start reading, then check .athome on Home at both 1440px and 390px
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const section = page.getByRole("region", { name: "Read my papers" });
+  await section.getByRole("button", { name: "Read my papers" }).click();
+  await expect(section.getByRole("heading", { name: /Reading paper \d+ of 4/ })).toBeVisible();
+
+  await openHome(page);
+  await expect(page.getByRole("region", { name: "Reading your papers" })).toBeVisible();
+  for (const vp of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(vp);
+    await checkTargets(".athome", `Home .athome (${vp.width}px)`);
+  }
 });
 
 test("mirror mode shows mirror notice and no reading or holding controls", async ({ page, serve }) => {

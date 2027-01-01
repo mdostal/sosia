@@ -333,12 +333,22 @@ describe("reading routes (/api/reading, rt-74)", () => {
     expect(done.state).toBe("done");
     expect(done.left).toBe(0);
     expect(done.read).toBe(2);
+    expect(done.goes).toHaveLength(0);
     expect(done.held).toBe(1);
     expect(done.receipt.passesOpen).toBe(false);
     expect(done.receipt.takenIn).toBeNull();
     expect(typeof done.receipt.questions).toBe("number");
     expect(typeof done.receipt.oneSource).toBe("number");
     expect(JSON.stringify(done)).not.toContain("secret-private-note.txt");
+
+    // Adding 1 new paper after 2 are already read: Going (goes) lists ONLY the 1 unread paper, excluding already-read papers
+    addLookedDoc(home, "fresh-talk-notes.txt", "Talked about storage replication at Maple Conf.", "h-life-3");
+    const afterAdd = (await local("GET", "/api/reading", { key })).json as ReadingView;
+    expect(afterAdd.read).toBe(2);
+    expect(afterAdd.left).toBe(1);
+    expect(afterAdd.goes).toHaveLength(1);
+    expect(afterAdd.goes[0]!.name).toBe("fresh-talk-notes.txt");
+    expect(afterAdd.goes[0]!.read).toBe(false);
   });
 
   it("reports restarted: true after server restart resumes an interrupted reading", async () => {

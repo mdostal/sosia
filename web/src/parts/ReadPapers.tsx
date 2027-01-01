@@ -13,11 +13,13 @@ import {
 } from "react";
 
 import { ApiError, get, send, type ReadByModel } from "../api.ts";
-import type { ReadingStateAnswer, ReadingView } from "../api/reading.ts";
+import type { Hold } from "../api/papers.ts";
+import type { ReadingPaperItem, ReadingStateAnswer, ReadingView } from "../api/reading.ts";
 import { addOpenHref, addReadHref, recordHref } from "../route.ts";
 import { Shape } from "./Marks.tsx";
-import { docIdOf, PaperHoldButton, type PaperHoldStore } from "./PaperHold.tsx";
+import { docIdOf, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, type PaperHoldStore } from "./PaperHold.tsx";
 import {
+  HOLD_BACK,
   HOLD_LIST_FAILED_BODY,
   HOLD_LIST_FAILED_HEAD,
   HOLD_NONE,
@@ -133,6 +135,27 @@ function guardKeyRepeat(event: KeyboardEvent<HTMLButtonElement>): void {
   }
 }
 
+type ActionError = { action: "start" | "stop"; message: string };
+type PinnedGo = { item: ReadingPaperItem; afterLink: string | null };
+
+function mergePinnedGoes(goes: ReadingPaperItem[], pinned: PinnedGo[]): ReadingPaperItem[] {
+  if (pinned.length === 0) return goes;
+  const out = [...goes];
+  const seen = new Set(out.map((it) => it.link));
+  for (const { item, afterLink } of pinned) {
+    if (seen.has(item.link)) continue;
+    seen.add(item.link);
+    if (afterLink === null) {
+      out.unshift(item);
+    } else {
+      const idx = out.findIndex((it) => it.link === afterLink);
+      if (idx >= 0) out.splice(idx + 1, 0, item);
+      else out.push(item);
+    }
+  }
+  return out;
+}
+
 export interface ReadPapersProps {
   holds: PaperHoldStore;
   mirror: boolean;
@@ -158,11 +181,12 @@ export function ReadPapers({
 }: ReadPapersProps) {
   const [loaded, setLoaded] = useState<LoadState>({ state: "loading" });
   const [busyAction, setBusyAction] = useState<null | "start" | "stop">(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<ActionError | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [tab, setTab] = useState<ListTab>("goes");
   const [filter, setFilter] = useState("");
   const [pageCount, setPageCount] = useState(PAGE_SIZE);
+  const [pinnedGoes, setPinnedGoes] = useState<PinnedGo[]>([]);
   const [readingOne, setReadingOne] = useState<Record<string, "busy" | "done" | string>>({});
   const [stickyBar, setStickyBar] = useState(false);
   const [barStill, setBarStill] = useState(false);
@@ -177,6 +201,7 @@ export function ReadPapers({
   const listOpenerRef = useRef<HTMLElement | null>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const cooldownRef = useRef(0);
+  const dirtyHeldRef = useRef(false);
   const prevAllRef = useRef<number | null>(null);
   const lastAnnouncedKindRef = useRef<CardKind | null>(null);
   const lastAnnouncedTenthRef = useRef<number>(-1);
@@ -321,9 +346,10 @@ export function ReadPapers({
       onChanged();
     } catch (error) {
       if (ended(error)) return;
+      cooldownRef.current = 0;
       const msg = error instanceof ApiError && error.code !== "internal" ? error.message : READ_START_FAILED;
-      setActionError(msg);
-      announce("alert", msg);
+      setActionError({ action: "start", message: msg });
+      announce("alert", `${msg} Nothing was sent, and nothing was changed.`);
     } finally {
       setBusyAction(null);
     }
@@ -331,8 +357,9 @@ export function ReadPapers({
 
   const handleStop = async (event?: MouseEvent<HTMLButtonElement>) => {
     if (event && event.detail > 1) return;
-    if (busyAction) return;
-    cooldownRef.current = Date.now() + COOLDOWN_MS;
+    const now = Date.now();
+    if (busyAction || now < cooldownRef.current) return;
+    cooldownRef.current = now + COOLDOWN_MS;
     setBusyAction("stop");
     setActionError(null);
     try {
@@ -341,11 +368,23 @@ export function ReadPapers({
       await fetchReading();
     } catch (error) {
       if (ended(error)) return;
+      cooldownRef.current = 0;
       const msg = error instanceof ApiError && error.code !== "internal" ? error.message : READ_STOP_FAILED;
-      setActionError(msg);
-      announce("alert", msg);
+      setActionError({ action: "stop", message: msg });
+      announce("alert", `${msg} It is still reading. Nothing was changed.`);
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const switchTab = (nextTab: ListTab) => {
+    setTab(nextTab);
+    setFilter("");
+    setPageCount(PAGE_SIZE);
+    if (nextTab !== "goes") setPinnedGoes([]);
+    if (nextTab === "held" && dirtyHeldRef.current) {
+      dirtyHeldRef.current = false;
+      holds.refresh();
     }
   };
 
@@ -354,6 +393,11 @@ export function ReadPapers({
     setTab(nextTab);
     setFilter("");
     setPageCount(PAGE_SIZE);
+    setPinnedGoes([]);
+    if (nextTab === "held" && dirtyHeldRef.current) {
+      dirtyHeldRef.current = false;
+      holds.refresh();
+    }
     setListOpen(true);
     setTimeout(() => {
       listHeadingRef.current?.focus();
@@ -363,6 +407,7 @@ export function ReadPapers({
   const closeList = () => {
     setListOpen(false);
     setFilter("");
+    setPinnedGoes([]);
     setTimeout(() => {
       listOpenerRef.current?.focus();
       listOpenerRef.current = null;
@@ -381,12 +426,35 @@ export function ReadPapers({
     closeList();
   };
 
+  const handleToggleGoes = (item: ReadingPaperItem, afterLink: string | null, id: number, hold: Hold) => {
+    setPinnedGoes((prev) =>
+      prev.some((entry) => entry.item.link === item.link) ? prev : [...prev, { item, afterLink }],
+    );
+    dirtyHeldRef.current = true;
+    void holds.toggle(id, item.name, hold, "read-goes").then(() => {
+      void fetchReading();
+    });
+  };
+
+  const handleToggleHeld = (id: number, name: string, hold: Hold) => {
+    dirtyHeldRef.current = true;
+    void holds.toggle(id, name, hold, "read-held").then(() => {
+      void fetchReading();
+    });
+  };
+
   const handleReadOneClose = async (link: string, name: string) => {
     const id = docIdOf(link);
     if (id === null || readingOne[link] === "busy") return;
     setReadingOne((prev) => ({ ...prev, [link]: "busy" }));
     try {
-      await send<ReadByModel>("POST", `/api/documents/${id}/read`, {});
+      const res = await send<ReadByModel>("POST", `/api/documents/${id}/read`, {});
+      if (!res.ok) {
+        const msg = res.error?.message || `Sosia could not read ${name}.`;
+        setReadingOne((prev) => ({ ...prev, [link]: msg }));
+        announce("alert", `${msg} Nothing was changed.`);
+        return;
+      }
       setReadingOne((prev) => ({ ...prev, [link]: "done" }));
       announce("status", `Read ${name}.`);
       await fetchReading();
@@ -395,7 +463,7 @@ export function ReadPapers({
       if (ended(error)) return;
       const msg = error instanceof ApiError && error.code !== "internal" ? error.message : `Sosia could not read ${name}.`;
       setReadingOne((prev) => ({ ...prev, [link]: msg }));
-      announce("alert", msg);
+      announce("alert", `${msg} Nothing was changed.`);
     }
   };
 
@@ -415,11 +483,15 @@ export function ReadPapers({
       )}
 
       {loaded.state === "failed" && (
-        <div className="now">
+        <div className="now" role="alert">
           <h3 id="read-now" ref={cardHeadingRef} tabIndex={-1}>
-            {READ_LOAD_FAILED}
+            <Shape tone="no" /> {READ_LOAD_FAILED}
           </h3>
-          <p>{loaded.message !== READ_LOAD_FAILED ? loaded.message : "Nothing was sent."}</p>
+          <p>
+            {loaded.message !== READ_LOAD_FAILED
+              ? `${loaded.message} Nothing was sent. Nothing was changed.`
+              : "Nothing was sent. Nothing was changed."}
+          </p>
           <div className="do1">
             <button type="button" className="btn rp-btn-go mo-press" onClick={() => void fetchReading()}>
               Try again
@@ -471,11 +543,7 @@ export function ReadPapers({
                   type="button"
                   className="tab"
                   aria-pressed={tab === "goes"}
-                  onClick={() => {
-                    setTab("goes");
-                    setFilter("");
-                    setPageCount(PAGE_SIZE);
-                  }}
+                  onClick={() => switchTab("goes")}
                 >
                   Going ({currentView.goes.length.toLocaleString("en")})
                 </button>
@@ -483,11 +551,7 @@ export function ReadPapers({
                   type="button"
                   className="tab"
                   aria-pressed={tab === "held"}
-                  onClick={() => {
-                    setTab("held");
-                    setFilter("");
-                    setPageCount(PAGE_SIZE);
-                  }}
+                  onClick={() => switchTab("held")}
                 >
                   Held ({heldCount.toLocaleString("en")})
                 </button>
@@ -495,11 +559,7 @@ export function ReadPapers({
                   type="button"
                   className="tab"
                   aria-pressed={tab === "close"}
-                  onClick={() => {
-                    setTab("close");
-                    setFilter("");
-                    setPageCount(PAGE_SIZE);
-                  }}
+                  onClick={() => switchTab("close")}
                 >
                   Close versions ({currentView.closeVersions.length.toLocaleString("en")})
                 </button>
@@ -508,11 +568,7 @@ export function ReadPapers({
                     type="button"
                     className="tab"
                     aria-pressed={tab === "failed"}
-                    onClick={() => {
-                      setTab("failed");
-                      setFilter("");
-                      setPageCount(PAGE_SIZE);
-                    }}
+                    onClick={() => switchTab("failed")}
                   >
                     Could not be read ({currentView.failed.length.toLocaleString("en")})
                   </button>
@@ -523,6 +579,7 @@ export function ReadPapers({
                 view={currentView}
                 tab={tab}
                 holds={holds}
+                pinnedGoes={pinnedGoes}
                 mirror={mirror || currentView.mode === "mirror"}
                 filter={filter}
                 filterId={filterId}
@@ -538,9 +595,8 @@ export function ReadPapers({
                 onOpenPaper={onOpenPaper}
                 onReadOneClose={handleReadOneClose}
                 onRetryFailed={handleStart}
-                onAfterHoldChange={() => {
-                  void fetchReading();
-                }}
+                onToggleGoes={handleToggleGoes}
+                onToggleHeld={handleToggleHeld}
               />
             </div>
           )}
@@ -586,7 +642,7 @@ function ReadingCard({
   kind: CardKind;
   heldCount: number;
   busyAction: null | "start" | "stop";
-  actionError: string | null;
+  actionError: ActionError | null;
   barStill: boolean;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   startBtnRef: React.RefObject<HTMLButtonElement | null>;
@@ -679,15 +735,35 @@ function ReadingCard({
     </div>
   );
 
-  const renderActionError = () =>
-    actionError ? (
+  const renderActionError = () => {
+    if (!actionError) return null;
+    const isStart = actionError.action === "start";
+    const lead = isStart ? "The reading did not start." : "Not stopped.";
+    const fallback = isStart ? READ_START_FAILED : READ_STOP_FAILED;
+    const extra = actionError.message !== fallback ? `${actionError.message} ` : "";
+    const kept = isStart
+      ? "Nothing was sent, and nothing was changed."
+      : "It is still reading. Nothing was changed.";
+    return (
       <div className="nosave mo-appear" role="alert">
         <p>
           <Shape tone="no" />
-          <span>{actionError}</span>
+          <span>
+            <b>{lead}</b> {extra}
+            {kept}
+          </span>
         </p>
+        <button
+          type="button"
+          className="lk"
+          aria-disabled={busyAction !== null ? "true" : undefined}
+          onClick={isStart ? onStart : onStop}
+        >
+          Try again
+        </button>
       </div>
-    ) : null;
+    );
+  };
 
   return (
     <div className={`now${barStill ? " still" : ""}`}>
@@ -1121,6 +1197,7 @@ function PaperListBody({
   view,
   tab,
   holds,
+  pinnedGoes,
   mirror,
   filter,
   filterId,
@@ -1133,11 +1210,13 @@ function PaperListBody({
   onOpenPaper,
   onReadOneClose,
   onRetryFailed,
-  onAfterHoldChange,
+  onToggleGoes,
+  onToggleHeld,
 }: {
   view: ReadingView;
   tab: ListTab;
   holds: PaperHoldStore;
+  pinnedGoes: PinnedGo[];
   mirror: boolean;
   filter: string;
   filterId: string;
@@ -1150,7 +1229,8 @@ function PaperListBody({
   onOpenPaper: (link: string, trigger: HTMLElement | null) => void;
   onReadOneClose: (link: string, name: string) => void;
   onRetryFailed: (event?: MouseEvent<HTMLButtonElement>) => void;
-  onAfterHoldChange: () => void;
+  onToggleGoes: (item: ReadingPaperItem, afterLink: string | null, id: number, hold: Hold) => void;
+  onToggleHeld: (id: number, name: string, hold: Hold) => void;
 }) {
   const q = filter.trim().toLowerCase();
 
@@ -1197,6 +1277,8 @@ function PaperListBody({
             const id = docIdOf(item.link);
             const hold = holds.holdFor(item.link, { state: item.state, by: item.by, reason: item.reason });
             const now = holds.nowFor(item.link);
+            const loud = holds.loudFor(item.link, "read-held");
+            const isHeld = hold.state === "held";
             return (
               <li key={item.link} className="f">
                 <b>
@@ -1210,19 +1292,26 @@ function PaperListBody({
                     {item.name}
                   </a>
                 </b>
-                <span className="st soft sm">{holdWhy(hold.reason)}</span>
+                <span className={`st soft sm${loud && (now === "held" || now === "free") ? " mo-appear" : ""}`}>
+                  {isHeld ? holdWhy(hold.reason) : HOLD_BACK}
+                </span>
                 <span className="do">
                   {!mirror && id !== null && (
                     <PaperHoldButton
                       name={item.name}
                       hold={hold}
                       now={now}
-                      onPress={() => {
-                        void holds.toggle(id, item.name, hold, "held").then(onAfterHoldChange);
-                      }}
+                      onPress={() => onToggleHeld(id, item.name, hold)}
                     />
                   )}
                 </span>
+                {loud && now === "failed" && id !== null && (
+                  <PaperHoldNotSaved
+                    name={item.name}
+                    hold={hold}
+                    onRetry={() => onToggleHeld(id, item.name, hold)}
+                  />
+                )}
               </li>
             );
           })}
@@ -1244,7 +1333,7 @@ function PaperListBody({
   }
 
   if (tab === "goes") {
-    const allItems = view.goes;
+    const allItems = mergePinnedGoes(view.goes, pinnedGoes);
     if (allItems.length === 0) return <p className="soft">No papers in this list.</p>;
     const filtered = q ? allItems.filter((item) => item.name.toLowerCase().includes(q)) : allItems;
     const shown = filtered.slice(0, pageCount);
@@ -1269,6 +1358,9 @@ function PaperListBody({
             const id = docIdOf(item.link);
             const hold = holds.holdFor(item.link, { state: "free", by: "words", reason: null });
             const now = holds.nowFor(item.link);
+            const loud = holds.loudFor(item.link, "read-goes");
+            const fullIdx = allItems.findIndex((it) => it.link === item.link);
+            const afterLink = fullIdx > 0 ? allItems[fullIdx - 1]!.link : null;
             return (
               <li key={item.link} className="f">
                 <b>
@@ -1283,19 +1375,26 @@ function PaperListBody({
                   </a>{" "}
                   <small>{SOURCE_KIND_LABELS[item.kind]}</small>
                 </b>
-                <span className="st soft sm">{item.read ? "Read" : "Will be sent"}</span>
+                <PaperHoldStatusCell hold={hold} now={now} loud={loud}>
+                  <span className="soft sm">{item.read ? "Read" : "Will be sent"}</span>
+                </PaperHoldStatusCell>
                 <span className="do">
                   {!mirror && id !== null && (
                     <PaperHoldButton
                       name={item.name}
                       hold={hold}
                       now={now}
-                      onPress={() => {
-                        void holds.toggle(id, item.name, hold, "added").then(onAfterHoldChange);
-                      }}
+                      onPress={() => onToggleGoes(item, afterLink, id, hold)}
                     />
                   )}
                 </span>
+                {loud && now === "failed" && id !== null && (
+                  <PaperHoldNotSaved
+                    name={item.name}
+                    hold={hold}
+                    onRetry={() => onToggleGoes(item, afterLink, id, hold)}
+                  />
+                )}
               </li>
             );
           })}
@@ -1367,10 +1466,20 @@ function PaperListBody({
                 </span>
                 {st && st !== "busy" && st !== "done" && (
                   <div className="nosave" role="alert">
-                    <p>
+                    <p className="mo-appear">
                       <Shape tone="no" />
-                      <span>{st}</span>
+                      <span>
+                        {st} Nothing was changed.
+                      </span>
                     </p>
+                    <button
+                      type="button"
+                      className="lk"
+                      aria-label={`Try again: read ${item.name}`}
+                      onClick={() => onReadOneClose(item.link, item.name)}
+                    >
+                      Try again
+                    </button>
                   </div>
                 )}
               </li>
@@ -1534,7 +1643,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
   if (kind === "going") {
     const timeText = view.msPerPaper !== null ? readTimeLeft(view.msPerPaper * view.left) : null;
     return (
-      <div className="athome mo-appear" role="region" aria-label="Reading your papers">
+      <div className="athome" role="region" aria-label="Reading your papers">
         <p>
           Reading your papers — {done.toLocaleString("en")} of {all.toLocaleString("en")}
           {timeText ? ` (${timeText.toLowerCase()})` : ""}.
@@ -1546,7 +1655,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
 
   if (kind === "pass") {
     return (
-      <div className="athome mo-appear" role="region" aria-label="Reading your papers">
+      <div className="athome" role="region" aria-label="Reading your papers">
         <p>All {readPlural(view.read, "paper")} are read. Putting things in order.</p>
         <a href={href}>See reading</a>
       </div>
@@ -1555,7 +1664,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
 
   if (kind === "limit") {
     return (
-      <div className="athome needs mo-appear" role="region" aria-label="Reading your papers">
+      <div className="athome needs" role="region" aria-label="Reading your papers">
         <p>
           Waiting for {view.model?.who ?? "your model"} — {done.toLocaleString("en")} of {all.toLocaleString("en")} papers read.
         </p>
@@ -1566,7 +1675,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
 
   if (kind === "stopped-error") {
     return (
-      <div className="athome needs mo-appear" role="region" aria-label="Reading your papers">
+      <div className="athome needs" role="region" aria-label="Reading your papers">
         <p>
           {readStopHeading(view.stopCode, view.model?.who ?? null)} — {done.toLocaleString("en")} of {all.toLocaleString("en")} papers read.
         </p>
@@ -1579,7 +1688,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
     const sig = receiptKey(view);
     if (dismissedSig === sig) return null;
     return (
-      <div className={`athome${kind === "done-failed" ? " needs" : ""} mo-appear`} role="region" aria-label="Reading finished">
+      <div className={`athome${kind === "done-failed" ? " needs" : ""}`} role="region" aria-label="Reading finished">
         <p>
           Finished reading your papers:{" "}
           {view.receipt.passesOpen && view.receipt.takenIn !== null && (

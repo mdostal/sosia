@@ -124,7 +124,7 @@ export interface ReadingView extends ReadingStateAnswer {
   found: ReadingFound;
   receipt: ReadingReceipt;
   kinds: ReadingSourceKind[];
-  /** Non-held papers: waiting first in reading order, then already read. */
+  /** Non-held unread papers going to the model, in reading order. */
   goes: ReadingPaperItem[];
   /** Non-held close versions offered to read one by one if the owner wants. */
   closeVersions: ReadingCloseVersion[];
