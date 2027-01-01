@@ -14,7 +14,7 @@ import type { ReadingStateAnswer, ReadingView } from "../../web/src/api/reading.
 import { Session } from "../app/launch.ts";
 import { modelInfoFor } from "../app/routes/reading.ts";
 import { startServer, type AppServer } from "../app/server.ts";
-import type { TailscaleRunner } from "../app/tailscale.ts";
+import { frontDoorStandIn } from "./front-door-stand-in.ts";
 import { autoOverview, countTakenIn, keptLines, takeAgain, undoAuto } from "../auto-accept.ts";
 import { makeOwnTwin } from "../first-run.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
@@ -28,19 +28,6 @@ import { addDocument, sayYesToFact, write } from "../record.ts";
 const HOST = "example-box.example.test";
 const NOW = "2026-07-01T10:00:00.000Z";
 const AT = { now: NOW };
-
-function fakeTailscale(): TailscaleRunner {
-  const serve: { Web: Record<string, unknown>; TCP: Record<string, unknown> } = { Web: {}, TCP: {} };
-  const ok = (stdout = "") => ({ ok: true, stdout, stderr: "", code: 0 });
-  return async (args) => {
-    if (args[0] === "status") return ok(JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }));
-    if (args[1] === "status") return ok(JSON.stringify(serve));
-    const port = /--https=(\d+)/.exec(args.join(" "))![1]!;
-    serve.Web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
-    serve.TCP[port] = { HTTPS: true };
-    return ok();
-  };
-}
 
 interface Sent {
   key?: string;
@@ -116,11 +103,12 @@ async function launch(
   opts: { modelClient?: (setting: any) => ModelClient } = {},
 ) {
   const session = new Session();
+  const door = frontDoorStandIn(path.join(dir, "local-names"));
   server = await startServer({
     home,
     demoHome: path.join(dir, "demo"),
     session,
-    tailscale: fakeTailscale(),
+    ...door.options,
     ...(opts.modelClient ? { modelClient: opts.modelClient } : {}),
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -131,6 +119,7 @@ async function launch(
       const headers: Record<string, string> = {
         host,
         origin: `${scheme}://${host}`,
+        ...(host === HOST ? door.vouch() : {}),
         ...(sent.key ? { authorization: `Bearer ${sent.key}` } : {}),
         ...(payload === undefined
           ? {}

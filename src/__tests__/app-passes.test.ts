@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
-import type { TailscaleRunner } from "../app/tailscale.ts";
+import { frontDoorStandIn } from "./front-door-stand-in.ts";
 import * as autoAccept from "../auto-accept.ts";
 import { PASSES_OPEN } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
@@ -26,19 +26,6 @@ import { holdPaper } from "../paper-hold.ts";
 import { addDocument, refuse, sayYesToFact, suggest, write } from "../record.ts";
 
 const HOST = "example-passes.example.test";
-
-function fakeTailscale(): TailscaleRunner {
-  const serve: { Web: Record<string, unknown>; TCP: Record<string, unknown> } = { Web: {}, TCP: {} };
-  const ok = (stdout = "") => ({ ok: true, stdout, stderr: "", code: 0 });
-  return async (args) => {
-    if (args[0] === "status") return ok(JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }));
-    if (args[1] === "status") return ok(JSON.stringify(serve));
-    const port = /--https=(\d+)/.exec(args.join(" "))![1]!;
-    serve.Web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
-    serve.TCP[port] = { HTTPS: true };
-    return ok();
-  };
-}
 
 let dir: string;
 let server: AppServer | null = null;
@@ -75,11 +62,12 @@ async function started(opts: { mode?: "own" | "mirror"; passesOpen?: boolean; se
     }
   }
   const session = new Session();
+  const door = frontDoorStandIn(path.join(dir, "local-names"));
   server = await startServer({
     home,
     demoHome: path.join(dir, "demo"),
     session,
-    tailscale: fakeTailscale(),
+    ...door.options,
     ...(opts.passesOpen ? { passesOpen: true } : {}),
   });
   const port = server.port;
@@ -89,6 +77,7 @@ async function started(opts: { mode?: "own" | "mirror"; passesOpen?: boolean; se
       const headers = {
         host,
         origin: `${scheme}://${host}`,
+        ...(host === HOST ? door.vouch() : {}),
         ...(sent.key ? { authorization: `Bearer ${sent.key}` } : {}),
         ...(payload === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }),
       };

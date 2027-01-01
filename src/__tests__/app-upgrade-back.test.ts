@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
-import type { TailscaleRunner } from "../app/tailscale.ts";
+import { frontDoorStandIn } from "./front-door-stand-in.ts";
 import { makeBackup } from "../backup.ts";
 import { addSide, listSides, openChoices, publicAbout, setSourceSide } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
@@ -39,20 +39,6 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** A made-up tailscale that keeps what `serve` was told. */
-function fakeTailscale(): TailscaleRunner {
-  const serve: { Web: Record<string, unknown>; TCP: Record<string, unknown> } = { Web: {}, TCP: {} };
-  const ok = (stdout = "") => ({ ok: true, stdout, stderr: "", code: 0 });
-  return async (args) => {
-    if (args[0] === "status") return ok(JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }));
-    if (args[1] === "status") return ok(JSON.stringify(serve));
-    const port = /--https=(\d+)/.exec(args.join(" "))![1]!;
-    serve.Web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
-    serve.TCP[port] = { HTTPS: true };
-    return ok();
-  };
-}
-
 const run = (sql: string, name = "twin.db") => {
   const db = new DatabaseSync(path.join(home, name));
   try {
@@ -75,12 +61,13 @@ type Asker = (method: string, route: string, body?: unknown, key?: string) => Pr
 async function started(): Promise<{ here: Asker; there: Asker }> {
   const session = new Session();
   lastSessionKey = session.key;
-  server = await startServer({ home, demoHome: path.join(dir, "demo"), session, tailscale: fakeTailscale() });
+  const door = frontDoorStandIn(path.join(dir, "local-names"));
+  server = await startServer({ home, demoHome: path.join(dir, "demo"), session, ...door.options });
   const port = server.port;
   const asker = (host: string, scheme: string): Asker => (method, route, body, key = session.key) =>
     new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
-      const headers: Record<string, string> = { host, origin: `${scheme}://${host}`, ...(key ? { authorization: `Bearer ${key}` } : {}), ...(payload === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }) };
+      const headers: Record<string, string> = { host, origin: `${scheme}://${host}`, ...(host === HOST ? door.vouch() : {}), ...(key ? { authorization: `Bearer ${key}` } : {}), ...(payload === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }) };
       const req = http.request({ host: "127.0.0.1", port, method, path: route, headers, agent: false }, (res) => {
         let said = "";
         res.setEncoding("utf8");
