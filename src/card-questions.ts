@@ -96,6 +96,7 @@ interface QuestionUndo {
   oldNameFrom?: number | null;
   renamed?: true;
   aliasCountBefore?: number;
+  aliasCountAfter?: number;
   renamedFromAliasIndex?: number;
   refusedIds?: number[];
   setAsideIds?: number[];
@@ -1407,6 +1408,7 @@ export function answerQuestion(
                 }
                 undo.factId = nodeId;
                 undo.aliasCountBefore = prevAliases.length;
+                undo.aliasCountAfter = nextAliases.length;
                 undo.prevUpdatedAt = nodeRow.updated_at;
                 if (renamedFromAliasIndex !== undefined) undo.renamedFromAliasIndex = renamedFromAliasIndex;
                 const nextAttr = { ...attr, aliases: nextAliases };
@@ -1634,7 +1636,9 @@ export function takeBackAnswer(home: string, print: string, question: string, op
   write(home, (db) => {
     try {
       if (!hasQuestionAnswersTable(db)) throw new CardQuestionError("not_found", "No answer is stored for that question.");
-      const row = db.prepare("SELECT * FROM question_answers WHERE question = ?").get(question) as QuestionAnswerRow | undefined;
+      const row = db
+        .prepare("SELECT rowid, * FROM question_answers WHERE question = ?")
+        .get(question) as (QuestionAnswerRow & { rowid: number }) | undefined;
       if (!row) throw new CardQuestionError("not_found", "No answer is stored for that question.");
       if (!row.undo) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
 
@@ -1672,6 +1676,12 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           )
           .get(undo.factId, undo.seqBefore) as { id: number } | undefined;
         if (laterYes) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
+        const laterAnswer = db
+          .prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND about = ? AND rowid > ? LIMIT 1")
+          .get(`node:${undo.factId}`, row.rowid) as { 1: number } | undefined;
+        if (laterAnswer) {
           throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
         }
         if (undo.invalidatedFactId === undefined) {
@@ -1735,6 +1745,9 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         }
         const attr = parseAttr(nodeRow.attributes);
         const curAliases = Array.isArray(attr.aliases) ? attr.aliases.filter((a): a is string => typeof a === "string") : [];
+        if (undo.aliasCountAfter !== undefined && curAliases.length !== undo.aliasCountAfter) {
+          throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+        }
         let restoredName = nodeRow.name;
         let restoredKey = nodeRow.key;
         let didRename = false;

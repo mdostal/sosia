@@ -1018,4 +1018,52 @@ describe("PR #265 review blocker regressions", () => {
     expect(offered).toEqual([`node:${stay1}`, `node:${stay2}`]);
     expect(offered).not.toContain(`node:${strayId}`);
   });
+
+  it("refuses out-of-order undo of an earlier employer_spelling rename until a later rename on the same employer is taken back first, then restores cleanly in LIFO order", () => {
+    const pNode = paper("Worked at Gullwing Ferries.");
+    const empId = write(home, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, on);
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: `${pNode.link}#line=1`, passage: "Gullwing Ferries" }, on);
+      db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'fact')").run("Gullwing Ferries ", `sosia:fact/${emp.id}`);
+      return emp.id;
+    });
+
+    // Q1: rename Gullwing Ferries -> Gullwing Ferry Co
+    const sCo = role(paper().link, "Systems developer", "Gullwing Ferry Co", "2018", "2020");
+    const q1 = questionsFor(line("Gullwing Ferry Co", "Systems developer")).find((q) => q.kind === "employer_spelling")!;
+    expect(q1).toBeDefined();
+    const a1 = answerQuestion(home, { print: q1.print, question: q1.question, choice: `s${sCo}` }, AT);
+    expect(read((db) => getCareerNode(empId, { db }))!.name).toBe("Gullwing Ferry Co");
+
+    // Q2: rename Gullwing Ferry Co -> Gullwing Ferry Group
+    const sGroup = role(paper().link, "Lead developer", "Gullwing Ferry Group", "2020", "2022");
+    const q2 = questionsFor(line("Gullwing Ferry Group", "Lead developer")).find((q) => q.kind === "employer_spelling")!;
+    expect(q2).toBeDefined();
+    const a2 = answerQuestion(home, { print: q2.print, question: q2.question, choice: `s${sGroup}` }, AT);
+    const afterQ2 = read((db) => getCareerNode(empId, { db }))!;
+    expect(afterQ2.name).toBe("Gullwing Ferry Group");
+    expect(afterQ2.attributes.aliases).toEqual(["Gullwing Ferries", "Gullwing Ferry Co"]);
+
+    // Out-of-order takeBackAnswer(Q1) MUST be refused cleanly without touching name, aliases, or Q2.
+    expect(() => takeBackAnswer(home, a1.print, q1.question)).toThrow(CardQuestionError);
+    const stillQ2 = read((db) => getCareerNode(empId, { db }))!;
+    expect(stillQ2.name).toBe("Gullwing Ferry Group");
+    expect(stillQ2.attributes.aliases).toEqual(["Gullwing Ferries", "Gullwing Ferry Co"]);
+    expect(allAnswerRows()).toHaveLength(2);
+
+    // LIFO takeBackAnswer(Q2) then takeBackAnswer(Q1) restores everything cleanly.
+    takeBackAnswer(home, a2.print, q2.question);
+    const afterUndoQ2 = read((db) => getCareerNode(empId, { db }))!;
+    expect(afterUndoQ2.name).toBe("Gullwing Ferry Co");
+    expect(afterUndoQ2.key).toBe(careerNodeKey("employer", "Gullwing Ferry Co"));
+    expect(afterUndoQ2.attributes.aliases).toEqual(["Gullwing Ferries"]);
+
+    takeBackAnswer(home, a1.print, q1.question);
+    const afterUndoQ1 = read((db) => getCareerNode(empId, { db }))!;
+    expect(afterUndoQ1.name).toBe("Gullwing Ferries");
+    expect(afterUndoQ1.key).toBe(careerNodeKey("employer", "Gullwing Ferries"));
+    expect(afterUndoQ1.attributes.aliases).toBeUndefined();
+    expect(allAnswerRows()).toEqual([]);
+  });
 });
