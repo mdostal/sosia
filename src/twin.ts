@@ -329,12 +329,21 @@ export const PROOF_MEANS: Record<Proof, string> = { 0: "only mentioned", 1: "on 
 export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin: 1, document: 1, answer: 2, owner: 2, site: 3, repo: 3, test: 3 };
 
 const SKILL_KINDS = ["skill", "methodology", "concept"] as const;
-/** The skill under this name, a current one before a withdrawn one. One hidden from the side never stands before one it may see. */
-function findSkill(db: DatabaseSync, name: string, side?: SideOf): CareerNode | null {
+/** The skill under this name, a current one before a withdrawn one. One hidden from the side never stands before one it may see. Follows active joins to the kept fact. */
+function findSkill(db: DatabaseSync, name: string, side?: SideOf): { node: CareerNode; joinedFrom?: string } | null {
   const all = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
   const seen = side ? all.filter((node) => side(`sosia:fact/${node.id}`) !== "hidden") : all;
   const hits = seen.length ? seen : all;
-  return hits.find((node) => !node.invalidatedAt) ?? hits[0] ?? null;
+  const live = hits.find((node) => !node.invalidatedAt);
+  if (live) return { node: live };
+  const first = hits[0];
+  if (!first) return null;
+  const keptId = joinedInto(db, first.id);
+  if (keptId !== null) {
+    const kept = getCareerNode(keptId, { db });
+    if (kept) return { node: kept, joinedFrom: `sosia:fact/${first.id}` };
+  }
+  return { node: first };
 }
 
 type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner";
@@ -432,7 +441,9 @@ export function deniedFacts(db: DatabaseSync): Set<number> {
  * wording is left to the caller (the chat's is NOT_ON_FILE in model/for-model.ts).
  */
 export function prove(db: DatabaseSync, name: string, side?: SideOf) {
-  return proveNode(db, name, findSkill(db, name, side));
+  const found = findSkill(db, name, side);
+  const res = proveNode(db, name, found?.node ?? null);
+  return found?.joinedFrom && res.answer !== "unknown" ? { ...res, joinedFrom: found.joinedFrom } : res;
 }
 
 /** The same proof for an already-resolved identity, so a rename never changes an export link. */

@@ -7,11 +7,14 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { runAuto, undoAuto } from "../auto-accept.ts";
 import { makeBackup, restoreBackup } from "../backup.ts";
 import { answerQuestion, takeBackAnswer } from "../card-questions.ts";
 import { careerCards } from "../career-cards.ts";
+import { addSide, openChoices } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
+import { askForOthers, chooseSeen } from "../for-others.ts";
 import {
   addCareerEvidence,
   getCareerNode,
@@ -31,19 +34,22 @@ import { holdPaper, releasePaper } from "../paper-hold.ts";
 import {
   accept,
   addDocument,
+  DecisionError,
   MirrorError,
   noteProgram,
   sayNoToFact,
   sayNoToTie,
   suggest,
+  takeBack,
   write,
 } from "../record.ts";
+import { chooseSide, sideLimit } from "../sides.ts";
 import { skillsFor } from "../skills.ts";
-import { statesFor } from "../state.ts";
+import { edgesShown, statesFor } from "../state.ts";
 import { factIdentities, factMatches } from "../suggestion-identity.ts";
 import { refusalIndex, refusedAcross } from "../suggestion-refusals.ts";
-import { open } from "../twin.ts";
-import { accountedPieces } from "../untied.ts";
+import { open, prove, resumeFacts } from "../twin.ts";
+import { accountedPieces, trays } from "../untied.ts";
 import { addEdges, EDGE_DOORS, letAllSee, PASSAGE } from "./edge-doors.ts";
 
 let root: string;
@@ -681,5 +687,454 @@ describe("rt-84: joining two names that are one", () => {
     const cardOpen = afterRelease.cards.find((c) => c.employer === "Moorhen Press");
     const lineOpen = cardOpen?.lines.find((l) => l.fact?.id === keep.id);
     expect(lineOpen?.questions?.some((q) => q.kind === "dates")).toBe(true);
+  });
+
+  it("High 1: does not copy dates from a held drop onto unheld keep, and joinLook hides held employer edges instead of leaking suggestionEmployer", () => {
+    const emp = makeFact({ kind: "employer", name: "Osprey Yard", confirmed: true, docText: "Osprey Yard." });
+    const keep = makeFact({ kind: "role", name: "Hullwright", confirmed: true, docText: "Hullwright work." });
+    const heldDrop = makeFact({
+      kind: "role",
+      name: "Hull Wright",
+      validFrom: "2019",
+      validTo: "2021",
+      confirmed: false,
+      attributes: { suggestionEmployer: "Osprey Yard" },
+      docText: "Hull Wright at Osprey Yard 2019-2021.",
+    });
+    // Also attach a held employer edge on heldDrop (backed by heldDrop's held paper)
+    linkWithEvidence(heldDrop.id, emp.id, "role_at", heldDrop.docLink!, "Hull Wright at Osprey Yard.", { confirmed: false });
+    holdPaper(home, heldDrop.docId!);
+
+    // joinLook must NOT leak held employer via suggestionEmployer fallback or held dates
+    const look = read((db) => joinLook(db, keep.id, heldDrop.id));
+    expect(look.drop.employer).toBeNull();
+    expect(look.drop.from).toBeNull();
+    expect(look.drop.to).toBeNull();
+
+    // Also test an unheld drop whose ONLY employer edge is held, with suggestionEmployer attribute set
+    const unheldDropWithHeldEmp = makeFact({
+      kind: "role",
+      name: "Boat Builder",
+      confirmed: true,
+      attributes: { suggestionEmployer: "Osprey Yard" },
+      docText: "Boat Builder.",
+    });
+    linkWithEvidence(unheldDropWithHeldEmp.id, emp.id, "role_at", heldDrop.docLink!, "Boat Builder at Osprey Yard.", { confirmed: false });
+    const look2 = read((db) => joinLook(db, keep.id, unheldDropWithHeldEmp.id));
+    expect(look2.drop.employer).toBeNull();
+
+    // Joining heldDrop into keep must NOT copy 2019/2021 onto keep!
+    joinFacts(home, keep.id, heldDrop.id, { now: new Date(T1) });
+    read((db) => {
+      const opened = open(db, `sosia:fact/${keep.id}`);
+      expect(opened && "fact" in opened && opened.fact.node.validFrom).toBeNull();
+      expect(opened && "fact" in opened && opened.fact.node.validTo).toBeNull();
+    });
+  });
+
+  it("High 2: refuses joining a life:outside (or life:work) drop into a less-restricted keep, and openFor checks joinedFrom visibility/side", () => {
+    const keepSkill = makeFact({ kind: "skill", name: "Wood carving", confirmed: true, docText: "Wood carving at work." });
+    const outsideDrop = makeFact({
+      kind: "skill",
+      name: "WoodCarving",
+      confirmed: true,
+      attributes: { life: "outside" },
+      docText: "Secret hobby WoodCarving.",
+    });
+    const hobbyProj = makeFact({
+      kind: "project",
+      name: "Garden Bench",
+      confirmed: true,
+      attributes: { life: "outside" },
+      docText: "Garden Bench hobby.",
+    });
+    linkWithEvidence(hobbyProj.id, outsideDrop.id, "uses_skill", outsideDrop.docLink!, "Used WoodCarving on Garden Bench.", { confirmed: true });
+
+    // Refuses joining life:outside drop into unmarked keep (both joinLook and joinFacts)
+    const look = read((db) => joinLook(db, keepSkill.id, outsideDrop.id));
+    expect(look.refused).toMatch(/outside work/i);
+    expect(() => joinFacts(home, keepSkill.id, outsideDrop.id, { now: new Date(T1) })).toThrow(JoinError);
+
+    // Also refuses joining life:work drop into unmarked keep
+    const workDrop = makeFact({ kind: "skill", name: "WorkCarving", confirmed: true, attributes: { life: "work" }, docText: "WorkCarving." });
+    expect(read((db) => joinLook(db, keepSkill.id, workDrop.id)).refused).toMatch(/work/i);
+    expect(() => joinFacts(home, keepSkill.id, workDrop.id, { now: new Date(T1) })).toThrow(JoinError);
+
+    // Joining outside -> outside still succeeds, and stays hidden from Work / resumeFacts!
+    const keepOutside = makeFact({
+      kind: "skill",
+      name: "Carving wood",
+      confirmed: true,
+      attributes: { life: "outside" },
+      docText: "Hobby carving wood.",
+    });
+    const { join: outsideJoin } = joinFacts(home, keepOutside.id, outsideDrop.id, { now: new Date(T1) });
+    expect(outsideJoin).toBeGreaterThan(0);
+    read((db) => {
+      const res = resumeFacts(db, "Need Carving wood and WoodCarving");
+      expect(res.requirements).toEqual([]);
+      expect(res.facts.some((f) => f.link === `sosia:fact/${keepOutside.id}`)).toBe(false);
+    });
+
+    // openFor: private drop in choices.db must return none when opening sosia:fact/<drop>
+    const pubKeep = makeFact({ kind: "skill", name: "Rivet work", confirmed: true, docText: "Rivet work." });
+    const privDrop = makeFact({ kind: "skill", name: "RivetWork", confirmed: true, docText: "RivetWork." });
+    const choices = openChoices(home);
+    try {
+      read((db) => {
+        chooseSeen(db, choices, `sosia:fact/${privDrop.id}`, "private");
+      });
+      joinFacts(home, pubKeep.id, privDrop.id, { now: new Date(T1) });
+      const ans = read((db) => askForOthers(db, choices, { tool: "open", link: `sosia:fact/${privDrop.id}` }));
+      expect(ans).toEqual({ passages: [], described: [] });
+
+      // Off-side drop must also return none when opening sosia:fact/<drop> on another side
+      const workSide = addSide(choices, { name: "Work", tone: "plain" });
+      const hobbySide = addSide(choices, { name: "Hobby", tone: "plain" });
+      const projKeep = makeFact({ kind: "project", name: "Harbour Pier", confirmed: true, docText: "Harbour Pier." });
+      const projDrop = makeFact({ kind: "project", name: "Old Pier", confirmed: true, docText: "Old Pier." });
+      read((db) => {
+        chooseSeen(db, choices, `sosia:fact/${projKeep.id}`, "public");
+        chooseSeen(db, choices, `sosia:fact/${projDrop.id}`, "public");
+        chooseSide(db, choices, `sosia:fact/${projKeep.id}`, workSide.id);
+        chooseSide(db, choices, `sosia:fact/${projDrop.id}`, hobbySide.id);
+      });
+      joinFacts(home, projKeep.id, projDrop.id, { now: new Date(T1) });
+      const offSideAns = read((db) =>
+        askForOthers(db, choices, { tool: "open", link: `sosia:fact/${projDrop.id}` }, sideLimit(db, choices, workSide.id)),
+      );
+      expect(offSideAns).toEqual({ passages: [], described: [] });
+    } finally {
+      choices.close();
+    }
+  });
+
+  it("High 3 (3A, 3B, 3C, 3D): pre-join takeBack and undoAuto refuse against active joins, and undoJoin detects corrupted ev_edge / auto_accepts", async () => {
+    // 3A: pre-join fact yes that created drop (undo.node === null)
+    const keepA = makeFact({ kind: "skill", name: "Rope splice", confirmed: true, docText: "Rope splice." });
+    const docA = addDocument(home, { name: "splice-a.txt", text: "Used RopeSplice on deck." }, { now: T0 });
+    suggest(home, { source: docA.link, change: { do: "fact", kind: "skill", name: "RopeSplice" }, passage: "Used RopeSplice on deck." }, { now: T0 });
+    const sugCreateDrop = read((db) => Number((db.prepare("SELECT MAX(id) AS id FROM suggestions").get() as { id: number }).id));
+    accept(home, [sugCreateDrop], { now: T0 });
+    const dropAId = read((db) => Number((db.prepare("SELECT id FROM career_nodes WHERE name = 'RopeSplice'").get() as { id: number }).id));
+    const jA = joinFacts(home, keepA.id, dropAId, { now: new Date(T1) });
+
+    expect(() => takeBack(home, sugCreateDrop)).toThrow(DecisionError);
+    read((db) => {
+      expect(getCareerNode(dropAId, { db })).not.toBeNull();
+      expect(joinedInto(db, dropAId)).toBe(keepA.id);
+    });
+    // After undoJoin, takeBack succeeds cleanly!
+    undoJoin(home, jA.join, { now: new Date(T2) });
+    takeBack(home, sugCreateDrop);
+    expect(read((db) => getCareerNode(dropAId, { db }))).toBeNull();
+
+    // 3B: pre-join tie yes on drop
+    const projB = makeFact({ kind: "project", name: "Sloop Rig", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Sloop Rig." });
+    const keepB = makeFact({ kind: "skill", name: "Sail trim", confirmed: true, docText: "Sail trim." });
+    const dropB = makeFact({ kind: "skill", name: "SailTrim", confirmed: true, docText: "SailTrim." });
+    const docB = addDocument(home, { name: "trim-b.txt", text: "Used SailTrim on Sloop Rig." }, { now: T0 });
+    suggest(
+      home,
+      { source: docB.link, change: { do: "tie", kind: "skill", name: "SailTrim", to: { kind: "project", name: "Sloop Rig" } }, passage: "Used SailTrim on Sloop Rig." },
+      { now: T0 },
+    );
+    const sugTieDrop = read((db) => Number((db.prepare("SELECT MAX(id) AS id FROM suggestions").get() as { id: number }).id));
+    accept(home, [sugTieDrop], { now: T0 });
+    const jB = joinFacts(home, keepB.id, dropB.id, { now: new Date(T1) });
+
+    expect(() => takeBack(home, sugTieDrop)).toThrow(DecisionError);
+    // Undoing the join restores dropEdge, and then takeBack succeeds!
+    undoJoin(home, jB.join, { now: new Date(T2) });
+    takeBack(home, sugTieDrop);
+
+    // 3C: pre-join fact yes that confirmed existing drop (undo.node !== null)
+    const keepC = makeFact({ kind: "skill", name: "Pitch caulk", confirmed: true, docText: "Pitch caulk." });
+    const dropC = makeFact({ kind: "skill", name: "PitchCaulk", confirmed: false, docText: "PitchCaulk draft." });
+    const docC = addDocument(home, { name: "caulk-c.txt", text: "Confirmed PitchCaulk." }, { now: T0 });
+    suggest(home, { source: docC.link, change: { do: "fact", kind: "skill", name: "PitchCaulk" }, passage: "Confirmed PitchCaulk." }, { now: T0 });
+    const sugConfirmDrop = read((db) => Number((db.prepare("SELECT MAX(id) AS id FROM suggestions").get() as { id: number }).id));
+    accept(home, [sugConfirmDrop], { now: T0 });
+    const jC = joinFacts(home, keepC.id, dropC.id, { now: new Date(T1) });
+
+    expect(() => takeBack(home, sugConfirmDrop)).toThrow(DecisionError);
+    read((db) => {
+      // dropC must remain withdrawn!
+      expect(getCareerNode(dropC.id, { db })?.invalidatedAt).toBe(T1);
+    });
+    undoJoin(home, jC.join, { now: new Date(T2) });
+    takeBack(home, sugConfirmDrop);
+
+    // 3D: undoAuto on moved auto_accepts edge with made = 0 must keep line; corrupted ev_edge / auto_accepts must be caught by undoJoin
+    const projD = makeFact({ kind: "project", name: "Kettle Wharf", validFrom: "2020", validTo: "2022", confirmed: true, docText: "Kettle Wharf." });
+    const keepD = makeFact({ kind: "skill", name: "Iron rivets", confirmed: true, docText: "Iron rivets." });
+    const dropD = makeFact({ kind: "skill", name: "IronRivets", confirmed: true, docText: "IronRivets." });
+    const existingEdgeD = linkWithEvidence(projD.id, dropD.id, "uses_skill", dropD.docLink!, "Initial IronRivets on Kettle Wharf.", { confirmed: false });
+    const docD1 = addDocument(home, { name: "rivets-1.txt", text: "Used IronRivets on Kettle Wharf." }, { now: T0 });
+    const docD2 = addDocument(home, { name: "rivets-2.txt", text: "Applied IronRivets at Kettle Wharf." }, { now: T0 });
+    suggest(home, { source: docD1.link, change: { do: "tie", kind: "skill", name: "IronRivets", to: { kind: "project", name: "Kettle Wharf" } }, passage: "Used IronRivets on Kettle Wharf." }, { now: T0 });
+    suggest(home, { source: docD2.link, change: { do: "tie", kind: "skill", name: "IronRivets", to: { kind: "project", name: "Kettle Wharf" } }, passage: "Applied IronRivets at Kettle Wharf." }, { now: T0 });
+    const passD = await runAuto(home, { open: true, now: T0 });
+    expect(passD.taken).toBeGreaterThan(0);
+
+    const autoRowBefore = read((db) =>
+      db.prepare("SELECT id, made, added FROM auto_accepts WHERE target = ? AND state = 'active'").get(`edge:${existingEdgeD.edgeId}`) as
+        | { id: number; made: number; added: string }
+        | undefined,
+    );
+    expect(autoRowBefore).toBeDefined();
+    expect(autoRowBefore!.made).toBe(0);
+
+    const jD = joinFacts(home, keepD.id, dropD.id, { now: new Date(T1) });
+
+    // undoAuto on that moved line MUST refuse/keep it rather than deleting evidence and marking state='undone'!
+    const undoRes = await undoAuto(home, { line: autoRowBefore!.id }, { open: true, now: T2 });
+    expect(undoRes.undone).toEqual([]);
+    expect(undoRes.kept.length).toBe(1);
+    read((db) => {
+      const autoNow = db.prepare("SELECT state FROM auto_accepts WHERE id = ?").get(autoRowBefore!.id) as { state: string };
+      expect(autoNow.state).toBe("active");
+    });
+
+    // If auto_accepts state or ev_edge is corrupted directly, undoJoin MUST detect and refuse!
+    const movedAutoId = autoRowBefore!.id;
+    write(home, (db) => {
+      db.prepare("UPDATE auto_accepts SET state = 'undone' WHERE id = ?").run(movedAutoId);
+    });
+    expect(() => undoJoin(home, jD.join, { now: new Date(T2) })).toThrow(JoinError);
+    // Restore auto_accepts state, then delete one moved ev_edge -> undoJoin must also detect missing ev_edge!
+    const movedEvIds = JSON.parse(autoRowBefore!.added) as number[];
+    write(home, (db) => {
+      db.prepare("UPDATE auto_accepts SET state = 'active' WHERE id = ?").run(movedAutoId);
+      db.prepare("DELETE FROM career_evidence WHERE id = ?").run(movedEvIds[0]!);
+    });
+    expect(() => undoJoin(home, jD.join, { now: new Date(T2) })).toThrow(JoinError);
+  });
+
+  it("High 4 (4A & 4B): auto-created employer edge keeps taken_in after joinFacts and stays held when its backing papers are held", async () => {
+    const doc1 = addDocument(home, { name: "auto-emp-1.txt", text: "Worked as Crane Lead at Beacon Dock." }, { now: T0 });
+    const doc2 = addDocument(home, { name: "auto-emp-2.txt", text: "Served as Crane Lead at Beacon Dock." }, { now: T0 });
+    suggest(home, { source: doc1.link, change: { do: "fact", kind: "role", name: "Crane Lead", employer: "Beacon Dock" }, passage: "Worked as Crane Lead at Beacon Dock." }, { now: T0 });
+    suggest(home, { source: doc2.link, change: { do: "fact", kind: "role", name: "Crane Lead", employer: "Beacon Dock" }, passage: "Served as Crane Lead at Beacon Dock." }, { now: T0 });
+    const pass = await runAuto(home, { open: true, now: T0 });
+    expect(pass.taken).toBeGreaterThan(0);
+
+    const dropRole = read((db) => db.prepare("SELECT id FROM career_nodes WHERE kind = 'role' AND name = 'Crane Lead'").get() as { id: number });
+    const empEdgeBefore = read((db) =>
+      db.prepare("SELECT id, to_id FROM career_edges WHERE from_id = ? AND relation IN ('role_at', 'part_of') AND invalidated_at IS NULL").get(dropRole.id) as {
+        id: number;
+        to_id: number;
+      },
+    );
+    expect(read((db) => statesFor(db)({ edgeId: empEdgeBefore.id }))).toEqual({ state: "taken_in", takenIn: true });
+
+    // Employerless keep role
+    const keepRole = makeFact({ kind: "role", name: "Gantry Lead", confirmed: true, docText: "Gantry Lead duties." });
+    const { join } = joinFacts(home, keepRole.id, dropRole.id, { now: new Date(T1) });
+
+    const movedEdge = read((db) =>
+      db.prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation IN ('role_at', 'part_of') AND invalidated_at IS NULL").get(keepRole.id, empEdgeBefore.to_id) as {
+        id: number;
+      },
+    );
+    // 4A: moved employer edge stays taken_in (NOT waits!)
+    expect(read((db) => statesFor(db)({ edgeId: movedEdge.id }))).toEqual({ state: "taken_in", takenIn: true });
+
+    // 4B: when both backing papers are held, evidence-less auto-created employer edge stays held (NOT waits!)
+    holdPaper(home, doc1.id);
+    holdPaper(home, doc2.id);
+    read((db) => {
+      const states = statesFor(db);
+      expect(states({ edgeId: movedEdge.id })).toEqual({ state: "held", takenIn: false });
+      expect(edgesShown(db, "owner", undefined, states)(movedEdge.id)).toBe(false);
+    });
+
+    // Release and undoJoin -> restored edge on dropRole is taken_in again!
+    releasePaper(home, doc1.id);
+    releasePaper(home, doc2.id);
+    undoJoin(home, join, { now: new Date(T2) });
+    expect(read((db) => statesFor(db)({ edgeId: empEdgeBefore.id }))).toEqual({ state: "taken_in", takenIn: true });
+  });
+
+  it("Medium 5: forgetJoins updates st on weakened edge_new and transfers toAt/toSt when first ev_edge on shared edge is forgotten", () => {
+    // 5A: edge_new confirmed by docA (owner_confirmed=1) + docB (unconfirmed); forget docA weakens edge_new -> undoJoin still succeeds!
+    const docA = addDocument(home, { name: "med5-a.txt", text: "Used ChainHoist on Dock 1." }, { now: T0 });
+    const docB = addDocument(home, { name: "med5-b.txt", text: "ChainHoist serviced Dock 1." }, { now: T0 });
+    const proj = makeFact({ kind: "project", name: "Dock 1", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Dock 1." });
+    const keep = makeFact({ kind: "skill", name: "Chain hoist", confirmed: true, docText: "Chain hoist." });
+    const drop = makeFact({ kind: "skill", name: "ChainHoist", confirmed: true, docText: "ChainHoist." });
+
+    write(home, (db) => {
+      const at = { db, now: T0 };
+      const edge = linkCareerNodes({ fromId: proj.id, toId: drop.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, at);
+      addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: docA.link, passage: "Used ChainHoist on Dock 1.", ownerConfirmed: true }, at);
+      addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: docB.link, passage: "ChainHoist serviced Dock 1.", ownerConfirmed: false }, at);
+    });
+
+    const { join: jWeak } = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+    forget(home, docA.link, { now: T2 });
+    // After forgetting docA, moved edge_new dropped from owner_confirmed -> proposed; undoJoin must still succeed!
+    undoJoin(home, jWeak, { now: new Date(T3) });
+    read((db) => {
+      expect(getCareerNode(drop.id, { db })?.invalidatedAt).toBeNull();
+    });
+
+    // 5B: shared edge on keep receiving two ev_edge rows (ev1 from docC, ev2 from docD); forgetting docC must transfer toAt/toSt to ev2
+    const docC = addDocument(home, { name: "med5-c.txt", text: "WinchGear pull 1." }, { now: T0 });
+    const docD = addDocument(home, { name: "med5-d.txt", text: "WinchGear pull 2." }, { now: T0 });
+    const proj2 = makeFact({ kind: "project", name: "Dock 2", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Dock 2." });
+    const keep2 = makeFact({ kind: "skill", name: "Winch gear", confirmed: true, docText: "Winch gear." });
+    const drop2 = makeFact({ kind: "skill", name: "WinchGear", confirmed: true, docText: "WinchGear." });
+    const keepEdge = linkWithEvidence(proj2.id, keep2.id, "uses_skill", keep2.docLink!, "Winch gear at Dock 2.", { confirmed: true });
+    write(home, (db) => {
+      const at = { db, now: T0 };
+      const dropEdge = linkCareerNodes({ fromId: proj2.id, toId: drop2.id, relation: "uses_skill", confirmationState: "proposed" }, at);
+      addCareerEvidence({ edgeId: dropEdge.id }, { sourceKind: "document", source: docC.link, passage: "WinchGear pull 1." }, at);
+      addCareerEvidence({ edgeId: dropEdge.id }, { sourceKind: "document", source: docD.link, passage: "WinchGear pull 2." }, at);
+    });
+
+    const { join: jShared } = joinFacts(home, keep2.id, drop2.id, { now: new Date(T1) });
+    forget(home, docC.link, { now: T2 });
+    read((db) => {
+      const row = db.prepare("SELECT moved FROM joins WHERE id = ?").get(jShared) as { moved: string };
+      const entries = JSON.parse(row.moved) as Array<{ t: string; to?: number; toAt?: string; toSt?: number }>;
+      const surviving = entries.filter((e) => e.t === "ev_edge" && e.to === keepEdge.edgeId);
+      expect(surviving).toHaveLength(1);
+      expect(surviving[0]!.toAt).toBe(T0);
+      expect(surviving[0]!.toSt).toBe(2);
+    });
+    // And undoJoin still succeeds cleanly and restores ev2 back to drop2's edge!
+    undoJoin(home, jShared, { now: new Date(T3) });
+    read((db) => {
+      expect(getCareerNode(drop2.id, { db })?.invalidatedAt).toBeNull();
+    });
+  });
+
+  it("Medium 6: out-of-order undoJoin across two joins into same keep (A->C, B->C) with identical edge evidence refuses j1 until j2 is undone", () => {
+    const sharedDoc = addDocument(home, { name: "shared-loom.txt", text: "Used LoomTool on Loom Z." }, { now: T0 });
+    const loom = makeFact({ kind: "project", name: "Loom Z", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Loom Z." });
+    const a = makeFact({ kind: "skill", name: "LoomTool A", confirmed: true, docText: "LoomTool A." });
+    const b = makeFact({ kind: "skill", name: "LoomTool B", confirmed: true, docText: "LoomTool B." });
+    const c = makeFact({ kind: "skill", name: "Loom tool", confirmed: true, docText: "Loom tool." });
+
+    linkWithEvidence(loom.id, a.id, "uses_skill", sharedDoc.link, "Used LoomTool on Loom Z.", { confirmed: false });
+    linkWithEvidence(loom.id, b.id, "uses_skill", sharedDoc.link, "Used LoomTool on Loom Z.", { confirmed: false });
+
+    const j1 = joinFacts(home, c.id, a.id, { now: new Date(T1) });
+    const j2 = joinFacts(home, c.id, b.id, { now: new Date(T2) });
+
+    // Undoing j1 out of order MUST refuse so c doesn't lose its live tie while b is still joined!
+    expect(() => undoJoin(home, j1.join, { now: new Date(T3) })).toThrow(JoinError);
+
+    // Undoing j2 then j1 succeeds and restores both!
+    undoJoin(home, j2.join, { now: new Date(T3) });
+    undoJoin(home, j1.join, { now: new Date("2026-07-01T14:00:00.000Z") });
+    read((db) => {
+      const aLive = db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? AND to_id = ? AND invalidated_at IS NULL").get(loom.id, a.id);
+      const bLive = db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? AND to_id = ? AND invalidated_at IS NULL").get(loom.id, b.id);
+      expect(aLive).toBeDefined();
+      expect(bLive).toBeDefined();
+    });
+  });
+
+  it("Medium 7: existingWithdrawn check matches uses_skill/practiced_in pairs so denied ties are never revived", () => {
+    const loomW = makeFact({ kind: "project", name: "Loom W", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Loom W." });
+    const keep = makeFact({ kind: "skill", name: "Shuttle craft", confirmed: true, docText: "Shuttle craft." });
+    const drop = makeFact({ kind: "skill", name: "ShuttleCraft", confirmed: true, docText: "ShuttleCraft." });
+
+    // Keep has withdrawn practiced_in (keep -> loomW)
+    const deniedEdge = linkWithEvidence(keep.id, loomW.id, "practiced_in", keep.docLink!, "Shuttle craft practiced in Loom W.", { confirmed: false });
+    sayNoToTie(home, deniedEdge.edgeId, { now: T0 });
+
+    // Drop has live uses_skill (loomW -> drop)
+    linkWithEvidence(loomW.id, drop.id, "uses_skill", drop.docLink!, "Loom W uses ShuttleCraft.", { confirmed: false });
+
+    joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+
+    read((db) => {
+      const liveSkillEdge = db
+        .prepare(
+          `SELECT id FROM career_edges
+           WHERE ((from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?))
+             AND relation IN ('uses_skill', 'practiced_in')
+             AND invalidated_at IS NULL`,
+        )
+        .get(keep.id, loomW.id, loomW.id, keep.id);
+      expect(liveSkillEdge).toBeUndefined();
+    });
+  });
+
+  it("Medium 8: undoJoin does not re-index set-aside edge evidence into find_index", () => {
+    const proj = makeFact({ kind: "project", name: "Barge Yard", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Barge Yard." });
+    const keep = makeFact({ kind: "skill", name: "Oakum", confirmed: true, docText: "Oakum." });
+    const drop = makeFact({ kind: "skill", name: "OakumFiber", confirmed: true, docText: "OakumFiber." });
+    const asidePassage = "Unique aside passage qrt7712b on Barge Yard.";
+    const { evId } = linkWithEvidence(proj.id, drop.id, "uses_skill", drop.docLink!, asidePassage, { confirmed: false });
+    // Also add a standing evidence row so the edge itself stays live/shown
+    write(home, (db) => {
+      const edge = db.prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ?").get(proj.id, drop.id) as { id: number };
+      addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: proj.docLink!, passage: "Standing OakumFiber tie." }, { db, now: T0 });
+      db.prepare("INSERT INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, 1, ?)").run(evId, T0);
+      db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:evidence/${evId}`);
+    });
+
+    const beforeIndexed = read((db) => Boolean(db.prepare("SELECT 1 FROM find_index WHERE link = ?").get(`sosia:evidence/${evId}`)));
+    expect(beforeIndexed).toBe(false);
+
+    const { join } = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+    undoJoin(home, join, { now: new Date(T2) });
+
+    const afterIndexed = read((db) => Boolean(db.prepare("SELECT 1 FROM find_index WHERE link = ?").get(`sosia:evidence/${evId}`)));
+    expect(afterIndexed).toBe(false);
+  });
+
+  it("Low 2: prove(dropName) resolves joinedInto to keep (respecting private drop in proveFor), and waitingTiedNodeIds follows joinedInto", () => {
+    const keep = makeFact({ kind: "skill", name: "Press tools", confirmed: true, docText: "Press tools manual." });
+    const drop = makeFact({ kind: "skill", name: "PressTools", confirmed: true, docText: "PressTools logbook." });
+    joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+
+    // prove("PressTools") follows joinedInto to Press tools -> proven, NOT withdrawn!
+    read((db) => {
+      const proved = prove(db, "PressTools");
+      expect(proved.answer).toBe("proven");
+      expect("link" in proved && proved.link).toBe(`sosia:fact/${keep.id}`);
+      expect("joinedFrom" in proved && proved.joinedFrom).toBe(`sosia:fact/${drop.id}`);
+    });
+
+    // If drop was marked private in choices.db, askForOthers({ tool: "prove", skill: "PressTools" }) returns unknown without leaking keep!
+    const choices = openChoices(home);
+    try {
+      read((db) => {
+        chooseSeen(db, choices, `sosia:fact/${drop.id}`, "private");
+      });
+      const ans = read((db) => askForOthers(db, choices, { tool: "prove", skill: "PressTools" }));
+      expect(ans.answer).toMatchObject({ skill: "PressTools", answer: "unknown" });
+      expect(ans.passages).toEqual([]);
+    } finally {
+      choices.close();
+    }
+
+    // waitingTiedNodeIds: a waiting tie naming PressTools resolves through joinedInto to Press tools (keep)
+    const proj = makeFact({ kind: "project", name: "Timber Slip", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Timber Slip." });
+    const tieDoc = addDocument(home, { name: "waiting-tie.txt", text: "Used PressTools on Timber Slip." }, { now: T2 });
+    suggest(
+      home,
+      {
+        source: tieDoc.link,
+        change: { do: "tie", kind: "skill", name: "PressTools", to: { kind: "project", name: "Timber Slip" } },
+        passage: "Used PressTools on Timber Slip.",
+      },
+      { now: T2 },
+    );
+    read((db) => {
+      const t = trays(db);
+      // Because PressTools joined into Press tools, the waiting tie to Timber Slip resolves to Press tools
+      // so Press tools is NOT treated as untied (it leaves `untied` and stays accounted for in `undated`).
+      expect(t.untied.some((r) => r.link === `sosia:fact/${keep.id}`)).toBe(false);
+      expect(t.undated.some((r) => r.link === `sosia:fact/${keep.id}`)).toBe(true);
+      const acc = accountedPieces(db);
+      expect(acc.missing).toEqual([]);
+      expect(acc.doubleCounted).toEqual([]);
+    });
   });
 });

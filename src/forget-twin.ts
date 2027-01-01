@@ -535,6 +535,7 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
     }
 
     let changed = false;
+    const droppedSharedMeta = new Map<number, { toAt: unknown; toSt?: unknown }>();
     const next: Array<Record<string, unknown>> = [];
     for (const e of entries) {
       const t = e.t;
@@ -554,10 +555,13 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
           (typeof e.was === "number" && goneEdges.has(e.was)) ||
           (typeof e.to === "number" && goneEdges.has(e.to))
         ) {
+          if (typeof e.to === "number" && !goneEdges.has(e.to) && e.toAt !== undefined && !droppedSharedMeta.has(e.to)) {
+            droppedSharedMeta.set(e.to, { toAt: e.toAt, ...(e.toSt !== undefined ? { toSt: e.toSt } : {}) });
+          }
           changed = true;
           continue;
         }
-        if (typeof e.to === "number" && weakerEdges.has(e.to) && e.toSt !== 1) {
+        if (typeof e.to === "number" && e.toAt !== undefined && weakerEdges.has(e.to) && e.toSt !== 1) {
           changed = true;
           next.push({ ...e, toSt: 1 });
           continue;
@@ -568,10 +572,21 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
           changed = true;
           continue;
         }
+        if (typeof e.id === "number" && weakerEdges.has(e.id) && e.st !== 1) {
+          changed = true;
+          next.push({ ...e, st: 1 });
+          continue;
+        }
         next.push(e);
       } else if (t === "edge_drop") {
         if (typeof e.id === "number" && goneEdges.has(e.id)) {
           changed = true;
+          continue;
+        }
+        if (typeof e.to === "number" && goneEdges.has(e.to)) {
+          const { to: _to, ...rest } = e;
+          changed = true;
+          next.push(rest);
           continue;
         }
         next.push(e);
@@ -601,6 +616,22 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
         next.push(e);
       } else {
         next.push(e);
+      }
+    }
+    if (droppedSharedMeta.size) {
+      for (let i = 0; i < next.length; i += 1) {
+        const e = next[i]!;
+        if (e.t !== "ev_edge" || typeof e.to !== "number" || e.toAt !== undefined) continue;
+        const meta = droppedSharedMeta.get(e.to);
+        if (!meta) continue;
+        next[i] = {
+          ...e,
+          toAt: meta.toAt,
+          ...(meta.toSt !== undefined ? { toSt: weakerEdges.has(e.to) ? 1 : meta.toSt } : {}),
+        };
+        droppedSharedMeta.delete(e.to);
+        changed = true;
+        if (!droppedSharedMeta.size) break;
       }
     }
     if (changed) {

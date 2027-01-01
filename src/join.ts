@@ -19,6 +19,7 @@ import {
   type CareerNodeKind,
   type ConfirmationState,
 } from "./graph/index.ts";
+import { lifeOf } from "./graph/life.ts";
 import { firstDay, lastDay } from "./suggestion-identity.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { evidenceHolds, evidenceSetAside } from "./held.ts";
@@ -73,7 +74,7 @@ export interface JoinLook {
 export type MovedEntry =
   | { t: "meta"; seq: number; keepAt: string; keepYes: string | null; ans: number; auto: number; aside: number }
   | { t: "edge_new"; id: number; from: number; origin?: 1; st?: number }
-  | { t: "edge_drop"; id: number; at: string }
+  | { t: "edge_drop"; id: number; at: string; to?: number }
   | { t: "auto_edge"; id: number; was: number; to: number }
   | { t: "ev_edge"; id: number; was: number; to: number; toAt?: string; toSt?: number }
   | { t: "ev_node"; id: number; was: number }
@@ -217,6 +218,14 @@ function refusalReason(db: DatabaseSync, keepRow: RawNodeRow, dropRow: RawNodeRo
   if (keepDenied || dropDenied) {
     return "A denied fact cannot be joined";
   }
+  const keepLife = lifeOf(keepNode.attributes);
+  const dropLife = lifeOf(dropNode.attributes);
+  if (dropLife === "outside" && keepLife !== "outside") {
+    return "A fact marked outside work cannot be joined into one that is not marked outside work";
+  }
+  if (dropLife === "work" && keepLife !== "work") {
+    return "A fact marked work cannot be joined into one that is not marked work";
+  }
   if (keepRow.kind === "role") {
     const identities = factIdentities(db);
     const keepEmps = roleEmployerKeys(db, keepRow, identities.employerKeys);
@@ -228,6 +237,22 @@ function refusalReason(db: DatabaseSync, keepRow: RawNodeRow, dropRow: RawNodeRo
   return null;
 }
 
+function datesHeldForNode(
+  db: DatabaseSync,
+  nodeId: number,
+  holds: ReturnType<typeof sourceHolds>,
+  evHolds: ReturnType<typeof evidenceHolds>,
+  aside: ReadonlySet<number>,
+  states: ReturnType<typeof statesFor>,
+): boolean {
+  if (states({ nodeId }).state === "held") return true;
+  const evRows = db
+    .prepare("SELECT id, source, source_kind, stance FROM career_evidence WHERE target = ?")
+    .all(`node:${nodeId}`) as Array<{ id: number; source: string; source_kind: string; stance: string | null }>;
+  const sourcePieces = evRows.filter((ev) => !aside.has(Number(ev.id)) && ev.stance !== "denies" && !isOwnerSelfEvidence(ev));
+  return sourcePieces.length > 0 && !sourcePieces.some((ev) => evHolds(ev) === null && holds(ev.source) === null);
+}
+
 function buildSide(
   db: DatabaseSync,
   row: RawNodeRow,
@@ -237,8 +262,10 @@ function buildSide(
   evHolds: ReturnType<typeof evidenceHolds>,
   aside: ReadonlySet<number>,
   sourceKey: ReturnType<typeof sourceKeyOf>,
+  states: ReturnType<typeof statesFor>,
 ): { side: Side; visibleEdges: Array<{ id: number; from_id: number; to_id: number; relation: string; other_id: number; other_name: string; other_kind: CareerNodeKind }> } {
-  const { from, to } = datesOfRow(row, several);
+  const rowDatesHeld = datesHeldForNode(db, row.id, holds, evHolds, aside, states);
+  const { from, to } = rowDatesHeld ? { from: null, to: null } : datesOfRow(row, several);
   const edgeRows = db
     .prepare(
       `SELECT e.id, e.from_id, e.to_id, e.relation,
@@ -261,6 +288,9 @@ function buildSide(
     other_kind: CareerNodeKind;
   }>;
   const visibleEdges = edgeRows.filter((e) => shows(Number(e.id)));
+  const hasHiddenEmployerEdge = edgeRows.some(
+    (e) => e.from_id === row.id && (e.relation === "role_at" || e.relation === "part_of") && e.other_kind === "employer" && !shows(Number(e.id)),
+  );
 
   let employer: string | null = null;
   for (const e of visibleEdges) {
@@ -269,7 +299,7 @@ function buildSide(
       break;
     }
   }
-  if (!employer && (row.kind === "role" || row.kind === "project" || row.kind === "outcome")) {
+  if (!employer && !hasHiddenEmployerEdge && !rowDatesHeld && (row.kind === "role" || row.kind === "project" || row.kind === "outcome")) {
     const attr = parseAttr(row.attributes);
     if (typeof attr.suggestionEmployer === "string" && attr.suggestionEmployer.trim()) {
       employer = attr.suggestionEmployer.trim();
@@ -323,8 +353,8 @@ export function joinLook(db: DatabaseSync, keep: number, drop: number): JoinLook
   const sourceKey = sourceKeyOf(db);
   const several = severalEmployers(db);
 
-  const keepBuilt = buildSide(db, keepRow, several, shows, holds, evHolds, aside, sourceKey);
-  const dropBuilt = buildSide(db, dropRow, several, shows, holds, evHolds, aside, sourceKey);
+  const keepBuilt = buildSide(db, keepRow, several, shows, holds, evHolds, aside, sourceKey, states);
+  const dropBuilt = buildSide(db, dropRow, several, shows, holds, evHolds, aside, sourceKey, states);
   const refused = refusalReason(db, keepRow, dropRow, keepNode, dropNode);
 
   let doubled = 0;
@@ -390,6 +420,41 @@ function findLiveMatchingEdge(
     .get(newFrom, newTo, relation) as RawEdgeRow | undefined;
 }
 
+/** Finds a withdrawn edge on `keep` matching the edge `E` moved from `drop` to `(newFrom, newTo)` (including skill pairs and employer edges). */
+function findWithdrawnMatchingEdge(
+  db: DatabaseSync,
+  keep: number,
+  newFrom: number,
+  newTo: number,
+  relation: CareerEdgeRelation,
+  isEmployerEdge: boolean,
+): { id: number } | undefined {
+  if (isSkillPair(relation)) {
+    const other = newFrom === keep ? newTo : newFrom;
+    return db
+      .prepare(
+        `SELECT id FROM career_edges
+         WHERE ((from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?))
+           AND relation IN ('uses_skill', 'practiced_in')
+           AND invalidated_at IS NOT NULL
+         LIMIT 1`,
+      )
+      .get(keep, other, other, keep) as { id: number } | undefined;
+  }
+  if (isEmployerEdge) {
+    return db
+      .prepare(
+        `SELECT id FROM career_edges
+         WHERE from_id = ? AND to_id = ? AND relation IN ('role_at', 'part_of') AND invalidated_at IS NOT NULL
+         LIMIT 1`,
+      )
+      .get(newFrom, newTo) as { id: number } | undefined;
+  }
+  return db
+    .prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ? AND invalidated_at IS NOT NULL LIMIT 1")
+    .get(newFrom, newTo, relation) as { id: number } | undefined;
+}
+
 /**
  * Joins `drop` into `keep` in one atomic `write()`.
  * Moves edges, evidence, versions and facets to `keep`, fills missing dates on `keep`,
@@ -422,9 +487,14 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
       aside: maxRowId(db, "evidence_set_aside"),
     });
 
+    const holds = sourceHolds(db);
+    const evHolds = evidenceHolds(db, holds);
+    const aside = evidenceSetAside(db);
+    const states = statesFor(db, holds);
+    const dropDatesHeld = datesHeldForNode(db, drop, holds, evHolds, aside, states);
     const several = severalEmployers(db);
     const keepDates = datesOfRow(keepRow, several);
-    const dropDates = datesOfRow(dropRow, several);
+    const dropDates = dropDatesHeld ? { from: null, to: null } : datesOfRow(dropRow, several);
 
     const hasEvidenceAt = db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND source = ? AND passage = ? LIMIT 1");
     const moveEvidence = db.prepare("UPDATE career_evidence SET target = ? WHERE id = ?");
@@ -487,14 +557,12 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
           recordedTargetMeta = true;
         }
         invalidateCareerEdge(edge.id, { db, now });
-        moved.push({ t: "edge_drop", id: edge.id, at: edge.updated_at });
+        moved.push({ t: "edge_drop", id: edge.id, at: edge.updated_at, to: existingLive.id });
         continue;
       }
 
       // Never revive a previously withdrawn edge on `keep`, and never write a second live employer edge for one fact.
-      const existingWithdrawn = db
-        .prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ? AND invalidated_at IS NOT NULL LIMIT 1")
-        .get(newFrom, newTo, edge.relation) as { id: number } | undefined;
+      const existingWithdrawn = findWithdrawnMatchingEdge(db, keep, newFrom, newTo, edge.relation, isEmployerEdge);
       const otherLiveEmployer = isEmployerEdge
         ? (liveEmployerOnStmt.all(newFrom) as Array<{ id: number; to_id: number }>).some((e) => Number(e.to_id) !== newTo)
         : false;
@@ -682,6 +750,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       const touches = laterMoved.some(
         (e) =>
           (e.t === "ev_edge" && createdEdgeIds.has(e.to)) ||
+          (e.t === "edge_drop" && e.to !== undefined && createdEdgeIds.has(e.to)) ||
           (e.t === "ev_ver" && movedVersionIds.has(e.to)) ||
           (e.t === "dates" && later.keep_id === keepId && datesEntry !== undefined),
       );
@@ -787,8 +856,38 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
     const autoEdgeCheckStmt = hasTable(db, "auto_accepts")
       ? db.prepare("SELECT id FROM auto_accepts WHERE state = 'active' AND target = ?")
       : null;
+    const evTargetStmt = db.prepare("SELECT target FROM career_evidence WHERE id = ?");
+    const autoRowCheckStmt = hasTable(db, "auto_accepts")
+      ? db.prepare("SELECT target, state FROM auto_accepts WHERE id = ?")
+      : null;
 
     for (const entry of moved) {
+      if (entry.t === "ev_edge") {
+        const curEv = evTargetStmt.get(entry.id) as { target: string } | undefined;
+        if (!curEv || curEv.target !== `edge:${entry.to}`) {
+          throw new JoinError("refused", "A later change altered evidence that moved; take that one back first");
+        }
+      } else if (entry.t === "ev_node") {
+        const curEv = evTargetStmt.get(entry.id) as { target: string } | undefined;
+        if (!curEv || curEv.target !== `node:${keepId}`) {
+          throw new JoinError("refused", "A later change altered evidence that moved; take that one back first");
+        }
+      } else if (entry.t === "ev_ver") {
+        const curEv = evTargetStmt.get(entry.id) as { target: string } | undefined;
+        if (!curEv || curEv.target !== `version:${entry.to}`) {
+          throw new JoinError("refused", "A later change altered evidence that moved; take that one back first");
+        }
+      } else if (entry.t === "auto_edge" && autoRowCheckStmt) {
+        const curAuto = autoRowCheckStmt.get(entry.id) as { target: string; state: string } | undefined;
+        if (!curAuto || curAuto.state !== "active" || curAuto.target !== `edge:${entry.to}`) {
+          throw new JoinError("refused", "A later change altered an automatic acceptance that moved; take that one back first");
+        }
+      } else if (entry.t === "edge_drop") {
+        const curDrop = edgeCheckStmt.get(entry.id) as { invalidated_at: string | null } | undefined;
+        if (!curDrop || curDrop.invalidated_at === null) {
+          throw new JoinError("refused", "A later change altered a withdrawn tie from this join; take that one back first");
+        }
+      }
       if (entry.t === "edge_new") {
         const cur = edgeCheckStmt.get(entry.id) as
           | { id: number; confirmation_state: ConfirmationState; invalidated_at: string | null; updated_at: string }
@@ -914,21 +1013,26 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       }
     }
 
-    // Restore find_index for `keep`, `drop`, and unheld evidence of un-withdrawn edges.
+    // Restore find_index for `keep`, `drop`, and unheld, non-set-aside evidence of shown un-withdrawn edges.
     reindexFact(db, keepId, []);
     reindexFact(db, dropId, []);
     if (restoredEdgeIds.length) {
       const holds = evidenceHolds(db);
+      const aside = evidenceSetAside(db);
+      const shows = edgesShown(db, "owner");
       const targets = restoredEdgeIds.map((id) => `edge:${id}`);
       const edgeEvs = db
-        .prepare("SELECT id, source, passage FROM career_evidence WHERE target IN (SELECT value FROM json_each(?)) ORDER BY id")
-        .all(JSON.stringify(targets)) as Array<{ id: number; source: string; passage: string }>;
+        .prepare("SELECT id, target, source, passage FROM career_evidence WHERE target IN (SELECT value FROM json_each(?)) ORDER BY id")
+        .all(JSON.stringify(targets)) as Array<{ id: number; target: string; source: string; passage: string }>;
       if (edgeEvs.length) {
         const links = edgeEvs.map((ev) => `sosia:evidence/${ev.id}`);
         db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(links));
         const ins = db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'evidence')");
         for (const ev of edgeEvs) {
-          if (holds(ev) === null) ins.run(ev.passage, `sosia:evidence/${ev.id}`);
+          const edgeId = Number(ev.target.slice(5));
+          if (holds(ev) === null && !aside.has(Number(ev.id)) && shows(edgeId)) {
+            ins.run(ev.passage, `sosia:evidence/${ev.id}`);
+          }
         }
       }
     }

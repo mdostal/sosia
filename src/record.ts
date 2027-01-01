@@ -1972,9 +1972,74 @@ function putBack(db: DatabaseSync, table: string, row: Row): void {
   db.prepare(`INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => row[c] ?? null));
 }
 
+interface ActiveJoinRow {
+  id: number;
+  keep_id: number;
+  drop_id: number;
+  moved: string;
+}
+
+interface JoinMovedEntryLike {
+  t?: string;
+  id?: number;
+  from?: number;
+  was?: number;
+  to?: number;
+  seq?: number;
+  auto?: number;
+}
+
+function readActiveJoins(db: DatabaseSync): Array<{ id: number; keepId: number; dropId: number; seq: number; auto: number; moved: JoinMovedEntryLike[] }> {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get()) return [];
+  const rows = db.prepare("SELECT id, keep_id, drop_id, moved FROM joins WHERE undone_at IS NULL ORDER BY id").all() as unknown as ActiveJoinRow[];
+  return rows.map((row) => {
+    let moved: JoinMovedEntryLike[] = [];
+    try {
+      const parsed = JSON.parse(row.moved) as unknown;
+      if (Array.isArray(parsed)) moved = parsed as JoinMovedEntryLike[];
+    } catch {
+      moved = [];
+    }
+    const meta = moved.find((e) => e.t === "meta");
+    return {
+      id: Number(row.id),
+      keepId: Number(row.keep_id),
+      dropId: Number(row.drop_id),
+      seq: typeof meta?.seq === "number" ? meta.seq : 0,
+      auto: typeof meta?.auto === "number" ? meta.auto : 0,
+      moved,
+    };
+  });
+}
+
+function joinTouchingEdge(
+  joins: ReturnType<typeof readActiveJoins>,
+  edgeId: number,
+  seq: number,
+  ends?: { fromId?: number; toId?: number },
+): number | null {
+  for (const join of joins) {
+    if (ends && (join.dropId === ends.fromId || join.dropId === ends.toId)) return join.id;
+    const preJoin = seq <= join.seq;
+    for (const e of join.moved) {
+      if ((e.t === "edge_drop" && e.id === edgeId) || (e.t === "edge_new" && e.from === edgeId) || (e.t === "ev_edge" && e.was === edgeId)) {
+        return join.id;
+      }
+      if (preJoin && ((e.t === "edge_new" && e.id === edgeId) || (e.t === "ev_edge" && e.to === edgeId) || (e.t === "edge_drop" && e.to === edgeId))) {
+        return join.id;
+      }
+    }
+  }
+  return null;
+}
+
 /** Takes a yes to a tie back: restores the edge and its evidence to the row, and puts the tie back to waiting. */
 function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: EdgeUndo }, press?: string, now?: string): void {
   const { edge } = undo;
+  const activeJoin = joinTouchingEdge(readActiveJoins(db), edge.id, undo.seq, { fromId: edge.fromId, toId: edge.toId });
+  if (activeJoin !== null) {
+    throw new DecisionError("decided", `A later join (join ${activeJoin}) rests on this tie; undo that join first`);
+  }
   const later = db
     .prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.edge.id') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1")
     .get(row.id, edge.id, undo.seq) as { id: number } | undefined;
@@ -2049,6 +2114,23 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
     }
     const nodeId = undo.nodeId;
     if (nodeId === undefined) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
+    const activeJoins = readActiveJoins(db);
+    if (activeJoins.length) {
+      for (const join of activeJoins) {
+        if (join.dropId === nodeId || (join.keepId === nodeId && (undo.seq <= join.seq || (!undo.node && !undo.facet)))) {
+          throw new DecisionError("decided", `A later join (join ${join.id}) rests on this fact; undo that join first`);
+        }
+        if (undo.madeEmployer && (join.dropId === undo.madeEmployer.id || (join.keepId === undo.madeEmployer.id && undo.seq <= join.seq))) {
+          throw new DecisionError("decided", `A later join (join ${join.id}) rests on this fact; undo that join first`);
+        }
+      }
+      for (const empEdge of undo.employerEdges ?? []) {
+        const hit = joinTouchingEdge(activeJoins, empEdge.id, undo.seq);
+        if (hit !== null) {
+          throw new DecisionError("decided", `A later join (join ${hit}) rests on this fact; undo that join first`);
+        }
+      }
+    }
     const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, nodeId, undo.seq) as { id: number } | undefined;
     if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
 
@@ -2750,7 +2832,7 @@ function isUnworkedAutoEmployerEdge(
       made: srcAccepts.some((r) => r.made === 1),
       added: srcAccepts.flatMap((r) => JSON.parse(r.added) as number[]),
     },
-    { suggestionRows: srcSugRows, allowAutoEdges: true, allowAutoEmployerEdges: false },
+    { suggestionRows: srcSugRows, allowAutoEdges: true, allowAutoEmployerEdges: false, acceptIds: srcAccepts.map((r) => Number(r.id)) },
   );
   return srcReason === null;
 }
@@ -2762,9 +2844,32 @@ function isUnworkedAutoEmployerEdge(
 export function workedOnSince(
   db: DatabaseSync,
   took: TookIn,
-  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean; allowAutoEmployerEdges?: boolean } = {},
+  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean; allowAutoEmployerEdges?: boolean; acceptIds?: readonly number[] } = {},
 ): string | null {
+  const activeJoins = readActiveJoins(db);
+  const acceptIds = opts.acceptIds;
   if ("edge" in took) {
+    if (activeJoins.length) {
+      const addedSet = new Set(took.added);
+      for (const join of activeJoins) {
+        const preJoin = acceptIds ? acceptIds.some((aid) => aid <= join.auto) : false;
+        for (const e of join.moved) {
+          if (e.t === "edge_drop" && e.id === took.edge) return "joined with another fact; undo the join first";
+          if (e.t === "auto_edge" && e.to === took.edge && (!acceptIds || (typeof e.id === "number" && acceptIds.includes(e.id)))) {
+            return "joined with another fact; undo the join first";
+          }
+          if (e.t === "ev_edge" && e.to === took.edge && typeof e.id === "number" && addedSet.has(e.id)) {
+            return "joined with another fact; undo the join first";
+          }
+          if (
+            (took.made || preJoin) &&
+            ((e.t === "edge_new" && e.id === took.edge) || (e.t === "ev_edge" && e.to === took.edge) || (e.t === "edge_drop" && e.to === took.edge))
+          ) {
+            return "joined with another fact; undo the join first";
+          }
+        }
+      }
+    }
     const edge = db.prepare("SELECT confirmation_state, invalidated_at FROM career_edges WHERE id = ?").get(took.edge) as { confirmation_state: string; invalidated_at: string | null } | undefined;
     if (!edge) return null;
     if (
@@ -2779,6 +2884,19 @@ export function workedOnSince(
       .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?))")
       .get(`edge:${took.edge}`, JSON.stringify(took.added));
     return more ? "something was added to it since" : null;
+  }
+  if (activeJoins.length) {
+    const addedSet = new Set(took.added);
+    for (const join of activeJoins) {
+      const preJoin = acceptIds ? acceptIds.some((aid) => aid <= join.auto) : false;
+      if (join.dropId === took.fact) return "joined with another fact; undo the join first";
+      if (join.keepId === took.fact) {
+        if (took.made || preJoin) return "joined with another fact; undo the join first";
+        if (join.moved.some((e) => e.t === "ev_node" && typeof e.id === "number" && addedSet.has(e.id))) {
+          return "joined with another fact; undo the join first";
+        }
+      }
+    }
   }
   const node = db.prepare("SELECT confirmation_state, invalidated_at, attributes FROM career_nodes WHERE id = ?").get(took.fact) as { confirmation_state: string; invalidated_at: string | null; attributes: string } | undefined;
   if (!node) return null;
@@ -2852,7 +2970,7 @@ export function workedOnSince(
   }>;
   if (edges.length) {
     const autoEdgeStmt = opts.allowAutoEdges
-      ? db.prepare("SELECT made, added FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY id")
+      ? db.prepare("SELECT id, made, added FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY id")
       : null;
     for (const edge of edges) {
       const upgradeInfo = upgradeEdges.get(Number(edge.id));
@@ -2866,13 +2984,17 @@ export function workedOnSince(
         continue;
       }
       if (autoEdgeStmt) {
-        const autoRows = autoEdgeStmt.all(`edge:${edge.id}`) as Array<{ made: number; added: string }>;
+        const autoRows = autoEdgeStmt.all(`edge:${edge.id}`) as Array<{ id: number; made: number; added: string }>;
         if (autoRows.length) {
-          const edgeReason = workedOnSince(db, {
-            edge: Number(edge.id),
-            made: autoRows.some((r) => r.made === 1),
-            added: autoRows.flatMap((r) => JSON.parse(r.added) as number[]),
-          });
+          const edgeReason = workedOnSince(
+            db,
+            {
+              edge: Number(edge.id),
+              made: autoRows.some((r) => r.made === 1),
+              added: autoRows.flatMap((r) => JSON.parse(r.added) as number[]),
+            },
+            { acceptIds: autoRows.map((r) => Number(r.id)) },
+          );
           if (edgeReason) return edgeReason;
           continue;
         }

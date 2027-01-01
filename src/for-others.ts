@@ -342,6 +342,11 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
     const skill = SKILL_KINDS.has(node.kind);
     const state = result.withdrawn ? "withdrawn" : node.confirmationState;
     if (limit(result.link) === "private") return none;
+    if ("joinedFrom" in result && result.joinedFrom) {
+      const fromSeen = limit(result.joinedFrom);
+      if (fromSeen === "private") return none;
+      if (!skill && fromSeen === "described") return { passages: [], described: [describe(db, result.joinedFrom)] };
+    }
     if (!skill) {
       const seen = limit(result.link);
       if (seen === "private") return none;
@@ -404,7 +409,10 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
 export function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit, requestedSkill = "", states = statesFor(db)): OthersAnswer {
   // A lookup by an old name can resolve to a newly private name. Only echo
   // the caller's own text here, never the canonical name stored in the twin.
-  if (result.answer !== "unknown" && limit(result.link) === "private")
+  if (
+    result.answer !== "unknown" &&
+    (limit(result.link) === "private" || ("joinedFrom" in result && result.joinedFrom && limit(result.joinedFrom) === "private"))
+  )
     return { answer: { skill: requestedSkill, answer: "unknown", say: NOT_KNOWN }, passages: [], described: [] };
   const mentions = sortHits(db, result.mentions, limit, states);
   if (result.answer === "unknown") return { answer: { skill: result.skill, answer: "unknown", say: NOT_KNOWN }, ...mentions };

@@ -89,6 +89,48 @@ function readYeses(db: DatabaseSync): { edges: Map<number, Yes[]>; autoFacts: Se
     for (const { id, was } of listed) if (was !== null) edges.set(id, [...(edges.get(id) ?? []), yes]);
   }
   for (const empId of autoMadeEmployers) if (!ownerMadeEmployers.has(empId)) autoFacts.add(empId);
+  if (edges.size > 0 && hasTable(db, "joins")) {
+    const activeJoins = db
+      .prepare("SELECT keep_id, drop_id, moved FROM joins WHERE undone_at IS NULL ORDER BY id")
+      .all() as Array<{ keep_id: number; drop_id: number; moved: string }>;
+    if (activeJoins.length > 0) {
+      const nodeRedirect = new Map<number, number>();
+      const edgeRedirect = new Map<number, number>();
+      for (const row of activeJoins) {
+        nodeRedirect.set(Number(row.drop_id), Number(row.keep_id));
+        let moved: Array<{ t?: string; id?: number; from?: number }>;
+        try {
+          const parsed = JSON.parse(row.moved) as unknown;
+          moved = Array.isArray(parsed) ? (parsed as Array<{ t?: string; id?: number; from?: number }>) : [];
+        } catch {
+          moved = [];
+        }
+        for (const entry of moved) {
+          if (entry.t === "edge_new" && typeof entry.from === "number" && typeof entry.id === "number") {
+            edgeRedirect.set(entry.from, entry.id);
+          }
+        }
+      }
+      if (edgeRedirect.size > 0) {
+        const resolveMap = (map: ReadonlyMap<number, number>, start: number): number => {
+          let cur = start;
+          const seen = new Set<number>([start]);
+          while (true) {
+            const next = map.get(cur);
+            if (next === undefined || seen.has(next)) return cur;
+            seen.add(next);
+            cur = next;
+          }
+        };
+        for (const [edgeId, list] of [...edges.entries()]) {
+          const mappedEdge = resolveMap(edgeRedirect, edgeId);
+          if (mappedEdge === edgeId) continue;
+          const remapped = list.map((yes) => ({ ...yes, nodeId: resolveMap(nodeRedirect, yes.nodeId) }));
+          edges.set(mappedEdge, [...(edges.get(mappedEdge) ?? []), ...remapped]);
+        }
+      }
+    }
+  }
   return { edges, autoFacts };
 }
 

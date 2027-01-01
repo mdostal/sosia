@@ -7,6 +7,7 @@ import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { themes } from "./connections.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { careerNodeKey, datesOfRow, severalEmployers, type CareerNodeKind } from "./graph/index.ts";
+import { joinedInto } from "./joined.ts";
 import { allSpans, type AllSpans, type Span } from "./spans.ts";
 import { careerStateSnapshot, counted } from "./state.ts";
 import { relationOf, TieSchema, type TieEnd } from "./ties.ts";
@@ -123,6 +124,8 @@ function waitingTiedNodeIds(
   const endKey = (kind: CareerNodeKind, name: string): string =>
     `${kind}|${kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name)}`;
 
+  const nodeById = new Map<number, NodeRow>(unheldNodes.map((n) => [n.id, n]));
+  const resolvedEmployerKeys = new Map<string, number>(employerKeys);
   const nodesByKey = new Map<string, NodeRow[]>();
   const addByKey = (key: string, node: NodeRow): void => {
     const list = nodesByKey.get(key);
@@ -130,6 +133,20 @@ function waitingTiedNodeIds(
     else nodesByKey.set(key, [node]);
   };
   for (const node of unheldNodes) {
+    if (node.invalidated_at !== null) {
+      const keptId = joinedInto(db, node.id);
+      if (keptId !== null) {
+        const kept = nodeById.get(keptId);
+        if (kept) {
+          addByKey(endKey(node.kind, node.name), kept);
+          if (node.kind === "employer" && visibleIds.has(kept.id)) {
+            const aliasKey = careerNodeKey("employer", node.name);
+            if (!resolvedEmployerKeys.has(aliasKey)) resolvedEmployerKeys.set(aliasKey, kept.id);
+          }
+        }
+        continue;
+      }
+    }
     addByKey(endKey(node.kind, node.name), node);
     if (node.kind === "employer" && visibleIds.has(node.id) && node.attributes.includes("aliases")) {
       const attrs = parseObject(node.attributes);
@@ -143,7 +160,6 @@ function waitingTiedNodeIds(
     }
   }
 
-  const nodeById = new Map<number, NodeRow>(unheldNodes.map((n) => [n.id, n]));
   const attrCache = new Map<number, Record<string, unknown> | null>();
   const attrsOf = (node: NodeRow): Record<string, unknown> | null => {
     if (!attrCache.has(node.id)) attrCache.set(node.id, parseObject(node.attributes));
@@ -162,7 +178,7 @@ function waitingTiedNodeIds(
       }
     }
     if (end.kind === "employer") {
-      const mapped = employerKeys.get(careerNodeKey("employer", end.name));
+      const mapped = resolvedEmployerKeys.get(careerNodeKey("employer", end.name));
       if (mapped !== undefined && !seen.has(mapped)) {
         const emp = nodeById.get(mapped);
         if (emp) {
@@ -194,7 +210,7 @@ function waitingTiedNodeIds(
       }
       if (end.employer) {
         const wantedEmpKey = careerNodeKey("employer", end.employer);
-        const wantedEmpId = employerKeys.get(wantedEmpKey);
+        const wantedEmpId = resolvedEmployerKeys.get(wantedEmpKey);
         const emps = employersByNode.get(node.id);
         if (emps && emps.size > 0) {
           const matchesEmp = [...emps].some((empId) => {
@@ -207,7 +223,7 @@ function waitingTiedNodeIds(
           const attrs = attrsOf(node);
           if (typeof attrs?.suggestionEmployer === "string" && attrs.suggestionEmployer.trim()) {
             const sugKey = careerNodeKey("employer", attrs.suggestionEmployer);
-            const sugEmpId = employerKeys.get(sugKey);
+            const sugEmpId = resolvedEmployerKeys.get(sugKey);
             if (sugKey !== wantedEmpKey && (wantedEmpId === undefined || sugEmpId !== wantedEmpId)) return false;
           }
         }
