@@ -21,7 +21,7 @@ import type {
   ReadingView,
   SourceKindId,
 } from "../../../web/src/api/reading.ts";
-import { keptLines } from "../../auto-accept.ts";
+import { countTakenIn } from "../../auto-accept.ts";
 import { countOneSourceFacts } from "../../career-cards.ts";
 import { paperOf } from "../../certificates.ts";
 import { familiesOf } from "../../distinct-sources.ts";
@@ -400,7 +400,7 @@ export function readingView(db: DatabaseSync, home: string): ReadingView {
   const found = countJobsAndTech(db, states);
   const receipt = {
     passesOpen: PASSES_OPEN,
-    takenIn: PASSES_OPEN ? keptLines(db).length : null,
+    takenIn: PASSES_OPEN ? countTakenIn(db) : null,
     questions: countWaiting(db),
     oneSource: countOneSourceFacts(db),
   };

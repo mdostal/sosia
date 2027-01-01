@@ -2717,6 +2717,15 @@ export async function takeAgain(
 }
 
 /**
+ * Count of lines currently taken in automatically (`auto_accepts.state = 'active'`), matching `autoOverview(db).totalInUse`.
+ */
+export function countTakenIn(db: DatabaseSync): number {
+  if (!hasTable(db, "auto_accepts")) return 0;
+  const row = db.prepare("SELECT count(*) AS n FROM auto_accepts WHERE state = 'active'").get() as { n: number };
+  return Number(row.n);
+}
+
+/**
  * Read-only view of the `kept` entries `undoAuto` would produce for active lines that the owner has worked on since.
  * Shares `workedOnSince` and `nameOfAccept` directly with `undoAuto` (used by marker-everywhere privacy checks).
  */

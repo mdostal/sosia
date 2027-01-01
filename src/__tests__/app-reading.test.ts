@@ -15,14 +15,15 @@ import { Session } from "../app/launch.ts";
 import { modelInfoFor } from "../app/routes/reading.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
+import { autoOverview, countTakenIn, keptLines, takeAgain, undoAuto } from "../auto-accept.ts";
 import { makeOwnTwin } from "../first-run.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
-import { setMeta } from "../home.ts";
+import { openTwin, setMeta } from "../home.ts";
 import { shutdownReading, waitForReading } from "../material/reading.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { saveModel } from "../model/config.ts";
 import { checkPapers, holdPaper } from "../paper-hold.ts";
-import { addDocument, write } from "../record.ts";
+import { addDocument, sayYesToFact, write } from "../record.ts";
 
 const HOST = "example-box.example.test";
 const NOW = "2026-07-01T10:00:00.000Z";
@@ -85,13 +86,19 @@ function addLookedDoc(home: string, name: string, text: string, _tag?: string): 
   return id;
 }
 
-function jsonAnswer(facts: Array<{ kind: string; name: string; quote: string }> = []): string {
+function jsonAnswer(
+  facts: Array<{ kind: string; name: string; quote?: string; passage?: string; employer?: string; from?: string; to?: string }> = [],
+): string {
   return JSON.stringify({
     suggestions: facts.map((f) => ({
       do: "fact",
       kind: f.kind,
       name: f.name,
-      quote: f.quote,
+      ...(f.quote ? { quote: f.quote } : {}),
+      ...(f.passage ? { passage: f.passage } : {}),
+      ...(f.employer ? { employer: f.employer } : {}),
+      ...(f.from ? { from: f.from } : {}),
+      ...(f.to ? { to: f.to } : {}),
     })),
     ties: [],
   });
@@ -263,7 +270,7 @@ describe("reading routes (/api/reading, rt-74)", () => {
     });
   });
 
-  it("runs Start -> Going (with current paper) -> Stop (byOwner) -> Go on -> Done with receipt (passes shut -> takenIn null)", async () => {
+  it("runs Start -> Going (with current paper) -> Stop (byOwner) -> Go on -> Done with receipt (passes open -> takenIn 0 when nothing qualifies)", async () => {
     const home = path.join(dir, "twin-life");
     makeTwin(home, "own");
     saveModel(home, { provider: "ollama", model: "llama3" });
@@ -532,5 +539,111 @@ describe("reading routes (/api/reading, rt-74)", () => {
     const afterOne = (await local("GET", "/api/reading", { key })).json as ReadingView;
     expect(afterOne.closeVersions.some((c) => c.name === "nadia-resume-short.txt")).toBe(false);
     expect(afterOne.read).toBe(1);
+  });
+
+  it("counts active auto-accepted lines in receipt.takenIn (not keptLines), tracks undoAuto/takeAgain/partial undo, and returns 0 without auto_accepts table", async () => {
+    const home = path.join(dir, "twin-taken-in");
+    makeTwin(home, "own");
+    saveModel(home, { provider: "ollama", model: "llama3" });
+
+    // Two distinct, non-close papers agreeing on a role + employer + skills so the follow-on careful pass takes them in.
+    addLookedDoc(
+      home,
+      "nadia-resume-2025.txt",
+      "Nadia Okafor Resume\nPrincipal Engineer at Cedar Foundry (2021-2025). Led distributed storage services written in Rust and SQLite.",
+      "h-ti-1",
+    );
+    addLookedDoc(
+      home,
+      "cedar-project-retro.txt",
+      "Cedar Foundry Retro Notes\nAs Principal Engineer at Cedar Foundry from 2021 to 2025, Nadia rebuilt the telemetry store written in Rust and SQLite.",
+      "h-ti-2",
+    );
+
+    const { key, ask: local } = await launch(home, {
+      modelClient: () =>
+        scriptedClient(async () =>
+          jsonAnswer([
+            {
+              kind: "role",
+              name: "Principal Engineer",
+              employer: "Cedar Foundry",
+              from: "2021",
+              to: "2025",
+              passage: "Principal Engineer at Cedar Foundry",
+            },
+            {
+              kind: "skill",
+              name: "Rust",
+              passage: "written in Rust",
+            },
+            {
+              kind: "skill",
+              name: "SQLite",
+              passage: "and SQLite",
+            },
+          ]),
+        ),
+    });
+
+    const started = await local("POST", "/api/reading/start", { key, body: {} });
+    expect(started.status).toBe(200);
+    await waitForReading(home);
+
+    const readDb = <T>(work: (db: ReturnType<typeof openTwin>) => T): T => {
+      const db = openTwin(home);
+      try {
+        return work(db);
+      } finally {
+        db.close();
+      }
+    };
+
+    // Immediately after automatic follow-on careful pass: nothing is owner-edited (keptLines is empty),
+    // yet active auto-accepted lines > 0 and receipt.takenIn must match autoOverview(db).totalInUse.
+    const afterPass = (await local("GET", "/api/reading", { key })).json as ReadingView;
+    const overviewAfterPass = readDb((db) => autoOverview(db));
+    const keptAfterPass = readDb((db) => keptLines(db));
+    expect(afterPass.state).toBe("done");
+    expect(afterPass.receipt.passesOpen).toBe(true);
+    expect(keptAfterPass).toHaveLength(0);
+    expect(overviewAfterPass.totalInUse).toBeGreaterThanOrEqual(2);
+    expect(afterPass.receipt.takenIn).toBe(overviewAfterPass.totalInUse);
+
+    // Undo all -> receipt.takenIn drops to 0, matching autoOverview.totalInUse.
+    await undoAuto(home, { all: true }, AT);
+    const afterUndoAll = (await local("GET", "/api/reading", { key })).json as ReadingView;
+    expect(afterUndoAll.receipt.takenIn).toBe(0);
+    expect(readDb((db) => autoOverview(db).totalInUse)).toBe(0);
+
+    // Take all in again -> receipt.takenIn returns to the active count.
+    await takeAgain(home, { all: true }, AT);
+    const afterTakeAgain = (await local("GET", "/api/reading", { key })).json as ReadingView;
+    expect(afterTakeAgain.receipt.takenIn).toBe(overviewAfterPass.totalInUse);
+    expect(readDb((db) => autoOverview(db).totalInUse)).toBe(overviewAfterPass.totalInUse);
+
+    // Owner confirms one auto-accepted skill, then undo all -> only that confirmed line stays active.
+    const rustNodeId = readDb(
+      (db) => (db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND name = 'Rust' AND invalidated_at IS NULL").get() as { id: number }).id,
+    );
+    sayYesToFact(home, rustNodeId, AT);
+    await undoAuto(home, { all: true }, AT);
+    const afterPartialUndo = (await local("GET", "/api/reading", { key })).json as ReadingView;
+    const overviewAfterPartial = readDb((db) => autoOverview(db));
+    expect(overviewAfterPartial.totalInUse).toBe(1);
+    expect(afterPartialUndo.receipt.takenIn).toBe(1);
+
+    // Older twin schema without auto_accepts table -> countTakenIn safely returns 0.
+    const oldHome = path.join(dir, "twin-no-auto-table");
+    makeTwin(oldHome, "own");
+    write(oldHome, (db) => {
+      db.exec("DROP TABLE auto_ratings; DROP TABLE auto_accept_suggestions; DROP TABLE auto_accepts; DROP TABLE auto_passes");
+    });
+    const oldDb = openTwin(oldHome);
+    try {
+      expect(countTakenIn(oldDb)).toBe(0);
+    } finally {
+      oldDb.close();
+    }
   });
 });
