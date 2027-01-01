@@ -84,6 +84,7 @@ import {
   gluedRoleIdentity,
   lastDay,
   namedKey,
+  normalizedDates,
   saysTheSame,
   SCOPED,
   splitGluedRole,
@@ -3075,30 +3076,33 @@ function sourcesOfAccept(
 }
 
 /**
- * Fast exact proof that zero waiting lines can be disputed (against or blocking open question)
+ * Fast conservative proof that zero waiting lines can be disputed (against or blocking open question)
  * on large queues (> 500 waiting rows), avoiding a full 30k-row `waitingForAuto()` rebuild on every GET /api/auto.
- * Returns true only when it is mathematically guaranteed that `countDisputedWaiting` is 0.
+ * Returns `false` only when it is mathematically guaranteed that `countDisputedWaiting` is 0; otherwise returns `true`
+ * so `countDisputedWaiting` falls back to exact `waitingForAuto(db)`.
  */
 function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdentities): boolean {
   const ASCII_ONLY = /^[\x00-\x7f]*$/;
-  const hasWaitingMatchForName = (name: string): boolean => {
-    if (!ASCII_ONLY.test(name)) return true;
-    const tokens = keyTokens(foldText(name)).filter((t) => t.length >= 3);
-    if (!tokens.length) return true;
-    tokens.sort((a, b) => b.length - a.length);
-    const probe = tokens[0]!.replace(/[%_\\]/g, "\\$&");
-    return Boolean(
-      db
-        .prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND lower(what) LIKE ? ESCAPE '\\' LIMIT 1")
-        .get(`%${probe}%`),
-    );
-  };
+
+  // 0. Merged suggestions carrying per-source `change` payloads can switch their effective change if `from_source` is held.
+  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND sources IS NOT NULL AND sources LIKE '%\"change\"%' LIMIT 1").get()) {
+    return true;
+  }
 
   // 1a. Any waiting denial can make `line.against` or `source_no` true.
-  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND what LIKE '%denies%' LIMIT 1").get()) return true;
+  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND (what LIKE '%denies%' OR (sources IS NOT NULL AND sources LIKE '%denies%')) LIMIT 1").get()) {
+    return true;
+  }
 
-  // 1b. Any live unheld filed denial whose target could match a waiting suggestion.
-  const deniedEmployerNodeIds = new Set<number>();
+  // 1b. Any refused suggestion (`state = 'no'`), including `undo.refusal.said`, can block a waiting line.
+  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'no' LIMIT 1").get()) return true;
+
+  // 1c. Any invalidated node can make `refusedAcross` (including synthesized missing ends on ties) set `against` / `farAgainst`.
+  if (hasTable(db, "career_nodes") && db.prepare("SELECT 1 FROM career_nodes WHERE invalidated_at IS NOT NULL LIMIT 1").get()) {
+    return true;
+  }
+
+  // 1d. Any live unheld filed denial that could match a waiting suggestion.
   if (hasTable(db, "career_evidence")) {
     const evDenials = db
       .prepare("SELECT id, target, source, source_kind FROM career_evidence WHERE stance = 'denies'")
@@ -3107,6 +3111,17 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
       const evHolds = evidenceHolds(db, holds);
       const aside = evidenceSetAside(db);
       let checkedTie: boolean | null = null;
+      let checkedWaitingAscii: boolean | null = null;
+      const waitingHasNonAsciiOrUnicodeEscape = (): boolean => {
+        if (checkedWaitingAscii === null) {
+          checkedWaitingAscii = Boolean(
+            db
+              .prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND (what GLOB '*[^ -~]*' OR what LIKE '%\\u%') LIMIT 1")
+              .get(),
+          );
+        }
+        return checkedWaitingAscii;
+      };
       for (const ev of evDenials) {
         if (aside.has(Number(ev.id)) || evHolds({ id: Number(ev.id), source: ev.source }) !== null) continue;
         if (ev.target.startsWith("edge:")) {
@@ -3118,39 +3133,26 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
         }
         if (ev.target.startsWith("node:")) {
           const nodeId = Number(ev.target.slice(5));
-          const row = facts.byId.get(nodeId)?.[0]?.row;
+          const entries = facts.byId.get(nodeId);
+          const row = entries?.[0]?.row;
           if (!row || row.invalidated_at) continue;
-          if (row.kind === "employer") {
-            deniedEmployerNodeIds.add(nodeId);
-            continue;
+          // Only fast-skip alias-free pure-ASCII skill nodes (no legal-suffix stripping, no role one_name merging, no employer aliases).
+          if (row.kind !== "skill" || entries.length > 1 || !ASCII_ONLY.test(row.name) || waitingHasNonAsciiOrUnicodeEscape()) {
+            return true;
           }
-          if (hasWaitingMatchForName(row.name)) return true;
+          const tokens = keyTokens(foldText(row.name)).filter((t) => t.length >= 3);
+          if (!tokens.length) return true;
+          tokens.sort((a, b) => b.length - a.length);
+          const probe = tokens[0]!.replace(/[%_\\]/g, "\\$&");
+          if (
+            db
+              .prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND lower(what) LIKE ? ESCAPE '\\' LIMIT 1")
+              .get(`%${probe}%`)
+          ) {
+            return true;
+          }
           continue;
         }
-        return true;
-      }
-    }
-  }
-
-  // 1c. Any refused suggestion (`state = 'no'`) that could match a waiting suggestion.
-  const refusedCount = Number(
-    (db.prepare("SELECT count(*) AS n FROM suggestions WHERE state = 'no'").get() as { n: number } | undefined)?.n ?? 0,
-  );
-  if (refusedCount > 50) return true;
-  if (refusedCount > 0) {
-    const refusedRows = db.prepare("SELECT what FROM suggestions WHERE state = 'no'").all() as Array<{ what: string }>;
-    for (const r of refusedRows) {
-      let ch: Change;
-      try {
-        ch = JSON.parse(r.what) as Change;
-      } catch {
-        return true;
-      }
-      if (ch.do === "fact") {
-        if (hasWaitingMatchForName(ch.name)) return true;
-      } else if (ch.do === "tie") {
-        if (hasWaitingMatchForName(ch.name) || hasWaitingMatchForName(ch.to.name)) return true;
-      } else {
         return true;
       }
     }
@@ -3164,7 +3166,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
   let hasDuplicateStay = false;
   for (const entries of facts.byId.values()) {
     const row = entries[0]?.row;
-    if (!row || row.invalidated_at || row.kind === "employer") continue;
+    if (!row || row.invalidated_at) continue;
     const baseKey = row.kind === "certification" ? certificateNameKey(row.name) : careerNodeKey(row.kind, row.name);
     const k = `${row.kind}|${baseKey}`;
     const nextCount = (stayCounts.get(k) ?? 0) + 1;
@@ -3196,15 +3198,11 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
     .all() as unknown as SuggestionRow[];
 
   // 5. `employer_spelling` requires >= 2 distinct canonical employer keys sharing an `employerCore`.
-  //    Also check if any waiting suggestion references a denied employer node (including via alias).
   const coreToKeys = new Map<string, Set<string>>();
-  const addEmployerName = (raw: string | null | undefined, fromWaiting: boolean): boolean => {
+  const addEmployerName = (raw: string | null | undefined): boolean => {
     if (!raw || !raw.trim()) return false;
     const norm = careerNodeKey("employer", raw);
     const resolved = facts.employerKeys.get(norm) ?? norm;
-    if (fromWaiting && resolved.startsWith("node:") && deniedEmployerNodeIds.has(Number(resolved.slice(5)))) {
-      return true;
-    }
     const canonicalLabel = resolved.startsWith("node:")
       ? (facts.byId.get(Number(resolved.slice(5)))?.[0]?.row.name ?? raw)
       : raw;
@@ -3218,7 +3216,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
   };
   for (const entries of facts.byId.values()) {
     const row = entries[0]?.row;
-    if (row && !row.invalidated_at && row.kind === "employer" && addEmployerName(row.name, false)) return true;
+    if (row && !row.invalidated_at && row.kind === "employer" && addEmployerName(row.name)) return true;
   }
   const empSqlRows = db
     .prepare(
@@ -3226,42 +3224,53 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
          CASE
            WHEN json_extract(what, '$.kind') = 'employer' THEN json_extract(what, '$.name')
            WHEN json_extract(what, '$.do') = 'tie' AND json_extract(what, '$.to.kind') = 'employer' THEN json_extract(what, '$.to.name')
-           WHEN json_extract(what, '$.do') = 'tie' THEN COALESCE(json_extract(what, '$.to.employer'), json_extract(what, '$.employer'))
            ELSE json_extract(what, '$.employer')
-         END AS emp
+         END AS emp1,
+         CASE
+           WHEN json_extract(what, '$.do') = 'tie' THEN json_extract(what, '$.to.employer')
+           ELSE NULL
+         END AS emp2
        FROM suggestions
        WHERE state = 'waiting'`,
     )
-    .all() as Array<{ emp: string | null }>;
+    .all() as Array<{ emp1: string | null; emp2: string | null }>;
   for (const r of empSqlRows) {
-    if (addEmployerName(r.emp, true)) return true;
+    if (addEmployerName(r.emp1) || addEmployerName(r.emp2)) return true;
   }
 
-  // 6. `one_or_two` requires two overlapping role titles at the same employer with `titleRelation === "one_or_two"`.
+  // 6. `one_or_two` is only possible if `mergeRoleStays` can unite >= 2 distinct role titles at an employer.
+  //    In `mergeRoleStays`, two titles CANNOT unite if some pair of claims between them has `"promotion"`.
+  //    If ANY pair of distinct titles at an employer lacks `"promotion"` (so union-find could unite or bridge them),
+  //    conservatively return `true` so exact `waitingForAuto(db)` runs.
   if (roleRows.length > 0) {
     const sourceKey = sourceKeyOf(db);
     const evHolds = evidenceHolds(db, holds);
     const aside = evidenceSetAside(db);
-    const tuplesByEmp = new Map<string, Map<string, TitleClaimTuple>>();
+    const byEmpAndTitle = new Map<string, Map<string, Map<string, TitleClaimTuple>>>();
     const empKeyOf = (empName: string): string => {
       const k = careerNodeKey("employer", empName);
       return facts.employerKeys.get(k) ?? k;
     };
     const addRoleClaim = (empKey: string, title: string, source: string, from: string | null, to: string | null) => {
-      let map = tuplesByEmp.get(empKey);
-      if (!map) tuplesByEmp.set(empKey, (map = new Map()));
-      addTitleClaimTuple(map, title, source, from, to);
+      let byTitle = byEmpAndTitle.get(empKey);
+      if (!byTitle) byEmpAndTitle.set(empKey, (byTitle = new Map()));
+      const titleKey = careerNodeKey("role", title);
+      let tupleMap = byTitle.get(titleKey);
+      if (!tupleMap) byTitle.set(titleKey, (tupleMap = new Map()));
+      addTitleClaimTuple(tupleMap, title, source, from, to);
     };
     for (const row of roleRows) {
       const free = saidFreely(row, holds);
       if (!free || free.change.do !== "fact" || free.change.kind !== "role") continue;
-      const glued = !free.change.employer ? splitGluedRole(free.change.name) : null;
-      const empName = free.change.employer ?? glued?.employer ?? null;
-      if (glued?.employer && addEmployerName(glued.employer, true)) return true;
+      const norm = normalizedDates(free.change);
+      if (norm.do !== "fact") continue;
+      const glued = !norm.employer ? splitGluedRole(norm.name) : null;
+      const empName = norm.employer ?? glued?.employer ?? null;
+      if (glued?.employer && addEmployerName(glued.employer)) return true;
       const empKey = empName ? empKeyOf(empName) : "";
-      const title = glued ? glued.title : free.change.name;
+      const title = glued ? glued.title : norm.name;
       for (const s of free.sources) {
-        addRoleClaim(empKey, title, sourceKey(s.source), free.change.from ?? null, free.change.to ?? null);
+        addRoleClaim(empKey, title, sourceKey(s.source), norm.from ?? null, norm.to ?? null);
       }
     }
     const evStmt = hasTable(db, "career_evidence")
@@ -3272,7 +3281,7 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
       if (!first || first.row.invalidated_at || first.row.kind !== "role") continue;
       const glued = !first.identity.employer ? splitGluedRole(first.row.name) : null;
       const empKey = first.identity.employer ?? (glued ? empKeyOf(glued.employer) : "");
-      if (!tuplesByEmp.has(empKey)) continue;
+      if (!byEmpAndTitle.has(empKey)) continue;
       const title = glued ? glued.title : first.row.name;
       const d = datesOf({
         kind: first.row.kind,
@@ -3280,30 +3289,36 @@ function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdent
         validTo: first.row.valid_to,
         attributes: parseNodeAttrs(first.row.attributes),
       });
-      let addedSource = false;
+      // Match `claimTuplesOfRoleLine`: a filed role contributes only its first unheld affirming source (or `node:<id>`).
+      let firstSource: string | null = null;
       if (evStmt) {
         const evRows = evStmt.all(`node:${first.row.id}`) as Array<{ id: number; source: string; source_kind: string; stance: string | null }>;
         for (const ev of evRows) {
           if (ev.stance === "denies" || aside.has(Number(ev.id)) || /^sosia:(?:suggestion|fact)\//.test(ev.source) || evHolds({ id: Number(ev.id), source: ev.source }) !== null) {
             continue;
           }
-          addRoleClaim(empKey, title, sourceKey(ev.source, ev.source_kind), d.from, d.to);
-          addedSource = true;
+          firstSource = sourceKey(ev.source, ev.source_kind);
+          break;
         }
       }
-      if (!addedSource) addRoleClaim(empKey, title, `node:${first.row.id}`, d.from, d.to);
+      addRoleClaim(empKey, title, firstSource ?? `node:${first.row.id}`, d.from, d.to);
     }
-    for (const tupleMap of tuplesByEmp.values()) {
-      const tuples = [...tupleMap.values()];
-      if (tuples.length < 2) continue;
-      for (let i = 0; i < tuples.length; i++) {
-        for (let j = i + 1; j < tuples.length; j++) {
-          if (
-            pairHasTitleRelation(tuples[i]!, tuples[j]!, "one_or_two") &&
-            !pairHasTitleRelation(tuples[i]!, tuples[j]!, "promotion")
-          ) {
-            return true;
+    for (const byTitle of byEmpAndTitle.values()) {
+      const titleGroups = [...byTitle.values()].map((m) => [...m.values()]);
+      if (titleGroups.length < 2) continue;
+      for (let i = 0; i < titleGroups.length; i++) {
+        for (let j = i + 1; j < titleGroups.length; j++) {
+          let promotion = false;
+          for (const ca of titleGroups[i]!) {
+            for (const cb of titleGroups[j]!) {
+              if (pairHasTitleRelation(ca, cb, "promotion")) {
+                promotion = true;
+                break;
+              }
+            }
+            if (promotion) break;
           }
+          if (!promotion) return true;
         }
       }
     }
