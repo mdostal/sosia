@@ -1,11 +1,10 @@
 // "What you worked with" on today's timeline (rt-50, briefs A and B).
-// Fed by /api/spans (rt-48) and /api/spans/undrawn; states, marks and words come from rt-49.
+// Fed by /api/spans (rt-48); states, marks and words come from rt-49.
 // Wide chart: rows stand on the timeline's own scale between "What you did" and "What came up".
 // Narrow windows (< 1100 px), List view, and undated twins: list form with a thin line of years.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, get } from "../api.ts";
-import type { Span, SpanRow, SpansAnswer, UndrawnAnswer } from "../api/spans.ts";
+import type { Span, SpanRow, SpansAnswer } from "../api/spans.ts";
 import { dateEnd, dateStart, drawn, explainWords, type Piece } from "./explain-words.ts";
 import { Explain, Explained } from "./Explain.tsx";
 import { MarkKey, SureMark } from "./Marks.tsx";
@@ -40,7 +39,6 @@ export interface OpenBarRequest {
 
 const WIDE_ROWS = 12;
 const PHONE_ROWS = 8;
-const UNDRAWN_PAGE = 10;
 const BAR_HEIGHT = 9;
 const OPEN_END_PX = 44;
 
@@ -73,10 +71,6 @@ export function skillKey(row: SpanRow): string {
   return `skill:${row.skill}`;
 }
 
-function undrawnKey(item: UndrawnAnswer["items"][number], index: number): string {
-  return `undrawn:${item.skill}:${item.work}:${index}`;
-}
-
 /** Maps a /api/spans span state + conflict flag to rt-49's SureState table. */
 export function spanSureState(span: Span): SureState {
   if (span.state === "held") return "held";
@@ -107,18 +101,6 @@ export function rowToPiece(row: SpanRow, workKinds?: ReadonlyMap<string, string>
     kind: "skill",
     name: row.name,
     uses: row.spans.map((span) => spanToPiece(row.name, span, workKinds)),
-  };
-}
-
-function undrawnToPiece(item: UndrawnAnswer["items"][number]): Piece {
-  return {
-    kind: "technology",
-    name: item.name,
-    state: "waiting",
-    sources: 1,
-    from: null,
-    to: null,
-    job: item.workName,
   };
 }
 
@@ -431,11 +413,10 @@ interface YearsOfUseProps {
   onSessionEnded: () => void;
 }
 
-export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry, onSessionEnded }: YearsOfUseProps) {
+export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry }: YearsOfUseProps) {
   const groupRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const allBtnRef = useRef<HTMLButtonElement>(null);
-  const undrawnToggleRef = useRef<HTMLButtonElement>(null);
   const axisRef = useRef<HTMLDivElement>(null);
   const plotSampleRef = useRef<HTMLDivElement>(null);
 
@@ -495,105 +476,6 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
   };
 
   useEffect(() => () => window.clearTimeout(retrySlowTimer.current), []);
-
-  // Undrawn names pagination (/api/spans/undrawn, 10 at a time, in place)
-  const [undrawnOpen, setUndrawnOpen] = useState(false);
-  const [undrawnItems, setUndrawnItems] = useState<UndrawnAnswer["items"]>([]);
-  const [undrawnNext, setUndrawnNext] = useState<string | null>(null);
-  const [undrawnFreshFrom, setUndrawnFreshFrom] = useState(0);
-  const [undrawnLoading, setUndrawnLoading] = useState(false);
-  const [undrawnError, setUndrawnError] = useState(false);
-  const focusUndrawnIndex = useRef<number | null>(null);
-  const undrawnBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const undrawnSeq = useRef(0);
-  const undrawnMounted = useRef(true);
-
-  useEffect(() => {
-    undrawnMounted.current = true;
-    return () => {
-      undrawnMounted.current = false;
-      undrawnSeq.current += 1;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (focusUndrawnIndex.current === null) return;
-    const idx = focusUndrawnIndex.current;
-    focusUndrawnIndex.current = null;
-    undrawnBtnRefs.current[idx]?.focus();
-  }, [undrawnItems.length]);
-
-  const loadUndrawn = useCallback(
-    async (after?: string) => {
-      const seq = ++undrawnSeq.current;
-      setUndrawnLoading(true);
-      setUndrawnError(false);
-      if (!after) setUndrawnNext(null);
-      try {
-        const res = await get<UndrawnAnswer>("/api/spans/undrawn", after ? { after } : {});
-        if (!undrawnMounted.current || undrawnSeq.current !== seq) return;
-        setUndrawnItems((prev) => {
-          const nextList = after ? [...prev, ...res.items] : res.items;
-          setUndrawnFreshFrom(after ? prev.length : 0);
-          if (after && res.items.length > 0) focusUndrawnIndex.current = prev.length;
-          return nextList;
-        });
-        setUndrawnNext(res.next);
-      } catch (error) {
-        if (!undrawnMounted.current || undrawnSeq.current !== seq) return;
-        if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-        setUndrawnError(true);
-      } finally {
-        if (undrawnMounted.current && undrawnSeq.current === seq) setUndrawnLoading(false);
-      }
-    },
-    [onSessionEnded],
-  );
-
-  const undrawnIds = useMemo(() => {
-    const ids = new Set<string>();
-    undrawnItems.forEach((item, index) => ids.add(undrawnKey(item, index)));
-    return ids;
-  }, [undrawnItems]);
-
-  const toggleUndrawn = () => {
-    if (undrawnOpen) {
-      if (openId && undrawnIds.has(openId)) onCloseOpen?.(undrawnToggleRef.current);
-      setUndrawnOpen(false);
-      return;
-    }
-    setUndrawnOpen(true);
-    if (undrawnItems.length === 0) void loadUndrawn();
-  };
-
-  // Keep cached undrawn ties in sync whenever /api/spans refreshes (e.g. after holding or releasing a paper in SourcePanel).
-  // Do not force-close SourcePanel here so the user keeps Hold/Let go/Forgotten controls, announcements, and focus return.
-  const lastSpansData = useRef(loaded.state === "ready" ? loaded.data : null);
-  useEffect(() => {
-    if (loaded.state !== "ready") return;
-    if (lastSpansData.current === loaded.data) return;
-    lastSpansData.current = loaded.data;
-    if (undrawnOpen) {
-      if (loaded.data.undrawn === 0) {
-        undrawnSeq.current += 1;
-        setUndrawnLoading(false);
-        setUndrawnError(false);
-        setUndrawnItems([]);
-        setUndrawnNext(null);
-        setUndrawnOpen(false);
-      } else {
-        void loadUndrawn();
-      }
-    } else {
-      undrawnSeq.current += 1;
-      setUndrawnLoading(false);
-      setUndrawnError(false);
-      if (undrawnItems.length > 0 || undrawnNext !== null) {
-        setUndrawnItems([]);
-        setUndrawnNext(null);
-      }
-    }
-  }, [loaded, undrawnOpen, undrawnItems.length, undrawnNext, loadUndrawn]);
 
   // Measure plot width & root font size for exact bar alignment and 200% text stacking.
   useLayoutEffect(() => {
@@ -662,11 +544,8 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
         map.set(spanKey(span, index), { piece: spanToPiece(row.name, span, workKinds), via: span.via });
       });
     }
-    undrawnItems.forEach((item, index) => {
-      map.set(undrawnKey(item, index), { piece: undrawnToPiece(item) });
-    });
     return map;
-  }, [visibleRows, undrawnItems, workKinds]);
+  }, [visibleRows, workKinds]);
 
   const pieceById = useCallback((id: string) => pieceMap.get(id)?.piece ?? null, [pieceMap]);
   const outlineFor = useCallback(
@@ -774,8 +653,8 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
     );
   }
 
-  // Empty before/after paper (no drawn rows, no undrawn, no held)
-  if (rows.length === 0 && undrawnCount === 0 && held === 0) {
+  // Empty before/after paper (no drawn rows and no held; undrawn ties live in Work without dates tray)
+  if (rows.length === 0 && held === 0) {
     return (
       <section ref={groupRef} className={sectionClass} aria-labelledby="yu-h">
         <div className="yu-head" key="yu-head">
@@ -784,7 +663,9 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
           </h2>
         </div>
         <div className="yu-blank">
-          {loaded.hasPaper ? (
+          {undrawnCount > 0 ? (
+            <p className="mo-appear">The ties on file belong to jobs without dates, so they stand in Work without dates below.</p>
+          ) : loaded.hasPaper ? (
             <p className="mo-appear">Your papers name no technology together with a job. That does not mean there was none.</p>
           ) : (
             <>
@@ -881,83 +762,6 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
       )}
     </div>
   );
-
-  const renderUndrawn = () => {
-    if (undrawnCount <= 0) return null;
-    const one = undrawnCount === 1;
-    const left = Math.max(0, undrawnCount - undrawnItems.length);
-    return (
-      <div className="yu-undrawn">
-        <p>
-          <span>
-            {undrawnCount.toLocaleString("en")} {rows.length > 0 ? "more " : ""}
-            {one ? "belongs" : "belong"} to a job whose years are not on file, so {one ? "it is" : "they are"} not drawn.
-          </span>{" "}
-          <button type="button" ref={undrawnToggleRef} className="lk" aria-expanded={undrawnOpen} aria-controls="yu-names" onClick={toggleUndrawn}>
-            <ArrowIcon />
-            {one ? "Show its name" : "Show their names"}
-          </button>
-        </p>
-        <div id="yu-names" hidden={!undrawnOpen}>
-          {undrawnOpen && (
-            <>
-              {undrawnError && (
-                <p role="alert">
-                  Sosia could not read these names just now. Nothing was changed.{" "}
-                  <button type="button" className="lk" onClick={() => void loadUndrawn(undrawnNext ?? undefined)}>
-                    Try again
-                  </button>
-                </p>
-              )}
-              {undrawnItems.length > 0 && (
-                <ul className="names">
-                  {undrawnItems.map((item, i) => {
-                    const id = undrawnKey(item, i);
-                    const link = item.paper ?? (item.skill > 0 ? `sosia:fact/${item.skill}` : item.work > 0 ? `sosia:fact/${item.work}` : null);
-                    const piece = undrawnToPiece(item);
-                    const fresh = i >= undrawnFreshFrom;
-                    return (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          className="nm1"
-                          ref={(el) => {
-                            undrawnBtnRefs.current[i] = el;
-                          }}
-                          data-explain={id}
-                          aria-expanded={openId === id}
-                          onClick={(e) => link && onOpen({ id, link, about: piece, fromBar: true, opener: e.currentTarget })}
-                        >
-                          <span className={fresh ? "mo-appear" : undefined}>
-                            <b>{item.name}</b> <small>used at {item.workName}</small>
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {undrawnItems.length > 0 && (
-                <p role="status" className={left > 0 ? "cnt" : "visually-hidden"}>
-                  {Math.min(undrawnItems.length, undrawnCount)} of {undrawnCount} shown
-                </p>
-              )}
-              {undrawnLoading && (
-                <p role="status" className="cnt">
-                  Opening…
-                </p>
-              )}
-              {undrawnNext && !undrawnLoading && (
-                <button type="button" className="btn mo-press" onClick={() => void loadUndrawn(undrawnNext)}>
-                  Show {Math.min(UNDRAWN_PAGE, Math.max(1, left))} more
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  };
 
   const renderAllToggle = (restContent: React.ReactNode) => {
     if (picked.rest.length === 0) return null;
@@ -1086,7 +890,6 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
             )}
           </>
         )}
-        {renderUndrawn()}
       </section>
     );
   }
@@ -1207,7 +1010,6 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
           )}
         </div>
       )}
-      {renderUndrawn()}
       <Explain within={groupRef} piece={pieceById} outline={outlineFor} avoid={avoidFor} openId={openId} top={explainTop} canAnswer={false} />
     </section>
   );

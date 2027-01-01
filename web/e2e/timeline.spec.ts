@@ -73,12 +73,12 @@ test("a picked moment's line is drawn down to the words, and stays (mo-pin)", as
 
 test("counts the pieces without a date and lists them", async ({ page, serve }) => {
   await openTimeline(page, await serve("demo"));
-  const undated = page.getByRole("button", { name: /have no date|has no date/ });
+  const undated = page.getByRole("button", { name: /Moments without a date/ });
   await undated.click();
   await expect(undated).toHaveAttribute("aria-expanded", "true");
-  const n = Number((await undated.innerText()).match(/\d+/)![0]);
+  const n = Number((await undated.locator(".n").innerText()).replace(/,/g, ""));
   expect(n).toBeGreaterThan(0);
-  await expect(page.getByRole("list", { name: "Without a date" }).getByRole("listitem")).toHaveCount(n);
+  await expect(page.locator("#tray-moments ul.pieces li")).toHaveCount(Math.min(n, 10));
 });
 
 test("gives a screen reader the same years and themes as a table", async ({ page, serve }) => {
