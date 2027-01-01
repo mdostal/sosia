@@ -18,6 +18,7 @@ import {
   whichStayPrint,
   type PreloadedLiveRow,
   type Question,
+  type QuestionKind,
   type QuestionAnswerRow,
   type QuestionContext,
   type TitleClaimTuple,
@@ -109,6 +110,7 @@ interface Item extends Dates {
 }
 interface TieItem {
   id: number;
+  read: string;
   tie: Tie;
   print: string;
   said: Words[];
@@ -264,14 +266,16 @@ function tieItemOf(sourceKey: SourceKey, row: SuggestionRow, { change, sources }
     from: null,
     to: null,
   }));
-  return { id: row.id, tie, print, said };
+  return { id: row.id, read: readOf(row), tie, print, said };
 }
 
 interface WaitingFact { kind: CardFactKind; employer: string | null; item: Item }
+interface WaitingExtraFact { kind: "education" | NearKind; employer: string | null; item: Item }
 interface WaitingDenial { kind: CareerNodeKind; name: string; said: Words[] }
 interface WaitingNear { id: number; key: string }
 interface ReadWaiting {
   facts: WaitingFact[];
+  extraFacts: WaitingExtraFact[];
   ties: TieItem[];
   denials: WaitingDenial[];
   nearFacts: WaitingNear[];
@@ -281,16 +285,21 @@ interface ReadWaiting {
 interface Made { items: readonly Item[]; denied: readonly Words[]; print: string; lines: Line[] }
 const NONE: readonly never[] = [];
 
-/** The waiting suggestions cards can hold. One from a held recording or paper is left out, words and count. */
-function readWaiting(db: DatabaseSync, sourceKey: SourceKey, holds: Holds): ReadWaiting {
+/** The waiting suggestions cards can hold. One from a held recording or paper is left out, words and count. Yields periodically so large twins stay responsive. */
+function* readWaitingSteps(db: DatabaseSync, sourceKey: SourceKey, holds: Holds, extraKinds = false): Generator<void, ReadWaiting> {
   const facts: WaitingFact[] = [];
+  const extraFacts: WaitingExtraFact[] = [];
   const ties: TieItem[] = [];
   const denials: WaitingDenial[] = [];
   const nearRows: Array<{ row: SuggestionRow; key: string }> = [];
   const tieNearKeys = new Set<string>();
   const liveById = new Map<number, PreloadedLiveRow>();
 
-  for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]) {
+  const rows = db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[];
+  yield;
+  let seen = 0;
+  for (const row of rows) {
+    if ((++seen & 127) === 0) yield;
     let raw: { do?: unknown; kind?: unknown; name?: unknown; stance?: unknown };
     try {
       raw = JSON.parse(row.what) as { do?: unknown; kind?: unknown; name?: unknown; stance?: unknown };
@@ -301,6 +310,13 @@ function readWaiting(db: DatabaseSync, sourceKey: SourceKey, holds: Holds): Read
     const whatKind = typeof raw.kind === "string" ? raw.kind : "";
     if (whatDo === "fact" && isNearKind(whatKind)) {
       if (typeof raw.name === "string") nearRows.push({ row, key: nearFactKey(whatKind, raw.name) });
+      continue;
+    }
+    if (extraKinds && whatDo === "fact" && whatKind === "education") {
+      const free = saidFreely(row, holds);
+      if (free?.change.do === "fact" && free.change.kind === "education") {
+        extraFacts.push({ kind: "education", employer: free.change.employer ?? null, item: itemOf(sourceKey, row, free, free.change.employer ?? null) });
+      }
       continue;
     }
     if (
@@ -329,19 +345,26 @@ function readWaiting(db: DatabaseSync, sourceKey: SourceKey, holds: Holds): Read
     }
   }
 
-  // Only inspect skill/concept/methodology fact suggestions whose kind+name is named by a waiting tie.
+  // Only inspect skill/concept/methodology fact suggestions whose kind+name is named by a waiting tie (or all of them for automatic passes).
   const nearFacts: WaitingNear[] = [];
-  if (tieNearKeys.size) {
+  if (tieNearKeys.size || extraKinds) {
+    let nearSeen = 0;
     for (const { row, key } of nearRows) {
-      if (!tieNearKeys.has(key)) continue;
+      if ((++nearSeen & 127) === 0) yield;
+      const inTie = tieNearKeys.has(key);
+      if (!inTie && !extraKinds) continue;
       const free = saidFreely(row, holds);
-      if (free) {
+      if (!free) continue;
+      if (inTie) {
         nearFacts.push({ id: row.id, key });
         liveById.set(row.id, { row, said: free });
       }
+      if (extraKinds && free.change.do === "fact" && isNearKind(free.change.kind)) {
+        extraFacts.push({ kind: free.change.kind, employer: null, item: itemOf(sourceKey, row, free, null) });
+      }
     }
   }
-  return { facts, ties, denials, nearFacts, liveById };
+  return { facts, extraFacts, ties, denials, nearFacts, liveById };
 }
 
 /** Reads live, visible client -> employer associations from graph edges (`client_of`, and `project`/`role -> client` `part_of`). */
@@ -412,14 +435,25 @@ function liveClientEmployers(
  * Read once for a card or an answer; `settle` corrects it after a line was answered, so many lines cost one reading.
  */
 export function groupLines(db: DatabaseSync) {
+  const gen = groupLinesSteps(db);
+  for (;;) {
+    const step = gen.next();
+    if (step.done) return step.value;
+  }
+}
+
+function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {}) {
   const sourceKey = sourceKeyOf(db);
-  const holds = sourceHolds(db), waiting = readWaiting(db, sourceKey, holds);
+  const holds = sourceHolds(db);
+  const waiting = yield* readWaitingSteps(db, sourceKey, holds, opts.extraKinds ?? false);
   const keyOf = memo((kind: CareerNodeKind) => memo((name: string) => (kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name))));
   const made = new Map<string, Made>();
   const builtGroups = new Map<string, { sig: string; group: Group }>();
   const itemsRev = new Map<string, number>();
   const answered = new Set<number>();
+  yield;
   let qCtx: QuestionContext = buildQuestionContext(db, { holds, sourceKey, liveById: waiting.liveById, gone: answered });
+  yield;
   let states = qCtx.states, shows = qCtx.shows;
   let facts = qCtx.facts, groups: Group[] = [];
   let foldedEmployers = new Map<string, { target: string; preferredName?: string }>();
@@ -469,7 +503,7 @@ export function groupLines(db: DatabaseSync) {
   let groupOfType: Map<string, CardOf>;
   let groupSpellings: Map<string, string[]>;
 
-  function sort(gone: ReadonlySet<number>): void {
+  function* sortSteps(gone: ReadonlySet<number>): Generator<void, void> {
     items = new Map();
     denials = new Map();
     claims = new Map();
@@ -485,6 +519,7 @@ export function groupLines(db: DatabaseSync) {
 
     const liveTies = waiting.ties.filter((tie) => !gone.has(tie.id));
     const liveFacts = waiting.facts.filter((fact) => !gone.has(fact.item.id));
+    yield;
 
     for (const denial of waiting.denials) {
       if (denial.kind === "employer") {
@@ -584,7 +619,9 @@ export function groupLines(db: DatabaseSync) {
     };
 
     // Place waiting facts into their card group.
+    let factStep = 0;
     for (const fact of liveFacts) {
+      if ((++factStep & 255) === 0) yield;
       let group: string;
       if (fact.kind === "employer") {
         group = groupOf(fact.item.name);
@@ -628,7 +665,9 @@ export function groupLines(db: DatabaseSync) {
 
     // Place waiting ties into their card group.
     const liveTieNearKeys = new Set<string>();
+    let tieStep = 0;
     for (const tieItem of liveTies) {
+      if ((++tieStep & 255) === 0) yield;
       const { tie } = tieItem;
       if (isNearKind(tie.kind)) liveTieNearKeys.add(nearFactKey(tie.kind, tie.name));
       let group: string;
@@ -672,8 +711,14 @@ export function groupLines(db: DatabaseSync) {
       push(activeNearFacts, near.key, near.id);
     }
   }
+  const sort = (gone: ReadonlySet<number>): void => {
+    const gen = sortSteps(gone);
+    while (!gen.next().done) {
+      // drain
+    }
+  };
 
-  function arrange(): void {
+  function* arrangeSteps(): Generator<void, void> {
     const filed = filedFacts(db, facts, sourceKey, evidenceHolds(db, holds));
     const onFile = new Map<string, Map<string, Filed[]>>();
     const put = (group: string, line: string, fact: Filed): void => {
@@ -816,6 +861,7 @@ export function groupLines(db: DatabaseSync) {
 
     const allGroupKeys = new Set([...items.keys(), ...onFile.keys(), ...activeTies.keys()]);
     for (const key of allGroupKeys) {
+      yield;
       const of: CardOf = key === NONE_GROUP ? "none" : key.startsWith("giver:") ? "giver" : groupOfType.get(key) ?? "employer";
       const said = items.get(key) ?? new Map<string, Item[]>();
       const known = onFile.get(key) ?? new Map<string, Filed[]>();
@@ -941,6 +987,12 @@ export function groupLines(db: DatabaseSync) {
         (a.key < b.key ? -1 : 1),
     );
   }
+  const arrange = (): void => {
+    const gen = arrangeSteps();
+    while (!gen.next().done) {
+      // drain
+    }
+  };
 
   /** The lines of one name on one card: those made before when nothing they are made from is different. */
   function linesOf(at: string, name: string, employer: string, said: readonly Item[], known: readonly Filed[], keepConfirmed: boolean): Line[] {
@@ -973,7 +1025,7 @@ export function groupLines(db: DatabaseSync) {
         return out;
       };
       const lines = slotsOf(kind, said, known)
-        .filter((slot) => slot.items.length || (slot.fact && (!slot.fact.confirmed || keepConfirmed)))
+        .filter((slot) => slot.items.length || (slot.fact && ((!slot.fact.confirmed && states({ nodeId: slot.fact.row.id }).state !== "taken_in") || keepConfirmed)))
         .map((slot) => lineOf(slot, employer, deniedForSlot(slot)));
       made.set(at, { items: said, denied: bucketDenied, print, lines });
       return lines;
@@ -987,11 +1039,15 @@ export function groupLines(db: DatabaseSync) {
     return lines;
   }
 
-  sort(answered);
-  arrange();
+  yield* sortSteps(answered);
+  yield* arrangeSteps();
   return {
     get facts() { return facts; },
     get groups() { return groups; },
+    /** Internal read helpers used by waitingForAuto() without scanning suggestions again. */
+    _auto(): { extraFacts: WaitingExtraFact[]; denials: Map<string, Words[]>; filed: (row: FactRow) => Filed; groupOf: (name: string) => string } {
+      return { extraFacts: waiting.extraFacts, denials, filed: filedFacts(db, facts, sourceKey, evidenceHolds(db, holds)), groupOf };
+    },
     /** After the answer to one or more lines of `group` was stored: their suggestions wait no more, and the facts are read again. */
     settle(group: string, ids: readonly number[]): void {
       for (const id of ids) {
@@ -1934,8 +1990,9 @@ const AUTO_KINDS = new Set<string>(["employer", "role", "project", "outcome", "c
 
 /** Every employer-card fact line with waiting suggestions, yielded group by group. Reads only. */
 export function* waitingLines(db: DatabaseSync): Generator<void, WaitingLine[]> {
+  const grouped = yield* groupLinesSteps(db);
   const out: WaitingLine[] = [];
-  for (const group of groupLines(db).groups) {
+  for (const group of grouped.groups) {
     yield;
     if (group.of !== "employer") continue;
     for (const line of group.lines) {
@@ -1949,6 +2006,172 @@ export function* waitingLines(db: DatabaseSync): Generator<void, WaitingLine[]> 
         titleConflict: Boolean(line.questions?.some((q) => q.kind === "one_or_two" || q.kind === "source_no")),
         items: line.items.map((item) => ({ id: item.id, change: item.change, read: item.read, said: item.said })),
         fact: line.fact && { row: line.fact.row, said: line.fact.said },
+      });
+    }
+  }
+  return out;
+}
+
+export type AutoFactKind = CardFactKind | "education" | NearKind;
+
+export interface AutoFactCandidate {
+  candidate: "fact";
+  kind: AutoFactKind;
+  cardOf: CardOf;
+  groupKey: string;
+  lineKey: string;
+  name: string;
+  employer: string | null;
+  spellings: string[];
+  cert?: { issuer?: string; credentialId?: string; from?: string; to?: string; skills?: string[] };
+  items: Array<{ id: number; change: Change; read: string; said: LineWords[] }>;
+  fact: { row: FactRow; said: LineWords[] } | null;
+  against: boolean;
+  unplaced: boolean;
+  openQuestions: QuestionKind[];
+}
+
+export interface AutoTieCandidate {
+  candidate: "tie";
+  kind: "tie";
+  cardOf: CardOf;
+  groupKey: string;
+  lineKey: string;
+  name: string;
+  nearKind: CareerNodeKind;
+  farKind: CardFactKind;
+  farName: string;
+  employer: string | null;
+  spellings: string[];
+  under: string | null;
+  chosenStayId: number | null;
+  farCertId: number | null;
+  farFactId: number | null;
+  farAgainst: boolean;
+  farOpenQuestions: QuestionKind[];
+  tieItems: Array<{ id: number; tie: Tie; read: string; said: LineWords[] }>;
+  against: boolean;
+  unplaced: boolean;
+  openQuestions: QuestionKind[];
+}
+
+export type AutoCandidate = AutoFactCandidate | AutoTieCandidate;
+
+/**
+ * Everything that waits across every card kind, ties, education, and skills, grouped ONCE for a pass (rt-66, S1).
+ * Yields cooperatively across reading, sorting, arranging, and extra-kind grouping so large twins never freeze the server.
+ */
+export function* waitingForAuto(db: DatabaseSync): Generator<void, AutoCandidate[]> {
+  const grouped = yield* groupLinesSteps(db, { extraKinds: true });
+  const { extraFacts, denials, filed, groupOf } = grouped._auto();
+  const out: AutoCandidate[] = [];
+
+  for (const group of grouped.groups) {
+    yield;
+    const byKey = new Map<string, Line>();
+    for (const line of group.lines) byKey.set(line.key, line);
+    const groupEmployer = group.of === "employer" ? group.employer : null;
+
+    for (const line of group.lines) {
+      if (line.kind === "tie") {
+        if (!line.tieItems?.length || !line.tieNearKind) continue;
+        const targetLine = line.under ? byKey.get(line.under) : undefined;
+        const firstTie = line.tieItems[0]!.tie;
+        out.push({
+          candidate: "tie",
+          kind: "tie",
+          cardOf: group.of,
+          groupKey: group.key,
+          lineKey: line.key,
+          name: line.name,
+          nearKind: line.tieNearKind,
+          farKind: (targetLine && targetLine.kind !== "tie" ? targetLine.kind : firstTie.to.kind) as CardFactKind,
+          farName: targetLine ? targetLine.name : firstTie.to.name,
+          employer: groupEmployer,
+          spellings: group.spellings,
+          under: line.under ?? null,
+          chosenStayId: line.chosenStayId ?? null,
+          farCertId: line.farCertId ?? null,
+          farFactId: targetLine?.fact?.row.id ?? null,
+          farAgainst: Boolean(targetLine && (targetLine.denied.length > 0 || targetLine.refused)),
+          farOpenQuestions: targetLine?.questions?.map((q) => q.kind) ?? [],
+          tieItems: line.tieItems.map((ti) => ({ id: ti.id, tie: ti.tie, read: ti.read, said: ti.said })),
+          against: line.denied.length > 0 || !!line.refused,
+          unplaced: line.unplaced,
+          openQuestions: line.questions?.map((q) => q.kind) ?? [],
+        });
+        continue;
+      }
+      if (!line.items.length) continue;
+      out.push({
+        candidate: "fact",
+        kind: line.kind,
+        cardOf: group.of,
+        groupKey: group.key,
+        lineKey: line.key,
+        name: line.name,
+        employer: groupEmployer,
+        spellings: group.spellings,
+        ...(line.cert ? { cert: line.cert } : {}),
+        items: line.items.map((item) => ({ id: item.id, change: item.change, read: item.read, said: item.said })),
+        fact: line.fact && { row: line.fact.row, said: line.fact.said },
+        against: line.denied.length > 0 || !!line.refused,
+        unplaced: line.unplaced,
+        openQuestions: line.questions?.map((q) => q.kind) ?? [],
+      });
+    }
+  }
+
+  // Group standalone education and skill/concept/methodology fact suggestions.
+  const extraBuckets = new Map<string, WaitingExtraFact[]>();
+  for (const extra of extraFacts) {
+    const k = `${extra.kind}|${careerNodeKey(extra.kind, extra.item.name)}`;
+    push(extraBuckets, k, extra);
+  }
+  let extraStep = 0;
+  for (const [baseKey, list] of extraBuckets) {
+    if ((++extraStep & 127) === 0) yield;
+    const kind = list[0]!.kind;
+    const normKey = baseKey.slice(kind.length + 1);
+    const subGroups: Array<{ empGroup: string | null; items: WaitingExtraFact[] }> = [];
+    if (kind === "education") {
+      const empGroups = new Set(list.map((e) => (e.employer ? groupOf(e.employer) : null)).filter((g): g is string => g !== null));
+      if (empGroups.size > 1) {
+        const byEmp = new Map<string, WaitingExtraFact[]>();
+        for (const e of list) push(byEmp, e.employer ? groupOf(e.employer) : "", e);
+        for (const [eg, items] of byEmp) subGroups.push({ empGroup: eg || null, items });
+      } else {
+        subGroups.push({ empGroup: empGroups.size === 1 ? [...empGroups][0]! : null, items: list });
+      }
+    } else {
+      subGroups.push({ empGroup: null, items: list });
+    }
+
+    const waitingDenied = denials.get(`${kind}|${normKey}`) ?? NONE;
+    const filedCandidates = (grouped.facts.byKey.get(`${kind}:${normKey}`) ?? []).filter(({ row }) => !row.invalidated_at);
+
+    for (const sub of subGroups) {
+      const sortedItems = [...sub.items].sort((a, b) => a.item.id - b.item.id);
+      const empNames = sortedItems.map((e) => e.employer).filter((s): s is string => !!s);
+      const employer = empNames.length ? commonest(empNames) : null;
+      const filedRow = filedCandidates[0]?.row;
+      const filedFact = filedRow ? filed(filedRow) : null;
+      const name = filedFact?.row.name ?? commonest(sortedItems.flatMap((e) => e.item.said.map((s) => s.name)));
+      const spellings = employer ? [...new Set([employer, ...empNames])] : [];
+      out.push({
+        candidate: "fact",
+        kind,
+        cardOf: employer ? "employer" : "none",
+        groupKey: sub.empGroup ?? NONE_GROUP,
+        lineKey: `extra:${kind}:${normKey}:${sub.empGroup ?? ""}`,
+        name,
+        employer,
+        spellings,
+        items: sortedItems.map(({ item }) => ({ id: item.id, change: item.change, read: item.read, said: item.said })),
+        fact: filedFact && { row: filedFact.row, said: filedFact.said },
+        against: waitingDenied.length > 0 || (filedFact?.denied.length ?? 0) > 0,
+        unplaced: false,
+        openQuestions: [],
       });
     }
   }
