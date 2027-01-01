@@ -902,3 +902,18 @@ When a paper is read a second time (`src/record.ts` `suggestIn`, `src/suggestion
 ### LinkedIn: a title and an employer
 
 `src/material/linkedin.ts` now reads `Positions.csv` and `Volunteering.csv` as separate `name` (title/role) and `employer` (company or organization, omitted when empty rather than invented), adds `Projects.csv` to `LINKEDIN_PARTS` in `src/material/text-identity.ts` (before the other-people parts) as `project` facts with their dates and no employer, and raises `LINKEDIN_READER` to `3` so previously read exports are re-read at the next sync without duplicating already-decided roles. To meet older exports without renaming any fact on file, `splitGluedRole` in `src/suggestion-identity.ts` splits an employer-less role name on the last whole-word `"at"` surrounded by whitespace, matching a split role with that title and employer in `factMatches`, `sameSuggestionIdentity`, and job cards (`src/career-cards.ts`, `src/card-questions.ts`, `src/ties.ts`) only when such a role and employer are on file or wait, and never guessing an employer for names such as `"Developer at large"`.
+
+### What a pass takes in
+
+`classifyCandidate` and `runAuto` in `src/auto-accept.ts` (shut in every release while `PASSES_OPEN` stays `false` in `src/passes-open.ts`, until rt-28b opens them) widen automatic passes to every card kind, standalone education and skills, and ties while keeping summaries, unshared dates, and skill years (`pieceDates`) untouched. At `careful`, a line needs at least two distinct source families (`src/distinct-sources.ts`), nothing against it, no open card question, and the kind's extra condition below; at `wide`, an undisputed single-source line also qualifies when its passage (or a reaching heading via `headingAbove` in `src/tie-heading.ts`) names the employer and its passage names the thing. A use (technology and stay) counts agreement across the stay's employer, role, and project and writes the tie at the finest end enough sources name (project before role before employer), leaving a finer single-source tie waiting in the same line (D36). Within each pass, ends are written before ties, waiting items are grouped once (`waitingForAuto` in `src/career-cards.ts`) and updated incrementally across small transactions (`BATCH_LINES = 20`, yielding between commits so the server stays responsive under 30,000 waiting rows, S1), undone/refused ties are skipped by `sameTie` rather than key alone (D82), and agreeing with a GigRadar node or edge only adds the pass's sources and mark without changing state so undo removes only what the pass added (D68).
+
+| Kind | Sources agree when they name | `careful` also needs |
+| --- | --- | --- |
+| `employer` | the same firm, by record spellings | nothing against |
+| `role` | a title that is one name by `titleRelation` (D84), the employer, starts compatible | a known employer |
+| `project`, `outcome` | name and employer, starts compatible | a known employer |
+| `client`, `education` | name (school and course), employer where given | nothing against |
+| `skill` | the same skill | nothing against |
+| a use (technology and stay) | the technology and the stay | both ends on file or in the same pass |
+| any other tie | the same pair of ends | both ends on file or in the same pass |
+| `certification` | same number, or giver and date compatible | a named giver |

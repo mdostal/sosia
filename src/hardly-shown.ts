@@ -432,7 +432,7 @@ interface WordSource {
   text: string;
 }
 
-const BYLINE_HEAD = /^(?:#+\s*)?(?:written\s+by|by|author\s*:)\s+(.+)$/iu;
+const BYLINE_HEAD = /^(?:#+\s*)?(?:written\s+by\s*:?|by\s*:?|author\s*:)\s+(.+)$/iu;
 const BYLINE_WORD = String.raw`\p{Lu}(?:['’]\p{Lu})?\p{Ll}+(?:\p{Lu}\p{Ll}+)?`;
 const BYLINE_TOKEN = String.raw`${BYLINE_WORD}(?:[-–]${BYLINE_WORD})?`;
 const BYLINE_MIDDLE = String.raw`(?:${BYLINE_TOKEN}|\p{Lu}\.?)`;
@@ -443,13 +443,15 @@ const PERSON_BYLINE_NAME = new RegExp(
 );
 
 /** Whether the top lines carry an explicit short person-name byline naming somebody other than the owner. */
-function bylinedBySomeoneElse(text: string, ownerWords: ReadonlySet<string>): boolean {
+export function bylinedBySomeoneElse(text: string, ownerWords: ReadonlySet<string>): boolean {
   if (ownerWords.size === 0) return false;
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 6);
   for (const line of lines) {
     const match = BYLINE_HEAD.exec(line);
     if (!match) continue;
-    const candidate = match[1]!.trim();
+    const raw = match[1]!.trim();
+    const cut = raw.search(/[|—–]| - /);
+    const candidate = (cut < 0 ? raw : raw.slice(0, cut)).trim().replace(/\.$/, "");
     if (!PERSON_BYLINE_NAME.test(candidate)) continue;
     const words = keyTokens(foldText(candidate));
     if (words.length >= 2 && !words.some((w) => ownerWords.has(w))) return true;

@@ -466,7 +466,7 @@ function hasHiddenCss(style: string): boolean {
  * generics like `List<Object>` or bare mentions like `Vue <template>`) passes
  * through unchanged.
  */
-function stripHiddenHtml(text: string): string {
+export function stripHiddenHtml(text: string): string {
   if (!text.includes("<")) return text;
   const isHtmlDoc = HTML_DOC.test(text);
   // Prevent htmlparser2 from entering rawtext/RCDATA mode on unclosed mentions
