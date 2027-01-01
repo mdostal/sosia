@@ -8564,6 +8564,10 @@ html:has(.tl-axis) {
   font: 700 var(--text-base) / 1.3 var(--font-heading);
 }
 
+.tl-worked-h {
+  margin: 0 0 var(--space-1);
+}
+
 .tl-list-scale {
   display: flex;
   justify-content: space-between;

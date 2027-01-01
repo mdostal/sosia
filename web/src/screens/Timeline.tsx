@@ -1446,6 +1446,7 @@ function Chart(props: ChartProps) {
         key={bar.item.link}
         id={id}
         piece={piece}
+        seen={barLabel ? [barLabel] : undefined}
         open={isOpen}
         controls={isOpen ? "tl-opened-page" : undefined}
         canAnswer={!mirror}
@@ -1718,6 +1719,7 @@ function Chart(props: ChartProps) {
       ) : (
         <div ref={surfaceRef} className={`tl-surface${namesAbove ? " tl-names-above" : ""}`} role="group" aria-label={label}>
           <YearsLines lines={yearsFromLines} play={yearsFromPlay} />
+          {datedRows.length > 0 && <h2 className="tl-sect-h tl-worked-h">Where you worked</h2>}
           <div className="tl-jobs-wrap">
             <div className="tl-grid-bg" aria-hidden="true">
               {win.periods.map((p) => {
@@ -1748,7 +1750,6 @@ function Chart(props: ChartProps) {
 
             {datedRows.length > 0 && (
               <>
-                <h2 className="visually-hidden">Where you worked</h2>
                 <ul className="tl-rows" aria-label="Where you worked: still going first, then the newest start">
                   {rowLayouts.map(({ row, layout }, rowIdx) => {
                     const isRowPageOpen = resolvedPageRowKey === row.key && activePageLink !== null;
@@ -1775,6 +1776,7 @@ function Chart(props: ChartProps) {
                             <Explained
                               id={empId}
                               piece={empPiece}
+                              seen={[subParts.length ? `${row.name} ${subParts.join(" · ")}` : row.name]}
                               open={isEmpOpen}
                               controls={isEmpOpen ? "tl-opened-page" : undefined}
                               canAnswer={!mirror}
@@ -1784,8 +1786,8 @@ function Chart(props: ChartProps) {
                                 onOpenJobPage({ link: row.openLink, rowKey: row.key, triggerId: empId, opener: openerEl, title: row.name });
                               }}
                             >
-                              <b>{row.name}</b>
-                              <small>{subParts.join(" · ")}</small>
+                              <b>{row.name}</b>{" "}
+                              {subParts.length > 0 && <small>{subParts.join(" · ")}</small>}
                             </Explained>
                           </h3>
                           <div className="tl-plot tl-plot-measure" ref={rowIdx === 0 ? plotSampleRef : undefined}>

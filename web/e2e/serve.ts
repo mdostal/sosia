@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "drawn-timeline", "drawn-few"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1166,6 +1166,216 @@ if (scenario === "reading") {
   });
   readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
   saveModel(home, { provider: "address", model: "made-up-reader", address: readerAddress });
+}
+
+// "drawn-timeline": rich made-up career twin for rt-80 E2E covering employer sort order,
+// overlapping lanes, open-ended 44 px bar, ongoing bar, freelance non-employer row,
+// 14 projects + 11 free sources + 1 held source in Larkspur Maps, waiting, taken in automatically,
+// a source that says no, a conflict on top of a page, nothing under an opened job + owner's own word,
+// and Orderbase tied to Corrigan & Vale Print for years-from.
+if (scenario === "drawn-timeline") {
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Marlo Quill"]));
+  initDb.close();
+
+  const docs = Array.from({ length: 11 }, (_, i) =>
+    addDocument(home, {
+      name: `larkspur-note-${String(i + 1).padStart(2, "0")}.txt`,
+      text: [
+        `Marlo Quill — Larkspur Maps note ${i + 1}`,
+        `Worked at Larkspur Maps on project batch ${i + 1} including Print orders and mapping tools.`,
+        `Earlier worked at Corrigan & Vale Print from Mar 2009 to Aug 2012 using Orderbase.`,
+      ].join("\n"),
+    }),
+  );
+  const heldDoc = addDocument(home, {
+    name: "larkspur-private-draft.txt",
+    text: "SECRET_DRAWN_HELD_77 private draft note at Larkspur Maps that must never leak.",
+  });
+  const conflictDoc = addDocument(home, {
+    name: "hollowbrook-letter.txt",
+    text: "Hollowbrook confirmation: Lead builder started Jun 2020 and is still going.",
+  });
+  await checkPapers(home, { now: "2027-01-04T12:00:00Z" });
+
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+
+  // Mark heldDoc as held so Larkspur Maps counts 1 held source without showing its title or words.
+  db.prepare(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (?, 'held', 'owner', '2027-01-04T12:00:00Z')`).run(heldDoc.id);
+
+  // Employers: Hollowbrook (ongoing), Larkspur Maps (2012-09..2018-02), Thistledown Tools (open-ended), Corrigan & Vale Print (2009-03..2012-08).
+  const hollowbrook = upsertCareerNode({ kind: "employer", name: "Hollowbrook", confirmationState: "owner_confirmed" }, at);
+  const larkspur = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", confirmationState: "owner_confirmed" }, at);
+  const thistledown = upsertCareerNode({ kind: "employer", name: "Thistledown Tools", confirmationState: "owner_confirmed" }, at);
+  const corrigan = upsertCareerNode({ kind: "employer", name: "Corrigan & Vale Print", confirmationState: "owner_confirmed" }, at);
+
+  // 1. Hollowbrook (ongoing since Jan 2021) — kept inferred so the date conflict shows on top of its opened page.
+  const rHollow = upsertCareerNode({ kind: "role", name: "Lead builder", validFrom: "2021-01", validTo: null, attributes: { end: "Present" }, confirmationState: "inferred" }, at);
+  linkCareerNodes({ fromId: rHollow.id, toId: hollowbrook.id, relation: "role_at", confirmationState: "inferred" }, at);
+  addCareerEvidence({ nodeId: rHollow.id }, { sourceKind: "document", source: `${docs[0]!.link}#line=1`, passage: "Lead builder at Hollowbrook since Jan 2021." }, at);
+  sayYes(db, hollowbrook.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  // 2. Freelance (not counted as an employer).
+  const freelance = upsertCareerNode({ kind: "employer", name: "Freelance", confirmationState: "owner_confirmed" }, at);
+  const rFree = upsertCareerNode({ kind: "role", name: "Evening class teacher", validFrom: "2019-04", validTo: "2020-11", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: rFree.id, toId: freelance.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: rFree.id }, { sourceKind: "document", source: `${docs[0]!.link}#line=2`, passage: "Taught evening cartography classes freelance." }, at);
+  sayYes(db, freelance.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, rFree.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  // 3. Larkspur Maps: 3 roles (2 overlapping -> 2 lanes), 14 projects, 11 free sources, 1 held source, waiting, taken_in, saysno.
+  const rLark1 = upsertCareerNode({ kind: "role", name: "Software developer", validFrom: "2012-09", validTo: "2014-05", confirmationState: "owner_confirmed" }, at);
+  const rLark2 = upsertCareerNode({ kind: "role", name: "Senior software developer", validFrom: "2014-06", validTo: "2018-02", confirmationState: "owner_confirmed" }, at);
+  const rLark3 = upsertCareerNode({ kind: "role", name: "Interim operations lead", validFrom: "2017-02", validTo: "2017-08", confirmationState: "inferred" }, at);
+  for (const r of [rLark1, rLark2, rLark3]) {
+    linkCareerNodes({ fromId: r.id, toId: larkspur.id, relation: "role_at", confirmationState: r === rLark3 ? "inferred" : "owner_confirmed" }, at);
+  }
+  sayYes(db, larkspur.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, rLark1.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, rLark2.id, { now: "2026-06-01T10:00:00.000Z" });
+  addCareerEvidence({ nodeId: larkspur.id }, { sourceKind: "document", source: `${docs[0]!.link}#line=2`, passage: "Worked at Larkspur Maps." }, at);
+  addCareerEvidence({ nodeId: rLark1.id }, { sourceKind: "document", source: `${docs[0]!.link}#line=2`, passage: "Software developer at Larkspur Maps." }, at);
+  addCareerEvidence({ nodeId: rLark2.id }, { sourceKind: "document", source: `${docs[1]!.link}#line=2`, passage: "Senior software developer at Larkspur Maps." }, at);
+  addCareerEvidence({ nodeId: rLark3.id }, { sourceKind: "document", source: `${docs[2]!.link}#line=2`, passage: "Interim operations lead at Larkspur Maps." }, at);
+
+  // One held skill linked to Larkspur Maps whose only paper is heldDoc -> counts 1 held source, leaks nothing.
+  const heldSkill = upsertCareerNode({ kind: "skill", name: "SECRET_DRAWN_HELD_77", confirmationState: "inferred" }, at);
+  const heldEdge = linkCareerNodes({ fromId: larkspur.id, toId: heldSkill.id, relation: "uses_skill", confirmationState: "inferred" }, at);
+  addCareerEvidence({ nodeId: heldSkill.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "SECRET_DRAWN_HELD_77 private draft note." }, at);
+  addCareerEvidence({ edgeId: heldEdge.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "SECRET_DRAWN_HELD_77 private draft note." }, at);
+
+  // Automatic pass record so "Print orders" is taken in automatically (mk-half).
+  const passId = Number(
+    db
+      .prepare(
+        `INSERT INTO auto_passes (started_at, finished_at, level, rule_version, accepted_count, status, pid)
+         VALUES ('2026-06-01T10:00:00.000Z', '2026-06-01T10:00:02.000Z', 'careful', '1', 1, 'done', 1)`,
+      )
+      .run().lastInsertRowid,
+  );
+
+  const projectNames = [
+    "Print orders",
+    "Harbour map pack",
+    "Route desk",
+    "Coastal index",
+    "Tide overlays",
+    "Parcel labels",
+    "Ferry booklet",
+    "Kiln atlas",
+    "Canal survey",
+    "Contour sheets",
+    "Station signs",
+    "Quay directory",
+    "Mooring guide",
+    "Old town gazetteer",
+  ];
+  projectNames.forEach((name, idx) => {
+    const isPrintOrders = idx === 0;
+    const isSaysNo = idx === 1;
+    const isWaiting = idx === 2;
+    const fromYear = idx < 3 ? 2012 : 2013 + ((idx - 3) % 5);
+    const fromMonth = idx < 3 ? String(10 + idx).padStart(2, "0") : String(1 + ((idx - 3) % 9)).padStart(2, "0");
+    const proj = upsertCareerNode(
+      {
+        kind: "project",
+        name,
+        validFrom: `${fromYear}-${fromMonth}`,
+        validTo: `${fromYear + 1}-04`,
+        confirmationState: isPrintOrders || isSaysNo || isWaiting ? "inferred" : "owner_confirmed",
+      },
+      at,
+    );
+    const edge = linkCareerNodes({ fromId: proj.id, toId: larkspur.id, relation: "part_of", confirmationState: isPrintOrders || isSaysNo || isWaiting ? "inferred" : "owner_confirmed" }, at);
+    if (!isPrintOrders && !isSaysNo && !isWaiting) sayYes(db, proj.id, { now: "2026-06-01T10:00:00.000Z" });
+    if (isPrintOrders) {
+      db.prepare(
+        `INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state)
+         VALUES (?, 'fact', ?, 1, '[]', '[]', 2, '2026-06-01T10:00:01.000Z', 'active')`,
+      ).run(passId, `node:${proj.id}`);
+      db.prepare(
+        `INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state)
+         VALUES (?, 'tie', ?, 1, '[]', '[]', 2, '2026-06-01T10:00:01.000Z', 'active')`,
+      ).run(passId, `edge:${edge.id}`);
+    }
+    const doc = docs[idx % docs.length]!;
+    addCareerEvidence(
+      { nodeId: proj.id },
+      {
+        sourceKind: "document",
+        source: `${doc.link}#line=2`,
+        passage: `Project ${name} at Larkspur Maps.`,
+      },
+      at,
+    );
+    if (isSaysNo) {
+      addCareerEvidence(
+        { nodeId: proj.id },
+        {
+          sourceKind: "document",
+          source: `${docs[2]!.link}#line=2`,
+          passage: `Did not work on ${name} at Larkspur Maps.`,
+          stance: "denies",
+        },
+        at,
+      );
+    }
+    if (isPrintOrders) {
+      addCareerEvidence({ nodeId: proj.id }, { sourceKind: "document", source: `${docs[1]!.link}#line=2`, passage: "Confirmed Print orders at Larkspur Maps." }, at);
+    }
+  });
+
+  // 4. Thistledown Tools: open-ended role (44 px start, end not on file), nothing under opened job, only owner's own word.
+  const rThistle = upsertCareerNode({ kind: "role", name: "Workshop manager", validFrom: "2012-05", validTo: null, confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: rThistle.id, toId: thistledown.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  sayYes(db, thistledown.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, rThistle.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  // 5. Corrigan & Vale Print (Mar 2009 to Aug 2012) + Orderbase skill for years-from ink line.
+  const rCorrigan = upsertCareerNode({ kind: "role", name: "Systems builder", validFrom: "2009-03", validTo: "2012-08", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: rCorrigan.id, toId: corrigan.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: rCorrigan.id }, { sourceKind: "document", source: `${docs[0]!.link}#line=3`, passage: "Earlier worked at Corrigan & Vale Print from Mar 2009 to Aug 2012 using Orderbase." }, at);
+  const orderbase = upsertCareerNode({ kind: "skill", name: "Orderbase", confirmationState: "owner_confirmed" }, at);
+  const eOrder = linkCareerNodes({ fromId: rCorrigan.id, toId: orderbase.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ edgeId: eOrder.id }, { sourceKind: "document", source: `${docs[0]!.link}#line=3`, passage: "Used Orderbase at Corrigan & Vale Print." }, at);
+  sayYes(db, corrigan.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, rCorrigan.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, orderbase.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  // Add a few extra dated technologies so scrolling down pushes Corrigan & Vale Print out of view when testing years-from.
+  for (const extra of ["Ledgerline", "SQLite", "Perl", "Mapmaker", "Pressqueue", "Typeset", "Bindery", "Inkmeter", "Foldplan", "Proofbox", "Sheetsort", "Docklog"]) {
+    const s = upsertCareerNode({ kind: "skill", name: extra, confirmationState: "owner_confirmed" }, at);
+    const e = linkCareerNodes({ fromId: rLark2.id, toId: s.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, at);
+    addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${docs[3]!.link}#line=2`, passage: `Used ${extra} at Larkspur Maps.` }, at);
+    sayYes(db, s.id, { now: "2026-06-01T10:00:00.000Z" });
+  }
+  db.close();
+
+  // Conflict on top of Hollowbrook's Lead builder page (different start date from another source).
+  suggest(home, {
+    source: `${conflictDoc.link}#line=1`,
+    change: { do: "fact", kind: "role", name: "Lead builder", employer: "Hollowbrook", from: "2020-06" },
+    passage: "Hollowbrook confirmation: Lead builder started Jun 2020 and is still going.",
+    place: "line 1",
+  });
+}
+
+// "drawn-few": one employer only (rt-80 "few" state).
+if (scenario === "drawn-few") {
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Marlo Quill"]));
+  initDb.close();
+  const doc = addDocument(home, { name: "single-employer.txt", text: "Hollowbrook: Lead builder since 2021-01." });
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const hollow = upsertCareerNode({ kind: "employer", name: "Hollowbrook", confirmationState: "owner_confirmed" }, at);
+  const role = upsertCareerNode({ kind: "role", name: "Lead builder", validFrom: "2021-01", validTo: null, attributes: { end: "Present" }, confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: role.id, toId: hollow.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Hollowbrook: Lead builder since 2021-01." }, at);
+  sayYes(db, hollow.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, role.id, { now: "2026-06-01T10:00:00.000Z" });
+  db.close();
 }
 
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.
