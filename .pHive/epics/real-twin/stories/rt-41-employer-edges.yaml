@@ -1,0 +1,154 @@
+id: rt-41-employer-edges
+epic: real-twin
+title: Every job has its employer edge
+status: pending
+tracker_id: PANT-4832
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-40b-format-10
+- rt-42-copy-knows-original
+parallel_allowed: false
+description: |-
+  Every role, project and result that names an employer gets its employer edge: at the upgrade for what is on file, and at each later yes. Today the employer is often only a word inside the claim.
+
+  src/upgrade.ts, addEmployerEdges(db): in a twin that is not the owner's own, nothing. Candidates are live role, project and outcome facts with suggestionEmployer. A fact with any live role_at or part_of edge to an employer is skipped. The employer is found by suggestionEmployerId, then by factIdentities().employerKeys; a withdrawn one is skipped and counted. These skip rules run once per fact; then writeEmployerEdge is called once per yes of that fact, oldest first, so old and new yeses have the same undo.
+
+  src/employer-edges.ts (new; imports neither record.ts nor home.ts, or upgrade.ts would close a circle):
+    interface EmployerEdge { id: number; was?: string | null; added?: number[] }   // Undo.employerEdges
+    interface MadeEmployer { id: number; added: number[] }                          // Undo.madeEmployer, optional
+    writeEmployerEdge(db, fact: number, employerName: string, yes: SuggestionRow, by: "owner" | "auto", now: string): { edge: EmployerEdge; madeEmployer?: MadeEmployer } | null
+    takeBackEmployer(db, suggestion: number, undo: Undo): void     // takeBack calls it in place of its loop over employer edges
+
+  acceptOne (src/record.ts) calls writeEmployerEdge after the evidence is written (the copies need the originals' ids) and before undo is.
+
+  - Relation role_at for a role, part_of for a project or result. owner_confirmed after the owner's yes, proposed after an automatic one; a later owner's yes confirms it.
+  - Evidence: the passages of the yes, when its stored what or undo.change names this employer (acceptOne drops change.employer once the fact has one, so undo.change alone misses the second source), copied, each entered in piece_copy; the "owner said it" row likewise; holdEvidence runs over the copies too.
+  - Each yes that names the employer lists its own copies { id, added }, also when the edge was there. was is written for an edge this yes closed or opened again (moveEmployer), and for a live one that no yes made (from GigRadar).
+  - An employer not on file is made proposed; that yes, and each later yes resting on it, records madeEmployer with its own copies.
+  - Taking a yes back removes the evidence in its own added and nothing else. An edge without was goes only when no other yes lists it; if it stays it is owner_confirmed only while an owner's yes rests on it. The made employer goes only when no other yes lists it, no other edge reaches it and the owner has said no yes to it; else it stays proposed.
+  - moveEmployer (src/record.ts:585) returns today when there was no old edge; make one instead.
+  The rule for "Title at Employer" is not here (rt-68).
+
+  Do:
+  - write the case table as tests first
+  - the upgrade returns how many edges and employers it added and how many it skipped
+  - a made employer does not raise the badge (countWaiting)
+
+  Do not change:
+  - no edge for a fact that already has one to another employer
+  - dates of facts
+  - what a yes writes apart from the edge and its copies
+  - mirrors: nothing
+
+  Run:
+  - npx vitest run src/__tests__/employer-edges.test.ts src/__tests__/upgrade.test.ts src/__tests__/record.test.ts src/__tests__/career-cards.test.ts src/__tests__/copy-original.test.ts src/__tests__/forget.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: record.ts and upgrade.ts are shared with rt-46b and rt-40b. Waits for rt-42, without which a copied passage reaches a neighbour under its own link.
+acceptance_criteria:
+- Given the made-up role "Senior developer" with employer "Gullwing Ferries" on file and no edge, when the twin is upgraded, then one role_at edge exists, owner_confirmed, with copies of the yes's passages in piece_copy.
+- Given an employer "Moorhen Press" that is not on file, named by two roles, when upgraded, then one employer is made, proposed, with two edges.
+- Given a role that already has a role_at edge to another employer, when upgraded, then none is added and the report counts it.
+- Given an employer that was withdrawn, when upgraded, then no edge is made and it is counted.
+- Given two yeses to one job, when one is taken back, then the edge and the other's copies stay.
+- Given both taken back, when the tables are read, then the edge, the copies and the made employer are gone and no evidence is left without a fact or edge.
+- Given a made employer that a second job also names, when the first yes is taken back, then the employer stays proposed and the second job's edge stays.
+- Given an edge from GigRadar, when a yes to that job is given and taken back, then the edge is as it was before, row for row.
+- Given a second yes to the same job, when saved, then there is no second edge and no date changed.
+- Given any made-up twin, when it is upgraded, then countWaiting gives the same number as before.
+steps:
+- id: research
+  description: Read acceptOne, moveEmployer, takeBack and waitAgain in src/record.ts, suggestionEmployer and factIdentities in src/suggestion-identity.ts, linkCareerNodes in src/graph/store.ts, holdEvidence in src/held.ts and UPGRADE_STEPS.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/employer-edges.test.ts, one test per row of the outline's case table, comparing every table before a yes and after it is taken back.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/employer-edges.ts, call it from acceptOne, takeBack and the upgrade, and change moveEmployer.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check the import graph has no circle, each yes owns its copies, and an automatic yes (accepted_by auto, made by hand) gives a proposed edge.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev after rt-42, run the named tests and npm test, open the draft pull request.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/record.ts
+    purpose: acceptOne, moveEmployer, takeBack
+  - path: src/suggestion-identity.ts
+    purpose: suggestionEmployer, suggestionEmployerId, factIdentities
+  - path: src/graph/store.ts
+    purpose: linkCareerNodes, addCareerEvidence, removeCareerEdge
+  - path: src/upgrade.ts
+    purpose: addEmployerEdges
+  - path: src/held.ts
+    purpose: holdEvidence over the copies
+files_to_modify:
+- file: src/employer-edges.ts
+  change: 'new: writeEmployerEdge, takeBackEmployer'
+- file: src/record.ts
+  change: acceptOne, takeBack, moveEmployer, Undo gains madeEmployer
+- file: src/upgrade.ts
+  change: addEmployerEdges
+- file: src/__tests__/employer-edges.test.ts
+  change: 'new: the case table'
+- file: src/__tests__/marker-everywhere.test.ts
+  change: 'from rt-45: the edge evidence as a place'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/record.ts
+  snippet: "function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do: \"fact\" }>, facts: ReturnType<typeof factIdentities>, none: boolean, now: string): NonNullable<Undo[\"employerEdges\"]> {\n  const wanted = change.employer ? facts.employerKeys.get(careerNodeKey(\"employer\", change.employer)) ?? careerNodeKey(\"employer\", change.employer) : null;\n  if (!SCOPED.has(change.kind)) return [];\n  const shown = facts.byId.get(id)?.[0]?.identity.employer;\n  if (!none && (!wanted || facts.byId.get(id)?.some((entry) => entry.identity.employer === wanted))) return [];\n  const moved: NonNullable<Undo[\"employerEdges\"]> = [];\n  for (const edge of db.prepare(\"SELECT e.id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id \n    db.prepare(\"UPDATE career_edges SET invalidated_at = ?, updated_at = ? WHERE id = ?\").run(now, now, edge.id);\n    moved.push({ id: edge.id, was: null });\n  }"
+- from: src/record.ts
+  snippet: |-
+    export function takeBack(home: string, id: number): void {
+      write(home, (db) => {
+        const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+        if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
+        if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
+        const undo = JSON.parse(row.undo) as Undo;
+        if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
+        const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, undo.nodeId, undo.seq) as { id: number } | undefined;
+- from: src/upgrade.ts
+  snippet: |-
+    export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record<string, number> | void>> = {
+      // 2 (so-18): which evidence is held, and the owner's yes with its date. A mirror copies the yes, not its date,
+      // so owner_yes starts empty; held evidence is worked out again and taken out of search.
+      1: (db) => {
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS held_evidence (evidence_id INTEGER PRIMARY KEY, recording_id INTEGER, reason TEXT NOT NULL);
+design_decisions:
+- 'D76: the upgrade makes the edges from what is on file; the "Title at Employer" rule is rt-68''s.'
+- 'D79: made employers do not raise the badge.'
+- 'D81: an employer edge has the state of the yes that made it; each yes lists its own copies; the made employer is recorded.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "Every job has its employer edge"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Take back is where this can lose data: compare whole tables, not counts.'
+- 'The edges are read by every door: rt-51 ships in the same release and silences held ones; do not release without it.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-41 Every job has its employer edge'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| two yeses to one job, one taken back | the edge and the other''s copies stay |'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '**Taking a yes back** removes the evidence in its own `added` and nothing else. An edge without `was` goes only when no other yes still lists it, whichever came first; if it stays, it is `owner_confirmed` only while an owner''s yes rests on it. The made employer goes only when no other yes lists it, no other edge reaches it and the owner has said no yes to it; else it stays as `proposed`, and other jobs'' edges stay (D81).'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| edge from GigRadar, a yes, taken back | the edge as it was |'

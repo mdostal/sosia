@@ -1,0 +1,157 @@
+id: rt-84-two-names-one
+epic: real-twin
+title: Two names that are one, in the record
+status: pending
+tracker_id: PANT-4880
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-67-undo-that-holds
+description: |-
+  Two names that are one thing ("Press tools" and "PressTools", two spellings of an employer, one job on file twice) can be made one in the record, and the owner can undo it.
+
+  src/join.ts (new), called by the route of rt-85:
+  - joinLook(db, keep, drop): { keep: Side; drop: Side; doubled: number; refused: string | null } where Side = { link, name, kind, employer: string | null, from, to, ties: string[], sources: number, yes: boolean }. It writes nothing.
+  - joinFacts(home, keep: number, drop: number, opts?: { now?: Date }): { join: number; keep: string }
+  - undoJoin(home, join: number): { drop: string }
+  - joinedInto(db, id): number | null: the fact another one was joined into, followed to the end.
+
+  What may be joined: two facts of one kind, of the kinds skill, employer, role, client, project. Not certificates (their number and date tell them apart, D29). Two roles only at the same employer, or when one of them has none. A withdrawn or denied fact, a fact with itself, and a copy of GigRadar are refused, each with its sentence.
+
+  What joining does, in one write():
+  1. Every edge of `drop` moves to `keep`. When `keep` already has that edge (same relation, same other end), the edge of `keep` stays, the evidence of the other moves to it, and the other edge is withdrawn (invalidated_at), not deleted. An edge between the two is withdrawn.
+  2. The evidence, versions and facets of `drop` move to `keep`; a row that `keep` has already stays where it is.
+  3. `drop` is withdrawn. Its row stays, so its old link opens the fact it was joined into and says so.
+  4. The dates of `keep` stay as they are. When `drop` has others, they become a question of rt-64b (dates), never a silent change. A missing date is filled from `drop`.
+  5. A name on file later: a suggestion, tie or paper that names `drop` finds `keep` (factIdentities in src/suggestion-identity.ts asks `joins`). No fact is renamed.
+  6. The state of `keep` stays its own: a yes to `drop` does not become a yes to `keep`.
+
+  Format 11. Undo needs a place that format 10 does not have (D71 leaves this open). Decision of this story: one table, one step from 10 to 11, one breaking release (`feat!`).
+  CREATE TABLE IF NOT EXISTS joins (id INTEGER PRIMARY KEY, keep_id INTEGER NOT NULL, drop_id INTEGER NOT NULL, moved TEXT NOT NULL, joined_at TEXT NOT NULL, undone_at TEXT). `moved` is JSON with ids and the numbers they had before: [{ "t": "edge", "id": 7, "was": 12 }, …]. It holds no name and no word of a paper. Index on drop_id where undone_at IS NULL.
+
+  Undo walks `moved` backwards. It is refused, naming the reason, when a later yes, no, edit or join rests on a row it would move ("A later yes changed the same fact; take that one back first"), as takeBack does today.
+
+  Forget (item 10): a moved piece goes with its source like any other. When `keep` or `drop` is deleted, the row in joins goes; ids that are gone leave `moved`. The same work runs on snapshots and backups through scrubTwinFile.
+
+  Do:
+  - write edges only through src/graph and src/employer-edges.ts
+  - let the upgrade step create an empty table and change no row
+  - check after a join and after its undo that every fact is tied or stands in "Not tied to any work" (D34)
+
+  Do not change:
+  - src/graph/: no new table and no new relation there
+  - an employer edge is never written twice for one fact: a second one drops the dates (src/graph/store.ts)
+  - format 10's tables
+  - no route and no screen: rt-85
+
+  Run:
+  - npx vitest run src/__tests__/join.test.ts src/__tests__/upgrade.test.ts src/__tests__/format-10.test.ts src/__tests__/forget.test.ts src/__tests__/record.test.ts src/__tests__/suggestion-rules.test.ts src/__tests__/spans.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: src/record.ts and src/employer-edges.ts have a queue that ends here (rt-41, rt-66, rt-67). It is the only story of slice 2 that changes the format. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given "Press tools" with two ties and "PressTools" with three, one of them to the same job, when joined, then "Press tools" has four live ties, the shared one carries the sources of both, and "PressTools" is withdrawn.
+- Given that join, when undone, then every table except joins is row for row what it was before, and joins has undone_at.
+- Given two role facts of one job at Larkspur Maps, one without an employer, when joined, then there is one role with one employer edge and its dates are not lost.
+- Given one role from 2012 and the other from 2013, when joined, then `keep` still says 2012 and one question asks which.
+- Given a join, when a new paper says "PressTools", then the suggestion is matched to "Press tools" and no new fact is suggested.
+- Given a join and then the owner's yes to a tie that moved, when undone, then it is refused with that reason and nothing changes.
+- Given A joined into B and B into C, when the link of A is opened, then C opens; undoing A into B is refused until B into C is undone.
+- Given the owner's yes only on `drop`, when joined, then `keep` still waits.
+- Given a join, when the paper behind the moved evidence is forgotten, then its words are in no table, in no `moved`, in no snapshot and in no backup, and undo still works for the rest.
+- Given a held paper behind a tie of `drop`, when joined, then the tie is as silent as before at every door (door × state test).
+- Given two certificates, two kinds, a withdrawn fact or a mirror, when joined, then each is refused with its sentence and nothing is written.
+- Given a made-up twin of format 10 with yeses, holds and an automatic pass, when upgraded, then every row is the same and joins is empty; given each stop of the upgrade, then the old file is untouched.
+steps:
+- id: research
+  description: 'Read src/record.ts (write, takeBack, waitAgain), src/employer-edges.ts, src/suggestion-identity.ts (factIdentities), src/graph/store.ts lines 180 to 240, src/forget-twin.ts and src/upgrade.ts as they are on dev. List every column that holds a fact, edge or evidence id: piece_origin, owner_yes, held_evidence, piece_copy, auto_accepts.target, undone, question_answers.about, suggestions.undo, choices.db (sides, who may see it). Decide per column: moves, or stays with the withdrawn row. The list goes into the pull request.'
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/join.test.ts: a dump of all tables before, after and after undo is the main tool. Add the step to the upgrade tests and the table to the forget tests.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First the table and the step, then joinLook, then joinFacts, undoJoin, then the matching of names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Walk the list of id columns. Try to end with an orphan, a doubled employer edge, a yes the owner never gave, or a side that shows a piece that was hidden before the join.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/record.ts
+    purpose: write(), takeBack and why it refuses
+  - path: src/employer-edges.ts
+    purpose: 'new, from rt-41: the one writer of employer edges'
+  - path: src/suggestion-identity.ts
+    purpose: how a name finds a fact
+  - path: src/upgrade.ts
+    purpose: UPGRADE_STEPS
+  - path: src/home.ts
+    purpose: TWIN_FORMAT, tables of a new twin
+  - path: src/forget-twin.ts
+    purpose: what a forget removes
+  - path: src/graph/store.ts
+    purpose: what a second employer edge does
+  - path: src/spans.ts
+    purpose: 'new, from rt-48: reads dates through edges'
+files_to_modify:
+- file: src/join.ts
+  change: new
+- file: src/home.ts
+  change: the table joins, TWIN_FORMAT 11
+- file: src/upgrade.ts
+  change: the step from 10 to 11
+- file: src/suggestion-identity.ts
+  change: a joined name finds the kept fact
+- file: src/twin.ts
+  change: '`open` of a joined fact leads to the kept one'
+- file: src/forget-twin.ts
+  change: joins
+- file: src/__tests__/join.test.ts
+  change: new
+- file: src/__tests__/upgrade.test.ts
+  change: the step
+- file: src/__tests__/forget.test.ts
+  change: the new place
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Joining two names"; no other paragraph changed
+code_examples:
+- from: src/record.ts
+  snippet: if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
+- from: src/home.ts
+  snippet: export const TWIN_FORMAT = 8;   // 10 after release (b)
+design_decisions:
+- Two facts of one job stay two until slice 2 joins them (D24); two spellings of a technology too (D38).
+- The undo of a join has no place in format 10; this story takes format 11 and a breaking release (D71). The planner confirms it before the work starts; the other way is to join without undo, which breaks "it can be undone".
+- A joined fact is withdrawn, not deleted, so every old link still opens.
+- 'Joining gives no yes: nothing becomes true without the owner''s yes.'
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Joining two names" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: migration
+  action: 'Format 11: one new empty table; the step changes no row; the pull request title is `feat!`.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A breaking release is held back by updaters until the owner says yes: rt-88 carries it.'
+- An id column that is missed leaves a side or a public copy pointing at a withdrawn fact. The list in research is the guard.
+- The story is at the upper end of one session. If research finds more than two columns outside twin.db, split matching of later names into its own pull request.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: joinFacts(home, keep, drop) with undo … join and undo leave no orphan; D34 after a join
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: D71 … Slice 2's joining may need format 11.

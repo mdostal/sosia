@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page, type RecordingRow, type Status } from "../api.ts";
+import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
@@ -35,7 +36,7 @@ const KINDS = [
   { value: "recording", label: "Recordings" },
 ] as const;
 
-type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status };
+type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status };
 type Searched = { q: string; found: Found } | { q: string; failed: true } | null;
 type OnOpen = (link: string, button: HTMLElement) => void;
 
@@ -80,13 +81,13 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
 
   useEffect(() => {
     let live = true;
-    get<{ twin: Status | null }>("/api/status")
+    getStatus()
       .then(({ twin }) => live && setTwin(twin ? { state: "ready", twin } : { state: "none" }))
       .catch((error: unknown) => {
         if (!live) return;
         if (error instanceof ApiError && error.code === "newer_format") return setTwin({ state: "newer" });
         if (error instanceof ApiError && error.code === "no_twin") return setTwin({ state: "none" });
-        failed(error, () => setTwin({ state: "failed" }));
+        failed(error, () => setTwin({ state: "failed", why: whyNotOpen(error) }));
       });
     return () => {
       live = false;
@@ -148,7 +149,7 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
       {twin.state === "newer" && <State kind="newer_format" />}
       {twin.state === "failed" && (
         <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+          {twin.why}
         </p>
       )}
       {twin.state === "ready" && (

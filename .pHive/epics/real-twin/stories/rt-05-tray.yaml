@@ -1,6 +1,6 @@
 id: rt-05-tray
 epic: real-twin
-title: Work without dates, and repository projects out of the way
+title: Trays, with "Not tied to any work"
 status: pending
 complexity: medium
 methodology: tdd
@@ -8,38 +8,92 @@ repo: sosia
 depends_on:
 - rt-03-title-employer
 - rt-04-one-drawing
+- rt-50-what-you-worked-with
+- rt-31-brief-b-years-and-trays
+- rt-45-marker-word
 description: |-
-  "Work without dates" takes the place of the sentence of names. On a mirror it shows and opens; placing a piece comes later. It says when a role is there because it belongs to two employers. Projects known only from a repository are left out of the chart, with their number and a way to list them. One line says what has not come over from GigRadar yet.
+  What has no place in the years must be seen and counted, not run together in a sentence. Trays take the place of "12 pieces have no date" and its wall of names. The three drawn trays are: work without dates, moments without dates, and projects known only from a repository. A fourth is added: "Not tied to any work", every technology, project, client and certificate that no source places. This goes out with release (c), because one yes makes facts without a date at exactly that point.
 
-  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+  src/untied.ts (new), reads only:
+
+      interface TrayRow { link: string; kind: string; name: string; why: string; alsoInYears?: true }
+      trays(db: DatabaseSync): { undated: TrayRow[]; untied: TrayRow[]; projectsFromRepositories: TrayRow[] }
+
+  - `untied`: skills, certificates and clients with no tie (yes, taken in or waiting) and no employer edge, and projects with no employer edge. A certificate that is drawn in the years says so ("also in the years") and is counted once.
+  - `undated`: work with no usable date, with the reason in words: "no date in any source", or "it belongs to two employers, so its dates may come from two jobs".
+  - `projectsFromRepositories`: projects whose only sources are repositories. They are not drawn in the chart.
+
+  `GET /api/spans` (rt-48) gains the field `trays`. web/src/parts/Trays.tsx (new) shows them; one line in web/src/screens/Timeline.tsx.
+
+  States it must name: none, few, over 10 (10 rows and "Show all"), search from 20 on. A piece without a reason must not occur.
+
+  Do:
+  - take out the sentence of names under the chart, and the line of release (b) "12 more belong to a job whose years are not on file, so they are not drawn.": those ties now stand in the tray for jobs without dates as "used at …, years not on file"
+  - show no tray that would be empty
+  - open a piece where it is written, as today
+  - add the trays to PLACES in src/__tests__/marker-everywhere.test.ts
+  - keep on a copy of GigRadar: trays show and open there too, and one line says what has not come over yet
+
+  Do not change:
+  - the chart, the ribbons, zoom, and "What you worked with" (rt-50)
+  - src/owner.ts: it is rt-52's and rt-63's in this release
+  - "Say when" and "Say where": placing a piece comes in slice 2
+
+  Run:
+  - npx vitest run src/__tests__/untied.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm test -w web -- trays.test.tsx timeline.test.tsx
+  - npm run e2e -w web -- timeline.spec.ts trays.spec.ts
+  - npm run typecheck && npm run typecheck -w web && npm test && npm test -w web
+
+  The rule of every screen story (D79): Drawn by brief B; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/app/routes/spans.ts (rt-48), src/spans.ts (rt-48), web/src/api/spans.ts (rt-48), .pHive/design/career-years/ (rt-31).
+  This story does not wait for these, so look whether they are on dev: src/__tests__/marker-everywhere.test.ts (rt-45). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: web/src/screens/Timeline.tsx comes after rt-50. rt-52, rt-53, rt-62 and rt-63 run beside it in other files. web/src/app.css: add one block of your own at the end. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
 acceptance_criteria:
 - Given undated work, when the timeline opens, then it stands in the tray, each piece opens its source, and no sentence of names is left.
-- Given a role at two employers, when in the tray, then it says why.
-- Given a project whose only sources are repositories, when the timeline opens, then it is not drawn, is counted, and can be listed.
-- Given everything on file, when drawn, undated and hidden pieces are added up, then none is missing.
-- Given the built screen, when /plugin-hive:visual-qa compares it with rt-04, then it matches.
-- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+- Given the role "Systems developer" linked to Gullwing Ferries and to Moorhen Press, when it is in the tray, then it says that it belongs to two employers.
+- Given the project "Tide table" whose only sources are repositories, when the timeline opens, then it is not drawn, is counted, and can be listed.
+- Given the skill "Brazing" with no tie, then it stands in "Not tied to any work"; given one waiting tie to Gullwing Ferries, then it does not.
+- Given the certificate "Harbour safety" of 2014 with no tie, then it stands in the years and in the tray with "also in the years", and the total counts it once.
+- Given everything on file, when drawn pieces and the pieces of all trays are added up, then none is missing and none is counted twice.
+- Given a tie to a job whose years are not on file, then the tray says "used at Gullwing Ferries, years not on file", and the line of release (b) is gone.
+- Given 11 pieces in a tray, then 10 show with "Show all"; given 20, then the tray has a search.
+- Given no piece for a tray, then that tray is not there; given nothing for any, then no heading is left over.
+- Given a copy of GigRadar, then the trays open, and one line says what has not come over from GigRadar yet.
+- Given 390 px, then each piece has its own line; given keys only, then a tray opens with Enter, Escape closes it, and the focus is on its button again.
+- Given /api/spans fails, then the tray says what happened, that nothing was changed, and has Try again.
+- Given the built screen, when /plugin-hive:visual-qa compares it with brief B and the approved drawing, then it matches.
 steps:
+- id: ui-design
+  description: Brief B is the story rt-31-brief-b-years-and-trays, drawn before this one. Read .pHive/design/career-years/ and the approved tray (v2-tray-open-*.png in .pHive/design/real-twin/). Name what the drawing leaves open, and ask the design skill for it; do not invent it.
+  agent: ui-designer
+  delegates_to: design
 - id: research
-  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  description: Read `Undated` and `barsOf` in web/src/screens/Timeline.tsx, src/spans.ts and its route (rt-48), and how a project shows that it came from a repository (src/repositories.ts).
   agent: researcher
+  depends_on:
+  - ui-design
 - id: test-spec
-  description: Write failing tests from the criteria, without reading an implementation.
+  description: Write src/__tests__/untied.test.ts and the web tests from the criteria, the adding-up test first. Write web/e2e/trays.spec.ts with each state at 1440 and 390, light and dark, and once with less motion.
   agent: tester
   depends_on:
   - research
 - id: implement
-  description: Make the tests pass without changing them. Update the docs the story names.
+  description: Write src/untied.ts, add `trays` to the route, then Trays.tsx, then take out the sentence and the line of (b).
   agent: developer
   depends_on:
   - test-spec
 - id: review
-  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  description: Read the drawing and the built screen side by side with /plugin-hive:visual-qa. Go through it with keys and with a screen reader's names. Count drawn and undrawn on the small made-up career by hand.
   agent: reviewer
   depends_on:
   - implement
 - id: integrate
-  description: One pull request to dev with the block from scripts/gate-summary.
+  description: Draft pull request to dev with the block from scripts/gate-summary.
   agent: developer
   depends_on:
   - review
@@ -47,23 +101,59 @@ context:
   codebase: the root of this repo
   key_files:
   - path: web/src/screens/Timeline.tsx
-    purpose: The sentence of names, and the list of undated moments.
+    purpose: '`Undated`, the list this replaces'
+  - path: src/spans.ts
+    purpose: '(new in rt-48) `undrawn`: ties with no years'
+  - path: src/app/routes/spans.ts
+    purpose: (new in rt-48) the route that gains `trays`
+  - path: src/repositories.ts
+    purpose: projects from repositories
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the three drawn trays
 files_to_modify:
-- file: src/owner.ts
-  change: which projects are known only from a repository
+- file: src/untied.ts
+  change: new
+- file: src/app/routes/spans.ts
+  change: the field `trays`
+- file: web/src/api/spans.ts
+  change: (new in rt-48) its type
+- file: web/src/parts/Trays.tsx
+  change: new
 - file: web/src/screens/Timeline.tsx
-  change: the tray and the count
-design_decisions: []
+  change: one line in; the sentence and `Undated` out
+- file: web/src/app.css
+  change: the trays, from tokens
+- file: src/__tests__/untied.test.ts
+  change: new
+- file: web/src/__tests__/trays.test.tsx
+  change: new
+- file: web/e2e/trays.spec.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "What has no place in the years"; no other paragraph changed
+- file: src/__tests__/marker-everywhere.test.ts
+  change: your places in PLACES
+code_examples:
+- from: web/src/screens/Timeline.tsx
+  snippet: '        {pieces.length === 1 ? "1 piece has no date" : `${pieces.length.toLocaleString("en")} pieces have no date`}: they stand in no year. {listed ? "Hide them" : "List them"}'
+design_decisions:
+- '"Not tied to any work" takes skills, certificates and clients with no tie and no employer edge, and asks a project only for its employer (D70).'
+- Every fact has a tie or stands in this tray; nothing is in neither (D34).
+- A certificate there also stands in the years and is counted once (D46).
+- The trays go out with (c), not later (D79).
+- No piece disappears without being counted (design discussion of 28 December, A4).
 cross_cutting:
 - concern: documentation
-  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+  action: A paragraph "What has no place in the years"; the words of the trays in .pHive/CONTEXT.md if a new one is used.
 - concern: open-source
-  action: Nothing that points at a person or a private address. scripts/check-public passes.
-metric:
-  applies: false
-  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A role with a date and two employers is held back on purpose; a tray that does not say why looks like a fault.
+- A fact of a kind nobody thought of falls in neither place; the adding-up test must run over every kind.
 references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '"rt-05, in (c) (D79), takes its reads from a new src/untied.ts and adds the fourth tray … a certificate drawn in the years says also in the years."'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '1.2: "no tray when it would be empty; 10 rows and Show all; every piece says why it is there; everything drawn plus everything in trays adds up."'
 - path: .pHive/epics/real-twin/docs/design-discussion.md
   relevant_excerpt: A4, the tray and repository projects. No piece disappears without being counted.
-- path: .pHive/epics/real-twin/docs/architect-review.md
-  relevant_excerpt: The architect's shape for this change.

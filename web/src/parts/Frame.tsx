@@ -50,7 +50,7 @@ function skip(event: React.MouseEvent<HTMLAnchorElement>) {
   document.getElementById("main")?.focus();
 }
 
-function Brand() {
+export function Brand() {
   return (
     <div className="brand">
       <img className="logo logo-light" src={logoLight} alt="" width="56" height="56" />

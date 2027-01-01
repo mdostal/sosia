@@ -1,0 +1,124 @@
+id: rt-38-brief-h-forms-judging-settings
+epic: real-twin
+title: 'Brief H: forms, judging, Settings'
+status: pending
+tracker_id: PANT-4827
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-36-brief-f-job-card-and-questions
+- rt-37-brief-g-record
+description: |-
+  Draw the small forms, judging what was taken in, and the rest of Settings, so that rt-85, 86, 87, 93, 97, 99 and 103 can be built without a guess.
+
+  The call, whole. Give it out exactly as it stands here:
+
+  /plugin-hive:design "design Say where and These two are one as forms under a piece like Say when; judging what was taken in as a hand of cards (right, wrong, not sure, later, reason, 18 of 20 right); and the Settings groups You, Who may see it and This app with a Search block that is on, being built or off with why. Follow 2.7, 2.8 and 5 of .pHive/epics/real-twin/docs/career-ui-review.md. Draw first: the Search block, and the voice in Who thinks: no file, being checked, refused and why, in use and what it was trained on, turned off because something was forgotten. Also a certificate typed by the owner." --topic career-forms
+
+  Rules for every brief: start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed in this review. Made-up names of the drawing only. HTML buttons, not SVG shapes (in B today's SVG jobs stay and the new rows are HTML on the same years); 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. Then `/plugin-hive:design-review`. No second yes is awaited (D8).
+
+  Order of drawing: the voice in "Who thinks" and the Search block first, because the voice may be built before the rest of slice 2 (rt-97, rt-93); then the forms, judging, the groups.
+
+  States to draw:
+  - the voice in Who thinks: no file, being checked, refused and why, in use and what it was trained on, turned off because something was forgotten; and the base model: not on this computer with its size, being fetched, stopped, wrong file
+  - the Search block: on, being built with a count, off and why
+  - Say where: open, saved, not saved, undone
+  - These two are one: both lists before the press, joined, not joined, undone, undone refused because of a later change
+  - a certificate typed by the owner: empty, only a year, saved, already on file, not saved
+  - judging: a line, its reasons after Wrong, "18 of 20 right", end of a hand, fewer than five lines (no hand), a line the owner changed since
+  - Settings: the five groups at 1440 (220 px of groups at the left, one group at a time) and at 390 (the groups are the menu), each old address landing on its section, a copy of GigRadar, a paired device
+
+  Do:
+  - run the skill /plugin-hive:design itself, with its own agents and files; if one of its tools is missing, use another provider or say which step did not run
+  - start from settings.html, home.html and cards.html of the approved drawing
+  - write new moments into .pHive/brand/motion.yaml before drawing them, each with its less-motion form
+  - use made-up names only: Corrigan & Vale Print, Larkspur Maps, Bramblewick Cycles, Tansy & Rook, Orderbase, Press tools, "Print orders"
+  - say "pass", never "round", for an automatic run
+
+  Do not change:
+  - the approved drawing in .pHive/design/real-twin/ and the drawings of other briefs
+  - tokens, type, logo and marks in .pHive/brand/
+  - anything under src/, web/ or desktop/: this story writes no code
+
+  Run:
+  - scripts/check-tokens
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: every design story adds to .pHive/design/index.yaml and .pHive/brand/motion.yaml. The briefs follow each other as depends_on says.
+acceptance_criteria:
+- Given the pull request, when its commits are read, then the voice and the Search block were drawn first and are complete.
+- Given the form for joining, when it is drawn, then what each of the two has stands side by side before anything can be pressed.
+- 'Given Settings, when it is drawn, then the groups are Who thinks, You, Who may see it, Your records and This app, and a table in the brief gives the group of each of today''s sections: who, who-may-see, public-copy, neighbours, updates, opening-again, back-up, your-sides, cards-shown, light-and-dark, automatic-backups, automatic.'
+- Given a voice that a forget turned off, when it is drawn, then it says why and how to put in a newly trained file.
+- Given each state in the list above, when the folder is opened, then there is a picture of it at 1440 and at 390, in light and in dark, and the page was checked at 320, 1100 and 1280.
+- Given the drawing used with keys only, when it is walked, then the order of focus and what Escape does are written in the brief, and every target is 44 px (24 for bars on a wide window).
+- Given /plugin-hive:design-review has run, when its findings are read, then each is mended or answered in the brief, and the verdict stands in the pull request.
+- Given .pHive/design/index.yaml, when it is read, then career-forms is listed with its pictures, so that /plugin-hive:visual-qa can use it.
+steps:
+- id: research
+  description: Read the key files, the drawings this one builds on, and today's screen in web/src/screens/. Write down the exact words of each state before drawing.
+  agent: researcher
+- id: test-spec
+  description: 'Turn the list of states above into a checklist: state, width, light or dark, words, focus. It is what the finished drawing is measured with.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Run the call above, word for word, with the rules for every brief.
+  agent: developer
+  delegates_to: design
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:design-review on .pHive/design/career-forms/ with the checklist; Ariadne for contrast in light and dark and for motion. Mend what they find. No second yes of the owner is awaited (D8).
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the drawing, the index entry, the motion entries and the verdict of the review. No code.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look and its measures
+  - path: .pHive/design/real-twin/source
+    purpose: the build the drawing is made with
+  - path: .pHive/brand/motion.yaml
+    purpose: every movement there is
+  - path: .pHive/CONTEXT.md
+    purpose: the words of the product
+  - path: .pHive/epics/real-twin/docs/career-ui-review.md
+    purpose: 'parts 1 to 5: what each part does and its states'
+  - path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+    purpose: the additions, which win where they differ
+files_to_modify:
+- file: .pHive/design/career-forms/
+  change: 'new: the brief, the pages and the pictures'
+- file: .pHive/design/index.yaml
+  change: one entry for career-forms
+- file: .pHive/brand/motion.yaml
+  change: only new moments, each with its less-motion form
+design_decisions:
+- The addition of the plan review wins over the first text of the brief (D79, P8, P9).
+- A typed certificate gets a screen in slice 2, drawn here (D79).
+- Judging by a hand of cards is slice 2 (D33).
+- 'The desktop layout redo is another ticket: the groups are drawn, not new widths.'
+cross_cutting:
+- concern: documentation
+  action: The brief in the topic folder is the document; a new word goes into .pHive/CONTEXT.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- This is seven small drawings in one story. If it does not fit one session, finish the voice and the Search block, open the pull request, and go on in a second one.
+- The base model of the voice is not in the brief's text; it is added to the states here because the voice cannot run without it.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'H: Draw first: the Search block, and the voice in Who thinks … Also a certificate typed by the owner.'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 2.7 Say where, and "these two are one"; 2.8 Judging what was taken in

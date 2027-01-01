@@ -8,7 +8,7 @@ import { expect, it } from "vitest";
 
 const run = promisify(execFile);
 
-it.each(["added", "backup", "career-cards", "first-run", "held", "home", "owner", "record", "recording-hold", "sides", "switch", "twin", "upgrade"])("%s.ts can be loaded first", async (name) => {
+it.each(["added", "backup", "career-cards", "first-run", "held", "home", "owner", "paper-hold", "paper-held", "record", "recording-hold", "sides", "state", "suggestion-identity", "switch", "twin", "upgrade", "upgrade-back", "upgrade-held"])("%s.ts can be loaded first", async (name) => {
   const url = new URL(`../${name}.ts`, import.meta.url).href;
   const { stdout } = await run(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(url)}); console.log("loaded")`]);
   expect(stdout.trim()).toBe("loaded");

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
-import { answerCard, careerCards, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
+import { answerCard, careerCards, reader, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { indexFacts } from "../import-gigradar.ts";
@@ -81,7 +81,8 @@ describe("what a card holds", () => {
     expect(cards().map((one) => one.employer).sort()).toEqual(["Bramble Works", "Quill Kilns"]);
     const one = saved({ key: line("Quill Kilns", "Potter").key, yes: true }), two = saved({ key: line("Bramble Works", "Potter").key, yes: true });
     expect(one.fact).not.toBe(two.fact);
-    expect(cards()).toEqual([]);
+    // Both missing employers were made as proposed and wait on their job cards; no role lines remain.
+    expect(cards().flatMap((one) => one.lines).map((one) => [one.kind, one.name]).sort()).toEqual([["employer", "Bramble Works"], ["employer", "Quill Kilns"]]);
   });
 
   it("gathers employer, role, project and outcome, and leaves out what names no employer", () => {
@@ -173,7 +174,7 @@ describe("what a card holds", () => {
 
 describe("distinct sources", () => {
   it("counts the same resume as .docx and .txt once, and two lines of one document once", () => {
-    const text = "Robin Vale\nPotter at Quill Kilns\nSet pots";
+    const text = "Marlo Quill\nPotter at Quill Kilns\nSet pots";
     const a = paper(text, "cv.docx"), b = paper(text.replaceAll("\n", "\n\n"), "cv.txt");
     role(`${a}#line=2`, "Potter", "Quill Kilns"); role(`${b}#line=3`, "Potter", "Quill Kilns"); role(`${a}#line=3`, "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: false });
@@ -195,6 +196,25 @@ describe("distinct sources", () => {
   it("counts every LinkedIn export as one", () => {
     role(paper("LinkedIn export: Positions.csv\nPotter 2019"), "Potter", "Quill Kilns"); role(paper("LinkedIn export: Positions.csv\nPotter 2020"), "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter").sources).toBe(1);
+  });
+
+  it("does not leak cached document identities across different databases when reusing reader()", () => {
+    const other = fresh();
+    const doc1 = addDocument(home, { name: "one.txt", text: "First twin document words" }, { now: NOW }).link;
+    const doc2 = addDocument(other, { name: "two.txt", text: "Second twin completely different words" }, { now: NOW }).link;
+    expect(doc1).toBe(doc2);
+    const db1 = openTwin(home), db2 = openTwin(other);
+    try {
+      const shared = reader();
+      const first = shared.identityOf(db1, doc1);
+      const second = shared.identityOf(db2, doc2);
+      expect(second).not.toBe(first);
+      expect(second).toBe(reader().identityOf(db2, doc2));
+      expect(shared.identityOf(db1, doc1)).toBe(first);
+    } finally {
+      db1.close();
+      db2.close();
+    }
   });
 });
 
@@ -313,7 +333,7 @@ describe("the owner's yes", () => {
     role(a, "Potter", "Quill Kilns"); role(a, "Smith", "Quill Kilns"); say(a, { kind: "project", name: "Kiln move", employer: "Quill Kilns" });
     saved({ key: line("Quill Kilns", "Potter").key, yes: true });
     expect(waiting().map((one) => one.change.name).sort()).toEqual(["Kiln move", "Smith"]);
-    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Smith", "Kiln move"]);
+    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Quill Kilns", "Smith", "Kiln move"]);
     // Nobody said no: another paper that names it is another source.
     role(paper(), "Smith", "Quill Kilns");
     expect(line("Quill Kilns", "Smith").sources).toBe(2);
@@ -387,7 +407,7 @@ describe("answers one by one", () => {
     let count = 0;
     const given = keys.map((key) => ({ key, get yes(): boolean { if (++count === 3) throw new Error("the app closed"); return true; } }));
     expect(() => answerCard(home, { lines: given })).toThrow("the app closed");
-    expect(lines("Quill Kilns")).toHaveLength(1);
+    expect(lines("Quill Kilns").filter((one) => one.kind !== "employer")).toHaveLength(1);
     expect(waiting()).toHaveLength(1);
   });
 
@@ -561,7 +581,7 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
 
     // Circleback episode source pointing to a held recording is left out completely
     suggest(home, { change: { do: "fact", kind: "role", name: "Baker", employer: "Quill Kilns" }, source: "episode:circleback:cb-secret", passage: "Baker at Quill Kilns" });
-    expect(read((db) => careerCards(db)).cards).toEqual([]);
+    expect(read((db) => careerCards(db)).cards.flatMap((one) => one.lines).filter((one) => one.kind !== "employer")).toEqual([]);
   });
 
   it("counts LinkedIn profile evidence on file and a LinkedIn export document as one source", () => {

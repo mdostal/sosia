@@ -1,7 +1,7 @@
 id: rt-11-own-now
 epic: real-twin
 title: The twin becomes its own, in one checked step
-status: in_progress
+status: done
 complexity: high
 methodology: tdd
 repo: sosia

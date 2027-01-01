@@ -1,0 +1,12 @@
+step_id: self-check
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/state.test.ts
+  - src/__tests__/career-speed.test.ts
+notes: |-
+  Searched all of src/ again for career_edges and listCareerEdges: each read asks, or says beside it why not.
+  Two tests were red on train/2 before this story, since format 9: PLAIN_COUNTS in demo-career (four empty tables of the automatic log) and two digests
+  of career-speed (the column accepted_by). Both are mended here; the digests themselves are the ones of the code before rt-56.
+  All 7,564 edges of a full twin (30,000 waiting) take about 0.2 s for one reader at a load of 124 on 32 cores.
+  This is the builder's own check; the independent and the security review come after it.

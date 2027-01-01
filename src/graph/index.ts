@@ -3,6 +3,7 @@
 // pure text helpers in ./text-key.ts. Every call here passes `opts.db`.
 // Carried over from GigRadar's src/lib/experience-graph; until the switch
 // (docs/ARCHITECTURE.md, "Moving out of GigRadar") fix bugs in both.
+export * from "./schema.ts";
 export * from "./store.ts";
 export type { FactDates } from "./dates.ts";
 export * from "./freshness.ts";

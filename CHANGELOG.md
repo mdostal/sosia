@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.14.0: what you worked with
+
+Breaking: your twin's format changes on first start (with a snapshot of the older file kept beside it), so an older running copy of Sosia or an older `sosia mcp` stops answering until you update it, or go back. Updaters hold this release until you say yes.
+
+- Reading a paper with your model now also finds where you used each technology and draws "What you worked with" on Timeline, using the years of the job or project where it was used (not the year of a later talk). Waiting ties carry `?`, and pressing a bar opens the paper at its line. A tie cannot be answered yet, not even with a no; if something is wrong, hold its paper and what came from it leaves the timeline.
+- Skills lists under a job and hostile instructions hidden inside a paper or web page do not become ties.
+- Sosia checks papers on this computer, without a model or network, and automatically holds papers that look like health, legal, tax, confidential or someone else's writing. Held papers never go to a model.
+- Add lists held papers with their reason and lets you hold a paper, let it go, or open it and press "Show it to me" on this computer. Opened papers and quoted passages offer the same hold controls.
+- A copy of a piece of evidence remembers its original, so holding, setting aside or marking the original private holds every copy of it too.
+- Held pieces, held edges and held interview answers stay silent everywhere, including search, Timeline, Map, neighbours, public copies and voice training.
+- On upgrade, every job, project and outcome on file gets its employer edge. Upgrades check free disk space, compare every old row and its dates, and flush the snapshot to disk before replacing the twin.
+- Settings ("Before the last update") and `sosia upgrade back` show what was written since an upgrade, let you go back to the file kept before the update (keeping anything forgotten since out), tell you which older version to install, and leave the twin alone until you press "Update again" or run `sosia upgrade`.
+- Waiting groups suggestions once and reads one page at a time so large waiting lists stay responsive.
+
 ## 0.13.0: the rest of your LinkedIn
 
 - A LinkedIn export now brings in all it says about you: honors, courses, volunteering, languages, your headline and summary, beside jobs, skills, education, publications and certificates. Each line waits for your yes. Recommendations are kept as other people's words. Your birth date, address and phone number are left out.

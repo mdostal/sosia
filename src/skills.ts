@@ -5,10 +5,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { backsDirectly, getCareerNode, getCareerNodeDetail, listCareerNodes } from "./graph/index.ts";
 import { proveFor, withinSide, seenLimit, scrubText, unnamedClients } from "./for-others.ts";
 import { proveNode } from "./twin.ts";
-import { evidenceHolds, originOf } from "./held.ts";
+import { evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
 import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
-import { openTwin } from "./home.ts";
+import { edgesShown } from "./state.ts";
+import { openTwinOrSay } from "./twin-problem.ts";
 import { openNeighbours, type Neighbour } from "./neighbours.ts";
 import { lifeOf } from "./graph/life.ts";
 
@@ -60,9 +61,9 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
     const skills = shared.get(piece) ?? new Set<string>();
     skills.add(skill); shared.set(piece, skills);
   };
-  const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map(row => row.id));
+  const aside = evidenceSetAside(db);
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
-  const holds = evidenceHolds(db);
+  const holds = evidenceHolds(db), shows = edgesShown(db, "neighbour", visible);
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
     if (!visible(link)) continue;
@@ -76,14 +77,11 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
     const how = new Set(strings(node.attributes.how).filter(v => (HOW as readonly string[]).includes(v)));
     const said = [...detail.evidence, ...detail.versions.flatMap(v => v.evidence)];
     for (const edge of detail.edges) {
-      const other = getCareerNode(edge.other.id, { db });
-      const otherLink = `sosia:fact/${edge.other.id}`;
-      if (edge.invalidatedAt || !other || other.invalidatedAt || !visible(otherLink)) continue;
-      if (!USED.has(edge.relation)) continue;
+      if (!shows(edge.id) || !USED.has(edge.relation)) continue;
       said.push(...edge.evidence);
       const kindHow: Record<string, string> = { role: "job", employer: "job", project: "project", coursework: "course", education: "course", certification: "certificate" };
-      if (kindHow[other.kind]) how.add(kindHow[other.kind]!);
-      if (!["skill", "concept", "methodology"].includes(other.kind)) addPiece(otherLink, link);
+      if (kindHow[edge.other.kind]) how.add(kindHow[edge.other.kind]!);
+      if (!["skill", "concept", "methodology"].includes(edge.other.kind)) addPiece(`sosia:fact/${edge.other.id}`, link);
     }
     // Shared evidence must itself be visible for both skills. A common private
     // source address or an unbacked skill-to-skill edge is not co-use.
@@ -114,7 +112,7 @@ export function skillsFor(home: string, neighbour: Neighbour, input: { since?: s
   const opened: DatabaseSync[] = [];
   const keep = (db: DatabaseSync) => { opened.push(db); return db; };
   try {
-    const db = keep(openTwin(home)), choices = keep(openChoices(home)), store = keep(openNeighbours(home));
+    const db = keep(openTwinOrSay(home)), choices = keep(openChoices(home)), store = keep(openNeighbours(home));
     const unknown = { error: "mark_unknown" };
     // Removed since it was let in: nothing is told or kept. Its next call is refused at the door.
     const auth = store.prepare("SELECT token_hash FROM neighbours WHERE id = ?").get(neighbour.id);

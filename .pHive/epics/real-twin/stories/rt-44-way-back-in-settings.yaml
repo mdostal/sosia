@@ -1,0 +1,145 @@
+id: rt-44-way-back-in-settings
+epic: real-twin
+title: The way back, in Settings
+status: pending
+tracker_id: PANT-4835
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-43-way-back-command
+- rt-32-brief-i-hold-and-way-back
+- rt-101-routes-and-api-folders
+parallel_allowed: false
+description: |-
+  The way back (rt-43) as a button in Settings, drawn by brief I (rt-32): what would be lost, the version to install, and afterwards a window that says the twin is left alone until the owner asks. It ships in the same release as rt-43.
+
+  src/app/routes/upgrade.ts (new), at this computer only (refused when remote is set):
+    GET /api/upgrade/back          -> { goneBack: UpgradeHeld | null, report: BackReport | null }, nothing done; both null: nothing to go back to. Works while gone back.
+    POST /api/upgrade/back {yes: true}  -> BackReport
+    POST /api/upgrade/again {yes: true} -> UpgradeReport, by upgradeTwin(home, { asked: true }); 409 decided when nothing is held
+  After the swap every twin route answers 409 gone_back: a new ErrorCode, turned from UpgradeHeldError in openForRequest (src/app/http.ts, from rt-101); no route tests for it itself. It rests on rt-43's mark, so it holds after a restart too.
+  web/src/screens/Settings.tsx: under Your records, the button "Go back to how it was before the update", the list of what is lost (yeses, things added, places where something was used, what was taken in automatically, held papers), that forgotten things stay forgotten, that today's twin is kept aside, and the version to install; asked once in the page, Cancel first.
+  On gone_back the whole window is one page: "Your twin is as it was before the update. This version leaves it alone until you ask for the update.", the older version to install, and the button "Update again". Another device sees one line and no button.
+
+  Do:
+  - test: after going back, a restart and ten requests leave twin.db byte for byte; "Update again" brings it back upgraded
+  - each route test sends no key (401), a paired device, a removed device, a mirror and a body too long
+  - the screen rule, word for word: Drawn by brief I; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write. The states of its row: nothing to go back to; the report; asked; running; done; failed, with the twin as it was before; another device
+
+  Do not change:
+  - upgradeBack and the mark (rt-43)
+  - no other screen
+  - going back is not an error and not shown in mustard
+
+  Run:
+  - npx vitest run src/__tests__/app-upgrade-back.test.ts src/__tests__/upgrade-back.test.ts src/__tests__/app-server.test.ts
+  - npm run typecheck -w web && npm test -w web
+  - npm run build:web && npm run e2e -w web -- way-back.spec.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: server.ts and http.ts are shared. Waits for rt-43, rt-32 and rt-101.
+acceptance_criteria:
+- Given a made-up upgraded twin with one added paper and one held paper, when Settings asks, then the report shows both counts and the version to install, and nothing on disk changed.
+- Given the report, when "Go back" is pressed, then it asks once in the page with Cancel first and focused; Cancel changes nothing.
+- Given yes, then the window is the one page with "Update again" and no menu.
+- Given that state, when the app restarts and ten requests are sent, then each twin route answers 409 gone_back and twin.db is byte for byte.
+- Given "Update again", then the twin is upgraded and the window is as before.
+- Given a paired device, then the two POSTs are refused and the page shows one line and no button.
+- Given no before-format file, then Settings says there is nothing to go back to.
+- Given the swap fails, then it says so, that the twin is as it was, and Try again.
+steps:
+- id: research
+  description: Read upgradeBack, BackReport and src/upgrade-held.ts (rt-43), openForRequest and ErrorCode (src/app/http.ts, rt-101), where server.ts refuses remote callers, and Settings.tsx.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/app-upgrade-back.test.ts, web/src/__tests__/way-back.test.tsx and web/e2e/way-back.spec.ts.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the route file, the error code, the types, the Settings section and the one page.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:visual-qa against brief I at 1440 and 390, light and dark; check 320, 1100 and text at 200 %; try all of it with keys.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests, open the draft pull request with the pictures.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/upgrade-back.ts
+    purpose: upgradeBack and BackReport (new from rt-43)
+  - path: src/upgrade-held.ts
+    purpose: the mark (new from rt-43)
+  - path: src/app/http.ts
+    purpose: ErrorCode, openForRequest (new from rt-101)
+  - path: web/src/screens/Settings.tsx
+    purpose: where the button goes
+  - path: web/src/App.tsx
+    purpose: where the one page replaces the window
+files_to_modify:
+- file: src/app/routes/upgrade.ts
+  change: new
+- file: src/app/http.ts
+  change: 'from rt-101: gone_back'
+- file: src/app/server.ts
+  change: one line for the route
+- file: web/src/api/upgrade.ts
+  change: 'new: the types'
+- file: web/src/screens/Settings.tsx
+  change: the section
+- file: web/src/App.tsx
+  change: the one page on gone_back
+- file: src/__tests__/app-upgrade-back.test.ts
+  change: new
+- file: web/src/__tests__/way-back.test.tsx
+  change: new
+- file: web/e2e/way-back.spec.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: web/src/screens/Settings.tsx
+  snippet: |2-
+          <AutomaticBackups onSessionEnded={onSessionEnded} />
+          <BackUp onSessionEnded={onSessionEnded} />
+- from: src/app/server.ts
+  snippet: |-
+    function openForRequest(home: string): DatabaseSync {
+      if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+      try {
+        return openTwin(home);
+      } catch (error) {
+        if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
+        const message = error instanceof Error ? error.message : "";
+        if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
+        if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
+        if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
+design_decisions:
+- 'D53: a tested way back in Settings that says what is lost and never brings back what was forgotten.'
+- 'D81: the report lists held papers; the closing page says this version leaves the twin alone until asked.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "The way back, in Settings"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Any route that opens the twin another way would upgrade or fail strangely after the swap: the ten-requests test walks them.'
+- The desktop app's own start must show the one page too.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-44 The way back, in Settings (brief I)'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'After the swap every twin route answers 409 `gone_back` (`ErrorCode`, `openForRequest`). It rests on the mark of rt-43, so it holds after a restart too. `web/src/screens/Settings.tsx`: the button, the list of what is lost (held papers among it), the version to install. On `gone_back` the whole window is one page: "Your twin is as it was before the update. This version leaves it alone until you ask for the update.", the older version to install, and the button "Update again". Another device sees one line and no button. Test: after going back, a restart and ten requests leave the file byte-equal'
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: '- **D53 (item 7)** The upgrade compares contents, not only counts, checks free space, writes to disk before the rename, and has a tested way back in the app (`sosia upgrade back`, and a button in Settings) that says what is lost and never brings back what was forgotten.'

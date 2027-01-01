@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send, type Connection, type HardlyShown, type Reason, type Status, type Theme } from "../api.ts";
+import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { fontSize, GAP, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -22,8 +23,8 @@ const PROOF_SAYS: Record<Theme["proof"], string> = { 0: "Only mentioned", 1: "On
 /** Not on the map: the owner said no, or took it back. The list still has them. */
 const OFF_MAP = new Set<Theme["answer"]>(["denied by the owner", "withdrawn"]);
 
-type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status };
-type Data = { state: "loading" } | { state: "failed" } | { state: "ready"; themes: Theme[]; connections: Connection[] };
+type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status };
+type Data = { state: "loading" } | { state: "failed"; why: string } | { state: "ready"; themes: Theme[]; connections: Connection[] };
 type Picked = { word: string } | { line: string } | null;
 type Hidden = { state: "loading" } | { state: "failed" } | { state: "ready"; list: HardlyShown };
 type OnOpen = (link: string, from: HTMLElement) => void;
@@ -93,13 +94,13 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
 
   useEffect(() => {
     let live = true;
-    get<{ twin: Status | null }>("/api/status")
+    getStatus()
       .then(({ twin }) => live && setTwin(twin ? { state: "ready", twin } : { state: "none" }))
       .catch((error: unknown) => {
         if (!live) return;
         if (error instanceof ApiError && error.code === "newer_format") return setTwin({ state: "newer" });
         if (error instanceof ApiError && error.code === "no_twin") return setTwin({ state: "none" });
-        failed(error, () => setTwin({ state: "failed" }));
+        failed(error, () => setTwin({ state: "failed", why: whyNotOpen(error) }));
       });
     return () => {
       live = false;
@@ -112,7 +113,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     let live = true;
     Promise.all([get<Theme[]>("/api/themes"), get<Connection[]>("/api/connections")])
       .then(([themes, connections]) => live && setToday({ state: "ready", themes, connections }))
-      .catch((error: unknown) => live && failed(error, () => setToday({ state: "failed" })));
+      .catch((error: unknown) => live && failed(error, () => setToday({ state: "failed", why: whyNotOpen(error) })));
     return () => {
       live = false;
     };
@@ -137,7 +138,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     setThen({ state: "loading" });
     Promise.all([get<Theme[]>("/api/themes", { until }), get<Connection[]>("/api/connections", { until })])
       .then(([themes, connections]) => live && setThen({ state: "ready", themes, connections }))
-      .catch((error: unknown) => live && failed(error, () => setThen({ state: "failed" })));
+      .catch((error: unknown) => live && failed(error, () => setThen({ state: "failed", why: whyNotOpen(error) })));
     return () => {
       live = false;
     };
@@ -163,7 +164,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
       {twin.state === "newer" && <State kind="newer_format" />}
       {(twin.state === "failed" || today.state === "failed") && (
         <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+          {twin.state === "failed" ? twin.why : today.state === "failed" && today.why}
         </p>
       )}
       {ready && today.state === "loading" && <p role="status">Drawing the map…</p>}

@@ -1,0 +1,96 @@
+id: rt-30-brief-a-marks
+epic: real-twin
+title: 'Brief A: marks and explanation'
+status: pending
+tracker_id: PANT-4819
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+parallel_allowed: false
+description: |-
+  Brief A: the marks for how sure and why, and the explanation box. rt-49 builds it; briefs B to I use its pieces.
+
+  A drawing of it already exists and is not committed: in the worktree /pantheon/code/worktrees/sosia/career-design, folder .pHive/design/career-marks/ (version 2, made after a design review of version 1 said needs_revision), with changes to .pHive/brand/motion.yaml, .pHive/brand/brand-system.yaml, .pHive/design/index.yaml and the audit folder .pHive/audits/design-review/. Take that work; do not draw it again. Run the call below only for what is missing or if the owner of that worktree has removed it.
+
+  The call, word for word:
+
+  /plugin-hive:design "design the component set for how sure and why: the mark Taken in automatically (square, right half filled) beside Not yet, Which one?, Says no, You said no and Held, as pill and alone at 16 px; and the explanation box with four lines (name; when and from what; how sure; what a press does) for a role, project, technology, certificate and talk moment, on pointing and on focus, near each window edge. Add explain and years-from to motion.yaml with their reduced forms. Follow parts 2, 3 and 5 of .pHive/epics/real-twin/docs/career-ui-review.md" --topic career-marks --include-constraints
+
+  Rules for every brief (career-ui-review.md, part 5): start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed in this review. Made-up names of the drawing only. HTML buttons, not SVG shapes (in B today's SVG jobs stay and the new rows are HTML on the same years); 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. Then `/plugin-hive:design-review`. No second yes is awaited (D8).
+
+  Do:
+  - run /plugin-hive:design for real, with the text above; never draw it by hand in its place
+  - then /plugin-hive:design-review; answer each finding or say why not
+  - land the drawing, its motion.yaml entries and its line in .pHive/design/index.yaml on dev through a pull request
+
+  Do not change:
+  - the approved drawing in .pHive/design/real-twin/, except what the brief names
+  - no code under src/ or web/src/
+  - no second yes from the owner is awaited (D8)
+
+  Run:
+  - /plugin-hive:design-review on the new drawing
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: every brief writes .pHive/design/index.yaml, and rt-31 and rt-32 wait for this one.
+acceptance_criteria:
+- Given the drawing, when opened at 1440 and 390, light and dark, then each of the six marks is there as a pill and alone at 16 px, each a shape and a word.
+- Given the box, then it is drawn with its four lines for a role, project, technology, certificate and talk moment, near each window edge.
+- Given .pHive/brand/motion.yaml on dev, then it has explain and years-from with their reduced forms.
+- Given the design review of version 2, then no contrast is below 4.5 for text or 3 for shapes.
+- Given dev after the merge, then .pHive/design/career-marks/ and its index entry are there and scripts/check-public passes.
+steps:
+- id: research
+  description: Read the folder in the career-design worktree, its brief.md and both review reports; compare with the call, state by state. Read git diff there for motion.yaml and brand-system.yaml.
+  agent: ui-designer
+- id: design
+  description: Bring the drawing and its entries onto a branch from dev. Draw with /plugin-hive:design only what the call names and the drawing lacks.
+  agent: ui-designer
+  depends_on:
+  - research
+- id: design-review
+  description: 'Run /plugin-hive:design-review: contrast and motion, light and dark, every state of the call present; a second round answers the findings.'
+  agent: reviewer
+  depends_on:
+  - design
+- id: integrate
+  description: Commit the drawing on a branch from dev, open the draft pull request to dev.
+  agent: developer
+  depends_on:
+  - design-review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look
+  - path: .pHive/brand/motion.yaml
+    purpose: where explain and years-from go
+  - path: .pHive/design/index.yaml
+    purpose: the register of drawings
+files_to_modify:
+- file: .pHive/design/career-marks/brief.md
+  change: from the career-design worktree, the brief and its drawings, written by the design skill
+- file: .pHive/design/index.yaml
+  change: the entry for career-marks
+- file: .pHive/brand/motion.yaml
+  change: only the entries the call names
+code_examples: []
+design_decisions:
+- 'D8: what the approved drawing lacks is drawn inside the approved look and waits for no other yes.'
+- 'D79: the drawing''s corrections (Held a lying dashed pill, both crosses in ink) are built by rt-49.'
+cross_cutting:
+- concern: accessibility
+  action: Contrast 4.5 for text and 3 for shapes; full use with keys; every movement has a less-motion form.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'The drawing is uncommitted in one worktree and can be lost: land it first.'
+- 'brand-system.yaml changed there too: take only what brief A needs and say what it was.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '| rt-49, 50 | A (rt-30), B (rt-31) | yes, (b) | A is drawn on branch `career-design`; it and its two `motion.yaml` entries must reach dev first |'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '# A. Marks and explanation (slice 1, first)'

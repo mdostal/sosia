@@ -45,14 +45,10 @@ import {
 } from "./schema.ts";
 import { inTransaction as withTransaction, resolveDb, type DbOption } from "./storage.ts";
 import { foldText, keyTokens } from "./text-key.ts";
+import { counted, edgeStates } from "../state.ts";
 
 export * from "./schema.ts";
 export type { DbOption } from "./storage.ts";
-
-/** True when this evidence backs its node as direct experience. */
-export function backsDirectly(evidence: Pick<CareerEvidence, "stance">): boolean {
-  return evidence.stance === null || evidence.stance === "affirms";
-}
 
 function open(opts: DbOption): DatabaseSync {
   const db = resolveDb(opts);
@@ -204,28 +200,53 @@ const toTemporal = (row: TemporalRow & { created_at: string }): CareerTemporal =
   confidence: row.confidence,
   confirmationState: row.confirmation_state,
 });
-/** Says whether a role is linked to two or more employers, so its words may come from more than one job. One read for the whole list, and none when nobody asks. */
-function severalEmployers(db: DatabaseSync, only?: number): (id: number) => boolean {
+/**
+ * Says whether a role is linked to two or more counted employers (via src/state.ts), so its written words may come from
+ * more than one job. Held, denied, and waiting role_at edges never wipe a role's dates. One batched read for the whole
+ * list, and none when no role has more than one employer edge.
+ */
+export function severalEmployers(db: DatabaseSync, only?: number): (id: number) => boolean {
   let found: Set<number> | undefined;
   return (id) => {
-    found ??= new Set(
-      (
-        db
+    if (!found) {
+      found = new Set();
+      const candidates = db
+        .prepare(
+          `SELECT e.from_id AS id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+           WHERE e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL ${only === undefined ? "" : "AND e.from_id = ?"}
+           GROUP BY e.from_id HAVING count(DISTINCT e.to_id) > 1`,
+        )
+        .all(...(only === undefined ? [] : [only])) as Array<{ id: number }>;
+      if (candidates.length) {
+        const links = db
           .prepare(
-            `SELECT e.from_id AS id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
-             WHERE e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL ${only === undefined ? "" : "AND e.from_id = ?"}
-             GROUP BY e.from_id HAVING count(DISTINCT e.to_id) > 1`,
+            `SELECT e.id, e.from_id, e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+             WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL`,
           )
-          .all(...(only === undefined ? [] : [only])) as Array<{ id: number }>
-      ).map((row) => Number(row.id)),
-    );
+          .all(JSON.stringify(candidates.map((row) => Number(row.id)))) as Array<{ id: number; from_id: number; to_id: number }>;
+        const byEdge = edgeStates(db, links.map((link) => Number(link.id)));
+        const employersByRole = new Map<number, Set<number>>();
+        for (const link of links) {
+          const stated = byEdge.get(Number(link.id));
+          if (!stated || !counted(stated)) continue;
+          const role = Number(link.from_id);
+          let set = employersByRole.get(role);
+          if (!set) employersByRole.set(role, (set = new Set()));
+          set.add(Number(link.to_id));
+        }
+        for (const [role, employers] of employersByRole) if (employers.size > 1) found.add(role);
+      }
+    }
     return found.has(id);
   };
 }
+/** When a stored fact was true, as every read of it says: from a row and severalEmployers() of the same database. */
+export const datesOfRow = (row: Pick<NodeRow, "id" | "kind" | "valid_from" | "valid_to" | "attributes">, several: (id: number) => boolean): FactDates =>
+  datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttributes(row.attributes) }, () => row.kind === "role" && several(row.id));
 /** Its valid time is the stored one, or else what its source wrote (./dates.ts). The row is never changed by that. */
 const toNode = (row: NodeRow, db: DatabaseSync, several = severalEmployers(db, row.id)): CareerNode => {
   const attributes = parseAttributes(row.attributes);
-  const dates = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes }, () => row.kind === "role" && several(row.id));
+  const dates = datesOfRow(row, several);
   return {
     id: row.id,
     kind: row.kind,

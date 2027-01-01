@@ -1,0 +1,137 @@
+id: rt-60-release-b
+epic: real-twin
+title: 'Release (b): check, fixed answers, note, `feat!`'
+status: pending
+tracker_id: PANT-4853
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-44-way-back-in-settings
+- rt-47-tie-no-and-forget
+- rt-50-what-you-worked-with
+- rt-51-one-state-held-edges-silent
+- rt-54b-papers-held-by-words
+- rt-55-held-papers-on-add
+- rt-58-reading-asks-for-ties
+parallel_allowed: false
+description: |-
+  Check release (b) as a whole and publish its words: a paper read gives "?" bars on the timeline. The release is breaking (`feat!`): the twin's format changes, so an old running copy and an old `sosia mcp` stop answering, and updaters hold it until the owner says yes.
+
+  - src/model/fake.ts gets fixed answers for the made-up career papers, used in place of a model (rt-39a left them to this story). One paper of the small made-up career (rt-39a), read with the fixed answer, gives "?" bars at the two early jobs.
+  - web/e2e/release-b.spec.ts (new): that walk at 1440 and 390; then the paper held and the bars gone; then the way back and "Update again".
+  - CHANGELOG.md and docs/releases/<version>.json: in plain words for the owner, without ticket numbers. "breaks" says: an older running copy or sosia mcp stops answering. The words say that a tie cannot be answered yet, not even with a no.
+  - package.json: the new version. Use /plugin-hive:ship for the release; releases are made on our own machines (CONTRIBUTING.md, "Making a release"), never by GitHub Actions.
+
+  Do:
+  - run scripts/verify whole
+  - run the upgrade of a made-up own twin of format 8 by the built release and compare: nothing lost
+  - say in the pull request that scripts/check-answers costs money: the planner runs it as a fixed step of the release and names its price in the report
+  - a commit subject with feat!: so scripts/release marks the release breaking
+
+  Do not change:
+  - no feature work: a fault found goes back to its story
+  - the update key and the release script
+
+  Run:
+  - scripts/verify
+  - npm run build:web && npm run e2e -w web -- release-b.spec.ts
+  - npx vitest run src/__tests__/update.test.ts src/__tests__/upgrade.test.ts src/__tests__/upgrade-back.test.ts
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it waits for every other story of the release.
+
+  Since the plan: docs/neighbours.md, the install steps, the local name and the connect steps are checked against this release; a change is written on PANT-4914 and told to Kuebiko before the release (D93). LAST_VERSION names the version that goes out for formats 9 and 10 (D90).
+acceptance_criteria:
+- Given the small made-up career and the fixed answer, when marlo-resume.txt is read, then "Ledgerline" has an outline "?" bar in 2009-2012 and one in 2012-2016, at 1440 and 390.
+- Given that paper held, then the bars from it are gone.
+- Given a made-up own twin of format 8, when the release upgrades it, then user_version is 10, every old row is there, and one snapshot exists.
+- Given that twin gone back, then the version named to install is the one release (a) put into LAST_VERSION[8].
+- Given docs/releases/<version>.json, when scripts/release reads it, then it passes its check and the kind is breaking.
+- Given the finished branch, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read src/model/fake.ts, web/e2e/serve.ts, scripts/release, docs/releases/0.12.0.json and CHANGELOG.md; list what merged for (b) against epic.yaml.
+  agent: researcher
+- id: test-spec
+  description: Write web/e2e/release-b.spec.ts from the criteria before the fixed answers exist, and see it fail.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add the fixed answers and the e2e scenario, write the change words and raise the version.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Read the words as the owner: what is new, what cannot be done yet, what breaks. Check each against the running build.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Run scripts/verify, open the draft pull request to dev; the promotion to main and the publish follow CONTRIBUTING.md.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/model/fake.ts
+    purpose: where the fixed answers go
+  - path: web/e2e/serve.ts
+    purpose: the made-up scenarios
+  - path: scripts/release
+    purpose: what it requires of the change words
+  - path: CHANGELOG.md
+    purpose: what changed
+  - path: CONTRIBUTING.md
+    purpose: how a release is made
+files_to_modify:
+- file: src/model/fake.ts
+  change: fixed answers for the career papers
+- file: web/e2e/serve.ts
+  change: the release-b scenario
+- file: web/e2e/release-b.spec.ts
+  change: new
+- file: CHANGELOG.md
+  change: release (b)
+- file: package.json
+  change: the version
+- file: docs/ARCHITECTURE.md
+  change: only if a heading of an earlier story is wrong; else no change
+code_examples:
+- from: scripts/release
+  snippet: |-
+    const wordsFile = path.join("docs", "releases", `${version}.json`);
+    if (!fs.existsSync(path.join(root, wordsFile))) fail(`write ${wordsFile} first: { "summary", "changes": [...], "breaks": [...] }, in plain words for the owner`);
+- from: src/model/fake.ts
+  snippet: |-
+    export function fakeModel(script: Line[], opts: { model?: string } = {}): FakeModel {
+      const asked: string[] = [];
+      let at = 0;
+      return {
+        model: opts.model ?? "scripted",
+        asked,
+- from: CHANGELOG.md
+  snippet: |-
+    ## Unreleased
+
+    - On a phone, the first tap after swiping a voice card is no longer lost.
+design_decisions:
+- 'D74: (b) goes without rt-05 and without reading a paper again.'
+- 'D73: rt-51 is in (b); rt-52 and rt-53 come after.'
+- Breaking changes carry ! in the subject; updaters hold them back.
+cross_cutting:
+- concern: documentation
+  action: CHANGELOG.md and docs/releases/<version>.json say what changed in plain words.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'scripts/release refuses a src/ without a passing check-answers run on it: the planner runs it.'
+- CHANGELOG.md has no entries for several released versions; do not invent them here, say so in the pull request.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-60 Release (b) check; rt-61 on the owner''s twin'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '**Release (b).** All ties wait and none can be answered, not even with a no. The outline says this only in the changelog (rt-60); it must stand on the screen, in rt-50.'

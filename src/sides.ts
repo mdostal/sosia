@@ -19,11 +19,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { choicesPath, crossing, crossings, getSide, listSides, openChoices, pieceSide, pieceSides, setCrossing, setPieceSide, sourceSides, ChoiceError, type Side } from "./choices.ts";
 import { lifeOf, shownOn, type LifeMark } from "./graph/life.ts";
-import { getMeta } from "./home.ts";
-import { evidenceHolds, originOf } from "./held.ts";
+import { evidenceHolds, evidenceSetAside, originalOf, originOf } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { saidFreely, type SuggestionRow } from "./record.ts";
 import { sourceHolds } from "./recording-hold.ts";
+import { edgesShown, fromGigradar } from "./state.ts";
 import type { SideOf } from "./model/for-model.ts";
 
 /** Where pieces come from, from the widest to the narrowest. The narrowest source with a side wins. */
@@ -69,8 +69,8 @@ export interface PieceInfo {
 const printOf = (...parts: Array<string | null>): string => createHash("sha256").update(parts.map((part) => part ?? "").join("\u0000")).digest("hex");
 const clip = (text: string, max = 160): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
-/** A mirror holds only what came from GigRadar. infoOf also checks each own piece’s retained origin. */
-export const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
+// infoOf also checks each own piece’s retained origin.
+export { fromGigradar };
 
 export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
   const match = PIECE.exec(piece);
@@ -113,15 +113,25 @@ export function heldBack(db: DatabaseSync): (piece: string, info: PieceInfo) => 
   const held = pieceHeld(db);
   return (piece, info) => (held(piece) ? { ...info, title: "Held until you let it in", text: "" } : info);
 }
-/** Whether evidence, a recording or a suggestion waits. */
+/** Whether evidence, a recording, a paper or a suggestion waits (or hangs on a held, denied, or set-aside edge). */
 function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
   const holds = sourceHolds(db), evidence = evidenceHolds(db, holds);
+  const evStmt = db.prepare("SELECT source, target FROM career_evidence WHERE id = ?");
+  let edgeShows: ((edgeId: number) => boolean) | undefined;
+  let aside: Set<number> | undefined;
   return (piece) => {
     const [, kind, raw] = PIECE.exec(piece) ?? [], id = Number(raw);
-    if (kind === "recording") return holds(`sosia:recording/${id}`) !== null;
+    if (kind === "recording" || kind === "document") return holds(`sosia:${kind}/${id}`) !== null;
     if (kind === "evidence") {
-      const row = db.prepare("SELECT source FROM career_evidence WHERE id = ?").get(id) as { source: string } | undefined;
-      return row !== undefined && evidence({ id, source: row.source }) !== null;
+      const row = evStmt.get(id) as { source: string; target: string } | undefined;
+      if (!row) return false;
+      if (evidence({ id, source: row.source }) !== null) return true;
+      if (row.target.startsWith("edge:")) {
+        aside ??= evidenceSetAside(db);
+        edgeShows ??= edgesShown(db, "owner");
+        return aside.has(id) || !edgeShows(Number(row.target.slice(5)));
+      }
+      return false;
     }
     if (kind !== "suggestion") return false;
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
@@ -141,16 +151,23 @@ const yesHolds = (info: PieceInfo, asks: Side["asks"], print: string): boolean =
 /** The marked facts a piece is, or says something of: evidence is said of a fact, of one version of it, or of a link between two. */
 function markedSubjects(db: DatabaseSync, piece: string): Array<{ piece: string; info: PieceInfo }> {
   const [, kind, raw] = PIECE.exec(piece) ?? [];
-  const ids: number[] = [];
-  if (kind === "fact") ids.push(Number(raw));
+  const ids = new Set<number>();
+  if (kind === "fact") ids.add(Number(raw));
   if (kind === "evidence") {
-    const { target } = (db.prepare("SELECT target FROM career_evidence WHERE id = ?").get(Number(raw)) as { target: string } | undefined) ?? { target: "" };
-    const [on, id] = [target.split(":")[0], Number(target.split(":")[1])];
-    if (on === "node") ids.push(id);
-    if (on === "version") for (const row of db.prepare("SELECT skill_id AS id FROM career_skill_versions WHERE id = ?").all(id) as Array<{ id: number }>) ids.push(Number(row.id));
-    if (on === "edge") for (const row of db.prepare("SELECT from_id AS id FROM career_edges WHERE id = ? UNION SELECT to_id FROM career_edges WHERE id = ?").all(id, id) as Array<{ id: number }>) ids.push(Number(row.id));
+    const evidIds = new Set<number>([Number(raw)]);
+    const orig = originalOf(db, piece);
+    const origMatch = /^sosia:evidence\/(\d+)$/.exec(orig);
+    if (origMatch) evidIds.add(Number(origMatch[1]));
+    for (const evidId of evidIds) {
+      const { target } = (db.prepare("SELECT target FROM career_evidence WHERE id = ?").get(evidId) as { target: string } | undefined) ?? { target: "" };
+      const [on, id] = [target.split(":")[0], Number(target.split(":")[1])];
+      if (on === "node") ids.add(id);
+      if (on === "version") for (const row of db.prepare("SELECT skill_id AS id FROM career_skill_versions WHERE id = ?").all(id) as Array<{ id: number }>) ids.add(Number(row.id));
+      // Every edge, also a held one: this only keeps more from a side, and gives nothing out.
+      if (on === "edge") for (const row of db.prepare("SELECT from_id AS id FROM career_edges WHERE id = ? UNION SELECT to_id FROM career_edges WHERE id = ?").all(id, id) as Array<{ id: number }>) ids.add(Number(row.id));
+    }
   }
-  return ids.flatMap((id) => {
+  return [...ids].flatMap((id) => {
     const link = `sosia:fact/${id}`;
     const info = infoOf(db, link, false);
     return info?.life && info.life !== "both" ? [{ piece: link, info }] : [];
@@ -196,7 +213,8 @@ function resolve(info: PieceInfo | null, own: { side: number; print: string } | 
 export function sideOf(db: DatabaseSync, choices: DatabaseSync, link: string): SideAnswer {
   const piece = pieceOf(link);
   if (!piece) return NONE;
-  return resolve(infoOf(db, piece, fromGigradar(db)), pieceSide(choices, piece), sourceSides(choices));
+  const orig = originalOf(db, piece);
+  return resolve(infoOf(db, orig, fromGigradar(db)), pieceSide(choices, orig), sourceSides(choices));
 }
 
 /**
@@ -208,32 +226,43 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
   const mirror = fromGigradar(db);
   const bySource = sourceSides(choices);
   const asks = getSide(choices, sideId)?.asks ?? null;
+  const aside = evidenceSetAside(db);
   const known = new Map<string, ReturnType<SideOf>>();
   return (link) => {
     const piece = pieceOf(link);
     if (!piece) return "unsided";
     const cached = known.get(piece);
     if (cached) return cached;
-    const info = infoOf(db, piece, mirror);
-    const answer = resolve(info, pieceSide(choices, piece), bySource);
+    const ev = /^sosia:evidence\/(\d+)$/.exec(piece);
+    if (ev && aside.has(Number(ev[1]))) {
+      known.set(piece, "hidden");
+      return "hidden";
+    }
+    const orig = originalOf(db, piece);
+    const info = infoOf(db, orig, mirror);
+    if (orig !== piece && !info) {
+      known.set(piece, "hidden");
+      return "hidden";
+    }
+    const answer = resolve(info, pieceSide(choices, orig), bySource);
     let where: ReturnType<SideOf>;
-    const letIn = (link: string, of: PieceInfo): boolean => {
-      const yes = crossing(choices, link, sideId);
+    const letIn = (target: string, of: PieceInfo): boolean => {
+      const yes = crossing(choices, target, sideId);
       return yes !== null && yesHolds(of, asks, yes.print);
     };
     if (markedSubjects(db, piece).some((subject) => keptOut(subject.info, asks) && !letIn(subject.piece, subject.info))) where = "hidden";
-    else if (answer.crosses || answer.side === sideId || (info && keptOut(info, asks) && letIn(piece, info))) where = "here";
+    else if (answer.crosses || answer.side === sideId || (info && keptOut(info, asks) && letIn(orig, info))) where = "here";
     else if (answer.side === null) where = "unsided";
-    else where = letIn(piece, info!) ? "here" : "elsewhere";
+    else where = letIn(orig, info!) ? "here" : "elsewhere";
     known.set(piece, where);
     return where;
   };
 }
 
-/** Every piece a side could hold: evidence and recordings that are not held, and facts that are not skills or withdrawn. */
+/** Every piece a side could hold: evidence, recordings and papers that are not held, and facts that are not skills or withdrawn. */
 export function* pieces(db: DatabaseSync): Generator<string> {
   const held = pieceHeld(db);
-  for (const row of db.prepare("SELECT d.id FROM documents d JOIN piece_origin o ON o.piece = 'sosia:document/' || d.id WHERE o.program = 'gigradar' ORDER BY d.id").iterate() as Iterable<{ id: number }>) yield `sosia:document/${row.id}`;
+  for (const row of db.prepare("SELECT d.id FROM documents d JOIN piece_origin o ON o.piece = 'sosia:document/' || d.id WHERE o.program = 'gigradar' ORDER BY d.id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:document/${row.id}`)) yield `sosia:document/${row.id}`;
   for (const row of db.prepare("SELECT s.id FROM suggestions s JOIN piece_origin o ON o.piece = 'sosia:suggestion/' || s.id WHERE o.program = 'gigradar' AND s.state = 'waiting' ORDER BY s.id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:suggestion/${row.id}`)) yield `sosia:suggestion/${row.id}`;
 
   for (const row of db.prepare("SELECT id FROM career_evidence ORDER BY id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:evidence/${row.id}`)) yield `sosia:evidence/${row.id}`;
@@ -293,7 +322,9 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
     if (found.sources.includes("gigradar")) gigradarCount += 1;
     const narrow = found.sources.at(-1)!;
     counts.set(narrow, (counts.get(narrow) ?? 0) + 1);
-    const answer = resolve(found, pieceSide(choices, piece), bySource);
+    const orig = originalOf(db, piece);
+    const origInfo = orig === piece ? found : infoOf(db, orig, mirror);
+    const answer = resolve(origInfo, pieceSide(choices, orig), bySource);
     if (answer.side !== null || answer.crosses) continue;
     waiting += 1;
     if (waitingPieces.length < list) waitingPieces.push({ link: piece, title: found.title, text: found.text, source: SOURCES[narrow] });
@@ -358,20 +389,32 @@ export interface PieceSide {
   keptOutOf: number[];
 }
 
-function pieceSideOf(choices: DatabaseSync, piece: string, info: PieceInfo, bySource: Map<string, number>, crossed = crossings(choices), sides = listSides(choices)): PieceSide {
-  const answer = resolve(info, pieceSide(choices, piece), bySource);
-  const sourceSide = [...info.sources].reverse().map((source) => bySource.get(source)).find((side) => side !== undefined) ?? null;
-  const crosses = crossesOf(sides, piece, info, answer.side, crossed);
-  const keptOutOf = sides.filter((side) => keptOut(info, side.asks)).map((side) => side.id);
-  return { link: piece, title: info.title, text: info.text, side: answer.side, from: answer.from, sourceSide, again: answer.again, skill: info.skill, crosses, life: info.life ?? null, keptOutOf };
+function pieceSideOf(
+  choices: DatabaseSync,
+  piece: string,
+  info: PieceInfo,
+  bySource: Map<string, number>,
+  crossed = crossings(choices),
+  sides = listSides(choices),
+  orig = piece,
+  origInfo: PieceInfo | null = info,
+): PieceSide {
+  const answer = resolve(origInfo, pieceSide(choices, orig), bySource);
+  const sourceSide = origInfo ? [...origInfo.sources].reverse().map((source) => bySource.get(source)).find((side) => side !== undefined) ?? null : null;
+  const crosses = origInfo ? crossesOf(sides, orig, origInfo, answer.side, crossed) : [];
+  const keptOutOf = origInfo ? sides.filter((side) => keptOut(origInfo, side.asks)).map((side) => side.id) : [];
+  return { link: piece, title: info.title, text: info.text, side: answer.side, from: answer.from, sourceSide, again: answer.again, skill: info.skill, crosses, life: origInfo?.life ?? null, keptOutOf };
 }
 
 /** The side of the piece a link points into, for its source panel. */
 export function pieceSideView(db: DatabaseSync, choices: DatabaseSync, link: string): PieceSide {
   const piece = pieceOf(link);
-  const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
+  const mirror = fromGigradar(db);
+  const info = piece ? infoOf(db, piece, mirror) : null;
   if (!piece || !info) throw new ChoiceError("Nothing is stored under that link.");
-  return pieceSideOf(choices, piece, heldBack(db)(piece, info), sourceSides(choices));
+  const orig = originalOf(db, piece);
+  const origInfo = orig === piece ? info : infoOf(db, orig, mirror);
+  return pieceSideOf(choices, piece, heldBack(db)(piece, info), sourceSides(choices), undefined, undefined, orig, origInfo);
 }
 
 export interface SourcePieces {
@@ -399,7 +442,11 @@ export function sourcePieces(db: DatabaseSync, choices: DatabaseSync, source: So
     const found = infoOf(db, piece, mirror);
     // Counted as the Sides screen counts them: by the narrowest source, and every piece of a mirror under GigRadar.
     if (!found || !(source === "gigradar" ? found.sources.includes(source) : found.sources.at(-1) === source)) continue;
-    if (count >= from && page.length < list) page.push(pieceSideOf(choices, piece, found, bySource, crossed, sides));
+    if (count >= from && page.length < list) {
+      const orig = originalOf(db, piece);
+      const origInfo = orig === piece ? found : infoOf(db, orig, mirror);
+      page.push(pieceSideOf(choices, piece, found, bySource, crossed, sides, orig, origInfo));
+    }
     count += 1;
   }
   return { source, label: SOURCES[source], side: bySource.get(source) ?? null, count, from, pieces: page };
@@ -407,9 +454,13 @@ export function sourcePieces(db: DatabaseSync, choices: DatabaseSync, source: So
 
 function pieceFor(db: DatabaseSync, link: string): { piece: string; info: PieceInfo } {
   const piece = pieceOf(link);
-  const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
-  if (!piece || !info) throw new ChoiceError("Nothing is stored under that link.");
-  return { piece, info };
+  const mirror = fromGigradar(db);
+  const own = piece ? infoOf(db, piece, mirror) : null;
+  if (!piece || !own) throw new ChoiceError("Nothing is stored under that link.");
+  const original = originalOf(db, piece);
+  const info = original === piece ? own : infoOf(db, original, mirror);
+  if (!info) throw new ChoiceError("Nothing is stored under that link.");
+  return { piece: original, info };
 }
 
 /**

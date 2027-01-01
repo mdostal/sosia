@@ -1,0 +1,112 @@
+id: rt-71b-certificate-typed
+epic: real-twin
+title: A certificate typed by the owner
+status: pending
+tracker_id: PANT-4865
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-71a-certificate-paper-and-version
+- rt-101-routes-and-api-folders
+description: |-
+  The owner has a certificate and no paper of it. They can say it themselves: a route that takes a typed certificate as their own word. The form for it is another story in slice 2 (rt-103).
+
+  src/app/routes/certificate.ts (new), owner: `POST /api/certificate` with `{ name, issuer?, version?, from?, to?, credentialId?, another? }` answers `{ link }`, for example `{ "link": "sosia:fact/41" }`.
+
+  It goes through `addOwnFact` of src/record.ts, which writes a suggestion from the owner and their yes in one step. `version` is not a field on file: "Harbour safety" with version "5" becomes the name "Harbour safety 5", unless the name ends with it already.
+
+  Do:
+  - check the dates as everywhere (2014, 2014-06, 2014-06-30), and that the end is not before the start
+  - refuse with 409 `exists` and the link when the same certificate is on file already (`sameCertificate`); `another: true` says that this is another one and saves it. The form of rt-103 offers both
+  - show it as the owner's own word, with "The certificate itself is not on file"
+
+  Do not change:
+  - no screen, no button
+  - no level and no skill date comes from a certificate
+  - `addOwnFact` itself, beyond what a certificate needs
+  - a certificate that was refused before: typing it is a new yes of the owner, which is allowed
+
+  Run:
+  - npx vitest run src/__tests__/app-certificate.test.ts src/__tests__/record.test.ts src/__tests__/certificates.test.ts src/__tests__/certificate-paper.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/certificate-paper.test.ts (rt-71a), src/app/routes/hardly-shown.ts (rt-101).
+
+  Side by side: src/app/server.ts gets one line; rt-69 too. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- 'Given `{ "name": "Harbour safety", "issuer": "Tidewell Institute", "version": "5", "from": "2014-06" }`, then the certificate "Harbour safety 5" is on file with the owner''s yes, and the answer has its link.'
+- Given the name "Harbour safety 5" and version "5", then the name is not doubled.
+- Given only a name, then it is on file, and everything else is unknown, not empty and not "no".
+- 'Given it is sent a second time, then 409 with the link of the first; given `another: true`, then a second one is on file.'
+- Given from 2016 and to 2014, or the date "June", then 400, and nothing is on file.
+- Given an unknown field, then 400.
+- Given it is on file, then paperOf is null for it.
+- Given it is taken back, then it is gone.
+- Given no key, then 401; from a paired device, then it is saved; from a removed one, then 401; on a copy of GigRadar, then 409 mirror; with a body over 4 KB, then 413.
+steps:
+- id: research
+  description: Read `addOwnFact` in src/record.ts, `sameCertificate` and rt-71a's functions in src/certificates.ts, and a route of src/app/routes/.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/app-certificate.test.ts from the criteria, the five route cases among them.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the route; the name with its version is one small function in src/certificates.ts.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try a version that is a year, a name of 200 characters, spaces only, and the same certificate with another number.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/record.ts
+    purpose: '`addOwnFact`; nothing calls it today'
+  - path: src/certificates.ts
+    purpose: '`sameCertificate`, `versionsApart` (rt-71a)'
+  - path: src/app/routes/hardly-shown.ts
+    purpose: (new in rt-101) how a route file looks
+files_to_modify:
+- file: src/app/routes/certificate.ts
+  change: new
+- file: src/app/server.ts
+  change: one dispatch line
+- file: src/certificates.ts
+  change: '`nameWithVersion`'
+- file: web/src/api/certificate.ts
+  change: 'new: the types'
+- file: src/__tests__/app-certificate.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "A certificate typed by the owner"; no other paragraph changed
+code_examples:
+- from: src/record.ts
+  snippet: 'export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>, opts: { now?: string } = {}): { id: number; link: string } {'
+design_decisions:
+- The owner can type a certificate; `addOwnFact` gets a route (D29).
+- The version goes into the name (D71).
+- '`another` is not in the outline; it is added here because the form of rt-103 has "This is another one".'
+- It goes out when ready, after (d) (D75); its form is rt-103, drawn in brief H (D79).
+cross_cutting:
+- concern: documentation
+  action: One paragraph in docs/ARCHITECTURE.md. Nothing in README.md until the form is there.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Two routes add a certificate then: a paper and this. When the paper comes later, `sameCertificate` must join it to the typed one; a test does that.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '"`POST /api/certificate {name, issuer?, version?, from?, to?, credentialId?}` → `{ link }`, a typed `addOwnFact`; all owner."'

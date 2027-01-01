@@ -35,13 +35,17 @@ import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../b
 import { demoHome } from "../demo.ts";
 import { prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
-import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
+import { getMeta, isBusy, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { knownProblem } from "../twin-problem.ts";
+import { twinUpgradeHeld } from "../upgrade.ts";
+import { UpgradeHeldError } from "../upgrade-held.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
+import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
@@ -49,7 +53,6 @@ import { addPage, type PageRequest, type PageLookup } from "../material/page.ts"
 import { stopSound } from "../material/sound-worker.ts";
 import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../material/speech-setup.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
-import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readAnswers } from "../interview/read.ts";
 import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInterview, openInterview, pauseInterview, questionsView, resumeInterview, skipChapter, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
@@ -65,6 +68,7 @@ import { explain, heimdallMessage, ModelError, modelClient, tryModel, type Model
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { chosenRuns, lookHere } from "../model/on-this-computer.ts";
+import { followHolds } from "../writing-holds.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { AUDIENCES, markFit, answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
@@ -90,9 +94,14 @@ import {
   verifyDeviceKey,
 } from "./devices.ts";
 import { checkKey, checkPlace } from "./guard.ts";
+import { AppError, badRequest, decisionError, fail, json, notFound, openForRequest, readBody, readJson, SAFETY_HEADERS, send, withTwin, type ErrorCode } from "./http.ts";
 import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
+import { hardlyShownRoute } from "./routes/hardly-shown.ts";
+import { papersRoute } from "./routes/papers.ts";
+import { spansRoute } from "./routes/spans.ts";
+import { upgradeRoute } from "./routes/upgrade.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
 import { formatTailscaleCommand, inspectTailscale, parseServeStatus, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
 
@@ -100,32 +109,8 @@ export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
 export const WINDOW_FILES = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 
-/** On every answer, refusals and errors included. */
-export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
-  "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "Cache-Control": "no-store",
-  "Referrer-Policy": "no-referrer",
-  "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY",
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
-
-/** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
-
-class AppError extends Error {
-  readonly status: number;
-  readonly code: ErrorCode;
-  constructor(status: number, code: ErrorCode, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-const badRequest = (message = "That request is not one Sosia understands.") => new AppError(400, "bad_request", message);
-const notFound = (message = "Nothing is stored there.") => new AppError(404, "not_found", message);
+export { SAFETY_HEADERS };
+export type { ErrorCode };
 
 const NOT_HERE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Sosia</title></head>
@@ -144,37 +129,6 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
 };
-
-function send(res: ServerResponse, status: number, body: string | Buffer, type: string, extra: Record<string, string> = {}): void {
-  res.writeHead(status, { ...SAFETY_HEADERS, "Content-Type": type, "Content-Length": String(Buffer.byteLength(body)), ...extra });
-  res.end(body);
-}
-const json = (res: ServerResponse, status: number, value: unknown, extra: Record<string, string> = {}) => send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
-const fail = (res: ServerResponse, status: number, code: ErrorCode, message: string) => json(res, status, { error: { code, message } });
-
-/** Opens the twin for one request. Errors carry a code and never the folder's path. */
-function openForRequest(home: string): DatabaseSync {
-  if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  try {
-    return openTwin(home);
-  } catch (error) {
-    if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
-    if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
-    if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
-    throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
-  }
-}
-
-function withTwin<T>(home: string, read: (db: DatabaseSync) => T): { value: T; importedAt: string | null } {
-  const db = openForRequest(home);
-  try {
-    return { value: read(db), importedAt: getMeta(db, "imported_at") };
-  } finally {
-    db.close();
-  }
-}
 
 /** The same for a read that waits, as search does for the meaning instance. */
 async function withTwinAsync<T>(home: string, read: (db: DatabaseSync) => Promise<T>): Promise<{ value: T; importedAt: string | null }> {
@@ -268,21 +222,6 @@ function serveWindowFile(res: ServerResponse, files: string, pathname: string): 
     return fail(res, 404, "not_found", "Nothing is here.");
   }
   send(res, 200, fs.readFileSync(real), TYPES[path.extname(real).toLowerCase()] ?? "application/octet-stream");
-}
-
-function readBody(req: IncomingMessage, max: number): Promise<string | null> {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks: Buffer[] = [];
-    let tooBig = false;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > max) tooBig = true;
-      else chunks.push(chunk);
-    });
-    req.on("end", () => resolve(tooBig ? null : Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
 }
 
 async function trade(req: IncomingMessage, res: ServerResponse, session: Session, onTraded?: (which: "page" | "typed") => void): Promise<void> {
@@ -402,18 +341,6 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 const clientFor = (opts: ServerOptions, setting: ModelSetting): ModelClient =>
   (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
 
-/** Reads a JSON body of at most `max` bytes. Errors are said in Sosia's words, never zod's or JSON's: they may repeat what was sent. */
-async function readJson(req: IncomingMessage, max: number, what: string): Promise<unknown> {
-  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) throw new AppError(415, "bad_request", `Send ${what} as JSON.`);
-  const body = await readBody(req, max);
-  if (body === null) throw new AppError(413, "bad_request", `That is too long for ${what}.`);
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw badRequest(`That is not ${what}.`);
-  }
-}
-
 /** Opens choices.db for one request; a file Sosia cannot use is told, never thrown at the window with its path. */
 function openChoicesForRequest(home: string): DatabaseSync {
   try {
@@ -440,6 +367,7 @@ const SIDE_INPUT = {
  * is opened read-only, to know the pieces.
  */
 async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
+  if (fs.existsSync(twinDbPath(opts.home))) openForRequest(opts.home).close();
   const one = /^\/api\/sides\/(\d+)$/.exec(pathname);
   const ofSource = /^\/api\/sides\/sources\/([a-z]{1,40})$/.exec(pathname);
   const choices = openChoicesForRequest(opts.home);
@@ -697,6 +625,7 @@ async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (pathname === "/api/public/about" && req.method === "PUT") {
       const input = PublicAboutInput.safeParse(await readJson(req, 8192, "what the copy says about you"));
       if (!input.success) return fail(res, 400, "bad_request", "Say your name, what you offer or how to reach you, in fewer words.");
+      openForRequest(opts.home).close();
       setAbout(opts.home, input.data);
       return json(res, 200, planCopy(opts.home));
     }
@@ -708,6 +637,7 @@ async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     }
     return fail(res, 404, "not_found", "Nothing is here.");
   } catch (error) {
+    if (error instanceof AppError) throw error;
     if (error instanceof PublicCopyError) return fail(res, 409, error.code, error.message);
     if (error instanceof ChoiceError) return fail(res, 400, "bad_request", error.message);
     throw decisionError(error);
@@ -1058,7 +988,7 @@ const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.numbe
 async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   const mirrored = (): boolean => {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return getMeta(db, "mode") !== "own";
     } finally {
@@ -1069,7 +999,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (mirrored()) return json(res, 200, { talk: null, mirror: true });
     const skip = Number(searchParams.get("skip") ?? 0);
     if (!Number.isInteger(skip) || skip < 0) return fail(res, 400, "bad_request", "skip is a whole number from 0.");
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return json(res, 200, { talk: nextTalk(db, { skip }) });
     } finally {
@@ -1082,7 +1012,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   if (mirrored()) throw decisionError(new MirrorError());
   const { answer, skip = 0, yes } = parsed.data;
   if (yes === undefined) {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return json(res, 200, { readBack: readBack(db, answer, { skip }) });
     } finally {
@@ -1096,25 +1026,12 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (error instanceof ChangedError) throw new AppError(409, "changed", error.message);
     throw decisionError(error);
   }
-  const db = openTwin(opts.home);
+  const db = openForRequest(opts.home);
   try {
     return json(res, 200, { stored, talk: nextTalk(db, { skip }) });
   } finally {
     db.close();
   }
-}
-
-function decisionError(error: unknown): AppError {
-  if (error instanceof Error && /Start must not be after end|validFrom .* is after validTo|earned date must not be after/.test(error.message)) return new AppError(400, "bad_request", "Start must not be after end. Nothing was changed.");
-  if (error instanceof z.ZodError) return badRequest();
-  if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
-  if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
-  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
-  if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
-  if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
-  if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
-  if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();
-  return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
 }
 
 const ForgetInput = z.object({ link: z.string().trim().min(1).max(200) }).strict();
@@ -1362,7 +1279,7 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   if (pathname === "/api/intake/status" && req.method === "GET") return json(res, 200, intakeStatus(opts.home));
   if (pathname === "/api/intake/sync" && req.method === "POST") {
     try {
-      const db = openTwin(opts.home);
+      const db = openForRequest(opts.home);
       try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
       return json(res, 202, startIntakeRead(opts.home, { signal: opts.soundSignal }));
     } catch (error) {
@@ -1389,7 +1306,7 @@ async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       return json(res, 200, listNotesFolder(opts.home, input.data.folder));
     } catch (error) {
       if (error instanceof AppError) throw error;
-      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
+      if (error instanceof MirrorError || error instanceof BusyError || knownProblem(error)) throw decisionError(error);
       if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
       return fail(res, 400, "bad_request", "That notes folder could not be opened.");
     }
@@ -1402,7 +1319,7 @@ async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     } catch (error) {
       if (error instanceof AppError) throw error;
       if (error instanceof ForgottenError) return fail(res, 409, "forgotten", error.message);
-      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
+      if (error instanceof MirrorError || error instanceof BusyError || knownProblem(error)) throw decisionError(error);
       if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
       return fail(res, 400, "bad_request", "Those notes could not be read.");
     }
@@ -1419,55 +1336,11 @@ async function speechSetupRoute(req: IncomingMessage, res: ServerResponse, opts:
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   if (req.method === "GET") return json(res, 200, speechSetupStatus(opts.home));
   if (req.method === "POST") {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
     const status = startSpeechSetup(opts.home, { signal: opts.soundSignal });
     return json(res, status.running ? 202 : 200, status);
   }
-  return fail(res, 404, "not_found", "Nothing is here.");
-}
-
-const HardlyShownWord = z.object({ word: z.string().trim().min(1).max(100) }).strict();
-const HardlyShownFact = z.object({ link: z.string().trim().regex(/^sosia:fact\/\d+$/) }).strict();
-const HardlyShownPublic = z.object({ document: z.string().trim().regex(/^sosia:document\/\d+$/), as: z.enum(["site", "resume"]).nullable() }).strict();
-
-/**
- * Story ap-29, strong but hardly shown. The owner's choices sit beside the twin, never in twin.db:
- * - GET /api/hardly-shown: strong skills public sources leave out, and words the owner says often.
- * - POST /api/hardly-shown/suggest {word}: the word becomes a waiting suggestion, true only after the yes.
- * - POST /api/hardly-shown/refuse {word}: the word is never offered again.
- * - POST /api/hardly-shown/shown {link}: the profile names this skill in other words; it leaves the list.
- * - PUT /api/hardly-shown/public {document, as}: a document is (or, with null, is no longer) a website or resume.
- */
-async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
-  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  // The owner's own screen also gets the documents that could be marked as a resume or a website.
-  const list = () =>
-    withTwin(opts.home, (db) => {
-      const choices = readHardlyShown(opts.home);
-      return { ...hardlyShown(db, choices), documents: markableDocuments(db, choices) };
-    });
-  if (pathname === "/api/hardly-shown" && req.method === "GET") {
-    const { value, importedAt } = list();
-    return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
-  }
-  const write = async <T extends z.ZodType>(schema: T, what: string, change: (input: z.infer<T>) => unknown): Promise<void> => {
-    const input = schema.safeParse(await readJson(req, 4096, what));
-    if (!input.success) return fail(res, 400, "bad_request", `That is not ${what}.`);
-    try {
-      // A mirror is never changed here, its choices included: GigRadar owns it.
-      if (withTwin(opts.home, (db) => getMeta(db, "mode")).value !== "own") throw new MirrorError();
-      const said = change(input.data);
-      return json(res, 200, { ...(typeof said === "string" && { suggestion: said }), ...list().value });
-    } catch (error) {
-      if (error instanceof HardlyShownError) return fail(res, 400, "bad_request", error.message);
-      throw error instanceof AppError ? error : decisionError(error);
-    }
-  };
-  if (pathname === "/api/hardly-shown/suggest" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => withTwin(opts.home, (db) => suggestWord(opts.home, db, word)).value);
-  if (pathname === "/api/hardly-shown/refuse" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => refuseWord(opts.home, word));
-  if (pathname === "/api/hardly-shown/shown" && req.method === "POST") return write(HardlyShownFact, "a fact's link", ({ link }) => withTwin(opts.home, (db) => sayNamedOtherwise(opts.home, db, link)));
-  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => withTwin(opts.home, (db) => markPublic(opts.home, db, document, as)));
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 
@@ -1479,6 +1352,7 @@ export const MAX_RESTORE_BYTES = 8 * 1024 ** 3;
 const SAYABLE = [/^This folder already holds a twin/, /^This file is not a Sosia backup/, /^This backup (is damaged|holds no twin|was made by a newer Sosia)/, /^The backup did not read back whole/, /^There is no twin here/];
 function backupError(error: unknown): AppError {
   if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  if (error instanceof UpgradeHeldError) return new AppError(409, "gone_back", error.message);
   const message = error instanceof Error ? error.message : "";
   if (!SAYABLE.some((said) => said.test(message))) return new AppError(500, "internal", "The backup or restore did not finish. Nothing was changed.");
   const words = message.endsWith(".") ? message : `${message}.`;
@@ -1519,7 +1393,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
   const schedule: ReturnType<typeof updateSchedule<Record<string, unknown>>> = updateSchedule({
     home: opts.home,
     automatic: kind !== "none" && !process.env.SOSIA_UPDATE_PROBE,
-    enabled: () => !installed && updatesOn(opts.home),
+    enabled: () => !installed && updatesOn(opts.home) && !twinUpgradeHeld(opts.home),
     check: async (manual): Promise<Record<string, unknown>> => {
       const version = installedVersion();
       const base = { on: updatesOn(opts.home), package: kind };
@@ -1549,7 +1423,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         }
         if ((kind === "appimage" || kind === "app") && (approval || found.offer.kind === "easy")) notice = { state: "getting", version: release };
         const outcome = await installRelease({
-          offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed,
+          offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed && !twinUpgradeHeld(opts.home),
         });
         installed = outcome.installed;
         // Turned off while it was being looked at.
@@ -1599,7 +1473,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
     else route.close();
   };
   const quiet = setInterval(() => {
-    if (installed && updatesOn(opts.home) && opts.onUpdateRestart && opts.updateWindowVisible?.() === false && Date.now() >= presentUntil && !busy(0)) {
+    if (installed && updatesOn(opts.home) && !twinUpgradeHeld(opts.home) && opts.onUpdateRestart && opts.updateWindowVisible?.() === false && Date.now() >= presentUntil && !busy(0)) {
       void restart(true);
     }
   }, 30_000);
@@ -1690,7 +1564,8 @@ function bodyToFile(req: IncomingMessage, file: string, max: number): Promise<bo
 }
 
 /** POST /api/restore[?replace=1]: the backup's bytes in, the folder put back from them. The twin there is kept aside, whole. */
-async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams, paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> }): Promise<void> {
+  if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
   if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the backup file as it is.");
   const holder = lockHolder(opts.home);
   if (holder) throw new AppError(409, "busy", new BusyError(holder).message);
@@ -1698,14 +1573,25 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
   fs.mkdirSync(path.dirname(incoming), { recursive: true, mode: 0o700 });
   try {
     if (!(await bodyToFile(req, incoming, MAX_RESTORE_BYTES))) return fail(res, 413, "bad_request", "That file is too big to be a Sosia backup.");
+    if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
     let report: Awaited<ReturnType<typeof restoreBackup>>;
+    const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
+    let stoppedPaperLook = false;
+    let restartedPaperLook = false;
     try {
       letKeyGo();
-      const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
       // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
-      if (replace) await stopIntakeRead(opts.home);
+      if (replace) {
+        await stopIntakeRead(opts.home);
+        await paperLook.stop();
+        stoppedPaperLook = true;
+      }
       report = await restoreBackup({ file: incoming, home: opts.home, replace });
+      followHolds(opts.home);
+      await paperLook.restart(opts.home);
+      restartedPaperLook = true;
     } catch (error) {
+      if (stoppedPaperLook && !restartedPaperLook) await paperLook.restart(opts.home);
       throw backupError(error);
     }
     json(res, 200, report);
@@ -1987,6 +1873,7 @@ async function handle(
   localName: string | null,
   updateRoute: ReturnType<typeof desktopUpdates>,
   pairing: PairingManager,
+  paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> },
 ): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
   // Requests already in progress keep their original folder across a change.
@@ -2149,10 +2036,13 @@ async function handle(
       try {
         const home = await desktop.pick(looking.demo);
         if (!home) return json(res, 200, {});
+        await paperLook.stop();
         await current.tailnetNode?.stop();
         setTailnetConfig(current.home, { enabled: false });
         current.tailnetNode = new TailnetNode({ directory: path.join(home, TAILNET_NODE_DIR), name: "sosia" });
         current.home = home;
+        try { followHolds(home); } catch { /* the picked twin opens all the same */ }
+        await paperLook.restart(home);
         letKeyGo();
         if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
@@ -2190,6 +2080,7 @@ async function handle(
     try {
       read = withTwin(opts.home, withWaiting);
     } catch (error) {
+      if (error instanceof AppError && error.code === "gone_back") throw error;
       // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
       if (busy) return json(res, 200, { twin: null, busy, ...extra });
       if (stopped.length) return json(res, 200, { twin: null, busy, ...extra });
@@ -2199,6 +2090,7 @@ async function handle(
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
+  if (pathname.startsWith("/api/upgrade/")) return upgradeRoute(req, res, opts, pathname, Boolean(remote));
   if (pathname === "/api/backup/automatic" && (req.method === "GET" || req.method === "PUT")) {
     if (remote) return fail(res, 403, "forbidden", "Choose the backup folder on this computer.");
     if (req.method === "GET") return json(res, 200, readAutomaticBackup(opts.home));
@@ -2213,7 +2105,7 @@ async function handle(
     }
   }
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
-  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
+  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams, paperLook);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
@@ -2264,6 +2156,8 @@ async function handle(
   if (pathname === "/api/notes/list" || pathname === "/api/notes/read") return notesRoute(req, res, opts, pathname);
   if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
+  if (pathname === "/api/papers" || pathname.startsWith("/api/papers/")) return papersRoute(req, res, opts, pathname, searchParams, Boolean(remote));
+  if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
@@ -2417,6 +2311,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
   if (opts.home === initial) clearHalfMade(opts.home);
+  // What a stop or an earlier version left behind in the writing store. A twin that cannot be read says so on its own screens.
+  try { followHolds(opts.home); } catch { /* the app opens all the same */ }
   const looking: Looking = { demo, on: false };
   let activeRequests = 0;
   let restarting = false;
@@ -2427,6 +2323,42 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const stopReconnecting = new AbortController();
   const stopReading = new AbortController();
   opts.soundSignal = stopReading.signal;
+  let paperLookHandle: { stop: () => Promise<void> } | null = null;
+  let paperLookQueue: Promise<void> = Promise.resolve();
+  let paperLookDeferredHome: string | null = null;
+  const runPaperLook = (work: () => Promise<void>): Promise<void> => {
+    const next = paperLookQueue.then(work, work);
+    paperLookQueue = next.catch(() => {});
+    return next;
+  };
+  const stopCurrentPaperLook = async (): Promise<void> => {
+    const active = paperLookHandle;
+    paperLookHandle = null;
+    paperLookDeferredHome = null;
+    await active?.stop();
+  };
+  const startCurrentPaperLook = (home: string): void => {
+    if (closing || process.env.SOSIA_UPDATE_PROBE === "1") return;
+    paperLookHandle = startPaperLook(home, {
+      onOlder: () => {
+        if (!closing && opts.home === home) paperLookDeferredHome = home;
+      },
+    });
+  };
+  const paperLook = {
+    stop: () => runPaperLook(stopCurrentPaperLook),
+    restart: (home: string) =>
+      runPaperLook(async () => {
+        await stopCurrentPaperLook();
+        startCurrentPaperLook(home);
+      }),
+    afterRequest: (home: string) => {
+      if (paperLookDeferredHome !== home || closing || process.env.SOSIA_UPDATE_PROBE === "1") return;
+      if (!isPaperLookReady(home)) return;
+      paperLookDeferredHome = null;
+      void paperLook.restart(home);
+    },
+  };
   let mutations: Promise<void> = Promise.resolve();
   let lastChange = Date.now();
   let quietSince = lastChange;
@@ -2439,7 +2371,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     // The owner's tap waits for the moment a backup holds the folder; it is never answered with "busy" by our own backup.
     const run = async () => {
       if (changes) await backupLetsGo(opts.home);
-      return handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+      await handle(req, res, opts, port, looking, activeName, updateRoute, pairing, paperLook);
+      paperLook.afterRequest(opts.home);
     };
     const serial = req.method !== "GET" && /^\/api\/(devices|desktop)(?:\/|$)/.test(req.url ?? "");
     const result = serial ? mutations.then(run) : run();
@@ -2447,6 +2380,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     result.catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
+      const known = knownProblem(error);
+      if (known) return fail(res, 409, known.code, known.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
       // Never the error's own text: it may hold a path or a record.
       fail(res, 500, "internal", "Something went wrong in Sosia.");
@@ -2476,6 +2411,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (process.env.SOSIA_UPDATE_PROBE !== "1" && fs.existsSync(opts.home)
     && fs.readdirSync(opts.home).some(name => /^\.pending-sound-[a-f0-9]{64}$/.test(name))) {
     startIntakeRead(opts.home, { resume: true, signal: stopReading.signal });
+  }
+  if (process.env.SOSIA_UPDATE_PROBE !== "1") {
+    startCurrentPaperLook(opts.home);
   }
   const address = server.address() as AddressInfo;
   port = address.port;
@@ -2515,7 +2453,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let backupFlight: Promise<unknown> = Promise.resolve();
   let backingUp = false;
   const backUpAutomatically = () => {
-    if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1") return backupFlight;
+    if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1" || twinUpgradeHeld(opts.home)) return backupFlight;
     backingUp = true;
     backupFlight = runAutomaticBackup({ home: opts.home, signal: stopBackingUp.signal }).finally(() => { backingUp = false; });
     return backupFlight;
@@ -2555,6 +2493,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       await stopSound(opts.home, stopReading.signal);
       await stopSpeechSetup(opts.home);
       await finishIntakeRead(opts.home);
+      await paperLook.stop();
       await mutations;
       await opts.tailnetNode?.stop();
       await reconnecting;

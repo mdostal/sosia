@@ -1,0 +1,9 @@
+step_id: self-check
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/career-speed.test.ts
+notes: |-
+  The digests written by the old code are unchanged. On the old code six tests of career-speed fail: the five that count the work and the time
+  of a page. After 40 answers in a row the corrected groups equal a new reading each time, answers about an employer among them.
+  This is the builder's own check; the independent review comes after it.

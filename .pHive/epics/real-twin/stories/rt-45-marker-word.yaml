@@ -1,0 +1,151 @@
+id: rt-45-marker-word
+epic: real-twin
+title: One marker word through every held state
+status: pending
+tracker_id: PANT-4836
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-29-release-a
+parallel_allowed: false
+description: |-
+  One test that walks every place a held source's words could come out, through every way a source can be held. Today, and after pull request 210, each reader has its own checks; later stories (employer edges, ties, papers) add new places. Each of them adds one line to a list in this test and no new test of its own.
+
+  src/__tests__/marker-everywhere.test.ts (new), grown from src/__tests__/held-everywhere.test.ts (from pull request 210):
+  - export a list PLACES: Array<[name, (db) => string]>: what a reader gives out as one string
+  - a list STATES: the ten ways a recording is held in that test; rt-54a adds two for papers
+  - the marker is one made-up word that stands only in the held source; it must appear in no place in any state.
+
+  Where the test finds a reader that asks only held_recordings, make that reader ask sourceHolds (src/recording-hold.ts, from 210). Papers join sourceHolds in rt-54a, not here, since paper_holds comes with rt-40b.
+
+  Two rules of D83, found while building:
+  - A recording has two names, sosia:recording/<id> and episode:<tool>:<ext>. Both always give one hold decision: whatever holds or releases it under one name does so under the other (src/held.ts maps the episode name to its recording).
+  - A held interview of the owner's own shows no turns and no waiting suggestions in its own view either, until it is let go: viewInterview (src/interview/session.ts, about line 477) and what the question routes give out from it. The view says that it is held. No screen draws this view today, so there is nothing to change under web/.
+
+  Also measure how long forget takes on a made-up twin with 30,000 waiting suggestions and three backups (limit S7: 5 seconds) and write in the pull request whether format 10 needs a table (link, row) for find_index, which forget searches with a full read today. The speed work itself is rt-47's. If the table is needed, say so before rt-40b merges.
+
+  Do:
+  - write the new test with PLACES and STATES
+  - route any reader it catches through sourceHolds
+  - measure S7 and report the number and the answer on the link table
+  - D83: one hold decision for both names of a recording; a held interview shows no turns and no waiting suggestions in its own view
+  - add the interview view to PLACES, and ask every place under both names
+
+  Do not change:
+  - held-everywhere.test.ts stays green
+  - what counts as held
+  - no new table or column
+  - no speed work
+
+  Run:
+  - npx vitest run src/__tests__/marker-everywhere.test.ts src/__tests__/held-everywhere.test.ts src/__tests__/held.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it may change any reader. rt-51 comes after it in the same files.
+acceptance_criteria:
+- Given a made-up recording that holds the word "quillfeather", when it is held in any of the ten ways, then the word is in the output of no place in PLACES.
+- Given the same recording released, when the places are read, then at least the source itself shows the word again (so the test can fail).
+- Given evidence that names a held recording as "episode:circleback:demo-planning" and other evidence that names it as sosia:recording/<id>, when the places are read, then both are hidden; when it is released, then both come back.
+- Given a made-up interview of the owner's with two answered turns and one waiting suggestion, when its recording is held and the interview is viewed, then no turn text and no suggestion is in the view and it says it is held; when it is let go, then the view is as before.
+- Given a new reader added to PLACES that reads evidence without sourceHolds, when the test runs, then it fails and names that place.
+- Given a made-up twin with 30,000 waiting suggestions and three backups, when one source is forgotten, then the time is printed and the pull request states it against 5 seconds.
+- Given held-everywhere.test.ts from 210, when the tests run, then it still passes unchanged.
+steps:
+- id: research
+  description: 'Read held-everywhere.test.ts, src/recording-hold.ts and src/held.ts (from 210 on dev), and list every function that gives out words: owner lists and open, resume facts, for-others, skills, the model door, the public copy, find.'
+  agent: researcher
+- id: test-spec
+  description: Write the test with PLACES and STATES first and run it; note each place that shows the marker.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Route each failing reader through sourceHolds. Write the S7 load test and take the measure.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check every door in docs/ARCHITECTURE.md has a place in the list, and that the test fails when a hold check is taken out.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request with the S7 number.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/held.ts
+    purpose: evidenceHolds and holdEvidence
+  - path: src/forget.ts
+    purpose: what forget walks, for the S7 measure
+  - path: src/__tests__/held-fixture.ts
+    purpose: how a made-up held source is built
+  - path: src/interview/session.ts
+    purpose: 'viewInterview: the interview''s own view'
+  - path: src/twin.ts
+    purpose: resume facts and open
+  - path: src/for-others.ts
+    purpose: what another program is given
+files_to_modify:
+- file: src/__tests__/marker-everywhere.test.ts
+  change: 'new: PLACES, STATES, the walk, the S7 measure'
+- file: src/recording-hold.ts
+  change: 'from 210: one decision for both names of a recording, where the test finds two'
+- file: src/interview/session.ts
+  change: viewInterview shows nothing of a held interview
+- file: src/app/server.ts
+  change: the question routes (about line 1272-1295) give the held view, if viewInterview alone does not
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/held.ts
+  snippet: |-
+    const EPISODE = /^episode:([^:]+):(.+)$/;
+    /** What an answer in an interview, or a neighbour, took from a recording in the twin names it by its link. */
+- from: src/interview/session.ts
+  snippet: |-
+    export function viewInterview(db: DatabaseSync, recording: number): InterviewView | null {
+      const kept = keptInterview(db, recording);
+      if (!kept) return null;
+      const { progress } = kept;
+      const said = parseTranscript(episodeOf(db, recording).body);
+      const link = `sosia:recording/${recording}`;
+      const rows = db.prepare("SELECT id, from_source, what, passage, state FROM suggestions WHERE from_source LIKE ? ORDER BY id").all(`${link}#%`) as Array<{ id: number; from_source: string; what: string; passage: string; state: SuggestionSta
+      const from = (turn: number): AnswerSuggestion[] =>
+- from: src/held.ts
+  snippet: |-
+    export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number {
+      const held = db.prepare("SELECT recording_id FROM held_recordings").all() as Array<{ recording_id: number }>;
+      const heldIds = new Set(held.map((row) => row.recording_id));
+      const heldTurns = (db.prepare("SELECT p.recording_id, p.text FROM passages p JOIN held_recordings h ON h.recording_id = p.recording_id").all() as Array<{ recording_id: number; text: string }>)
+        .map((turn) => ({ id: turn.recording_id, text: squeeze(turn.text) }))
+        .filter((turn) => turn.text.length >= QUOTE_MIN);
+      const insert = db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
+      let count = 0;
+design_decisions:
+- 'D71: format 10 is frozen after this story''s answer on the link table.'
+- 'The security review asked for one marker through every held state: later stories add a place, not a test.'
+- 'D83: two ways of naming one recording share one hold decision; a held interview shows nothing in its own view.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "One test for everything held"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A reader the list forgets stays untested: build the list from the doors named in docs/ARCHITECTURE.md.'
+- 'The S7 load is slow to build: build it once per test file and keep it under the 30 s test timeout.'
+references:
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: '- **D83 Two ways of naming one recording** (`sosia:recording/<id>`, `episode:<tool>:<ext>`) always share one hold decision. A held owner''s interview shows no turns and no waiting suggestions in its own view either until it is let go (rt-45).'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-45 One marker word through every held state'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '`find_index` is searched by link with a full read. rt-45 measures S7 before (b); if it misses, a table (`link`, row) goes into format 10.'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| S1 to S8 | timed tests | rt-56, rt-64b, rt-58, rt-67, rt-53, rt-56, rt-47, rt-48 and rt-62 |'

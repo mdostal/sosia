@@ -1,0 +1,140 @@
+id: rt-70-website-pages-ticked
+epic: real-twin
+title: The website's pages, ticked and taken
+status: pending
+tracker_id: PANT-4863
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-69-website-list-and-limits
+- rt-33-brief-c-read-my-papers
+- rt-74-read-my-papers
+description: |-
+  The owner gives one address of their website, ticks the pages, and takes them with one press. Until now each page was added by its own address.
+
+  web/src/parts/WebsitePages.tsx (new), opened from the line "Your website" in the reading list on Add (rt-74). It asks `POST /api/pages/list`, shows titles and addresses with ticks, and sends the ticked ones to `POST /api/pages/take` (rt-69). (web/src/parts/FromWebsite.tsx is something else: visitors' questions on Waiting.)
+
+  States it must name: list; list cut at 60; one page; no text without scripts; some failed; another host refused; taken.
+
+  Words: "12 pages on marlo.example. Tick the ones about your work."; "There are more than 60. These are the first 60; add others by their address."; "This page shows nothing without scripts. Save it and add the file."; "9 taken. 1 could not be read: …"
+
+  Do:
+  - start with every page ticked except those already on file, which say so
+  - show title and address as plain text; the address in full on focus
+  - say while it looks that this may take some minutes, and let the owner leave
+  - take the sentence "Add another page by its address" of rt-74 along: it stays beside the button
+
+  Do not change:
+  - src/material/page-list.ts and its limits
+  - the form for one page on Add
+  - no page is read by the model here: taking makes documents, and "Read my papers" reads them
+
+  Run:
+  - npm test -w web -- website-pages.test.tsx read-papers.test.tsx add.test.tsx
+  - npm run e2e -w web -- website-pages.spec.ts add.spec.ts
+  - npx vitest run src/__tests__/app-pages.test.ts
+  - npm run typecheck && npm run typecheck -w web && npm test && npm test -w web
+
+  The rule of every screen story (D79): Drawn by brief C; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/app-pages.test.ts (rt-69), src/app/routes/pages.ts (rt-69), src/material/page-list.ts (rt-69), web/src/api/pages.ts (rt-69), web/src/parts/ReadPapers.tsx (rt-74), .pHive/design/career-reading/ (rt-33).
+
+  Side by side: web/src/screens/Add.tsx after rt-74. rt-69 is on dev before. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given the made-up site marlo.example with 12 pages, when its address is given, then 12 titles stand there, ticked, and the button says "Take 12 pages".
+- Given 3 are unticked, then the button says 9, and 9 are on file afterwards.
+- Given 2 pages are on file already, then they say so and are not ticked.
+- Given a site with 300 pages, then 60 stand there with the sentence about more.
+- Given a site with one page, then that page stands there without a list's words.
+- Given one page fails while 8 are taken, then the page says 8 taken, names the one and why, and has Try again for that one.
+- Given a page that now leads to another host, then it says that it was not taken because it leaves the site.
+- Given a page without text, then the sentence about scripts stands at it.
+- 'Given the pages were taken, then the reading list says "Your website: 9 pages in", and offers to read them.'
+- Given keys only, then each tick, "None", "All" and the button are reached, Escape closes, and the focus goes back to the line "Your website".
+- Given 390 px, then title and address stand under each other, each line 44 px high.
+- Given a copy of GigRadar, then the part opens and says why it cannot take pages.
+- Given the built screen, when /plugin-hive:visual-qa compares it with brief C, then it matches.
+steps:
+- id: ui-design
+  description: Brief C is the story rt-33-brief-c-read-my-papers; the website's pages are its last part. Read .pHive/design/career-reading/ and check that all seven states are drawn.
+  agent: ui-designer
+  delegates_to: design
+- id: research
+  description: Read web/src/parts/ReadPapers.tsx, `AddPageForm` in web/src/screens/Add.tsx, and web/src/api/pages.ts.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write web/src/__tests__/website-pages.test.tsx per state and web/e2e/website-pages.spec.ts with a made-up site answered by the test server.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Build WebsitePages.tsx and its line in the reading list.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:visual-qa against career-reading and Ariadne for light, dark and motion. Titles with markup, titles of 300 characters, and 60 lines on a phone.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/parts/ReadPapers.tsx
+    purpose: (new in rt-74) the line "Your website"
+  - path: web/src/screens/Add.tsx
+    purpose: '`AddPageForm`, one page by its address'
+  - path: src/app/routes/pages.ts
+    purpose: (new in rt-69)
+  - path: web/src/parts/FromWebsite.tsx
+    purpose: 'not this: visitors'' questions'
+files_to_modify:
+- file: web/src/parts/WebsitePages.tsx
+  change: new
+- file: web/src/parts/ReadPapers.tsx
+  change: the button at "Your website"
+- file: web/src/screens/Add.tsx
+  change: only if the part needs a place of its own
+- file: web/src/app.css
+  change: from tokens
+- file: web/src/__tests__/website-pages.test.tsx
+  change: new
+- file: web/e2e/website-pages.spec.ts
+  change: new
+- file: README.md
+  change: how a website is added
+- file: CHANGELOG.md
+  change: one line
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The website's pages, ticked"; no other paragraph changed
+code_examples:
+- from: web/src/screens/Add.tsx
+  snippet: 'function AddPageForm({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown) => boolean }) {'
+design_decisions:
+- The owner ticks and takes the pages with one press (D32).
+- Drawn in brief C (D79).
+- The part is WebsitePages.tsx, because FromWebsite.tsx is taken (D78).
+- It goes out when ready, after (d) (D75).
+cross_cutting:
+- concern: documentation
+  action: README.md, .pHive/CONTEXT.md and CHANGELOG.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Everything ticked at the start brings pages that are not about work. The titles are there to be read, and a page can be forgotten afterwards.
+- Listing takes minutes on a slow site; without a word the page looks broken.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'Part 3, rt-70: "list, list cut at 60, one page, no text without scripts, some failed, another host refused, taken".'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-70: "drawn in brief C (D79); `takePages(home, urls)` adds each through `addPage` … ticked addresses checked again".'

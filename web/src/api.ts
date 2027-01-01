@@ -1,3 +1,5 @@
+import type { Hold } from "./api/papers.ts";
+
 // Talking to the local server. The key lives for this tab only (sessionStorage).
 
 const KEY = "sosia-key";
@@ -25,8 +27,18 @@ export const getKey = (): string | null => storage().getItem(KEY);
 export const dropKey = (): void => storage().removeItem(KEY);
 export const storeSessionKey = (key: string): void => storage().setItem(KEY, key);
 
+/** Told when the server says the owner took the update back (rt-44): the whole window is one page then. */
+let goneBack: (() => void) | null = null;
+export function onGoneBack(tell: () => void): () => void {
+  goneBack = tell;
+  return () => {
+    if (goneBack === tell) goneBack = null;
+  };
+}
+
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  if (body?.error?.code === "gone_back") goneBack?.();
   if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.");
   return body as T;
 }
@@ -686,11 +698,14 @@ export interface AddedDocument {
   kind: "document";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its name can be the private part. */
+  name: string | null;
   url?: string | null;
   addedAt: string;
   note: "no text" | "pictures only" | null;
   lineCount: number;
+  held?: string | null;
+  hold?: Hold;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -745,14 +760,15 @@ export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Add
 
 /** What the owner's model made of a document (POST /api/documents/<id>/read, ap-21). Every suggestion waits for the owner's yes. */
 export type ReadByModel =
-  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; dropped: number; repeats: number; unreadable: number; asked: number }
+  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; ties: number; dropped: number; repeats: number; unreadable: number; asked: number }
   | { ok: false; error: { code: string; message: string } };
 
-/** An opened document (GET /api/open with a sosia:document link). */
+/** An opened document (GET /api/documents/<id> or GET /api/open with a sosia:document link). */
 export interface OpenedDocument {
   link: string;
-  name: string;
+  name: string | null;
   date: string;
+  held?: string | null;
   note: string | null;
   lineCount: number;
   lines: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
@@ -915,44 +931,8 @@ export interface VoiceRound {
   summary?: VoiceSummary;
 }
 
-/** A public source: a LinkedIn export, a website, or a resume (hardly-shown.ts). */
-export interface PublicSourceRef {
-  link: string;
-  kind: "linkedin" | "site" | "resume";
-  name: string;
-}
-
-/** A strong skill a public source on file leaves out: what backs it, and where it is missing. */
-export interface HiddenSkill {
-  link: string;
-  name: string;
-  proof: number;
-  level: string | null;
-  moments: Moment[];
-  sources: number;
-  shownIn: PublicSourceRef[];
-  missingFrom: PublicSourceRef[];
-}
-
-/** A word that comes up in many of the owner's sources and is not on file as a skill. Never a fact until the yes. */
-export interface FrequentWord {
-  word: string;
-  sources: number;
-  from: { link: string; passage: string };
-  state: "new" | "waiting";
-}
-
-/** GET /api/hardly-shown: both lists. With no public source on file, `known` is false: it cannot know yet. */
-export interface HardlyShown {
-  known: boolean;
-  say: string | null;
-  offer: { label: string; to: string } | null;
-  rule: string;
-  publicSources: PublicSourceRef[];
-  skills: HiddenSkill[];
-  words: FrequentWord[];
-  documents: Array<{ link: string; name: string; as: "site" | "resume" | null }>;
-}
+/** The hardly-shown types (story rt-101). */
+export type { FrequentWord, HardlyShown, HiddenSkill, PublicSourceRef } from "./api/hardly-shown.ts";
 
 /** The owner's website (ap-31): its address, never the token, and what waits there. */
 export type SiteView = { address: string; token: true } | null;

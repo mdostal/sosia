@@ -1,0 +1,15 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/held.ts
+  - src/twin.ts
+  - src/connections.ts
+  - src/forget.ts
+  - src/interview/session.ts
+  - src/__tests__/marker-everywhere.test.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  S7 at full size (30,000 waiting, three backups): 20.6 s and 24.0 s on a busy computer, about 20 s of processor time; the limit is 5 s.
+  No quiet moment came. The index deletes read the whole index once per link. One pass for all links does the same in 12 ms, so format 10
+  needs no link table. With that one change in a scratch copy, forgetting still took 7.9 s of processor time: rt-47 has more to do.

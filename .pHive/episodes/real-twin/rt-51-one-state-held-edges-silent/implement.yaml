@@ -1,0 +1,12 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/state.ts
+  - src/demo.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  A held edge is as if it were not there, so bears no longer counts it. open() gives each edge its state, and forModel drops what waits.
+  fromGigradar moved to state.ts (sides.ts still exports it), or record, suggestion-identity, state and sides would stand in a ring.
+  A neighbour's door has to say which facts may be seen (sees); without it edgesShown gives nothing. Past 40 questions the tables are read once.
+  From the review of rt-56: groupLines without a kept reader; on.version kept only after COMMIT; no suggestionBatch when nothing was found.

@@ -1,0 +1,46 @@
+/* The marks, the key, the explanation box, the job's outline and years-from. Colours and sizes are the brand's tokens. */
+
+/* ---- a mark in a pill. The same size as .nyet in the approved drawing */
+.mk{display:inline-flex;align-items:center;gap:4px;padding:0 8px;border:1.5px solid currentColor;border-radius:99px;font:700 var(--text-xs)/1.25 var(--font-body);white-space:nowrap;text-decoration:none;vertical-align:1px}
+.mk-shape{display:block;flex:none;width:1rem;height:1rem;overflow:visible} /* rem, so 16 px falls on whole pixels in any size of text, and grows with it */
+.mk.mk-half,.mk.mk-cross,.mk.mk-held{padding-left:6px}
+.mk.mk-half{background:var(--twin-field);color:var(--twin-text)}
+.mk.mk-ask{background:var(--you-pale);color:var(--ink)}
+.mk.mk-cross{background:var(--lift);color:var(--ink);border-color:var(--edge)}
+.mk.mk-held{color:var(--soft);border-style:dashed}
+.mk.mk-cross .mk-shape{width:.8125rem;height:.8125rem}
+.mk.on-twin:is(.mk-half,.mk-held){background:none;color:var(--on-twin)}
+.mk-plain{font:inherit}.mk-plain.soft{color:var(--soft)}
+/* ---- alone, 16 by 16 */
+.mk-alone{display:inline-block;width:1rem;height:1rem;vertical-align:-.2em;flex:none}
+.mk-alone .mk-shape{width:100%;height:100%}
+.mk-alone.mk-half{color:var(--twin-text)}.mk-alone.mk-ask,.mk-alone.mk-cross{color:var(--ink)}.mk-alone.mk-held{color:var(--soft)}
+.mk-alone.on-twin{color:var(--on-twin)}
+.mk-disc{fill:var(--you-pale)}.on-twin .mk-disc{fill:none}
+.t .mk-alone,.t .mk{margin-left:4px}
+/* ---- the key */
+.mk-key{display:flex;flex-wrap:wrap;gap:4px 26px;margin:0;padding:0;list-style:none;font-size:var(--text-xs);line-height:1.35;color:var(--soft)}
+.mk-key li{display:flex;gap:7px;min-width:0}.mk-key .mk-alone{margin-top:.125em;vertical-align:0}
+
+/* ---- the box */
+.explain{position:absolute;z-index:20;box-sizing:border-box;width:max-content;max-width:min(20rem,100vw - 16px);padding:10px 14px 11px;border:1px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift);color:var(--ink);box-shadow:0 2px 10px rgb(0 0 0/.14);font:400 var(--text-xs)/1.4 var(--font-body);text-align:left;text-wrap:pretty;overflow-wrap:break-word;cursor:default}
+.explain p{margin:0}.explain .ex-name{margin-bottom:2px;font:700 1.125rem/1.25 var(--font-heading)}.explain .ex-press{margin-top:5px;color:var(--soft)}
+.ex-bridge{position:absolute}
+.explain .mk-alone,.ex-head .mk-alone{margin-right:1px}.ex-state{display:inline-block;margin-right:1px} /* the shape and its words stay together, until there is no room */
+/* A dot stands only between two parts on one line: each part has room for one at its left, and what starts a line has it cut away. */
+.ex-parts{display:flex;flex-wrap:wrap;margin-left:-.75rem;clip-path:inset(-4px -4px -4px .75rem)}.ex-part{position:relative;min-width:0;padding-left:.75rem}.ex-dot{position:absolute;left:0;width:.75rem;text-align:center;white-space:normal}
+/* ---- the head of an opened page: the same first three lines */
+.ex-head{min-width:0}.ex-head h2,.ex-head h3{font:700 var(--text-base)/1.25 var(--font-heading)}.ex-head :is(h2,h3){width:fit-content;margin-bottom:5px;outline-offset:1px}.ex-head :is(h2,h3):focus:not(:focus-visible){outline:none}.ex-head p{line-height:1.45}
+
+/* ---- the job the years come from: a line on top of its own, so nothing changes size or place. Put is-source on the bar's shape */
+.is-source{position:relative}.is-source::after{content:"";position:absolute;inset:-1.5px;border:2px solid var(--ink);border-radius:4px;pointer-events:none} /* 2 px: the focus ring has 3 */
+.s.is-source{position:absolute}.s.thin.is-source{z-index:1} /* over the ground of the label under it; a role has its label in the bar */
+svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
+
+/* ---- years-from. Its own clip-path: what mo-pin draws towards */
+.years-line{position:absolute;width:0;border-left:2px solid var(--ink);clip-path:inset(0);pointer-events:none}
+
+@media(forced-colors:active){
+.mk{border-color:CanvasText;color:CanvasText;background:Canvas}.mk-alone{color:CanvasText}.mk-disc{fill:none}
+.explain{border-color:CanvasText}.is-source::after,.years-line{border-color:CanvasText}svg.is-source{stroke:CanvasText!important}
+}

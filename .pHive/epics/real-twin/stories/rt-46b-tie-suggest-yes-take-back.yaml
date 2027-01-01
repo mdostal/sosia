@@ -1,0 +1,159 @@
+id: rt-46b-tie-suggest-yes-take-back
+epic: real-twin
+title: 'A tie: suggest, yes, take back'
+status: pending
+tracker_id: PANT-4838
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-46a-tie-without-write
+- rt-41-employer-edges
+- rt-56-group-once-one-page
+parallel_allowed: false
+description: |-
+  A tie becomes a claim like any other: it can be suggested, waits for the owner, a yes makes the edge, and the yes can be taken back exactly. No screen asks it yet (that is rt-65, release c); at (b) ties wait and are drawn with "?".
+
+  src/ties.ts (rt-46a has TieSchema, relationOf, tieKey, sameTie) gets:
+    endOnFile(end, facts): FactRow | "none" | "several"
+    liveEdge(db, nearId, farId, relation): CareerEdge | null     // both directions; uses_skill and practiced_in count as one relation, no other pair does; a withdrawn edge is given back too
+  src/record.ts:
+  - KeptChangeSchema: add TieSchema after the facet option; NewKeptChangeSchema adds it too (it is built by position). ChangeSchema and EditedChangeSchema do not: no neighbour sends a tie and no edit changes one.
+  - fingerprint: for a tie sha256([source, "tie", tieKey]), before the value line. askedBefore returns early for a tie. said, and wording and nameKey in src/owner.ts, name both ends.
+  - suggestIn: after the empty-passage check, if (change.do === "tie") return suggestTie(db, s, change, refusals, opts).
+  - suggestTie (new): relationOf not null and two ends; sourceHeld null; refusedTie false (rt-47 writes it; here a function that says no); passageHolds (new: the checks of suggestIn moved into one function); both ends named (rt-57's rule); already said by this paper, asked with sameTie over its waiting ties (D82): then "seen", and when the new one says more (a start, an issuer) the waiting row keeps the fuller claim; insert ON CONFLICT (fingerprint) DO NOTHING. One row per paper and tie; two stays named by one paper stay two rows.
+  - acceptTie(db, row, tie, now, by = "owner") (new), branched at the top of acceptOne beside facet. In one transaction: endOnFile for both ends (none, several or withdrawn: DecisionError "... is not on file yet" or "which stay?"); was = liveEdge (only the owner revives a withdrawn one); edge = was ?? linkCareerNodes(proposed); by the owner: owner_confirmed and invalidated_at NULL; for each of sourcesOf(row) not held, addCareerEvidence on the edge, and by the owner also the "owner said it" row; holdEvidence over them; find_index rows; UPDATE suggestions SET state = 'yes', accepted_by, undo.
+    undo: { "seq": 41, "change": {"do":"tie"}, "setAside": [], "edge": { "id": 7, "was": null, "fromId": 3, "toId": 9, "added": [51, 52], "marked": [] } }
+    No nodeId in a tie's undo: make it optional in Undo, or takeBack's "later yes" check would block taking back a fact.
+  - acceptTie and acceptOne by the owner delete the undone rows with this row's print.
+  - takeBack branches to takeBackTie first: refuse when a later seq has the same edge.id; delete added from career_evidence, held_evidence, piece_origin, piece_copy and find_index; restore marked; was === null: removeCareerEdge, else put the row back; waitAgain.
+  src/owner.ts: countWaiting and listWaiting add AND json_extract(what, '$.do') <> 'tie' (these exact words, so rt-40b's index is used). src/review.ts skips ties, or waitingGroups asks a level for one.
+
+  Do:
+  - compare every table before and after suggest, yes, take back
+  - copies of evidence go into piece_copy
+
+  Do not change:
+  - TieSchema, tieKey, sameTie and relationOf as rt-46a made them
+  - what a neighbour may send
+  - the badge and the Waiting list: no tie in them
+  - no refusal of a tie yet (rt-47)
+
+  Run:
+  - npx vitest run src/__tests__/tie-yes.test.ts src/__tests__/ties.test.ts src/__tests__/record.test.ts src/__tests__/owner.test.ts src/__tests__/review.test.ts src/__tests__/forget.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: record.ts and owner.ts are queued after rt-56 and before rt-47 and rt-51; review.ts 56, 46b, 51, 52.
+acceptance_criteria:
+- Given the made-up career with "Ledgerline" on file and the role "Systems developer" at "Gullwing Ferries", when a tie between them is suggested from marlo-resume.txt, then one row waits and countWaiting does not change.
+- Given the same tie from the same paper again, then "seen" and still one row; from a second paper, then a second row.
+- Given a tie from one paper without a start and then the same tie from that paper with the start 2009, in either order, then one row waits and it says 2009; given the starts 2009 and 2014, then two rows.
+- Given the owner's yes, then one uses_skill edge from the role to the skill, owner_confirmed, with evidence from the paper and an "owner said it" row.
+- Given that yes taken back, then every table is as before the yes and the tie waits again.
+- Given an old practiced_in edge between the pair, when a tie is accepted, then no second edge is made.
+- Given an end that is not on file, then the yes fails with "is not on file yet" and nothing changes; given two stays that fit, then "which stay?".
+- Given two yeses on one edge, when the first is taken back before the second, then it is refused.
+- Given a tie from a held paper or recording, then it is refused at suggest and its passage is in no list.
+- Given a neighbour that sends a change with do "tie", then it is rejected by the schema.
+steps:
+- id: research
+  description: Read src/ties.ts, the change schemas, fingerprint, askedBefore, suggestIn, acceptOne, takeBack and waitAgain in src/record.ts, countWaiting, listWaiting and wording in src/owner.ts, waitingGroups in src/review.ts, linkCareerNodes and removeCareerEdge in src/graph/store.ts.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/tie-yes.test.ts with a helper that dumps every table, and one test per criterion.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add endOnFile and liveEdge, the schema option, suggestTie, acceptTie, takeBackTie and the two SQL conditions.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check the whole-table comparison, that no door gives a waiting tie, and that a tie row never breaks a reader that parses all waiting rows.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/ties.ts
+    purpose: the tie (new from rt-46a)
+  - path: src/record.ts
+    purpose: schemas, fingerprint, suggestIn, acceptOne, takeBack
+  - path: src/owner.ts
+    purpose: countWaiting, listWaiting, wording, nameKey
+  - path: src/review.ts
+    purpose: waitingGroups
+  - path: src/graph/store.ts
+    purpose: linkCareerNodes, addCareerEvidence, removeCareerEdge
+files_to_modify:
+- file: src/ties.ts
+  change: 'from rt-46a: endOnFile, liveEdge'
+- file: src/record.ts
+  change: the claim, its yes and take back
+- file: src/owner.ts
+  change: both ends in words; ties left out of count and list
+- file: src/review.ts
+  change: ties skipped
+- file: src/__tests__/tie-yes.test.ts
+  change: new
+- file: src/__tests__/marker-everywhere.test.ts
+  change: 'from rt-45: waiting ties and tie edges'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/ties.ts (new from rt-46a)
+  snippet: |-
+    export const TieSchema = z.object({ do: z.literal("tie"), kind, name, employer: name.optional(), to: End }).strict();
+    export type Tie = z.infer<typeof TieSchema>;
+- from: src/record.ts
+  snippet: |-
+    const NewKeptChangeSchema = z.discriminatedUnion("do", [...ChangeSchema.options, KeptChangeSchema.options[4]]);
+    export type Change = z.infer<typeof KeptChangeSchema>;
+
+    export interface NewSuggestion {
+- from: src/record.ts
+  snippet: |-
+    export function fingerprint(s: Pick<NewSuggestion, "source" | "change" | "program">): string {
+      const c = s.change;
+      if (c.do === "fact" && c.kind === "certification") return createHash("sha256").update(certificateKey(c)).digest("hex");
+      const value = c.do === "test" ? [c.level,c.test] : c.do === "level" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
+      // Feed grouping is separate; refusals are decided only by suggestion-refusals.ts.
+      const source = s.program === "gigradar" ? "gigradar" : s.source.trim();
+      return createHash("sha256").update(JSON.stringify([source, c.do, c.kind, changeKey(c), value])).digest("hex");
+- from: src/owner.ts
+  snippet: |-
+    export function countWaiting(db: DatabaseSync): number {
+      const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
+      return (
+        (hasTable(db, "suggestions") ? count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'") : 0) +
+        (hasTable(db, "consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0)
+      );
+    }
+design_decisions:
+- 'D71: the shape is frozen; a tie has no relation field.'
+- 'D81: the yes deletes undone rows with its print; a tie''s undo has no nodeId.'
+- 'D82: whoever asks whether a tie was already said uses sameTie, never the key alone.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "A tie: suggested, said yes to, taken back"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Readers that parse every waiting row by ChangeSchema would throw on a tie: search for them.'
+- A tie from a source with many lines must stay one row per paper and pair.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '**rt-46b:**'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '`acceptTie`, in one transaction:'
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: '- **D82 The tie''s key and its groups** (found by rt-46a). `tieKey` folds every word of the far end the same way before it is frozen: Unicode NFKC, lower case, runs of white space to one space, ends trimmed. Punctuation stays. Whoever asks "was this refused, undone or already said?" uses `sameTie`, never the key alone (rt-47, rt-66, rt-67). `sameTie` is not a grouping: a tie without a start matches several stays. So `waitingSpans` (rt-48) groups by the stay a tie names; one without a start joins a group only when exactly one fits, else it is its own line, "years not said".'

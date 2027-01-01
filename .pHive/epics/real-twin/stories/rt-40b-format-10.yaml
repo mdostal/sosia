@@ -1,0 +1,152 @@
+id: rt-40b-format-10
+epic: real-twin
+title: 'Format 10: tables and claim shapes'
+status: pending
+tracker_id: PANT-4831
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-27a-auto-accept-tables
+- rt-40a-upgrade-checked-by-content
+- rt-46a-tie-without-write
+parallel_allowed: false
+description: |-
+  Format 10: every table, column and index that (b), (c) and (d) need, in one step, so the owner's twin is upgraded once. Frozen: rt-64b and rt-67 may not change a column. rt-27a's format 9 goes out in the same release, with one snapshot.
+
+  src/home.ts: TWIN_FORMAT = 10 and a new constant CAREER_TABLES, which createTwin runs. src/upgrade.ts UPGRADE_STEPS[9] creates them, then calls addEmployerEdges (rt-41 fills it; here a function that adds nothing) and returns the planned additions per table.
+
+  - piece_copy(copy_id INTEGER PRIMARY KEY, original_id INTEGER NOT NULL); index original_id. Evidence ids. It always points at the first original, never at a copy.
+  - paper_holds(document_id INTEGER PRIMARY KEY, state 'held' or 'free', by 'owner' or 'words', reason, rule, looked_at). No row means not looked at.
+  - held_evidence.source TEXT, a new column, null in old rows. evidenceHolds (src/held.ts, from pull request 210) asks holds(row.source) when it is set; without that branch the row would hold for ever. Add the branch here.
+  - undone(suggestion_id PRIMARY KEY, print, press, by 'owner' or 'auto', undone_at); indexes print and press. print is one-way.
+  - question_answers(question PRIMARY KEY, kind in dates, one_or_two, employer_spelling, source_no, version, which_stay; about 'node:12', 'edge:7' or null; answer: a chosen suggestion 's41' or a fixed word, never a paper's words; suggestion_ids; undo; state 'answered' or 'later'; answered_at)
+  - indexes on suggestions: a partial index on (id) WHERE state = 'waiting' AND json_extract(what,'$.do') <> 'tie' (queries must repeat these words exactly); and for state = 'yes' indexes on json_extract(undo,'$.nodeId'), '$.edge.fromId' and '$.edge.toId'.
+
+  Claim shapes are frozen too: KeptChangeSchema is strict and parsed for every waiting row, so after (b) a new "do" or field stops a (b) app as a new table would. The shapes are tie (src/ties.ts, rt-46a) and fact as today. A certificate's version stays in its name. rt-46b puts the tie into KeptChangeSchema, in the same release.
+
+  If rt-45 measured that forget misses 5 s without it, add the (link, row) table for find_index here and say its columns in the pull request.
+
+  Do:
+  - src/forget-twin.ts, for the rows these tables get: a forgotten original takes its copies' evidence with it and piece_copy rows with either side gone are deleted; a paper_holds row goes with its document; held_evidence.source goes with its evidence; an undone print moves to another row that says the same, else goes; a question_answers row goes when its about goes, suggestion_ids lose the gone ids and an emptied row goes
+  - a source forgotten is also gone from snapshots and backups: scrubTwinFile (src/forget.ts) already runs the same plan on them; a test shows it for the new tables
+  - before writing, walk the criteria of rt-64b and rt-67 through these columns on paper and note the result in the pull request
+
+  Do not change:
+  - no store function for undone or question_answers: rt-67 and rt-64b write them
+  - existing columns
+  - format 9's tables
+  - the claim shapes of today
+
+  Run:
+  - npx vitest run src/__tests__/format-10.test.ts src/__tests__/upgrade.test.ts src/__tests__/forget.test.ts src/__tests__/held.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/backup.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: home.ts, upgrade.ts, held.ts and forget-twin.ts are shared with rt-27a, rt-41 and rt-42.
+acceptance_criteria:
+- Given a made-up own twin of format 8, when it is upgraded, then user_version is 10, one snapshot twin.db.before-format-8-<stamp> exists, and every table and index above is there and empty.
+- Given a made-up twin of format 9, when it is upgraded, then user_version is 10 and its auto_accepts rows are unchanged.
+- Given a new twin from createTwin, when its schema is read, then it equals the upgraded one.
+- Given an upgraded twin, when the build of format 8 opens it, then it refuses it as a newer format and the snapshot opens.
+- Given a held_evidence row with source "sosia:document/4#line=3" that no hold covers, when holdEvidence runs again after a release, then the row does not stay held for ever.
+- Given 30,000 made-up waiting suggestions, when EXPLAIN QUERY PLAN runs the waiting query without ties, then it uses the partial index.
+- Given hand-made piece_copy rows from evidence 7 to copy 12, when the source of evidence 7 is forgotten, then evidence 12 and the piece_copy row are gone, in twin.db and in the backups.
+steps:
+- id: research
+  description: Read CREATE TABLE held_evidence, createTwin and TWIN_FORMAT in src/home.ts, UPGRADE_STEPS and compareContents (rt-40a) in src/upgrade.ts, evidenceHolds in src/held.ts, plan, apply and keepForgottenOut in src/forget-twin.ts, and the outline's format 10 tables.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/format-10.test.ts: one SQL test per table, the upgrades from 8 and 9, the old build refusal, the index plan and the forget rows.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add CAREER_TABLES, step 9, the held_evidence branch and the forget rows.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Compare column by column with the outline; read the walk of rt-64b and rt-67 through them; check nothing holds words of a paper.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request with the column walk in it.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/home.ts
+    purpose: TWIN_FORMAT, table constants, createTwin
+  - path: src/upgrade.ts
+    purpose: UPGRADE_STEPS and compareContents
+  - path: src/held.ts
+    purpose: evidenceHolds reads held_evidence
+  - path: src/forget-twin.ts
+    purpose: plan and apply
+  - path: src/forget.ts
+    purpose: scrubTwinFile runs on snapshots and backups
+  - path: src/ties.ts
+    purpose: the frozen tie shape (new from rt-46a)
+files_to_modify:
+- file: src/home.ts
+  change: CAREER_TABLES, TWIN_FORMAT = 10
+- file: src/upgrade.ts
+  change: UPGRADE_STEPS[9], the empty addEmployerEdges
+- file: src/held.ts
+  change: a row with a source asks holds(source)
+- file: src/forget-twin.ts
+  change: the forget rows
+- file: src/__tests__/format-10.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/home.ts
+  snippet: |-
+    /** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion so
+    export const TWIN_FORMAT = 8;
+    export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
+
+    /**
+- from: src/held.ts
+  snippet: |-
+    export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number {
+      const held = db.prepare("SELECT recording_id FROM held_recordings").all() as Array<{ recording_id: number }>;
+      const heldIds = new Set(held.map((row) => row.recording_id));
+      const heldTurns = (db.prepare("SELECT p.recording_id, p.text FROM passages p JOIN held_recordings h ON h.recording_id = p.recording_id").all() as Array<{ recording_id: number; text: string }>)
+        .map((turn) => ({ id: turn.recording_id, text: squeeze(turn.text) }))
+        .filter((turn) => turn.text.length >= QUOTE_MIN);
+- from: src/forget.ts
+  snippet: |-
+    function scrubTwinFile(file: string, prints: ReadonlySet<string>): { links: string[]; plan: Plan } | null {
+      const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+      try {
+        db.exec("PRAGMA secure_delete = ON");
+        const p = plan(db, prints);
+        if (!p.links.length) return null;
+design_decisions:
+- 'D71: tables and claim shapes are frozen here; the certificate version stays in the name.'
+- 'D76: no table for joining two names; slice 2 may need format 11.'
+- 'D81: undone rows go when the owner says yes to their print; question_answers.answer stores which suggestion was chosen.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "Format 10"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A column found missing after release costs a second upgrade of the owner''s twin: walk every later criterion now.'
+- A partial index is used only when the query repeats its WHERE exactly; a test pins it.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| `piece_copy` | `copy_id` INTEGER, `original_id` INTEGER NOT NULL (evidence ids) | PK `copy_id`; index `original_id` | upgrade step 9→10, `acceptOne`, `acceptTie` | `originalOf` in `for-others.ts`, `sides.ts`, `held.ts`, `state.ts`, `forget-twin.ts` |'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '**Claim shapes, frozen too.** `KeptChangeSchema` is strict and is parsed for every waiting row, so a new `do` or a new field stops a (b) app as a new table would: the `tie` below, and `fact` as today. A certificate''s version stays in its name (`src/certificates.ts:3`); no `version` field. Slice 2''s joining of two names has no table here and may need format 11.'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-40b Format 10''s tables and shapes'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| `undone` | the print moves to another row that says the same, else it goes. An owner''s yes and "Take it in again" delete every row with that print (D81) | stays |'

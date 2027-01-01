@@ -1,0 +1,155 @@
+id: rt-63-ties-on-job-card
+epic: real-twin
+title: Ties and ends on the job card
+status: pending
+tracker_id: PANT-4856
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-62-distinct-sources
+- rt-47-tie-no-and-forget
+- rt-58-reading-asks-for-ties
+- rt-52-owner-reads-tell-taken-in
+description: |-
+  One yes for a job. The career cards of rt-25 hold employers, titles, projects and results. This story puts the rest on them: the technologies used there, the clients, the certificates and what they back, each under the thing it belongs to. Data and route only; the screen is rt-18.
+
+  src/career-cards.ts, new in the shapes (all the rest stays):
+
+      interface CareerCard { of: "employer" | "giver" | "none"; employer: string; ... }
+      type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
+      interface CareerLine { ...; under?: string; needs?: string[]; question?: string }
+
+  - `of`: a card of an employer; of a giver of certificates; or "No employer named" for the rest.
+  - `under`: the key of the line of the tie's far end. `needs`: keys of ends that are not on file yet and must be taken first. `question`: the print of an open question (rt-64b fills it).
+  - A tie whose end is not on file brings that end along as a line of its own.
+  - `ticked = !against && !unplaced && !question`. One source is enough for a tick; the screen says "one source so far".
+
+  Do:
+  - group ties of one thing by the stay they name (D82): `sameTie` answers "was this said or refused?", it is no grouping. A tie without a start joins a stay only when exactly one fits; else it is a line of its own, "years not said"
+  - add the cards to PLACES in src/__tests__/marker-everywhere.test.ts
+  - put a client on the card of the employer whose project or role was done for it; else on "No employer named"
+  - take a tie together with the lines in its `needs` in ONE write(), ends first; a line that fails leaves none of them
+  - keep the cap of 100 lines in one POST /api/career-cards; a longer card comes in several requests, ends first
+  - stop the reader from filling a certificate's `skills` (src/material/suggest.ts); it makes ties from skill to certificate, which stand ticked under the certificate. Rows that have `skills` already keep working
+  - leave out of `countWaiting` and `listWaiting` in src/owner.ts, by one shared condition in SQL: ties, facts of a kind that cards take, and a skill that a waiting tie names. A plain skill without a tie, a level, a test and evidence stay rows
+
+  Do not change:
+  - the way employers, titles, projects and results are grouped into a line, and `slotsOf`: two titles come together in rt-64b (D84)
+  - what a no does: it touches neither end of a tie
+  - a tie's own no, forget and take back (rt-47)
+  - any screen
+
+  Run:
+  - npx vitest run src/__tests__/career-cards-ties.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/career-cards.test.ts src/__tests__/owner.test.ts src/__tests__/certificates.test.ts src/__tests__/certificate-ingestion.test.ts src/__tests__/suggest-from-documents.test.ts src/__tests__/review.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/marker-everywhere.test.ts (rt-45), src/ties.ts (rt-46a).
+  This story does not wait for these, so look whether they are on dev: src/spans.ts (rt-48). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: src/owner.ts and src/review.ts belong to rt-52 too: take turns. src/career-cards.ts comes after rt-62 and before rt-64b. If rt-27b is in the works, it waits or follows for that file. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given a resume line "Built the ticket desk in Ledgerline" under "Systems developer, Gullwing Ferries, 2009-04 to 2012-08", when the cards are asked, then the card of Gullwing Ferries has the role, and under it a tie "Ledgerline", ticked, with sources 1.
+- Given Gullwing Ferries and the role are not on file, then the tie's `needs` names both lines; when the tie and its ends are answered yes, then employer, role, skill and tie are on file after one write.
+- Given "Systems developer" at Gullwing Ferries from 2009 and again from 2014, and a tie "Ledgerline" that names no start, then the tie is a line of its own with "years not said"; given only the stay from 2009, then it stands there.
+- Given that write fails at the tie, then neither the employer nor the role is on file.
+- 'Given a certificate "Harbour safety" by the made-up giver Tidewell Institute that backs "First aid", then a card with `of: "giver"` holds the certificate and, under it, the tie.'
+- 'Given a client "Moorhen Press" of a project done at Gullwing Ferries, then it stands on that employer''s card; given a client whose project names no employer, then on the card with `of: "none"`.'
+- Given every waiting suggestion of the small made-up career, when cards and list are put together, then each is on a card or in the list, never on both, never on neither, and the badge says the length of the list.
+- Given a source that says no to a line, then the line is not ticked.
+- Given a card of 130 lines sent as 100 and 30, ends first, then all are saved; given 101 in one request, then it is 400.
+- Given a line with one source, then it is ticked (this replaces the rt-25 test that expects the opposite).
+- Given 30,000 waiting rows, then the cards answer in 1 s and 50 rows of the list in 0.5 s.
+steps:
+- id: research
+  description: Read all of src/career-cards.ts, src/ties.ts and `acceptTie` in src/record.ts (rt-46), `countWaiting` and `listWaiting` in src/owner.ts, and the certificate part of `readingPrompt`.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/career-cards-ties.test.ts from the criteria. Change the one rt-25 expectation about one-source lines and say why in the test. Add the neither-nor-both test over a whole twin.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add the kinds, `of`, `under`, `needs`. Give `answerIn` a line together with its ends in one write(). Then the condition of badge and list as one constant. Last, the certificate's ties.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try a tie whose far end fits two stays, two ties that need the same new employer, an end that was answered no a moment ago, and a card whose line changed between two requests. Check the speed at 30,000 rows.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/career-cards.ts
+    purpose: cards, `lineOf`, `shown`, `answerCard`, `answerIn`
+  - path: src/ties.ts
+    purpose: (new in rt-46a and rt-46b) `TieSchema`, `sameTie`, `endOnFile`, `liveEdge`
+  - path: src/spans.ts
+    purpose: '(new in rt-48) `waitingSpans`: the same grouping by stay, for the bars'
+  - path: src/record.ts
+    purpose: '`acceptTie`, `acceptLineIn`'
+  - path: src/owner.ts
+    purpose: '`countWaiting`, `listWaiting`'
+  - path: src/material/suggest.ts
+    purpose: '`readingPrompt`: a certificate''s `skills`'
+  - path: src/app/server.ts
+    purpose: '`careerCardsRoute` and its cap of 100 lines'
+files_to_modify:
+- file: src/career-cards.ts
+  change: kinds, `of`, `under`, `needs`, `ticked`; ends with their tie in one write
+- file: src/owner.ts
+  change: badge and list leave out what stands on a card
+- file: src/material/suggest.ts
+  change: no `skills`; ties skill to certificate
+- file: src/certificates.ts
+  change: what backs a certificate read from ties and from old `skills`
+- file: src/app/server.ts
+  change: the body schema of POST /api/career-cards, if a field is added
+- file: web/src/api.ts
+  change: the new fields of a card and a line
+- file: src/__tests__/career-cards-ties.test.ts
+  change: new
+- file: src/__tests__/career-cards.test.ts
+  change: the one-source line is ticked
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "What stands on a card"; no other paragraph changed
+- file: src/__tests__/marker-everywhere.test.ts
+  change: your places in PLACES
+code_examples:
+- from: src/career-cards.ts
+  snippet: 'ticked: line.sources.size >= 2 && !against && !line.unplaced'
+- from: src/career-cards.ts
+  snippet: return write(home, (db) => answerIn(db, read, answer, opts.now ?? new Date().toISOString()));
+- from: src/owner.ts
+  snippet: count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'")
+design_decisions:
+- Ties are grouped by the stay they name, never by `sameTie` (D82).
+- Every undisputed line starts ticked, one with a single source says so (D64). This replaces rt-25's "two sources or no tick".
+- 'Every tie has a card: employer, giver, or "No employer named"; a client stands with the employer of its project or role (D59).'
+- What stands on a card is neither a row nor counted in the badge (D22, D79).
+- A tie whose end is not on file brings that end along (D38).
+- The reader makes ties in place of a certificate's `skills`; old rows keep working (D37).
+- A card over 100 lines goes in several requests, ends first (D78).
+cross_cutting:
+- concern: documentation
+  action: 'A paragraph "What stands on a card": the seven kinds, the three cards, the tick rule, and the one condition of badge and list.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- '"Neither": a suggestion on no card and in no list would be lost to the owner. The whole-twin test is the guard; keep it when a kind is added.'
+- Two spellings of a technology stay two rows until slice 2 joins them.
+- Between (b) and this story a yes to a certificate brings no skill. The changelog of (c) says that it does now.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-63: "Test: every waiting suggestion is on a card or in the list, never both, never neither; S6 again."'
+- path: .pHive/epics/real-twin/docs/career-design-discussion.md
+  relevant_excerpt: 'Cards (rt-18, D59): "An employer''s card holds its roles, projects and results, the clients worked for there, and the ties under them. A giver''s card holds certificates and, under each, its skills. No employer named holds the rest."'

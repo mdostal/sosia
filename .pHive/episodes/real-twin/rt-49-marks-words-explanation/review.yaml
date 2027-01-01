@@ -1,0 +1,15 @@
+step_id: review
+status: completed
+timestamp: "2026-12-31T20:17:27Z"
+kind: "Self-check by the implementer. /plugin-hive:visual-qa and the independent review did not run."
+compared: "Own pictures at 1440 and 390, light and dark, beside the drawing's; 320, 1099 and 1100 wide; text at 200 %; three contrast themes."
+found_and_fixed:
+  - "The Close button of the panel was squeezed at 320 wide beside a long title."
+  - "The title of the panel stood too low."
+  - "A chart's own rule for its SVG shapes won over the outline of the job."
+  - "The first box stood 38 px from its bar, because its bold font came after it was measured. It is placed anew when its size changes."
+differences:
+  - "The page opens in today's source panel, not under the row as in brief A; career-years draws it so."
+  - "The outline of the job in SVG is 2 px; career-years draws 4 px there, half of it behind the fill."
+limitations:
+  - "Not run: a real screen reader, a real phone, Windows with a real contrast theme, people."

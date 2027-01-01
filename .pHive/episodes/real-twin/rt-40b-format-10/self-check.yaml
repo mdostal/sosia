@@ -1,0 +1,9 @@
+step_id: self-check
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/format-10.test.ts
+notes: |-
+  A twin made by the released 0.13.0 (format 8) was upgraded by this build; 0.13.0 then refused it as newer and opened the snapshot.
+  Twelve lines of the change were broken one at a time in a scratch copy. Eleven were caught at once; the twelfth (a fact that only a late copy
+  proved) needed one more test, and is caught now. This is the builder's own check, not the independent review.

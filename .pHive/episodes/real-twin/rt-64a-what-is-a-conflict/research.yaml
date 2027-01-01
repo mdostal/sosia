@@ -1,0 +1,9 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31"
+persona: researcher
+findings:
+  - checkedDate in src/graph/life.ts already refuses what is no ISO date, so both date rules read through it.
+  - careerNodeKey keeps a dot inside a word (node.js), so "Sr.Developer" is one word unless the dot is opened first.
+  - careerNodeKey falls back to the raw text when a title has no letters; such a title is read as no title.
+  - Read by the letter, rule 4 calls "Head of sales" and "Head of engineering" one name, because they share "of".

@@ -1,0 +1,18 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/home.ts
+  - src/upgrade.ts
+  - src/upgrade-back.ts
+  - src/held.ts
+  - src/forget-twin.ts
+  - src/suggestion-identity.ts
+  - src/__tests__/format-10.test.ts
+  - src/__tests__/upgrade-back.test.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  The step changes no old column, so UPGRADE_CHANGES names none for it. No table (link, row) for find_index.
+  Added to what the story says: an answer that names a forgotten suggestion or stay goes, since the number can be given again; an answer that
+  loses a suggestion loses its undo, which could hold words of the paper; evidence held because it quotes a paper goes with the paper.
+  saysTheSame is one question for forgetting and for the rules of a pass; rt-27b must ask it.

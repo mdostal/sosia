@@ -19,10 +19,9 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { ListToolsRequestSchema, type ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, ListToolsRequestSchema, McpError, type ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { openTwin } from "./home.ts";
 import { meaningFor, search } from "./meaning.ts";
 import { choicesPath, getSide, openChoices } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
@@ -30,9 +29,9 @@ import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, mayBecomeKnown, namesOn, neighboursPrint, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
-import { open, prove, status, statusWithin } from "./twin.ts";
-import { ChangeSchema, suggest } from "./record.ts";
-import { BusyError } from "./lock.ts";
+import { open, prove, QuestionError, status, statusWithin } from "./twin.ts";
+import { knownProblem, openTwinOrSay } from "./twin-problem.ts";
+import { ChangeSchema, suggest, type NewSuggestion } from "./record.ts";
 import { installedVersion } from "./app/update.ts";
 import { hardlyShown, othersHardlyShown, readHardlyShown } from "./hardly-shown.ts";
 
@@ -45,11 +44,43 @@ Use twin_find to locate relevant facts, evidence or recordings, then twin_open t
 Use twin_suggest or twin_suggest_test only when offered and permitted. Suggestions wait for the owner's yes and are not facts yet. Never claim to have written or approved a change. Respect the returned side, tone and rules.
 When a piece is held or unavailable, say it cannot be used now, without inferring that it does not exist. When locked or busy, wait and retry later; do not bypass the lock. When access is refused or a side is gone, ask the owner to review Neighbours in Settings. Never request the owner's key or another neighbour's token.`;
 
+/**
+ * What a program may read of an error: why the twin does not open, or what is wrong with its own question. Anything
+ * else may hold a folder or a record, so it goes to stderr on this computer, whole, and the program hears only that
+ * it went wrong.
+ */
+function sayAtDoor(error: unknown): string {
+  const known = knownProblem(error);
+  if (!known && error instanceof QuestionError) return error.message;
+  console.error(known?.cause ?? error);
+  return known?.message ?? "Sosia could not answer that. Nothing was changed. What went wrong is in Sosia's own log.";
+}
+
+/** Every tool of every server is registered through this, so no error reaches a caller in its own words. */
+function guarded(server: McpServer): McpServer {
+  const register = server.registerTool.bind(server) as (name: string, about: object, work: (...args: unknown[]) => unknown) => unknown;
+  server.registerTool = ((name: string, about: object, work: (...args: unknown[]) => unknown) =>
+    register(name, about, async (...args) => {
+      try {
+        return await work(...args);
+      } catch (error) {
+        return { ...asText({ error: sayAtDoor(error) }), isError: true };
+      }
+    })) as typeof server.registerTool;
+  return server;
+}
+
+/** suggest(), with the twin opened as every other tool opens it: its write would open it again in its own words. */
+function suggestAtDoor(home: string, suggestion: NewSuggestion): ReturnType<typeof suggest> {
+  openTwinOrSay(home).close();
+  return suggest(home, suggestion);
+}
+
 /** A server with the guide for callers. The owner's own chat has its instructions already and gets none. */
 function guidedServer(guide = true): McpServer {
   const about = { name: "sosia", version: installedVersion() };
-  if (!guide) return new McpServer(about);
-  const server = new McpServer(about, { instructions: CALLER_GUIDE });
+  if (!guide) return guarded(new McpServer(about));
+  const server = guarded(new McpServer(about, { instructions: CALLER_GUIDE }));
   server.registerResource("caller-guide", "sosia://guide/callers", { mimeType: "text/plain", description: "How to ask the twin and use its answers" }, (uri) => ({
     contents: [{ uri: uri.href, mimeType: "text/plain", text: CALLER_GUIDE }],
   }));
@@ -100,15 +131,15 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   const ownerOr = <T>(ask: OthersQuestion, work: () => Promise<T>) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? gated(home, nameless(home), ask) : work());
   const server = guidedServer(!opts.readsOnly);
   // Opened per call, so an import that swaps the file is seen at once.
-  const answer = async (read: (db: ReturnType<typeof openTwin>, side?: SideOf) => unknown) => {
-    const db = openTwin(home);
+  const answer = async (read: (db: DatabaseSync, side?: SideOf) => unknown) => {
+    const db = openTwinOrSay(home);
     let choices: ReturnType<typeof openChoices> | undefined;
     try {
       // The chat fixes the side at launch. A tool cannot select or clear it.
       let side: SideOf | undefined;
       if (sideId !== undefined) {
         choices = openChoices(home, { readOnly: true });
-        if (!Number.isSafeInteger(sideId) || !getSide(choices, sideId)) throw new Error("Unknown side");
+        if (!Number.isSafeInteger(sideId) || !getSide(choices, sideId)) throw new QuestionError("Unknown side");
         side = sideLimit(db, choices, sideId);
       }
       return { content: [{ type: "text" as const, text: JSON.stringify(await read(db, side), null, 2) }] };
@@ -168,12 +199,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     ({ source, change, passage, place }) => {
       // Once names are on, only the owner's own programs suggest; somebody else never adds to the twin.
       if (namesOn(home) && !isOwnerToken(home, opts.ownerToken)) return asText({ error: "Only the owner's own programs may suggest" });
-      try {
-        return asText({ suggestion: suggest(home, { source, change, passage, ...(place ? { place } : {}) }), waits: "for the owner's yes in the Sosia window" });
-      } catch (error) {
-        if (error instanceof BusyError) return asText({ error: error.message });
-        throw error;
-      }
+      return asText({ suggestion: suggestAtDoor(home, { source, change, passage, ...(place ? { place } : {}) }), waits: "for the owner's yes in the Sosia window" });
     },
   );
   server.registerTool(
@@ -191,17 +217,22 @@ const HARDLY_SHOWN =
 function hardlyShownFor(home: string, gate: Gate): ReturnType<typeof asText> {
   const pass = gate("prove");
   if ("error" in pass) return asText(pass);
+  const db = openTwinOrSay(home);
   if (!fs.existsSync(choicesPath(home))) openChoices(home).close();
-  const db = openTwin(home);
   const choices = openChoices(home, { readOnly: true });
   try {
     let side: SideOf | undefined;
     if (pass.side !== undefined) {
-      if (!getSide(choices, pass.side)) return asText({ error: SIDE_GONE });
+      if (!getSide(choices, pass.side)) {
+        pass.done?.();
+        return asText({ error: SIDE_GONE });
+      }
       side = sideLimit(db, choices, pass.side);
     }
     const clients = unnamedClients(db, choices);
-    return asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
+    const out = asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
+    pass.done?.();
+    return out;
   } finally {
     choices.close();
     db.close();
@@ -222,9 +253,9 @@ type Reply = (OthersAnswer & { tone?: Tone }) | { error: string };
  * only, in its tone. Choices are read per call, so a change counts at once.
  */
 async function answerOthers(home: string, ask: OthersQuestion, sideId?: number): Promise<Reply> {
+  const db = openTwinOrSay(home);
   // No choices yet: make the file, so every piece answers as it was first read.
   if (!fs.existsSync(choicesPath(home))) openChoices(home).close();
-  const db = openTwin(home);
   const choices = openChoices(home, { readOnly: true });
   try {
     let side: SideOf | undefined;
@@ -263,6 +294,8 @@ interface Pass {
   side?: number;
   /** Whether the caller may read the owner's words: the frequent-word list (ap-29) goes only to such a caller. */
   words: boolean;
+  /** Called once the read succeeded, so a failed or held twin is never logged as answered. */
+  done?: () => void;
 }
 /** What one caller gets of an answer for others: an error instead of anything, or the answer as far as it may see it. */
 type Gate = (read: Read) => { error: string } | Pass;
@@ -273,11 +306,16 @@ async function gated(home: string, gate: Gate, ask: OthersQuestion): Promise<Ret
   const pass = gate(ask.tool);
   if ("error" in pass) return asText(pass);
   const reply = await answerOthers(home, ask, pass.side);
-  if ("error" in reply) return asText(reply);
+  if ("error" in reply) {
+    pass.done?.();
+    return asText(reply);
+  }
   let db: DatabaseSync | undefined;
   try {
     const { tone, ...answer } = reply;
-    return asText({ ...pass.shape(answer, () => (db ??= openTwin(home))), ...(tone && { tone }) });
+    const out = asText({ ...pass.shape(answer, () => (db ??= openTwinOrSay(home))), ...(tone && { tone }) });
+    pass.done?.();
+    return out;
   } finally {
     db?.close();
   }
@@ -358,7 +396,7 @@ export function listOnlyAllowed(server: McpServer, home: string, name: string, t
     }
     server.server.sendToolListChanged().catch(() => {});
   };
-  server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
+  const list = async (request: unknown, extra: { signal: AbortSignal }): Promise<ListToolsResult> => {
     const { tools } = (await everyTool(request, extra)) as ListToolsResult;
     const seen = neighboursPrint(home);
     named = now();
@@ -371,6 +409,13 @@ export function listOnlyAllowed(server: McpServer, home: string, name: string, t
       looking = setInterval(lookAgain, LOOK_AGAIN_MS).unref();
     }
     return { tools: tools.filter((tool) => named.includes(tool.name)) };
+  };
+  server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
+    try {
+      return await list(request, extra);
+    } catch (error) {
+      throw new McpError(ErrorCode.InternalError, sayAtDoor(error));
+    }
   });
   const before = server.server.onclose;
   server.server.onclose = () => {
@@ -384,18 +429,22 @@ function neighbourGate(home: string, name: string, token: string | undefined, ap
   return (read) => {
     const neighbour = letIn(home, name, token, read, appId);
     if ("error" in neighbour) return neighbour;
-    noteAsked(home, neighbour.id, `${read}: answered`);
     return {
       shape: neighbour.reads.includes("words") ? (answer) => answer : (answer, db) => withoutWords(db(), answer),
       words: neighbour.reads.includes("words"),
       ...(neighbour.side !== null && { side: neighbour.side }),
+      done: () => noteAsked(home, neighbour.id, `${read}: answered`),
     };
   };
 }
 
 /** The HTTP adapter uses exactly the neighbour path, including holds, sides and word limits. */
 export async function readForApp(home: string, name: string, token: string, appId: string, ask: OthersQuestion): Promise<Reply> {
-  const result = await gated(home, neighbourGate(home, name, token, appId), ask);
+  const result = await gated(home, neighbourGate(home, name, token, appId), ask).catch((error: unknown) => {
+    // The server answers with the plain sentence; the error itself is only for this computer.
+    console.error(knownProblem(error)?.cause ?? error);
+    throw error;
+  });
   return JSON.parse(result.content[0]!.text);
 }
 
@@ -427,14 +476,9 @@ function suggestTest(server: McpServer, home: string, name: string, token: strin
     ({ skill, kind, level, test, source, passage }) => {
       const neighbour = letIn(home, name, token, "suggest");
       if ("error" in neighbour) return asText(neighbour);
-      try {
-        const made = suggest(home, { source, change: { do: "test", kind: kind ?? "skill", name: skill, level, test }, passage });
-        noteAsked(home, neighbour.id, `suggest: ${made}, waits for the owner`);
-        return asText({ suggestion: made, waits: "for the owner's yes in the Sosia window" });
-      } catch (error) {
-        if (error instanceof BusyError) return asText({ error: error.message });
-        throw error;
-      }
+      const made = suggestAtDoor(home, { source, change: { do: "test", kind: kind ?? "skill", name: skill, level, test }, passage });
+      noteAsked(home, neighbour.id, `suggest: ${made}, waits for the owner`);
+      return asText({ suggestion: made, waits: "for the owner's yes in the Sosia window" });
     },
   );
 }

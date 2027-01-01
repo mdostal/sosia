@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add" } | { screen: "waiting" } | { screen: "voice" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string } | { screen: "waiting" } | { screen: "voice" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split(/\?(.*)/s);
@@ -11,7 +11,10 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/record") return { screen: "record", open: params.get("open"), view: params.get("view"), sort: params.get("sort"), only: params.get("only") };
   if (path === "/talk") return { screen: "talk", ask: params.get("ask") };
   if (path === "/map") return { screen: "map" };
-  if (path === "/add") return { screen: "add" };
+  if (path === "/add") {
+    const open = params.get("open");
+    return open ? { screen: "add", open } : { screen: "add" };
+  }
   if (path === "/waiting") return { screen: "waiting" };
   if (path === "/voice") return { screen: "voice" };
   if (path === "/settings") return { screen: "settings" };
@@ -30,6 +33,8 @@ export function readRoute(hash: string = location.hash): Route {
 
 /** The address that opens a twin link in the record's source panel. */
 export const openHref = (link: string): string => `#/record?open=${encodeURIComponent(link)}`;
+/** The address that opens a paper in the source panel right on Add. */
+export const addOpenHref = (link: string): string => `#/add?open=${encodeURIComponent(link)}`;
 /** The address of the record as it is shown: its view, sort and filter. */
 export function recordHref({ view, sort, only }: Partial<RecordState>): string {
   const params = new URLSearchParams();

@@ -296,6 +296,17 @@ describe("the Add screen", () => {
     expect((await screen.findByRole("link", { name: "A held recording" })).getAttribute("href")).toBe("#/recording/6");
   });
 
+  it("does not name a held paper, and hides Read and mark and Read it for me", async () => {
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [{ kind: "document", link: "sosia:document/3", id: 3, name: null, held: "held by the owner", addedAt: "2026-07-01", note: null, lineCount: 3, suggestions: { waiting: 0, kept: 0 }, onTheMap: [] }] } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    expect(await screen.findByText("A held paper")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Read and mark" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Read it for me" })).toBeNull();
+  });
+
   it("says a mirror refuses, and a closed window ends the session", async () => {
     fakeServer({
       "/api/intake": NO_FOLDERS,

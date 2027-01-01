@@ -1,0 +1,91 @@
+id: rt-61-release-b-own-twin
+epic: real-twin
+title: Release (b) on the owner's own twin
+status: pending
+tracker_id: PANT-4854
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-60-release-b
+parallel_allowed: false
+description: |-
+  Release (b) on the owner's own twin. The planner does this with the owner; no build agent.
+
+  In this order: a checked backup (restored once into a scratch folder to show it works, before the upgrade); the owner's yes; the upgrade; counts before and after; the number of held papers; a few papers read. If a count is lower after the upgrade than before, or the app does not open the twin, go back with `sosia upgrade back` and stop.
+
+  Do:
+  - write down counts before: facts by kind, edges by relation, evidence, documents, waiting suggestions
+  - the same counts after; the difference is only the added employer edges, their copies and made employers
+  - report held papers as a number; let the owner look at the list
+  - read a few papers the owner picks and report how many suggestions and ties each gave
+
+  Do not change:
+  - nothing is accepted, refused, forgotten or let go by anyone but the owner
+  - the backup and the snapshot are kept
+  - no content of the twin leaves the machine but what reading a paper sends to the owner's own model
+
+  Run:
+  - sosia backup, and a restore of it into a new scratch folder
+  - the counts, as numbers
+  - sosia upgrade back without --yes, to see that the way back is there
+
+  Rules for this story: it is the one story that touches the owner's twin, and only after the owner's yes to this step. The owner runs the commands, or says yes to the planner running them. Read counts and yes-or-no answers only: no name, title, passage or file name is read into a chat, a log, a commit, a pull request or an issue. No build agent gets this story. Run scripts/check-public before any commit. Scratch goes under /pantheon/scratch, never /tmp or a home folder.
+
+  Side by side: not marked parallel: it is last.
+acceptance_criteria:
+- Given the backup, when it is restored into a scratch folder, then its counts equal the live ones.
+- Given the owner's yes, when the twin is upgraded, then no count of facts, evidence or documents is lower.
+- Given the upgrade, when `sosia upgrade back` is run without --yes, then it reports a snapshot of format 8 and changes nothing.
+- Given the first look ended, then the number of held papers is reported and the owner has been shown where to see them.
+- Given a few papers read, then only numbers are reported.
+- Given any count that went down, then the twin goes back and the story stays open.
+steps:
+- id: research
+  description: Read rt-60's release note and the way back; check which version is installed and that rt-61's commands exist in it.
+  agent: orchestrator
+- id: test-spec
+  description: 'Rehearse the whole order on a made-up own twin of format 8 with the released build: backup, restore, upgrade, counts, way back. Write the count commands down.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: With the owner's yes, run the order above on their twin.
+  agent: orchestrator
+  depends_on:
+  - test-spec
+- id: review
+  description: Show the owner the counts before and after and the held number; ask them to look at the timeline and the held list.
+  agent: orchestrator
+  depends_on:
+  - implement
+- id: integrate
+  description: Record that (b) is on the owner's twin, with counts only if the owner agrees, and open tickets for what was found, without content.
+  agent: orchestrator
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/upgrade-back.ts
+    purpose: the way back (new from rt-43)
+  - path: src/backup.ts
+    purpose: what a backup holds
+  - path: src/cli.ts
+    purpose: the commands
+files_to_modify: []
+code_examples: []
+design_decisions:
+- 'Outline: checked backup, the owner''s yes, upgrade, counts before and after, held papers counted, a few papers read; counts only.'
+- 'Risk R2 of the outline: a backup is restored once before the upgrade.'
+cross_cutting:
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A restore that was never tried may not work when needed: try it first.'
+- 'Printing a list would put twin content into a log: ask for counts only.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-60 Release (b) check; rt-61 on the owner''s twin'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| R2 | The upgrade damages the only copy | high | low | content compare, room, flush, stops, way back | rt-40a, rt-43 |'

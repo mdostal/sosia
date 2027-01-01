@@ -1,0 +1,10 @@
+step_id: verify
+status: completed
+timestamp: "2026-12-31T20:32:26Z"
+artifacts:
+  - web/e2e/way-back.spec.ts
+notes: |-
+  The pictures were compared with the v2-back drawings by the implementer; the independent review comes next.
+  Headings in Settings keep the size of the other sections of today.
+  With text at 200 % at 390, "Restore from a backup file" is wider than the screen. It was so before; not changed here.
+  The full gate has not run.
