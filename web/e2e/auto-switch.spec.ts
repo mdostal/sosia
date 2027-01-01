@@ -170,6 +170,19 @@ test("Home notice: exact count, Look dismisses permanently; Undo all asks once a
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Your twin" })).toBeVisible();
   await expect(page.locator(".home-notice-wrap")).toHaveCount(0);
+
+  // Flow C: A >50-line pass undoes ALL lines across multiple stepped batches instead of stopping at 50.
+  const servedC = await serve("auto-full");
+  await openWindow(page, servedC);
+  const noticeC = page.locator(".home-notice-wrap");
+  await expect(noticeC).toContainText("57 lines were taken in automatically");
+
+  await noticeC.getByRole("button", { name: "Undo all" }).click();
+  await expect(noticeC.getByRole("heading", { level: 2, name: "Undo all 57 lines?" })).toBeVisible();
+  await noticeC.getByRole("button", { name: "Undo all 57" }).click();
+  // Spans 2 real stepped batches (50 + 7) and undoes every active line in pass 1.
+  await expect(noticeC.getByRole("heading", { level: 2, name: "57 lines undone" })).toBeVisible();
+  await expect(noticeC).toContainText("0 stayed.");
 });
 
 test("copy of GigRadar (mirror): Settings #automatic is read-only, Home has no notice, responsive 1440/1100/390/320, dark, 200% text, reduced motion, 44px targets", async ({ page, serve }) => {

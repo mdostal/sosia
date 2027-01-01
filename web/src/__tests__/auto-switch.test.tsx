@@ -241,11 +241,52 @@ describe("Settings #automatic switch (rt-28b)", () => {
     expect(alert.textContent).toContain("The twin is busy with a backup.");
     expect(alert.textContent).toContain("Nothing was changed. The switch stays as before.");
     expect(sw.getAttribute("aria-checked")).toBe("true");
+    await vi.waitFor(() => expect(document.activeElement).toBe(sw));
 
     fail = false;
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     await vi.waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps UI in sync with wide when POST /api/auto/set succeeds and POST /api/auto/run fails, and retries only /api/auto/run", async () => {
+    let failRun = true;
+    const { calls } = fakeServer({
+      "/api/status": { body: { twin: STATUS } },
+      "/api/auto": { body: makeLog() },
+      "/api/auto/look": lookReply,
+      "/api/auto/set": (_url, init) => {
+        const body = JSON.parse(String(init.body));
+        return { body: { enabled: true, level: body.level ?? "wide" } };
+      },
+      "/api/auto/run": () =>
+        failRun
+          ? { status: 409, body: { error: { code: "busy", message: "Another task is using this twin." } } }
+          : { body: { pass: 2, level: "wide", taken: 47, stopped: false } },
+    });
+
+    render(<AutoSwitch onSessionEnded={() => {}} />);
+    const wide = await screen.findByRole("radio", { name: /Wide/ });
+    await userEvent.click(wide);
+    await userEvent.click(screen.getByRole("button", { name: "Use wide and run a pass" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Another task is using this twin.");
+    expect(alert.textContent).toContain("Switched to wide, but the pass did not run.");
+    expect(alert.textContent).not.toContain("Nothing was changed");
+    // Wide is already persisted: confirmation closes and Wide shows In use.
+    expect(screen.queryByRole("region", { name: "Switch to wide?" })).toBeNull();
+    expect(wide.getAttribute("aria-checked")).toBe("true");
+    expect(wide.textContent).toContain("In use");
+    await vi.waitFor(() => expect(document.activeElement).toBe(wide));
+
+    // Try again retries only /api/auto/run, not /api/auto/set.
+    failRun = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/Saved: wide\. Ran a pass: 47 lines taken in\./)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(calls.filter((c) => c.url.pathname === "/api/auto/set")).toHaveLength(1);
+    expect(calls.filter((c) => c.url.pathname === "/api/auto/run")).toHaveLength(2);
   });
 
   it("opens read-only on a copy of GigRadar and explains why nothing is taken in there", async () => {
@@ -336,6 +377,167 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
     expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings#automatic");
     expect(calls.some((c) => c.url.pathname === "/api/auto/set")).toBe(true);
     expect(calls.some((c) => c.url.pathname === "/api/auto/notice")).toBe(true);
+  });
+
+  it("undoes all 214 lines across 5 stepped batches even though intermediate batches return stopped: true", async () => {
+    const sharedPress = "p_0123456789abcdef:50:1-50";
+    const batches = [
+      { undone: Array.from({ length: 48 }, (_, i) => i + 1), kept: [{ id: 501, name: "Role 1", reason: "confirmed by the owner" }, { id: 502, name: "Role 2", reason: "confirmed by the owner" }], left: 164, stopped: true },
+      { undone: Array.from({ length: 48 }, (_, i) => i + 51), kept: [{ id: 503, name: "Role 3", reason: "confirmed by the owner" }, { id: 504, name: "Role 4", reason: "confirmed by the owner" }], left: 114, stopped: true },
+      { undone: Array.from({ length: 48 }, (_, i) => i + 101), kept: [{ id: 505, name: "Role 5", reason: "confirmed by the owner" }, { id: 506, name: "Role 6", reason: "confirmed by the owner" }], left: 64, stopped: true },
+      { undone: Array.from({ length: 48 }, (_, i) => i + 151), kept: [{ id: 507, name: "Role 7", reason: "confirmed by the owner" }, { id: 508, name: "Role 8", reason: "confirmed by the owner" }], left: 14, stopped: true },
+      { undone: Array.from({ length: 14 }, (_, i) => i + 201), kept: [], left: 0, stopped: false },
+    ];
+    let step = 0;
+    const { calls } = fakeServer({
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214 } }) },
+      "/api/auto/undo": () => ({ body: { ...batches[step++]!, press: sharedPress } }),
+      "/api/auto/notice": { body: { ok: true, pass: 1 } },
+    });
+
+    render(<AutoNotice mirror={false} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo all" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo all 214" }));
+
+    expect(await screen.findByRole("heading", { level: 2, name: "206 lines undone" })).toBeTruthy();
+    expect(screen.getByText(/8 stayed because confirmed by the owner\./)).toBeTruthy();
+
+    const undoCalls = calls.filter((c) => c.url.pathname === "/api/auto/undo");
+    expect(undoCalls).toHaveLength(5);
+    expect(JSON.parse(String(undoCalls[0]!.init.body))).toEqual({ pass: 1, limit: 50 });
+    for (let i = 1; i < 5; i++) {
+      expect(JSON.parse(String(undoCalls[i]!.init.body))).toEqual({ pass: 1, limit: 50, press: sharedPress });
+    }
+    expect(calls.some((c) => c.url.pathname === "/api/auto/notice")).toBe(true);
+  });
+
+  it("preserves press, undone, and kept across a mid-undo failure on batch 2 and completes cleanly on Try again", async () => {
+    const sharedPress = "p_fedcba9876543210:50:1-50";
+    let attempt = 0;
+    const { calls } = fakeServer({
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 120 } }) },
+      "/api/auto/undo": () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return {
+            body: {
+              undone: Array.from({ length: 48 }, (_, i) => i + 1),
+              press: sharedPress,
+              kept: [
+                { id: 601, name: "Role A", reason: "confirmed by the owner" },
+                { id: 602, name: "Role B", reason: "confirmed by the owner" },
+              ],
+              left: 70,
+              stopped: true,
+            },
+          };
+        }
+        if (attempt === 2) {
+          return { status: 500, body: { error: { code: "failed", message: "The twin is busy with a backup." } } };
+        }
+        if (attempt === 3) {
+          return {
+            body: {
+              undone: Array.from({ length: 50 }, (_, i) => i + 51),
+              press: sharedPress,
+              kept: [],
+              left: 20,
+              stopped: true,
+            },
+          };
+        }
+        return {
+          body: {
+            undone: Array.from({ length: 19 }, (_, i) => i + 101),
+            press: sharedPress,
+            kept: [{ id: 603, name: "Role C", reason: "confirmed by the owner" }],
+            left: 0,
+            stopped: false,
+          },
+        };
+      },
+      "/api/auto/notice": { body: { ok: true, pass: 1 } },
+      "/api/auto/again": { body: { taken: 117, leftOut: [], left: [], stopped: false } },
+    });
+
+    render(<AutoNotice mirror={false} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo all" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo all 120" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The twin is busy with a backup.");
+    expect(alert.textContent).toContain("Undid 48 lines before it stopped. The rest were not changed.");
+    expect(alert.textContent).not.toContain("Nothing was changed.");
+
+    // Try again continues with the SAME press and combines batch 1 + batches 2-3.
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "117 lines undone" })).toBeTruthy();
+    expect(screen.getByText(/3 stayed because confirmed by the owner\./)).toBeTruthy();
+
+    const undoCalls = calls.filter((c) => c.url.pathname === "/api/auto/undo");
+    expect(undoCalls).toHaveLength(4);
+    expect(JSON.parse(String(undoCalls[0]!.init.body))).toEqual({ pass: 1, limit: 50 });
+    expect(JSON.parse(String(undoCalls[1]!.init.body))).toEqual({ pass: 1, limit: 50, press: sharedPress });
+    expect(JSON.parse(String(undoCalls[2]!.init.body))).toEqual({ pass: 1, limit: 50, press: sharedPress });
+    expect(JSON.parse(String(undoCalls[3]!.init.body))).toEqual({ pass: 1, limit: 50, press: sharedPress });
+
+    // Take it in again uses that same single press.
+    await userEvent.click(screen.getByRole("button", { name: "Take it in again" }));
+    expect((await screen.findAllByText("117 lines taken in again.")).length).toBeGreaterThanOrEqual(1);
+    const againCall = calls.find((c) => c.url.pathname === "/api/auto/again")!;
+    expect(JSON.parse(String(againCall.init.body))).toEqual({ press: sharedPress });
+  });
+
+  it("keeps the notice visible with an inline error alert when Close fails to persist POST /api/auto/notice", async () => {
+    let failNotice = true;
+    const { calls } = fakeServer({
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12 } }) },
+      "/api/auto/notice": () =>
+        failNotice
+          ? { status: 500, body: { error: { code: "failed", message: "The twin is busy right now." } } }
+          : { body: { ok: true, pass: 1 } },
+    });
+
+    render(<AutoNotice mirror={false} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Close notice" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The twin is busy right now.");
+    expect(alert.textContent).toContain("Nothing was changed.");
+    expect(screen.getByText(/12 lines were taken in automatically/)).toBeTruthy();
+
+    failNotice = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(screen.queryByText(/12 lines were taken in automatically/)).toBeNull());
+    expect(calls.filter((c) => c.url.pathname === "/api/auto/notice")).toHaveLength(2);
+  });
+
+  it("retries POST /api/auto/notice on Close after Turn off if marking answered failed during Turn off", async () => {
+    let failNotice = true;
+    const { calls } = fakeServer({
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12 } }) },
+      "/api/auto/set": { body: { enabled: false, level: "careful" } },
+      "/api/auto/notice": () =>
+        failNotice
+          ? { status: 500, body: { error: { code: "failed", message: "Could not save notice state." } } }
+          : { body: { ok: true, pass: 1 } },
+    });
+
+    render(<AutoNotice mirror={false} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Automatic acceptance is off" })).toBeTruthy();
+
+    // Closing while notice persistence is still failing must NOT silently hide it.
+    await userEvent.click(screen.getByRole("button", { name: "Close notice" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not save notice state.");
+    expect(alert.textContent).toContain("Nothing was changed.");
+    expect(screen.getByRole("heading", { level: 2, name: "Automatic acceptance is off" })).toBeTruthy();
+
+    failNotice = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(screen.queryByRole("heading", { level: 2, name: "Automatic acceptance is off" })).toBeNull());
+    expect(calls.filter((c) => c.url.pathname === "/api/auto/notice")).toHaveLength(3);
   });
 
   it("hides the notice on a copy of GigRadar", async () => {

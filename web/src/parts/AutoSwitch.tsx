@@ -25,7 +25,9 @@ type RetryAction =
   | { kind: "load" }
   | { kind: "toggle"; next: boolean }
   | { kind: "careful" }
-  | { kind: "applyWide" };
+  | { kind: "applyWide" }
+  | { kind: "runWide" }
+  | { kind: "runPass" };
 
 export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: boolean; onSessionEnded: () => void }) {
   const [phase, setPhase] = useState<"loading" | "ready" | "hidden" | "load_error">("loading");
@@ -55,7 +57,7 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
     pendingFocusRef.current = null;
     const el = which === "switch" ? switchRef.current : which === "careful" ? carefulRef.current : wideRef.current;
     el?.focus();
-  }, [busy, enabled, level, pendingWide]);
+  }, [busy, enabled, level, pendingWide, errorState]);
 
   const announce = useCallback((msg: string) => {
     setLiveMsg("");
@@ -142,8 +144,17 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
         setPendingWide(false);
         if (res.enabled) {
           setOffSince(null);
-          setStatusNote(AUTO_SWITCH_WORDS.turnedOn(res.level, res.pass?.taken));
-          await refreshLooks().catch(() => undefined);
+          if (res.runError) {
+            setStatusNote(null);
+            setErrorState({
+              title: res.runError,
+              body: AUTO_SWITCH_WORDS.turnedOnRunFailedBody,
+              retry: { kind: "runPass" },
+            });
+          } else {
+            setStatusNote(AUTO_SWITCH_WORDS.turnedOn(res.level, res.pass?.taken));
+            await refreshLooks().catch(() => undefined);
+          }
         } else {
           setStatusNote(null);
           const updated = await get<AutoLog>("/api/auto", { limit: 1 }).catch(() => null);
@@ -161,6 +172,7 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
           body: AUTO_SWITCH_WORDS.saveFailedBody,
           retry: { kind: "toggle", next },
         });
+        pendingFocusRef.current = "switch";
       } finally {
         setBusy(false);
       }
@@ -188,20 +200,43 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
         body: AUTO_SWITCH_WORDS.saveFailedBody,
         retry: { kind: "careful" },
       });
+      pendingFocusRef.current = "careful";
     } finally {
       setBusy(false);
     }
-  }, [announce, busy, mirror, onSessionEnded]);
+  }, [busy, mirror, onSessionEnded]);
 
-  const applyWide = useCallback(async () => {
+  const runPassAfterOn = useCallback(async () => {
     if (busy || mirror) return;
     setBusy(true);
     setErrorState(null);
     try {
-      const saved = await send<AutoSetResult>("POST", "/api/auto/set", { level: "wide" });
+      const pass = await send<AutoPass>("POST", "/api/auto/run", {});
+      setStatusNote(AUTO_SWITCH_WORDS.turnedOn(level, pass.taken));
+      await refreshLooks().catch(() => undefined);
+      pendingFocusRef.current = "switch";
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") {
+        onSessionEnded();
+        return;
+      }
+      setErrorState({
+        title: error instanceof ApiError ? error.message : AUTO_SWITCH_WORDS.saveFailedTitle,
+        body: AUTO_SWITCH_WORDS.turnedOnRunFailedBody,
+        retry: { kind: "runPass" },
+      });
+      pendingFocusRef.current = "switch";
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, level, mirror, onSessionEnded, refreshLooks]);
+
+  const runWidePass = useCallback(async () => {
+    if (busy || mirror) return;
+    setBusy(true);
+    setErrorState(null);
+    try {
       const pass = await send<AutoPass>("POST", "/api/auto/run", { level: "wide" });
-      setLevel(saved.level);
-      setPendingWide(false);
       setStatusNote(AUTO_SWITCH_WORDS.wideSaved(pass.taken));
       await refreshLooks().catch(() => undefined);
       pendingFocusRef.current = "wide";
@@ -211,14 +246,53 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
         return;
       }
       setErrorState({
-        title: error instanceof ApiError ? error.message : AUTO_SWITCH_WORDS.saveFailedTitle,
-        body: AUTO_SWITCH_WORDS.saveFailedBody,
-        retry: { kind: "applyWide" },
+        title: error instanceof ApiError ? error.message : AUTO_SWITCH_WORDS.wideRunFailedTitle,
+        body: AUTO_SWITCH_WORDS.wideRunFailedBody,
+        retry: { kind: "runWide" },
       });
+      pendingFocusRef.current = "wide";
     } finally {
       setBusy(false);
     }
-  }, [announce, busy, mirror, onSessionEnded, refreshLooks]);
+  }, [busy, mirror, onSessionEnded, refreshLooks]);
+
+  const applyWide = useCallback(async () => {
+    if (busy || mirror) return;
+    setBusy(true);
+    setErrorState(null);
+    let savedWide = false;
+    try {
+      const saved = await send<AutoSetResult>("POST", "/api/auto/set", { level: "wide" });
+      savedWide = true;
+      setLevel(saved.level);
+      setPendingWide(false);
+      const pass = await send<AutoPass>("POST", "/api/auto/run", { level: "wide" });
+      setStatusNote(AUTO_SWITCH_WORDS.wideSaved(pass.taken));
+      await refreshLooks().catch(() => undefined);
+      pendingFocusRef.current = "wide";
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") {
+        onSessionEnded();
+        return;
+      }
+      if (savedWide) {
+        setErrorState({
+          title: error instanceof ApiError ? error.message : AUTO_SWITCH_WORDS.wideRunFailedTitle,
+          body: AUTO_SWITCH_WORDS.wideRunFailedBody,
+          retry: { kind: "runWide" },
+        });
+        pendingFocusRef.current = "wide";
+      } else {
+        setErrorState({
+          title: error instanceof ApiError ? error.message : AUTO_SWITCH_WORDS.saveFailedTitle,
+          body: AUTO_SWITCH_WORDS.saveFailedBody,
+          retry: { kind: "applyWide" },
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, mirror, onSessionEnded, refreshLooks]);
 
   const pickLevel = useCallback(
     (picked: AutoLevel) => {
@@ -259,7 +333,9 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
     else if (action.kind === "toggle") void toggleSwitch(action.next);
     else if (action.kind === "careful") void saveCareful();
     else if (action.kind === "applyWide") void applyWide();
-  }, [applyWide, errorState, load, saveCareful, toggleSwitch]);
+    else if (action.kind === "runWide") void runWidePass();
+    else if (action.kind === "runPass") void runPassAfterOn();
+  }, [applyWide, errorState, load, runPassAfterOn, runWidePass, saveCareful, toggleSwitch]);
 
   if (phase === "hidden") return null;
   if (phase === "loading" && !focusNow) return null;

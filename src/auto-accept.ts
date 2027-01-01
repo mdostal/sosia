@@ -130,14 +130,19 @@ export const autoSettings = (db: DatabaseSync, opts: { open?: boolean } = {}): A
 
 export function setAuto(home: string, input: Partial<AutoSettings>, opts: { open?: boolean; now?: string } = {}): AutoSettings {
   return write(home, (db) => {
+    const raw = getMeta(db, "auto_enabled");
+    const wasLegacy = raw === "on" || raw === "off";
     if (input.enabled !== undefined) {
       setMeta(db, "auto_enabled", input.enabled ? "1" : "0");
       setMeta(db, "auto_off_since", input.enabled ? "" : (opts.now ?? new Date().toISOString()));
-    } else {
-      const raw = getMeta(db, "auto_enabled");
-      if (raw === "on" || raw === "off") setMeta(db, "auto_enabled", "1");
+    } else if (wasLegacy) {
+      setMeta(db, "auto_enabled", "1");
     }
-    if (input.level !== undefined) setMeta(db, "auto_level", input.level);
+    if (input.level !== undefined) {
+      setMeta(db, "auto_level", input.level);
+    } else if (wasLegacy) {
+      setMeta(db, "auto_level", "careful");
+    }
     return autoSettings(db, opts);
   });
 }

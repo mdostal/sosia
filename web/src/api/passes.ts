@@ -41,6 +41,8 @@ export interface AutoPass {
 export interface AutoSetResult extends AutoSettings {
   /** Present when turning the switch on ran a pass. */
   pass?: AutoPass;
+  /** Present when the setting was persisted, the pass failed, and the setting could not be reverted. */
+  runError?: string;
 }
 
 export interface AutoNoticeInfo {

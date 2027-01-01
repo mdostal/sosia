@@ -5,9 +5,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 
 import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoSetResult, AutoUndo } from "../../../web/src/api/passes.ts";
-import { answerAutoNotice, AUTO_LEVELS, autoOverview, lookAuto, runAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
-import { getMeta } from "../../home.ts";
-import { DecisionError, MirrorError } from "../../record.ts";
+import * as autoAccept from "../../auto-accept.ts";
+import { answerAutoNotice, AUTO_LEVELS, autoOverview, lookAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
+import { getMeta, setMeta } from "../../home.ts";
+import { DecisionError, MirrorError, write } from "../../record.ts";
 import { AppError, badRequest, decisionError, fail, json, openForRequest, readJson, withTwin } from "../http.ts";
 
 const POSITIVE = z.number().int().positive();
@@ -41,13 +42,36 @@ const NoticeBody = z.object({ pass: POSITIVE }).strict();
 const defined = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 
-function assertNotMirror(home: string): void {
+interface AutoMetaSnapshot {
+  enabled: string | null;
+  level: string | null;
+  offSince: string | null;
+}
+
+function assertNotMirror(home: string): AutoMetaSnapshot {
   const db = openForRequest(home);
   try {
     if (getMeta(db, "mode") === "mirror") throw new MirrorError();
+    return {
+      enabled: getMeta(db, "auto_enabled"),
+      level: getMeta(db, "auto_level"),
+      offSince: getMeta(db, "auto_off_since"),
+    };
   } finally {
     db.close();
   }
+}
+
+function restoreAutoMeta(home: string, prev: AutoMetaSnapshot): void {
+  write(home, (db) => {
+    const restore = (key: string, value: string | null) => {
+      if (value === null) db.prepare("DELETE FROM twin_meta WHERE key = ?").run(key);
+      else setMeta(db, key, value);
+    };
+    restore("auto_enabled", prev.enabled);
+    restore("auto_level", prev.level);
+    restore("auto_off_since", prev.offSince);
+  });
 }
 
 /**
@@ -113,15 +137,28 @@ export async function passesRoute(
     if (pathname === "/api/auto/set") {
       const parsed = SetBody.safeParse(await readJson(req, 4096, "automatic acceptance"));
       if (!parsed.success) throw badRequest("Say enabled, level, or both.");
-      assertNotMirror(opts.home);
+      const prevMeta = assertNotMirror(opts.home);
       const settings = setAuto(opts.home, defined(parsed.data), openOpt);
       let result: AutoSetResult = settings;
       if (parsed.data.enabled === true) {
         try {
-          const pass = await runAuto(opts.home, { ...openOpt });
+          const pass = await autoAccept.runAuto(opts.home, { ...openOpt });
           result = { ...settings, pass };
         } catch (error) {
-          if (!(error instanceof DecisionError && error.message.includes("runs already"))) throw error;
+          if (!(error instanceof DecisionError && error.message.includes("runs already"))) {
+            let reverted = false;
+            try {
+              restoreAutoMeta(opts.home, prevMeta);
+              reverted = true;
+            } catch {
+              reverted = false;
+            }
+            if (!reverted) {
+              const mapped = error instanceof AppError ? error : decisionError(error);
+              return json(res, 200, { ...settings, runError: mapped.message });
+            }
+            throw error;
+          }
         }
       }
       return json(res, 200, result);
@@ -131,7 +168,7 @@ export async function passesRoute(
       const parsed = RunBody.safeParse(await readJson(req, 4096, "a pass"));
       if (!parsed.success) throw badRequest("Choose careful or wide, or send an empty object.");
       assertNotMirror(opts.home);
-      const pass: AutoPass = await runAuto(opts.home, { ...defined(parsed.data), ...openOpt });
+      const pass: AutoPass = await autoAccept.runAuto(opts.home, { ...defined(parsed.data), ...openOpt });
       return json(res, 200, pass);
     }
 

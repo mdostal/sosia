@@ -374,6 +374,9 @@ export const AUTO_SWITCH_WORDS = {
   copySub: "Below is what careful and wide cover.",
   saveFailedTitle: "Sosia could not save this setting just now.",
   saveFailedBody: "Nothing was changed. The switch stays as before.",
+  wideRunFailedTitle: "Sosia could not run the wide pass just now.",
+  wideRunFailedBody: "Switched to wide, but the pass did not run.",
+  turnedOnRunFailedBody: "Automatic acceptance is on, but the pass did not run.",
   loadFailedTitle: "Sosia could not look at what a pass would take just now.",
   loadFailedBody: "Nothing was changed.",
   tryAgain: "Try again",
@@ -416,6 +419,8 @@ export const AUTO_NOTICE_WORDS = {
   settings: "Settings",
   failedTitle: "Sosia could not finish that just now.",
   failedBody: "Nothing was changed.",
+  undoPartialBody: (undone: number): string =>
+    `Undid ${undone.toLocaleString("en")} ${undone === 1 ? "line" : "lines"} before it stopped. The rest were not changed.`,
   tryAgain: "Try again",
 };
 

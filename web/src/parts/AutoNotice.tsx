@@ -39,10 +39,16 @@ export function AutoNotice({
   const [phase, setPhase] = useState<Phase>(mirror ? "gone" : "loading");
   const [notice, setNotice] = useState<AutoNoticeInfo | null>(null);
   const [undoProgress, setUndoProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
+  const [undoAcc, setUndoAcc] = useState<{ undone: number; kept: LeftLine[]; press: string | null }>({
+    undone: 0,
+    kept: [],
+    press: null,
+  });
   const [undoResult, setUndoResult] = useState<{ undone: number; kept: LeftLine[]; press: string | null } | null>(null);
+  const [noticeAnswered, setNoticeAnswered] = useState(false);
   const [againNote, setAgainNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [errorState, setErrorState] = useState<{ title: string; retry: RetryAction } | null>(null);
+  const [errorState, setErrorState] = useState<{ title: string; body: string; retry: RetryAction } | null>(null);
   const [liveMsg, setLiveMsg] = useState("");
 
   const headRef = useRef<HTMLHeadingElement | null>(null);
@@ -80,12 +86,10 @@ export function AutoNotice({
     };
   }, [mirror, onSessionEnded]);
 
-  const markAnswered = useCallback(
-    async (pass: number) => {
-      await send<{ ok: true; pass: number }>("POST", "/api/auto/notice", { pass });
-    },
-    [],
-  );
+  const markAnswered = useCallback(async (pass: number) => {
+    await send<{ ok: true; pass: number }>("POST", "/api/auto/notice", { pass });
+    setNoticeAnswered(true);
+  }, []);
 
   const focusHomeHeading = () => {
     queueMicrotask(() => {
@@ -95,7 +99,7 @@ export function AutoNotice({
 
   const handleClose = useCallback(async () => {
     if (!notice || busy) return;
-    if (phase === "undo-done" || phase === "turned-off") {
+    if (noticeAnswered) {
       setPhase("gone");
       announce("Notice closed.");
       focusHomeHeading();
@@ -112,12 +116,13 @@ export function AutoNotice({
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       setErrorState({
         title: error instanceof ApiError ? error.message : AUTO_NOTICE_WORDS.failedTitle,
+        body: AUTO_NOTICE_WORDS.failedBody,
         retry: "close",
       });
     } finally {
       setBusy(false);
     }
-  }, [announce, busy, markAnswered, notice, onSessionEnded, phase]);
+  }, [announce, busy, markAnswered, notice, noticeAnswered, onSessionEnded]);
 
   const handleLook = useCallback(() => {
     if (!notice) return;
@@ -142,12 +147,12 @@ export function AutoNotice({
     setBusy(true);
     setErrorState(null);
     setPhase("undoing");
-    setUndoProgress({ done: 0, total: notice.taken });
+    let press: string | undefined = undoAcc.press ?? undefined;
+    let totalUndone = undoAcc.undone;
+    const allKept: LeftLine[] = [...undoAcc.kept];
+    const seenKept = new Set<number>(allKept.map((k) => k.id));
+    setUndoProgress({ done: totalUndone + allKept.length, total: notice.taken });
     try {
-      let press: string | undefined;
-      let totalUndone = 0;
-      const allKept: LeftLine[] = [];
-      const seenKept = new Set<number>();
       for (;;) {
         const res = await send<AutoUndo>("POST", "/api/auto/undo", {
           pass: notice.pass,
@@ -162,10 +167,19 @@ export function AutoNotice({
             allKept.push(k);
           }
         }
+        setUndoAcc({ undone: totalUndone, kept: [...allKept], press: press ?? null });
         setUndoProgress({ done: totalUndone + allKept.length, total: notice.taken });
-        if (res.left <= 0 || res.stopped) break;
+        if (res.left <= 0) break;
+        if (res.undone.length === 0 && res.kept.length === 0) {
+          throw new Error(AUTO_NOTICE_WORDS.failedTitle);
+        }
       }
-      await markAnswered(notice.pass).catch(() => undefined);
+      try {
+        await markAnswered(notice.pass);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      }
+      setUndoAcc({ undone: 0, kept: [], press: null });
       setUndoResult({ undone: totalUndone, kept: allKept, press: press ?? null });
       setAgainNote(null);
       setPhase("undo-done");
@@ -173,15 +187,17 @@ export function AutoNotice({
       queueMicrotask(() => headRef.current?.focus());
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      if (totalUndone > 0) onChanged?.();
       setPhase("undo-ask");
       setErrorState({
         title: error instanceof ApiError ? error.message : AUTO_NOTICE_WORDS.failedTitle,
+        body: totalUndone > 0 ? AUTO_NOTICE_WORDS.undoPartialBody(totalUndone) : AUTO_NOTICE_WORDS.failedBody,
         retry: "undo",
       });
     } finally {
       setBusy(false);
     }
-  }, [announce, busy, markAnswered, notice, onChanged, onSessionEnded]);
+  }, [busy, markAnswered, notice, onChanged, onSessionEnded, undoAcc]);
 
   const handleTurnOff = useCallback(async () => {
     if (!notice || busy) return;
@@ -189,19 +205,24 @@ export function AutoNotice({
     setErrorState(null);
     try {
       await send<AutoSetResult>("POST", "/api/auto/set", { enabled: false });
-      await markAnswered(notice.pass).catch(() => undefined);
+      try {
+        await markAnswered(notice.pass);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      }
       setPhase("turned-off");
       queueMicrotask(() => headRef.current?.focus());
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       setErrorState({
         title: error instanceof ApiError ? error.message : AUTO_NOTICE_WORDS.failedTitle,
+        body: AUTO_NOTICE_WORDS.failedBody,
         retry: "off",
       });
     } finally {
       setBusy(false);
     }
-  }, [announce, busy, markAnswered, notice, onSessionEnded]);
+  }, [busy, markAnswered, notice, onSessionEnded]);
 
   const handleTakeAgain = useCallback(async () => {
     if (!notice || !undoResult || busy) return;
@@ -218,6 +239,7 @@ export function AutoNotice({
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       setErrorState({
         title: error instanceof ApiError ? error.message : AUTO_NOTICE_WORDS.failedTitle,
+        body: AUTO_NOTICE_WORDS.failedBody,
         retry: "again",
       });
     } finally {
@@ -290,7 +312,7 @@ export function AutoNotice({
           {errorState && (
             <div className="auto-err mo-appear" role="alert">
               <div className="ae-title">{errorState.title}</div>
-              <p>{AUTO_NOTICE_WORDS.failedBody}</p>
+              <p>{errorState.body}</p>
               <button type="button" className="btn mo-press" disabled={busy} onClick={handleRetry}>
                 {AUTO_NOTICE_WORDS.tryAgain}
               </button>
@@ -327,7 +349,7 @@ export function AutoNotice({
           {errorState && (
             <div className="auto-err mo-appear" role="alert">
               <div className="ae-title">{errorState.title}</div>
-              <p>{AUTO_NOTICE_WORDS.failedBody}</p>
+              <p>{errorState.body}</p>
               <button type="button" className="btn mo-press" disabled={busy} onClick={handleRetry}>
                 {AUTO_NOTICE_WORDS.tryAgain}
               </button>
@@ -385,7 +407,7 @@ export function AutoNotice({
           {errorState && (
             <div className="auto-err mo-appear" role="alert">
               <div className="ae-title">{errorState.title}</div>
-              <p>{AUTO_NOTICE_WORDS.failedBody}</p>
+              <p>{errorState.body}</p>
               <button type="button" className="btn mo-press" disabled={busy} onClick={handleRetry}>
                 {AUTO_NOTICE_WORDS.tryAgain}
               </button>
@@ -419,6 +441,15 @@ export function AutoNotice({
               {AUTO_NOTICE_WORDS.settings}
             </a>
           </div>
+          {errorState && (
+            <div className="auto-err mo-appear" role="alert">
+              <div className="ae-title">{errorState.title}</div>
+              <p>{errorState.body}</p>
+              <button type="button" className="btn mo-press" disabled={busy} onClick={handleRetry}>
+                {AUTO_NOTICE_WORDS.tryAgain}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

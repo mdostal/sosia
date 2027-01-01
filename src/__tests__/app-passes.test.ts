@@ -9,17 +9,19 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
+import * as autoAccept from "../auto-accept.ts";
 import { PASSES_OPEN } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { holdEvidence } from "../held.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
+import { BusyError } from "../lock.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { addDocument, refuse, sayYesToFact, suggest, write } from "../record.ts";
 
@@ -211,6 +213,10 @@ describe("all seven automatic acceptance routes: the five route cases", () => {
     const res = await app.here("POST", "/api/auto/look", { key: app.key, body: { round: 1 } });
     expect(res.status).toBe(400);
     expect(res.json.error.code).toBe("bad_request");
+
+    const noticeExtra = await app.here("POST", "/api/auto/notice", { key: app.key, body: { pass: 1, extra: true } });
+    expect(noticeExtra.status).toBe(400);
+    expect(noticeExtra.json.error.code).toBe("bad_request");
   });
 });
 
@@ -807,5 +813,39 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     expect(answered.status).toBe(200);
     expect(answered.json).toEqual({ ok: true, pass: 1 });
     expect((await app.here("GET", "/api/auto", { key: app.key })).json.notice).toBeNull();
+  });
+
+  it("reverts auto_enabled and auto_off_since when POST /api/auto/set { enabled: true } hits BusyError during runAuto", async () => {
+    const app = await started({ passesOpen: true });
+
+    const off = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: false } });
+    expect(off.status).toBe(200);
+    const before = (await app.here("GET", "/api/auto", { key: app.key })).json;
+    expect(before.enabled).toBe(false);
+    expect(before.offSince).toBeTruthy();
+
+    const spy = vi
+      .spyOn(autoAccept, "runAuto")
+      .mockRejectedValueOnce(new BusyError({ what: "backup", pid: process.pid, since: "2026-07-01T10:00:00.000Z" }));
+    try {
+      const failed = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: true } });
+      expect(failed.status).toBe(409);
+      expect(failed.json.error.code).toBe("busy");
+
+      // SQLite was reverted to the exact prior disabled state and offSince.
+      const afterFail = (await app.here("GET", "/api/auto", { key: app.key })).json;
+      expect(afterFail.enabled).toBe(false);
+      expect(afterFail.level).toBe("careful");
+      expect(afterFail.offSince).toBe(before.offSince);
+      expect(afterFail.totalPasses).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Retry succeeds cleanly and runs the pass.
+    const retried = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: true } });
+    expect(retried.status).toBe(200);
+    expect(retried.json.enabled).toBe(true);
+    expect(retried.json.pass).toMatchObject({ pass: 1, taken: 1, stopped: false });
   });
 });

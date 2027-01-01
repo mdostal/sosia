@@ -617,6 +617,28 @@ describe("switch defaults, legacy values, and first-time notice (rt-28b)", () =>
     expect(read((db) => autoLog(db, OPEN).offSince)).toBe(NOW);
   });
 
+  it("resets stale legacy auto_level=wide to careful when setAuto toggles enabled without an explicit level", async () => {
+    // Seed a single-source line eligible only under wide.
+    paper("solo", { name: "Dock Master", employer: "Quill Kilns", from: "2020", to: "2022" }, "Dock Master at Quill Kilns from 2020 to 2022.");
+
+    for (const legacy of ["off", "on"]) {
+      write(home, (db) => {
+        setMeta(db, "auto_enabled", legacy);
+        setMeta(db, "auto_level", "wide");
+      });
+      expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: true, level: "careful" });
+
+      // Toggling off without specifying level must clear stale legacy auto_level="wide" to "careful".
+      expect(setAuto(home, { enabled: false }, { ...OPEN, now: NOW })).toEqual({ enabled: false, level: "careful" });
+      expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: false, level: "careful" });
+
+      // Turning back on without specifying level stays at careful and runs at careful (0 wide-only lines taken).
+      expect(setAuto(home, { enabled: true }, { ...OPEN, now: NOW })).toEqual({ enabled: true, level: "careful" });
+      expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: true, level: "careful" });
+      expect(await runAuto(home, { now: NOW, ...OPEN })).toMatchObject({ level: "careful", taken: 0 });
+    }
+  });
+
   it("exposes the first-time notice for the first pass that took lines and keeps it gone once answered", async () => {
     expect(read((db) => autoLog(db, OPEN).notice)).toBeNull();
 
