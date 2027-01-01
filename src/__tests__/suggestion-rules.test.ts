@@ -153,10 +153,11 @@ it.each(['broken', 'version', 'fields'])('small: %s JSON gives plain words and p
     await expect(readGigradarFeed(home, dir)).rejects.toThrow(/export (contains unreadable JSON|format is not supported|has invalid)/);
     expect(fs.existsSync(p)).toBe(true);
 });
-it('B1 a later different claim from the refused source is still offered',()=>{
+it('B1 a reworded summary from a refused source stays no, while a different claim is still offered',()=>{
  addOwnFact(home,{do:'fact',kind:'project',name:'Kiln'});
  offer({do:'fact',kind:'project',name:'Kiln',summary:'Wrong words'},'fiction:source');refuse(home,[waiting()[0]!.id]);
- expect(offer({do:'fact',kind:'project',name:'Kiln',summary:'Corrected words'},'fiction:source')).toBe('added');
+ expect(offer({do:'fact',kind:'project',name:'Kiln',summary:'Corrected words'},'fiction:source')).toBe('seen');
+ expect(offer({do:'fact',kind:'project',name:'Kiln',from:'2022',summary:'Corrected words'},'fiction:source')).toBe('added');
 });
 it('B2 a withdrawn role stays withdrawn alongside the same title at another employer',()=>{
  const ids=write(home,db=>['Northwind','Southwind'].map(employer=>{const e=upsertCareerNode({kind:'employer',name:employer},{db});const n=upsertCareerNode({kind:'role',name:'Potter',identityKey:employer,validFrom:'2019'},{db});linkCareerNodes({fromId:n.id,toId:e.id,relation:'role_at'},{db});return n.id;}));

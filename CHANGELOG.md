@@ -8,6 +8,7 @@
 - Two spellings of a technology are still two rows of their own rather than silently merged.
 - A certificate brings its skills again: certificates stand together under their certificate giver and bring the skills they back as ties you can answer on the card.
 - Your own reads (years of a skill, employers, Map, and Review) and neighbour doors now distinguish automatically taken-in ties from facts you confirmed with your yes.
+- LinkedIn positions and volunteering now keep title and employer apart so they meet the same job from your resume, and `Projects.csv` comes in as projects with their dates; older glued role names match without renaming what is on file.
 
 ## 0.14.0: what you worked with
 

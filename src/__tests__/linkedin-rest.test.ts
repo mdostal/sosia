@@ -155,10 +155,12 @@ describe("rt-26: the rest of a LinkedIn export", () => {
       summary: "Controlling kiln atmosphere",
       from: "2023-04-12",
     });
-    expect(byName.get("Workshop Mentor at Riverton Community Kiln")?.change).toEqual({
+    // rt-68: Volunteering.csv now keeps role and organization/company apart instead of gluing them.
+    expect(byName.get("Workshop Mentor")?.change).toEqual({
       do: "fact",
       kind: "role",
-      name: "Workshop Mentor at Riverton Community Kiln",
+      name: "Workshop Mentor",
+      employer: "Riverton Community Kiln",
       summary: "Arts and Culture. Taught weekend throwing classes",
       from: "2020-01",
       to: "2022-12",
@@ -200,11 +202,12 @@ describe("rt-26: the rest of a LinkedIn export", () => {
 
     const got = readLinkedIn(zip);
     expect(got.parts).toHaveLength(7);
+    // rt-68: Volunteering.csv emits role name and employer separately.
     expect(got.items.map((i) => i.change.name).sort()).toEqual([
       "French",
       "Master Kiln Award",
       "Reduction Firing Fundamentals",
-      "Workshop Mentor at Riverton Community Kiln",
+      "Workshop Mentor",
     ]);
     expect(got.text).toContain("Ceramicist");
     expect(got.text).not.toContain(PRIVATE_BIRTH);

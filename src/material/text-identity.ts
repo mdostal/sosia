@@ -14,6 +14,7 @@ export const LINKEDIN_PARTS = [
   "Languages.csv",
   "Profile.csv",
   "Profile Summary.csv",
+  "Projects.csv",
   "Recommendations_Received.csv",
   "Endorsement_Received_Info.csv",
 ] as const;

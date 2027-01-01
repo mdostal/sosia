@@ -12,6 +12,7 @@ import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { careerNodeKey } from "../graph/index.ts";
 import { addDocumentIn, fileName, listSuggestions, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
+import { sameSuggestionIdentity } from "../suggestion-identity.ts";
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
 import { LINKEDIN_PARTS, LINKEDIN_TEXT, OTHER_PEOPLE_LINKEDIN_PARTS, OTHER_PEOPLE_MARKER } from "./text-identity.ts";
 
@@ -22,7 +23,7 @@ export const LINKEDIN_UNKNOWN_HEADERS = "unknown headers (not the LinkedIn expor
 /** An export none of whose tables has the headers LinkedIn writes. */
 export class UnknownHeadersError extends ReadError {}
 /** Raise it when the reader covers more of an export, so that a zip or a file seen before is read again. */
-export const LINKEDIN_READER = 2;
+export const LINKEDIN_READER = 3;
 
 /** Only these columns of Profile.csv are kept; private fields are never stored anywhere. */
 const PROFILE_ALLOWED = new Set(["headline", "summary", "industry", "websites"]);
@@ -136,13 +137,14 @@ export function linkedInDate(value: string | undefined): string | undefined {
 }
 
 /** A fact with only the parts that are there; dates that run backwards are left out, not guessed. */
-function fact(kind: FactChange["kind"], name: string, more: { summary?: string; from?: string; to?: string }): FactChange | null {
+function fact(kind: FactChange["kind"], name: string, more: { employer?: string; summary?: string; from?: string; to?: string }): FactChange | null {
   const named = name.replace(/\s+/g, " ").trim();
   if (!named) return null;
   let { from, to } = more;
   if (from && to && comparePartialDates(from, to) > 0) from = to = undefined;
+  const employer = more.employer?.replace(/\s+/g, " ").trim();
   const summary = more.summary?.trim();
-  return { do: "fact", kind, name: named, ...(summary ? { summary } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) };
+  return { do: "fact", kind, name: named, ...(employer ? { employer } : {}), ...(summary ? { summary } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) };
 }
 
 const both = (a: string, joiner: string, b: string): string => (a && b ? `${a}${joiner}${b}` : a || b);
@@ -151,7 +153,7 @@ const both = (a: string, joiner: string, b: string): string => (a && b ? `${a}${
 function changeOf(part: Part, get: (column: string) => string): FactChange | null {
   switch (part) {
     case "Positions.csv":
-      return fact("role", both(get("title"), " at ", get("company name")), { summary: get("description"), from: linkedInDate(get("started on")), to: linkedInDate(get("finished on")) });
+      return fact("role", get("title"), { employer: get("company name"), summary: get("description"), from: linkedInDate(get("started on")), to: linkedInDate(get("finished on")) });
     case "Skills.csv":
       return fact("skill", get("name"), {});
     case "Education.csv":
@@ -174,13 +176,16 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
         from: linkedInDate(get("content completed at (if completed)")) ?? linkedInDate(get("content last watched date (if viewed)")),
       });
     case "Volunteering.csv":
-      return fact("role", both(get("role"), " at ", get("company name") || get("organization")), {
+      return fact("role", get("role"), {
+        employer: get("company name") || get("organization"),
         summary: both(get("cause"), ". ", get("description")),
         from: linkedInDate(get("started on")),
         to: linkedInDate(get("finished on")),
       });
     case "Languages.csv":
       return fact("skill", get("name"), { summary: get("proficiency") });
+    case "Projects.csv":
+      return fact("project", get("title"), { summary: get("description"), from: linkedInDate(get("started on")), to: linkedInDate(get("finished on")) });
     case "Profile.csv":
     case "Profile Summary.csv":
     case "Recommendations_Received.csv":
@@ -215,6 +220,8 @@ function matchesHeader(part: Part, columns: readonly string[]): boolean {
       return has("headline") || has("summary") || has("industry") || has("websites");
     case "Profile Summary.csv":
       return has("summary");
+    case "Projects.csv":
+      return has("title");
     case "Recommendations_Received.csv":
       return has("text") && (has("first name") || has("last name") || has("creation date") || has("status"));
     case "Endorsement_Received_Info.csv":
@@ -368,19 +375,43 @@ export interface AddedLinkedIn {
 
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The same thing from the same words: what it is, its key, and the row. The document it came from is left out, so a newer export does not suggest it again. */
-const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.do !== "tie" && change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
+const sameAs = (change: Change, passage: string): string =>
+  JSON.stringify([
+    change.do,
+    change.kind,
+    change.do !== "tie" && change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name),
+    change.do === "fact" && change.employer ? careerNodeKey("employer", change.employer) : "",
+    squeeze(passage),
+  ]);
 
 /** The document and all it suggests in one step: a stop leaves both or neither. */
 function storeLinkedInRead(home: string, name: string, read: LinkedInRead, opts: { now?: string } = {}): AddedLinkedIn {
   return write(home, (db) => {
     const doc = addDocumentIn(db, home, { name, text: read.text }, opts);
-    const before = new Set(listSuggestions(db).flatMap((s) => (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage))));
+    const existing = listSuggestions(db);
+    const before = new Set(existing.flatMap((s) => (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage))));
+    const decidedByPassage = new Map<string, Change[]>();
+    for (const s of existing) {
+      if (s.state === "waiting") continue;
+      for (const source of s.sources ?? [{ passage: s.passage, change: s.change }]) {
+        const key = squeeze(source.passage);
+        const list = decidedByPassage.get(key);
+        const change = source.change ?? s.change;
+        if (list) list.push(change);
+        else decidedByPassage.set(key, [change]);
+      }
+    }
     const batch = suggestionBatch(db);
     let suggested = 0;
     let seen = 0;
     for (const item of read.items) {
       const print = sameAs(item.change, item.passage);
       if (before.has(print)) {
+        seen += 1;
+        continue;
+      }
+      if (decidedByPassage.get(squeeze(item.passage))?.some((prev) => sameSuggestionIdentity(prev, item.change, batch.refusals.facts))) {
+        before.add(print);
         seen += 1;
         continue;
       }

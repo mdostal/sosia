@@ -94,11 +94,12 @@ describe("reading a LinkedIn export", () => {
     const at = (line: number) => lines[line - 1];
     const byName = new Map(got.items.map((item) => [item.change.name, item]));
 
-    const glaze = byName.get("Glaze Technician at Ember Hollow Pottery")!;
-    expect(glaze.change).toEqual({ do: "fact", kind: "role", name: "Glaze Technician at Ember Hollow Pottery", summary: "Mixed glazes for the salt kiln.\nKept the firing log.", from: "2019-03", to: "2022-08" });
+    // rt-68: Positions.csv now reads title and employer apart instead of gluing "Title at Company".
+    const glaze = byName.get("Glaze Technician")!;
+    expect(glaze.change).toEqual({ do: "fact", kind: "role", name: "Glaze Technician", employer: "Ember Hollow Pottery", summary: "Mixed glazes for the salt kiln.\nKept the firing log.", from: "2019-03", to: "2022-08" });
     expect(glaze.to - glaze.line).toBe(1);
     expect(at(glaze.line)).toContain("Ember Hollow Pottery,Glaze Technician");
-    expect(byName.get("Kiln Builder at Copperleaf Studio")!.change).toEqual({ do: "fact", kind: "role", name: "Kiln Builder at Copperleaf Studio", from: "2022-09" });
+    expect(byName.get("Kiln Builder")!.change).toEqual({ do: "fact", kind: "role", name: "Kiln Builder", employer: "Copperleaf Studio", from: "2022-09" });
 
     expect(at(byName.get("Salt glazing")!.line)).toBe("Salt glazing");
     expect(byName.get("Kiln repair")!.change).toEqual({ do: "fact", kind: "skill", name: "Kiln repair" });
@@ -118,7 +119,8 @@ describe("reading a LinkedIn export", () => {
 
   it("guesses no date it cannot read", () => {
     const got = readLinkedIn(makeZip({ "Positions.csv": "Company Name,Title,Description,Location,Started On,Finished On\nAsh Lane,Potter,,,sometime," }));
-    expect(got.items[0]!.change).toEqual({ do: "fact", kind: "role", name: "Potter at Ash Lane" });
+    // rt-68: title and employer are kept apart rather than glued into "Potter at Ash Lane".
+    expect(got.items[0]!.change).toEqual({ do: "fact", kind: "role", name: "Potter", employer: "Ash Lane" });
   });
 
   it("says so when a zip has none of the parts Sosia reads", () => {
@@ -180,7 +182,8 @@ describe("adding a LinkedIn export", () => {
     const again = addLinkedIn(home, { name: "export-2.zip", bytes: newer }, { now: NOW });
     expect(again).toMatchObject({ as: "linkedin", added: true, suggested: 2, seen: 6 });
     const all = read(home, (db) => listSuggestions(db));
-    expect(all.slice(first.length).map((s) => s.change.name).sort()).toEqual(["Raku firing", "Studio Lead at Cinder Row Works"]);
+    // rt-68: Studio Lead carries its employer separately instead of gluing "Studio Lead at Cinder Row Works".
+    expect(all.slice(first.length).map((s) => s.change.name).sort()).toEqual(["Raku firing", "Studio Lead"]);
     // The refused skill does not come back.
     expect(all.filter((s) => s.change.name === "Kiln repair")).toHaveLength(1);
 

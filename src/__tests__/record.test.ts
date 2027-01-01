@@ -244,6 +244,54 @@ describe("a no", () => {
     expect(read(home, (db) => listSuggestions(db, "no"))).toHaveLength(1);
     expect(answers(home)).toEqual(before);
   });
+
+  it("keeps a reworded summary refused after a no, without creating a new row", () => {
+    const home = twin();
+    const doc = notes(home);
+    const first: NewSuggestion = {
+      source: doc,
+      change: { do: "fact", kind: "skill", name: "Laser cutting", summary: "Cuts gussets on the shop's laser." },
+      passage: "I run the laser cutter for gussets every week.",
+    };
+    expect(suggest(home, first, { now: NOW })).toBe("added");
+    refuse(home, [idOf(home, first)], { now: NOW });
+    expect(
+      suggest(
+        home,
+        {
+          source: doc,
+          change: { do: "fact", kind: "skill", name: "Laser cutting", summary: "Operates the shop laser for gussets." },
+          passage: "Shop notes, spring.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("seen");
+    expect(waiting(home)).toHaveLength(0);
+    expect(read(home, (db) => listSuggestions(db, "no"))).toHaveLength(1);
+
+    // Also when the fact is already confirmed on file (non-whole refusal): reworded summary from the same source stays no.
+    const confirmed = addOwnFact(home, { do: "fact", kind: "project", name: "Tide table" }, { now: NOW });
+    expect(confirmed.link).toMatch(/^sosia:fact\/\d+$/);
+    const onConfirmed: NewSuggestion = {
+      source: doc,
+      change: { do: "fact", kind: "project", name: "Tide table", summary: "Made timetables." },
+      passage: "Shop notes, spring.",
+    };
+    expect(suggest(home, onConfirmed, { now: NOW })).toBe("added");
+    refuse(home, [idOf(home, onConfirmed)], { now: NOW });
+    expect(
+      suggest(
+        home,
+        {
+          source: doc,
+          change: { do: "fact", kind: "project", name: "Tide table", summary: "Wrote the timetables." },
+          passage: "Shop notes, spring.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("seen");
+    expect(waiting(home)).toHaveLength(0);
+  });
 });
 
 describe("a yes taken back", () => {

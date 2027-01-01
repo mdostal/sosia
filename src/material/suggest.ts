@@ -22,6 +22,7 @@ import { getMeta, openTwin, setMeta } from "../home.ts";
 import { documentHeld, documentLookedAt } from "../paper-held.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, suggestionBatch, type Change, write } from "../record.ts";
+import { sourceHolds, type Holds } from "../recording-hold.ts";
 import { statesFor } from "../state.ts";
 import { endsNamed, headingInto } from "../tie-heading.ts";
 import { relationOf, TieSchema, type Tie } from "../ties.ts";
@@ -465,7 +466,7 @@ function hasHiddenCss(style: string): boolean {
  * generics like `List<Object>` or bare mentions like `Vue <template>`) passes
  * through unchanged.
  */
-function stripHiddenHtml(text: string): string {
+export function stripHiddenHtml(text: string): string {
   if (!text.includes("<")) return text;
   const isHtmlDoc = HTML_DOC.test(text);
   // Prevent htmlparser2 from entering rawtext/RCDATA mode on unclosed mentions
@@ -596,12 +597,77 @@ export function suggestedBefore(home: string, base: string): Set<string> {
   }
 }
 
-function suggestedBeforeIn(db: DatabaseSync, base: string): Set<string> {
-  const rows = db.prepare("SELECT what FROM suggestions WHERE from_source = ? OR from_source LIKE ?").all(base, `${base}#%`) as Array<{ what: string }>;
+function suggestedBeforeIn(db: DatabaseSync, base: string, holds: Holds = sourceHolds(db)): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT from_source, what, sources, fingerprint, state, undo FROM suggestions
+       WHERE from_source = ? OR from_source LIKE ?
+          OR (sources <> '[]' AND EXISTS (
+            SELECT 1 FROM json_each(sources)
+            WHERE json_extract(value, '$.source') = ? OR json_extract(value, '$.source') LIKE ?
+          ))`,
+    )
+    .all(base, `${base}#%`, base, `${base}#%`) as Array<{
+      from_source: string;
+      what: string;
+      sources: string | null;
+      fingerprint: string;
+      state: string;
+      undo: string | null;
+    }>;
+  const matchesBase = (source: unknown): source is string =>
+    typeof source === "string" && (source === base || source.startsWith(`${base}#`));
   const prints = new Set<string>();
+  const addChange = (change: Change, row: { from_source: string; fingerprint: string }, entrySource: string): void => {
+    prints.add(fingerprint({ source: base, change }));
+    // If a same-passage re-reading attached an employer onto this source's entry while keeping
+    // the original employer-less fingerprint, keep the earlier employer-less form recognized too.
+    if (change.do === "fact" && change.employer && entrySource === row.from_source) {
+      const { employer: _employer, ...withoutEmployer } = change;
+      if (fingerprint({ source: row.from_source, change: withoutEmployer }) === row.fingerprint) {
+        prints.add(fingerprint({ source: base, change: withoutEmployer }));
+      }
+    }
+  };
   for (const row of rows) {
-    const change = KeptChangeSchema.safeParse(JSON.parse(row.what));
-    if (change.success) prints.add(fingerprint({ source: base, change: change.data }));
+    // A partial refusal (made while another source on this row was held) only covers what the owner saw (`undo.refusal.said`).
+    if (row.state === "no" && row.undo) {
+      try {
+        const parsedUndo = JSON.parse(row.undo) as {
+          refusal?: { said?: { change?: unknown; sources?: Array<{ source?: unknown; change?: unknown }> } };
+        };
+        const said = parsedUndo?.refusal?.said;
+        if (said && Array.isArray(said.sources)) {
+          const saidChange = KeptChangeSchema.safeParse(said.change);
+          for (const src of said.sources) {
+            if (!matchesBase(src?.source) || holds(src.source) !== null) continue;
+            const parsed = src.change !== undefined ? KeptChangeSchema.safeParse(src.change) : saidChange;
+            if (parsed.success) addChange(parsed.data, row, src.source);
+          }
+          continue;
+        }
+      } catch {
+        // Ignore malformed undo JSON and fall through.
+      }
+    }
+    const stored = JSON.parse(row.sources ?? "[]") as Array<{ source?: unknown; change?: unknown }>;
+    const rowChange = KeptChangeSchema.safeParse(JSON.parse(row.what));
+    if (stored.length === 0) {
+      if (rowChange.success && matchesBase(row.from_source) && holds(row.from_source) === null) {
+        addChange(rowChange.data, row, row.from_source);
+      }
+      continue;
+    }
+    const allUnheld = stored.every((entry) => typeof entry.source !== "string" || holds(entry.source) === null);
+    for (const src of stored) {
+      if (!matchesBase(src.source) || holds(src.source) !== null) continue;
+      if (src.change !== undefined) {
+        const parsed = KeptChangeSchema.safeParse(src.change);
+        if (parsed.success) addChange(parsed.data, row, src.source);
+      } else if (rowChange.success && allUnheld) {
+        addChange(rowChange.data, row, src.source);
+      }
+    }
   }
   return prints;
 }
@@ -610,6 +676,19 @@ const READ_MARK = "read-by-model:";
 
 /** Whether the owner's model read this document to its end before. */
 export const wasRead = (db: DatabaseSync, hash: string): boolean => getMeta(db, `${READ_MARK}${hash}`) !== null;
+
+/** Reading version recorded on `read-by-model:<hash>`: 1 for a plain date, 2 for `{"v":2,"at":...}`, or null when unread. */
+export function readVersion(db: DatabaseSync, hash: string): 1 | 2 | null {
+  const raw = getMeta(db, `${READ_MARK}${hash}`);
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && (parsed as { v?: unknown }).v === 2) return 2;
+  } catch {
+    // Plain date string from version 1.
+  }
+  return 1;
+}
 
 /**
  * The owner's model reads one document and suggests. Throws a DecisionError
@@ -704,7 +783,7 @@ export async function readDocument(home: string, document: number, reader: Model
   write(home, (twin) => {
     mayRead(twin);
     const batch = order.length || tieOrder.length ? suggestionBatch(twin) : undefined;
-    const before = order.length ? suggestedBeforeIn(twin, base) : null;
+    const before = order.length ? suggestedBeforeIn(twin, base, batch?.holds) : null;
     for (const { item, i } of order) {
       const print = fingerprint({ source: base, change: item.change });
       if (before!.has(print)) {
