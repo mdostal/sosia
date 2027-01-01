@@ -22,12 +22,16 @@ import {
   accept,
   addDocument,
   addOwnFact,
+  addTranscript,
+  holdRecording,
   listSuggestions,
   refuse,
+  sourcesOf,
   suggest,
   write,
   type Change,
   type Suggestion,
+  type SuggestionRow,
 } from "../record.ts";
 import { factIdentities, oneMeant } from "../suggestion-identity.ts";
 
@@ -1233,5 +1237,399 @@ describe("acceptance criteria and edge cases", () => {
         facts,
       ),
     ).toBeNull();
+  });
+
+  it("updates sources[0].change on same-passage employer gain so refusals block repeats and owner edits stay intact", async () => {
+    const line = "Systems developer, Gullwing Ferries, 2009 to 2012.";
+    const doc1 = paper("resume.txt", `${line}\nSystems developer, 2009 to 2012, dispatch systems.`);
+    const doc2 = paper("other-cv.txt", "Systems developer at Gullwing Ferries.");
+
+    // Reading 1: no employer on line 1
+    await readDocument(
+      home,
+      doc1.id,
+      fakeModel([
+        reply([{ do: "fact", kind: "role", name: "Systems developer", summary: "Initial summary", passage: line }]),
+      ]),
+      { now: NOW_1 },
+    );
+    const row1 = waitingRows()[0]!;
+    const originalPrint = row1.fingerprint;
+    const originalPlace = row1.place;
+
+    // Owner edits summary before Reading 2
+    const ownerEdited: Change = {
+      do: "fact",
+      kind: "role",
+      name: "Systems developer",
+      summary: "Owner edited wording",
+    };
+    write(home, (db) => {
+      db.prepare("UPDATE suggestions SET what = ? WHERE id = ?").run(JSON.stringify(ownerEdited), row1.id);
+    });
+
+    // Reading 2: exact same (source, passage) now extracts employer (and tries a new summary)
+    const second = await readDocument(
+      home,
+      doc1.id,
+      fakeModel([
+        reply([
+          {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            summary: "Model replacement summary",
+            passage: line,
+          },
+        ]),
+      ]),
+      { now: NOW_2 },
+    );
+    expect(second.suggestions).toHaveLength(0);
+    expect(second.repeats).toBe(1);
+
+    const updatedRaw = read((db) => db.prepare("SELECT * FROM suggestions WHERE id = ?").get(row1.id) as SuggestionRow);
+    expect(updatedRaw.fingerprint).toBe(originalPrint);
+    const updatedSources = sourcesOf(updatedRaw);
+    expect(updatedSources).toHaveLength(1);
+    expect(updatedSources[0]!.place).toBe(originalPlace);
+    expect(updatedSources[0]!.change).toEqual({
+      do: "fact",
+      kind: "role",
+      name: "Systems developer",
+      summary: "Owner edited wording",
+      employer: "Gullwing Ferries",
+    });
+
+    // Reading 3 repeating the older employer-less form (same passage or another line) stays seen
+    const third = await readDocument(
+      home,
+      doc1.id,
+      fakeModel([
+        reply([
+          { do: "fact", kind: "role", name: "Systems developer", passage: line },
+          { do: "fact", kind: "role", name: "Systems developer", passage: "Systems developer, 2009 to 2012, dispatch systems." },
+        ]),
+      ]),
+      { now: NOW_2 },
+    );
+    expect(third.suggestions).toHaveLength(0);
+    expect(third.repeats).toBe(2);
+    expect(waitingRows()).toHaveLength(1);
+
+    // Refusing the updated row records the employer, so another paper cannot bring it back
+    refuse(home, [row1.id], { now: NOW_2 });
+    const fromOther = await readDocument(
+      home,
+      doc2.id,
+      fakeModel([
+        reply([
+          {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            passage: "Systems developer at Gullwing Ferries.",
+          },
+        ]),
+      ]),
+      { now: NOW_3 },
+    );
+    expect(fromOther.suggestions).toHaveLength(0);
+    expect(fromOther.repeats).toBe(1);
+    expect(waitingRows()).toHaveLength(0);
+  });
+
+  it("copies document evidence onto role_at edge and proposed employer when accepting a same-passage employer gain", async () => {
+    const line = "Systems developer, Gullwing Ferries, 2009 to 2012.";
+    const doc = paper("resume.txt", line);
+
+    // Reading 1: no employer
+    await readDocument(
+      home,
+      doc.id,
+      fakeModel([reply([{ do: "fact", kind: "role", name: "Systems developer", passage: line }])]),
+      { now: NOW_1 },
+    );
+    const row1 = waitingRows()[0]!;
+
+    // Reading 2: exact same (source, passage) gains employer
+    await readDocument(
+      home,
+      doc.id,
+      fakeModel([
+        reply([
+          {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            passage: line,
+          },
+        ]),
+      ]),
+      { now: NOW_2 },
+    );
+
+    const [accepted] = accept(home, [row1.id], { now: NOW_3 });
+    const roleId = Number(accepted!.link.split("/")[1]);
+
+    const evidence = read((db) => {
+      const employer = db
+        .prepare("SELECT id, confirmation_state FROM career_nodes WHERE kind = 'employer' AND name = 'Gullwing Ferries' AND invalidated_at IS NULL")
+        .get() as { id: number; confirmation_state: string } | undefined;
+      const edge = employer
+        ? (db
+            .prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'role_at' AND invalidated_at IS NULL")
+            .get(roleId, employer.id) as { id: number } | undefined)
+        : undefined;
+      const edgePassages = edge
+        ? (
+            db
+              .prepare("SELECT passage FROM career_evidence WHERE target = ? AND source_kind = 'document' ORDER BY id")
+              .all(`edge:${edge.id}`) as Array<{ passage: string }>
+          ).map((r) => r.passage)
+        : [];
+      const employerPassages = employer
+        ? (
+            db
+              .prepare("SELECT passage FROM career_evidence WHERE target = ? AND source_kind = 'document' ORDER BY id")
+              .all(`node:${employer.id}`) as Array<{ passage: string }>
+          ).map((r) => r.passage)
+        : [];
+      return { employer, edge, edgePassages, employerPassages };
+    });
+
+    expect(evidence.employer).toMatchObject({ confirmation_state: "proposed" });
+    expect(evidence.edge).toBeDefined();
+    expect(evidence.edgePassages).toEqual([line]);
+    expect(evidence.employerPassages).toEqual([line]);
+  });
+
+  it("does not let a held cross-source employer suppress re-reading an unheld paper", async () => {
+    const doc1 = paper("cv-1.txt", "Systems developer, 2009.\nSystems developer at Gullwing Ferries.");
+    const doc2 = paper("cv-2.txt", "Systems developer, Gullwing Ferries, dispatch tools.");
+
+    // doc1 creates waiting row without employer; doc2 attaches Gullwing Ferries via oneMeant
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc1.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer" },
+          passage: "Systems developer, 2009.",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc2.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+          passage: "Systems developer, Gullwing Ferries, dispatch tools.",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("seen");
+    expect(waitingRows()).toHaveLength(1);
+
+    // Hold doc2: careerCards hides doc2's employer
+    holdPaper(home, doc2.id);
+    expect(read((db) => careerCards(db, { limit: 20 }).cards.find((c) => c.employer === "Gullwing Ferries"))).toBeUndefined();
+
+    // Re-read unheld doc1 which itself extracts Gullwing Ferries: MUST NOT be skipped
+    const outcome = await readDocument(
+      home,
+      doc1.id,
+      fakeModel([
+        reply([
+          {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            passage: "Systems developer at Gullwing Ferries.",
+          },
+        ]),
+      ]),
+      { now: NOW_2 },
+    );
+    expect(outcome.suggestions).toHaveLength(1);
+    expect(outcome.repeats).toBe(0);
+
+    const card = read((db) => careerCards(db, { limit: 20 }).cards.find((c) => c.employer === "Gullwing Ferries"));
+    expect(card).toBeDefined();
+    expect(card!.lines.find((l) => l.kind === "role" && l.name === "Systems developer")).toBeDefined();
+    // doc2 remains held and never leaks onto the card
+    expect(JSON.stringify(card)).not.toContain("dispatch tools");
+  });
+
+  it("does not swallow a held source's unseen employer claim after partial refusal and release", async () => {
+    const doc1 = paper("cv-1.txt", "Systems developer, 2009.");
+    const doc2 = paper("cv-2.txt", "Systems developer, Gullwing Ferries.");
+
+    // doc1 creates waiting row; doc2 attaches Gullwing Ferries onto row 1
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc1.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer" },
+          passage: "Systems developer, 2009.",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc2.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+          passage: "Systems developer, Gullwing Ferries.",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("seen");
+    const mergedRow = waitingRows()[0]!;
+
+    // Hold doc2 and refuse what the owner can see (doc1's employer-less claim only)
+    holdPaper(home, doc2.id);
+    refuse(home, [mergedRow.id], { now: NOW_2 });
+    const undoRaw = read((db) => (db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(mergedRow.id) as { undo: string }).undo);
+    expect(undoRaw).not.toContain("Gullwing Ferries");
+
+    // doc1's refused employer-less claim stays refused (even reworded)
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc1.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", summary: "Reworded summary" },
+          passage: "Systems developer, 2009.",
+        },
+        { now: NOW_2 },
+      ),
+    ).toBe("seen");
+
+    // Release doc2: doc2's unseen employer claim must NOT be swallowed as "seen" (both via readDocument and direct suggest)
+    releasePaper(home, doc2.id);
+    const reread = await readDocument(
+      home,
+      doc2.id,
+      fakeModel([
+        reply([
+          {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            passage: "Systems developer, Gullwing Ferries.",
+          },
+        ]),
+      ]),
+      { now: NOW_3 },
+    );
+    expect(reread.suggestions).toHaveLength(1);
+    expect(reread.repeats).toBe(0);
+    const open = waitingRows();
+    expect(open).toHaveLength(1);
+    expect(open[0]!.change).toEqual({
+      do: "fact",
+      kind: "role",
+      name: "Systems developer",
+      employer: "Gullwing Ferries",
+    });
+
+    // Also verify direct suggest() path on a fresh twin
+    const home2 = path.join(root, "twin-partial-refusal-direct");
+    makeOwnTwin(home2, "Marlo Quill");
+    const d1 = addDocument(home2, { name: "cv-1.txt", text: "Systems developer, 2009." }, { now: NOW_1 });
+    const d2 = addDocument(home2, { name: "cv-2.txt", text: "Systems developer, Gullwing Ferries." }, { now: NOW_1 });
+    expect(
+      suggest(
+        home2,
+        { source: `${d1.link}#line=1`, change: { do: "fact", kind: "role", name: "Systems developer" }, passage: "Systems developer, 2009." },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+    expect(
+      suggest(
+        home2,
+        {
+          source: `${d2.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+          passage: "Systems developer, Gullwing Ferries.",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("seen");
+    const db2 = openTwin(home2);
+    const id2 = listSuggestions(db2, "waiting")[0]!.id;
+    db2.close();
+    holdPaper(home2, d2.id);
+    refuse(home2, [id2], { now: NOW_2 });
+    releasePaper(home2, d2.id);
+    expect(
+      suggest(
+        home2,
+        {
+          source: `${d2.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+          passage: "Systems developer, Gullwing Ferries.",
+        },
+        { now: NOW_3 },
+      ),
+    ).toBe("added");
+  });
+
+  it("never mutates an unheld waiting row in-place when an incoming held recording or source adds an employer", () => {
+    const SECRET_EMPLOYER = "SecretFerryCorp";
+    const doc = paper("open-cv.txt", "Systems developer, 2009 to 2012.");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer" },
+          passage: "Systems developer, 2009 to 2012.",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+    const openBefore = waitingRows()[0]!;
+
+    // Held recording suggested by bare link `sosia:recording/<id>`
+    const rec = addTranscript(
+      home,
+      { name: "private-call.txt", text: `Marlo Quill: I worked as Systems developer at ${SECRET_EMPLOYER}.`, date: "2026-07-01" },
+      { now: NOW_1 },
+    ) as { id: number; link: string };
+    holdRecording(home, rec.id);
+
+    expect(
+      suggest(
+        home,
+        {
+          source: rec.link,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: SECRET_EMPLOYER },
+          passage: `I worked as Systems developer at ${SECRET_EMPLOYER}.`,
+        },
+        { now: NOW_2 },
+      ),
+    ).toBe("added");
+
+    const openAfter = allRows().find((r) => r.id === openBefore.id)!;
+    expect(openAfter.change).toEqual({ do: "fact", kind: "role", name: "Systems developer" });
+    expect(openAfter.sources).toBeUndefined();
+    expect(openAfter.fingerprint).toBe(openBefore.fingerprint);
+
+    const cardsJson = JSON.stringify(read((db) => careerCards(db, { limit: 20 })));
+    const waitingJson = JSON.stringify(read((db) => listWaiting(db)));
+    expect(cardsJson).not.toContain(SECRET_EMPLOYER);
+    expect(waitingJson).not.toContain(SECRET_EMPLOYER);
   });
 });

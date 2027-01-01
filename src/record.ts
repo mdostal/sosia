@@ -175,31 +175,82 @@ export function fingerprint(s: Pick<NewSuggestion, "source" | "change" | "progra
   return createHash("sha256").update(JSON.stringify([source, c.do, c.kind, changeKey(c), value])).digest("hex");
 }
 
+function refusedSaid(row: SuggestionRow): { change: Change; sources: Array<{ source: string; change?: Change }> } | null {
+  if (row.state !== "no" || !row.undo) return null;
+  try {
+    const parsed = JSON.parse(row.undo) as {
+      refusal?: { said?: { change?: unknown; sources?: Array<{ source?: unknown; change?: unknown }> } };
+    };
+    const said = parsed?.refusal?.said;
+    if (!said || !Array.isArray(said.sources)) return null;
+    const change = KeptChangeSchema.safeParse(said.change);
+    if (!change.success) return null;
+    const sources: Array<{ source: string; change?: Change }> = [];
+    for (const entry of said.sources) {
+      if (typeof entry?.source !== "string") continue;
+      const entryChange = entry.change !== undefined ? KeptChangeSchema.safeParse(entry.change) : null;
+      sources.push({ source: entry.source, ...(entryChange?.success ? { change: entryChange.data } : {}) });
+    }
+    return { change: change.data, sources };
+  } catch {
+    return null;
+  }
+}
+
+function sourceChangesOf(row: SuggestionRow, source: string, kept: Change, holds: Holds): Change[] {
+  const said = refusedSaid(row);
+  if (said) {
+    return said.sources
+      .filter((entry) => entry.source === source)
+      .map((entry) => entry.change ?? said.change);
+  }
+  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
+  if (stored.length > 0) {
+    const allUnheld = stored.every((entry) => holds(entry.source) === null);
+    const changes: Change[] = [];
+    for (const entry of stored) {
+      if (entry.source !== source) continue;
+      if (entry.change !== undefined) changes.push(KeptChangeSchema.parse(entry.change));
+      else if (allUnheld) changes.push(kept);
+    }
+    return changes;
+  }
+  return row.from_source === source ? [kept] : [];
+}
+
 /**
  * What was made before and is the same ask: the source, the kind of change and
  * the fact agree, whatever the wording. Twins from before employers and starts
  * counted keep their fingerprints by name alone, and tests by their level.
  */
-function askedBefore(db: DatabaseSync, s: Pick<NewSuggestion, "source" | "change">, facts: ReturnType<typeof factIdentities>): SuggestionRow | undefined {
+function askedBefore(
+  db: DatabaseSync,
+  s: Pick<NewSuggestion, "source" | "change">,
+  facts: ReturnType<typeof factIdentities>,
+  holds: Holds,
+): { row: SuggestionRow; kept: Change } | undefined {
   const c = s.change;
   if (c.do === "tie") return undefined;
   const source = s.source.trim();
   const matches = (kept: Change): boolean =>
     kept.do === c.do && sameSuggestionIdentity(kept, c, facts) && (kept.do !== "test" || c.do !== "test" || kept.test === c.test);
+  const matchRow = (row: SuggestionRow): Change | undefined => {
+    const kept = KeptChangeSchema.parse(JSON.parse(row.what));
+    return sourceChangesOf(row, source, kept, holds).find(matches);
+  };
   const old = createHash("sha256").update(JSON.stringify([source, c.do, c.kind, careerNodeKey(c.kind, c.name), c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null])).digest("hex");
   for (const print of new Set([fingerprint(s), old])) {
     const row = db.prepare("SELECT * FROM suggestions WHERE fingerprint = ?").get(print) as SuggestionRow | undefined;
     if (!row) continue;
-    const kept = KeptChangeSchema.parse(JSON.parse(row.what));
-    if (matches(kept)) return row;
-    if (sourcesOf(row, kept).some((entry) => entry.source === source && entry.change && matches(entry.change))) return row;
+    const matched = matchRow(row);
+    if (matched) return { row, kept: matched };
   }
   const bySource = db
     .prepare("SELECT * FROM suggestions WHERE sources <> '[]' AND EXISTS (SELECT 1 FROM json_each(sources) WHERE json_extract(value, '$.source') = ?)")
     .all(source) as unknown as SuggestionRow[];
   for (const row of bySource) {
-    const kept = KeptChangeSchema.parse(JSON.parse(row.what));
-    if (matches(kept) || sourcesOf(row, kept).some((entry) => entry.source === source && entry.change && matches(entry.change))) return row;
+    const matched = matchRow(row);
+    if (matched) return { row, kept: matched };
   }
   return undefined;
 }
@@ -656,7 +707,8 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   }
   if (refusedAcross(db, change, refusals, s.source.trim())) return "seen";
   if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
-  if (!passageHolds(db, s.source, passage, opts.batch?.holds, opts.batch)) return "refused";
+  const holds = opts.batch?.holds ?? sourceHolds(db);
+  if (!passageHolds(db, s.source, passage, holds, opts.batch)) return "refused";
   if (change.do === "fact" && change.kind === "certification") {
     if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new QuestionError("Certificate earned date must not be after its expiry date");
     const rows = opts.batch?.certificates.get(certificateNameKey(change.name)) ?? (opts.batch ? [] : db.prepare("SELECT * FROM suggestions WHERE json_extract(what, '$.kind') = 'certification' ORDER BY id").all() as unknown as SuggestionRow[]);
@@ -696,17 +748,16 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     const row=db.prepare("SELECT * FROM suggestions WHERE id=?").get(made.lastInsertRowid) as SuggestionRow;
     allRows.push(row); batch.waves.set(key,allRows); opts.touched?.add(row.id); return "added";
   }
-  const before = askedBefore(db, { source: s.source, change }, refusals.facts);
+  const before = askedBefore(db, { source: s.source, change }, refusals.facts, holds);
   // A no on a fact covers a reworded summary too (D23); other kinds of change compare their own words.
   if (before) {
-    if (before.state !== "no") return "seen";
-    const kept = KeptChangeSchema.parse(JSON.parse(before.what));
+    if (before.row.state !== "no") return "seen";
+    const kept = before.kept;
     if (JSON.stringify(kept) === JSON.stringify(change)) return "seen";
     if (kept.do === "fact" && change.do === "fact" && sameFactExceptSummary(kept, change, refusals.facts)) return "seen";
   }
   // A waiting scoped row without an employer gains it when only one waiting row can be meant (D23).
-  if (change.do === "fact" && SCOPED.has(change.kind) && change.employer) {
-    const holds = opts.batch?.holds ?? sourceHolds(db);
+  if (change.do === "fact" && SCOPED.has(change.kind) && change.employer && holds(s.source.trim()) === null) {
     const scopedKey = `${change.kind}:${careerNodeKey(change.kind, change.name)}`;
     let scopedRows: SuggestionRow[];
     if (opts.batch) {
@@ -760,6 +811,12 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
       const samePassage = existingSources.find((entry) => entry.source === incomingSource.source && entry.passage === incomingSource.passage);
       if (samePassage) {
         samePassage.place = samePassage.place ?? incomingSource.place;
+        samePassage.change =
+          existingSources.length === 1
+            ? nextChange
+            : samePassage.change?.do === "fact"
+              ? { ...samePassage.change, employer: change.employer }
+              : nextChange;
       } else {
         existingSources.push(incomingSource);
       }
@@ -772,7 +829,18 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
       return "seen";
     }
   }
-  const print = before ? createHash("sha256").update(JSON.stringify([fingerprint({ source: s.source, change }), change])).digest("hex") : fingerprint({ source: s.source, change });
+  const basePrint = fingerprint({ source: s.source, change });
+  const partialCollision =
+    !before &&
+    Boolean(
+      db
+        .prepare("SELECT 1 FROM suggestions WHERE fingerprint = ? AND state = 'no' AND json_extract(undo, '$.refusal.said') IS NOT NULL")
+        .get(basePrint),
+    );
+  const print =
+    before || partialCollision
+      ? createHash("sha256").update(JSON.stringify([basePrint, change])).digest("hex")
+      : basePrint;
   const now = opts.now ?? new Date().toISOString();
   const serializedWhat = JSON.stringify(change);
   const added = db
