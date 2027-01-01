@@ -426,6 +426,33 @@ async function behaviour() {
       say(hiddenBehindBar === 0 && stops > 10, `390px keyboard focus: ${stops} stops, none behind bottom bar (${hiddenBehindBar})`);
       return p;
     },
+
+    async copyModeConsistent() {
+      for (const [label, file] of [
+        ["Waiting copy", "waiting"],
+        ["Opened page copy", "page"],
+        ["Home copy", "home"],
+      ]) {
+        const p = await open(file, "state=copy", {});
+        const res = await p.evaluate(() => {
+          const writes = document.querySelectorAll(
+            'input[type="checkbox"], [data-card-yes], [data-pick-val], [data-dont-know], [data-later], [data-open-other]'
+          ).length;
+          const ownLinks = [...document.querySelectorAll('a[href="#/own"]')].filter((a) =>
+            /Make it my own/i.test(a.textContent ?? "")
+          ).length;
+          const noticeMatches = (document.querySelector("main")?.textContent ?? "").match(/copy of what GigRadar holds/gi) ?? [];
+          const footers = document.querySelectorAll(".jc-foot, .qb-copy-note").length;
+          const papers = document.querySelectorAll("[data-qpaper], .pg-sb").length;
+          return { writes, ownLinks, notices: noticeMatches.length, footers, papers };
+        });
+        say(
+          res.writes === 0 && res.ownLinks === 1 && res.notices === 1 && res.footers === 0 && res.papers > 0,
+          `${label}: 0 write buttons, 1 banner with "Make it my own", no repeated card/question copy notices, sources openable (${res.papers})`
+        );
+        await p.context().close();
+      }
+    },
   };
 
   await pool(Object.keys(jobs), async (k) => {

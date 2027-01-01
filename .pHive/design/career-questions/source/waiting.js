@@ -32,12 +32,14 @@
           <p class="wait-sub">${esc(countText)}</p>
         </div>
       </div>
-      ${copy ? '<p class="wait-copy">It is a copy of what GigRadar holds. You can open every source here; saying yes waits until your twin holds its own records.</p>' : ""}
+      ${copy ? '<p class="wait-copy">It is a copy of what GigRadar holds. You can open every source here; saying yes waits until your twin holds its own records. <a class="lk" href="#/own">Make it my own</a></p>' : ""}
       <nav class="wait-tabs" aria-label="Waiting sections">
         <a class="tab" href="waiting.html" aria-current="page">Career cards</a>
         <a class="tab" href="#/waiting-other">Other waiting</a>
       </nav>`;
-    h.querySelector('a[href="#/waiting-other"]')?.addEventListener("click", (e) => e.preventDefault());
+    h.addEventListener("click", (e) => {
+      if (e.target.closest('a[href^="#/"]')) e.preventDefault();
+    });
     return h;
   }
 

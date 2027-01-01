@@ -112,4 +112,4 @@ Every colour comes from `web/src/tokens.css`. All 29 pairs pass WCAG 2.2 AA (`4.
 ## What did not run
 
 - Frame0 is not installed (`*.f0` files not generated; standalone HTML + PNG exports used).
-- Real screen readers (VoiceOver, NVDA, JAWS), physical phone hardware, Safari/Firefox, real Windows High Contrast OS mode, and human usability testing were not run; automated checks covered headless Chromium at `320`, `390`, `1100`, `1280`, `1440`, `200%` text, WCAG 1.4.12 text spacing, Chromium `forced-colors: active`, `prefers-reduced-motion: reduce`, and `axe-core` WCAG 2.1/2.2 AA (`302` checks, `0` violations).
+- Real screen readers (VoiceOver, NVDA, JAWS), physical phone hardware, Safari/Firefox, real Windows High Contrast OS mode, and human usability testing were not run; automated checks covered headless Chromium at `320`, `390`, `1100`, `1280`, `1440`, `200%` text, WCAG 1.4.12 text spacing, Chromium `forced-colors: active`, `prefers-reduced-motion: reduce`, and `axe-core` WCAG 2.1/2.2 AA (`305` checks, `0` violations).

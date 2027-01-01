@@ -19,7 +19,7 @@ Target: WCAG 2.1 AA, plus 2.2 AA where named. A design-level pass checked in Chr
 
 ## The block "Which one is right?" (all three places)
 12. One component serves three places: on the job card, under the head of an opened page, and on Home.
-13. Container width controls layout (`@container q (min-width: 40rem)`): both sides stand beside each other at 1440 on cards and opened pages, and stack one below the other at 390 and inside Home's 380 px column.
+13. Container width controls layout (`@container q (min-width: 38rem)`): both sides stand beside each other at 1440 on cards and opened pages, and stack one below the other at 390 and inside Home's 380 px column.
 14. **Neither side is preselected.** No radio is checked by default, no side carries mustard fill or a stronger border beforehand, and the source count (`"1 source says so"`, `"2 sources say so"`) is plain soft text, never a badge or recommendation.
 15. Each side shows in reading order:
     - its proposed value (bold)

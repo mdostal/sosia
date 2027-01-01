@@ -141,9 +141,7 @@ globalThis.Question = (() => {
         .join("");
 
       let controls = "";
-      if (o.copy) {
-        controls = `<p class="qb-copy-note">This twin is a copy of what GigRadar holds, so you can open every source here and answer nothing.</p>`;
-      } else {
+      if (!o.copy) {
         const mainBtns = [
           ...q.sides.map((s) => `<button type="button" class="btn mo-press" data-pick-val="${esc(s.value)}">${esc(s.button)}</button>`),
           ...(q.extraChoices ?? []).map((c) => `<button type="button" class="btn mo-press" data-pick-val="${esc(c.button)}">${esc(c.button)}</button>`),

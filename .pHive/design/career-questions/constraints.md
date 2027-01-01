@@ -13,7 +13,7 @@ The notes of [career-marks](../career-marks/constraints.md), [career-years](../c
 | --- | --- |
 | Undisputed lines on a card | Every undisputed line starts ticked, including one with a single source (D64). A single-source line says `"one source so far"` in soft words beside the claim |
 | Disputed lines on a card | Never have a tick. The block `"Which one is right?"` (or `"Did you use it there?"` / `"Are these the same?"` / `"Which stay?"`) stands directly in place of the tick, inside the card |
-| Two sides of a question | Side by side from `40rem` of the block's own width (`1440` desktop), stacked below `40rem` (`390` phone and Home's `380px` right column). Neither side is preselected |
+| Two sides of a question | Side by side from `38rem` of the block's own width (`1440` desktop), stacked below `38rem` (`390` phone and Home's `380px` right column). Neither side is preselected |
 | Source count on a side | Stated plainly (`"1 source says so"`, `"2 sources say so"`), never bolded as a winner or pre-chosen |
 | Answer buttons | Every question offers its side choices (plain buttons — never mustard beforehand so neither side looks pre-picked), `"Something else"` where a custom value makes sense (a year is enough), `"Both, they were two jobs"` for one-or-two-jobs questions, `"I don't know"`, and `"Later"` |
 | `"Developer"` and `"Senior software developer"` (D84) | One ticked line (`Senior software developer`), NOT a question; both wordings are shown under its sources (`Also written as: Developer`) |

@@ -736,7 +736,9 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
 .wait-banner:focus:not(:focus-visible){outline:none}
 .wait-banner p+p{margin-top:4px}
 .wait-banner .lk{min-height:44px;margin-right:16px}
-.wait-copy{padding:10px 14px;border-left:4px solid var(--edge);background:var(--lift);margin-bottom:18px;max-width:80ch}
+.wait-copy{padding:10px 14px;border-left:4px solid var(--edge);background:var(--lift);margin:12px 0 18px;max-width:80ch}
+.wait-copy .lk{display:inline-block;min-height:24px;line-height:24px;white-space:normal}
+@media(max-width:1099px),(pointer:coarse){.wait-copy .lk{display:inline-flex;min-height:44px}}
 
 /* ---- Three done & Nothing to ask ---- */
 .wait-end{padding:20px 22px;background:var(--lift);border:1.5px solid var(--edge);border-radius:var(--radius-large);max-width:52rem}
@@ -856,9 +858,6 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
 .qb-other input[type="text"]{flex:1 1 12rem;min-width:0;min-height:44px;padding:8px 12px;border:1.5px solid var(--edge);border-radius:var(--radius-small);background:var(--lift);color:var(--ink);font:400 var(--text-sm)/1.3 var(--font-body)}
 .qb-other-err{margin-top:6px!important;font-size:var(--text-xs);font-weight:700;color:var(--stopped)}
 
-/* Question answered inline inside a card/page/Home */
-.qb-copy-note{margin-top:10px!important;padding-top:8px;border-top:1px dashed var(--edge);font-size:var(--text-xs);color:var(--soft)}
-
 /* ---- Home screen question block ("Your sources disagree") ---- */
 .home-q-wrap{display:grid;gap:14px}
 .home-q-head{margin-bottom:2px}
@@ -878,6 +877,7 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
 /* ---- Narrow screens & 200% text ---- */
 @media(max-width:760px){
   .jc-foot{flex-direction:column;align-items:stretch}
+  .jc-foot-info{flex:0 0 auto}
   .jc-foot-act .btn{width:100%}
   .qb{padding:12px}
   .qb-side{padding:10px 12px}
@@ -898,7 +898,7 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
   .qb,.qb-side,.jc-join-you,.jc-join-twin,.jc-quiet,.jc-err,.jc-parts,.jc-new,.wait-end,.wait-nothing,.wait-banner,.tl-lead{border:1.5px solid CanvasText;background:Canvas;color:CanvasText}
   .jc-bar-track{border-color:CanvasText;background:Canvas}
   .jc-bar-fill{background:Highlight}
-  .qb-q mark{background:Canvas;color:CanvasText;text-decoration-color:CanvasText}
+  .qb mark{background:Canvas;color:CanvasText;text-decoration-color:CanvasText}
   .jc-join-tick{stroke:CanvasText}
 }
 
@@ -2677,9 +2677,7 @@ globalThis.Question = (() => {
         .join("");
 
       let controls = "";
-      if (o.copy) {
-        controls = `<p class="qb-copy-note">This twin is a copy of what GigRadar holds, so you can open every source here and answer nothing.</p>`;
-      } else {
+      if (!o.copy) {
         const mainBtns = [
           ...q.sides.map((s) => `<button type="button" class="btn mo-press" data-pick-val="${esc(s.value)}">${esc(s.button)}</button>`),
           ...(q.extraChoices ?? []).map((c) => `<button type="button" class="btn mo-press" data-pick-val="${esc(c.button)}">${esc(c.button)}</button>`),
@@ -3144,9 +3142,7 @@ globalThis.JobCard = (() => {
     }
 
     function footerHtml() {
-      if (o.copy) {
-        return `<div class="jc-foot"><div class="jc-foot-info"><p class="pg-when">This twin is a copy of what GigRadar holds. You can open every source here; saying yes waits until your twin holds its own records.</p></div></div>`;
-      }
+      if (o.copy) return "";
       if (cardState === "parts-running") {
         const pct = Math.round((partsSaved / totalLines) * 100);
         return `<div class="jc-parts" id="${cid}-yes" tabindex="-1" role="status">
@@ -3262,7 +3258,7 @@ globalThis.JobCard = (() => {
           ? `<nav class="pg-jump" aria-label="Parts of this card"><span class="pg-when" aria-hidden="true">On this card</span>${spec.blocks
               .filter((b) => b.lines.length)
               .map((b) => `<a class="lk${b.id === "projects" ? "" : " less"}" href="#${cid}-${b.id}" data-jump="${cid}-${b.id}">${esc(b.title)}</a>`)
-              .join("")}<a class="lk" href="#${cid}-src" data-jump="${cid}-src">Where it is written</a><a class="lk" href="#${cid}-yes" data-jump="${cid}-yes">Your yes</a></nav>`
+              .join("")}<a class="lk" href="#${cid}-src" data-jump="${cid}-src">Where it is written</a>${o.copy ? "" : `<a class="lk" href="#${cid}-yes" data-jump="${cid}-yes">Your yes</a>`}</nav>`
           : "";
 
       const head = `<div class="pg-top">${ctx}<div class="hd"><div class="pg-hl"><div class="ex-head"><h2 id="${cid}-h" tabindex="-1" aria-describedby="${cid}-when ${cid}-sure">${esc(spec.title)}</h2><p id="${cid}-when">${esc(spec.when)}</p><p id="${cid}-sure">${summaryCountsHtml()}</p></div></div></div></div>`;

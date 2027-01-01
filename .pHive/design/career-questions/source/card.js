@@ -223,9 +223,7 @@ globalThis.JobCard = (() => {
     }
 
     function footerHtml() {
-      if (o.copy) {
-        return `<div class="jc-foot"><div class="jc-foot-info"><p class="pg-when">This twin is a copy of what GigRadar holds. You can open every source here; saying yes waits until your twin holds its own records.</p></div></div>`;
-      }
+      if (o.copy) return "";
       if (cardState === "parts-running") {
         const pct = Math.round((partsSaved / totalLines) * 100);
         return `<div class="jc-parts" id="${cid}-yes" tabindex="-1" role="status">
@@ -341,7 +339,7 @@ globalThis.JobCard = (() => {
           ? `<nav class="pg-jump" aria-label="Parts of this card"><span class="pg-when" aria-hidden="true">On this card</span>${spec.blocks
               .filter((b) => b.lines.length)
               .map((b) => `<a class="lk${b.id === "projects" ? "" : " less"}" href="#${cid}-${b.id}" data-jump="${cid}-${b.id}">${esc(b.title)}</a>`)
-              .join("")}<a class="lk" href="#${cid}-src" data-jump="${cid}-src">Where it is written</a><a class="lk" href="#${cid}-yes" data-jump="${cid}-yes">Your yes</a></nav>`
+              .join("")}<a class="lk" href="#${cid}-src" data-jump="${cid}-src">Where it is written</a>${o.copy ? "" : `<a class="lk" href="#${cid}-yes" data-jump="${cid}-yes">Your yes</a>`}</nav>`
           : "";
 
       const head = `<div class="pg-top">${ctx}<div class="hd"><div class="pg-hl"><div class="ex-head"><h2 id="${cid}-h" tabindex="-1" aria-describedby="${cid}-when ${cid}-sure">${esc(spec.title)}</h2><p id="${cid}-when">${esc(spec.when)}</p><p id="${cid}-sure">${summaryCountsHtml()}</p></div></div></div></div>`;

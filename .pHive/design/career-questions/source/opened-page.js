@@ -30,7 +30,10 @@
   const head = document.createElement("div");
   head.innerHTML = `<p class="pg-when" style="margin-bottom:6px"><a class="lk" href="timeline.html">Timeline</a> / Larkspur Maps</p>
     <h1>Larkspur Maps</h1>
-    ${isCopy ? '<p class="wait-copy">It is a copy of what GigRadar holds. You can open every source here; answering waits until your twin holds its own records.</p>' : ""}`;
+    ${isCopy ? '<p class="wait-copy">It is a copy of what GigRadar holds. You can open every source here; answering waits until your twin holds its own records. <a class="lk" href="#/own">Make it my own</a></p>' : ""}`;
+  head.addEventListener("click", (e) => {
+    if (e.target.closest('a[href^="#/"]')) e.preventDefault();
+  });
   root.append(head);
 
   const shell = document.createElement("section");

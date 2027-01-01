@@ -56,4 +56,4 @@ Builds on [accessibility-constraints.md](accessibility-constraints.md) and `../c
 31. Hover/focus across lines and sources on a card: `claim-link` behaves identically to `career-page`.
 32. Open `"Something else"`, press Escape: closes instantly, focus returns to `"Something else"`.
 33. Open a paper from inside a question: `mo-source` plays without shifting the question or card width.
-34. Resize across `40rem` (`1440` <-> `390`): question sides reflow cleanly between 2 columns and 1 column with 0 replayed fades.
+34. Resize across `38rem` (`1440` <-> `390`): question sides reflow cleanly between 2 columns and 1 column with 0 replayed fades.
