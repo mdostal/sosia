@@ -33,7 +33,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "reading"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -652,6 +652,100 @@ if (scenario === "auto-many") {
     await runAuto(home, { level: "careful", open: true });
   }
   setAuto(home, { enabled: false }, { open: true });
+}
+
+if (scenario === "auto-switch") {
+  createTwin(twinDbPath(home), "own").close();
+  const d1 = addDocument(home, {
+    name: "harbour-cv.pdf",
+    text: [
+      "Curriculum Vitae — Rowan Halstead, marine joiner.",
+      "Lead boatbuilder at Kestrel Boats from 2020 to 2023.",
+      "Spar lamination project at Kestrel Boats from 2021 to 2022.",
+      "Hull carpenter at Tidewater Yard from 2017 to 2020.",
+      "Marine joinery across wooden coastal vessels.",
+      "Junior shipwright at North Pier Works from 2015 to 2017.",
+      "Apprentice joiner at Old Quay Mill from 2013 to 2015.",
+    ].join("\n"),
+  });
+  const d2 = addDocument(home, {
+    name: "slipway-log.txt",
+    text: [
+      "Workshop reference letters and drydock commission register.",
+      "Role confirmed: Lead boatbuilder at Kestrel Boats (2020-2023).",
+      "Project record: Spar lamination at Kestrel Boats (2021-2022).",
+      "Earlier yard role: Hull carpenter at Tidewater Yard (2017-2020).",
+      "Craft skill: Marine joinery verified during refits.",
+    ].join("\n"),
+  });
+  const h1 = addDocument(home, { name: "held-private-1.txt", text: "Private note mentioning SecretHarbourNote at Secret Dock." });
+  const h2 = addDocument(home, { name: "held-private-2.txt", text: "Second private note repeating SecretHarbourNote at Secret Dock." });
+
+  // 4 careful-eligible lines (2 sources agree).
+  suggest(home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "role", name: "Lead boatbuilder", employer: "Kestrel Boats", from: "2020", to: "2023" }, passage: "Lead boatbuilder at Kestrel Boats from 2020 to 2023.", place: "line 2" });
+  suggest(home, { source: `${d2.link}#line=2`, change: { do: "fact", kind: "role", name: "Lead boatbuilder", employer: "Kestrel Boats", from: "2020", to: "2023" }, passage: "Role confirmed: Lead boatbuilder at Kestrel Boats (2020-2023).", place: "line 2" });
+  suggest(home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "project", name: "Spar lamination", employer: "Kestrel Boats", from: "2021", to: "2022" }, passage: "Spar lamination project at Kestrel Boats from 2021 to 2022.", place: "line 3" });
+  suggest(home, { source: `${d2.link}#line=3`, change: { do: "fact", kind: "project", name: "Spar lamination", employer: "Kestrel Boats", from: "2021", to: "2022" }, passage: "Project record: Spar lamination at Kestrel Boats (2021-2022).", place: "line 3" });
+  suggest(home, { source: `${d1.link}#line=4`, change: { do: "fact", kind: "role", name: "Hull carpenter", employer: "Tidewater Yard", from: "2017", to: "2020" }, passage: "Hull carpenter at Tidewater Yard from 2017 to 2020.", place: "line 4" });
+  suggest(home, { source: `${d2.link}#line=4`, change: { do: "fact", kind: "role", name: "Hull carpenter", employer: "Tidewater Yard", from: "2017", to: "2020" }, passage: "Earlier yard role: Hull carpenter at Tidewater Yard (2017-2020).", place: "line 4" });
+  suggest(home, { source: `${d1.link}#line=5`, change: { do: "fact", kind: "skill", name: "Marine joinery" }, passage: "Marine joinery across wooden coastal vessels.", place: "line 5" });
+  suggest(home, { source: `${d2.link}#line=5`, change: { do: "fact", kind: "skill", name: "Marine joinery" }, passage: "Craft skill: Marine joinery verified during refits.", place: "line 5" });
+
+  // 2 wide-only lines (1 source, naming employer, role, and years).
+  suggest(home, { source: `${d1.link}#line=6`, change: { do: "fact", kind: "role", name: "Junior shipwright", employer: "North Pier Works", from: "2015", to: "2017" }, passage: "Junior shipwright at North Pier Works from 2015 to 2017.", place: "line 6" });
+  suggest(home, { source: `${d1.link}#line=7`, change: { do: "fact", kind: "role", name: "Apprentice joiner", employer: "Old Quay Mill", from: "2013", to: "2015" }, passage: "Apprentice joiner at Old Quay Mill from 2013 to 2015.", place: "line 7" });
+
+  // 1 held multi-source line that must NEVER show in examples or counts.
+  suggest(home, { source: `${h1.link}#line=1`, change: { do: "fact", kind: "role", name: "SecretHarbourNote", employer: "Secret Dock", from: "2022", to: "2024" }, passage: "Private note mentioning SecretHarbourNote at Secret Dock.", place: "line 1" });
+  suggest(home, { source: `${h2.link}#line=1`, change: { do: "fact", kind: "role", name: "SecretHarbourNote", employer: "Secret Dock", from: "2022", to: "2024" }, passage: "Second private note repeating SecretHarbourNote at Secret Dock.", place: "line 1" });
+  holdPaper(home, h1.id);
+  holdPaper(home, h2.id);
+}
+
+if (scenario === "auto-notice") {
+  createTwin(twinDbPath(home), "own").close();
+  const d1 = addDocument(home, {
+    name: "cv-2026.pdf",
+    text: [
+      "Curriculum Vitae — Rowan Halstead, wooden craft specialist.",
+      "Kestrel Boats",
+      "Lead boatbuilder at Kestrel Boats 2020-2023.",
+      "Spar lamination project at Kestrel Boats 2021-2022.",
+      "Tidewater Yard",
+      "Hull carpenter at Tidewater Yard 2017-2020.",
+      "Marine joinery in coastal boatyards.",
+    ].join("\n"),
+  });
+  const d2 = addDocument(home, {
+    name: "workshop-diary.txt",
+    text: [
+      "Personal logbook of refits and yard notes.",
+      "Company record: Kestrel Boats.",
+      "Position held: Lead boatbuilder (2020 to 2023) with Kestrel Boats.",
+      "Commission completed: Spar lamination (2021 to 2022) for Kestrel Boats.",
+      "Earlier yard: Tidewater Yard.",
+      "Position held: Hull carpenter (2017 to 2020) with Tidewater Yard.",
+      "Verified craft: Marine joinery.",
+    ].join("\n"),
+  });
+  suggest(home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "employer", name: "Kestrel Boats" }, passage: "Kestrel Boats", place: "line 2" });
+  suggest(home, { source: `${d2.link}#line=2`, change: { do: "fact", kind: "employer", name: "Kestrel Boats" }, passage: "Company record: Kestrel Boats.", place: "line 2" });
+  suggest(home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Lead boatbuilder", employer: "Kestrel Boats", from: "2020", to: "2023" }, passage: "Lead boatbuilder at Kestrel Boats 2020-2023.", place: "line 3" });
+  suggest(home, { source: `${d2.link}#line=3`, change: { do: "fact", kind: "role", name: "Lead boatbuilder", employer: "Kestrel Boats", from: "2020", to: "2023" }, passage: "Position held: Lead boatbuilder (2020 to 2023) with Kestrel Boats.", place: "line 3" });
+  suggest(home, { source: `${d1.link}#line=4`, change: { do: "fact", kind: "project", name: "Spar lamination", employer: "Kestrel Boats", from: "2021", to: "2022" }, passage: "Spar lamination project at Kestrel Boats 2021-2022.", place: "line 4" });
+  suggest(home, { source: `${d2.link}#line=4`, change: { do: "fact", kind: "project", name: "Spar lamination", employer: "Kestrel Boats", from: "2021", to: "2022" }, passage: "Commission completed: Spar lamination (2021 to 2022) for Kestrel Boats.", place: "line 4" });
+  suggest(home, { source: `${d1.link}#line=5`, change: { do: "fact", kind: "employer", name: "Tidewater Yard" }, passage: "Tidewater Yard", place: "line 5" });
+  suggest(home, { source: `${d2.link}#line=5`, change: { do: "fact", kind: "employer", name: "Tidewater Yard" }, passage: "Earlier yard: Tidewater Yard.", place: "line 5" });
+  suggest(home, { source: `${d1.link}#line=6`, change: { do: "fact", kind: "role", name: "Hull carpenter", employer: "Tidewater Yard", from: "2017", to: "2020" }, passage: "Hull carpenter at Tidewater Yard 2017-2020.", place: "line 6" });
+  suggest(home, { source: `${d2.link}#line=6`, change: { do: "fact", kind: "role", name: "Hull carpenter", employer: "Tidewater Yard", from: "2017", to: "2020" }, passage: "Position held: Hull carpenter (2017 to 2020) with Tidewater Yard.", place: "line 6" });
+  suggest(home, { source: `${d1.link}#line=7`, change: { do: "fact", kind: "skill", name: "Marine joinery" }, passage: "Marine joinery in coastal boatyards.", place: "line 7" });
+  suggest(home, { source: `${d2.link}#line=7`, change: { do: "fact", kind: "skill", name: "Marine joinery" }, passage: "Verified craft: Marine joinery.", place: "line 7" });
+  await runAuto(home, { level: "careful", open: true });
+  // Owner confirms Lead boatbuilder so Undo all from Home notice shows 1 stayed + why.
+  const db = new DatabaseSync(twinDbPath(home));
+  const lead = db.prepare("SELECT id FROM career_nodes WHERE kind = 'role' AND name = 'Lead boatbuilder'").get() as { id: number } | undefined;
+  if (lead) sayYes(db, lead.id);
+  db.close();
 }
 
 // "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.

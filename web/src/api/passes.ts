@@ -38,6 +38,20 @@ export interface AutoPass {
   stopped: boolean;
 }
 
+export interface AutoSetResult extends AutoSettings {
+  /** Present when turning the switch on ran a pass. */
+  pass?: AutoPass;
+  /** Present when the setting was persisted, the pass failed, and the setting could not be reverted. */
+  runError?: string;
+}
+
+export interface AutoNoticeInfo {
+  /** First pass that took lines in. */
+  pass: number;
+  /** Number of lines taken in during that pass. */
+  taken: number;
+}
+
 /** Which lines of the log: one, those at an employer on file (optionally within one pass), those of one pass, or all. */
 export type AutoWhich = { line: number } | { job: number; pass?: number } | { pass: number } | { all: true };
 
@@ -151,4 +165,6 @@ export interface AutoLog extends AutoSettings {
   totalPasses: number;
   /** ISO timestamp when automatic acceptance was turned off, or null. */
   offSince: string | null;
+  /** First-time Home notice for the first pass that took lines in, or null once answered (or on a copy). */
+  notice: AutoNoticeInfo | null;
 }

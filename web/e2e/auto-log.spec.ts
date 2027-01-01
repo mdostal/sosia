@@ -24,7 +24,7 @@ test("empty state (none): quiet message with Settings link and zero axe violatio
   await openAutoTab(page);
   await expect(page.getByRole("heading", { level: 2, name: "Nothing taken in yet" })).toBeVisible();
   await expect(page.getByText("Nothing taken in yet. It starts after your papers are read.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Automatic acceptance in Settings" })).toHaveAttribute("href", "#/settings");
+  await expect(page.getByRole("link", { name: "Automatic acceptance in Settings" })).toHaveAttribute("href", "#/settings#automatic");
   // No badge on Taken in automatically tab; never says "round".
   await expect(page.getByRole("tab", { name: "Taken in automatically" })).toHaveText("Taken in automatically");
   expect(await page.locator("#panel-auto").textContent()).not.toMatch(/\bround\b/i);

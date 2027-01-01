@@ -49,7 +49,7 @@ node src/cli.ts load /path/to/old-papers --leave-out private          # stop it 
 node src/cli.ts read --look      # how many questions that is for your model (work papers first, longest of each close family); sends nothing
 node src/cli.ts read --max 10    # ten papers, work papers and longest of each family first; what it finds waits for your yes
 node src/cli.ts auto look        # what automatic acceptance would take in; stores nothing
-node src/cli.ts auto on | run | undo --all   # not yet: automatic acceptance opens with its screen
+node src/cli.ts auto on | off | run | undo --all   # on by default at careful; nothing counts as your yes
 ```
 
 The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
@@ -198,6 +198,8 @@ sosia repo list
 Nothing becomes true in your twin without your yes. A program may suggest a fact, a level, or a source that says yes or no to a skill (`twin_suggest` over `sosia mcp`), always with the words it read and where. A suggestion changes no answer until you decide it, and the same suggestion never comes back after a no.
 
 **Waiting** in the window has two tabs: **For you** and **Taken in automatically**. **For you** shows waiting work as **job cards** — grouped by employer, certificate giver, or **No employer named**, up to three cards at a time, with numbered sources in the margin that open the paper at its line. Undisputed lines start ticked (leaving a line unticked keeps it waiting, never a no), disputed lines ask inline with **Which one is right?**, and one **Yes** saves the ticked lines on a card (with **Undo** until you leave the page). Pressing a `?` bar on **Timeline** opens its source and leads straight to its job card. **Taken in automatically** (`#/waiting?tab=auto`) is the log of every automatic pass, grouped by pass and by job, where every line opens its sources and stays undoable — one line, one job, one pass, or all of them, with **Take it in again** to restore an undo (except lines whose source was held, forgotten, refused, or narrowed to one source). On a mirror the log opens read-only with no buttons.
+
+**Automatic acceptance** (**Settings → Take in automatically**, `#/settings#automatic`, or `sosia auto`) is on by default at **Careful**: after reading your papers or when turned back on, Sosia takes in waiting lines where at least two distinct sources agree and none disagrees, while leaving open dates open and held papers untouched. **Wide** also takes undisputed single-source lines that name the employer and the item; choosing **Wide** previews how many more lines it would take with three real examples before taking anything. Nothing taken in automatically counts as your yes — every line carries the half-square mark and stays undoable in **Taken in automatically**. After the first pass takes lines in, **Home** shows a one-time notice with **Look**, **Undo all**, and **Turn off**. Turning automatic acceptance off in Settings (or `sosia auto off`) stops new passes immediately and keeps your choice across upgrades, while leaving what was already taken in undoable in the log.
 
 Other waiting suggestions (plain skills, levels, tests and evidence) stand below beside their words; **Where it comes from** opens each source. Each one has its own buttons:
 

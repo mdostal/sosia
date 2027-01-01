@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { autoLog, type AutoLevel, lookAuto, nameOfAccept, PASSES_OPEN, runAuto, setAuto, takeAgain, undoAuto } from "../auto-accept.ts";
+import { answerAutoNotice, autoLog, type AutoLevel, autoSettings, lookAuto, nameOfAccept, PASSES_OPEN, runAuto, setAuto, takeAgain, undoAuto } from "../auto-accept.ts";
 import { careerCards } from "../career-cards.ts";
 import { openChoices, setPieceSeen } from "../choices.ts";
 import { forget } from "../forget.ts";
@@ -62,8 +62,8 @@ const everything = () => read((db) => Object.fromEntries((db.prepare("SELECT nam
   .map(({ name }) => [name, (db.prepare(`SELECT * FROM "${name}"`).all() as Array<Record<string, unknown>>).map((row) => JSON.stringify(row)).sort()])));
 
 describe("what a pass takes in", () => {
-  it("keeps PASSES_OPEN false while running with open: true, taking Marlo Quill's job at Gullwing Ferries as taken_in with ids only and no lessons file", async () => {
-    expect(PASSES_OPEN).toBe(false);
+  it("has PASSES_OPEN true and takes Marlo Quill's job at Gullwing Ferries as taken_in with ids only and no lessons file", async () => {
+    expect(PASSES_OPEN).toBe(true);
     paper("one-ferries", { name: "Deck Officer", employer: "Gullwing Ferries", from: "2020", to: "2022" }, "Marlo Quill was Deck Officer at Gullwing Ferries from 2020 to 2022.");
     paper("two-ferries", { name: "Deck Officer", employer: "Gullwing Ferries", from: "2020", to: "2022" }, "Reference for Marlo Quill: Deck Officer at Gullwing Ferries (2020-2022).");
     expect(await run("careful")).toMatchObject({ taken: 1, stopped: false, level: "careful" });
@@ -353,7 +353,7 @@ describe("the log and nameOfAccept", () => {
     const [a, b] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "test", version: "0" });
     await Promise.all([buildServer(home).connect(a), client.connect(b)]);
     const { content } = await client.callTool({ name: "twin_auto_look", arguments: {} }) as { content: Array<{ text: string }> };
-    expect(JSON.parse(content[0]!.text)).toMatchObject({ enabled: false, open: false, counts: { take: 1 } });
+    expect(JSON.parse(content[0]!.text)).toMatchObject({ enabled: true, open: true, counts: { take: 1 } });
     expect(content[0]!.text).not.toMatch(/Glaze|Quill/);
     await client.close();
   });
@@ -593,4 +593,73 @@ describe("many lines", () => {
       clearInterval(beat);
     }
   }, 240_000);
+});
+
+describe("switch defaults, legacy values, and first-time notice (rt-28b)", () => {
+  it("defaults to on at careful when nothing was chosen, and reads old literal on/off as not chosen", () => {
+    expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: true, level: "careful" });
+
+    for (const legacy of ["on", "off"]) {
+      write(home, (db) => {
+        setMeta(db, "auto_enabled", legacy);
+        setMeta(db, "auto_level", "wide");
+      });
+      expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: true, level: "careful" });
+    }
+
+    // Choosing wide after a legacy value saves it and keeps the switch on.
+    expect(setAuto(home, { level: "wide" }, OPEN)).toEqual({ enabled: true, level: "wide" });
+    expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: true, level: "wide" });
+
+    // An explicit owner choice of off stays off.
+    expect(setAuto(home, { enabled: false }, { ...OPEN, now: NOW })).toEqual({ enabled: false, level: "wide" });
+    expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: false, level: "wide" });
+    expect(read((db) => autoLog(db, OPEN).offSince)).toBe(NOW);
+  });
+
+  it("resets stale legacy auto_level=wide to careful when setAuto toggles enabled without an explicit level", async () => {
+    // Seed a single-source line eligible only under wide.
+    paper("solo", { name: "Dock Master", employer: "Quill Kilns", from: "2020", to: "2022" }, "Dock Master at Quill Kilns from 2020 to 2022.");
+
+    for (const legacy of ["off", "on"]) {
+      write(home, (db) => {
+        setMeta(db, "auto_enabled", legacy);
+        setMeta(db, "auto_level", "wide");
+      });
+      expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: true, level: "careful" });
+
+      // Toggling off without specifying level must clear stale legacy auto_level="wide" to "careful".
+      expect(setAuto(home, { enabled: false }, { ...OPEN, now: NOW })).toEqual({ enabled: false, level: "careful" });
+      expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: false, level: "careful" });
+
+      // Turning back on without specifying level stays at careful and runs at careful (0 wide-only lines taken).
+      expect(setAuto(home, { enabled: true }, { ...OPEN, now: NOW })).toEqual({ enabled: true, level: "careful" });
+      expect(read((db) => autoSettings(db, OPEN))).toEqual({ enabled: true, level: "careful" });
+      expect(await runAuto(home, { now: NOW, ...OPEN })).toMatchObject({ level: "careful", taken: 0 });
+    }
+  });
+
+  it("exposes the first-time notice for the first pass that took lines and keeps it gone once answered", async () => {
+    expect(read((db) => autoLog(db, OPEN).notice)).toBeNull();
+
+    // A pass taking 0 lines produces no notice.
+    await run();
+    expect(read((db) => autoLog(db, OPEN).notice)).toBeNull();
+
+    // First pass that takes lines produces the notice with that pass and count.
+    both({ name: "Glaze Maker" }, "a");
+    both({ name: "Kiln Porter" }, "b");
+    const first = await run();
+    expect(first.taken).toBe(2);
+    expect(read((db) => autoLog(db, OPEN).notice)).toEqual({ pass: first.pass, taken: 2 });
+
+    // Answering clears it permanently, even after a later pass takes more lines.
+    expect(answerAutoNotice(home, first.pass, OPEN)).toEqual({ ok: true, pass: first.pass });
+    expect(read((db) => autoLog(db, OPEN).notice)).toBeNull();
+
+    both({ name: "Night Stoker" }, "c");
+    const second = await run();
+    expect(second.taken).toBe(1);
+    expect(read((db) => autoLog(db, OPEN).notice)).toBeNull();
+  });
 });

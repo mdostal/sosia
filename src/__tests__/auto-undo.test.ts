@@ -138,7 +138,7 @@ function seedGullwingCareer(): { employerId: number; roleId: number; skillId: nu
 
 describe("AC 1, AC 2, AC 11: undo holds by print and sameTie, takeAgain restores by press, zero names in undone", () => {
   it("skips an undone Ledgerline at Gullwing Ferries tie on subsequent passes, with new papers and D82 dated ties, and stores zero plain names in undone", async () => {
-    expect(PASSES_OPEN).toBe(false);
+    expect(PASSES_OPEN).toBe(true);
     seedGullwingCareer();
     const undatedTie: Tie = {
       do: "tie",

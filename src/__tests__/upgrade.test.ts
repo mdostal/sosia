@@ -7,9 +7,11 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { autoLog, autoSettings, setAuto } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
-import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
+import { openTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { takeLock } from "../lock.ts";
+import { addDocument, suggest } from "../record.ts";
 import { find, prove, status } from "../twin.ts";
 import { UPGRADE_STEPS, upgradeTwin, type UpgradeStop } from "../upgrade.ts";
 
@@ -144,5 +146,47 @@ describe("an upgrade", () => {
     db.close();
     expect(() => openTwin(home)).toThrow(/newer Sosia/);
     expect(() => upgradeTwin(home)).toThrow(/newer Sosia/);
+  });
+
+  it("starts no automatic pass on upgrade from format 8 and keeps an explicit off choice forever (rt-28b)", () => {
+    const home = path.join(root, "home");
+    makeDemo({ home, mode: "own" });
+    for (const label of ["first", "second"]) {
+      const passage = `Harbour Pilot at Gullwing Ferries, ${label}.`;
+      const { link } = addDocument(home, { name: `${label}.txt`, text: passage });
+      suggest(home, { source: link, change: { do: "fact", kind: "role", name: "Harbour Pilot", employer: "Gullwing Ferries" }, passage });
+    }
+    setAuto(home, { enabled: false }, { open: true, now: "2026-06-01T10:00:00.000Z" });
+    const raw = new DatabaseSync(twinDbPath(home));
+    raw.exec("PRAGMA user_version = 8;");
+    raw.close();
+
+    const done = upgradeTwin(home, { now: new Date("2026-07-01T10:00:00Z") });
+    expect(done).toMatchObject({ from: 8, to: TWIN_FORMAT });
+
+    const db = openTwin(home);
+    try {
+      expect((db.prepare("SELECT COUNT(*) AS n FROM auto_passes").get() as { n: number }).n).toBe(0);
+      expect(autoSettings(db, { open: true })).toEqual({ enabled: false, level: "careful" });
+      expect(autoLog(db, { open: true }).offSince).toBe("2026-06-01T10:00:00.000Z");
+    } finally {
+      db.close();
+    }
+
+    // Legacy "off" stored while passes were shut is read as not chosen after upgrade, still running no pass on upgrade.
+    const legacyHome = path.join(root, "legacy");
+    makeDemo({ home: legacyHome, mode: "own" });
+    const ldb = new DatabaseSync(twinDbPath(legacyHome));
+    setMeta(ldb, "auto_enabled", "off");
+    ldb.exec("PRAGMA user_version = 8;");
+    ldb.close();
+    expect(upgradeTwin(legacyHome, { now: new Date("2026-07-01T10:00:00Z") })).toMatchObject({ from: 8, to: TWIN_FORMAT });
+    const upgradedLegacy = openTwin(legacyHome);
+    try {
+      expect((upgradedLegacy.prepare("SELECT COUNT(*) AS n FROM auto_passes").get() as { n: number }).n).toBe(0);
+      expect(autoSettings(upgradedLegacy, { open: true })).toEqual({ enabled: true, level: "careful" });
+    } finally {
+      upgradedLegacy.close();
+    }
   });
 });

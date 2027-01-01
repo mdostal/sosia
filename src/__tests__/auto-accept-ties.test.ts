@@ -18,7 +18,6 @@ import {
   type AutoLevel,
   classifyCandidate,
   lookAuto,
-  NotYetError,
   PASSES_OPEN,
   runAuto,
   takeAgain,
@@ -159,10 +158,10 @@ function addTiePaper(tie: Tie, text: string, lineNo: number, passage: string, na
 }
 
 describe("full classification table (taken and not taken for every cell)", () => {
-  it("exports classifyCandidate and keeps PASSES_OPEN false", async () => {
+  it("exports classifyCandidate and has PASSES_OPEN true", async () => {
     expect(typeof classifyCandidate).toBe("function");
-    expect(PASSES_OPEN).toBe(false);
-    await expect(runAuto(home)).rejects.toThrow(NotYetError);
+    expect(PASSES_OPEN).toBe(true);
+    await expect(runAuto(home)).resolves.toMatchObject({ taken: 0, stopped: false });
   });
 
   it("employer: takes same firm by record spellings, never joins two distinct firms of one group", async () => {

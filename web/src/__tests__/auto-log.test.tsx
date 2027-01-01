@@ -92,6 +92,7 @@ function makeAutoLog(overrides: Partial<AutoLogData> = {}): AutoLogData {
     passes: [],
     lines: [],
     next: null,
+    notice: null,
     ...overrides,
   };
 }
@@ -182,7 +183,7 @@ describe("rt-28a AutoLog states", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Nothing taken in yet" })).toBeTruthy();
     expect(screen.getByText("Nothing taken in yet. It starts after your papers are read.")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Automatic acceptance in Settings" });
-    expect(link.getAttribute("href")).toBe("#/settings");
+    expect(link.getAttribute("href")).toBe("#/settings#automatic");
     expect(document.body.textContent).not.toMatch(/\bround\b/i);
   });
 

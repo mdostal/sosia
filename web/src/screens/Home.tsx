@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Accepted, type FactRow, type ModelAnswer, type Page, type Status, type VoiceRound, type WaitingRow } from "../api.ts";
+import { AutoNotice } from "../parts/AutoNotice.tsx";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
@@ -77,7 +78,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
 
   return (
     <>
-      <h1>Your twin</h1>
+      <h1 id="home-h" tabIndex={-1}>Your twin</h1>
       {loaded.state === "ready" && <HomeReadingLine onSessionEnded={onSessionEnded} />}
       {loaded.state === "ready" && <ModelStopped />}
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
@@ -150,9 +151,14 @@ function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: S
   const suggested = twin.suggestionsWaiting;
   const noLevel = twin.skills - twin.skillsWithLevel;
   const held = twin.heldEvidence + Object.values(twin.held).reduce((a, b) => a + b, 0);
+  const refreshTwin = useCallback(
+    () => get<{ twin: Status | null }>("/api/status").then(({ twin: now }) => now && setTwin(now), () => undefined),
+    [],
+  );
   return (
     <div className="home mo-appear">
       {twin.mode === "mirror" && <State kind="mirror" />}
+      <AutoNotice mirror={twin.mode === "mirror"} onSessionEnded={onSessionEnded} onChanged={refreshTwin} />
       <TryAQuestion />
       <FirstSteps twin={twin} />
       <HowYouSoundCard />
@@ -210,7 +216,7 @@ function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: S
             </a>
           </p>
         )}
-        <Asks waiting={waiting} total={waits} mirror={twin.mode === "mirror"} onOpen={onOpen} onSessionEnded={onSessionEnded} onDecided={() => get<{ twin: Status | null }>("/api/status").then(({ twin: now }) => now && setTwin(now), () => undefined)} />
+        <Asks waiting={waiting} total={waits} mirror={twin.mode === "mirror"} onOpen={onOpen} onSessionEnded={onSessionEnded} onDecided={refreshTwin} />
       </section>
     </div>
   );
