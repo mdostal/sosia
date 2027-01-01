@@ -15,9 +15,11 @@ import { installed } from "../../src/app/installed.ts";
 import { makeDemo } from "../../src/demo.ts";
 import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
+import { careerAnswer } from "../../src/model/fake.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
+import { checkPapers } from "../../src/paper-hold.ts";
 import { addDocument, noteProgram, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
@@ -30,7 +32,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -118,6 +120,44 @@ if (scenario === "updated") {
   upgradeTwin(home, { now: new Date("2027-01-04T12:00:00Z") });
   const added = addDocument(home, { name: "raku-notes.txt", text: "I fire raku in the pit." });
   change(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (${added.id}, 'held', 'owner', '2027-01-04T12:00:00Z');`);
+}
+
+// "release-b": the made-up own career twin upgraded from format 8 (so a format-8 snapshot exists for Settings -> way back),
+// with marlo-resume.txt free and not yet read, a later 2025 talk mentioning Ledgerline, and a stand-in OpenAI server returning fixed career answers (rt-60).
+if (scenario === "release-b") {
+  makeDemo({ home, mode: "own", career: true });
+  const db = new DatabaseSync(twinDbPath(home));
+  const ledger = db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND name = 'Ledgerline'").get() as { id: number };
+  const talkBody = "# Queue notes\n\n## Transcript\n\n- [0:15] **Marlo Quill:** We talked through how Ledgerline ran the old print queue.\n";
+  db.prepare(
+    `INSERT INTO episodes (source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at)
+     VALUES ('circleback', 'demo-ledger-talk', '2025-05-10T10:00:00Z', 'Queue notes', '[{"name":"Marlo Quill"}]', ?, '{}', 'ledger-talk-hash', '2026-06-01T09:00:00.000Z', '2026-06-01T09:00:00.000Z')`,
+  ).run(talkBody);
+  addCareerEvidence({ nodeId: ledger.id }, { sourceKind: "document", source: "episode:circleback:demo-ledger-talk", passage: "We talked through how Ledgerline ran the old print queue." }, { db });
+  db.exec(`
+    DROP INDEX IF EXISTS piece_copy_original;
+    DROP INDEX IF EXISTS suggestions_waiting_not_tied;
+    DROP INDEX IF EXISTS suggestions_yes_edge_from;
+    DROP INDEX IF EXISTS suggestions_yes_edge_to;
+    DROP INDEX IF EXISTS suggestions_yes_node;
+    DROP INDEX IF EXISTS undone_press;
+    DROP INDEX IF EXISTS undone_print;
+    DROP TABLE IF EXISTS piece_copy;
+    DROP TABLE IF EXISTS paper_holds;
+    DROP TABLE IF EXISTS undone;
+    DROP TABLE IF EXISTS question_answers;
+    ALTER TABLE held_evidence DROP COLUMN source;
+    DROP TABLE IF EXISTS auto_ratings;
+    DROP TABLE IF EXISTS auto_accept_suggestions;
+    DROP TABLE IF EXISTS auto_accepts;
+    DROP TABLE IF EXISTS auto_passes;
+    DROP INDEX IF EXISTS suggestions_yes;
+    ALTER TABLE suggestions DROP COLUMN accepted_by;
+    PRAGMA user_version = 8;
+  `);
+  db.close();
+  upgradeTwin(home, { now: new Date("2027-01-04T12:00:00Z") });
+  await checkPapers(home, { now: "2027-01-04T12:00:00Z" });
 }
 
 // "career": the made-up small career (rt-39a) with waiting ties of Ledgerline to both early jobs and a later talk.
@@ -356,6 +396,48 @@ if (scenario === "journey") {
     });
   });
   readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
+}
+
+// For "release-b", a stand-in OpenAI server powered by fake.ts's fixed career answers, already configured as the twin's model.
+if (scenario === "release-b") {
+  const extractPrompt = (messages: unknown): string => {
+    if (!Array.isArray(messages)) return "";
+    return messages
+      .map((m) => {
+        const content = (m as { content?: unknown })?.content;
+        if (typeof content === "string") return content;
+        if (Array.isArray(content)) return content.map((part) => (typeof (part as { text?: unknown })?.text === "string" ? (part as { text: string }).text : "")).join("\n");
+        return "";
+      })
+      .join("\n");
+  };
+  reader = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+      res.statusCode = 404;
+      res.end("{}");
+      return;
+    }
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => (body += chunk));
+    req.on("end", () => {
+      const prompt = extractPrompt((JSON.parse(body) as { messages?: unknown }).messages);
+      const content = prompt.includes("You read a document") ? careerAnswer(prompt) : "OK";
+      res.end(
+        JSON.stringify({
+          id: "made-up",
+          object: "chat.completion",
+          created: 0,
+          model: "made-up-career-reader",
+          choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+      );
+    });
+  });
+  readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
+  saveModel(home, { provider: "address", model: "made-up-career-reader", address: readerAddress });
 }
 
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.
