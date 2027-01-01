@@ -13,6 +13,7 @@ import {
   autoLog,
   autoOverview,
   closeStoppedPasses,
+  keptLines,
   lookAuto,
   PASSES_OPEN,
   runAuto,
@@ -30,6 +31,7 @@ import { indexFacts } from "../import-gigradar.ts";
 import { addLinkedInLoose } from "../material/linkedin.ts";
 import { startReading, waitForReading } from "../material/reading.ts";
 import type { ModelClient } from "../model/client.ts";
+import { listFacts } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
 import {
   accept,
@@ -907,7 +909,7 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     expect(liveEdges()).toEqual([]);
   });
 
-  it("keeps Employer too when Role (id=1) was confirmed by the owner after addEmployerEdges, preserving the kept Role's role_at edge", async () => {
+  it("preserves Gullwing Ferries and the confirmed Role's role_at edge on undoAuto({ all: true }) when Pass 1 Role created madeEmployer and Pass 2 Employer attached (made=0)", async () => {
     twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "ord-keep-role");
     await run("careful");
     twoFactPapers({ do: "fact", kind: "employer", name: "Gullwing Ferries" }, "ord-keep-emp");
@@ -919,10 +921,13 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     sayYesToFact(home, Number(role.id), { now: T2 });
 
     const undone = await undoAuto(home, { all: true }, OPEN);
-    expect(undone.undone).toEqual([]);
+    expect(undone.undone).toEqual([2]);
     expect(undone.kept).toEqual([
       expect.objectContaining({ id: 1, name: "Deck Officer", reason: "confirmed by the owner" }),
-      expect.objectContaining({ id: 2, name: "Gullwing Ferries", reason: "something was added to it since" }),
+    ]);
+    expect(liveFacts().map((f) => [f.kind, f.name]).sort()).toEqual([
+      ["employer", "Gullwing Ferries"],
+      ["role", "Deck Officer"],
     ]);
     expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
   });
@@ -1291,6 +1296,195 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     expect(u2.kept).toEqual([]);
     expect(liveFacts()).toEqual([]);
     expect(liveEdges()).toEqual([]);
+  });
+
+  it("PR #283 finding 1: Pass 2 explicit Employer stays made=0 on auto madeEmployer so Pass 2->Pass 1 and 3-pass (Role1->Employer->Role2) undo cleanly", async () => {
+    // Subcase A: Pass 1 Role (madeEmployer) -> Pass 2 Employer -> undo Pass 2 FIRST -> undo Pass 1.
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Gullwing Ferries", from: "2020" }, "f1a-role");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+
+    twoFactPapers({ do: "fact", kind: "employer", name: "Gullwing Ferries" }, "f1a-emp");
+    const p2 = await run("careful", { now: T1 });
+    expect(p2.taken).toBe(1);
+    expect(rows("SELECT made FROM auto_accepts WHERE pass_id = ?", p2.pass)).toEqual([{ made: 0 }]);
+
+    const u2 = await undoAuto(home, { pass: p2.pass }, OPEN);
+    expect(u2.undone).toHaveLength(1);
+    expect(u2.kept).toEqual([]);
+    // Gullwing Ferries and Deck Officer's role_at edge remain intact for Pass 1.
+    expect(liveFacts().map((f) => [f.kind, f.name]).sort()).toEqual([
+      ["employer", "Gullwing Ferries"],
+      ["role", "Deck Officer"],
+    ]);
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
+
+    const u1 = await undoAuto(home, { pass: p1.pass }, OPEN);
+    expect(u1.undone).toHaveLength(1);
+    expect(u1.kept).toEqual([]);
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+
+    // Subcase B: 3-pass (Role1 -> Employer -> Role2) -> undo Pass 1 -> undo Pass 2 -> undo Pass 3.
+    twoFactPapers({ do: "fact", kind: "role", name: "Kiln Stoker", employer: "Moorhen Press", from: "2018" }, "f1b-r1");
+    const b1 = await run("careful", { now: T1 });
+    expect(b1.taken).toBe(1);
+
+    twoFactPapers({ do: "fact", kind: "employer", name: "Moorhen Press" }, "f1b-emp");
+    const b2 = await run("careful", { now: T2 });
+    expect(b2.taken).toBe(1);
+
+    twoFactPapers({ do: "fact", kind: "role", name: "Kiln Foreman", employer: "Moorhen Press", from: "2020" }, "f1b-r2");
+    const b3 = await run("careful", { now: "2026-07-04T10:00:00.000Z" });
+    expect(b3.taken).toBe(1);
+
+    const ub1 = await undoAuto(home, { pass: b1.pass }, OPEN);
+    expect(ub1.undone).toHaveLength(1);
+    expect(ub1.kept).toEqual([]);
+
+    const ub2 = await undoAuto(home, { pass: b2.pass }, OPEN);
+    expect(ub2.undone).toHaveLength(1);
+    expect(ub2.kept).toEqual([]);
+    expect(liveFacts().map((f) => [f.kind, f.name]).sort()).toEqual([
+      ["employer", "Moorhen Press"],
+      ["role", "Kiln Foreman"],
+    ]);
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
+
+    const ub3 = await undoAuto(home, { pass: b3.pass }, OPEN);
+    expect(ub3.undone).toHaveLength(1);
+    expect(ub3.kept).toEqual([]);
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+    expect(read((db) => listFacts(db, { waiting: true }).items)).toEqual([]);
+  });
+
+  it("PR #283 finding 2: keptLines returns [] for single-pass Employer + Role with zero owner edits, and protects Employer when Role is confirmed or a manual edge is added", async () => {
+    // Single careful pass taking both Employer "Solstice Co" (made=1) and Role "Deck Officer" at "Solstice Co".
+    twoFactPapers({ do: "fact", kind: "employer", name: "Solstice Co" }, "f2-emp");
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, "f2-role");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(2);
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
+
+    // Zero owner edits -> keptLines must be empty.
+    expect(read((db) => keptLines(db))).toEqual([]);
+
+    // Undoing ONLY the Employer line while the auto Role still rests on it keeps Employer so Role's role_at edge is never stranded.
+    const empAcceptId = Number(rows("SELECT id FROM auto_accepts WHERE line_kind = 'employer'")[0]!.id);
+    const uEmpOnly = await undoAuto(home, { line: empAcceptId }, OPEN);
+    expect(uEmpOnly.undone).toEqual([]);
+    expect(uEmpOnly.kept).toEqual([expect.objectContaining({ id: empAcceptId, name: "Solstice Co", reason: "something was added to it since" })]);
+    expect(liveEdges().filter((e) => e.relation === "role_at")).toHaveLength(1);
+
+    // Full undo removes both cleanly with kept: [].
+    const uAll = await undoAuto(home, { all: true }, OPEN);
+    expect(uAll.kept).toEqual([]);
+    expect(uAll.undone).toHaveLength(2);
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+
+    // Subcase B: owner confirms Role -> keptLines protects BOTH Role and Employer, matching undoAuto({ all: true }).
+    const homeConfirm = path.join(root, "f2-confirm");
+    const dbConfirm = createTwin(twinDbPath(homeConfirm), "own");
+    setMeta(dbConfirm, "owner_names", JSON.stringify(["Marlo Quill"]));
+    dbConfirm.close();
+    const seedTwo = (targetHome: string, change: FactChange, stem: string) => {
+      const label = change.employer ? `${change.name} at ${change.employer}` : change.name;
+      for (const n of [1, 2]) {
+        const d = addDocument(targetHome, { name: `${stem}-${n}.txt`, text: `${label} (source ${n}).` }, { now: NOW });
+        suggest(targetHome, { source: `${d.link}#line=1`, change, passage: `${label} (source ${n}).` }, { now: NOW });
+      }
+    };
+    seedTwo(homeConfirm, { do: "fact", kind: "employer", name: "Solstice Co" }, "f2c-emp");
+    seedTwo(homeConfirm, { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, "f2c-role");
+    await runAuto(homeConfirm, { level: "careful", now: NOW, ...OPEN });
+    const roleConfirmId = (() => {
+      const db = openTwin(homeConfirm);
+      try {
+        return Number((db.prepare("SELECT id FROM career_nodes WHERE kind = 'role' AND name = 'Deck Officer'").get() as { id: number }).id);
+      } finally {
+        db.close();
+      }
+    })();
+    sayYesToFact(homeConfirm, roleConfirmId, { now: T1 });
+    const keptConfirm = (() => {
+      const db = openTwin(homeConfirm);
+      try {
+        return keptLines(db);
+      } finally {
+        db.close();
+      }
+    })();
+    expect(keptConfirm).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "Deck Officer", reason: "confirmed by the owner" }),
+        expect.objectContaining({ name: "Solstice Co", reason: "something was added to it since" }),
+      ]),
+    );
+    expect(keptConfirm).toHaveLength(2);
+    const undoConfirm = await undoAuto(homeConfirm, { all: true }, OPEN);
+    expect(undoConfirm.undone).toEqual([]);
+    expect(undoConfirm.kept).toHaveLength(2);
+
+    // Subcase C: owner adds a manual edge to Solstice Co -> keptLines protects Solstice Co (while Role is not kept).
+    const homeManual = path.join(root, "f2-manual");
+    const dbManual = createTwin(twinDbPath(homeManual), "own");
+    setMeta(dbManual, "owner_names", JSON.stringify(["Marlo Quill"]));
+    dbManual.close();
+    seedTwo(homeManual, { do: "fact", kind: "employer", name: "Solstice Co" }, "f2m-emp");
+    seedTwo(homeManual, { do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, "f2m-role");
+    await runAuto(homeManual, { level: "careful", now: NOW, ...OPEN });
+    write(homeManual, (db) => {
+      const empId = Number((db.prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = 'Solstice Co'").get() as { id: number }).id);
+      const skill = upsertCareerNode({ kind: "skill", name: "Navigation", confirmationState: "owner_confirmed" }, { db, now: T1 });
+      linkCareerNodes({ fromId: empId, toId: skill.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db, now: T1 });
+    });
+    const keptManual = (() => {
+      const db = openTwin(homeManual);
+      try {
+        return keptLines(db);
+      } finally {
+        db.close();
+      }
+    })();
+    expect(keptManual).toEqual([expect.objectContaining({ name: "Solstice Co", reason: "something was added to it since" })]);
+  });
+
+  it("PR #283 finding 3: Pass 1 Role (madeEmployer) -> Pass 2 Tie (Skill -> Employer) -> undo Pass 1 -> undo Pass 2 leaves zero orphaned madeEmployer", async () => {
+    // Seed an existing confirmed skill so Pass 2 only takes the Skill -> Employer tie.
+    const skillId = write(home, (db) => {
+      const skill = upsertCareerNode({ kind: "skill", name: "Rust", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+      return skill.id;
+    });
+
+    twoFactPapers({ do: "fact", kind: "role", name: "Deck Officer", employer: "Solstice Co", from: "2021" }, "f3-role");
+    const p1 = await run("careful");
+    expect(p1.taken).toBe(1);
+
+    const tieChange: Tie = { do: "tie", kind: "skill", name: "Rust", to: { kind: "employer", name: "Solstice Co" } };
+    const t1 = addDocument(home, { name: "f3-tie-1.txt", text: "Solstice Co\nBuilt services in Rust at Solstice Co." }, { now: T1 });
+    const t2 = addDocument(home, { name: "f3-tie-2.txt", text: "Solstice Co\nUsed Rust for Solstice Co tooling." }, { now: T1 });
+    suggest(home, { source: `${t1.link}#line=2`, change: tieChange, passage: "Built services in Rust at Solstice Co." }, { now: T1 });
+    suggest(home, { source: `${t2.link}#line=2`, change: tieChange, passage: "Used Rust for Solstice Co tooling." }, { now: T1 });
+    const p2 = await run("careful", { now: T1 });
+    expect(p2.taken).toBe(1);
+    expect(liveEdges().filter((e) => e.relation === "uses_skill")).toHaveLength(1);
+
+    // Undo Pass 1 first: Solstice Co stays alive because Pass 2's uses_skill tie still reaches it.
+    const u1 = await undoAuto(home, { pass: p1.pass }, OPEN);
+    expect(u1.undone).toHaveLength(1);
+    expect(u1.kept).toEqual([]);
+    expect(liveFacts().some((f) => f.kind === "employer" && f.name === "Solstice Co")).toBe(true);
+
+    // Undo Pass 2 next: the empty auto madeEmployer Solstice Co must be cleanly removed (zero orphans, zero waiting facts).
+    const u2 = await undoAuto(home, { pass: p2.pass }, OPEN);
+    expect(u2.undone).toHaveLength(1);
+    expect(u2.kept).toEqual([]);
+    expect(liveFacts().map((f) => [f.id, f.kind, f.name])).toEqual([[skillId, "skill", "Rust"]]);
+    expect(liveEdges()).toEqual([]);
+    expect(read((db) => listFacts(db, { waiting: true }).items)).toEqual([]);
   });
 
   it("rich career probe (D34 / rt-75): LinkedIn + startReading + careful pass leaves zero missing employer edges and keeps Pressroom Job Board out of untied", async () => {

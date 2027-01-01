@@ -2392,28 +2392,6 @@ export type TookIn =
     }
   | { edge: number; made: boolean; added: number[] };
 
-/** Whether `empId` exists solely as an auto-created `madeEmployer` placeholder (never confirmed, never GigRadar, no direct yes or non-copy evidence). */
-function isAutoOnlyMadeEmployer(db: DatabaseSync, empId: number, madeEmployerIds?: Set<number>): boolean {
-  if (madeEmployerIds && !madeEmployerIds.has(empId)) return false;
-  const row = db
-    .prepare("SELECT kind, confirmation_state, invalidated_at FROM career_nodes WHERE id = ?")
-    .get(empId) as { kind: string; confirmation_state: string; invalidated_at: string | null } | undefined;
-  if (!row || row.kind !== "employer" || row.confirmation_state !== "proposed" || row.invalidated_at !== null) return false;
-  if (db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) return false;
-  if (db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' LIMIT 1").get(`sosia:fact/${empId}`)) return false;
-  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(empId)) return false;
-  if (!db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'auto' AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1").get(empId)) {
-    return false;
-  }
-  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND COALESCE(accepted_by, 'owner') <> 'auto' AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1").get(empId)) {
-    return false;
-  }
-  const hasDirectEv = db
-    .prepare("SELECT 1 FROM career_evidence e WHERE e.target = ? AND NOT EXISTS (SELECT 1 FROM piece_copy c WHERE c.copy_id = e.id) LIMIT 1")
-    .get(`node:${empId}`);
-  return !hasDirectEv;
-}
-
 /**
  * Puts one fact line to use, inside a write that is running, and marks it as automatic. It never writes
  * the owner's yes, a summary or a level. A fact that is on file keeps its row as it is and only gets the sources.
@@ -2425,10 +2403,7 @@ export function takeInIn(
   line: AutoLine,
   { now, holds, facts, seq, skipSource, madeEmployerIds }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number; skipSource?: (source: string, passage: string) => boolean; madeEmployerIds?: Set<number> },
 ): Extract<TookIn, { fact: number }> {
-  const { change } = line;
-  const createdNode = line.fact === null;
-  const promotedEmployer = line.fact !== null && change.kind === "employer" && isAutoOnlyMadeEmployer(db, line.fact, madeEmployerIds);
-  const made = createdNode || promotedEmployer;
+  const { change } = line, made = line.fact === null;
   const employer = change.employer ? facts.employerKeys.get(careerNodeKey("employer", change.employer)) : undefined;
   const attributes: Record<string, string | number | boolean | string[] | null> | undefined =
     change.kind === "certification"
@@ -2445,7 +2420,7 @@ export function takeInIn(
     confirmationState: "proposed",
     ...(attributes ? { attributes } : {}),
   }, { db, now }).id;
-  if (createdNode) {
+  if (made) {
     // Later lines and ties in the same pass see this end immediately without reloading factIdentities.
     if (change.kind === "employer") {
       const empKey = careerNodeKey("employer", change.name);
@@ -2699,13 +2674,76 @@ function hasOtherYesListingEmployerEdge(
 }
 
 /**
+ * Checks whether an incoming `role_at` / `part_of` edge onto an auto-created employer node
+ * is purely an unworked auto-created employer edge whose source fact is also an unworked
+ * auto-accepted line (so a full undo / `keptLines` preview knows it is NOT an owner addition).
+ */
+function isUnworkedAutoEmployerEdge(
+  db: DatabaseSync,
+  edge: { id: number; from_id: number; to_id: number; relation: string; confirmation_state: string; invalidated_at: string | null },
+): boolean {
+  if (edge.relation !== "role_at" && edge.relation !== "part_of") return false;
+  if (edge.confirmation_state !== "proposed" || edge.invalidated_at !== null) return false;
+  const edgeId = Number(edge.id);
+  const fromId = Number(edge.from_id);
+  const sugRows = db
+    .prepare("SELECT id, accepted_by, undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND undo IS NOT NULL")
+    .all(fromId) as Array<{ id: number; accepted_by: string | null; undo: string }>;
+  const autoAdded = new Set<number>();
+  let foundAuto = false;
+  for (const row of sugRows) {
+    let parsed: { employerEdges?: EmployerEdge[] };
+    try {
+      parsed = JSON.parse(row.undo) as { employerEdges?: EmployerEdge[] };
+    } catch {
+      continue;
+    }
+    const matching = (parsed.employerEdges ?? []).filter((entry) => entry && Number(entry.id) === edgeId);
+    if (!matching.length) continue;
+    if (row.accepted_by !== "auto") return false;
+    if (matching.some((entry) => entry.was !== undefined)) return false;
+    foundAuto = true;
+    for (const entry of matching) {
+      for (const evId of entry.added ?? []) autoAdded.add(Number(evId));
+    }
+  }
+  if (!foundAuto) return false;
+  const edgeExtra = db
+    .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1")
+    .get(`edge:${edgeId}`, JSON.stringify([...autoAdded]));
+  if (edgeExtra) return false;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get()) return false;
+  const srcAccepts = db
+    .prepare("SELECT id, made, added FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY id")
+    .all(`node:${fromId}`) as Array<{ id: number; made: number; added: string }>;
+  if (!srcAccepts.length) return false;
+  const srcSugRows = db
+    .prepare(
+      `SELECT DISTINCT s.id, s.undo FROM auto_accept_suggestions l
+       JOIN suggestions s ON s.id = l.suggestion_id
+       WHERE l.accept_id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify(srcAccepts.map((r) => Number(r.id)))) as Array<Pick<SuggestionRow, "undo"> & { id: number }>;
+  const srcReason = workedOnSince(
+    db,
+    {
+      fact: fromId,
+      made: srcAccepts.some((r) => r.made === 1),
+      added: srcAccepts.flatMap((r) => JSON.parse(r.added) as number[]),
+    },
+    { suggestionRows: srcSugRows, allowAutoEdges: true, allowAutoEmployerEdges: false },
+  );
+  return srcReason === null;
+}
+
+/**
  * Why what a pass did to a fact or tie has to stay: the owner has worked on it since.
  * Upgrades (`addEmployerEdges`, touching `updated_at`) and other passes are NEVER treated as owner edits.
  */
 export function workedOnSince(
   db: DatabaseSync,
   took: TookIn,
-  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean } = {},
+  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean; allowAutoEmployerEdges?: boolean } = {},
 ): string | null {
   if ("edge" in took) {
     const edge = db.prepare("SELECT confirmation_state, invalidated_at FROM career_edges WHERE id = ?").get(took.edge) as { confirmation_state: string; invalidated_at: string | null } | undefined;
@@ -2785,8 +2823,11 @@ export function workedOnSince(
   if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(fact)) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ? LIMIT 1").get(fact)) return "something was added to it since";
 
-  const edges = db.prepare("SELECT id, confirmation_state, invalidated_at FROM career_edges WHERE from_id = ? OR to_id = ?").all(fact, fact) as Array<{
+  const edges = db.prepare("SELECT id, from_id, to_id, relation, confirmation_state, invalidated_at FROM career_edges WHERE from_id = ? OR to_id = ?").all(fact, fact) as Array<{
     id: number;
+    from_id: number;
+    to_id: number;
+    relation: string;
     confirmation_state: string;
     invalidated_at: string | null;
   }>;
@@ -2816,6 +2857,9 @@ export function workedOnSince(
           if (edgeReason) return edgeReason;
           continue;
         }
+      }
+      if (opts.allowAutoEmployerEdges && Number(edge.to_id) === fact && isUnworkedAutoEmployerEdge(db, edge)) {
+        continue;
       }
       return "something was added to it since";
     }

@@ -43,6 +43,7 @@ import {
 } from "./career-cards.ts";
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
+import { pruneEmptyAutoMadeEmployer } from "./employer-edges.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
 import { onOneSource, sourceKeyOf } from "./distinct-sources.ts";
 import { datesOf } from "./graph/dates.ts";
@@ -2430,6 +2431,7 @@ export async function undoAuto(
              WHERE a.state = 'active' AND (e.from_id = ? OR e.to_id = ?)
              ORDER BY a.id DESC`,
           ),
+          getEdgeEnds: db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?"),
           markUndone: db.prepare("UPDATE auto_accepts SET state = 'undone', added = '[]' WHERE id = ?"),
           insUndone: plan.hasUndone
             ? db.prepare('INSERT OR REPLACE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)')
@@ -2473,6 +2475,9 @@ export async function undoAuto(
             const tieLines = tieRow.made ? (c.getByTarget.all(tieRow.target) as unknown as Logged[]) : [tieRow];
             const tieSugIds = tieLines.flatMap((line) => plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
             const tieTook: TookIn = { edge: edgeOf(tieRow), made: !!tieRow.made, added: tieLines.flatMap((line) => JSON.parse(line.added) as number[]) };
+            const tieEnds = tieTook.made
+              ? (c.getEdgeEnds.get(tieTook.edge) as { from_id: number; to_id: number } | undefined)
+              : undefined;
             const restoredTies = undoTakenInIn(db, tieTook, tieSugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
             if (c.insUndone) {
               for (const sRow of restoredTies) {
@@ -2480,10 +2485,18 @@ export async function undoAuto(
               }
             }
             for (const line of tieLines) c.markUndone.run(line.id);
+            if (tieEnds) {
+              pruneEmptyAutoMadeEmployer(db, Number(tieEnds.from_id));
+              pruneEmptyAutoMadeEmployer(db, Number(tieEnds.to_id));
+            }
             c.took.push(tieTook);
             c.undone.push(...tieLines.map((line) => line.id));
           }
         }
+        const edgeEnds =
+          "edge" in took && took.made
+            ? (c.getEdgeEnds.get(took.edge) as { from_id: number; to_id: number } | undefined)
+            : undefined;
         const restored = undoTakenInIn(db, took, sugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
         if (c.insUndone) {
           for (const sRow of restored) {
@@ -2491,6 +2504,12 @@ export async function undoAuto(
           }
         }
         for (const line of lines) c.markUndone.run(line.id);
+        if ("fact" in took && !took.made) {
+          pruneEmptyAutoMadeEmployer(db, took.fact);
+        } else if (edgeEnds) {
+          pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.from_id));
+          pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.to_id));
+        }
         c.took.push(took);
         c.undone.push(...lines.map((line) => line.id));
       },
@@ -2710,7 +2729,7 @@ export function keptLines(db: DatabaseSync): LeftLine[] {
     const took: TookIn = row.target.startsWith("edge:")
       ? { edge: edgeOf(row), made: !!row.made, added }
       : { fact: factOf(row), made: !!row.made, added };
-    const reason = workedOnSince(db, took, { suggestionRows: sugRows, allowAutoEdges: true });
+    const reason = workedOnSince(db, took, { suggestionRows: sugRows, allowAutoEdges: true, allowAutoEmployerEdges: true });
     if (reason) kept.push({ id: row.id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, { holds, states }), reason });
   }
   return kept;

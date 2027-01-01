@@ -288,7 +288,15 @@ export function writeEmployerEdge(
 
   let createdEmployer = false;
   if (!employerRow) {
-    const made = upsertCareerNode({ kind: "employer", name: trimmedName, confirmationState: "proposed" }, { db, now });
+    const made = upsertCareerNode(
+      {
+        kind: "employer",
+        name: trimmedName,
+        confirmationState: "proposed",
+        ...(by === "auto" ? { attributes: { autoMadeEmployer: true } } : {}),
+      },
+      { db, now },
+    );
     employerRow = { id: made.id, name: made.name, confirmation_state: made.confirmationState, invalidated_at: made.invalidatedAt };
     createdEmployer = true;
     const empKey = careerNodeKey("employer", trimmedName);
@@ -505,4 +513,41 @@ export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: Emp
       db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:fact/${empId}`);
     }
   }
+}
+
+/**
+ * Removes an auto-created `proposed` `madeEmployer` placeholder once nothing rests on it:
+ * no remaining edges, no remaining evidence, no active `auto_accepts` row, no remaining `yes`
+ * suggestions, and never confirmed or edited by the owner.
+ */
+export function pruneEmptyAutoMadeEmployer(db: DatabaseSync, empId: number): boolean {
+  const row = db
+    .prepare("SELECT kind, confirmation_state, invalidated_at, attributes FROM career_nodes WHERE id = ?")
+    .get(empId) as { kind: string; confirmation_state: string; invalidated_at: string | null; attributes: string | null } | undefined;
+  if (!row || row.kind !== "employer" || row.confirmation_state !== "proposed" || row.invalidated_at !== null) return false;
+  const attrs = parseJson(row.attributes);
+  if (!attrs || attrs.autoMadeEmployer !== true) return false;
+  if ("life" in attrs || "since" in attrs) return false;
+  if (db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) return false;
+  if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(empId)) return false;
+  if (db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' LIMIT 1").get(`sosia:fact/${empId}`)) return false;
+  if (db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? OR to_id = ? LIMIT 1").get(empId, empId)) return false;
+  if (db.prepare("SELECT 1 FROM career_evidence WHERE target = ? LIMIT 1").get(`node:${empId}`)) return false;
+  if (
+    db
+      .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND (json_extract(undo, '$.nodeId') = ? OR json_extract(undo, '$.madeEmployer.id') = ?) LIMIT 1")
+      .get(empId, empId)
+  ) {
+    return false;
+  }
+  if (
+    Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get()) &&
+    db.prepare("SELECT 1 FROM auto_accepts WHERE state = 'active' AND target = ? LIMIT 1").get(`node:${empId}`)
+  ) {
+    return false;
+  }
+  db.prepare("DELETE FROM career_nodes WHERE id = ?").run(empId);
+  db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${empId}`);
+  db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:fact/${empId}`);
+  return true;
 }
