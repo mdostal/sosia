@@ -44,6 +44,14 @@
   border-color: var(--edge);
   color: var(--soft);
 }
+#page .btn:disabled,
+#page .btn.yes:disabled,
+#page .btn.tw:disabled {
+  background: var(--paper);
+  color: var(--soft);
+  border: 1.5px dashed var(--edge);
+  cursor: not-allowed;
+}
 
 .cf-status {
   padding: 12px 14px;
@@ -67,7 +75,8 @@
 .cf-status-head { display: flex; align-items: center; gap: 8px; font-weight: 700; }
 .cf-status p { margin-top: 4px; color: var(--ink); }
 .cf-status.is-done-text p { color: var(--done); }
-.cf-status .btn { margin-top: 10px; color: var(--ink); }
+.cf-status .btn:not(.tw):not(.yes) { margin-top: 10px; color: var(--ink); }
+.cf-status .btn { margin-top: 10px; }
 .cf-status .lk { color: var(--twin-text); min-height: 24px; min-width: 24px; }
 @media (max-width: 1099px) { .cf-status .lk { min-height: 44px; min-width: 44px; } }
 
@@ -83,7 +92,8 @@
 .cf-alert-head { display: flex; align-items: center; gap: 8px; font-weight: 700; }
 .cf-alert p { margin-top: 4px; color: var(--stopped); }
 .cf-alert .cf-acts { margin-top: 10px; }
-.cf-alert .btn { color: var(--ink); }
+.cf-alert .btn:not(.tw):not(.yes) { color: var(--ink); }
+.cf-field-err { display: block; margin-top: 4px; color: var(--stopped); font-size: var(--text-xs); font-weight: 700; }
 
 .cf-bar-wrap {
   margin: 10px 0 6px;
@@ -134,6 +144,18 @@
   border-radius: var(--radius-full);
   background: var(--stopped-pale);
   color: var(--stopped);
+  font: 700 var(--text-xs)/1.4 var(--font-body);
+  white-space: nowrap;
+}
+.cf-mark-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 9px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-full);
+  background: var(--paper);
+  color: var(--ink);
   font: 700 var(--text-xs)/1.4 var(--font-body);
   white-space: nowrap;
 }
@@ -727,7 +749,7 @@
 @media (forced-colors: active) {
   .cf-banner, .cf-card, .cf-status, .cf-alert, .srcbox, .piece-head, .join-side, .join-keep, .join-keep-opt,
   .opt, .cf-input, .cf-select, .jg-card, .jg-wrong-box, .jg-reason, .jg-tally, .box1, .home-search-line,
-  .cf-mark-twin, .cf-mark-stop, .cf-mark-warn, .wait-tab[aria-current="page"] {
+  .cf-mark-twin, .cf-mark-stop, .cf-mark-warn, .cf-mark-word, .wait-tab[aria-current="page"] {
     border-color: CanvasText;
     background: Canvas;
     color: CanvasText;

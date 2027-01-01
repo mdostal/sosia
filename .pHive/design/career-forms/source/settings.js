@@ -43,7 +43,7 @@
     voice: ask.get("voice") || "in-use", // none | checking | refused | refused-old | in-use | in-use-unknown | forgotten
     base: ask.get("base") || (ask.get("voice") === "none" ? "absent" : "ready"), // absent | fetching | stopped | wrong | ready
     search: ask.get("search") || "on", // on | building | off | off-user | off-space
-    mode: ask.get("mode") || "own", // own | copy | paired
+    mode: ask.get("mode") || (ask.get("copy") === "1" ? "copy" : ask.get("paired") === "1" ? "paired" : "own"), // own | copy | paired
     themePick: "system",
     cardsPick: "hand",
     modelPick: "claude",
