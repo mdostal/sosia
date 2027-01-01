@@ -13,7 +13,8 @@ import { addCareerEvidence, invalidateCareerNode, linkCareerNodes, upsertCareerN
 import { holdEvidence } from "./held.ts";
 import { createTwin, setMeta, twinDbPath, twinHome, type TwinMode } from "./home.ts";
 import { indexFacts, indexRecordings } from "./import-gigradar.ts";
-import { addDocument, noteProgram } from "./record.ts";
+import { addDocument, addDocumentIn, noteProgram, write } from "./record.ts";
+import { richCareer } from "./demo-career.ts";
 import { addDeck, type DeckCard } from "./voice/cards.ts";
 import { openVoice, voicePath } from "./voice/store.ts";
 import { sayYes } from "./yes.ts";
@@ -335,13 +336,17 @@ export interface DemoReport {
 /**
  * Makes the demo twin in `home`, which must be empty or not exist yet. Nothing already there is touched.
  * `faults` adds what a real life brings: dates as text, a title at two employers, projects known only from
- * a repository, and voice cards with smileys. `career` adds two early jobs, a platform and the papers that
- * tie them together (only in a twin that owns its records: a mirror takes no papers).
+ * a repository, and voice cards with smileys. `career: true` adds two early jobs, a platform and the small
+ * set of papers (rt-39a); `career: "rich"` adds the 17-year, 100-paper made-up career (rt-39b). Both need
+ * a twin that owns its records: a mirror takes no papers.
  */
-export function makeDemo(input: { home: string; mode?: TwinMode; faults?: boolean; career?: boolean }): DemoReport {
+export function makeDemo(input: { home: string; mode?: TwinMode; faults?: boolean; career?: boolean | "rich" }): DemoReport {
   const home = path.resolve(input.home);
   const mode = input.mode ?? "own";
   if (mode !== "own" && mode !== "mirror") throw new Error(`Unknown mode: ${String(mode)}; use own or mirror`);
+  if (input.career !== undefined && typeof input.career !== "boolean" && input.career !== "rich") {
+    throw new Error(`Unknown career: ${String(input.career)}; use true, false or rich`);
+  }
   if (input.career && mode !== "own") throw new Error("The made-up career needs a twin that owns its records; use mode own");
   if (fs.existsSync(home) && fs.readdirSync(home).length) throw new Error(`${home} is not empty; the demo twin needs a folder of its own`);
   const file = twinDbPath(home);
@@ -361,7 +366,13 @@ export function makeDemo(input: { home: string; mode?: TwinMode; faults?: boolea
     if (input.faults) writeFaultyCards(home);
     // addDocument opens the twin itself, under its lock.
     db.close();
-    if (input.career) for (const paper of CAREER_PAPERS) addDocument(home, paper, { now: MADE_AT });
+    if (input.career === "rich") {
+      write(home, (twin) => {
+        for (const paper of richCareer().papers) addDocumentIn(twin, home, paper, { now: MADE_AT });
+      });
+    } else if (input.career) {
+      for (const paper of CAREER_PAPERS) addDocument(home, paper, { now: MADE_AT });
+    }
     ok = true;
   } finally {
     if (db.isOpen) {
