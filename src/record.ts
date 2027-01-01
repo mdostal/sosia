@@ -1128,8 +1128,8 @@ function sourceKindOf(db: DatabaseSync, target: string, source: string): CareerE
   if (DOCUMENT.test(source)) return "document";
   // A commit is something to show (proof 3).
   if (COMMIT.test(source)) return "repo";
-  // The owner typed it, in answer to a question.
-  if (interviewTurn(db, source)) return "owner";
+  // The owner typed it, in answer to a question or directly as their own fact.
+  if (source.startsWith("sosia:owner/") || interviewTurn(db, source)) return "owner";
   const known = db.prepare("SELECT source_kind FROM career_evidence WHERE target = ? AND source = ? ORDER BY id LIMIT 1").get(target, source) as { source_kind: CareerEvidence["sourceKind"] } | undefined;
   return known?.source_kind ?? "document";
 }
@@ -1785,13 +1785,15 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ed
 }
 
 /** Explicit owner entry, never called by program/model suggestion adapters. */
-export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>, opts: { now?: string } = {}): { id: number; link: string } {
+export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>, opts: { now?: string; another?: boolean; check?: (db: DatabaseSync) => Target | void } = {}): { id: number; link: string } {
   const checked = ChangeSchema.options[0].parse(change);
   return write(home, db => {
+    const target = opts.check?.(db) ?? (opts.another ? "new" : undefined);
+    const now = opts.now ?? new Date().toISOString();
     const source = `sosia:owner/${randomUUID()}`;
-    db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(source, JSON.stringify(checked), checked.summary ?? checked.name, createHash("sha256").update(source).digest("hex"), opts.now ?? new Date().toISOString());
+    db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(source, JSON.stringify(checked), checked.summary ?? checked.name, createHash("sha256").update(source).digest("hex"), now);
     const row = db.prepare("SELECT * FROM suggestions WHERE from_source = ?").get(source) as SuggestionRow;
-    const yes = acceptOne(db, row, checked, opts.now ?? new Date().toISOString(), sourceHolds(db), undefined, true);
+    const yes = acceptOne(db, row, checked, now, sourceHolds(db), undefined, true, undefined, false, target);
     indexYeses(db, [yes.id]);
     return yes;
   });
@@ -2239,7 +2241,7 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
 
 /** A yes taken back waits again, unless it came from an answer the owner took back meanwhile, or was made for the yes: then it goes. Returns true when kept as waiting. */
 function waitAgain(db: DatabaseSync, row: SuggestionRow): boolean {
-  const gone = madeForYes(row) || sourcesOf(row).some((source) => {
+  const gone = madeForYes(row) || row.from_source.startsWith("sosia:owner/") || sourcesOf(row).some((source) => {
     const turn = interviewTurn(db, source.source);
     return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
   });

@@ -108,6 +108,25 @@ export function certificateVersionBase(name: string): string | null {
   return splitVersion(name)?.base ?? null;
 }
 
+/** Puts a typed version into a certificate's name unless the name already ends with it. */
+export function nameWithVersion(name: string, version?: string): string {
+  const cleanName = name.trim();
+  const cleanVersion = version?.trim() ?? "";
+  if (!cleanName || !cleanVersion) return cleanName;
+  const foldedName = cleanName.normalize("NFKC");
+  const foldedVersion = cleanVersion.normalize("NFKC");
+  const bare = foldedVersion.replace(/^(?:v\.?|ver\.?|version)\s*/i, "") || foldedVersion;
+  const existing = versionIn(foldedName);
+  if (existing && existing.toLowerCase() === bare.toLowerCase()) return cleanName;
+  const escaped = bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const trailing = new RegExp(
+    `(?:^|[\\s,\\-–—:;])(?:\\(\\s*(?:(?:v\\.?|ver\\.?|version)\\s*)?${escaped}\\s*\\)|(?:(?:v\\.?|ver\\.?|version)\\s*)?${escaped})$`,
+    "iu",
+  );
+  if (trailing.test(foldedName)) return cleanName;
+  return `${cleanName} ${cleanVersion}`;
+}
+
 export function sameCertificate(
   a: CertificateIdentity,
   b: CertificateIdentity,
