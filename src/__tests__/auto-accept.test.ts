@@ -62,8 +62,8 @@ const everything = () => read((db) => Object.fromEntries((db.prepare("SELECT nam
   .map(({ name }) => [name, (db.prepare(`SELECT * FROM "${name}"`).all() as Array<Record<string, unknown>>).map((row) => JSON.stringify(row)).sort()])));
 
 describe("what a pass takes in", () => {
-  it("keeps PASSES_OPEN false while running with open: true, taking Marlo Quill's job at Gullwing Ferries as taken_in with ids only and no lessons file", async () => {
-    expect(PASSES_OPEN).toBe(false);
+  it("has PASSES_OPEN true and takes Marlo Quill's job at Gullwing Ferries as taken_in with ids only and no lessons file", async () => {
+    expect(PASSES_OPEN).toBe(true);
     paper("one-ferries", { name: "Deck Officer", employer: "Gullwing Ferries", from: "2020", to: "2022" }, "Marlo Quill was Deck Officer at Gullwing Ferries from 2020 to 2022.");
     paper("two-ferries", { name: "Deck Officer", employer: "Gullwing Ferries", from: "2020", to: "2022" }, "Reference for Marlo Quill: Deck Officer at Gullwing Ferries (2020-2022).");
     expect(await run("careful")).toMatchObject({ taken: 1, stopped: false, level: "careful" });
@@ -353,7 +353,7 @@ describe("the log and nameOfAccept", () => {
     const [a, b] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "test", version: "0" });
     await Promise.all([buildServer(home).connect(a), client.connect(b)]);
     const { content } = await client.callTool({ name: "twin_auto_look", arguments: {} }) as { content: Array<{ text: string }> };
-    expect(JSON.parse(content[0]!.text)).toMatchObject({ enabled: false, open: false, counts: { take: 1 } });
+    expect(JSON.parse(content[0]!.text)).toMatchObject({ enabled: true, open: true, counts: { take: 1 } });
     expect(content[0]!.text).not.toMatch(/Glaze|Quill/);
     await client.close();
   });

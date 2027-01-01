@@ -335,8 +335,8 @@ describe("reading routes (/api/reading, rt-74)", () => {
     expect(done.read).toBe(2);
     expect(done.goes).toHaveLength(0);
     expect(done.held).toBe(1);
-    expect(done.receipt.passesOpen).toBe(false);
-    expect(done.receipt.takenIn).toBeNull();
+    expect(done.receipt.passesOpen).toBe(true);
+    expect(done.receipt.takenIn).toBe(0);
     expect(typeof done.receipt.questions).toBe("number");
     expect(typeof done.receipt.oneSource).toBe("number");
     expect(JSON.stringify(done)).not.toContain("secret-private-note.txt");

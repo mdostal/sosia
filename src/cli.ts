@@ -56,8 +56,8 @@ sosia writing list       every piece, with its link (sosia:writing/<n>), not its
 sosia forget <link> [--yes]   says what goes with a document, recording or piece of writing; --yes removes it from
                          the record, the index, the files, the chats, the training set and this folder's backups, and keeps it out
 sosia auto look [--level careful|wide] | log   what automatic acceptance would take in, or its switch and what it took in; stores nothing
-sosia auto on | off | run [--level careful|wide]   not yet: these open with their screen
-sosia auto undo | again --line <id> | --pass <id> | --all   not yet: takes back what a pass took in, or asks for it again
+sosia auto on | off | run [--level careful|wide]   turn automatic acceptance on or off, or run one pass
+sosia auto undo | again --line <id> | --pass <id> | --all   take back what a pass took in, or take it in again
 sosia voice cards add <file>   reads a deck of cards once (as training/voice.py cards writes it), prints counts only,
                          and deletes the file once voice.db has it
 sosia public             what a public copy would hold, what stays out, the other people it names, and how each copy made stands

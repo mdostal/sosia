@@ -111,21 +111,11 @@ export const UNDO_BATCH_LINES = 50;
 /** Max ms per undo transaction (500ms lets 50-line batches finish intact while keeping 1-item mock-clock tests working). */
 const UNDO_STEP_MS = 500;
 
-/** Passes have no screen yet, so nothing may start, set or undo one. */
-export class NotYetError extends DecisionError {
-  constructor() {
-    super("decided", "Not yet: automatic acceptance opens when its switch, log and undo have a screen");
-  }
-}
-
 const isOpen = (open?: boolean): boolean => PASSES_OPEN || open === true;
-const mustBeOpen = (open?: boolean): void => {
-  if (!isOpen(open)) throw new NotYetError();
-};
 
 /**
- * The switch and level for automatic passes. While passes are shut, the setting always reads off.
- * When open, an old literal `"on"` or `"off"` stored while passes were shut is read as not chosen
+ * The switch and level for automatic passes.
+ * An old literal `"on"` or `"off"` stored while passes were shut is read as not chosen
  * (defaulting to on at `careful`); an explicit `"0"` stays off forever, including across upgrades.
  */
 export const autoSettings = (db: DatabaseSync, opts: { open?: boolean } = {}): AutoSettings => {
@@ -139,7 +129,6 @@ export const autoSettings = (db: DatabaseSync, opts: { open?: boolean } = {}): A
 };
 
 export function setAuto(home: string, input: Partial<AutoSettings>, opts: { open?: boolean; now?: string } = {}): AutoSettings {
-  mustBeOpen(opts.open);
   return write(home, (db) => {
     if (input.enabled !== undefined) {
       setMeta(db, "auto_enabled", input.enabled ? "1" : "0");
@@ -175,8 +164,7 @@ export function autoNotice(db: DatabaseSync, opts: { open?: boolean } = {}): Aut
 }
 
 /** Records that the owner answered the Home notice for `pass`, so it does not come back for that pass. */
-export function answerAutoNotice(home: string, pass: number, opts: { open?: boolean } = {}): { ok: true; pass: number } {
-  mustBeOpen(opts.open);
+export function answerAutoNotice(home: string, pass: number, _opts: { open?: boolean } = {}): { ok: true; pass: number } {
   return write(home, (db) => {
     const prev = Number(getMeta(db, "auto_notice_answered") ?? "0");
     const next = Number.isFinite(prev) && prev > pass ? prev : pass;
@@ -2062,7 +2050,6 @@ export async function runAuto(
   home: string,
   opts: { level?: AutoLevel; limit?: number; now?: string; stop?: () => boolean; open?: boolean } = {},
 ): Promise<AutoPass> {
-  mustBeOpen(opts.open);
   const twin = resolveTwin(home), now = opts.now ?? new Date().toISOString();
   if (running.has(twin) || undoing.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
   running.add(twin);
@@ -2291,7 +2278,6 @@ export async function undoAuto(
     open?: boolean;
   } = {},
 ): Promise<AutoUndo> {
-  mustBeOpen(opts.open);
   const twin = resolveTwin(home);
   if (running.has(twin) || undoing.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
   undoing.add(twin);
@@ -2559,7 +2545,6 @@ export async function takeAgain(
   pressOrWhich: string | AutoWhich,
   opts: { now?: string; stop?: () => boolean; open?: boolean } = {},
 ): Promise<AutoAgain> {
-  mustBeOpen(opts.open);
   const { asked, missing } = reading(home, (db) => {
     if (typeof pressOrWhich === "string") {
       const parsed = parsePress(pressOrWhich);

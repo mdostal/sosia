@@ -4,13 +4,13 @@
 // automatically on restart unless the owner pressed Stop (`byOwner`), treats
 // plan rate limits (`too_many`) distinctly with an hourly single-paper retry,
 // measures msPerPaper after 5 papers, and calls `runAuto` silently when a
-// reading finishes (taking `NotYetError` while passes are shut).
+// reading finishes (skipped when automatic acceptance is off).
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { NotYetError, runAuto } from "../auto-accept.ts";
+import { runAuto } from "../auto-accept.ts";
 import { BUSY_WAIT_MS, getMeta, openTwin, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { BusyError } from "../lock.ts";
 import type { ModelClient, ModelErrorCode } from "../model/client.ts";
@@ -302,7 +302,7 @@ async function runFollowOnPass(runner: ActiveRunner, opts: ReadingOptions): Prom
         ? opts.runPass(key, { stop: shouldStop })
         : runAuto(key, { ...(opts.at ? { now: opts.at } : {}), stop: shouldStop }));
     } catch (error) {
-      if (error instanceof NotYetError || error instanceof DecisionError || error instanceof BusyError || error instanceof MirrorError) {
+      if (error instanceof DecisionError || error instanceof BusyError || error instanceof MirrorError) {
         return;
       }
       // Never surface a follow-on pass failure as an error on the completed reading or crash the server.

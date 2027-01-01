@@ -103,36 +103,30 @@ async function started(opts: { mode?: "own" | "mirror"; passesOpen?: boolean; se
   return { home, key: session.key, here: asker(`127.0.0.1:${port}`, "http"), there: asker(HOST, "https") };
 }
 
-describe("automatic acceptance routes while shut", () => {
-  it("keeps PASSES_OPEN false, answers Not yet on set, run, undo and again, and changes no table", async () => {
-    expect(PASSES_OPEN).toBe(false);
+describe("automatic acceptance routes when passes are open (PASSES_OPEN = true)", () => {
+  it("keeps PASSES_OPEN true, answers POST /api/auto/run with a pass, and never returns 'Not yet'", async () => {
+    expect(PASSES_OPEN).toBe(true);
     const app = await started();
-    const before = fs.readFileSync(twinDbPath(app.home));
-    for (const [route, body] of [
-      ["/api/auto/set", { enabled: true }],
-      ["/api/auto/run", {}],
-      ["/api/auto/undo", { all: true }],
-      ["/api/auto/again", { pass: 1 }],
-      ["/api/auto/notice", { pass: 1 }],
-    ] as const) {
-      const res = await app.here("POST", route, { key: app.key, body });
-      expect(res.status, route).toBe(409);
-      expect(res.json.error.code, route).toBe("not_yet");
-      expect(res.json.error.message, route).toContain("Not yet");
-      expect(JSON.stringify(res.json).toLowerCase(), route).not.toContain("round");
-    }
-    expect(fs.readFileSync(twinDbPath(app.home)).equals(before)).toBe(true);
+    const ran = await app.here("POST", "/api/auto/run", { key: app.key, body: {} });
+    expect(ran.status).toBe(200);
+    expect(ran.json).toMatchObject({ pass: 1, level: "careful", taken: 1, stopped: false });
+    expect(JSON.stringify(ran.json)).not.toContain("Not yet");
+    expect(JSON.stringify(ran.json).toLowerCase()).not.toContain("round");
+
+    const notice = await app.here("POST", "/api/auto/notice", { key: app.key, body: { pass: 1 } });
+    expect(notice.status).toBe(200);
+    expect(notice.json).toEqual({ ok: true, pass: 1 });
   });
 
-  it("answers GET /api/auto with setting off and writes nothing", async () => {
+  it("answers GET /api/auto with default on at careful and writes nothing", async () => {
     const app = await started();
     const before = fs.readFileSync(twinDbPath(app.home));
     const res = await app.here("GET", "/api/auto", { key: app.key });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({
-      enabled: false,
+      enabled: true,
       level: "careful",
-      open: false,
+      open: true,
       passes: [],
       lines: [],
       next: null,

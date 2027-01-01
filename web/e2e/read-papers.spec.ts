@@ -141,11 +141,11 @@ test("keyboard flow: start -> Home status -> deep link back -> Stop -> Go on -> 
   await openHome(page);
   await expect(page.getByRole("region", { name: "Reading your papers" })).toHaveCount(0);
 
-  // Return to Add, press Go on -> finishes with receipt (passes shut: never "0 lines") and Going (0).
+  // Return to Add, press Go on -> finishes with receipt (passes open: links to Taken in automatically) and Going (0).
   await openAdd(page);
   await section.getByRole("button", { name: "Go on" }).click();
   await expect(section.getByRole("heading", { name: "All 4 papers are read" })).toBeVisible({ timeout: 15_000 });
-  await expect(section).not.toContainText(/0 lines|taken in automatically/i);
+  await expect(section.getByRole("link", { name: /taken in automatically/i })).toHaveAttribute("href", "#/waiting?tab=auto");
   await expect(section.getByRole("link", { name: /open questions waiting for you/i })).toHaveAttribute("href", "#/waiting");
   await expect(section.getByRole("link", { name: /facts with one source so far/i })).toHaveAttribute("href", "#/record?view=facts&sort=proof");
   await section.getByRole("button", { name: "Which papers are read" }).click();
@@ -156,7 +156,7 @@ test("keyboard flow: start -> Home status -> deep link back -> Stop -> Go on -> 
   const doneLine = page.getByRole("region", { name: "Reading finished" });
   await expect(doneLine).toBeVisible();
   await expect(doneLine).not.toHaveClass(/\bmo-appear\b/);
-  await expect(doneLine).not.toContainText(/0 lines|taken in/i);
+  await expect(doneLine.getByRole("link", { name: /taken in/i })).toHaveAttribute("href", "#/waiting?tab=auto");
   await doneLine.getByRole("button", { name: "Close" }).click();
   await expect(doneLine).toHaveCount(0);
   await page.reload();

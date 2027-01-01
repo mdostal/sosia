@@ -1,5 +1,4 @@
 /**
- * Whether automatic acceptance may run, be set or be undone. Shut until its switch, log and undo have
- * their screen (rt-28b opens it). No setting reads or changes this: only a test can put another module in its place.
+ * Automatic acceptance passes are open (rt-28b): passes can run, be configured, and be undone.
  */
-export const PASSES_OPEN: boolean = false;
+export const PASSES_OPEN: boolean = true;

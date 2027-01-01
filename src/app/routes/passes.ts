@@ -1,11 +1,11 @@
-// Routes for automatic acceptance (rt-27b, rt-28a, D78): GET /api/auto, POST /api/auto/look|set|run|undo|again.
-// Owner-only; never opens passes in production (`PASSES_OPEN` stays false); never leaks paper words in any error response.
+// Routes for automatic acceptance (rt-27b, rt-28a, rt-28b, D78): GET /api/auto, POST /api/auto/look|set|run|undo|again|notice.
+// Owner-only; never leaks paper words in any error response.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
 import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoSetResult, AutoUndo } from "../../../web/src/api/passes.ts";
-import { answerAutoNotice, AUTO_LEVELS, autoOverview, lookAuto, NotYetError, runAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
+import { answerAutoNotice, AUTO_LEVELS, autoOverview, lookAuto, runAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
 import { getMeta } from "../../home.ts";
 import { DecisionError, MirrorError } from "../../record.ts";
 import { AppError, badRequest, decisionError, fail, json, openForRequest, readJson, withTwin } from "../http.ts";
@@ -54,7 +54,7 @@ function assertNotMirror(home: string): void {
  * Automatic acceptance routes:
  * - GET /api/auto?before=&limit=&pass=&job=&kind=&passes= : switch and log by pass and job, 50 lines a page, writes nothing (opens read-only on a copy of GigRadar)
  * - POST /api/auto/look : what a pass would do, counts per kind, wideWouldAdd, 3 examples, writes nothing (409 mirror on a copy of GigRadar)
- * - POST /api/auto/set | /run | /undo | /again : 409 mirror on a copy of GigRadar; 409 not_yet while passes are shut
+ * - POST /api/auto/set | /run | /undo | /again | /notice : 409 mirror on a copy of GigRadar
  */
 export async function passesRoute(
   req: IncomingMessage,
@@ -170,7 +170,6 @@ export async function passesRoute(
 
     return fail(res, 404, "not_found", "Nothing is here.");
   } catch (error) {
-    if (error instanceof NotYetError) return fail(res, 409, "not_yet", `${error.message}.`);
     if (error instanceof AppError) throw error;
     throw decisionError(error);
   }

@@ -512,8 +512,8 @@ describe("reading all papers in the server (rt-73)", () => {
     }
   });
 
-  it("AC8: finished reading with passes shut runs no pass and shows no error; never auto-starts the first time", async () => {
-    expect(PASSES_OPEN).toBe(false);
+  it("AC8: never auto-starts the first time, and finished reading runs a pass silently with PASSES_OPEN true", async () => {
+    expect(PASSES_OPEN).toBe(true);
     addPaper("cert-note.txt", "Nadia Voss earned Harbour Rigging certification from Maritime Guild in 2021.");
 
     // resumeReading before any reading was ever started does nothing.
@@ -523,13 +523,13 @@ describe("reading all papers in the server (rt-73)", () => {
     expect(spyModel.asked).toHaveLength(0);
     expect(fs.existsSync(readingPath(home))).toBe(false);
 
-    // Complete a reading with passes shut: runAuto throws NotYetError and is silently swallowed.
+    // Complete a reading with passes open: follow-on pass runs cleanly without error.
     startReading(home, fakeModel([emptyAnswer]));
     const done = await waitForReading(home);
     expect(done).toMatchObject({ state: "done", read: 1, left: 0, stopped: null });
 
     const passes = withDb((db) => db.prepare("SELECT COUNT(*) AS n FROM auto_passes").get() as { n: number });
-    expect(passes.n).toBe(0);
+    expect(passes.n).toBe(1);
   });
 
   it("runs a follow-on pass when reading finishes and automatic acceptance is on, and skips when turned off (rt-28b)", async () => {
