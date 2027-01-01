@@ -374,7 +374,7 @@ test("every required state & piece kind: few, nothing under it, owner-only, wait
   await expect(page.getByRole("heading", { level: 2, name: "River Ledger" })).toBeVisible();
   await expect(page.locator(".pg-held")).toContainText("2 held sources, not shown.");
 
-  // 8. Conflict on top (directly under head before claims & margin)
+  // 8. Conflict on top (directly under head before claims & margin) — zero "undefined" and zero "0 sources say so"
   await show({ open: "sosia:fact/9" });
   await expect(page.getByRole("heading", { level: 2, name: "Bramblewick Cycles" })).toBeVisible();
   const conflictOrder = await page.locator("article.opened.pg").evaluate((el) => {
@@ -385,8 +385,25 @@ test("every required state & piece kind: few, nothing under it, owner-only, wait
   });
   expect(conflictOrder.underHead).toBe(true);
   expect(conflictOrder.beforeCols).toBe(true);
+  await expect(page.locator(".pg-when")).toContainText("2016 or 2017 to 2019");
+  await expect(page.locator(".pg-head")).not.toContainText(/undefined/i);
   await expect(page.locator(".pg-conflict")).toContainText("2016 to 2019");
   await expect(page.locator(".pg-conflict")).toContainText("2017 to 2019");
+  await expect(page.locator(".pg-conflict")).not.toContainText(/0 sources say so/i);
+
+  // Additional conflict kinds: employer_spelling (with choice:"other"), which_stay, one_or_two, full-range dates
+  for (const [link, expectedTitle] of [
+    ["sosia:fact/11", "Gullwing Ferries or Gullwing Ferry Co"],
+    ["sosia:fact/12", "SQL"],
+    ["sosia:fact/13", "Workshop manager"],
+    ["sosia:fact/14", "Bramblewick Cycles"],
+  ] as const) {
+    await show({ open: link });
+    await expect(page.getByRole("heading", { level: 2, name: expectedTitle })).toBeVisible();
+    await expect(page.locator(".pg-head")).not.toContainText(/undefined/i);
+    await expect(page.locator(".pg-conflict")).not.toContainText(/undefined/i);
+    await expect(page.locator(".pg-conflict")).not.toContainText(/0 sources say so/i);
+  }
 
   // 9. Loading state (brief delay shows status message)
   await show({ open: "sosia:fact/2", query: "case=loading", delayMs: 350 });
@@ -508,4 +525,141 @@ test("viewports (1440, 1100, 390, 320), 200% text, 44px touch targets, and stric
       ).toEqual([]);
     }
   }
+});
+
+test("Back and browser Back to a project inside 'All 14' (Atlas module 8) restores both focus and unclamped scroll position", async ({
+  page,
+  show,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await show({ open: "sosia:fact/1", query: "spacer=1" });
+  await expect(page.getByRole("heading", { level: 2, name: "Larkspur Maps" })).toBeVisible();
+
+  await page.getByRole("button", { name: "All 14" }).click();
+  const atlas8 = page.getByRole("link", { name: "Atlas module 8" });
+  await expect(atlas8).toBeVisible();
+
+  await page.evaluate(() => window.scrollTo(0, 700));
+  const beforeScroll = await page.evaluate(() => Math.round(window.scrollY));
+  expect(beforeScroll).toBeGreaterThanOrEqual(680);
+
+  // Navigate to Atlas module 8 (project #8, sosia:fact/107) and return via Back button.
+  await atlas8.click();
+  await expect(page.getByRole("heading", { level: 2, name: "Atlas module 8" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Larkspur Maps" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Larkspur Maps" })).toBeVisible();
+  await expect(page.locator('a[data-link="sosia:fact/107"]')).toBeFocused();
+  const afterBackScroll = await page.evaluate(() => Math.round(window.scrollY));
+  expect(Math.abs(afterBackScroll - beforeScroll)).toBeLessThanOrEqual(8);
+
+  // Navigate to Atlas module 8 again and return via browser Back.
+  await page.locator('a[data-link="sosia:fact/107"]').click();
+  await expect(page.getByRole("heading", { level: 2, name: "Atlas module 8" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 2, name: "Larkspur Maps" })).toBeVisible();
+  await expect(page.locator('a[data-link="sosia:fact/107"]')).toBeFocused();
+  const afterBrowserBackScroll = await page.evaluate(() => Math.round(window.scrollY));
+  expect(Math.abs(afterBrowserBackScroll - beforeScroll)).toBeLessThanOrEqual(8);
+});
+
+test("linked piece names draw a single underline (no stacked .mo-line linear-gradient)", async ({ page, show }) => {
+  await show({ open: "sosia:fact/1" });
+  for (const width of [1440, 390] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    const link = page.getByRole("link", { name: "Orderbase" });
+    await expect(link).toBeVisible();
+    const styles = await link.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        textDecorationLine: cs.textDecorationLine,
+        backgroundImage: cs.backgroundImage,
+        hasMoLine: el.classList.contains("mo-line"),
+      };
+    });
+    expect(styles.hasMoLine, `no mo-line at ${width}px`).toBe(false);
+    expect(styles.textDecorationLine, `text-decoration underline at ${width}px`).toContain("underline");
+    expect(styles.backgroundImage, `no background gradient underline at ${width}px`).toBe("none");
+  }
+});
+
+test("resizing 1440 -> 1000 -> 1440 reconciles open line source placement, aria-controls target, and A30 focus", async ({
+  page,
+  show,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await show({ open: "sosia:fact/1" });
+
+  const article = page.locator("article.opened.pg");
+  const orderbaseItem = article.locator("li.pg-line").filter({ has: page.getByRole("link", { name: "Orderbase" }) }).first();
+  const orderbaseRow = orderbaseItem.locator(":scope > .pg-row");
+  const margin = article.getByRole("region", { name: "Where it is written (11) — Larkspur Maps" });
+
+  // Open source 2 at 1440px (two columns -> margin).
+  const ref2 = orderbaseRow.getByRole("button", { name: /Source 2,/ });
+  await ref2.click();
+  await expect(margin).toContainText("Made-up passage 2 describing work on Larkspur Maps and Orderbase.");
+  await expect(orderbaseItem.locator(":scope > .pg-inline-src")).toHaveCount(0);
+  const wideTarget1 = await ref2.evaluate((btn) => {
+    const id = btn.getAttribute("aria-controls") ?? "";
+    const target = id ? document.getElementById(id) : null;
+    return { expanded: btn.getAttribute("aria-expanded"), id, exists: Boolean(target), hidden: target?.hidden ?? true };
+  });
+  expect(wideTarget1.expanded).toBe("true");
+  expect(wideTarget1.id).toContain("-src-body-2");
+  expect(wideTarget1.exists).toBe(true);
+  expect(wideTarget1.hidden).toBe(false);
+
+  // Resize 1440 -> 1000 (single column -> moves inline directly under Orderbase, focus moves to ref2).
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const inlineBox = orderbaseItem.locator(":scope > .pg-inline-src");
+  await expect(inlineBox).toBeVisible();
+  await expect(inlineBox).toContainText("Made-up passage 2 describing work on Larkspur Maps and Orderbase.");
+  await expect(margin).not.toContainText("Made-up passage 2 describing work on Larkspur Maps and Orderbase.");
+  await expect(ref2).toBeFocused();
+  const narrowTarget = await ref2.evaluate((btn) => {
+    const id = btn.getAttribute("aria-controls") ?? "";
+    const target = id ? document.getElementById(id) : null;
+    return { expanded: btn.getAttribute("aria-expanded"), id, exists: Boolean(target), hidden: target?.hidden ?? true };
+  });
+  expect(narrowTarget.expanded).toBe("true");
+  expect(narrowTarget.id).toContain("-inline-");
+  expect(narrowTarget.exists).toBe(true);
+  expect(narrowTarget.hidden).toBe(false);
+
+  // Resize 1000 -> 1440 (two columns -> moves back to margin, focus moves to margin source 2 button).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(inlineBox).toHaveCount(0);
+  await expect(margin).toContainText("Made-up passage 2 describing work on Larkspur Maps and Orderbase.");
+  await expect(margin.getByRole("button", { name: /2\s*career-notes-2\.txt/ })).toBeFocused();
+  const wideTarget2 = await ref2.evaluate((btn) => {
+    const id = btn.getAttribute("aria-controls") ?? "";
+    const target = id ? document.getElementById(id) : null;
+    return { expanded: btn.getAttribute("aria-expanded"), id, exists: Boolean(target), hidden: target?.hidden ?? true };
+  });
+  expect(wideTarget2.expanded).toBe("true");
+  expect(wideTarget2.id).toContain("-src-body-2");
+  expect(wideTarget2.exists).toBe(true);
+  expect(wideTarget2.hidden).toBe(false);
+
+  // Also test opening source 7 (beyond #5 / behind "All 11") at 1000px and resizing 1000 -> 1440.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await orderbaseRow.getByRole("button", { name: "+4 more sources" }).click();
+  const ref7 = orderbaseRow.getByRole("button", { name: /Source 7,/ });
+  await ref7.click();
+  await expect(inlineBox).toContainText("Made-up passage 7 describing work on Larkspur Maps and Orderbase.");
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(inlineBox).toHaveCount(0);
+  await expect(margin.locator("li.pg-src")).toHaveCount(11);
+  await expect(margin).toContainText("Made-up passage 7 describing work on Larkspur Maps and Orderbase.");
+  await expect(margin.getByRole("button", { name: /7\s*career-notes-7\.txt/ })).toBeFocused();
+  const wideTarget7 = await ref7.evaluate((btn) => {
+    const id = btn.getAttribute("aria-controls") ?? "";
+    const target = id ? document.getElementById(id) : null;
+    return { expanded: btn.getAttribute("aria-expanded"), id, exists: Boolean(target), hidden: target?.hidden ?? true };
+  });
+  expect(wideTarget7.expanded).toBe("true");
+  expect(wideTarget7.id).toContain("-src-body-7");
+  expect(wideTarget7.exists).toBe(true);
+  expect(wideTarget7.hidden).toBe(false);
 });

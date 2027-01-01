@@ -497,8 +497,72 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(screen.getByRole("link", { name: "Atlas module 14" })).toBeTruthy();
   });
 
-  it("renders conflict directly under the head before claims and margin", () => {
-    const conflictOpened: Opened = {
+  it("restores expansion state synchronously on Back to a project beyond #5 (Atlas module 8) so focus lands directly on it", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const larkspur = makeLarkspurOpened();
+    const atlas8: Opened = {
+      fact: {
+        id: 107,
+        link: "sosia:fact/107",
+        kind: "project",
+        name: "Atlas module 8",
+        from: "2020",
+        to: "2023",
+        state: "taken_in",
+        takenIn: true,
+      },
+      groups: [
+        {
+          kind: "employers",
+          lines: [
+            {
+              name: "Larkspur Maps",
+              link: "sosia:fact/1",
+              state: "yes",
+              takenIn: false,
+              from: "2019",
+              to: "2024",
+              sources: [1],
+            },
+          ],
+        },
+      ],
+      numbered: makeOpenedSources(1),
+      held: 0,
+    };
+
+    const { rerender } = render(<Page opened={larkspur} state="ready" onOpen={onOpen} onBack={null} />);
+
+    // Expand "All 14", click Atlas module 8 (project #8, sosia:fact/107), and navigate into it.
+    await user.click(screen.getByRole("button", { name: "All 14" }));
+    const atlasLink = screen.getByRole("link", { name: "Atlas module 8" });
+    expect(atlasLink.getAttribute("data-link")).toBe("sosia:fact/107");
+    await user.click(atlasLink);
+    expect(onOpen).toHaveBeenCalledWith("sosia:fact/107", atlasLink);
+
+    rerender(
+      <Page opened={atlas8} state="ready" onOpen={onOpen} onBack={vi.fn()} backLabel="Back to Larkspur Maps" />,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Atlas module 8" })).toBeTruthy();
+
+    // Return to Larkspur Maps with focusLink="sosia:fact/107": projects 6..14 must be expanded on the first commit
+    // so focus lands on Atlas module 8 instead of falling back to h2.pg-title.
+    rerender(
+      <Page opened={larkspur} state="ready" onOpen={onOpen} onBack={null} focusLink="sosia:fact/107" />,
+    );
+    const restoredAtlas = screen.getByRole("link", { name: "Atlas module 8" });
+    expect(document.activeElement).toBe(restoredAtlas);
+    expect(screen.getByRole("link", { name: "Atlas module 14" })).toBeTruthy();
+  });
+
+  it("renders conflict headers cleanly across dates (start, end, full-range), employer_spelling, version, which_stay, one_or_two, and unknown kinds without 'undefined' or '0 sources say so'", () => {
+    const baseSources = makeOpenedSources(2);
+    const src1 = { link: "sosia:document/1#line=3", name: "cv-2021.txt", passage: "Bramblewick Cycles, 2016–2019." };
+    const src2 = { link: "sosia:document/2#line=8", name: "bio-2022.txt", passage: "Joined Bramblewick in 2017." };
+
+    // 1. dates start-date range conflict ("2016 to 2019" vs "2017 to 2019")
+    const datesStartOpened: Opened = {
       fact: {
         id: 20,
         link: "sosia:fact/20",
@@ -513,32 +577,286 @@ describe("Page widened opened mode (rt-79)", () => {
           kind: "dates",
           question: "q-dates-20",
           choices: [
-            {
-              choice: "a",
-              label: "2016 to 2019",
-              sources: [{ link: "sosia:document/1#line=3", name: "cv-2021.txt", passage: "Bramblewick Cycles, 2016–2019." }],
-            },
-            {
-              choice: "b",
-              label: "2017 to 2019",
-              sources: [{ link: "sosia:document/2#line=8", name: "bio-2022.txt", passage: "Joined Bramblewick in 2017." }],
-            },
+            { choice: "a", label: "2016 to 2019", sources: [src1] },
+            { choice: "b", label: "2017 to 2019", sources: [src2] },
           ],
         },
       },
       groups: [],
-      numbered: makeOpenedSources(2),
+      numbered: baseSources,
       held: 0,
     };
 
-    const { container } = render(<Page opened={conflictOpened} state="ready" onOpenSource={vi.fn()} />);
+    const { container, rerender } = render(<Page opened={datesStartOpened} state="ready" onOpenSource={vi.fn()} />);
     const header = container.querySelector("header.pg-head") as HTMLElement;
     const conflict = container.querySelector("section.pg-conflict")!;
     const cols = container.querySelector(".pg-cols")!;
     expect(header.compareDocumentPosition(conflict) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(conflict.compareDocumentPosition(cols) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(conflict as HTMLElement).getByText("2016 to 2019")).toBeTruthy();
-    expect(within(conflict as HTMLElement).getByText("2017 to 2019")).toBeTruthy();
+    expect(header.querySelector(".pg-when")!.textContent).toBe("2016 or 2017 to 2019");
+    expect(header.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(conflict.textContent!).not.toContain("0 sources say so");
+
+    // 2. dates end-date conflict (range "2016–2019" vs "2016–2020" and bare "2019" vs "2020")
+    for (const choices of [
+      [
+        { choice: "a", label: "2016–2019", sources: [src1] },
+        { choice: "b", label: "2016–2020", sources: [src2] },
+      ],
+      [
+        { choice: "a", label: "2019", sources: [src1] },
+        { choice: "b", label: "2020", sources: [src2] },
+      ],
+    ]) {
+      rerender(
+        <Page
+          opened={{
+            ...datesStartOpened,
+            fact: {
+              ...datesStartOpened.fact,
+              conflict: { print: "p-end", kind: "dates", question: "q-end", choices },
+            },
+          }}
+          state="ready"
+          onOpenSource={vi.fn()}
+        />,
+      );
+      expect(container.querySelector(".pg-when")!.textContent).toBe("2016 to 2019 or 2020");
+      expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+      expect(container.textContent!).not.toContain("0 sources say so");
+    }
+
+    // 3. dates end-date conflict with still going ("2016–2019" vs "2016–present")
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            ...datesStartOpened.fact,
+            conflict: {
+              print: "p-going",
+              kind: "dates",
+              question: "q-going",
+              choices: [
+                { choice: "a", label: "2016–2019", sources: [src1] },
+                { choice: "b", label: "2016–present", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".pg-when")!.textContent).toBe("2016 to 2019, or still going");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+
+    // 4. dates full-range conflict ("2016–2019" vs "2017–2020")
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            ...datesStartOpened.fact,
+            conflict: {
+              print: "p-full",
+              kind: "dates",
+              question: "q-full",
+              choices: [
+                { choice: "a", label: "2016–2019", sources: [src1] },
+                { choice: "b", label: "2017–2020", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".pg-when")!.textContent).toBe("2016 to 2019");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("2016–2019");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("2017–2020");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 5. employer_spelling with choice: "other" (sources: []) -> must NOT render "0 sources say so"
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            ...datesStartOpened.fact,
+            name: "Gullwing Ferries",
+            conflict: {
+              print: "p-spell",
+              kind: "employer_spelling",
+              question: "q-spell",
+              choices: [
+                { choice: "s1", label: "Gullwing Ferries", sources: [src1] },
+                { choice: "s2", label: "Gullwing Ferry Co", sources: [src2] },
+                { choice: "other", label: "Different firms", sources: [] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Gullwing Ferries or Gullwing Ferry Co");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 6. which_stay -> must NOT overwrite page title with joined choice labels
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            id: 21,
+            link: "sosia:fact/21",
+            kind: "skill",
+            name: "SQL",
+            from: "2020",
+            to: "2023",
+            state: "waits",
+            takenIn: false,
+            conflict: {
+              print: "p-stay",
+              kind: "which_stay",
+              question: "q-stay",
+              choices: [
+                { choice: "node:1", label: "Larkspur Maps (2018–2020)", sources: [src1] },
+                { choice: "node:2", label: "Larkspur Maps (2022–2024)", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("SQL");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("fits more than one stay");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 7. one_or_two -> must NOT overwrite page title with joined choice labels
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            id: 22,
+            link: "sosia:fact/22",
+            kind: "role",
+            name: "Workshop manager",
+            from: "2020",
+            to: "2022",
+            state: "waits",
+            takenIn: false,
+            conflict: {
+              print: "p-one-two",
+              kind: "one_or_two",
+              question: "q-one-two",
+              choices: [
+                { choice: "one", label: "One job: Workshop manager / Evening class teacher (2020–2022)", sources: [src1, src2] },
+                { choice: "two", label: "Two jobs: Workshop manager and Evening class teacher (2020–2022)", sources: [src1, src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Workshop manager");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("one job or two");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 8. Any other / custom question kind (e.g. "title") -> preserves page title, zero "undefined" / "0 sources say so"
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            id: 23,
+            link: "sosia:fact/23",
+            kind: "role",
+            name: "Systems developer",
+            from: "2020",
+            to: "2022",
+            state: "waits",
+            takenIn: false,
+            conflict: {
+              print: "p-title",
+              kind: "title" as unknown as "one_or_two",
+              question: "q-title",
+              choices: [
+                { choice: "a", label: "Systems developer", sources: [src1] },
+                { choice: "b", label: "Senior developer", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Systems developer");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+  });
+
+  it("uses a single underline class (.pg-a without .mo-line) on linked piece names", () => {
+    render(<Page opened={makeLarkspurOpened()} state="ready" onOpen={vi.fn()} />);
+    const orderbaseLink = screen.getByRole("link", { name: "Orderbase" });
+    expect(orderbaseLink.classList.contains("pg-a")).toBe(true);
+    expect(orderbaseLink.classList.contains("mo-line")).toBe(false);
+  });
+
+  it("reconciles open line-source placement and aria-controls when toggling between narrow and wide layout (including source > 5)", async () => {
+    const user = userEvent.setup();
+    const larkspur = makeLarkspurOpened();
+    const { container, rerender } = render(
+      <Page opened={larkspur} state="ready" narrow onOpen={vi.fn()} onOpenSource={vi.fn()} />,
+    );
+
+    // Reveal sources 4..7 on Orderbase in narrow (single-column) mode and open source 7 inline.
+    const orderbaseLi = screen.getByRole("link", { name: "Orderbase" }).closest("li.pg-line") as HTMLElement;
+    const orderbaseRow = orderbaseLi.querySelector(":scope > .pg-row") as HTMLElement;
+    await user.click(within(orderbaseRow).getByRole("button", { name: "+4 more sources" }));
+    const ref7 = within(orderbaseRow).getByRole("button", { name: /Source 7,/ });
+    await user.click(ref7);
+
+    // Inline box is rendered and matches aria-controls; margin does not show source 7 yet.
+    const inlineId = ref7.getAttribute("aria-controls")!;
+    expect(inlineId).toContain("-inline-");
+    const inlineEl = document.getElementById(inlineId);
+    expect(inlineEl).toBeTruthy();
+    expect(inlineEl!.textContent).toContain("Made-up source passage 7");
+    expect(ref7.getAttribute("aria-expanded")).toBe("true");
+
+    // Flip to wide (two-column) mode -> moves source 7 to the margin, auto-expands "All 11", updates aria-controls!
+    rerender(<Page opened={larkspur} state="ready" narrow={false} onOpen={vi.fn()} onOpenSource={vi.fn()} />);
+    expect(orderbaseLi.querySelector(":scope > .pg-inline-src")).toBeNull();
+    const marginId = ref7.getAttribute("aria-controls")!;
+    expect(marginId).toContain("-src-body-7");
+    const marginBody = document.getElementById(marginId)!;
+    expect(marginBody).toBeTruthy();
+    expect(marginBody.hidden).toBe(false);
+    expect(marginBody.textContent).toContain("Made-up source passage 7");
+
+    // Flip back to narrow mode -> moves source 7 back inline under Orderbase and updates aria-controls!
+    rerender(<Page opened={larkspur} state="ready" narrow onOpen={vi.fn()} onOpenSource={vi.fn()} />);
+    expect(marginBody.hidden).toBe(true);
+    const inlineAgainId = ref7.getAttribute("aria-controls")!;
+    expect(inlineAgainId).toContain("-inline-");
+    const inlineAgainEl = document.getElementById(inlineAgainId)!;
+    expect(inlineAgainEl).toBeTruthy();
+    expect(inlineAgainEl.textContent).toContain("Made-up source passage 7");
+    expect(container.querySelectorAll(".pg-inline-src")).toHaveLength(1);
   });
 
   it("renders empty job with no papers ('No source names a project here' + 'Only your own word') and omits empty margin", () => {

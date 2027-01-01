@@ -5378,6 +5378,8 @@ html:has(.yu-axis) {
 }
 
 .pg-title {
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   font-family: var(--font-heading);
   font-size: var(--text-lg);
@@ -5709,6 +5711,10 @@ html:has(.yu-axis) {
   .pg-a:hover {
     text-decoration-thickness: 3px;
   }
+}
+
+.pg-a:focus-visible {
+  text-decoration-thickness: 3px;
 }
 
 .pg-dates {

@@ -574,4 +574,167 @@ export const OPENED_FIXTURES: Record<string, Opened> = {
     numbered: makeSources(2),
     held: 0,
   },
+  "sosia:fact/107": {
+    fact: {
+      id: 107,
+      link: "sosia:fact/107",
+      kind: "project",
+      name: "Atlas module 8",
+      from: "2020",
+      to: "2023",
+      state: "taken_in",
+      takenIn: true,
+    },
+    groups: [
+      {
+        kind: "employers",
+        lines: [
+          {
+            name: "Larkspur Maps",
+            link: "sosia:fact/1",
+            state: "yes",
+            takenIn: false,
+            from: "2019",
+            to: "2024",
+            sources: [1],
+          },
+        ],
+      },
+    ],
+    numbered: makeSources(1),
+    held: 0,
+  },
+  "sosia:fact/11": {
+    fact: {
+      id: 11,
+      link: "sosia:fact/11",
+      kind: "employer",
+      name: "Gullwing Ferries",
+      from: "2019",
+      to: "2022",
+      state: "waits",
+      takenIn: false,
+      conflict: {
+        print: "p-spell-11",
+        kind: "employer_spelling",
+        question: "q-spell-11",
+        choices: [
+          {
+            choice: "s1",
+            label: "Gullwing Ferries",
+            sources: [{ link: "sosia:document/1#line=10", name: "career-notes-1.txt, line 10", passage: "Gullwing Ferries, 2019–2022." }],
+          },
+          {
+            choice: "s2",
+            label: "Gullwing Ferry Co",
+            sources: [{ link: "sosia:document/2#line=20", name: "career-notes-2.txt, line 20", passage: "Gullwing Ferry Co, 2019–2022." }],
+          },
+          {
+            choice: "other",
+            label: "Different firms",
+            sources: [],
+          },
+        ],
+      },
+    },
+    groups: [],
+    numbered: makeSources(2),
+    held: 0,
+  },
+  "sosia:fact/12": {
+    fact: {
+      id: 12,
+      link: "sosia:fact/12",
+      kind: "skill",
+      name: "SQL",
+      from: "2020",
+      to: "2023",
+      state: "waits",
+      takenIn: false,
+      conflict: {
+        print: "p-stay-12",
+        kind: "which_stay",
+        question: "q-stay-12",
+        choices: [
+          {
+            choice: "node:1",
+            label: "Larkspur Maps (2018–2020)",
+            sources: [{ link: "sosia:document/1#line=10", name: "career-notes-1.txt, line 10", passage: "Used SQL on first stay." }],
+          },
+          {
+            choice: "node:2",
+            label: "Larkspur Maps (2022–2024)",
+            sources: [{ link: "sosia:document/2#line=20", name: "career-notes-2.txt, line 20", passage: "Used SQL on second stay." }],
+          },
+        ],
+      },
+    },
+    groups: [],
+    numbered: makeSources(2),
+    held: 0,
+  },
+  "sosia:fact/13": {
+    fact: {
+      id: 13,
+      link: "sosia:fact/13",
+      kind: "role",
+      name: "Workshop manager",
+      from: "2020",
+      to: "2022",
+      state: "waits",
+      takenIn: false,
+      conflict: {
+        print: "p-one-two-13",
+        kind: "one_or_two",
+        question: "q-one-two-13",
+        choices: [
+          {
+            choice: "one",
+            label: "One job: Workshop manager / Evening class teacher (2020–2022)",
+            sources: [{ link: "sosia:document/1#line=10", name: "career-notes-1.txt, line 10", passage: "Workshop manager, 2020–2022." }],
+          },
+          {
+            choice: "two",
+            label: "Two jobs: Workshop manager and Evening class teacher (2020–2022)",
+            sources: [{ link: "sosia:document/2#line=20", name: "career-notes-2.txt, line 20", passage: "Evening class teacher, 2020–2022." }],
+          },
+        ],
+      },
+    },
+    groups: [],
+    numbered: makeSources(2),
+    held: 0,
+  },
+  "sosia:fact/14": {
+    fact: {
+      id: 14,
+      link: "sosia:fact/14",
+      kind: "employer",
+      name: "Bramblewick Cycles",
+      from: "2016",
+      to: "2019",
+      state: "waits",
+      takenIn: false,
+      conflict: {
+        print: "p-full-dates-14",
+        kind: "dates",
+        question: "q-full-dates-14",
+        choices: [
+          {
+            choice: "a",
+            label: "2016–2019",
+            sources: [{ link: "sosia:document/1#line=10", name: "career-notes-1.txt, line 10", passage: "Bramblewick Cycles, 2016–2019." }],
+          },
+          {
+            choice: "b",
+            label: "2017–2020",
+            sources: [{ link: "sosia:document/2#line=20", name: "career-notes-2.txt, line 20", passage: "Bramblewick Cycles, 2017–2020." }],
+          },
+        ],
+      },
+    },
+    groups: [],
+    numbered: makeSources(2),
+    held: 0,
+  },
 };

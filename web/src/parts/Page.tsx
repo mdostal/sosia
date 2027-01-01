@@ -216,6 +216,64 @@ const TWO_COL_REM = 47;
 const WIDE_VIEWPORT_PX = 1100;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function normalizeDateToken(raw: string, allowGoing = false): string | null {
+  const t = raw.trim();
+  if (!t) return null;
+  if (/^(?:going|still\s+going|present|now|ongoing|current)$/i.test(t)) {
+    return allowGoing ? "going" : null;
+  }
+  if (/^\d{4}$/.test(t)) return t;
+  const iso = /^(\d{4})-(0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?$/.exec(t);
+  if (iso) return `${iso[1]}-${iso[2]}`;
+  const named = /^([A-Za-z]{3,9})\s+(\d{4})$/.exec(t);
+  if (named) {
+    const idx = MONTH_PREFIXES.indexOf(named[1]!.slice(0, 3).toLowerCase());
+    if (idx >= 0) return `${named[2]}-${String(idx + 1).padStart(2, "0")}`;
+  }
+  return null;
+}
+
+type ParsedDateChoice =
+  | { kind: "single"; token: string }
+  | { kind: "range"; from: string | null; to: string | null };
+
+const DATE_RANGE_CHOICE_RE =
+  /^(\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?|[A-Za-z]{3,9}\s+\d{4}|\?)\s*(?:–|—|-|\bto\b)\s*(\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?|[A-Za-z]{3,9}\s+\d{4}|going|still\s+going|present|now|ongoing|current|\?)$/i;
+
+function parseDateChoiceLabel(raw: string): ParsedDateChoice | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const single = normalizeDateToken(trimmed, true);
+  if (single) return { kind: "single", token: single };
+
+  const sinceMatch = /^since\s+(.+)$/i.exec(trimmed);
+  if (sinceMatch) {
+    const from = normalizeDateToken(sinceMatch[1]!, false);
+    return from ? { kind: "range", from, to: "going" } : null;
+  }
+  const fromMatch = /^from\s+(.+)$/i.exec(trimmed);
+  if (fromMatch) {
+    const from = normalizeDateToken(fromMatch[1]!, false);
+    return from ? { kind: "range", from, to: null } : null;
+  }
+  const untilMatch = /^(?:until|to)\s+(.+)$/i.exec(trimmed);
+  if (untilMatch) {
+    const to = normalizeDateToken(untilMatch[1]!, true);
+    return to ? { kind: "range", from: null, to } : null;
+  }
+
+  const range = DATE_RANGE_CHOICE_RE.exec(trimmed);
+  if (!range) return null;
+  const leftRaw = range[1]!.trim();
+  const rightRaw = range[2]!.trim();
+  const from = leftRaw === "?" ? null : normalizeDateToken(leftRaw, false);
+  const to = rightRaw === "?" ? null : normalizeDateToken(rightRaw, true);
+  if ((leftRaw !== "?" && !from) || (rightRaw !== "?" && !to)) return null;
+  if (!from && !to) return null;
+  return { kind: "range", from, to };
+}
 
 function formatShortDate(iso: string): string {
   if (iso === "going") return "still going";
@@ -265,7 +323,13 @@ function mapNodeKind(kind: CareerNodeKind): PieceKind {
   }
 }
 
-function questionToDiffer(q: Question | undefined): Differ | undefined {
+interface DifferContext {
+  kind: PieceKind;
+  from: string | null;
+  to: string | null;
+}
+
+function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ | undefined {
   if (!q || q.choices.length === 0) return undefined;
   if (q.kind === "source_no") {
     const yesChoice = q.choices.find((c) => c.choice === "stays") ?? q.choices[0];
@@ -276,13 +340,97 @@ function questionToDiffer(q: Question | undefined): Differ | undefined {
       no: Math.max(1, noChoice?.sources.length ?? 1),
     };
   }
-  const what = q.kind === "dates" ? "from" : "name";
-  return {
-    what,
-    values: q.choices
-      .filter((c) => c.choice !== "other")
-      .map((c) => ({ value: c.label, sources: Math.max(1, c.sources.length) })),
-  };
+  if (q.kind === "employer_spelling" || q.kind === "version") {
+    const real = q.choices.filter((c) => c.choice !== "other");
+    if (real.length === 0) return undefined;
+    return {
+      what: "name",
+      values: real.map((c) => ({ value: c.label, sources: Math.max(1, c.sources.length) })),
+    };
+  }
+  if (q.kind === "dates") {
+    const real = q.choices.filter((c) => c.choice !== "other");
+    if (real.length < 2) return undefined;
+    const parsed = real.map((c) => parseDateChoiceLabel(c.label));
+    if (parsed.some((p) => p === null)) return undefined;
+    const isAtKind = ctx.kind === "certificate" || ctx.kind === "school" || ctx.kind === "talk";
+
+    if (parsed.every((p) => p!.kind === "single")) {
+      const tokens = parsed.map((p) => (p as Extract<ParsedDateChoice, { kind: "single" }>).token);
+      let what: "from" | "to" | "at";
+      if (isAtKind) {
+        if (tokens.includes("going")) return undefined;
+        what = "at";
+      } else if (tokens.includes("going")) {
+        what = "to";
+      } else {
+        const normFrom = ctx.from ? normalizeDateToken(ctx.from, false) : null;
+        const normTo = ctx.to ? normalizeDateToken(ctx.to, true) : null;
+        const matchesFrom =
+          normFrom !== null && tokens.some((t) => t === normFrom || t.slice(0, 4) === normFrom.slice(0, 4));
+        const matchesTo =
+          normTo !== null &&
+          normTo !== "going" &&
+          tokens.some((t) => t === normTo || t.slice(0, 4) === normTo.slice(0, 4));
+        if (matchesTo && !matchesFrom) what = "to";
+        else if (matchesFrom && !matchesTo) what = "from";
+        else if (!normFrom && normTo) what = "to";
+        else if (normFrom && !normTo) what = "from";
+        else if (normFrom && normTo && normTo !== "going" && tokens.every((t) => t.slice(0, 4) > normFrom.slice(0, 4))) {
+          what = "to";
+        } else {
+          what = "from";
+        }
+      }
+      if (what !== "to" && tokens.includes("going")) return undefined;
+      return {
+        what,
+        values: real.map((c, i) => ({ value: tokens[i]!, sources: Math.max(1, c.sources.length) })),
+      };
+    }
+
+    if (parsed.every((p) => p!.kind === "range")) {
+      const ranges = parsed as Array<Extract<ParsedDateChoice, { kind: "range" }>>;
+      const froms = ranges.map((r) => r.from);
+      const tos = ranges.map((r) => r.to);
+      const allHaveFrom = froms.every((f): f is string => f !== null && f !== "going");
+      const allHaveTo = tos.every((t): t is string => t !== null);
+      const distinctFroms = new Set(froms.filter((f): f is string => f !== null));
+      const distinctTos = new Set(tos.filter((t): t is string => t !== null));
+
+      if (allHaveFrom && distinctFroms.size >= 2 && distinctTos.size <= 1) {
+        return {
+          what: isAtKind ? "at" : "from",
+          values: real.map((c, i) => ({ value: froms[i]!, sources: Math.max(1, c.sources.length) })),
+        };
+      }
+      if (!isAtKind && allHaveTo && distinctTos.size >= 2 && distinctFroms.size <= 1) {
+        return {
+          what: "to",
+          values: real.map((c, i) => ({ value: tos[i]!, sources: Math.max(1, c.sources.length) })),
+        };
+      }
+    }
+    return undefined;
+  }
+  // which_stay, one_or_two, and any other conflict kind: do NOT overwrite page title via what:"name".
+  return undefined;
+}
+
+function conflictHeadDetail(q: Question): string {
+  if (q.kind === "one_or_two") return "one job or two";
+  if (q.kind === "which_stay") return "fits more than one stay";
+  const backed = q.choices.filter((c) => c.choice !== "other" && c.sources.length > 0);
+  if (backed.length > 0) {
+    return backed
+      .map((c, i) => {
+        const n = c.sources.length;
+        const prefix = i === 0 ? `${n} ${n === 1 ? "source" : "sources"}` : `${n}`;
+        return `${prefix} ${n === 1 ? "says" : "say"} “${c.label}”`;
+      })
+      .join(", ");
+  }
+  return q.kind === "dates" ? "sources name different years" : "sources differ";
 }
 
 function mapSureState(
@@ -335,11 +483,11 @@ function openedLineToPart(line: OpenedLine, groupKind: GroupKind): Part {
   return {
     kind,
     name: line.name ?? CARD_WORDS.heldPieceTitle,
-    from: line.from,
-    to: line.to,
+    from: line.from ? normalizeDateToken(line.from, false) : null,
+    to: line.to ? normalizeDateToken(line.to, true) : null,
     sources: line.sources.length,
     state: mapSureState(line.state, line.takenIn, line.conflict, line.sources.length),
-    differ: questionToDiffer(line.conflict),
+    differ: questionToDiffer(line.conflict, { kind, from: line.from, to: line.to }),
   };
 }
 
@@ -352,7 +500,9 @@ function openedToPiece(opened: Opened): Piece {
   const firstProject = byKind.get("projects")?.[0]?.name ?? null;
   const talks = byKind.get("talks")?.length ?? 0;
   const state = mapSureState(fact.state, fact.takenIn, fact.conflict, numbered.length);
-  const differ = questionToDiffer(fact.conflict);
+  const normFrom = fact.from ? normalizeDateToken(fact.from, false) : null;
+  const normTo = fact.to ? normalizeDateToken(fact.to, true) : null;
+  const differ = questionToDiffer(fact.conflict, { kind, from: normFrom, to: normTo });
   const held = opened.held || undefined;
 
   if (kind === "job") {
@@ -370,8 +520,8 @@ function openedToPiece(opened: Opened): Piece {
     return {
       kind: "job",
       name: fact.name,
-      from: fact.from,
-      to: fact.to,
+      from: normFrom,
+      to: normTo,
       state,
       differ,
       sources: numbered.length,
@@ -390,11 +540,11 @@ function openedToPiece(opened: Opened): Piece {
       const uses: Part[] = (empLines.length > 0 ? empLines : projLines).map((l) => ({
         kind: "technology",
         job: l.name,
-        from: l.from,
-        to: l.to,
+        from: l.from ? normalizeDateToken(l.from, false) : null,
+        to: l.to ? normalizeDateToken(l.to, true) : null,
         sources: l.sources.length,
         state: mapSureState(l.state, l.takenIn, l.conflict, l.sources.length),
-        differ: questionToDiffer(l.conflict),
+        differ: questionToDiffer(l.conflict, { kind: "technology", from: l.from, to: l.to }),
       }));
       return {
         kind: "skill",
@@ -410,8 +560,8 @@ function openedToPiece(opened: Opened): Piece {
     return {
       kind: "technology",
       name: fact.name,
-      from: fact.from,
-      to: fact.to,
+      from: normFrom,
+      to: normTo,
       job: firstEmployer,
       project: firstProject,
       state,
@@ -426,8 +576,8 @@ function openedToPiece(opened: Opened): Piece {
     return {
       kind: "certificate",
       name: fact.name,
-      at: fact.from,
-      past: fact.to,
+      at: normFrom,
+      past: normTo && normTo !== "going" ? normTo : null,
       who: firstEmployer,
       state,
       differ,
@@ -440,8 +590,8 @@ function openedToPiece(opened: Opened): Piece {
     return {
       kind: "role",
       name: fact.name,
-      from: fact.from,
-      to: fact.to,
+      from: normFrom,
+      to: normTo,
       who: firstEmployer,
       state,
       differ,
@@ -454,8 +604,8 @@ function openedToPiece(opened: Opened): Piece {
     return {
       kind: "project",
       name: fact.name,
-      from: fact.from,
-      to: fact.to,
+      from: normFrom,
+      to: normTo,
       job: firstEmployer,
       forWhom: firstClient,
       state,
@@ -469,8 +619,8 @@ function openedToPiece(opened: Opened): Piece {
     return {
       kind: "client",
       name: fact.name,
-      from: fact.from,
-      to: fact.to,
+      from: normFrom,
+      to: normTo,
       job: firstEmployer,
       state,
       differ,
@@ -482,9 +632,9 @@ function openedToPiece(opened: Opened): Piece {
   return {
     kind,
     name: fact.name,
-    from: fact.from,
-    to: fact.to,
-    at: fact.from,
+    from: normFrom,
+    to: normTo,
+    at: normFrom,
     who: firstEmployer,
     job: firstEmployer,
     project: firstProject,
@@ -584,12 +734,18 @@ interface SavedPageUiState {
   showAllSources: boolean;
 }
 
+const EMPTY_UI_STATE: SavedPageUiState = {
+  expandedGroups: new Set<string>(),
+  expandedRefs: new Set<string>(),
+  showAllSources: false,
+};
+
 interface OpenSourceState {
   n: number;
-  where: "margin" | "inline";
   via: "margin" | "line";
   lineKey?: string;
   opener?: HTMLElement | null;
+  factLink: string | null;
 }
 
 /** Measures whether the page is currently wide enough for two columns (`>= 1100px` viewport and `>= 47rem` container). */
@@ -611,7 +767,12 @@ function useTwoColumns(viewRef: React.RefObject<HTMLDivElement | null>, narrow: 
   const [twoCols, setTwoCols] = useState<boolean>(compute);
 
   useLayoutEffect(() => {
-    const update = () => setTwoCols(compute());
+    const update = () => {
+      // Do not flip layout while SourcePanel temporarily squeezes main:has(.source) beside the page;
+      // keeping the current column mode preserves the "Open the paper" opener node for Escape focus restoration.
+      if (typeof document !== "undefined" && document.querySelector(".source")) return;
+      setTwoCols(compute());
+    };
     update();
     window.addEventListener("resize", update);
     const el = viewRef.current;
@@ -686,41 +847,61 @@ export function Page({
   const [linkedRef, setLinkedRef] = useState<number | null>(null);
   const [linkedSource, setLinkedSource] = useState<number | null>(null);
   const [openSource, setOpenSource] = useState<OpenSourceState | null>(null);
-  const [expandedRefs, setExpandedRefs] = useState<ReadonlySet<string>>(() => new Set());
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
-  const [showAllSources, setShowAllSources] = useState(false);
 
   const [pendingFocusSource, setPendingFocusSource] = useState<number | null>(null);
   const [pendingFocusLineKey, setPendingFocusLineKey] = useState<string | null>(null);
   const [pendingFocusRefId, setPendingFocusRefId] = useState<string | null>(null);
 
-  // Remember expansion state per fact link so Back / browser Back restores "All 14" and "+4".
-  const savedByLink = useRef<Map<string, SavedPageUiState>>(new Map());
+  // Key per-page expansion state by activeFactLink synchronously during render so Back / browser Back
+  // renders already expanded ("All 14", "+4", "All 11") on the very first commit before scroll & focus restore.
   const activeFactLink = opened?.fact.link ?? null;
+  const uiKey = isOpenedMode ? (activeFactLink ?? "__none__") : "__card__";
+  const [uiByKey, setUiByKey] = useState<ReadonlyMap<string, SavedPageUiState>>(() => new Map());
+  const currentUi = uiByKey.get(uiKey) ?? EMPTY_UI_STATE;
+  const { expandedGroups, expandedRefs, showAllSources } = currentUi;
+
+  const updateCurrentUi = useCallback(
+    (updater: (prev: SavedPageUiState) => SavedPageUiState) => {
+      setUiByKey((prevMap) => {
+        const prev = prevMap.get(uiKey) ?? EMPTY_UI_STATE;
+        const next = updater(prev);
+        if (next === prev) return prevMap;
+        const copy = new Map(prevMap);
+        copy.set(uiKey, next);
+        return copy;
+      });
+    },
+    [uiKey],
+  );
+
+  // Ignore any open source belonging to a previous opened page synchronously on the first commit.
+  const activeOpenSource =
+    openSource !== null && (!isOpenedMode || openSource.factLink === activeFactLink) ? openSource : null;
+
+  // Derive effective placement ("margin" vs "inline") from current `twoCols` so resizing across
+  // 1100px / 47rem immediately reconciles placement and keeps `aria-controls` pointing at the live container.
+  const effectiveWhere: "margin" | "inline" | null =
+    activeOpenSource === null
+      ? null
+      : activeOpenSource.via === "margin"
+        ? "margin"
+        : twoCols
+          ? "margin"
+          : "inline";
+
   const prevFactLink = useRef<string | null>(activeFactLink);
   const prevPageState = useRef<PageLoadState>(pageState);
 
   useEffect(() => {
     if (!isOpenedMode) return;
-    if (prevFactLink.current && prevFactLink.current !== activeFactLink) {
-      savedByLink.current.set(prevFactLink.current, {
-        expandedGroups,
-        expandedRefs,
-        showAllSources,
-      });
-    }
     if (prevFactLink.current !== activeFactLink) {
-      const restored = activeFactLink ? savedByLink.current.get(activeFactLink) : undefined;
-      setExpandedGroups(restored?.expandedGroups ?? new Set());
-      setExpandedRefs(restored?.expandedRefs ?? new Set());
-      setShowAllSources(restored?.showAllSources ?? false);
       setOpenSource(null);
       setLinkedLine(null);
       setLinkedRef(null);
       setLinkedSource(null);
       prevFactLink.current = activeFactLink;
     }
-  }, [activeFactLink, expandedGroups, expandedRefs, isOpenedMode, showAllSources]);
+  }, [activeFactLink, isOpenedMode]);
 
   // Focus heading on page follow/ready, or restore focus to the link left by on Back.
   const focusedForKey = useRef<string | null>(null);
@@ -800,10 +981,26 @@ export function Page({
 
     const piece = openedToPiece(opened);
     const ex = explainWords(piece, { on: "page", canAnswer: effectiveCanAnswer });
+    const conflictOnTop =
+      opened.fact.conflict &&
+      opened.fact.state !== "yes" &&
+      opened.fact.state !== "held" &&
+      opened.fact.state !== "denied"
+        ? opened.fact.conflict
+        : undefined;
+
     let parts = ex.parts;
     if (parts.length === 0 && piece.kind === "job") {
       // Empty job with no lines under it still reports how sure the job itself is via explainWords.
       parts = explainWords({ ...piece, kind: "project" }, { on: "page", canAnswer: effectiveCanAnswer }).parts;
+    }
+    if (conflictOnTop && !piece.differ) {
+      const detail = conflictHeadDetail(conflictOnTop);
+      if (parts[0]?.state === "conflict") {
+        parts = [parts[0], { text: detail }, ...parts.slice(2)];
+      } else {
+        parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];
+      }
     }
 
     const srcs: PageSource[] = opened.numbered.map((s) => ({
@@ -856,14 +1053,6 @@ export function Page({
         lines: g.lines.map((line, idx) => convertLine(line, g.kind, idx)),
       }));
 
-    const conflictOnTop =
-      opened.fact.conflict &&
-      opened.fact.state !== "yes" &&
-      opened.fact.state !== "held" &&
-      opened.fact.state !== "denied"
-        ? opened.fact.conflict
-        : undefined;
-
     return {
       sources: srcs,
       groups: grps,
@@ -908,21 +1097,30 @@ export function Page({
       const l = lineByKey.get(linkedLine);
       if (l) for (const r of l.refs) set.add(r);
     }
-    if (set.size === 0 && openSource !== null) set.add(openSource.n);
+    if (set.size === 0 && activeOpenSource !== null) set.add(activeOpenSource.n);
     return set;
-  }, [linkedLine, linkedRef, linkedSource, lineByKey, openSource]);
+  }, [activeOpenSource, linkedLine, linkedRef, linkedSource, lineByKey]);
 
   const isLineLinked = (line: PageLine): boolean => {
     if (linkedLine !== null) return linkedLine === line.key;
     if (linkedSource !== null) return line.refs.includes(linkedSource);
-    if (openSource !== null) {
-      if (openSource.via === "line") return openSource.lineKey === line.key;
-      return line.refs.includes(openSource.n);
+    if (activeOpenSource !== null) {
+      if (activeOpenSource.via === "line") return activeOpenSource.lineKey === line.key;
+      return line.refs.includes(activeOpenSource.n);
     }
     return false;
   };
 
-  const sourcesCollapsed = sources.length > SOURCE_COLLAPSE_AT && !showAllSources;
+  // If a source beyond #5 moves into the margin (e.g., resizing inline -> twoCols), expand synchronously
+  // so `aria-controls` always targets a rendered margin container on the very first commit.
+  const openSourceNeedsMarginExpand =
+    activeOpenSource !== null &&
+    effectiveWhere === "margin" &&
+    sources.length > SOURCE_COLLAPSE_AT &&
+    sources.findIndex((s) => s.n === activeOpenSource.n) >= SOURCE_SHOWN_FIRST;
+  const effectiveShowAllSources = showAllSources || openSourceNeedsMarginExpand;
+
+  const sourcesCollapsed = sources.length > SOURCE_COLLAPSE_AT && !effectiveShowAllSources;
   const hiddenSourceLit = useMemo(() => {
     if (!sourcesCollapsed) return false;
     for (const n of activeSourceRefs) {
@@ -931,6 +1129,29 @@ export function Page({
     }
     return false;
   }, [activeSourceRefs, sources, sourcesCollapsed]);
+
+  // Brief E A30: when width crosses between one and two columns with a line-opened source,
+  // keep it open in its new place, persist expanded sources if needed, and move focus to its button there.
+  const prevTwoCols = useRef<boolean>(twoCols);
+  useEffect(() => {
+    const wasTwoCols = prevTwoCols.current;
+    prevTwoCols.current = twoCols;
+    if (wasTwoCols === twoCols) return;
+    if (!activeOpenSource || activeOpenSource.via !== "line") return;
+    if (typeof document !== "undefined" && document.querySelector(".source")) return;
+    const focusInsidePage = rootRef.current?.contains(document.activeElement) ?? false;
+    if (twoCols) {
+      const idx = sources.findIndex((s) => s.n === activeOpenSource.n);
+      if (idx >= SOURCE_SHOWN_FIRST && sources.length > SOURCE_COLLAPSE_AT) {
+        updateCurrentUi((prev) => (prev.showAllSources ? prev : { ...prev, showAllSources: true }));
+      }
+      setLinkedSource(activeOpenSource.n);
+      if (focusInsidePage) setPendingFocusSource(activeOpenSource.n);
+    } else if (activeOpenSource.lineKey) {
+      setLinkedSource(null);
+      if (focusInsidePage) setPendingFocusRefId(`${uid}-ref-${activeOpenSource.lineKey}-${activeOpenSource.n}`);
+    }
+  }, [activeOpenSource, sources, twoCols, uid, updateCurrentUi]);
 
   // Measure and draw the straight maroon edge (`claim-link`, `.mo-tie`) between claim and source in two columns.
   const updateTie = useCallback(() => {
@@ -945,8 +1166,8 @@ export function Page({
     const activeLineEl =
       linkedLine !== null
         ? root.querySelector<HTMLElement>(`[data-line-key="${CSS.escape(linkedLine)}"] > .pg-row`)
-        : openSource?.via === "line" && openSource.lineKey
-          ? root.querySelector<HTMLElement>(`[data-line-key="${CSS.escape(openSource.lineKey)}"] > .pg-row`)
+        : activeOpenSource?.via === "line" && activeOpenSource.lineKey
+          ? root.querySelector<HTMLElement>(`[data-line-key="${CSS.escape(activeOpenSource.lineKey)}"] > .pg-row`)
           : null;
 
     const targetNums = [...activeSourceRefs];
@@ -968,8 +1189,8 @@ export function Page({
     const lineEls: HTMLElement[] = [];
     if (activeLineEl) {
       lineEls.push(activeLineEl);
-    } else if (linkedSource !== null || openSource?.via === "margin") {
-      const n = linkedSource ?? openSource!.n;
+    } else if (linkedSource !== null || activeOpenSource?.via === "margin") {
+      const n = linkedSource ?? activeOpenSource!.n;
       for (const l of lineByKey.values()) {
         if (!l.refs.includes(n)) continue;
         const row = root.querySelector<HTMLElement>(`[data-line-key="${CSS.escape(l.key)}"] > .pg-row`);
@@ -1004,11 +1225,11 @@ export function Page({
     tie.style.height = `${Math.round(maxY - minY)}px`;
     tie.classList.toggle("is-up", firstSrcY < anchorY);
     tie.classList.add("is-linked");
-  }, [activeSourceRefs, hiddenSourceLit, lineByKey, linkedLine, linkedSource, openSource, twoCols]);
+  }, [activeOpenSource, activeSourceRefs, hiddenSourceLit, lineByKey, linkedLine, linkedSource, twoCols]);
 
   useLayoutEffect(() => {
     updateTie();
-  }, [updateTie, showAllSources, expandedGroups, expandedRefs, groups, sources]);
+  }, [updateTie, effectiveShowAllSources, expandedGroups, expandedRefs, groups, sources]);
 
   useEffect(() => {
     if (!twoCols || activeSourceRefs.size === 0) return;
@@ -1022,55 +1243,59 @@ export function Page({
 
   const toggleMarginSource = (n: number, opener: HTMLElement) => {
     setOpenSource((prev) => {
-      if (prev && prev.n === n && prev.where === "margin") return null;
-      return { n, where: "margin", via: "margin", opener };
+      const active = prev !== null && (!isOpenedMode || prev.factLink === activeFactLink) ? prev : null;
+      const prevWhere =
+        active === null ? null : active.via === "margin" ? "margin" : twoCols ? "margin" : "inline";
+      if (active && active.n === n && prevWhere === "margin") return null;
+      return { n, via: "margin", opener, factLink: activeFactLink };
     });
   };
 
   const pressLineRef = (n: number, lineKey: string, opener: HTMLElement) => {
-    if (openSource && openSource.n === n && openSource.via === "line" && openSource.lineKey === lineKey) {
+    if (activeOpenSource && activeOpenSource.n === n && activeOpenSource.via === "line" && activeOpenSource.lineKey === lineKey) {
       setOpenSource(null);
       return;
     }
     if (twoCols) {
       const idx = sources.findIndex((s) => s.n === n);
       if (idx >= SOURCE_SHOWN_FIRST && sources.length > SOURCE_COLLAPSE_AT) {
-        setShowAllSources(true);
+        updateCurrentUi((prev) => (prev.showAllSources ? prev : { ...prev, showAllSources: true }));
       }
-      setOpenSource({ n, where: "margin", via: "line", lineKey, opener });
+      setOpenSource({ n, via: "line", lineKey, opener, factLink: activeFactLink });
       setLinkedSource(n);
       setPendingFocusSource(n);
     } else {
       // Narrow / < 1100px: unfold directly under this line, not in the list at the end. Focus stays on the number.
-      setOpenSource({ n, where: "inline", via: "line", lineKey, opener });
+      setOpenSource({ n, via: "line", lineKey, opener, factLink: activeFactLink });
     }
   };
 
   const toggleAllSources = () => {
-    if (!showAllSources) {
-      setShowAllSources(true);
+    if (!effectiveShowAllSources) {
+      updateCurrentUi((prev) => ({ ...prev, showAllSources: true }));
       const sixth = sources[SOURCE_SHOWN_FIRST];
       if (sixth) setPendingFocusSource(sixth.n);
     } else {
-      setShowAllSources(false);
+      if (openSourceNeedsMarginExpand) setOpenSource(null);
+      updateCurrentUi((prev) => ({ ...prev, showAllSources: false }));
     }
   };
 
   const toggleGroupExpand = (groupId: string, firstNewKey?: string) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev);
+    updateCurrentUi((prev) => {
+      const next = new Set(prev.expandedGroups);
       if (next.has(groupId)) {
         next.delete(groupId);
       } else {
         next.add(groupId);
         if (firstNewKey) setPendingFocusLineKey(firstNewKey);
       }
-      return next;
+      return { ...prev, expandedGroups: next };
     });
   };
 
   const expandLineRefs = (line: PageLine) => {
-    setExpandedRefs((prev) => new Set([...prev, line.key]));
+    updateCurrentUi((prev) => ({ ...prev, expandedRefs: new Set([...prev.expandedRefs, line.key]) }));
     const firstNewN = line.refs[REFS_SHOWN_FIRST];
     if (firstNewN !== undefined) {
       setPendingFocusRefId(`${uid}-ref-${line.key}-${firstNewN}`);
@@ -1087,10 +1312,10 @@ export function Page({
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     if (typeof document !== "undefined" && document.querySelector(".source")) return;
-    if (openSource !== null) {
+    if (activeOpenSource !== null) {
       e.preventDefault();
       e.stopPropagation();
-      const opener = openSource.opener;
+      const opener = activeOpenSource.opener;
       setOpenSource(null);
       queueMicrotask(() => {
         opener?.scrollIntoView?.({ block: "nearest" });
@@ -1146,8 +1371,8 @@ export function Page({
     const moreRefsCount = line.refs.length - REFS_SHOWN_FIRST;
 
     const inlineOpen =
-      openSource !== null && openSource.where === "inline" && openSource.lineKey === line.key;
-    const inlineSrc = inlineOpen ? sourceByN.get(openSource.n) ?? null : null;
+      activeOpenSource !== null && effectiveWhere === "inline" && activeOpenSource.lineKey === line.key;
+    const inlineSrc = inlineOpen ? sourceByN.get(activeOpenSource.n) ?? null : null;
 
     const openedNote =
       isOpenedMode && line.refs.length === 0 && (line.sureState === "yes" || line.sureState === "waiting")
@@ -1179,7 +1404,7 @@ export function Page({
           <div className="pg-body">
             {canFollow ? (
               <a
-                className="pg-a mo-line"
+                className="pg-a"
                 href={linkHref(line.link!)}
                 data-link={line.link}
                 data-line-focus={line.key}
@@ -1211,11 +1436,18 @@ export function Page({
                         ? `Source ${n}: ${src.name}${againstSuffix}`
                         : `Source ${n}${againstSuffix}`;
                     const isThisOpen =
-                      openSource !== null &&
-                      openSource.n === n &&
-                      (openSource.where === "margin" || (openSource.where === "inline" && openSource.lineKey === line.key));
+                      activeOpenSource !== null &&
+                      activeOpenSource.n === n &&
+                      (effectiveWhere === "margin"
+                        ? twoCols
+                        : effectiveWhere === "inline" && activeOpenSource.lineKey === line.key);
                     const isNewlyRevealed = refsExpanded && idx >= REFS_SHOWN_FIRST;
                     const refLit = linked && activeSourceRefs.has(n);
+                    const controlsId = twoCols
+                      ? `${uid}-src-body-${n}`
+                      : isThisOpen
+                        ? `${uid}-inline-${line.key}-${n}`
+                        : undefined;
                     return (
                       <button
                         key={n}
@@ -1224,7 +1456,7 @@ export function Page({
                         className={`pg-ref mo-press${refLit ? " is-linked" : ""}`}
                         aria-label={label}
                         aria-expanded={isThisOpen}
-                        aria-controls={twoCols ? `${uid}-src-body-${n}` : `${uid}-inline-${line.key}-${n}`}
+                        aria-controls={controlsId}
                         onMouseEnter={() => setLinkedRef(n)}
                         onMouseLeave={() => setLinkedRef((cur) => (cur === n ? null : cur))}
                         onFocus={() => setLinkedRef(n)}
@@ -1368,7 +1600,7 @@ export function Page({
 
   const renderSourceItem = (src: PageSource) => {
     const isOpenInMargin =
-      openSource !== null && openSource.n === src.n && openSource.where === "margin";
+      activeOpenSource !== null && activeOpenSource.n === src.n && effectiveWhere === "margin";
     const isLinked = activeSourceRefs.has(src.n);
     const lineCount = sourceLineCounts.get(src.n) ?? 0;
     const noId = src.against ? `${uid}-src-no-${src.n}` : undefined;
@@ -1421,13 +1653,13 @@ export function Page({
                     {CARD_WORDS.openThePaper}
                   </button>
                 )}
-                {twoCols && openSource?.via === "line" && openSource.opener && (
+                {twoCols && activeOpenSource?.via === "line" && activeOpenSource.opener && (
                   <button
                     type="button"
                     className="lk mo-press"
                     onClick={() => {
-                      openSource.opener?.scrollIntoView?.({ block: "nearest" });
-                      openSource.opener?.focus?.();
+                      activeOpenSource.opener?.scrollIntoView?.({ block: "nearest" });
+                      activeOpenSource.opener?.focus?.();
                     }}
                   >
                     {CARD_WORDS.toTheLine}
@@ -1528,33 +1760,37 @@ export function Page({
             {topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
           </SectionHeading>
           <div className="pg-sides">
-            {topConflict.choices.map((choice) => (
-              <div key={choice.choice} className="pg-side">
-                <p className="pg-v">{choice.label}</p>
-                <p className="pg-side-count soft">{sourceSays(choice.sources.length)}</p>
-                {choice.sources.map((src, sIdx) => {
-                  const matched = sources.find((s) => s.link === src.link);
-                  return (
-                    <div key={`${choice.choice}-${sIdx}`} className="pg-cq">
-                      {matched && <span className="pg-src-n">{matched.n}</span>}
-                      <div className="pg-cq-body">
-                        <blockquote className="pg-quote">{src.passage}</blockquote>
-                        {src.name && <p className="pg-cq-name soft">{src.name}</p>}
-                        {onOpenSource && (
-                          <button
-                            type="button"
-                            className="lk mo-press"
-                            onClick={(e) => onOpenSource(src.link, e.currentTarget)}
-                          >
-                            {CARD_WORDS.openThePaper}
-                          </button>
-                        )}
+            {topConflict.choices
+              .filter((choice) => choice.choice !== "other" || choice.sources.length > 0)
+              .map((choice) => (
+                <div key={choice.choice} className="pg-side">
+                  <p className="pg-v">{choice.label}</p>
+                  {choice.sources.length > 0 && (
+                    <p className="pg-side-count soft">{sourceSays(choice.sources.length)}</p>
+                  )}
+                  {choice.sources.map((src, sIdx) => {
+                    const matched = sources.find((s) => s.link === src.link);
+                    return (
+                      <div key={`${choice.choice}-${sIdx}`} className="pg-cq">
+                        {matched && <span className="pg-src-n">{matched.n}</span>}
+                        <div className="pg-cq-body">
+                          <blockquote className="pg-quote">{src.passage}</blockquote>
+                          {src.name && <p className="pg-cq-name soft">{src.name}</p>}
+                          {onOpenSource && (
+                            <button
+                              type="button"
+                              className="lk mo-press"
+                              onClick={(e) => onOpenSource(src.link, e.currentTarget)}
+                            >
+                              {CARD_WORDS.openThePaper}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                    );
+                  })}
+                </div>
+              ))}
           </div>
         </section>
       )}
@@ -1643,7 +1879,7 @@ export function Page({
                     )}
                   </SectionHeading>
                   <ol className="pg-sources">{firstSources.map(renderSourceItem)}</ol>
-                  {showAllSources && restSources.length > 0 && (
+                  {effectiveShowAllSources && restSources.length > 0 && (
                     <ol start={SOURCE_SHOWN_FIRST + 1} className="pg-sources pg-sources-more mo-appear">
                       {restSources.map(renderSourceItem)}
                     </ol>
@@ -1653,10 +1889,10 @@ export function Page({
                       type="button"
                       data-src-all="1"
                       className={`lk mo-press pg-src-all${hiddenSourceLit ? " is-linked" : ""}`}
-                      aria-expanded={showAllSources}
+                      aria-expanded={effectiveShowAllSources}
                       onClick={toggleAllSources}
                     >
-                      {showAllSources ? CARD_WORDS.showFewer : `All ${sources.length}`}
+                      {effectiveShowAllSources ? CARD_WORDS.showFewer : `All ${sources.length}`}
                     </button>
                   )}
                   {heldCount > 0 && (
