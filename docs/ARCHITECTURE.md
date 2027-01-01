@@ -444,6 +444,20 @@ A model may say that a thing was used at a job; the paper has to say it too. `en
 
 `src/spans.ts` works out, for each skill, the stretches of work where it was used (`spans`, `waitingSpans`, `allSpans`), read-only on every call and never stored; no years of use, level or freshness read it. Every stored skill–work edge passes `src/state.ts` (`edgeStates` and owner visibility), so held edges stay out of every list and are only counted in `held`, withdrawn or denied facts and edges are omitted, and GigRadar edges wait unless an auto-accept pass took them in (`taken_in`). A role never borrows its employer's dates: undated work stays undrawn (`draw: "none"`), while an undated project or client at an employer with one joined stay draws as `outline_some` over that stay. Waiting ties are kept separate in `waitingSpans` and grouped by the stay they name (D82) rather than `sameTie`, so a tie without a start joins a stay only when exactly one fits and otherwise stays its own undated line; held sources are excluded before grouping and distinct free sources are counted via `reader().identityOf`. `src/app/routes/spans.ts` exposes the owner-only reads `GET /api/spans` (rows grouped by skill, held count, undrawn count) and `GET /api/spans/undrawn?after=` (ten a page).
 
+### What a door says of what was taken in
+
+Every door asks `statesFor(db)` once per request and follows one table so an automatic tie (`taken_in`) never reads as the owner's word outside the owner's screens, a `waits`, `denied` or `held` edge never goes out, and a GigRadar edge keeps today's treatment even when a pass agrees with it; `src/model/for-model.ts` holds the shared `TAKEN_IN_NOTE` constant (`"(taken in automatically, not checked)"`) and caps one question before the model at `MODEL_FACTS_MAX` (50) facts and `MODEL_EDGES_MAX` (200) edges, putting question-named facts first and keeping one tie from pulling in unrelated skills of its job.
+
+| Door | Where | Rule |
+| --- | --- | --- |
+| resume | `resumeFacts` in `src/twin.ts` | edges filtered by `edgesShown(db, "resume", undefined, states)`; a `taken_in` edge adds no job to `work`; a GigRadar edge counts as today |
+| model | `src/model/for-model.ts`, `"Linked:"` lines and edge passages | `taken_in` ends with `TAKEN_IN_NOTE`; `waits`, `denied` and `held` give no line and no passage; capped at 50 facts and 200 edges per question |
+| neighbour | `src/skills.ts` | `how` (including `how: "job"`) and edge co-use only from an edge with the owner's `yes` or from GigRadar |
+| other programs | `openFor` and `sortHits` in `src/for-others.ts` | `taken_in` is marked (`TAKEN_IN_NOTE` on passages, `takenIn: true` on described pieces); when the other end is private, both the edge and its passage stay hidden |
+| one fact opened | `open` for a fact in `src/twin.ts` | the edges themselves are filtered by state via `edgesShown(db, "owner")`, not only their evidence |
+| public copy | `src/public-copy.ts` | unchanged; takes no edges as facts and filters edge evidence by `edgesShown(db, "public")` |
+| transfers | `bears` in `src/twin.ts` | `edgesShown(db, "program")` hides `waits`, `denied` and `held`; `taken_in` carries `confirmed: false` and `takenIn: true` |
+
 ### The owner's reads
 
 The door answers questions; it cannot list, with one explicit exception to D6: `twin_skills` for a named neighbour with the separate default-off `skills` permission (rt-22). `src/owner.ts` lists for the owner's own eyes: `listFacts`, `listEvidence`, `listRecordings`, `readRecording` and `listWaiting`. They only read, and they are never offered through `src/mcp.ts` or to a model.

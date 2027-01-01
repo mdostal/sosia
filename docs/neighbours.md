@@ -63,7 +63,7 @@ Use only the made-up twin. Add a neighbour with Search, Open a link, What can be
 
 ## 3. What it gets
 
-Whatever the program asks, it sees only what the owner lets others see (private pieces are not there at all, and a proof is counted again from what is left). "Unknown" never means "no".
+Whatever the program asks, it sees only what the owner lets others see (private pieces are not there at all, and a proof is counted again from what is left). "Unknown" never means "no". A passage ending with `"(taken in automatically, not checked)"` (or a described piece with `"takenIn": true`) rests on a tie that an automatic pass took in without the owner's own yes, so do not present it as confirmed by the owner.
 
 The twin in these examples is Sosia's demo (`sosia demo`). Its owner made a side, "Front desk", whose tone is "Warm and plain." and "At most 40 words.", and put in it what is on their LinkedIn and what they told Sosia. Two programs are neighbours:
 
