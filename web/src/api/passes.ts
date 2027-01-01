@@ -34,8 +34,8 @@ export interface AutoPass {
   stopped: boolean;
 }
 
-/** Which lines of the log: one, those of one pass, or all. */
-export type AutoWhich = { line: number } | { pass: number } | { all: true };
+/** Which lines of the log: one, those at an employer on file, those of one pass, or all. */
+export type AutoWhich = { line: number } | { job: number } | { pass: number } | { all: true };
 
 export interface LeftLine {
   id: number;
@@ -43,14 +43,32 @@ export interface LeftLine {
   reason: string;
 }
 
+export type LeftOutWhy = "held" | "forgotten" | "refused" | "one source";
+
+export interface LeftOut {
+  name: string | null;
+  why: LeftOutWhy;
+}
+
+export interface UndoProgress {
+  done: number;
+  total: number;
+  undone: number;
+  kept: number;
+  left: number;
+}
+
 export interface AutoUndo {
   undone: number[];
+  press: string;
   kept: LeftLine[];
+  left: number;
   stopped: boolean;
 }
 
 export interface AutoAgain {
   taken: number;
+  leftOut: LeftOut[];
   left: LeftLine[];
   stopped: boolean;
 }

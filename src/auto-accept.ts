@@ -1,8 +1,10 @@
 // Automatic acceptance (rt-27b, rt-66): a pass puts to use what enough sources agree on, marked as automatic.
 // It is never the owner's yes: no owner_yes, no confirmed fact, no level. The log keeps ids only; names are
 // read live when they are shown (D51, D81). Passes are shut in every release until rt-28b opens them (src/passes-open.ts).
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
 import type {
   AutoAgain,
@@ -16,6 +18,9 @@ import type {
   AutoUndo,
   AutoWhich,
   LeftLine,
+  LeftOut,
+  LeftOutWhy,
+  UndoProgress,
 } from "../web/src/api/passes.ts";
 import type { QuestionKind } from "./card-questions.ts";
 import {
@@ -36,7 +41,7 @@ import { careerNodeKey, type CareerEdgeRelation } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { bylinedBySomeoneElse, type HardlyShownChoices, readHardlyShown } from "./hardly-shown.ts";
 import { evidenceHolds, evidenceSetAside } from "./held.ts";
-import { getMeta, openTwin, setMeta } from "./home.ts";
+import { getMeta, openTwin, setMeta, twinDbPath } from "./home.ts";
 import { alive, BusyError } from "./lock.ts";
 import { stripHiddenHtml } from "./material/suggest.ts";
 import { documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
@@ -49,6 +54,7 @@ import {
   indexTakenIn,
   indexUndone,
   nextSeq,
+  prepareUndoTakenIn,
   programOf,
   type SuggestionRow,
   takeInIn,
@@ -73,6 +79,7 @@ import {
   SCOPED,
   splitGluedRole,
   startsMeet,
+  undonePrint,
   type FactIdentities,
   type FactRow,
 } from "./suggestion-identity.ts";
@@ -81,13 +88,17 @@ import { headingAbove } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, type Tie, type TieEnd } from "./ties.ts";
 
 export { PASSES_OPEN };
-export type { AutoAgain, AutoLevel, AutoLog, AutoLogLine, AutoLogPass, AutoLook, AutoPass, AutoSettings, AutoUndo, AutoWhich, LeftLine };
+export type { AutoAgain, AutoLevel, AutoLog, AutoLogLine, AutoLogPass, AutoLook, AutoPass, AutoSettings, AutoUndo, AutoWhich, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
 
 export const AUTO_LEVELS = ["careful", "wide"] as const;
 /** Goes up when the rules below change, so the log says by which ones a line came in. */
 export const RULE_VERSION = "2";
 /** Lines written per transaction before committing and yielding to the server (S1). */
 export const BATCH_LINES = 20;
+/** Lines undone per transaction before committing and yielding to the server (S4, rt-67). */
+export const UNDO_BATCH_LINES = 50;
+/** Max ms per undo transaction (500ms lets 50-line batches finish intact while keeping 1-item mock-clock tests working). */
+const UNDO_STEP_MS = 500;
 
 /** Passes have no screen yet, so nothing may start, set or undo one. */
 export class NotYetError extends DecisionError {
@@ -375,15 +386,19 @@ function rulesNow(db: DatabaseSync) {
       else undoneByName.set(key, [change]);
     }
   };
-  for (const row of db.prepare("SELECT s.what FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id JOIN suggestions s ON s.id = l.suggestion_id WHERE a.state = 'undone'").all() as Array<{ what: string }>) {
-    addUndone(JSON.parse(row.what) as Change);
-  }
+  const undonePrints = new Set<string>();
   if (hasTable(db, "undone")) {
-    for (const row of db.prepare("SELECT s.what FROM undone u JOIN suggestions s ON s.id = u.suggestion_id").all() as Array<{ what: string }>) {
+    for (const row of db.prepare("SELECT u.print, s.what FROM undone u JOIN suggestions s ON s.id = u.suggestion_id").all() as Array<{ print: string; what: string }>) {
+      undonePrints.add(row.print);
+      addUndone(JSON.parse(row.what) as Change);
+    }
+  } else {
+    for (const row of db.prepare("SELECT s.what FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id JOIN suggestions s ON s.id = l.suggestion_id WHERE a.state = 'undone'").all() as Array<{ what: string }>) {
       addUndone(JSON.parse(row.what) as Change);
     }
   }
   const isUndone = (change: Change): boolean => {
+    if (undonePrints.has(undonePrint(change))) return true;
     const bucket = undoneByName.get(namedKey(change, facts));
     if (bucket?.some((prev) => saysTheSame(prev, change, facts))) return true;
     if (change.do !== "tie" && change.kind === "employer") {
@@ -1588,19 +1603,23 @@ async function writeOnWhenFree<T>(
   }
 }
 
-/** Works through items in short transactions (at most BATCH_LINES lines and STEP_MS ms), each whole items only. True when it was stopped. */
+/** Works through items in short transactions (at most batchLines lines and stepMs ms), each whole items only. True when it was stopped. */
 async function inSlices<T, C>(
   home: string,
   items: readonly T[],
   slice: {
     stop?: (() => boolean) | undefined;
+    batchLines?: number;
+    stepMs?: number;
     open: (db: DatabaseSync, untouched: boolean) => C;
     each: (db: DatabaseSync, c: C, item: T) => void;
     close: (db: DatabaseSync, c: C) => void;
-    saved: (c: C) => void;
+    saved: (c: C, next: number) => void;
   },
 ): Promise<boolean> {
   if (!items.length) return false;
+  const maxLines = slice.batchLines ?? BATCH_LINES;
+  const maxMs = slice.stepMs ?? STEP_MS;
   const twin = writer(home);
   try {
     for (let at = 0; at < items.length;) {
@@ -1611,12 +1630,12 @@ async function inSlices<T, C>(
         do {
           slice.each(db, c, items[next++]!);
           count++;
-        } while (next < items.length && count < BATCH_LINES && performance.now() - begun < STEP_MS);
+        } while (next < items.length && count < maxLines && performance.now() - begun < maxMs);
         slice.close(db, c);
         return { c, next };
       });
       at = done.next;
-      slice.saved(done.c);
+      slice.saved(done.c, at);
       await breathe();
     }
     return false;
@@ -1789,6 +1808,7 @@ function takeOne(
     const values = [`edge:${took.edge}`, took.made ? 1 : 0, JSON.stringify(took.added), "[]", said.sources, opts.now];
     if (again) {
       db.prepare("UPDATE auto_accepts SET target = ?, made = ?, added = ?, open_dates = ?, sources_count = ?, accepted_at = ?, state = 'active' WHERE id = ?").run(...values, again.accept);
+      clearUndoneForRestored(db, rows, rules.facts);
     } else {
       const { lastInsertRowid } = db
         .prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -1821,16 +1841,101 @@ function takeOne(
   const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource });
   rules.noteMade(took, said.change);
   const values = [`node:${took.fact}`, took.made ? 1 : 0, JSON.stringify(took.added), JSON.stringify(said.openDates), said.sources, opts.now];
-  if (again) db.prepare("UPDATE auto_accepts SET target = ?, made = ?, added = ?, open_dates = ?, sources_count = ?, accepted_at = ?, state = 'active' WHERE id = ?").run(...values, again.accept);
-  else {
+  if (again) {
+    db.prepare("UPDATE auto_accepts SET target = ?, made = ?, added = ?, open_dates = ?, sources_count = ?, accepted_at = ?, state = 'active' WHERE id = ?").run(...values, again.accept);
+    clearUndoneForRestored(db, rows, rules.facts);
+  } else {
     const { lastInsertRowid } = db.prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(...values, opts.pass!, line.kind);
     for (const row of rows) db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(lastInsertRowid, row.id);
   }
   return took;
 }
 
-/** The twins with a pass that runs in this process. */
+/** Deletes undone rows for suggestions restored by takeAgain (by suggestion id, print, and saysTheSame/sameTie). */
+function clearUndoneForRestored(db: DatabaseSync, rows: readonly SuggestionRow[], facts: FactIdentities): void {
+  if (!hasTable(db, "undone") || !rows.length) return;
+  const changes: Change[] = [];
+  const prints = new Set<string>();
+  const sugIds = rows.map((row) => row.id);
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.what) as Change;
+      changes.push(parsed);
+      prints.add(undonePrint(parsed));
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+  for (const found of db.prepare("SELECT print FROM undone WHERE suggestion_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(sugIds)) as Array<{ print: string }>) {
+    prints.add(found.print);
+  }
+  if (prints.size) {
+    db.prepare("DELETE FROM undone WHERE print IN (SELECT value FROM json_each(?))").run(JSON.stringify([...prints]));
+  }
+  db.prepare("DELETE FROM undone WHERE suggestion_id IN (SELECT value FROM json_each(?))").run(JSON.stringify(sugIds));
+  if (!changes.length) return;
+  const remaining = db
+    .prepare("SELECT u.print, s.what FROM undone u JOIN suggestions s ON s.id = u.suggestion_id")
+    .all() as Array<{ print: string; what: string }>;
+  if (!remaining.length) return;
+  const extraPrints = new Set<string>();
+  for (const item of remaining) {
+    let other: Change;
+    try {
+      other = JSON.parse(item.what) as Change;
+    } catch {
+      continue;
+    }
+    if (item.print !== undonePrint(other)) continue;
+    if (changes.some((c) => saysTheSame(other, c, facts))) extraPrints.add(item.print);
+  }
+  if (extraPrints.size) {
+    db.prepare("DELETE FROM undone WHERE print IN (SELECT value FROM json_each(?))").run(JSON.stringify([...extraPrints]));
+  }
+}
+
+/** The twins with a pass or undo running in this process. */
 const running = new Set<string>();
+const undoing = new Set<string>();
+
+/**
+ * Closes any `auto_passes` row left `"running"` whose process is gone, marking it `"stopped"` (rt-67).
+ * Uses a read-only pre-check so clean twins, mirrors, and shut passes take no write lock and change zero bytes.
+ */
+export function closeStoppedPasses(home: string, opts: { now?: string } = {}): number {
+  const file = twinDbPath(home);
+  if (!fs.existsSync(file)) return 0;
+  const twin = path.resolve(home);
+  const isStale = (pid: number | null): boolean =>
+    pid === null || (pid === process.pid ? !running.has(twin) : !alive(pid));
+  let hasStale = false;
+  const ro = new DatabaseSync(file, { readOnly: true });
+  try {
+    const modeRow = hasTable(ro, "meta")
+      ? (ro.prepare("SELECT value FROM meta WHERE key = 'mode'").get() as { value: string } | undefined)
+      : undefined;
+    if (modeRow?.value !== "mirror" && hasTable(ro, "auto_passes")) {
+      const rows = ro.prepare("SELECT id, pid FROM auto_passes WHERE status = 'running'").all() as Array<{ id: number; pid: number | null }>;
+      hasStale = rows.some((row) => isStale(row.pid === null ? null : Number(row.pid)));
+    }
+  } finally {
+    ro.close();
+  }
+  if (!hasStale) return 0;
+  const now = opts.now ?? new Date().toISOString();
+  return write(home, (db) => {
+    if (getMeta(db, "mode") === "mirror" || !hasTable(db, "auto_passes")) return 0;
+    const rows = db.prepare("SELECT id, pid FROM auto_passes WHERE status = 'running'").all() as Array<{ id: number; pid: number | null }>;
+    const close = db.prepare("UPDATE auto_passes SET status = 'stopped', finished_at = ? WHERE id = ?");
+    let closed = 0;
+    for (const row of rows) {
+      if (!isStale(row.pid === null ? null : Number(row.pid))) continue;
+      close.run(now, row.id);
+      closed += 1;
+    }
+    return closed;
+  });
+}
 
 /**
  * One pass over everything that waits. Each line is whole or not at all, so it can be stopped at any time
@@ -1842,12 +1947,12 @@ export async function runAuto(
 ): Promise<AutoPass> {
   mustBeOpen(opts.open);
   const twin = path.resolve(home), now = opts.now ?? new Date().toISOString();
-  if (running.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
+  if (running.has(twin) || undoing.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
   running.add(twin);
   try {
     const { pass, level } = await writeWhenFree(home, (db) => {
-      for (const { id, pid } of db.prepare("SELECT id, pid FROM auto_passes WHERE status = 'running'").all() as Array<{ id: number; pid: number }>) {
-        if (pid !== process.pid && alive(pid)) throw new DecisionError("decided", "An automatic pass runs already");
+      for (const { id, pid } of db.prepare("SELECT id, pid FROM auto_passes WHERE status = 'running'").all() as Array<{ id: number; pid: number | null }>) {
+        if (pid !== null && pid !== process.pid && alive(pid)) throw new DecisionError("decided", "An automatic pass runs already");
         db.prepare("UPDATE auto_passes SET status = 'stopped', finished_at = ? WHERE id = ?").run(now, id);
       }
       const settings = autoSettings(db, { open: opts.open });
@@ -1871,13 +1976,139 @@ export async function runAuto(
 
 // ---- undo, and take in again ----
 
+/** Why what a pass did to a fact or tie has to stay: the owner confirmed, edited, or added to it since (not upgrades or passes). */
+export const ownerTouchedReason = workedOnSince;
+
 interface Logged { id: number; target: string; made: number; added: string }
 const LOGGED = "SELECT id, target, made, added FROM auto_accepts";
 const factOf = (row: Pick<Logged, "target">): number => Number(row.target.slice("node:".length));
 const edgeOf = (row: Pick<Logged, "target">): number => Number(row.target.slice("edge:".length));
 const suggestionsOf = (db: DatabaseSync, accept: number): number[] =>
   (db.prepare("SELECT suggestion_id AS id FROM auto_accept_suggestions WHERE accept_id = ? ORDER BY suggestion_id").all(accept) as Array<{ id: number }>).map((row) => row.id);
+
+const PRESS_RE = /^(p_[0-9a-f]{16}):(\d+):([0-9,-]*)$/;
+function newPressToken(): string {
+  return `p_${randomBytes(8).toString("hex")}`;
+}
+function encodePress(token: string, acceptIds: readonly number[]): string {
+  const sorted = [...new Set(acceptIds.filter((id) => Number.isInteger(id) && id > 0))].sort((a, b) => a - b);
+  if (!sorted.length) return `${token}:0:`;
+  const ranges: string[] = [];
+  let start = sorted[0]!;
+  let end = start;
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i]!;
+    if (cur === end + 1) {
+      end = cur;
+    } else {
+      ranges.push(start === end ? `${start}` : `${start}-${end}`);
+      start = cur;
+      end = cur;
+    }
+  }
+  ranges.push(start === end ? `${start}` : `${start}-${end}`);
+  return `${token}:${sorted.length}:${ranges.join(",")}`;
+}
+function parsePress(press: string): { token: string; count: number; acceptIds: number[] } | null {
+  const match = PRESS_RE.exec(press);
+  if (!match) return null;
+  const token = match[1]!;
+  const count = Number(match[2]!);
+  const raw = match[3]!;
+  const acceptIds: number[] = [];
+  if (raw) {
+    for (const part of raw.split(",")) {
+      const dash = part.indexOf("-");
+      if (dash === -1) {
+        const id = Number(part);
+        if (!Number.isSafeInteger(id) || id <= 0) return null;
+        acceptIds.push(id);
+      } else {
+        const a = Number(part.slice(0, dash));
+        const b = Number(part.slice(dash + 1));
+        if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= 0 || b < a || b - a > 100_000) return null;
+        for (let id = a; id <= b; id++) acceptIds.push(id);
+      }
+    }
+  }
+  if (acceptIds.length !== count) return null;
+  return { token, count, acceptIds };
+}
+
+/** Employer node ids that a node stands at (itself if employer, via employer edges, or via suggestionEmployer). */
+function employerIdsOfNode(db: DatabaseSync, nodeId: number, facts: FactIdentities): Set<number> {
+  const out = new Set<number>();
+  const entries = facts.byId.get(nodeId);
+  if (entries?.length) {
+    const first = entries[0]!;
+    if (first.row.kind === "employer") out.add(nodeId);
+    for (const entry of entries) {
+      if (entry.identity.employer?.startsWith("node:")) out.add(Number(entry.identity.employer.slice(5)));
+    }
+    const attrs = parseNodeAttrs(first.row.attributes);
+    if (typeof attrs.suggestionEmployerId === "number" && Number.isInteger(attrs.suggestionEmployerId)) {
+      out.add(attrs.suggestionEmployerId);
+    }
+    if (typeof attrs.suggestionEmployer === "string" && attrs.suggestionEmployer.trim()) {
+      const mapped = facts.employerKeys.get(careerNodeKey("employer", attrs.suggestionEmployer));
+      if (mapped?.startsWith("node:")) out.add(Number(mapped.slice(5)));
+    }
+  }
+  for (const edge of db.prepare(
+    "SELECT e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('role_at', 'part_of', 'client_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL",
+  ).all(nodeId) as Array<{ to_id: number }>) {
+    out.add(Number(edge.to_id));
+  }
+  return out;
+}
+
+/** Employer node ids that an auto_accepts target (`node:<id>` or `edge:<id>`) stands at. */
+function employerIdsOfTarget(db: DatabaseSync, target: string, facts: FactIdentities): Set<number> {
+  if (target.startsWith("node:")) {
+    const id = Number(target.slice(5));
+    return Number.isSafeInteger(id) ? employerIdsOfNode(db, id, facts) : new Set();
+  }
+  if (target.startsWith("edge:")) {
+    const edgeId = Number(target.slice(5));
+    if (!Number.isSafeInteger(edgeId)) return new Set();
+    const edge = db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(edgeId) as { from_id: number; to_id: number } | undefined;
+    if (!edge) return new Set();
+    const out = employerIdsOfNode(db, Number(edge.from_id), facts);
+    for (const id of employerIdsOfNode(db, Number(edge.to_id), facts)) out.add(id);
+    return out;
+  }
+  return new Set();
+}
+
 function chosen(db: DatabaseSync, which: AutoWhich, state: "active" | "undone"): Logged[] {
+  if ("job" in which) {
+    const job = which.job;
+    const all = db.prepare(`${LOGGED} WHERE state = ? ORDER BY id DESC`).all(state) as unknown as Logged[];
+    if (!all.length) return [];
+    const facts = factIdentities(db);
+    return all.filter((row) => {
+      if (state === "active") return employerIdsOfTarget(db, row.target, facts).has(job);
+      const empRow = facts.byId.get(job)?.[0]?.row;
+      if (!empRow || empRow.kind !== "employer") return false;
+      const sugs = db
+        .prepare("SELECT s.what FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ? LIMIT 1")
+        .all(row.id) as Array<{ what: string }>;
+      if (!sugs.length) return false;
+      const change = JSON.parse(sugs[0]!.what) as Change;
+      const rawEmp =
+        change.do === "tie"
+          ? change.to.kind === "employer"
+            ? change.to.name
+            : change.to.employer ?? change.employer ?? null
+          : change.do === "fact"
+            ? change.kind === "employer"
+              ? change.name
+              : change.employer ?? null
+            : null;
+      if (!rawEmp) return false;
+      return facts.employerKeys.get(careerNodeKey("employer", rawEmp)) === `node:${job}`;
+    });
+  }
   const [where, args] = "line" in which ? (["id = ?", [which.line]] as const) : "pass" in which ? (["pass_id = ?", [which.pass]] as const) : (["1", []] as const);
   return db.prepare(`${LOGGED} WHERE ${where} AND state = ? ORDER BY id DESC`).all(...args, state) as unknown as Logged[];
 }
@@ -1888,55 +2119,320 @@ function reading<T>(home: string, work: (db: DatabaseSync) => T): T {
 }
 
 /**
- * Takes back what passes took in; later passes leave it alone until takeAgain(). A fact or tie a pass made goes in
- * one press, with every later line that rests on it. What the owner has worked on since stays, and is named.
+ * Takes back what passes took in; records one-way prints in `undone` under a shared `press` so later passes
+ * skip them until `takeAgain()` or an owner's yes. Undoes in steps of 50 lines per transaction with progress
+ * and mid-undo cancellation (S4), reading suggestions once for the whole undo.
  */
-export async function undoAuto(home: string, which: AutoWhich, opts: { stop?: () => boolean; open?: boolean } = {}): Promise<AutoUndo> {
+export async function undoAuto(
+  home: string,
+  which: AutoWhich,
+  opts: {
+    stop?: () => boolean;
+    signal?: AbortSignal;
+    press?: string;
+    now?: string;
+    onProgress?: (progress: Readonly<UndoProgress>) => void;
+    open?: boolean;
+  } = {},
+): Promise<AutoUndo> {
   mustBeOpen(opts.open);
-  const undone: number[] = [], kept: LeftLine[] = [];
-  const stopped = await inSlices(home, reading(home, (db) => chosen(db, which, "active").map((row) => row.id)), {
-    stop: opts.stop,
-    open: (db) => {
-      const holds = sourceHolds(db);
-      return { holds, states: statesFor(db, holds), took: [] as TookIn[], undone: [] as number[], kept: [] as LeftLine[] };
-    },
-    each: (db, c, id) => {
-      const row = db.prepare(`${LOGGED} WHERE id = ? AND state = 'active'`).get(id) as Logged | undefined;
-      if (!row) return; // It went with a line it rested on.
-      const lines = row.made ? (db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`).all(row.target) as unknown as Logged[]) : [row];
-      const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
-      const took: TookIn = row.target.startsWith("edge:")
-        ? { edge: edgeOf(row), made: !!row.made, added }
-        : { fact: factOf(row), made: !!row.made, added };
-      const reason = workedOnSince(db, took);
-      if (reason) {
-        c.kept.push({ id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, c), reason });
-        return;
+  const twin = path.resolve(home);
+  if (running.has(twin) || undoing.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
+  undoing.add(twin);
+  try {
+    const now = opts.now ?? new Date().toISOString();
+    closeStoppedPasses(home, { now });
+
+    const resumed = opts.press ? parsePress(opts.press) : null;
+    const pressToken = resumed?.token ?? newPressToken();
+    const priorAcceptIds = resumed?.acceptIds ?? [];
+    const workingPress = `${pressToken}:0:`;
+
+    // Pre-read candidate lines, their suggestion links, and every referenced suggestion ONCE for the whole undo (S4).
+    const plan = reading(home, (db) => {
+      for (const { pid } of db.prepare("SELECT pid FROM auto_passes WHERE status = 'running'").all() as Array<{ pid: number | null }>) {
+        if (pid !== null && pid !== process.pid && alive(pid)) throw new DecisionError("decided", "An automatic pass runs already");
       }
-      undoTakenInIn(db, took, lines.flatMap((line) => suggestionsOf(db, line.id)));
-      for (const line of lines) db.prepare("UPDATE auto_accepts SET state = 'undone', added = '[]' WHERE id = ?").run(line.id);
-      c.took.push(took);
-      c.undone.push(...lines.map((line) => line.id));
-    },
-    close: (db, c) => indexUndone(db, c.took),
-    saved: (c) => { undone.push(...c.undone); kept.push(...c.kept); },
-  });
-  return { undone, kept, stopped };
+      const primary = chosen(db, which, "active");
+      if (!primary.length) {
+        return {
+          ids: [] as number[],
+          hasUndone: hasTable(db, "undone"),
+          sugsByAccept: new Map<number, number[]>(),
+          suggestionRows: new Map<number, SuggestionRow>(),
+        };
+      }
+      const acceptIds = new Set<number>(primary.map((row) => row.id));
+      const madeTargets = primary.filter((row) => row.made === 1).map((row) => row.target);
+      if (madeTargets.length) {
+        for (const dep of db
+          .prepare("SELECT id FROM auto_accepts WHERE state = 'active' AND target IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(madeTargets)) as Array<{ id: number }>) {
+          acceptIds.add(Number(dep.id));
+        }
+        const madeNodeIds = madeTargets.filter((t) => t.startsWith("node:")).map((t) => Number(t.slice(5)));
+        if (madeNodeIds.length) {
+          for (const depEdge of db
+            .prepare(
+              `SELECT a.id FROM auto_accepts a
+               JOIN career_edges e ON a.target = 'edge:' || e.id
+               WHERE a.state = 'active'
+                 AND (e.from_id IN (SELECT value FROM json_each(?)) OR e.to_id IN (SELECT value FROM json_each(?)))`,
+            )
+            .all(JSON.stringify(madeNodeIds), JSON.stringify(madeNodeIds)) as Array<{ id: number }>) {
+            acceptIds.add(Number(depEdge.id));
+          }
+        }
+      }
+      const sugsByAccept = new Map<number, number[]>();
+      const allSugIds = new Set<number>();
+      for (const link of db
+        .prepare("SELECT accept_id, suggestion_id FROM auto_accept_suggestions WHERE accept_id IN (SELECT value FROM json_each(?)) ORDER BY accept_id, suggestion_id")
+        .all(JSON.stringify([...acceptIds])) as Array<{ accept_id: number; suggestion_id: number }>) {
+        const aId = Number(link.accept_id);
+        const sId = Number(link.suggestion_id);
+        const list = sugsByAccept.get(aId);
+        if (list) list.push(sId);
+        else sugsByAccept.set(aId, [sId]);
+        allSugIds.add(sId);
+      }
+      const suggestionRows = new Map<number, SuggestionRow>();
+      if (allSugIds.size) {
+        for (const sRow of db
+          .prepare("SELECT * FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify([...allSugIds])) as unknown as SuggestionRow[]) {
+          suggestionRows.set(Number(sRow.id), sRow);
+        }
+      }
+      return {
+        ids: primary.map((row) => row.id),
+        hasUndone: hasTable(db, "undone"),
+        sugsByAccept,
+        suggestionRows,
+      };
+    });
+
+    if (!plan.ids.length) {
+      return { undone: [], press: encodePress(pressToken, priorAcceptIds), kept: [], left: 0, stopped: false };
+    }
+
+    const undone: number[] = [];
+    const kept: LeftLine[] = [];
+    const handled = new Set<number>();
+    const total = plan.ids.length;
+    let processedIndex = 0;
+
+    const stopped = await inSlices(home, plan.ids, {
+      batchLines: UNDO_BATCH_LINES,
+      stepMs: UNDO_STEP_MS,
+      stop: () => Boolean(opts.stop?.() || opts.signal?.aborted),
+      open: (db) => {
+        let nameCtx: { holds: Holds; states: ReturnType<typeof statesFor> } | undefined;
+        return {
+          stmts: prepareUndoTakenIn(db),
+          getAccept: db.prepare(`${LOGGED} WHERE id = ? AND state = 'active'`),
+          getByTarget: db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`),
+          getTiesOnNode: db.prepare(
+            `SELECT a.id, a.target, a.made, a.added FROM auto_accepts a
+             JOIN career_edges e ON a.target = 'edge:' || e.id
+             WHERE a.state = 'active' AND (e.from_id = ? OR e.to_id = ?)
+             ORDER BY a.id DESC`,
+          ),
+          markUndone: db.prepare("UPDATE auto_accepts SET state = 'undone', added = '[]' WHERE id = ?"),
+          insUndone: plan.hasUndone
+            ? db.prepare('INSERT OR REPLACE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)')
+            : null,
+          lazyCtx: () => {
+            if (!nameCtx) {
+              const holds = sourceHolds(db);
+              nameCtx = { holds, states: statesFor(db, holds) };
+            }
+            return nameCtx;
+          },
+          took: [] as TookIn[],
+          undone: [] as number[],
+          kept: [] as LeftLine[],
+        };
+      },
+      each: (db, c, id) => {
+        const row = c.getAccept.get(id) as Logged | undefined;
+        if (!row) return; // Already undone with a line it rested on.
+        const lines = row.made ? (c.getByTarget.all(row.target) as unknown as Logged[]) : [row];
+        const sugIds = lines.flatMap((line) => plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
+        const sugRowsForCheck = sugIds
+          .map((sid) => plan.suggestionRows.get(sid))
+          .filter((r): r is SuggestionRow => r !== undefined);
+        const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
+        const took: TookIn = row.target.startsWith("edge:")
+          ? { edge: edgeOf(row), made: !!row.made, added }
+          : { fact: factOf(row), made: !!row.made, added };
+        const reason = workedOnSince(db, took, { suggestionRows: sugRowsForCheck, allowAutoEdges: true });
+        if (reason) {
+          c.kept.push({ id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, c.lazyCtx()), reason });
+          return;
+        }
+        // If undoing a made fact that still has active auto-accepted ties resting on it, undo those ties first in the same transaction.
+        if (!("edge" in took) && took.made) {
+          const tieRows = c.getTiesOnNode.all(took.fact, took.fact) as unknown as Logged[];
+          const seenEdges = new Set<string>();
+          for (const tieRow of tieRows) {
+            if (seenEdges.has(tieRow.target)) continue;
+            seenEdges.add(tieRow.target);
+            const tieLines = tieRow.made ? (c.getByTarget.all(tieRow.target) as unknown as Logged[]) : [tieRow];
+            const tieSugIds = tieLines.flatMap((line) => plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
+            const tieTook: TookIn = { edge: edgeOf(tieRow), made: !!tieRow.made, added: tieLines.flatMap((line) => JSON.parse(line.added) as number[]) };
+            const restoredTies = undoTakenInIn(db, tieTook, tieSugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
+            if (c.insUndone) {
+              for (const sRow of restoredTies) {
+                c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), workingPress, now);
+              }
+            }
+            for (const line of tieLines) c.markUndone.run(line.id);
+            c.took.push(tieTook);
+            c.undone.push(...tieLines.map((line) => line.id));
+          }
+        }
+        const restored = undoTakenInIn(db, took, sugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
+        if (c.insUndone) {
+          for (const sRow of restored) {
+            c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), workingPress, now);
+          }
+        }
+        for (const line of lines) c.markUndone.run(line.id);
+        c.took.push(took);
+        c.undone.push(...lines.map((line) => line.id));
+      },
+      close: (db, c) => indexUndone(db, c.took),
+      saved: (c, next) => {
+        processedIndex = next;
+        for (const id of c.undone) {
+          undone.push(id);
+          handled.add(id);
+        }
+        for (const item of c.kept) {
+          kept.push(item);
+          handled.add(item.id);
+        }
+        let remaining = 0;
+        for (let i = processedIndex; i < plan.ids.length; i++) {
+          if (!handled.has(plan.ids[i]!)) remaining++;
+        }
+        try {
+          opts.onProgress?.({
+            done: total - remaining,
+            total,
+            undone: undone.length,
+            kept: kept.length,
+            left: remaining,
+          });
+        } catch {
+          // A failing progress listener never breaks an undo.
+        }
+      },
+    });
+
+    let left = 0;
+    for (let i = processedIndex; i < plan.ids.length; i++) {
+      if (!handled.has(plan.ids[i]!)) left++;
+    }
+    const finalPress = encodePress(pressToken, [...priorAcceptIds, ...undone]);
+    if (plan.hasUndone && undone.length > 0) {
+      await writeWhenFree(home, (db) => {
+        db.prepare("UPDATE undone SET press = ? WHERE press LIKE ?").run(finalPress, `${pressToken}:%`);
+      });
+    }
+    return { undone, press: finalPress, kept, left, stopped };
+  } finally {
+    undoing.delete(twin);
+  }
+}
+
+function hasAnyHeldSuggestion(db: DatabaseSync, holds: Holds, suggestionIds: ReadonlySet<number>): boolean {
+  if (!suggestionIds.size) return false;
+  const rows = db
+    .prepare("SELECT from_source, sources FROM suggestions WHERE id IN (SELECT value FROM json_each(?))")
+    .all(JSON.stringify([...suggestionIds])) as Array<{ from_source: string; sources: string | null }>;
+  for (const row of rows) {
+    const listed = JSON.parse(row.sources ?? "[]") as Array<{ source: string }>;
+    const sources = listed.length ? listed.map((one) => one.source) : [row.from_source];
+    if (sources.some((source) => holds(source) !== null)) return true;
+  }
+  return false;
+}
+
+function toLeftOut(why: Why, name: string | null, anyHeld: boolean): LeftOut | null {
+  if (why === "held") return { name: null, why: "held" };
+  if (why === "gone") return { name: null, why: "forgotten" };
+  if (why === "refused") return { name, why: "refused" };
+  if (why === "one_source") return anyHeld ? { name: null, why: "held" } : { name, why: "one source" };
+  return null;
 }
 
 /**
- * The owner asks for undone lines again: the same set, and everything is checked anew. What is held, forgotten,
- * refused or no longer has enough sources stays out, and is named.
+ * The owner asks for undone lines again — by `press` string (rt-67) or by `AutoWhich` — and everything is
+ * checked anew. Restores qualifying lines, clears their `undone` rows, and names what was left out
+ * (`leftOut` with `"held" | "forgotten" | "refused" | "one source"`, and `name: null` when held or forgotten).
  */
-export async function takeAgain(home: string, which: AutoWhich, opts: { now?: string; stop?: () => boolean; open?: boolean } = {}): Promise<AutoAgain> {
+export async function takeAgain(
+  home: string,
+  pressOrWhich: string | AutoWhich,
+  opts: { now?: string; stop?: () => boolean; open?: boolean } = {},
+): Promise<AutoAgain> {
   mustBeOpen(opts.open);
-  const asked = reading(home, (db) => {
-    const targets = [...new Set(chosen(db, which, "undone").map((row) => row.target))];
+  const { asked, missing } = reading(home, (db) => {
+    if (typeof pressOrWhich === "string") {
+      const parsed = parsePress(pressOrWhich);
+      const candidateIds = new Set<number>(parsed?.acceptIds ?? []);
+      if (hasTable(db, "undone")) {
+        const matchRows = parsed
+          ? (db
+              .prepare(
+                `SELECT DISTINCT l.accept_id AS id FROM undone u
+                 JOIN auto_accept_suggestions l ON l.suggestion_id = u.suggestion_id
+                 WHERE u.press = ? OR u.press LIKE ?`,
+              )
+              .all(pressOrWhich, `${parsed.token}:%`) as Array<{ id: number }>)
+          : (db
+              .prepare(
+                `SELECT DISTINCT l.accept_id AS id FROM undone u
+                 JOIN auto_accept_suggestions l ON l.suggestion_id = u.suggestion_id
+                 WHERE u.press = ?`,
+              )
+              .all(pressOrWhich) as Array<{ id: number }>);
+        for (const r of matchRows) candidateIds.add(Number(r.id));
+      }
+      if (!candidateIds.size) return { asked: [] as Array<{ id: number; level: AutoLevel; ids: Set<number> }>, missing: [] as number[] };
+      const sortedIds = [...candidateIds].sort((a, b) => a - b);
+      const existing = new Map(
+        (
+          db
+            .prepare("SELECT a.id, a.state, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id")
+            .all(JSON.stringify(sortedIds)) as Array<{ id: number; state: "active" | "undone"; level: AutoLevel }>
+        ).map((row) => [Number(row.id), row]),
+      );
+      const askedRows: Array<{ id: number; level: AutoLevel; ids: Set<number> }> = [];
+      const missingIds: number[] = [];
+      for (const id of sortedIds) {
+        const row = existing.get(id);
+        if (!row) {
+          missingIds.push(id);
+        } else if (row.state === "undone") {
+          askedRows.push({ id: row.id, level: row.level, ids: new Set(suggestionsOf(db, row.id)) });
+        }
+      }
+      return { asked: askedRows, missing: missingIds };
+    }
+    const targets = [...new Set(chosen(db, pressOrWhich, "undone").map((row) => row.target))];
+    if (!targets.length) return { asked: [] as Array<{ id: number; level: AutoLevel; ids: Set<number> }>, missing: [] as number[] };
     // What went in one press comes back in one.
-    const rows = db.prepare("SELECT a.id, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.state = 'undone' AND a.target IN (SELECT value FROM json_each(?)) ORDER BY a.id").all(JSON.stringify(targets)) as Array<{ id: number; level: AutoLevel }>;
-    return rows.map((row) => ({ ...row, ids: new Set(suggestionsOf(db, row.id)) }));
+    const rows = db
+      .prepare("SELECT a.id, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.state = 'undone' AND a.target IN (SELECT value FROM json_each(?)) ORDER BY a.id")
+      .all(JSON.stringify(targets)) as Array<{ id: number; level: AutoLevel }>;
+    return { asked: rows.map((row) => ({ ...row, ids: new Set(suggestionsOf(db, row.id)) })), missing: [] as number[] };
   });
-  if (!asked.length) return { taken: 0, left: [], stopped: false };
+
+  if (!asked.length && !missing.length) return { taken: 0, leftOut: [], left: [], stopped: false };
+
   const againIds = new Set<number>();
   const levels = new Set<AutoLevel>();
   for (const row of asked) {
@@ -1952,7 +2448,9 @@ export async function takeAgain(home: string, which: AutoWhich, opts: { now?: st
     }
     waitingByLevel.set(lvl, map);
   }
-  const todo: Todo[] = [], out: Array<{ id: number; why: Why }> = [];
+
+  const todo: Todo[] = [];
+  const out: Array<{ id: number; why: Why; ids: ReadonlySet<number> }> = missing.map((id) => ({ id, why: "gone", ids: new Set() }));
   reading(home, (db) => {
     for (const { id, level, ids } of asked) {
       const waiting = waitingByLevel.get(level)!;
@@ -1967,7 +2465,7 @@ export async function takeAgain(home: string, which: AutoWhich, opts: { now?: st
         continue;
       }
       const states = (db.prepare("SELECT state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...ids])) as Array<{ state: string }>).map((row) => row.state);
-      out.push({ id, why: !states.length ? "gone" : states.includes("no") ? "refused" : states.includes("yes") ? "answered" : "held" });
+      out.push({ id, why: !states.length ? "gone" : states.includes("no") ? "refused" : states.includes("yes") ? "answered" : "held", ids });
     }
   });
   todo.sort((a, b) => {
@@ -1976,19 +2474,99 @@ export async function takeAgain(home: string, which: AutoWhich, opts: { now?: st
     return ta - tb || ra - rb;
   });
   const { taken, left, stopped } = await takeAll(home, todo, { stop: opts.stop, now: opts.now ?? new Date().toISOString(), open: opts.open });
-  out.push(...left.map(({ todo: one, why }) => ({ id: one.again!.accept, why })));
-  return {
-    taken,
-    stopped,
-    left: reading(home, (db) => {
-      const holds = sourceHolds(db), states = statesFor(db, holds);
-      const getRow = db.prepare("SELECT id, target, state FROM auto_accepts WHERE id = ?");
-      return out.map(({ id, why }) => {
-        const row = getRow.get(id) as { id: number; target: string; state: "active" | "undone" } | undefined;
-        return { id, name: row ? nameOfAccept(db, row, { holds, states }) : null, reason: WHY[why] };
-      });
-    }),
-  };
+  const askedById = new Map(asked.map((row) => [row.id, row.ids]));
+  out.push(...left.map(({ todo: one, why }) => ({ id: one.again!.accept, why, ids: askedById.get(one.again!.accept) ?? new Set<number>() })));
+
+  const { leftLines, leftOut } = reading(home, (db) => {
+    const holds = sourceHolds(db), states = statesFor(db, holds);
+    const getRow = db.prepare("SELECT id, target, state FROM auto_accepts WHERE id = ?");
+    const leftLines: LeftLine[] = [];
+    const leftOut: LeftOut[] = [];
+    for (const { id, why, ids } of out) {
+      const row = getRow.get(id) as { id: number; target: string; state: "active" | "undone" } | undefined;
+      const anyHeld = hasAnyHeldSuggestion(db, holds, ids);
+      const name = why === "held" || why === "gone" || anyHeld ? null : row ? nameOfAccept(db, row, { holds, states }) : null;
+      leftLines.push({ id, name, reason: WHY[why] });
+      const entry = toLeftOut(why, name, anyHeld);
+      if (entry) leftOut.push(entry);
+    }
+    return { leftLines, leftOut };
+  });
+  return { taken, leftOut, left: leftLines, stopped };
+}
+
+/**
+ * Read-only view of the `kept` entries `undoAuto` would produce for active lines that the owner has worked on since.
+ * Shares `workedOnSince` and `nameOfAccept` directly with `undoAuto` (used by marker-everywhere privacy checks).
+ */
+export function keptLines(db: DatabaseSync): LeftLine[] {
+  if (!hasTable(db, "auto_accepts")) return [];
+  const rows = db.prepare(`${LOGGED} WHERE state = 'active' ORDER BY id DESC`).all() as unknown as Logged[];
+  if (!rows.length) return [];
+  const holds = sourceHolds(db), states = statesFor(db, holds);
+  const kept: LeftLine[] = [];
+  for (const row of rows) {
+    const lines = row.made ? (db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`).all(row.target) as unknown as Logged[]) : [row];
+    const sugIds = lines.flatMap((line) => suggestionsOf(db, line.id));
+    const sugRows = sugIds.length
+      ? (db.prepare("SELECT undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(sugIds)) as Array<Pick<SuggestionRow, "undo">>)
+      : [];
+    const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
+    const took: TookIn = row.target.startsWith("edge:")
+      ? { edge: edgeOf(row), made: !!row.made, added }
+      : { fact: factOf(row), made: !!row.made, added };
+    const reason = workedOnSince(db, took, { suggestionRows: sugRows, allowAutoEdges: true });
+    if (reason) kept.push({ id: row.id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, { holds, states }), reason });
+  }
+  return kept;
+}
+
+/**
+ * Read-only view of the `leftOut` entries `takeAgain` would produce for undone lines that currently do not qualify.
+ * Shares `classifyCandidate`, `nameOfAccept`, and `toLeftOut` with `takeAgain` (used by marker-everywhere privacy checks).
+ */
+export function leftOutLines(db: DatabaseSync): LeftOut[] {
+  if (!hasTable(db, "auto_accepts")) return [];
+  const rows = db
+    .prepare("SELECT a.id, a.target, a.state, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.state = 'undone' ORDER BY a.id")
+    .all() as Array<{ id: number; target: string; state: "undone"; level: AutoLevel }>;
+  if (!rows.length) return [];
+  const asked = rows.map((row) => ({ ...row, ids: new Set(suggestionsOf(db, row.id)) }));
+  const againIds = new Set<number>();
+  const levels = new Set<AutoLevel>();
+  for (const row of asked) {
+    levels.add(row.level);
+    for (const id of row.ids) againIds.add(id);
+  }
+  const waiting = runAll(waitingForAuto(db));
+  const rules = rulesNow(db);
+  const byLevel = new Map<AutoLevel, Map<number, ClassifiedTake | Why>>();
+  for (const lvl of levels) {
+    const map = new Map<number, ClassifiedTake | Why>();
+    for (const entry of runAll(classifyAllSteps(waiting, lvl, rules, againIds))) {
+      const ids = entry.line.candidate === "tie" ? entry.line.tieItems.map((ti) => ti.id) : entry.line.items.map((it) => it.id);
+      for (const id of ids) map.set(id, entry.said);
+    }
+    byLevel.set(lvl, map);
+  }
+  const holds = rules.holds, states = rules.states;
+  const out: LeftOut[] = [];
+  for (const row of asked) {
+    const verdict = [...row.ids].map((id) => byLevel.get(row.level)?.get(id)).find((v) => v !== undefined);
+    let why: Why | null = null;
+    if (verdict === undefined) {
+      const statesOfSug = (db.prepare("SELECT state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...row.ids])) as Array<{ state: string }>).map((r) => r.state);
+      why = !statesOfSug.length ? "gone" : statesOfSug.includes("no") ? "refused" : statesOfSug.includes("yes") ? "answered" : "held";
+    } else if (typeof verdict === "string") {
+      why = verdict;
+    }
+    if (!why) continue;
+    const anyHeld = hasAnyHeldSuggestion(db, holds, row.ids);
+    const name = why === "held" || why === "gone" || anyHeld ? null : nameOfAccept(db, row, { holds, states });
+    const entry = toLeftOut(why, name, anyHeld);
+    if (entry) out.push(entry);
+  }
+  return out;
 }
 
 // ---- the log ----

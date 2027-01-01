@@ -69,6 +69,7 @@ import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { chosenRuns, lookHere } from "../model/on-this-computer.ts";
 import { followHolds } from "../writing-holds.ts";
+import { closeStoppedPasses } from "../auto-accept.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { AUDIENCES, markFit, answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
@@ -2341,6 +2342,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (opts.home === initial) clearHalfMade(opts.home);
   // What a stop or an earlier version left behind in the writing store. A twin that cannot be read says so on its own screens.
   try { followHolds(opts.home); } catch { /* the app opens all the same */ }
+  // Any automatic pass left "running" by a process that is gone becomes "stopped" so a new pass can run (rt-67).
+  try { closeStoppedPasses(opts.home); } catch { /* the app opens all the same */ }
   const looking: Looking = { demo, on: false };
   let activeRequests = 0;
   let restarting = false;

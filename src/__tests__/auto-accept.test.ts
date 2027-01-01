@@ -57,8 +57,8 @@ const both = (fact: Fact = {}, tag = "") => [paper(`one${tag}`, fact), paper(`tw
 const facts = () => rows("SELECT id, kind, name, summary, valid_from AS 'from', valid_to AS 'to', confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL ORDER BY id");
 const run = (level: AutoLevel = "careful", opts: { stop?: () => boolean } = {}) => runAuto(home, { level, now: NOW, ...OPEN, ...opts });
 const log = () => read((db) => autoLog(db, OPEN));
-/** Every row of every table but the log and the search index's own tables; the index as what can be found. */
-const everything = () => read((db) => Object.fromEntries((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'find_index_%' AND name NOT LIKE 'auto_%' AND name <> 'sqlite_sequence' ORDER BY name").all() as Array<{ name: string }>)
+/** Every row of every table but the log, undo memory and the search index's own tables; the index as what can be found. */
+const everything = () => read((db) => Object.fromEntries((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'find_index_%' AND name NOT LIKE 'auto_%' AND name NOT IN ('sqlite_sequence', 'undone') ORDER BY name").all() as Array<{ name: string }>)
   .map(({ name }) => [name, (db.prepare(`SELECT * FROM "${name}"`).all() as Array<Record<string, unknown>>).map((row) => JSON.stringify(row)).sort()])));
 
 describe("what a pass takes in", () => {
@@ -393,7 +393,7 @@ describe("undo", () => {
     expect((await undoAuto(home, { line: 1 }, OPEN)).undone.sort()).toEqual([1, 2]);
     expect(facts()).toEqual([]);
     expect(rows("SELECT DISTINCT state FROM suggestions")).toEqual([{ state: "waiting" }]);
-    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 2, left: [], stopped: false });
+    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 2, leftOut: [], left: [], stopped: false });
     expect(facts()).toHaveLength(1);
     expect(rows("SELECT DISTINCT target, state FROM auto_accepts")).toEqual([{ target: `node:${facts()[0]!.id}`, state: "active" }]);
     expect(rows("SELECT DISTINCT state FROM suggestions")).toEqual([{ state: "yes" }]);
@@ -408,7 +408,7 @@ describe("undo", () => {
     expect(rows("SELECT * FROM career_evidence")).toHaveLength(2);
   });
   it.each<[string, (id: number) => void, string]>([
-    ["a yes", (id) => { sayYesToFact(home, id, at); }, "you said yes to it since"],
+    ["a yes", (id) => { sayYesToFact(home, id, at); }, "confirmed by the owner"],
     ["a no", (id) => { sayNoToFact(home, id, at); }, "you said no to it since"],
     ["a link", (id) => { write(home, (db) => { const other = upsertCareerNode({ kind: "skill", name: "Glazing" }, { db }); linkCareerNodes({ fromId: id, toId: other.id, relation: "uses_skill" } as never, { db }); }); }, "something was added to it since"],
     ["a new proof", (id) => { write(home, (db) => { addCareerEvidence({ nodeId: id }, { sourceKind: "owner", source: "note", passage: "I did." } as never, { db }); }); }, "something was added to it since"],
@@ -417,7 +417,7 @@ describe("undo", () => {
     await run();
     work(facts()[0]!.id);
     const before = everything();
-    expect(await undoAuto(home, { all: true }, OPEN)).toEqual({ undone: [], kept: [{ id: 1, name: "Glaze Maker", reason }], stopped: false });
+    expect(await undoAuto(home, { all: true }, OPEN)).toMatchObject({ undone: [], kept: [{ id: 1, name: "Glaze Maker", reason }], left: 0, stopped: false });
     expect(everything()).toEqual(before);
     expect(log().lines[0]!.state).toBe("active");
   });
@@ -438,7 +438,7 @@ describe("undo", () => {
     for (const { link } of [one, two]) await forget(home, link);
     expect((await lookAuto(home, "careful", OPEN)).counts).toMatchObject({ take: 0, undone: 1 });
     expect(await run("wide")).toMatchObject({ taken: 0 });
-    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 1, left: [], stopped: false });
+    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 1, leftOut: [], left: [], stopped: false });
   });
 });
 
@@ -468,7 +468,7 @@ describe("take in again", () => {
     await run();
     await undoAuto(home, { line: 1 }, OPEN);
     for (const id of talks) holdRecording(home, id);
-    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 0, left: [{ id: 1, name: null, reason: "its source is held" }], stopped: false });
+    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 0, leftOut: [{ name: null, why: "held" }], left: [{ id: 1, name: null, reason: "its source is held" }], stopped: false });
   });
 });
 
