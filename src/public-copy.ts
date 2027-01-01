@@ -587,12 +587,21 @@ export function copiesHolding(home: string, links: readonly string[]): CopyState
  */
 export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState[] {
   if (!fs.existsSync(path.join(home, "choices.db"))) return [];
+  const file = path.resolve(publicPath(home));
+  const ownLoc = copyLocation(file);
+  const check = openChoices(home);
+  let records: PublicCopyRecord[];
+  try {
+    records = publicCopies(check);
+  } finally {
+    check.close();
+  }
+  const own = records.find((item) => copyLocation(item.file) === ownLoc);
+  const others = records.filter((item) => copyLocation(item.file) !== ownLoc);
+  if (!(own && fs.existsSync(file)) && !others.length) return [];
   return withBoth(home, (db, choices) => {
-    const records = publicCopies(choices);
-    const file = path.resolve(publicPath(home));
-    const own = records.find((item) => copyLocation(item.file) === copyLocation(file));
+    const { content } = contentOf(db, choices);
     if (own && fs.existsSync(file)) {
-      const { content } = contentOf(db, choices);
       const keepPiece = new Map(own.pieces);
       const keepSkill = new Map(own.skills);
       const pieces = content.pieces.filter((piece) => keepPiece.get(piece.link) === piecePrint(piece));
@@ -608,7 +617,8 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
       writeFile(file, shrunk, madeAt);
       record(choices, own.file, shrunk, madeAt);
     }
-    return planFrom(db, choices).plan.copies.filter((copy) => copyLocation(copy.file) !== copyLocation(file) && copy.state === "replace");
+    if (!others.length) return [];
+    return others.map((item) => stateOf(item, content)).filter((copy) => copy.state === "replace");
   });
 }
 

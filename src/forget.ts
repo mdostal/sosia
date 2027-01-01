@@ -43,6 +43,14 @@ export class ForgetError extends Error {
   }
 }
 
+/** Progress reported while scrubbing backups during forget(). */
+export interface ForgetProgress {
+  step: "backup";
+  done: number;
+  total: number;
+  file: string;
+}
+
 /** What forgetting takes away, said before it does. */
 export interface WhatGoes {
   link: string;
@@ -106,11 +114,11 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
 /** What a scrub of one twin-shaped file takes out. */
 
 /** Scrubs one twin-shaped file on disk. The links it took out, or null when it held nothing of the source. */
-function scrubTwinFile(file: string, prints: ReadonlySet<string>): { links: string[]; plan: Plan } | null {
+function scrubTwinFile(file: string, prints: ReadonlySet<string>, preplanned?: Plan): { links: string[]; plan: Plan } | null {
   const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
   try {
     db.exec("PRAGMA secure_delete = ON");
-    const p = plan(db, prints);
+    const p = preplanned ?? plan(db, prints);
     if (!p.links.length) return null;
     db.exec("BEGIN IMMEDIATE");
     apply(db, p);
@@ -366,7 +374,7 @@ function interviewPieces(home: string, ids: readonly string[]): number {
 }
 
 /** Reads what forgetting a link would take, and from where. Writes nothing. */
-function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind: SourceKind } {
+function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind: SourceKind; livePlan?: Plan } {
   const { kind, id } = parse(link);
   const canonical = `sosia:${kind}/${id}`;
   const base = { link: canonical, kind, evidence: 0, facts: { gone: [] as string[], weaker: [] as string[] }, suggestions: 0, files: 0, chats: 0, writing: 0, snapshots: 0, backups: 0, outOfReach: OUT_OF_REACH };
@@ -406,6 +414,7 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
     return {
       kind,
       work,
+      livePlan: p,
       goes: {
         ...base,
         name: source.name,
@@ -448,7 +457,7 @@ export async function prepareSoundForget(home: string, link: string): Promise<vo
  * Returns what went. Works on a mirror: the piece is taken out here and stays
  * in the program that owns it.
  */
-export function forget(home: string, link: string, opts: { now?: string } = {}): WhatGoes {
+export function forget(home: string, link: string, opts: { now?: string; onProgress?: (progress: ForgetProgress) => void } = {}): WhatGoes {
   parse(link);
   home = fs.realpathSync(home);
   // Refuse a redirected backup tree before even an upgrade can change the twin.
@@ -466,7 +475,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
       // Recheck under the mutation lock: a copy may have started after the upgrade.
       assertSoundIdle(home, "own");
       cleanupBackupLeftovers(home, { requireIdle: true });
-      const { goes, work, kind } = survey(home, link);
+      const { goes, work, kind, livePlan } = survey(home, link);
       assertSoundIdle(home, new Set(work.prints));
       cleanSoundScratch(home);
       for (const name of fs.readdirSync(home)) {
@@ -499,7 +508,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
         } finally {
           check.close();
         }
-        scrubTwinFile(twinFile, work.prints);
+        scrubTwinFile(twinFile, work.prints, livePlan);
         for (const file of work.files) fs.rmSync(path.join(home, file), { force: true });
       }
       const chats = dropChats(path.join(home, "chats.db"), work.links);
@@ -516,7 +525,16 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
       }
       dropSkillMarks(home);
       for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints);
-      for (const file of backupsIn(home)) scrubBackup(home, file, work, at);
+      const backups = backupsIn(home);
+      for (let i = 0; i < backups.length; i += 1) {
+        const file = backups[i]!;
+        scrubBackup(home, file, work, at);
+        try {
+          opts.onProgress?.({ step: "backup", done: i + 1, total: backups.length, file: path.basename(file) });
+        } catch {
+          // Never abort scrubbing remaining backups or public copies if a progress listener throws.
+        }
+      }
       const copies = shrinkCopy(home, { now: at });
       if (copies.length) goes.publicCopies = copies;
       return goes;

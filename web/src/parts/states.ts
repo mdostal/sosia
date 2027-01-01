@@ -1,3 +1,5 @@
+import type { Hold, HoldReason } from "../api/papers.ts";
+
 // The words for every shared state (ap-01, .pHive/design/app-look/11-states.html).
 // Each one says what happened and what to do. Unknown is never "no".
 
@@ -203,3 +205,53 @@ export const keyWords = (shape: MarkShape, canAnswer: boolean): string =>
     cross: "Says no: a source, or you.",
     held: "Held: kept out until you decide.",
   })[shape];
+
+// ---- Holding a paper (rt-55, .pHive/design/career-hold/brief.md).
+// One words module for Add, the held list and the opened paper. Never quotes the paper.
+
+const HOLD_LOOKS = "It looks like health, legal or tax.";
+const HOLD_WHY: Record<HoldReason, string> = {
+  owner: "You held it.",
+  health: HOLD_LOOKS,
+  legal: HOLD_LOOKS,
+  tax: HOLD_LOOKS,
+  someone_else: "It seems to be about someone else.",
+  unsure: "Sosia is not sure, so it is held.",
+};
+
+export const holdWhy = (reason: HoldReason | null): string => HOLD_WHY[reason ?? "unsure"];
+export const HOLD_DOES = "A held paper is not read and not searched, and nothing from it is shown or used. What was found in it goes, and comes back when you let it go.";
+export const HOLD_DOES_PANEL = `${HOLD_DOES} What your Claude has read before cannot be called back.`;
+export const HOLD_DOES_ADDED = "Hold a paper, and your twin leaves it alone until you let it go.";
+export const HOLD_BACK = "Let go. Your twin may use it again.";
+export const HOLD_NOT_LOOKED_AT = "Not looked at yet";
+export const HOLD_NOT_LOOKED_AT_PANEL = "Sosia has not looked at this paper yet. It is not read before that.";
+export const HOLD_FREE_PANEL = "Your twin uses this paper.";
+export const HOLD_MIRROR_PANEL = "This twin is a copy of what GigRadar holds, so no paper can be held here. Make it your own first.";
+export const HOLD_MIRROR_LIST = "This twin is a copy of what GigRadar holds, so no paper can be held here. Make it your own first, in ";
+export const HOLD_NONE = "None is held. Hold one on its line under Added lately, or when you open it.";
+export const HOLD_NONE_SO_FAR = "None is held so far.";
+export const HOLD_LIST_FAILED_HEAD = "Sosia could not list the held papers.";
+export const HOLD_LIST_FAILED_BODY = "They are still held, and nothing was changed.";
+export const HOLD_LOOK_EXPLAIN = "It holds what looks private, on this computer, before anything more is read. No paper is read before Sosia has looked at it. You need not wait here.";
+export const HOLD_HIDDEN_WORDS = "Its words are not shown here.";
+export const HOLD_SHOWN_HEAD = "Shown to you only.";
+export const HOLD_SHOWN_BODY = "It is still held: it stays out of every answer.";
+export const HOLD_SHOW_REMOTE = "Showing a held paper's words is done at the computer Sosia runs on.";
+export const HOLD_SHOW_FAILED = "Sosia could not show this paper.";
+
+export const holdLookGoing = (looked: number, all: number): string =>
+  `Sosia is still looking at your papers, ${looked.toLocaleString("en")} of ${all.toLocaleString("en")}.`;
+export const holdLookStopped = (looked: number, all: number): string =>
+  `Sosia looked at ${looked.toLocaleString("en")} of ${all.toLocaleString("en")} papers. It goes on when Sosia starts again.`;
+export const holdAction = (hold: Hold): string => (hold.state === "held" ? "Let it go" : "Hold this paper");
+export const holdBusyAction = (hold: Hold): string => (hold.state === "held" ? "Letting go…" : "Holding…");
+export const holdKept = (hold: Hold): string => `${hold.state === "held" ? "It is still held" : "It is not held"}, and nothing was changed.`;
+export const holdSaid = (name: string, hold: Hold, now: "held" | "free" | "failed" | null): string =>
+  now === "failed"
+    ? `Not saved: ${name}. ${holdKept(hold)}`
+    : now === "held"
+      ? `Held: ${name}. ${holdWhy(hold.reason)}`
+      : now === "free"
+        ? `Let go: ${name}. ${HOLD_BACK}`
+        : "";

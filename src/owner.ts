@@ -9,7 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
 import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
 import { evidenceHolds, evidenceSetAside, originOf, type EvidenceHolds, type Origin } from "./held.ts";
-import { getMeta } from "./home.ts";
+import { getMeta, WAITING_NOT_TIED } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
@@ -404,7 +404,15 @@ function testWords(db: DatabaseSync, change: Extract<Change, { do: "test" }>, ke
   return `${change.name}: ${yesWill(onFile, levelAfterTest(onFile, change.level), [change.level])}`;
 }
 const wording = (change: Change): string =>
-  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+  change.do === "tie"
+    ? `${change.name} and ${change.to.name}`
+    : change.do === "facet"
+      ? `${change.name}, ${change.facet}`
+      : change.do === "level"
+        ? `${change.name}, at ${change.level} level`
+        : change.do === "evidence"
+          ? (change.stance === "denies" ? `Not ${change.name}` : change.name)
+          : change.name;
 
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
@@ -413,7 +421,7 @@ const wording = (change: Change): string =>
 export function countWaiting(db: DatabaseSync): number {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
   return (
-    (hasTable(db, "suggestions") ? count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'") : 0) +
+    (hasTable(db, "suggestions") ? count(`SELECT count(*) AS n FROM suggestions WHERE ${WAITING_NOT_TIED}`) : 0) +
     (hasTable(db, "consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0)
   );
 }
@@ -434,7 +442,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
 
   if (inSuggestions && hasTable(db, "suggestions")) {
     const from = after === undefined ? 0 : Number(after.slice(1));
-    const rows = db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND id > ? ORDER BY id LIMIT ?").all(from, limit + 1) as unknown as SuggestionRow[];
+    const rows = db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} AND id > ? ORDER BY id LIMIT ?`).all(from, limit + 1) as unknown as SuggestionRow[];
     const facts = factIdentities(db), page = rows.map((row) => waitsAs(row, holds));
     const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {
@@ -527,11 +535,14 @@ function waitsAs(row: SuggestionRow, holds: Holds): Waits {
 export function waitingSaid(db: DatabaseSync): Waits[] {
   if (!hasTable(db, "suggestions")) return [];
   const holds = sourceHolds(db);
-  return (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
+  return (db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} ORDER BY id`).all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
 }
 
-/** The words of a fact, without its employer and start. A certificate's giver and number stay part of it. */
-const nameKey = (change: Change): string => `${change.kind}:${change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name)}`;
+/** The words of a fact, without its employer and start. A certificate's giver and number stay part of it; a tie names both ends. */
+const nameKey = (change: Change): string =>
+  change.do === "tie"
+    ? `${change.kind}:${careerNodeKey(change.kind, change.name)}:${change.to.kind}:${change.to.kind === "certification" ? certificateNameKey(change.to.name) : careerNodeKey(change.to.kind, change.to.name)}`
+    : `${change.kind}:${change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name)}`;
 /**
  * The waiting suggestions that could say the opposite of one on this page: the same name, the other stance. Of all the
  * others only their names are looked at, since 30,000 can wait. A suggestion can have a source with words of its own,
@@ -544,8 +555,8 @@ function couldOppose(db: DatabaseSync, page: readonly Waits[]): SuggestionRow[] 
   const sides = JSON.stringify([...new Set(free.map((change) => `${denies(change) ? 0 : 1} ${change.kind}`))]);
   const side = (json: string, at: string): string => `(json_extract(${json}, '${at}.do') = 'evidence' AND json_extract(${json}, '${at}.stance') = 'denies') || ' ' || json_extract(${json}, '${at}.kind')`;
   const said = db.prepare(`SELECT id, side, name FROM (
-      SELECT id, ${side("what", "$")} AS side, json_extract(what, '$.name') AS name FROM suggestions WHERE state = 'waiting'
-      UNION ALL SELECT s.id, ${side("e.value", "$.change")}, json_extract(e.value, '$.change.name') FROM suggestions s, json_each(s.sources) e WHERE s.state = 'waiting' AND json_array_length(s.sources) > 1
+      SELECT id, ${side("what", "$")} AS side, json_extract(what, '$.name') AS name FROM suggestions WHERE ${WAITING_NOT_TIED}
+      UNION ALL SELECT s.id, ${side("e.value", "$.change")}, json_extract(e.value, '$.change.name') FROM suggestions s, json_each(s.sources) e WHERE s.state = 'waiting' AND json_extract(s.what, '$.do') <> 'tie' AND json_array_length(s.sources) > 1
     ) WHERE side IN (SELECT value FROM json_each(?))`).all(sides) as Array<{ id: number; side: string; name: string }>;
   const keys = new Map<string, boolean>();
   const isWanted = ({ side, name }: { side: string; name: string }): boolean => {
