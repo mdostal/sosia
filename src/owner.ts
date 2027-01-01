@@ -443,31 +443,95 @@ const wording = (change: Change): string =>
 const CARD_FACT_KINDS = "'employer', 'role', 'project', 'outcome', 'client', 'certification'";
 const TIE_NEAR_KINDS = "'skill', 'concept', 'methodology'";
 
+/** Matches SQLite `kind || ':' || lower(trim(name))` (ASCII spaces trimmed, ASCII letters lowercased). */
+export const nearFactKey = (kind: string, name: string): string =>
+  `${kind}:${name.replace(/^ +| +$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase())}`;
+
 /**
  * One shared SQL condition for what Waiting counts and lists (rt-63): leaves out ties,
- * facts of a kind that career cards take, and a skill, concept or methodology named by
- * a waiting tie. Plain skills without a tie, levels, tests and evidence stay rows.
+ * facts of a kind that career cards take, and (via `waitingListWhere`) any skill, concept
+ * or methodology named by a free (unheld) waiting tie. Plain skills without a free tie,
+ * levels, tests and evidence stay rows.
  */
 export const WAITING_FOR_LIST = `${WAITING_NOT_TIED}
-  AND NOT (json_extract(what, '$.do') = 'fact' AND json_extract(what, '$.kind') IN (${CARD_FACT_KINDS}))
+  AND NOT (json_extract(what, '$.do') = 'fact' AND json_extract(what, '$.kind') IN (${CARD_FACT_KINDS}))`;
+
+/**
+ * Near-end keys (`kind:lower(trim(name))`) of every free (unheld) waiting tie whose near end is
+ * a skill, concept or methodology. Uses `sourceHolds` with the same multi-source rule as
+ * `saidFreely`, so a held paper (including copies/duplicates) or held recording never hides a
+ * free waiting skill from Waiting or leaks its presence.
+ */
+function freeWaitingTieNearKeys(db: DatabaseSync, holds: Holds): string[] {
+  const rows = db
+    .prepare(
+      `SELECT from_source, sources, what
+       FROM suggestions
+       WHERE state = 'waiting'
+         AND json_extract(what, '$.do') = 'tie'
+         AND json_extract(what, '$.kind') IN (${TIE_NEAR_KINDS})`,
+    )
+    .all() as Array<{ from_source: string; sources: string | null; what: string }>;
+  const keys = new Set<string>();
+  for (const row of rows) {
+    let raw: { kind?: unknown; name?: unknown };
+    try {
+      raw = JSON.parse(row.what) as { kind?: unknown; name?: unknown };
+    } catch {
+      continue;
+    }
+    const stored = row.sources && row.sources !== "[]"
+      ? (JSON.parse(row.sources) as Array<{ source: string; change?: { kind?: unknown; name?: unknown } }>)
+      : [];
+    const allSources =
+      stored.length === 1
+        ? [{ source: stored[0]!.source, change: stored[0]!.change ?? raw }]
+        : stored.length > 1
+          ? stored
+          : [{ source: row.from_source, change: raw }];
+    const free = allSources.filter((s) => holds(s.source) === null);
+    if (!free.length) continue;
+    if (free.length === allSources.length) {
+      if (typeof raw.kind === "string" && typeof raw.name === "string") keys.add(nearFactKey(raw.kind, raw.name));
+      continue;
+    }
+    const speak = free.filter((s): s is { source: string; change: { kind?: unknown; name?: unknown } } => s.change !== undefined);
+    const chosen = speak.find((s) => s.source === row.from_source) ?? speak[0];
+    if (!chosen) continue;
+    if (typeof chosen.change.kind === "string" && typeof chosen.change.name === "string") {
+      keys.add(nearFactKey(chosen.change.kind, chosen.change.name));
+    }
+  }
+  return [...keys];
+}
+
+function waitingListWhere(db: DatabaseSync, holds: Holds): { sql: string; args: string[] } {
+  const tiedKeys = freeWaitingTieNearKeys(db, holds);
+  if (!tiedKeys.length) return { sql: WAITING_FOR_LIST, args: [] };
+  return {
+    sql: `${WAITING_FOR_LIST}
   AND NOT (
     json_extract(what, '$.do') = 'fact'
     AND json_extract(what, '$.kind') IN (${TIE_NEAR_KINDS})
-    AND (json_extract(what, '$.kind') || ':' || lower(trim(json_extract(what, '$.name')))) IN (
-      SELECT json_extract(t.what, '$.kind') || ':' || lower(trim(json_extract(t.what, '$.name')))
-      FROM suggestions t
-      WHERE t.state = 'waiting' AND json_extract(t.what, '$.do') = 'tie'
-    )
-  )`;
+    AND (json_extract(what, '$.kind') || ':' || lower(trim(json_extract(what, '$.name')))) IN (SELECT value FROM json_each(?))
+  )`,
+    args: [JSON.stringify(tiedKeys)],
+  };
+}
 
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
  * status(): a suggestion changes no answer before the yes, and status is one of the answers.
  */
 export function countWaiting(db: DatabaseSync): number {
-  const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
+  const count = (sql: string, ...args: string[]): number => Number((db.prepare(sql).get(...args) as { n: number }).n);
+  let suggestions = 0;
+  if (hasTable(db, "suggestions")) {
+    const where = waitingListWhere(db, sourceHolds(db));
+    suggestions = count(`SELECT count(*) AS n FROM suggestions WHERE ${where.sql}`, ...where.args);
+  }
   return (
-    (hasTable(db, "suggestions") ? count(`SELECT count(*) AS n FROM suggestions WHERE ${WAITING_FOR_LIST}`) : 0) +
+    suggestions +
     (hasTable(db, "consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0)
   );
 }
@@ -488,7 +552,8 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
 
   if (inSuggestions && hasTable(db, "suggestions")) {
     const from = after === undefined ? 0 : Number(after.slice(1));
-    const rows = db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_FOR_LIST} AND id > ? ORDER BY id LIMIT ?`).all(from, limit + 1) as unknown as SuggestionRow[];
+    const where = waitingListWhere(db, holds);
+    const rows = db.prepare(`SELECT * FROM suggestions WHERE ${where.sql} AND id > ? ORDER BY id LIMIT ?`).all(...where.args, from, limit + 1) as unknown as SuggestionRow[];
     const facts = factIdentities(db), page = rows.map((row) => waitsAs(row, holds));
     const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {

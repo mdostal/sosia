@@ -17,9 +17,9 @@ import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/i
 import { openTwin } from "../home.ts";
 import { readAnswer, readDocument, readingPrompt } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
-import { countWaiting, listWaiting } from "../owner.ts";
+import { countWaiting, listWaiting, WAITING_FOR_LIST } from "../owner.ts";
 import * as recordMod from "../record.ts";
-import { accept, addDocument, addText, listSuggestions, suggest, takeBack, write, type Change } from "../record.ts";
+import { accept, addDocument, addText, addTranscript, holdRecording, listSuggestions, suggest, takeBack, write, type Change } from "../record.ts";
 
 const NOW = "2026-07-02T10:00:00.000Z";
 
@@ -815,4 +815,636 @@ describe("AC 11: speed at 30,000 waiting rows (including ties, certs, clients, s
       expect(page.items.every((row) => !row.change || !row.change.name.startsWith("Tool "))).toBe(true);
     }, big);
   }, 60_000);
+});
+
+describe("PR #264 review fixes", () => {
+  it("1. never leaks a held client_of or part_of edge onto that employer card in liveClientEmployers", () => {
+    // 1a: held paper backing a client_of edge
+    const secretDoc = paper("Alder Foundry engaged Cinder Docks as a client.", "secret-client.txt");
+    const secretDocId = Number(secretDoc.split("/")[1]);
+    const freeDoc = paper("Worked with Cinder Docks on dispatch work.", "free-client.txt");
+    write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Alder Foundry", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const client = upsertCareerNode({ kind: "client", name: "Cinder Docks", confirmationState: "proposed" }, { db, now: NOW });
+      const edge = linkCareerNodes({ fromId: client.id, toId: emp.id, relation: "client_of", confirmationState: "proposed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${secretDoc}#line=1`, passage: "Alder Foundry engaged Cinder Docks as a client.", ownerConfirmed: false }, { db, now: NOW });
+      addCareerEvidence({ nodeId: client.id }, { sourceKind: "document", source: `${freeDoc}#line=1`, passage: "Worked with Cinder Docks on dispatch work.", ownerConfirmed: false }, { db, now: NOW });
+      db.prepare('INSERT OR REPLACE INTO paper_holds (document_id, state, "by", reason, looked_at) VALUES (?, \'held\', \'owner\', \'owner\', ?)').run(secretDocId, NOW);
+    });
+    expect(suggest(home, {
+      source: `${freeDoc}#line=1`,
+      change: { do: "fact", kind: "client", name: "Cinder Docks" },
+      passage: "Worked with Cinder Docks on dispatch work.",
+    }, { now: NOW })).toBe("added");
+
+    const cardsWhileHeld = allCards();
+    expect(cardsWhileHeld.find((c) => c.employer === "Alder Foundry")).toBeUndefined();
+    const noneCard = cardsWhileHeld.find((c) => c.of === "none")!;
+    expect(noneCard).toBeDefined();
+    expect(noneCard.lines.some((l) => l.kind === "client" && l.name === "Cinder Docks")).toBe(true);
+
+    // Releasing the paper lets the client move onto Alder Foundry's card.
+    write(home, (db) => {
+      db.prepare('UPDATE paper_holds SET state = \'free\' WHERE document_id = ?').run(secretDocId);
+    });
+    const cardsAfterRelease = allCards();
+    const alder = cardsAfterRelease.find((c) => c.employer === "Alder Foundry")!;
+    expect(alder).toBeDefined();
+    expect(alder.lines.some((l) => l.kind === "client" && l.name === "Cinder Docks")).toBe(true);
+
+    // 1b: held recording backing a project -> client part_of edge
+    const home2 = fresh();
+    const freeDoc2 = paper("Tidewater Co was a client.", "free-client-2.txt", home2);
+    const talk = addTranscript(home2, { name: "private-call.txt", text: "Marlo Quill: Hull Refit was built for Tidewater Co.\nAda Orr: Noted.", date: "2026-01-02" }, { now: NOW }) as { link: string };
+    const recId = Number(talk.link.split("/")[1]);
+    write(home2, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Birch Yards", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const proj = upsertCareerNode({ kind: "project", name: "Hull Refit", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: proj.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const client = upsertCareerNode({ kind: "client", name: "Tidewater Co", confirmationState: "proposed" }, { db, now: NOW });
+      const projClient = linkCareerNodes({ fromId: proj.id, toId: client.id, relation: "part_of", confirmationState: "proposed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: projClient.id }, { sourceKind: "document", source: `${talk.link}#turn=0`, passage: "Hull Refit was built for Tidewater Co.", ownerConfirmed: false }, { db, now: NOW });
+      addCareerEvidence({ nodeId: client.id }, { sourceKind: "document", source: `${freeDoc2}#line=1`, passage: "Tidewater Co was a client.", ownerConfirmed: false }, { db, now: NOW });
+    });
+    holdRecording(home2, recId);
+    expect(suggest(home2, {
+      source: `${freeDoc2}#line=1`,
+      change: { do: "fact", kind: "client", name: "Tidewater Co" },
+      passage: "Tidewater Co was a client.",
+    }, { now: NOW })).toBe("added");
+
+    const cards2 = allCards(home2);
+    expect(cards2.find((c) => c.employer === "Birch Yards")).toBeUndefined();
+    const none2 = cards2.find((c) => c.of === "none")!;
+    expect(none2).toBeDefined();
+    expect(none2.lines.some((l) => l.kind === "client" && l.name === "Tidewater Co")).toBe(true);
+  });
+
+  it("2. held waiting tie (document hold and recording hold) never hides a free waiting skill from Waiting, and keeps an indexed SQL plan", () => {
+    // 2a: document hold on tie
+    const freeDoc = paper("Proficient in Rivetwork.", "free-skill.txt");
+    const heldDoc = paper("Marlo Quill\n\nSystems developer, Gullwing Ferries, 2009-04 to 2012-08\nUsed Rivetwork on the ticket desk.", "held-tie.txt");
+    const heldDocId = Number(heldDoc.split("/")[1]);
+    expect(suggest(home, {
+      source: `${freeDoc}#line=1`,
+      change: { do: "fact", kind: "skill", name: "Rivetwork" },
+      passage: "Proficient in Rivetwork.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${heldDoc}#line=4`,
+      change: { do: "tie", kind: "skill", name: "Rivetwork", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "Used Rivetwork on the ticket desk.",
+    }, { now: NOW })).toBe("added");
+    write(home, (db) => {
+      db.prepare('INSERT OR REPLACE INTO paper_holds (document_id, state, "by", reason, looked_at) VALUES (?, \'held\', \'owner\', \'owner\', ?)').run(heldDocId, NOW);
+    });
+
+    expect(read((db) => countWaiting(db))).toBe(1);
+    const waitingWhileDocHeld = allWaiting();
+    expect(waitingWhileDocHeld).toHaveLength(1);
+    expect(waitingWhileDocHeld[0]).toMatchObject({ kind: "skill", held: null, label: "Rivetwork" });
+    expect(allCards()).toEqual([]);
+
+    // Releasing the held document moves Rivetwork off Waiting onto Career Cards.
+    write(home, (db) => {
+      db.prepare('UPDATE paper_holds SET state = \'free\' WHERE document_id = ?').run(heldDocId);
+    });
+    expect(read((db) => countWaiting(db))).toBe(0);
+    expect(allWaiting()).toEqual([]);
+    const afterRelease = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    const rivetTie = afterRelease.lines.find((l) => l.kind === "tie" && l.name === "Rivetwork")!;
+    expect(rivetTie.ids).toHaveLength(2);
+
+    // 2b: recording hold on tie
+    const home2 = fresh();
+    const freeDoc2 = paper("Proficient in Tinning.", "free-tinning.txt", home2);
+    const talk = addTranscript(home2, { name: "held-talk.txt", text: "Marlo Quill: I was Systems developer at Gullwing Ferries from 2009-04 and used Tinning.\nAda Orr: Great.", date: "2026-01-02" }, { now: NOW }) as { link: string };
+    const recId = Number(talk.link.split("/")[1]);
+    expect(suggest(home2, {
+      source: `${freeDoc2}#line=1`,
+      change: { do: "fact", kind: "skill", name: "Tinning" },
+      passage: "Proficient in Tinning.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${talk.link}#turn=0`,
+      change: { do: "tie", kind: "skill", name: "Tinning", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "I was Systems developer at Gullwing Ferries from 2009-04 and used Tinning.",
+    }, { now: NOW })).toBe("added");
+    holdRecording(home2, recId);
+
+    expect(read((db) => countWaiting(db), home2)).toBe(1);
+    const waitingWhileRecHeld = allWaiting(home2);
+    expect(waitingWhileRecHeld).toHaveLength(1);
+    expect(waitingWhileRecHeld[0]).toMatchObject({ kind: "skill", held: null, label: "Tinning" });
+    expect(allCards(home2)).toEqual([]);
+
+    // 2c: verify SQLite query plan uses suggestions_waiting_not_tied + ephemeral LIST SUBQUERY (no O(N^2))
+    const plan = read((db) =>
+      (db.prepare(
+        `EXPLAIN QUERY PLAN SELECT * FROM suggestions WHERE ${WAITING_FOR_LIST}
+         AND NOT (
+           json_extract(what, '$.do') = 'fact'
+           AND json_extract(what, '$.kind') IN ('skill', 'concept', 'methodology')
+           AND (json_extract(what, '$.kind') || ':' || lower(trim(json_extract(what, '$.name')))) IN (SELECT value FROM json_each(?))
+         ) AND id > 0 ORDER BY id LIMIT 50`,
+      ).all(JSON.stringify(["skill:brazing"])) as Array<{ detail: string }>).map((r) => r.detail).join("\n"),
+    );
+    expect(plan).toContain("suggestions_waiting_not_tied");
+    expect(plan).toContain("LIST SUBQUERY");
+  });
+
+  it("3. spelling/punctuation variants (Ledger-line vs Ledger line) neither drop nor duplicate waiting skill facts", () => {
+    const doc1 = paper("Skilled in Ledger-line.\nSystems developer, Gullwing Ferries, 2009-04 to 2012-08. Built billing in Ledger-line.", "v1.txt");
+    const doc2 = paper("Systems developer, Gullwing Ferries, 2009-04 to 2012-08. Maintained Ledger line.", "v2.txt");
+    const doc3 = paper("Systems developer, Gullwing Ferries, 2009-04 to 2012-08. Extended Ledger line.", "v3.txt");
+    expect(suggest(home, {
+      source: `${doc1}#line=1`,
+      change: { do: "fact", kind: "skill", name: "Ledger-line" },
+      passage: "Skilled in Ledger-line.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc1}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Ledger-line", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "Built billing in Ledger-line.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc2}#line=1`,
+      change: { do: "tie", kind: "skill", name: "Ledger line", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "Maintained Ledger line.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc3}#line=1`,
+      change: { do: "tie", kind: "skill", name: "Ledger line", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "Extended Ledger line.",
+    }, { now: NOW })).toBe("added");
+
+    // Excluded from Waiting because a free tie spells it "Ledger-line", and MUST be owned by the tie line even though commonest spelling is "Ledger line".
+    expect(read((db) => countWaiting(db))).toBe(0);
+    expect(allWaiting()).toEqual([]);
+
+    const gullwing = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    const tieLine = gullwing.lines.find((l) => l.kind === "tie")!;
+    expect(tieLine.name).toBe("Ledger line");
+    const waitingIds = read((db) => listSuggestions(db, "waiting")).map((s) => s.id).sort((a, b) => a - b);
+    expect(waitingIds).toHaveLength(4); // 1 skill fact + 3 tie rows (one per paper)
+    expect([...tieLine.ids].sort((a, b) => a - b)).toEqual(waitingIds);
+
+    const emp = gullwing.lines.find((l) => l.kind === "employer")!;
+    const role = gullwing.lines.find((l) => l.kind === "role")!;
+    const saved = answerCard(home, {
+      lines: [
+        { key: emp.key, yes: true },
+        { key: role.key, yes: true },
+        { key: tieLine.key, yes: true },
+      ],
+    }, { now: NOW }).lines;
+    expect(saved.map((r) => r.state)).toEqual(["saved", "saved", "saved"]);
+    expect(read((db) => listSuggestions(db, "waiting"))).toEqual([]);
+  });
+
+  it("4. D82: dated ties from distinct stays (2009-04 and 2014-01) never merge into one undated role", () => {
+    const doc = paper(
+      "Systems developer at Gullwing Ferries.\nSystems developer at Gullwing Ferries, 2009-04: used Ledgerline.\nSystems developer at Gullwing Ferries, 2014-01: used Ledgerline.\nSystems developer at Gullwing Ferries: used Ledgerline.",
+      "undated-role.txt",
+    );
+    expect(suggest(home, {
+      source: `${doc}#line=1`,
+      change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+      passage: "Systems developer at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "Systems developer at Gullwing Ferries, 2009-04: used Ledgerline.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=3`,
+      change: { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2014-01" } },
+      passage: "Systems developer at Gullwing Ferries, 2014-01: used Ledgerline.",
+    }, { now: NOW })).toBe("added");
+    const docUndated = paper("Systems developer at Gullwing Ferries: used Ledgerline.", "undated-tie.txt");
+    expect(suggest(home, {
+      source: `${docUndated}#line=1`,
+      change: { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" } },
+      passage: "Systems developer at Gullwing Ferries: used Ledgerline.",
+    }, { now: NOW })).toBe("added");
+
+    const gullwing = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    const roles = gullwing.lines.filter((l) => l.kind === "role" && l.name === "Systems developer");
+    const tieLines = gullwing.lines.filter((l) => l.kind === "tie" && l.name === "Ledgerline");
+    expect(roles).toHaveLength(3); // undated waiting role + synthesized 2009-04 + synthesized 2014-01
+    expect(tieLines).toHaveLength(3); // 2009-04 stay + 2014-01 stay + unplaced undated tie
+    const placedTies = tieLines.filter((t) => !t.unplaced);
+    const unplacedTies = tieLines.filter((t) => t.unplaced);
+    expect(placedTies).toHaveLength(2);
+    expect(unplacedTies).toHaveLength(1);
+    expect(placedTies[0]!.under).not.toBe(placedTies[1]!.under);
+    const underStarts = placedTies.map((t) => roles.find((r) => r.key === t.under)!.from[0]?.at).sort();
+    expect(underStarts).toEqual(["2009-04", "2014-01"]);
+
+    // Same invariant when the undated role is already confirmed on file.
+    const home2 = fresh();
+    write(home2, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const role = upsertCareerNode({ kind: "role", name: "Systems developer", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+    });
+    const doc2 = paper(
+      "Systems developer at Gullwing Ferries, 2009-04: used Ledgerline.\nSystems developer at Gullwing Ferries, 2014-01: used Ledgerline.",
+      "undated-confirmed.txt",
+      home2,
+    );
+    expect(suggest(home2, {
+      source: `${doc2}#line=1`,
+      change: { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "Systems developer at Gullwing Ferries, 2009-04: used Ledgerline.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${doc2}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2014-01" } },
+      passage: "Systems developer at Gullwing Ferries, 2014-01: used Ledgerline.",
+    }, { now: NOW })).toBe("added");
+
+    const gullwing2 = allCards(home2).find((c) => c.employer === "Gullwing Ferries")!;
+    const ties2 = gullwing2.lines.filter((l) => l.kind === "tie" && l.name === "Ledgerline");
+    expect(ties2).toHaveLength(2);
+    expect(ties2[0]!.under).not.toBe(ties2[1]!.under);
+  });
+
+  it("5. answerCard and POST /api/career-cards never return undefined (no HTTP 500) when a deferred end's later tie resolves to changed", async () => {
+    const doc = paper("Used Radar at Gullwing Ferries.\nUsed Compass at Gullwing Ferries.", "shared-end.txt");
+    expect(suggest(home, {
+      source: `${doc}#line=1`,
+      change: { do: "tie", kind: "skill", name: "Radar", to: { kind: "employer", name: "Gullwing Ferries" } },
+      passage: "Used Radar at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Compass", to: { kind: "employer", name: "Gullwing Ferries" } },
+      passage: "Used Compass at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+
+    const card = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    const emp = card.lines.find((l) => l.kind === "employer")!;
+    const tie1 = card.lines.find((l) => l.kind === "tie" && l.name === "Radar")!;
+    const tie2 = card.lines.find((l) => l.kind === "tie" && l.name === "Compass")!;
+    expect(tie1.needs).toEqual([emp.key]);
+    expect(tie2.needs).toEqual([emp.key]);
+
+    // First tie fails with DecisionError, deferring emp for tie2; before tie2 runs, tie2 changes and resolves to `changed`.
+    const otherDoc = paper("Systems developer, Anchor Mills, 2018", "other-emp.txt");
+    expect(suggest(home, {
+      source: `${otherDoc}#line=1`,
+      change: { do: "fact", kind: "role", name: "Systems developer", employer: "Anchor Mills", from: "2018" },
+      passage: "Systems developer, Anchor Mills, 2018",
+    }, { now: NOW })).toBe("added");
+    const otherRole = allCards().find((c) => c.employer === "Anchor Mills")!.lines.find((l) => l.kind === "role")!;
+    const docExtra = paper("Used Compass again at Gullwing Ferries.", "extra-compass.txt");
+
+    let mutated = false;
+    vi.spyOn(recordMod, "acceptTie").mockImplementationOnce(() => {
+      throw new recordMod.DecisionError("decided", "Simulated first tie conflict");
+    });
+
+    const linesInput: LineAnswer[] = [
+      { key: emp.key, yes: true },
+      { key: tie1.key, yes: true },
+      { key: otherRole.key, yes: false },
+      { key: tie2.key, yes: true },
+    ];
+    const tie2Entry = linesInput[3]!;
+    let tie2Reads = 0;
+    Object.defineProperty(linesInput, 3, {
+      get: () => {
+        tie2Reads += 1;
+        // Read 1: initial key scan; Read 2: stillNeeded check in catch; Read 3: tie2's own loop iteration -> add new source so tie2 becomes "changed".
+        if (tie2Reads === 3 && !mutated) {
+          mutated = true;
+          suggest(home, {
+            source: `${docExtra}#line=1`,
+            change: { do: "tie", kind: "skill", name: "Compass", to: { kind: "employer", name: "Gullwing Ferries" } },
+            passage: "Used Compass again at Gullwing Ferries.",
+          }, { now: NOW });
+        }
+        return tie2Entry;
+      },
+      enumerable: true,
+    });
+
+    const direct = answerCard(home, { lines: linesInput }, { now: NOW }).lines;
+    expect(direct).toHaveLength(4);
+    expect(direct.every((r) => r !== undefined && typeof r.state === "string")).toBe(true);
+    expect(direct[0]).toMatchObject({ key: emp.key, state: "conflict" });
+    expect(direct[1]).toMatchObject({ key: tie1.key, state: "conflict" });
+    expect(direct[2]).toMatchObject({ key: otherRole.key, state: "saved" });
+    expect(direct[3]).toMatchObject({ key: tie2.key, state: "changed" });
+
+    // Also test through POST /api/career-cards (HTTP 409, never HTTP 500!)
+    const home2 = fresh();
+    const d1 = paper("Used Radar at Gullwing Ferries.\nUsed Compass at Gullwing Ferries.", "http-shared.txt", home2);
+    expect(suggest(home2, {
+      source: `${d1}#line=1`,
+      change: { do: "tie", kind: "skill", name: "Radar", to: { kind: "employer", name: "Gullwing Ferries" } },
+      passage: "Used Radar at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${d1}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Compass", to: { kind: "employer", name: "Gullwing Ferries" } },
+      passage: "Used Compass at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+    const d2 = paper("Used Compass again at Gullwing Ferries.", "http-extra.txt", home2);
+    const card2 = allCards(home2).find((c) => c.employer === "Gullwing Ferries")!;
+    const emp2 = card2.lines.find((l) => l.kind === "employer")!;
+    const rTie1 = card2.lines.find((l) => l.kind === "tie" && l.name === "Radar")!;
+    const rTie2 = card2.lines.find((l) => l.kind === "tie" && l.name === "Compass")!;
+    vi.spyOn(recordMod, "acceptTie").mockImplementationOnce(() => {
+      throw new recordMod.DecisionError("decided", "Simulated tie1 HTTP conflict");
+    });
+    const dDummy = paper("Used Signal at Signal Works.", "http-dummy.txt", home2);
+    expect(suggest(home2, {
+      source: `${dDummy}#line=1`,
+      change: { do: "tie", kind: "skill", name: "Signal", to: { kind: "employer", name: "Signal Works" } },
+      passage: "Used Signal at Signal Works.",
+    }, { now: NOW })).toBe("added");
+    const dummyTie = allCards(home2).find((c) => c.employer === "Signal Works")!.lines.find((l) => l.kind === "tie")!;
+    // Trigger a real concurrent write from a second connection right after dummyTie's transaction commits (outside the lock),
+    // so rTie2 resolves to `changed` when its turn runs inside POST /api/career-cards!
+    const origWriter = recordMod.writer;
+    vi.spyOn(recordMod, "writer").mockImplementationOnce((dir) => {
+      const w = origWriter(dir);
+      let writes = 0;
+      return {
+        close: () => w.close(),
+        write: <T>(work: (db: DatabaseSync, untouched: boolean) => T): T => {
+          writes += 1;
+          const out = w.write(work);
+          // Write 1 = failed bundle (emp2 + rTie1, throws before returning here).
+          // Write 2 = dummyTie (yes: false) -> commits cleanly, now mutate rTie2 concurrently before Write 3!
+          if (writes === 2) {
+            suggest(home2, {
+              source: `${d2}#line=1`,
+              change: { do: "tie", kind: "skill", name: "Compass", to: { kind: "employer", name: "Gullwing Ferries" } },
+              passage: "Used Compass again at Gullwing Ferries.",
+            }, { now: NOW });
+          }
+          return out;
+        },
+      };
+    });
+
+    const session = new Session();
+    const srv = await startServer({ home: home2, session });
+    try {
+      const httpCall = (method: string, where: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: any }> =>
+        new Promise((resolve, reject) => {
+          const sent = body === undefined ? undefined : JSON.stringify(body);
+          const req = http.request(
+            {
+              host: "127.0.0.1",
+              port: srv.port,
+              method,
+              path: where,
+              headers: { ...(sent ? { origin: `http://127.0.0.1:${srv.port}`, "content-type": "application/json" } : {}), ...headers },
+            },
+            (res) => {
+              let text = "";
+              res.on("data", (part) => { text += part; });
+              res.on("end", () => resolve({ status: res.statusCode!, json: text ? JSON.parse(text) : null }));
+            },
+          );
+          req.on("error", reject);
+          req.end(sent);
+        });
+      const token = (await httpCall("POST", "/api/start", { code: session.pageCode })).json.key;
+      const resp = await httpCall(
+        "POST",
+        "/api/career-cards",
+        {
+          lines: [
+            { key: emp2.key, yes: true },
+            { key: rTie1.key, yes: true },
+            { key: dummyTie.key, yes: false },
+            { key: rTie2.key, yes: true },
+          ],
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(resp.status).toBe(409);
+      expect(resp.json.lines).toHaveLength(4);
+      expect(resp.json.lines.every((r: any) => r && typeof r.state === "string")).toBe(true);
+      expect(resp.json.lines.map((r: any) => r.state)).toEqual(["conflict", "conflict", "saved", "changed"]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("6a. employer named 'None' / 'None Ltd' does not collide with the 'No employer named' sentinel card", () => {
+    const doc = paper("Systems developer at None Ltd.\nIndependent advisor with no employer.", "none-ltd.txt");
+    expect(suggest(home, {
+      source: `${doc}#line=1`,
+      change: { do: "fact", kind: "role", name: "Systems developer", employer: "None Ltd", from: "2019" },
+      passage: "Systems developer at None Ltd.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=2`,
+      change: { do: "fact", kind: "role", name: "Independent advisor", from: "2021" },
+      passage: "Independent advisor with no employer.",
+    }, { now: NOW })).toBe("added");
+
+    const cards = allCards();
+    const empCard = cards.find((c) => c.of === "employer" && c.employer === "None Ltd");
+    const noneCard = cards.find((c) => c.of === "none" && c.employer === "No employer named");
+    expect(empCard).toBeDefined();
+    expect(noneCard).toBeDefined();
+    expect(empCard!.seen).toEqual(["none"]);
+    expect(noneCard!.seen).not.toContain("none");
+
+    // Paging with limit: 1 returns BOTH cards cleanly without one hiding the other.
+    const p1 = read((db) => careerCards(db, { limit: 1 }));
+    expect(p1.cards).toHaveLength(1);
+    expect(p1.more).toBe(true);
+    const p2 = read((db) => careerCards(db, { limit: 1, seen: p1.cards[0]!.seen }));
+    expect(p2.cards).toHaveLength(1);
+    expect(p2.more).toBe(false);
+    expect([p1.cards[0]!.of, p2.cards[0]!.of].sort()).toEqual(["employer", "none"]);
+  });
+
+  it("6b. issuer-less waiting certificate + 2 ties naming its issuer saves all cleanly (single call and multi-request)", () => {
+    const doc = paper("Holds Marine Pilot certificate.\nMarine Pilot from Tidewell Institute proves Radar.\nMarine Pilot from Tidewell Institute proves Charts.", "cert-ties.txt");
+    expect(suggest(home, {
+      source: `${doc}#line=1`,
+      change: { do: "fact", kind: "certification", name: "Marine Pilot" },
+      passage: "Holds Marine Pilot certificate.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Radar", to: { kind: "certification", name: "Marine Pilot", issuer: "Tidewell Institute" } },
+      passage: "Marine Pilot from Tidewell Institute proves Radar.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=3`,
+      change: { do: "tie", kind: "skill", name: "Charts", to: { kind: "certification", name: "Marine Pilot", issuer: "Tidewell Institute" } },
+      passage: "Marine Pilot from Tidewell Institute proves Charts.",
+    }, { now: NOW })).toBe("added");
+
+    const card = allCards().find((c) => c.of === "giver" && c.employer === "Tidewell Institute")!;
+    expect(card).toBeDefined();
+    const cert = card.lines.find((l) => l.kind === "certification" && l.name === "Marine Pilot")!;
+    const tie1 = card.lines.find((l) => l.kind === "tie" && l.name === "Radar")!;
+    const tie2 = card.lines.find((l) => l.kind === "tie" && l.name === "Charts")!;
+    expect(tie1.needs).toEqual([cert.key]);
+    expect(tie2.needs).toEqual([cert.key]);
+
+    // Single answerCard call: all three save cleanly (no "changed" on tie2!).
+    const res = answerCard(home, {
+      lines: [
+        { key: cert.key, yes: true },
+        { key: tie1.key, yes: true },
+        { key: tie2.key, yes: true },
+      ],
+    }, { now: NOW }).lines;
+    expect(res.map((r) => r.state)).toEqual(["saved", "saved", "saved"]);
+    expect(allCards()).toEqual([]);
+
+    // Multi-request: Request 1 saves cert + tie1, Request 2 saves tie2 with original key.
+    const home2 = fresh();
+    const doc2 = paper("Holds Marine Pilot certificate.\nMarine Pilot from Tidewell Institute proves Radar.\nMarine Pilot from Tidewell Institute proves Charts.", "cert-ties-2.txt", home2);
+    expect(suggest(home2, {
+      source: `${doc2}#line=1`,
+      change: { do: "fact", kind: "certification", name: "Marine Pilot" },
+      passage: "Holds Marine Pilot certificate.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${doc2}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Radar", to: { kind: "certification", name: "Marine Pilot", issuer: "Tidewell Institute" } },
+      passage: "Marine Pilot from Tidewell Institute proves Radar.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${doc2}#line=3`,
+      change: { do: "tie", kind: "skill", name: "Charts", to: { kind: "certification", name: "Marine Pilot", issuer: "Tidewell Institute" } },
+      passage: "Marine Pilot from Tidewell Institute proves Charts.",
+    }, { now: NOW })).toBe("added");
+    const c2 = allCards(home2).find((c) => c.of === "giver" && c.employer === "Tidewell Institute")!;
+    const cert2 = c2.lines.find((l) => l.kind === "certification")!;
+    const t2a = c2.lines.find((l) => l.kind === "tie" && l.name === "Radar")!;
+    const t2b = c2.lines.find((l) => l.kind === "tie" && l.name === "Charts")!;
+    expect(answerCard(home2, { lines: [{ key: cert2.key, yes: true }, { key: t2a.key, yes: true }] }, { now: NOW }).lines.map((r) => r.state)).toEqual(["saved", "saved"]);
+    expect(answerCard(home2, { lines: [{ key: t2b.key, yes: true }] }, { now: NOW }).lines.map((r) => r.state)).toEqual(["saved"]);
+  });
+
+  it("6c. supplying or choosing `from` on a role keeps subsequent ties valid in one call and across requests", () => {
+    // Undated waiting role + 2 ties, owner supplies `from: "2009-04"` in ONE answerCard call.
+    const doc = paper("Systems developer at Gullwing Ferries.\nUsed Ledgerline as Systems developer at Gullwing Ferries.\nUsed Compass as Systems developer at Gullwing Ferries.", "supply-from.txt");
+    expect(suggest(home, {
+      source: `${doc}#line=1`,
+      change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+      passage: "Systems developer at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" } },
+      passage: "Used Ledgerline as Systems developer at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=3`,
+      change: { do: "tie", kind: "skill", name: "Compass", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" } },
+      passage: "Used Compass as Systems developer at Gullwing Ferries.",
+    }, { now: NOW })).toBe("added");
+
+    const card = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    const emp = card.lines.find((l) => l.kind === "employer")!;
+    const role = card.lines.find((l) => l.kind === "role")!;
+    const tie1 = card.lines.find((l) => l.kind === "tie" && l.name === "Ledgerline")!;
+    const tie2 = card.lines.find((l) => l.kind === "tie" && l.name === "Compass")!;
+    const res = answerCard(home, {
+      lines: [
+        { key: emp.key, yes: true },
+        { key: role.key, yes: true, from: "2009-04" },
+        { key: tie1.key, yes: true },
+        { key: tie2.key, yes: true },
+      ],
+    }, { now: NOW }).lines;
+    expect(res.map((r) => r.state)).toEqual(["saved", "saved", "saved", "saved"]);
+
+    // Conflicting role starts (2009-04 vs 2009-05) + 2 ties: Request 1 chooses `from: "2009-05"` + tie1, Request 2 saves tie2 with original key.
+    const home2 = fresh();
+    const dA = paper("Systems developer, Gullwing Ferries, 2009-04 to 2012-08.", "from-a.txt", home2);
+    const dB = paper("Systems developer, Gullwing Ferries, 2009-05 to 2012-08.\nUsed Radar.\nUsed Sonar.", "from-b.txt", home2);
+    expect(suggest(home2, {
+      source: `${dA}#line=1`,
+      change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04", to: "2012-08" },
+      passage: "Systems developer, Gullwing Ferries, 2009-04 to 2012-08.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${dB}#line=1`,
+      change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-05", to: "2012-08" },
+      passage: "Systems developer, Gullwing Ferries, 2009-05 to 2012-08.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${dB}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Radar", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009" } },
+      passage: "Used Radar.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home2, {
+      source: `${dB}#line=3`,
+      change: { do: "tie", kind: "skill", name: "Sonar", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009" } },
+      passage: "Used Sonar.",
+    }, { now: NOW })).toBe("added");
+
+    const c2 = allCards(home2).find((c) => c.employer === "Gullwing Ferries")!;
+    const emp2 = c2.lines.find((l) => l.kind === "employer")!;
+    const role2 = c2.lines.find((l) => l.kind === "role")!;
+    const rTie1 = c2.lines.find((l) => l.kind === "tie" && l.name === "Radar")!;
+    const rTie2 = c2.lines.find((l) => l.kind === "tie" && l.name === "Sonar")!;
+
+    const r1 = answerCard(home2, {
+      lines: [
+        { key: emp2.key, yes: true },
+        { key: role2.key, yes: true, from: "2009-05" },
+        { key: rTie1.key, yes: true },
+      ],
+    }, { now: NOW }).lines;
+    expect(r1.map((r) => r.state)).toEqual(["saved", "saved", "saved"]);
+
+    const r2 = answerCard(home2, {
+      lines: [{ key: rTie2.key, yes: true }],
+    }, { now: NOW }).lines;
+    expect(r2.map((r) => r.state)).toEqual(["saved"]);
+  });
+
+  it("7. non-blocking note: saying no to a waiting role while its tie still waits does not re-synthesize that role pre-ticked", () => {
+    const doc = paper("Systems developer, Gullwing Ferries, 2009-04 to 2012-08.\nUsed Ledgerline.", "refused-role.txt");
+    expect(suggest(home, {
+      source: `${doc}#line=1`,
+      change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04", to: "2012-08" },
+      passage: "Systems developer, Gullwing Ferries, 2009-04 to 2012-08.",
+    }, { now: NOW })).toBe("added");
+    expect(suggest(home, {
+      source: `${doc}#line=2`,
+      change: { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } },
+      passage: "Used Ledgerline.",
+    }, { now: NOW })).toBe("added");
+
+    const before = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    const roleLine = before.lines.find((l) => l.kind === "role" && l.name === "Systems developer")!;
+    expect(roleLine.ticked).toBe(true);
+
+    // Owner says no to the role while leaving the tie unanswered.
+    const refused = answerCard(home, { lines: [{ key: roleLine.key, yes: false }] }, { now: NOW }).lines;
+    expect(refused[0]).toMatchObject({ state: "saved" });
+
+    // Next careerCards read: tie still waits, and the re-synthesized role is NOT pre-ticked (`against: true, ticked: false`).
+    const after = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    const resynthRole = after.lines.find((l) => l.kind === "role" && l.name === "Systems developer")!;
+    const waitingTie = after.lines.find((l) => l.kind === "tie" && l.name === "Ledgerline")!;
+    expect(resynthRole).toBeDefined();
+    expect(resynthRole.against).toBe(true);
+    expect(resynthRole.ticked).toBe(false);
+    expect(waitingTie).toBeDefined();
+
+    // Saying no to the tie clears the card without creating or touching either end.
+    const noTie = answerCard(home, { lines: [{ key: waitingTie.key, yes: false }] }, { now: NOW }).lines;
+    expect(noTie[0]).toMatchObject({ state: "saved" });
+    expect(allCards()).toEqual([]);
+  });
 });
