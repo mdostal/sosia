@@ -34,6 +34,8 @@ import { twinFormat } from "./upgrade.ts";
 import { cleanupBackupLeftovers, pinned, RESTORE_NOT_FINISHED, unlinked } from "./backup-leftovers.ts";
 import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
 import { stopSpeechSetup } from "./material/speech-setup.ts";
+import { READING_LOCK_FILE } from "./material/read-all.ts";
+import { READING_FILE } from "./material/reading.ts";
 
 export { RESTORE_NOT_FINISHED, unfinishedRestores } from "./backup-leftovers.ts";
 
@@ -55,6 +57,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
   { what: "speech.bin, tools/ and local transcription work", why: "the model, tools, sound lock and unfinished work belong to this computer" },
   { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
+  { what: READING_FILE, why: "where reading all papers stopped on this computer; a restore starts fresh" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
   { what: `${TAILNET_NODE_DIR}/`, why: "private Tailscale identity and keys belong to this computer and never travel in a backup" },
   { what: DEVICES_FILE, why: "paired device keys and this computer's tailnet settings belong to this computer only and never travel in a backup" },
@@ -70,12 +73,12 @@ export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
 
 const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 
-const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR, UPGRADE_HELD_FILE]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR, UPGRADE_HELD_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
 export function isLeftOut(rel: string): boolean {
-  if (rel === "tools" || rel.startsWith("tools/") || rel.startsWith(".sound.lock")) return true;
+  if (rel === "tools" || rel.startsWith("tools/") || rel.startsWith(".sound.lock") || rel.startsWith(READING_LOCK_FILE)) return true;
   if (/^(speech\.bin$|\.(pending-sound|speech|decode)-)/.test(rel)) return true;
   if (TOP_LEFT_OUT.has(rel.split("/")[0]!)) return true;
   const base = rel.split("/").pop()!;

@@ -50,6 +50,7 @@ import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSche
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { addPage, type PageRequest, type PageLookup } from "../material/page.ts";
+import { needsResume, resumeReading, shutdownReading } from "../material/reading.ts";
 import { stopSound } from "../material/sound-worker.ts";
 import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../material/speech-setup.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
@@ -1600,22 +1601,35 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
     if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
     let report: Awaited<ReturnType<typeof restoreBackup>>;
     const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
+    let stoppedReading = false;
     let stoppedPaperLook = false;
     let restartedPaperLook = false;
+    let restored = false;
     try {
       letKeyGo();
       // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
       if (replace) {
         await stopIntakeRead(opts.home);
+        await shutdownReading(opts.home);
+        stoppedReading = true;
         await paperLook.stop();
         stoppedPaperLook = true;
       }
       report = await restoreBackup({ file: incoming, home: opts.home, replace });
+      restored = true;
       followHolds(opts.home);
       await paperLook.restart(opts.home);
       restartedPaperLook = true;
     } catch (error) {
       if (stoppedPaperLook && !restartedPaperLook) await paperLook.restart(opts.home);
+      if (stoppedReading && !restored && process.env.SOSIA_UPDATE_PROBE !== "1" && needsResume(opts.home)) {
+        try {
+          const { setting } = savedModel(opts.home);
+          resumeReading(opts.home, setting ? clientFor(opts, setting) : null);
+        } catch {
+          /* leave backupError as the thrown error */
+        }
+      }
       throw backupError(error);
     }
     json(res, 200, report);
@@ -2060,6 +2074,7 @@ async function handle(
       try {
         const home = await desktop.pick(looking.demo);
         if (!home) return json(res, 200, {});
+        await shutdownReading(current.home);
         await paperLook.stop();
         await current.tailnetNode?.stop();
         setTailnetConfig(current.home, { enabled: false });
@@ -2067,6 +2082,10 @@ async function handle(
         current.home = home;
         try { followHolds(home); } catch { /* the picked twin opens all the same */ }
         await paperLook.restart(home);
+        if (process.env.SOSIA_UPDATE_PROBE !== "1" && needsResume(home)) {
+          const { setting } = savedModel(home);
+          resumeReading(home, setting ? clientFor(current, setting) : null);
+        }
         letKeyGo();
         if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
@@ -2445,6 +2464,10 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   }
   if (process.env.SOSIA_UPDATE_PROBE !== "1") {
     startCurrentPaperLook(opts.home);
+    if (needsResume(opts.home)) {
+      const { setting } = savedModel(opts.home);
+      resumeReading(opts.home, setting ? clientFor(opts, setting) : null);
+    }
   }
   const address = server.address() as AddressInfo;
   port = address.port;
@@ -2524,6 +2547,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       await stopSound(opts.home, stopReading.signal);
       await stopSpeechSetup(opts.home);
       await finishIntakeRead(opts.home);
+      await shutdownReading(opts.home);
       await paperLook.stop();
       await mutations;
       await opts.tailnetNode?.stop();
