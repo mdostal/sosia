@@ -182,13 +182,16 @@ function openPassages(result: OpenResult, limit?: SideOf, question?: string): Pa
       if (!prev || (prev.state === "taken_in" && edge.state !== "taken_in")) linked.set(edge.other.id, edge);
     }
     let chosen = [...linked.values()];
+    const maxLinked = Math.min(LINKED_AT_MOST, MODEL_FACTS_MAX - 1, MODEL_EDGES_MAX);
     if (question) {
       const questionNamesSkill = JOB_KINDS.has(node.kind) && chosen.some((edge) => SKILL_KINDS.has(edge.other.kind) && namedIn(question, edge.other.name));
       // Keep one tie from pulling in the unrelated skills of its job when the question names specific skill(s).
       if (questionNamesSkill) chosen = chosen.filter((edge) => !SKILL_KINDS.has(edge.other.kind) || namedIn(question, edge.other.name));
-      chosen.sort((a, b) => Number(namedIn(question, b.other.name)) - Number(namedIn(question, a.other.name)));
+      // Put question-named facts first when capping or isolating a job's skills so they are never truncated.
+      if (questionNamesSkill || chosen.length > maxLinked) {
+        chosen.sort((a, b) => Number(namedIn(question, b.other.name)) - Number(namedIn(question, a.other.name)));
+      }
     }
-    const maxLinked = Math.min(LINKED_AT_MOST, MODEL_FACTS_MAX - 1, MODEL_EDGES_MAX);
     for (const edge of chosen.slice(0, maxLinked)) {
       const [this_, other] = [`the ${node.kind} ${node.name}`, `the ${edge.other.kind} ${edge.other.name}`];
       const [from, to] = edge.fromId === node.id ? [this_, other] : [other, this_];
