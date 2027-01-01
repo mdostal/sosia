@@ -7,11 +7,12 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { autoLog, autoSettings, setAuto } from "../auto-accept.ts";
+import { autoLog, autoSettings, runAuto, setAuto } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { takeLock } from "../lock.ts";
-import { addDocument, suggest } from "../record.ts";
+import { holdPaper } from "../paper-hold.ts";
+import { accept, addDocument, suggest } from "../record.ts";
 import { find, prove, status } from "../twin.ts";
 import { UPGRADE_STEPS, upgradeTwin, type UpgradeStop } from "../upgrade.ts";
 
@@ -187,6 +188,83 @@ describe("an upgrade", () => {
       expect(autoSettings(upgradedLegacy, { open: true })).toEqual({ enabled: true, level: "careful" });
     } finally {
       upgradedLegacy.close();
+    }
+  });
+
+  it("brings a format 10 twin with yeses, holds, and an automatic pass to format 11 with every row untouched and joins empty", async () => {
+    const home = path.join(root, "f10");
+    makeDemo({ home, mode: "own" });
+    const now = "2026-07-01T10:00:00.000Z";
+    const yesDoc = addDocument(home, { name: "yes.txt", text: "Built Press tools at Gullwing Ferries." }, { now });
+    suggest(home, { source: yesDoc.link, change: { do: "fact", kind: "skill", name: "Press tools" }, passage: "Built Press tools at Gullwing Ferries." }, { now });
+    const heldDoc = addDocument(home, { name: "held.txt", text: "Private harbour log." }, { now });
+    holdPaper(home, heldDoc.id);
+    for (const label of ["p1", "p2"]) {
+      const text = `Harbour Pilot at Gullwing Ferries, ${label}.`;
+      const doc = addDocument(home, { name: `${label}.txt`, text }, { now });
+      suggest(home, { source: doc.link, change: { do: "fact", kind: "role", name: "Harbour Pilot", employer: "Gullwing Ferries" }, passage: text }, { now });
+    }
+    const yesId = (() => {
+      const db = openTwin(home);
+      try {
+        return Number((db.prepare("SELECT MIN(id) AS id FROM suggestions").get() as { id: number }).id);
+      } finally {
+        db.close();
+      }
+    })();
+    accept(home, [yesId], { now });
+    await runAuto(home, { open: true, now: "2026-07-01T10:05:00.000Z" });
+
+    // Downgrade to format 10 (drop joins table & index, set user_version = 10).
+    const raw = new DatabaseSync(twinDbPath(home));
+    raw.exec("DROP INDEX IF EXISTS joins_drop; DROP TABLE IF EXISTS joins; PRAGMA user_version = 10;");
+    raw.close();
+
+    const dump = (file: string) => {
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        const tables = db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'find_index*' ORDER BY name")
+          .all() as Array<{ name: string }>;
+        return Object.fromEntries(tables.map(({ name }) => [name, (db.prepare(`SELECT * FROM "${name}"`).all() as Array<Record<string, unknown>>).map((r) => ({ ...r }))]));
+      } finally {
+        db.close();
+      }
+    };
+
+    const before = dump(twinDbPath(home));
+    expect(before.joins).toBeUndefined();
+    expect(before.paper_holds!.length).toBeGreaterThan(0);
+    expect(before.auto_passes!.length).toBeGreaterThan(0);
+
+    const done = upgradeTwin(home, { now: new Date("2026-07-02T10:00:00Z") })!;
+    expect(done).toMatchObject({ from: 10, to: 11 });
+    expect(done.snapshot).toMatch(/^twin\.db\.before-format-10-/);
+
+    const after = dump(twinDbPath(home));
+    expect(after.joins).toEqual([]);
+    for (const [table, rows] of Object.entries(before)) {
+      expect(after[table], table).toEqual(rows);
+    }
+    expect(dump(path.join(home, done.snapshot))).toEqual(before);
+
+    // Every stop point on a format 10 -> 11 upgrade leaves the old file untouched.
+    for (const stopAt of ["copied", "upgraded", "checked", "snapshot"] as UpgradeStop[]) {
+      const stopHome = path.join(root, `f10-stop-${stopAt}`);
+      makeDemo({ home: stopHome, mode: "own" });
+      const sdb = new DatabaseSync(twinDbPath(stopHome));
+      sdb.exec("DROP INDEX IF EXISTS joins_drop; DROP TABLE IF EXISTS joins; PRAGMA user_version = 10;");
+      sdb.close();
+      const oldBytes = fs.readFileSync(twinDbPath(stopHome));
+      expect(() =>
+        upgradeTwin(stopHome, {
+          stop: (step) => {
+            if (step === stopAt) throw new Error(`stopped at ${stopAt}`);
+          },
+        }),
+      ).toThrow(/stopped at/);
+      expect(fs.readFileSync(twinDbPath(stopHome))).toEqual(oldBytes);
+      expect(others(stopHome)).toEqual([]);
     }
   });
 });

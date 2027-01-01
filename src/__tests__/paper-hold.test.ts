@@ -15,7 +15,7 @@ import { forget, whatGoes } from "../forget.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { hardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { evidenceHold, holdEvidence, indexEvidence } from "../held.ts";
-import { openTwin, setMeta } from "../home.ts";
+import { openTwin, setMeta, TWIN_FORMAT } from "../home.ts";
 import { readAll } from "../material/read-all.ts";
 import { PART_CHARS, readDocument as modelReads } from "../material/suggest.ts";
 import { searchablePieces } from "../meaning.ts";
@@ -365,7 +365,7 @@ describe("copies of a held paper", () => {
     write(home, (older) => {
       older.exec("PRAGMA user_version = 9");
       expect(documentHeld(older, id)).toBeNull();
-      older.exec("PRAGMA user_version = 10");
+      older.exec(`PRAGMA user_version = ${TWIN_FORMAT}`);
     });
 
     // Recreate paper_holds and drop twin_meta: format-10 DB must also fail closed.

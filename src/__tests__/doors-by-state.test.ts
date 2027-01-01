@@ -14,7 +14,7 @@ import { askForOthers, chooseSeen, chooseSourceSeen, seenLimit, withoutWords } f
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { hardlyShown, markPublic, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { holdEvidence, indexEvidence } from "../held.ts";
-import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
+import { createTwin, openTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { buildServer } from "../mcp.ts";
 import { ask, type Conversation, type Engine } from "../model/chat.ts";
@@ -584,17 +584,18 @@ describe("switched made-up GigRadar twin before and after upgrade (AC9)", () => 
       for (const r of db.prepare("SELECT id FROM career_edges").all() as Array<{ id: number }>) beforeEdgeIds.add(Number(r.id));
     });
 
-    // Roll schema back to format 9 so upgradeTwin exercises the real format 9 -> 10 upgrade.
+    // Roll schema back to format 9 so upgradeTwin exercises the real format 9 -> current upgrade.
     const rollback = new DatabaseSync(twinDbPath(home));
     try {
-      for (const table of ["piece_copy", "paper_holds", "undone", "answers"]) rollback.exec(`DROP TABLE IF EXISTS ${table}`);
+      rollback.exec("DROP INDEX IF EXISTS joins_drop");
+      for (const table of ["joins", "piece_copy", "paper_holds", "undone", "answers"]) rollback.exec(`DROP TABLE IF EXISTS ${table}`);
       rollback.exec("PRAGMA user_version = 9");
     } finally {
       rollback.close();
     }
 
     const report = upgradeTwin(home, { asked: true });
-    expect(report).toMatchObject({ from: 9, to: 10 });
+    expect(report).toMatchObject({ from: 9, to: TWIN_FORMAT });
     expect(report?.employerEdges?.edges).toBe(1);
 
     const after = readDoors();

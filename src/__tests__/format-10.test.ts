@@ -45,7 +45,7 @@ const all = (sql: string, file?: string): Row[] => read((db) => (db.prepare(sql)
 /** Takes a twin made today back to how an older Sosia wrote it. */
 function older(format: 7 | 8 | 9, file = twinDbPath(home)): void {
   const db = new DatabaseSync(file);
-  db.exec(`${INDEXES.map((name) => `DROP INDEX ${name};`).join("")} ${TABLES.map((name) => `DROP TABLE ${name};`).join("")} ALTER TABLE held_evidence DROP COLUMN source;`);
+  db.exec(`DROP INDEX IF EXISTS joins_drop; DROP TABLE IF EXISTS joins; ${INDEXES.map((name) => `DROP INDEX ${name};`).join("")} ${TABLES.map((name) => `DROP TABLE ${name};`).join("")} ALTER TABLE held_evidence DROP COLUMN source;`);
   if (format < 9) db.exec("DROP TABLE auto_ratings; DROP TABLE auto_accept_suggestions; DROP TABLE auto_accepts; DROP TABLE auto_passes; ALTER TABLE suggestions DROP COLUMN accepted_by;");
   if (format < 8) db.exec("DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id';");
   db.exec(`PRAGMA user_version = ${format}`);
@@ -87,8 +87,9 @@ async function afterForgetting(link: string): Promise<string[]> {
 
 describe("the upgrade to format 10", () => {
   it("is this Sosia's format, and only updates suggestions.undo for old employer edges", () => {
-    expect(TWIN_FORMAT).toBe(10);
+    expect(TWIN_FORMAT).toBe(11);
     expect(UPGRADE_CHANGES[9]).toEqual({ suggestions: ["undo"] });
+    expect(UPGRADE_CHANGES[10]).toBeUndefined();
   });
 
   it.each([7, 8, 9] as const)("brings a twin of format %i here whole, with one snapshot, every table empty and the shape of a new one", (format) => {
@@ -106,14 +107,14 @@ describe("the upgrade to format 10", () => {
     expect(Object.keys(before)).not.toContain("piece_copy");
 
     const done = upgradeTwin(home, { now: new Date(at.now) })!;
-    expect(done).toMatchObject({ from: format, to: 10 });
+    expect(done).toMatchObject({ from: format, to: TWIN_FORMAT });
     expect(fs.readdirSync(home).filter((name) => name.startsWith("twin.db.before-"))).toEqual([done.snapshot]);
     expect(done.snapshot).toMatch(new RegExp(`^twin\\.db\\.before-format-${format}-`));
-    expect(all("PRAGMA user_version")).toEqual([{ user_version: 10 }]);
+    expect(all("PRAGMA user_version")).toEqual([{ user_version: TWIN_FORMAT }]);
     expect(schema()).toEqual(schema(made));
 
     const after = everything();
-    for (const table of TABLES) expect(after[table], table).toEqual([]);
+    for (const table of [...TABLES, "joins"]) expect(after[table], table).toEqual([]);
     for (const [table, rows] of Object.entries(before)) {
       const now = after[table]!;
       expect(now.length, table).toBe(rows.length + (format === 7 && table === "twin_meta" ? 1 : 0));
@@ -133,7 +134,7 @@ describe("the upgrade to format 10", () => {
     const db = new DatabaseSync(twinDbPath(home));
     db.exec("DROP TABLE held_evidence; DROP TABLE owner_yes; PRAGMA user_version = 1");
     db.close();
-    expect(upgradeTwin(home)).toMatchObject({ from: 1, to: 10 });
+    expect(upgradeTwin(home)).toMatchObject({ from: 1, to: TWIN_FORMAT });
     expect(all("SELECT name FROM pragma_table_info('held_evidence')").map((row) => row.name)).toContain("source");
   });
 });

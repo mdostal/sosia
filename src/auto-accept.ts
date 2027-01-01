@@ -2467,7 +2467,7 @@ export async function undoAuto(
         const took: TookIn = row.target.startsWith("edge:")
           ? { edge: edgeOf(row), made: !!row.made, added }
           : { fact: factOf(row), made: !!row.made, added };
-        const reason = workedOnSince(db, took, { suggestionRows: sugRowsForCheck, allowAutoEdges: true });
+        const reason = workedOnSince(db, took, { suggestionRows: sugRowsForCheck, allowAutoEdges: true, acceptIds: lines.map((line) => line.id) });
         if (reason) {
           c.kept.push({ id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, c.lazyCtx()), reason });
           return;
@@ -2745,7 +2745,7 @@ export function keptLines(db: DatabaseSync): LeftLine[] {
     const took: TookIn = row.target.startsWith("edge:")
       ? { edge: edgeOf(row), made: !!row.made, added }
       : { fact: factOf(row), made: !!row.made, added };
-    const reason = workedOnSince(db, took, { suggestionRows: sugRows, allowAutoEdges: true, allowAutoEmployerEdges: true });
+    const reason = workedOnSince(db, took, { suggestionRows: sugRows, allowAutoEdges: true, allowAutoEmployerEdges: true, acceptIds: lines.map((line) => line.id) });
     if (reason) kept.push({ id: row.id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, { holds, states }), reason });
   }
   return kept;

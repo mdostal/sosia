@@ -30,6 +30,7 @@ import {
 } from "./record.ts";
 import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
 import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
+import { activeJoinedSources, joinedInto } from "./joined.ts";
 import type { Tie } from "./ties.ts";
 
 export type QuestionKind = "dates" | "one_or_two" | "employer_spelling" | "source_no" | "version" | "which_stay";
@@ -772,6 +773,149 @@ function loadLiveFact(db: DatabaseSync, factId: number, ctx: QuestionContext): L
   return { row, from, to, employer, issuer, affirmPlaces, denyPlaces, denyEvidenceIds };
 }
 
+export interface JoinedDateAlternative {
+  dropId: number;
+  from: string | null;
+  to: string | null;
+  places: Place[];
+}
+
+function hasJoinsTable(db: DatabaseSync): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get());
+}
+
+/**
+ * Date alternatives carried on withdrawn facts actively joined into `factId` (rt-84).
+ * Reads live labels and places through the hold check so held papers behind a joined fact never surface.
+ */
+export function joinedDateAlternatives(db: DatabaseSync, factId: number, ctx: QuestionContext): JoinedDateAlternative[] {
+  const dropIds = activeJoinedSources(db, factId);
+  if (!dropIds.length) return [];
+
+  const movedStmt = db.prepare("SELECT moved FROM joins WHERE drop_id = ? AND undone_at IS NULL ORDER BY id DESC LIMIT 1");
+  const nodeStmt = db.prepare(
+    "SELECT id, kind, valid_from, valid_to, attributes, confirmation_state FROM career_nodes WHERE id = ?",
+  );
+  const evByIdsStmt = db.prepare(
+    "SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+  );
+
+  const out: JoinedDateAlternative[] = [];
+  for (const dropId of dropIds) {
+    const node = nodeStmt.get(dropId) as
+      | {
+          id: number;
+          kind: CareerNodeKind;
+          valid_from: string | null;
+          valid_to: string | null;
+          attributes: string;
+          confirmation_state: string;
+        }
+      | undefined;
+    if (!node) continue;
+    const { from, to } = datesOf({
+      kind: node.kind,
+      validFrom: node.valid_from,
+      validTo: node.valid_to,
+      attributes: parseAttr(node.attributes),
+    });
+    if (!from && !to) continue;
+
+    // Gather both evidence still on `node:<dropId>` and evidence moved from `dropId` during the join.
+    const ownPieces = ctx.evidenceStmt.all(`node:${dropId}`) as Array<{
+      id: number;
+      source: string;
+      source_kind: string;
+      passage: string;
+      stance: string | null;
+    }>;
+    const movedEvIds: number[] = [];
+    const joinRow = movedStmt.get(dropId) as { moved: string } | undefined;
+    if (joinRow) {
+      try {
+        const entries = JSON.parse(joinRow.moved) as Array<{ t?: string; id?: number; was?: number }>;
+        if (Array.isArray(entries)) {
+          for (const e of entries) {
+            if (e && e.t === "ev_node" && e.was === dropId && typeof e.id === "number") movedEvIds.push(e.id);
+          }
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+    const movedPieces = movedEvIds.length
+      ? (evByIdsStmt.all(JSON.stringify(movedEvIds)) as Array<{
+          id: number;
+          source: string;
+          source_kind: string;
+          passage: string;
+          stance: string | null;
+        }>)
+      : [];
+
+    const seenEv = new Set<number>();
+    const allPieces = [...ownPieces, ...movedPieces].filter((p) => {
+      if (seenEv.has(p.id)) return false;
+      seenEv.add(p.id);
+      return true;
+    });
+
+    const sourcePieces = allPieces.filter(
+      (p) => !ctx.aside.has(p.id) && p.stance !== "denies" && !/^sosia:(?:suggestion|fact)\//.test(p.source),
+    );
+    const freePlaces: Place[] = [];
+    for (const piece of sourcePieces) {
+      if (ctx.evHolds(piece) !== null) continue;
+      freePlaces.push({
+        link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`,
+        name: ctx.nameOf(piece.source),
+        passage: piece.passage,
+      });
+    }
+    // Never surface dates from a joined fact whose backing sources are all held.
+    if (sourcePieces.length > 0 && !freePlaces.length) continue;
+    if (sourcePieces.length === 0 && node.confirmation_state !== "owner_confirmed") continue;
+
+    out.push({ dropId, from, to, places: dedupePlaces(freePlaces) });
+  }
+  return out;
+}
+
+/** Live root fact ids that have an unanswered `dates` disagreement with an actively joined withdrawn fact (rt-84). */
+export function joinedDateConflictFactIds(db: DatabaseSync, ctx: QuestionContext): Set<number> {
+  const out = new Set<number>();
+  if (!hasJoinsTable(db)) return out;
+  const active = db.prepare("SELECT drop_id FROM joins WHERE undone_at IS NULL").all() as Array<{ drop_id: number }>;
+  if (!active.length) return out;
+
+  const roots = new Set<number>();
+  for (const row of active) {
+    const root = joinedInto(db, Number(row.drop_id));
+    if (root !== null) roots.add(root);
+  }
+  for (const rootId of roots) {
+    const liveFact = loadLiveFact(db, rootId, ctx);
+    if (!liveFact) continue;
+    const alts = joinedDateAlternatives(db, rootId, ctx);
+    if (!alts.length) continue;
+    const allFrom: string[] = [];
+    const allTo: string[] = [];
+    if (liveFact.from) allFrom.push(liveFact.from);
+    if (liveFact.to) allTo.push(liveFact.to);
+    for (const alt of alts) {
+      if (alt.from) allFrom.push(alt.from);
+      if (alt.to) allTo.push(alt.to);
+    }
+    if (!datesDisagree(allFrom) && !datesDisagree(allTo)) continue;
+    const fromYears = sortedUnique(allFrom.map((d) => d.slice(0, 4)));
+    const toYears = sortedUnique(allTo.map((d) => d.slice(0, 4)));
+    const qPrint = datesPrint(`node:${rootId}`, fromYears, toYears);
+    if (ctx.answers.get(qPrint)?.state === "answered") continue;
+    out.add(rootId);
+  }
+  return out;
+}
+
 interface InternalQuestion extends Question {
   suggestionIds: number[];
   about: string | null;
@@ -1043,6 +1187,11 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
   }
 
   // 4. dates (one question per stay, combining start and end when they disagree by year).
+  const joinedDates = liveFact ? joinedDateAlternatives(db, liveFact.row.id, ctx) : [];
+  for (const alt of joinedDates) {
+    if (alt.from) allFromDates.push(alt.from);
+    if (alt.to) allToDates.push(alt.to);
+  }
   const fromDisagrees = datesDisagree(allFromDates);
   const toDisagrees = datesDisagree(allToDates);
   if (!hasOpenStayQuestion && (fromDisagrees || toDisagrees)) {
@@ -1084,6 +1233,9 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
       }
       if (liveFact && (liveFact.from || liveFact.to)) {
         addBucket(liveFact.from, liveFact.to, `node:${liveFact.row.id}`, liveFact.affirmPlaces);
+      }
+      for (const alt of joinedDates) {
+        addBucket(alt.from, alt.to, `node:${alt.dropId}`, alt.places);
       }
 
       if (buckets.size >= 2) {
@@ -1264,7 +1416,9 @@ function readDatesFromChoice(db: DatabaseSync, choice: string, holds: Holds): { 
     const row = db.prepare("SELECT kind, valid_from, valid_to, attributes, invalidated_at FROM career_nodes WHERE id = ?").get(id) as
       | { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string; invalidated_at: string | null }
       | undefined;
-    if (!row || row.invalidated_at) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    if (!row || (row.invalidated_at && joinedInto(db, id) === null)) {
+      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    }
     return datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
   }
   throw new CardQuestionError("bad_request", "That choice does not belong to this question.");

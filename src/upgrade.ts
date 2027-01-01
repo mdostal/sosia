@@ -14,7 +14,7 @@ import { resolveEmployerRow, writeEmployerEdge, yesEmployerPassages, type Employ
 import { CAREER_EVIDENCE_KINDS, type CareerNodeKind } from "./graph/schema.ts";
 import { careerNodeKey, datesOfRow, severalEmployers } from "./graph/store.ts";
 import { holdEvidence } from "./held.ts";
-import { assertTwin, AUTO_TABLES, BUSY_WAIT_MS, CAREER_TABLES, isBusy, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, AUTO_TABLES, BUSY_WAIT_MS, CAREER_TABLES, isBusy, JOINS_TABLE, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { alive, takeLock } from "./lock.ts";
 import { factIdentities } from "./suggestion-identity.ts";
@@ -229,6 +229,10 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record
   9: (db) => {
     createFormat10Tables(db);
     return addEmployerEdges(db).tables;
+  },
+  // 11 (rt-84): joining two names that are one thing. Starts empty; no existing row changes.
+  10: (db) => {
+    db.exec(JOINS_TABLE);
   },
 };
 

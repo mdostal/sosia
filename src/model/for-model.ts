@@ -339,6 +339,11 @@ function provePart(result: ProveResult): ForModel {
 
 const STATUS_KEYS = ["skills", "skillsWithLevel", "facts", "factsConfirmed", "factsDenied", "evidence", "ownPassages", "heldEvidence", "held", "mode", "importedAt"] as const;
 
+function joinedTrailOf(result: { link: string; joinedFrom?: string; joinedTrail?: readonly string[] }): string[] {
+  if (result.joinedTrail?.length) return [...result.joinedTrail];
+  return result.joinedFrom ? [result.joinedFrom] : [];
+}
+
 /** What a model may see of one door answer; with a side, only what belongs to it or the owner let cross. */
 export function forModel(call: DoorCall, limit?: SideOf): ForModel {
   const all = everything(call, limit);
@@ -358,8 +363,14 @@ export function forModel(call: DoorCall, limit?: SideOf): ForModel {
     return counted.get(piece)!;
   };
   const answer = all.answer;
-  // The same answer as for a skill nobody ever told Sosia about, in the asker's own words. A withdrawn one has its link only in the result.
-  if (call.tool === "prove" && call.result.answer !== "unknown" && limit(call.result.link) === "hidden") return { answer: { skill: call.requestedSkill ?? "", answer: "unknown", say: NOT_ON_FILE }, passages: [], left };
+  if (call.tool === "prove" && call.result.answer !== "unknown") {
+    const trail = joinedTrailOf(call.result);
+    // The same answer as for a skill nobody ever told Sosia about, in the asker's own words. A withdrawn one has its link only in the result.
+    if ([...trail, call.result.link].some((link) => limit(link) === "hidden")) {
+      return { answer: { skill: call.requestedSkill ?? "", answer: "unknown", say: NOT_ON_FILE }, passages: [], left };
+    }
+    if (trail.some((link) => !once(link))) return { passages: [], left };
+  }
   if (answer?.evidence) {
     const before = left.elsewhere;
     answer.evidence = answer.evidence.filter((item) => once(item.link));
@@ -368,7 +379,15 @@ export function forModel(call: DoorCall, limit?: SideOf): ForModel {
   }
   if (answer?.link && !once(answer.link)) return { passages: [], left };
   // A linked fact's words name the fact that was opened, so they go only where that one may.
-  const opened = call.tool === "open" && call.result && "fact" in call.result ? call.result.link : null;
+  const openedFact = call.tool === "open" && call.result && "fact" in call.result ? call.result : null;
+  if (openedFact) {
+    const trail = joinedTrailOf(openedFact);
+    if (trail.length > 0) {
+      if ([...trail, openedFact.link].some((link) => limit(link) === "hidden")) return { passages: [], left };
+      if (trail.some((link) => !once(link))) return { passages: [], left };
+    }
+  }
+  const opened = openedFact ? openedFact.link : null;
   const named = opened === null || once(opened);
   return { ...all, passages: all.passages.filter((passage) => (named || !passage.link.startsWith("sosia:fact/")) && once(passage.link)), left };
 }

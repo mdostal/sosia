@@ -75,6 +75,8 @@ function toFormatEight(home: string): void {
   const db = new DatabaseSync(twinDbPath(home));
   try {
     db.exec(`
+      DROP INDEX IF EXISTS joins_drop;
+      DROP TABLE IF EXISTS joins;
       ${FORMAT_10_INDEXES.map((name) => `DROP INDEX IF EXISTS ${name};`).join("")}
       ${FORMAT_10_TABLES.map((name) => `DROP TABLE IF EXISTS ${name};`).join("")}
       ALTER TABLE held_evidence DROP COLUMN source;
@@ -205,11 +207,11 @@ describe("format 8 -> format 10 upgrade and way back", () => {
 
     const report = upgradeTwin(home, { now: new Date(NOW) });
     expect(report).not.toBeNull();
-    expect(report).toMatchObject({ from: 8, to: 10 });
-    expect(TWIN_FORMAT).toBe(10);
+    expect(report).toMatchObject({ from: 8, to: TWIN_FORMAT });
+    expect(TWIN_FORMAT).toBe(11);
 
     const userVersion = readRaw(twinDbPath(home), (db) => Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version));
-    expect(userVersion).toBe(10);
+    expect(userVersion).toBe(TWIN_FORMAT);
 
     const snapshots = fs.readdirSync(home).filter((name) => name.startsWith("twin.db.before-format-"));
     expect(snapshots).toEqual([report!.snapshot]);
@@ -237,7 +239,7 @@ describe("format 8 -> format 10 upgrade and way back", () => {
     expect(gone.to).toBe(8);
     expect(gone.installVersion).toBe("0.13.0");
     const again = upgradeTwin(home, { asked: true, now: new Date("2027-01-06T12:00:00.000Z") });
-    expect(again).toMatchObject({ from: 8, to: 10 });
+    expect(again).toMatchObject({ from: 8, to: TWIN_FORMAT });
   });
 });
 

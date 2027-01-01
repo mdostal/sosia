@@ -21,7 +21,7 @@ import { UpgradeError } from "./upgrade.ts";
 import { writeUpgradeHeld } from "./upgrade-held.ts";
 
 /** The Sosia to install for a twin of each format: the last one that wrote it, or for 1 to 3, 6, 7 and 9, which no release wrote, the first that reads it. */
-export const LAST_VERSION: Readonly<Record<number, string>> = { 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0" };
+export const LAST_VERSION: Readonly<Record<number, string>> = { 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0", 11: "0.17.0" };
 
 export interface BackReport {
   /** The format the twin has after going back. */
@@ -120,9 +120,16 @@ function lostSince(today: DatabaseSync, then: DatabaseSync): BackReport["lost"] 
   const yeses = since("suggestions", YES);
   const noes = since("suggestions", "SELECT fingerprint AS value FROM suggestions WHERE state = 'no'");
   const among = (where: string): number => [...column(today, "suggestions", `${YES} AND ${where}`)].filter((value) => yeses.has(value)).length;
-  // A yes or a no the owner gave to a fact on file. A fact another one took the place of was not said no to.
+  // A yes or a no the owner gave to a fact on file. A fact another one took the place of (supersedes or active join) was not said no to.
   const factYeses = notIn(since("career_evidence", "SELECT target AS value FROM career_evidence WHERE source_kind = 'owner' AND source = 'sosia:fact/' || substr(target, 6)"), factsAnswered(today, "yes", yeses));
-  const factNoes = notIn(since("career_nodes", "SELECT 'node:' || id AS value FROM career_nodes WHERE invalidated_at IS NOT NULL AND id NOT IN (SELECT supersedes_id FROM career_nodes WHERE supersedes_id IS NOT NULL)"), factsAnswered(today, "no", noes));
+  const joinedOut = hasTable(today, "joins") ? " AND id NOT IN (SELECT drop_id FROM joins WHERE undone_at IS NULL)" : "";
+  const factNoes = notIn(
+    notIn(
+      column(today, "career_nodes", `SELECT 'node:' || id AS value FROM career_nodes WHERE invalidated_at IS NOT NULL AND id NOT IN (SELECT supersedes_id FROM career_nodes WHERE supersedes_id IS NOT NULL)${joinedOut}`),
+      column(then, "career_nodes", "SELECT 'node:' || id AS value FROM career_nodes WHERE invalidated_at IS NOT NULL AND id NOT IN (SELECT supersedes_id FROM career_nodes WHERE supersedes_id IS NOT NULL)"),
+    ),
+    factsAnswered(today, "no", noes),
+  );
   const EPISODES = "SELECT json_array(source, external_id) AS value FROM episodes";
   const recordings = since("episodes", EPISODES);
   return {

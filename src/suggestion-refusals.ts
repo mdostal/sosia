@@ -60,7 +60,7 @@ export function refusalIndex(db: DatabaseSync, knownFacts?: FactIdentities) {
             found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: change.do === 'fact' && (saved?.whole ?? now.whole), ...(saved?.line ? { line: saved.line } : {}) });
     }
     for (const { row } of facts.entries)
-        if (row.invalidated_at)
+        if (row.invalidated_at && !facts.joinedDrops?.has(row.id))
             found.push({ change: { do: 'fact', kind: row.kind, name: row.name }, source: 'owner', at: row.invalidated_at, target: `node:${row.id}`, whole: true });
     const aside = evidenceSetAside(db);
     for (const row of db.prepare("SELECT e.id,e.target,e.created_at FROM career_evidence e WHERE e.target LIKE 'node:%' AND e.owner_confirmed=1 AND e.stance='denies'").all() as Array<{

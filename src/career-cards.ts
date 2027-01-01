@@ -13,6 +13,8 @@ import {
   datesPrint,
   employerCore,
   findEmployerSpellingClusters,
+  joinedDateAlternatives,
+  joinedDateConflictFactIds,
   oneOrTwoPrint,
   pairHasTitleRelation,
   readQuestionAnswers,
@@ -677,6 +679,25 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
         group = NONE_GROUP;
         noteGroup(NONE_GROUP, "none");
       }
+      if (fact.kind !== "employer" && fact.kind !== "certification") {
+        const matched = factMatches(fact.item.change, facts);
+        if (matched.sure.length === 1) {
+          const keepRow = matched.sure[0]!;
+          if (!keepRow.invalidated_at && states({ nodeId: keepRow.id }).state !== "held") {
+            const keepKey = keyOf(fact.kind)(keepRow.name);
+            if (keepKey !== keyOf(fact.kind)(lineName)) {
+              lineName = keepRow.name;
+              if (group === NONE_GROUP) {
+                const keepEmp = facts.byId.get(keepRow.id)?.[0]?.identity.employer;
+                if (keepEmp) {
+                  group = foldedEmployers.get(keepEmp)?.target ?? keepEmp;
+                  noteGroup(group, "employer");
+                }
+              }
+            }
+          }
+        }
+      }
       const line = `${fact.kind}|${nameKey(fact.kind, lineName, group)}`;
       if (!items.has(group)) items.set(group, new Map());
       push(items.get(group)!, line, fact.item);
@@ -776,7 +797,9 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
       }
     }
 
-    const openFact = (row: FactRow): boolean => row.confirmation_state !== "owner_confirmed" && states({ nodeId: row.id }).state !== "taken_in";
+    const joinedConflicts = joinedDateConflictFactIds(db, qCtx);
+    const openFact = (row: FactRow): boolean =>
+      joinedConflicts.has(row.id) || (row.confirmation_state !== "owner_confirmed" && states({ nodeId: row.id }).state !== "taken_in");
     for (const [first] of facts.byId.values()) {
       const { row, identity } = first!;
       if (row.invalidated_at || !isFactKind(row.kind)) continue;
@@ -889,6 +912,7 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
       ? qCtx.spellingClusters.map((c) => `${c.question}:${c.answered?.state ?? ""}:${c.suggestionIds.join(",")}`).join(";")
       : "";
     const denialSig = qCtx.waitingDenials.length ? qCtx.waitingDenials.map((d) => d.id).join(",") : "";
+    const joinedConflictSig = joinedConflicts.size ? [...joinedConflicts].sort((a, b) => a - b).join(",") : "";
     const certTieNodeIds = new Set<number>();
     for (const [tieGroup, groupTies] of activeTies) {
       if (!groupTies.some((t) => t.tie.to.kind === "certification")) continue;
@@ -919,7 +943,7 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
           : "";
         const nodeSig = node && !node.invalidated_at ? `${node.id}:${node.name}:${node.confirmation_state}:${node.attributes}` : "";
         const fold = foldedEmployers.get(key);
-        groupSig = `${of}|${itemsRev.get(key) ?? 0}|${knownSig}|${nodeSig}|${fold?.target ?? ""}:${fold?.preferredName ?? ""}|${clusterSig}|${denialSig}`;
+        groupSig = `${of}|${itemsRev.get(key) ?? 0}|${knownSig}|${nodeSig}|${fold?.target ?? ""}:${fold?.preferredName ?? ""}|${clusterSig}|${denialSig}|${joinedConflictSig}`;
         const cached = builtGroups.get(key);
         if (cached && cached.sig === groupSig) {
           groups.push(cached.group);
@@ -966,9 +990,13 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
       const rawFactLines: Line[] = [];
       const confirmedContext = new Map<string, Line[]>();
       for (const name of new Set([...said.keys(), ...known.keys()])) {
-        const built = linesOf(`${key} ${name}`, name, employer, said.get(name) ?? NONE, known.get(name) ?? NONE, tieTargets.get(key)?.has(name) ?? false);
+        const built = linesOf(`${key} ${name}`, name, employer, said.get(name) ?? NONE, known.get(name) ?? NONE, tieTargets.get(key)?.has(name) ?? false, joinedConflicts);
         for (const line of built) {
-          if ((line.fact?.confirmed || (line.fact && states({ nodeId: line.fact.row.id }).state === "taken_in")) && line.items.length === 0) push(confirmedContext, name, line);
+          if (
+            (line.fact?.confirmed || (line.fact && states({ nodeId: line.fact.row.id }).state === "taken_in")) &&
+            line.items.length === 0 &&
+            (!line.fact || !joinedConflicts.has(line.fact.row.id))
+          ) push(confirmedContext, name, line);
           else rawFactLines.push(line);
         }
       }
@@ -1040,8 +1068,17 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
   };
 
   /** The lines of one name on one card: those made before when nothing they are made from is different. */
-  function linesOf(at: string, name: string, employer: string, said: readonly Item[], known: readonly Filed[], keepConfirmed: boolean): Line[] {
+  function linesOf(
+    at: string,
+    name: string,
+    employer: string,
+    said: readonly Item[],
+    known: readonly Filed[],
+    keepConfirmed: boolean,
+    joinedConflicts: ReadonlySet<number>,
+  ): Line[] {
     const kind = name.slice(0, name.indexOf("|")) as CardFactKind;
+    const hasJoinedConflict = known.some((f) => joinedConflicts.has(f.row.id));
     if (kind === "certification") {
       const bucketNames = new Set<string>();
       for (const f of known) bucketNames.add(certificateNameKey(f.row.name));
@@ -1054,7 +1091,7 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
         const list = denials.get(`certification|${k}`);
         if (list) bucketDenied.push(...list);
       }
-      const print = JSON.stringify([employer, known, keepConfirmed, bucketDenied.map((w) => [w.link, w.passage])]);
+      const print = JSON.stringify([employer, known, keepConfirmed, hasJoinedConflict, bucketDenied.map((w) => [w.link, w.passage])]);
       const before = made.get(at);
       if (before && before.items === said && before.print === print) return before.lines;
       const deniedForSlot = (slot: Slot): readonly Words[] => {
@@ -1070,15 +1107,29 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
         return out;
       };
       const lines = slotsOf(kind, said, known)
-        .filter((slot) => slot.items.length || (slot.fact && ((!slot.fact.confirmed && states({ nodeId: slot.fact.row.id }).state !== "taken_in") || keepConfirmed)))
+        .filter(
+          (slot) =>
+            slot.items.length ||
+            (slot.fact &&
+              ((!slot.fact.confirmed && states({ nodeId: slot.fact.row.id }).state !== "taken_in") ||
+                keepConfirmed ||
+                joinedConflicts.has(slot.fact.row.id))),
+        )
         .map((slot) => lineOf(slot, employer, deniedForSlot(slot)));
       made.set(at, { items: said, denied: bucketDenied, print, lines });
       return lines;
     }
-    const denied = denials.get(name) ?? NONE, print = JSON.stringify([employer, known, keepConfirmed]), before = made.get(at);
+    const denied = denials.get(name) ?? NONE, print = JSON.stringify([employer, known, keepConfirmed, hasJoinedConflict]), before = made.get(at);
     if (before && before.items === said && before.denied === denied && before.print === print) return before.lines;
     const lines = slotsOf(kind, said, known)
-      .filter((slot) => slot.items.length || (slot.fact && ((!slot.fact.confirmed && states({ nodeId: slot.fact.row.id }).state !== "taken_in") || keepConfirmed)))
+      .filter(
+        (slot) =>
+          slot.items.length ||
+          (slot.fact &&
+            ((!slot.fact.confirmed && states({ nodeId: slot.fact.row.id }).state !== "taken_in") ||
+              keepConfirmed ||
+              joinedConflicts.has(slot.fact.row.id))),
+      )
       .map((slot) =>
         lineOf(
           slot,
@@ -3527,6 +3578,12 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
       titleKeys.add(titleKeyFor(next.name));
     }
 
+    const joinedDates = next.fact ? joinedDateAlternatives(db, next.fact.row.id, qCtx) : [];
+    for (const alt of joinedDates) {
+      if (alt.from) allFrom.push(alt.from);
+      if (alt.to) allTo.push(alt.to);
+    }
+
     const fromDisagrees = datesDisagree(allFrom);
     const toDisagrees = datesDisagree(allTo);
     if (fromDisagrees || toDisagrees) {
@@ -3570,6 +3627,12 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
           } else if (next.fact && ans.answer === `node:${next.fact.row.id}`) {
             chosenFrom = next.fact.from;
             chosenTo = next.fact.to;
+          } else {
+            const joinedAlt = joinedDates.find((alt) => ans.answer === `node:${alt.dropId}`);
+            if (joinedAlt) {
+              chosenFrom = joinedAlt.from;
+              chosenTo = joinedAlt.to;
+            }
           }
           const countFor = (end: "from" | "to", target: string | null): DateCount[] => {
             if (!target) return [];

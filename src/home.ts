@@ -14,8 +14,8 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). 9: who accepted a suggestion, and the log of automatic acceptances (rt-27). 10: copies, holds on papers, undos and answers (rt-40b). */
-export const TWIN_FORMAT = 10;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). 9: who accepted a suggestion, and the log of automatic acceptances (rt-27). 10: copies, holds on papers, undos and answers (rt-40b). 11: joining two names (rt-84). */
+export const TWIN_FORMAT = 11;
 export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
 
 /**
@@ -97,6 +97,22 @@ export const CAREER_TABLES = `
   CREATE INDEX IF NOT EXISTS suggestions_yes_node ON suggestions(json_extract(undo, '$.nodeId')) WHERE state = 'yes';
   CREATE INDEX IF NOT EXISTS suggestions_yes_edge_from ON suggestions(json_extract(undo, '$.edge.fromId')) WHERE state = 'yes';
   CREATE INDEX IF NOT EXISTS suggestions_yes_edge_to ON suggestions(json_extract(undo, '$.edge.toId')) WHERE state = 'yes';
+`;
+
+/**
+ * Two names that are one thing (story rt-84), as format 11 adds it. `moved` holds JSON with ids and
+ * numbers only — never a name or a word of a paper — so undo walks it backwards and forgetting scrubs it.
+ */
+export const JOINS_TABLE = `
+  CREATE TABLE IF NOT EXISTS joins (
+    id INTEGER PRIMARY KEY,
+    keep_id INTEGER NOT NULL,
+    drop_id INTEGER NOT NULL,
+    moved TEXT NOT NULL,
+    joined_at TEXT NOT NULL,
+    undone_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS joins_drop ON joins(drop_id) WHERE undone_at IS NULL;
 `;
 
 /**
@@ -221,6 +237,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
     db.exec(ORIGIN_TABLE);
     db.exec(AUTO_TABLES);
     db.exec(CAREER_TABLES);
+    db.exec(JOINS_TABLE);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
     setMeta(db, "twin_id", randomBytes(16).toString("hex"));

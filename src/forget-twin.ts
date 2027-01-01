@@ -7,6 +7,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { withoutWords } from "./facet-words.ts";
+import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
@@ -215,9 +216,45 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   const versions = new Set<number>();
   const nodeEdgesStmt = hasTable(db, "career_edges") ? db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?") : null;
   const nodeVersionsStmt = hasTable(db, "career_skill_versions") ? db.prepare("SELECT id FROM career_skill_versions WHERE skill_id = ?") : null;
-  // Again only when a link that went had copies elsewhere.
+  const activeJoins = hasTable(db, "joins")
+    ? (db.prepare("SELECT id, keep_id, drop_id, moved FROM joins WHERE undone_at IS NULL").all() as Array<{
+        id: number;
+        keep_id: number;
+        drop_id: number;
+        moved: string;
+      }>).map((row) => {
+        let movedEv: number[] = [];
+        try {
+          const parsed = JSON.parse(row.moved) as Array<{ t?: string; id?: number; was?: number }>;
+          if (Array.isArray(parsed)) {
+            movedEv = parsed
+              .filter((e) => e && e.t === "ev_node" && e.was === Number(row.drop_id) && typeof e.id === "number")
+              .map((e) => e.id as number);
+          }
+        } catch {
+          movedEv = [];
+        }
+        return { dropId: Number(row.drop_id), movedEv };
+      })
+    : [];
+  // Again only when a link that went had copies elsewhere, or a joined withdrawn fact lost all its moved evidence.
+  let joinedChanged = false;
   do {
+    joinedChanged = false;
     do yesToo(); while (copiesToo());
+    for (const j of activeJoins) {
+      if (!j.movedEv.length) continue;
+      if (j.movedEv.every((id) => result.evidence.has(id))) {
+        const dropTarget = `node:${j.dropId}`;
+        if (!targets.has(dropTarget)) {
+          targets.add(dropTarget);
+          joinedChanged = true;
+        }
+      }
+    }
+    if (joinedChanged) {
+      do yesToo(); while (copiesToo());
+    }
     result.nodesGone = [];
     result.weaker = [];
     for (const target of targets) {
@@ -239,7 +276,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     }
     for (const id of edges) for (const row of byTarget.get(`edge:${id}`) ?? []) result.evidence.add(Number(row.id));
     for (const id of versions) for (const row of byTarget.get(`version:${id}`) ?? []) result.evidence.add(Number(row.id));
-  } while (copiesToo());
+  } while (copiesToo() || joinedChanged);
   result.edgesGone = [...edges];
   const isOwnerEvidence = (row: (typeof rows)[number]): boolean => row.owner_confirmed === 1 || row.source_kind === "owner";
   const edgeStateStmt =
@@ -421,6 +458,193 @@ function forgetInLog(db: DatabaseSync, p: Plan): void {
   }
 }
 
+/**
+ * Scrubs `joins` rows (rt-84): drops rows whose `keep_id` or `drop_id` went away, removes deleted evidence/edge/version/
+ * facet/auto_accept ids from `moved` (and any withdrawn source edge whose joined twin went away), and updates edge state
+ * markers when a surviving edge dropped back to `proposed`, so `undoJoin` still works cleanly for everything that remains.
+ */
+function forgetJoins(db: DatabaseSync, p: Plan): void {
+  if (!hasTable(db, "joins")) return;
+  const goneNodes = new Set(p.nodesGone.map((n) => n.id));
+  const goneEdges = new Set(p.edgesGone);
+  const weakerEdges = new Set(p.weakerEdges);
+  const goneVersions = new Set(p.versionsGone);
+  const hasOrigin = hasTable(db, "piece_origin");
+  const hasAuto = hasTable(db, "auto_accepts");
+  const hasFacets = hasTable(db, "career_facets");
+  const facetExistsStmt = hasFacets ? db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? AND facet = ?") : null;
+  const autoExistsStmt = hasAuto ? db.prepare("SELECT 1 FROM auto_accepts WHERE id = ?") : null;
+  const evRemainingStmt = db.prepare(
+    "SELECT 1 FROM career_evidence WHERE target = ? AND source NOT LIKE 'sosia:fact/%' AND source NOT LIKE 'sosia:edge/%' AND source NOT LIKE 'sosia:suggestion/%' LIMIT 1",
+  );
+
+  const rows = db.prepare("SELECT id, keep_id, drop_id, moved, undone_at FROM joins ORDER BY id").all() as Array<{
+    id: number;
+    keep_id: number;
+    drop_id: number;
+    moved: string;
+    undone_at: string | null;
+  }>;
+  if (!rows.length) return;
+
+  const delJoin = db.prepare("DELETE FROM joins WHERE id = ?");
+  const updJoin = db.prepare("UPDATE joins SET moved = ? WHERE id = ?");
+  const delEdge = db.prepare("DELETE FROM career_edges WHERE id = ?");
+  const delEdgeEv = db.prepare("DELETE FROM career_evidence WHERE target = ?");
+  const delOrigin = hasOrigin ? db.prepare("DELETE FROM piece_origin WHERE piece = ?") : null;
+
+  for (const row of rows) {
+    if (goneNodes.has(Number(row.keep_id)) || goneNodes.has(Number(row.drop_id))) {
+      delJoin.run(row.id);
+      continue;
+    }
+    let entries: Array<Record<string, unknown>>;
+    try {
+      const parsed = JSON.parse(row.moved) as unknown;
+      if (!Array.isArray(parsed)) continue;
+      entries = parsed as Array<Record<string, unknown>>;
+    } catch {
+      continue;
+    }
+
+    // Track withdrawn drop edges whose corresponding new edge went away, or whose moved edge-evidence all went away.
+    const dropEdgesToRemove = new Set<number>();
+    const remainingEvFromDropEdge = new Set<number>();
+    const removedEvFromDropEdge = new Set<number>();
+    for (const e of entries) {
+      if (e.t === "edge_new" && typeof e.id === "number" && goneEdges.has(e.id) && typeof e.from === "number") {
+        dropEdgesToRemove.add(e.from);
+      } else if (e.t === "ev_edge" && typeof e.id === "number" && typeof e.was === "number") {
+        if (p.evidence.has(e.id)) removedEvFromDropEdge.add(e.was);
+        else remainingEvFromDropEdge.add(e.was);
+      }
+    }
+    for (const dropEdgeId of removedEvFromDropEdge) {
+      if (remainingEvFromDropEdge.has(dropEdgeId)) continue;
+      if (!evRemainingStmt.get(`edge:${dropEdgeId}`)) {
+        dropEdgesToRemove.add(dropEdgeId);
+      }
+    }
+    if (row.undone_at === null && dropEdgesToRemove.size) {
+      for (const dropEdgeId of dropEdgesToRemove) {
+        delEdgeEv.run(`edge:${dropEdgeId}`);
+        delEdge.run(dropEdgeId);
+        delOrigin?.run(`sosia:edge/${dropEdgeId}`);
+        goneEdges.add(dropEdgeId);
+      }
+    }
+
+    let changed = false;
+    const droppedSharedMeta = new Map<number, { toAt: unknown; toSt?: unknown }>();
+    const next: Array<Record<string, unknown>> = [];
+    for (const e of entries) {
+      const t = e.t;
+      if (t === "ev_node" || t === "ev_ver") {
+        if (typeof e.id === "number" && p.evidence.has(e.id)) {
+          changed = true;
+          continue;
+        }
+        if (t === "ev_ver" && ((typeof e.was === "number" && goneVersions.has(e.was)) || (typeof e.to === "number" && goneVersions.has(e.to)))) {
+          changed = true;
+          continue;
+        }
+        next.push(e);
+      } else if (t === "ev_edge") {
+        if (
+          (typeof e.id === "number" && p.evidence.has(e.id)) ||
+          (typeof e.was === "number" && goneEdges.has(e.was)) ||
+          (typeof e.to === "number" && goneEdges.has(e.to))
+        ) {
+          if (typeof e.to === "number" && !goneEdges.has(e.to) && e.toAt !== undefined && !droppedSharedMeta.has(e.to)) {
+            droppedSharedMeta.set(e.to, { toAt: e.toAt, ...(e.toSt !== undefined ? { toSt: e.toSt } : {}) });
+          }
+          changed = true;
+          continue;
+        }
+        if (typeof e.to === "number" && e.toAt !== undefined && weakerEdges.has(e.to) && e.toSt !== 1) {
+          changed = true;
+          next.push({ ...e, toSt: 1 });
+          continue;
+        }
+        next.push(e);
+      } else if (t === "edge_new") {
+        if (typeof e.id === "number" && goneEdges.has(e.id)) {
+          changed = true;
+          continue;
+        }
+        let entry = e;
+        if (typeof entry.from === "number" && goneEdges.has(entry.from)) {
+          const { from: _from, ...rest } = entry;
+          entry = rest;
+          changed = true;
+        }
+        if (typeof entry.id === "number" && weakerEdges.has(entry.id) && entry.st !== 1) {
+          entry = { ...entry, st: 1 };
+          changed = true;
+        }
+        next.push(entry);
+      } else if (t === "edge_drop") {
+        if (typeof e.id === "number" && goneEdges.has(e.id)) {
+          changed = true;
+          continue;
+        }
+        if (typeof e.to === "number" && goneEdges.has(e.to)) {
+          const { to: _to, ...rest } = e;
+          changed = true;
+          next.push(rest);
+          continue;
+        }
+        next.push(e);
+      } else if (t === "ver") {
+        if (typeof e.id === "number" && goneVersions.has(e.id)) {
+          changed = true;
+          continue;
+        }
+        next.push(e);
+      } else if (t === "facet") {
+        const idx = typeof e.f === "number" ? e.f : -1;
+        const facetName = idx >= 0 && idx < CAREER_FACETS.length ? CAREER_FACETS[idx] : undefined;
+        if (row.undone_at === null && facetName && facetExistsStmt && !facetExistsStmt.get(row.keep_id, facetName)) {
+          changed = true;
+          continue;
+        }
+        next.push(e);
+      } else if (t === "auto_edge") {
+        if (
+          (typeof e.id === "number" && autoExistsStmt && !autoExistsStmt.get(e.id)) ||
+          (typeof e.was === "number" && goneEdges.has(e.was)) ||
+          (typeof e.to === "number" && goneEdges.has(e.to))
+        ) {
+          changed = true;
+          continue;
+        }
+        next.push(e);
+      } else {
+        next.push(e);
+      }
+    }
+    if (droppedSharedMeta.size) {
+      for (let i = 0; i < next.length; i += 1) {
+        const e = next[i]!;
+        if (e.t !== "ev_edge" || typeof e.to !== "number" || e.toAt !== undefined) continue;
+        const meta = droppedSharedMeta.get(e.to);
+        if (!meta) continue;
+        next[i] = {
+          ...e,
+          toAt: meta.toAt,
+          ...(meta.toSt !== undefined ? { toSt: weakerEdges.has(e.to) ? 1 : meta.toSt } : {}),
+        };
+        droppedSharedMeta.delete(e.to);
+        changed = true;
+        if (!droppedSharedMeta.size) break;
+      }
+    }
+    if (changed) {
+      updJoin.run(JSON.stringify(next), row.id);
+    }
+  }
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -531,6 +755,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) {
     for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);
   }
+  forgetJoins(db, p);
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);
