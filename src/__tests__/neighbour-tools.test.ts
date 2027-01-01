@@ -34,7 +34,7 @@ const TOOLS: Record<string, { needs: Read; args: Record<string, unknown> }> = {
 };
 const DRAFTS = ["twin_draft", "twin_draft_result"];
 const FOR_ANYBODY = ["twin_find", "twin_hardly_shown", "twin_open", "twin_prove", "twin_status"];
-const OWNER = [...FOR_ANYBODY, "twin_suggest"].sort();
+const OWNER = [...FOR_ANYBODY, "twin_auto_look", "twin_suggest"].sort();
 const toolsFor = (...reads: Read[]) => Object.keys(TOOLS).filter((tool) => reads.includes(TOOLS[tool]!.needs)).sort();
 
 let home: string;

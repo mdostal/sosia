@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
+import { runAuto } from "../auto-accept.ts";
 import { answerCard, careerCards, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
 import { certificateSkills } from "../certificates.ts";
 import { CAREER_PAPERS, makeDemo } from "../demo.ts";
@@ -1445,6 +1446,64 @@ describe("PR #264 review fixes", () => {
     // Saying no to the tie clears the card without creating or touching either end.
     const noTie = answerCard(home, { lines: [{ key: waitingTie.key, yes: false }] }, { now: NOW }).lines;
     expect(noTie[0]).toMatchObject({ state: "saved" });
+    expect(allCards()).toEqual([]);
+  });
+
+  it("8. keeps a taken_in parent line on the card when a waiting tie references it via under", async () => {
+    const doc1 = paper("Systems developer, Gullwing Ferries, 2009-04 to 2012-08.", "auto-role-1.txt");
+    const doc2 = paper("Gullwing Ferries: Systems developer from 2009-04 to 2012-08.", "auto-role-2.txt");
+    for (const [doc, passage] of [
+      [doc1, "Systems developer, Gullwing Ferries, 2009-04 to 2012-08."],
+      [doc2, "Gullwing Ferries: Systems developer from 2009-04 to 2012-08."],
+    ] as const) {
+      expect(suggest(home, {
+        source: `${doc}#line=1`,
+        change: { do: "fact", kind: "employer", name: "Gullwing Ferries" },
+        passage,
+      }, { now: NOW })).toBe("added");
+      expect(suggest(home, {
+        source: `${doc}#line=1`,
+        change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04", to: "2012-08" },
+        passage,
+      }, { now: NOW })).toBe("added");
+    }
+
+    expect(await runAuto(home, { level: "careful", now: NOW, open: true })).toMatchObject({ taken: 2 });
+    // Taken-in employer and role alone no longer produce a waiting card.
+    expect(allCards()).toEqual([]);
+
+    // Now add a waiting tie targeting that taken_in role.
+    const doc3 = paper("Systems developer, Gullwing Ferries, 2009-04 to 2012-08.\nBuilt dispatch logs with Ledgerline.", "tie-under-auto.txt");
+    expect(suggest(home, {
+      source: `${doc3}#line=2`,
+      change: {
+        do: "tie",
+        kind: "skill",
+        name: "Ledgerline",
+        to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" },
+      },
+      passage: "Built dispatch logs with Ledgerline.",
+    }, { now: NOW })).toBe("added");
+
+    const card = allCards().find((c) => c.employer === "Gullwing Ferries")!;
+    expect(card).toBeDefined();
+    const tie = card.lines.find((l) => l.kind === "tie" && l.name === "Ledgerline")!;
+    expect(tie).toBeDefined();
+    expect(tie.under).toBeTruthy();
+
+    // Parent taken_in role line MUST be present in card.lines with key === tie.under (no dangling under reference).
+    const parent = card.lines.find((l) => l.key === tie.under);
+    expect(parent).toBeDefined();
+    expect(parent).toMatchObject({
+      kind: "role",
+      name: "Systems developer",
+      ids: [],
+      fact: expect.objectContaining({ name: "Systems developer", confirmed: false }),
+    });
+
+    // Accepting the waiting tie on the card succeeds cleanly.
+    const saved = answerCard(home, { lines: [{ key: tie.key, yes: true }] }, { now: NOW }).lines;
+    expect(saved[0]).toMatchObject({ state: "saved" });
     expect(allCards()).toEqual([]);
   });
 });

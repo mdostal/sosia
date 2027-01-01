@@ -1761,8 +1761,8 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
     if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
     if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
-    if (row.accepted_by === "auto") throw new DecisionError("decided", "That was taken in automatically. Undo it in the log of automatic acceptances");
     const undo = JSON.parse(row.undo) as Undo;
+    if (row.accepted_by === "auto" && !undo.edge) throw new DecisionError("decided", "That was taken in automatically. Undo it in the log of automatic acceptances");
     if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
     if (undo.edge) {
       takeBackTie(db, row, undo as Undo & { edge: EdgeUndo });

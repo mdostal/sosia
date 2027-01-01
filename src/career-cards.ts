@@ -830,8 +830,9 @@ export function groupLines(db: DatabaseSync) {
         ];
         const storedAs = [...known.values()].flat().map((fact) => fact.employer).filter((name): name is string => name !== null);
         const foldedPref = foldedEmployers.get(key)?.preferredName;
-        employer = node && !node.invalidated_at ? node.name : foldedPref ?? commonest(spelled.length ? spelled : [...storedAs, ...(node ? [node.name] : [])]);
-        const aliases = node && !node.invalidated_at ? (JSON.parse(node.attributes) as { aliases?: unknown }).aliases : [];
+        const visibleNode = node && !node.invalidated_at && states({ nodeId: node.id }).state !== "held" && states({ nodeId: node.id }).state !== "denied" ? node : undefined;
+        employer = visibleNode ? visibleNode.name : foldedPref ?? commonest(spelled.length ? spelled : [...storedAs, ...(node ? [node.name] : [])]);
+        const aliases = visibleNode ? (JSON.parse(visibleNode.attributes) as { aliases?: unknown }).aliases : [];
         spellings = [...new Set([employer, ...spelled, ...(Array.isArray(aliases) ? aliases.filter((alias): alias is string => typeof alias === "string") : [])])];
         seen = [...new Set(spellings.map((spelling) => careerNodeKey("employer", spelling)))];
       }
@@ -1278,7 +1279,7 @@ function buildTiesForCard(
     const ref = placedTarget.get(tieItem.id)!;
     const targetLine = ref.kind === "line" ? ref.line : ref.kind === "synth" ? ref.synth.line! : null;
     const chosenStayId = ref.kind === "line" ? ref.chosenStayId : undefined;
-    if (targetLine?.fact?.confirmed && targetLine.items.length === 0) usedContextKeys.add(targetLine.key);
+    if (targetLine?.fact && targetLine.items.length === 0) usedContextKeys.add(targetLine.key);
     const farKind = tieItem.tie.to.kind as CardFactKind;
     const farNameKey = keyOf(farKind)(tieItem.tie.to.name);
     const targetSlot = targetLine ? `line:${targetLine.key}` : `unplaced:${farKind}:${farNameKey}`;

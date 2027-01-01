@@ -236,6 +236,102 @@ describe("the log and nameOfAccept", () => {
     expect(read((db) => nameOfAccept(db, acceptRow))).toBe("Glaze Maker");
     expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Quill Kilns" });
   });
+  it("leaves out a held career_node even when two free papers name the same role and employer", async () => {
+    const said = "I was Glaze Maker at Quill Kilns from 2020 to 2022.";
+    const talk = addTranscript(home, { name: "held-talk.txt", text: `Marlo Quill: ${said}`, date: "2026-01-02" }, at) as { id: number; link: string };
+    const heldId = write(home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "role",
+          name: "Glaze Maker",
+          summary: "Private held summary about special glaze.",
+          validFrom: "2020",
+          validTo: "2022",
+          attributes: { suggestionEmployer: "Quill Kilns" },
+          confirmationState: "proposed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence({ nodeId: node.id }, { sourceKind: "answer", source: `${talk.link}#turn=0`, passage: said } as never, { db, now: NOW });
+      return node.id;
+    });
+    holdRecording(home, talk.id);
+    expect(read((db) => stateOf(db, { nodeId: heldId }).state)).toBe("held");
+    expect(read((db) => find(db, "Glaze Maker", { kind: "fact" }))).toEqual([]);
+
+    both({ from: "2020", to: "2022" });
+
+    // Neither lookAuto nor runAuto may take in or expose the held node.
+    expect(await lookAuto(home, "careful", OPEN)).toMatchObject({ counts: { take: 0, other: 1 }, examples: [] });
+    expect(read((db) => lookAuto(db, "wide", OPEN))).toMatchObject({ counts: { take: 0, other: 1 }, examples: [] });
+    expect(await run("careful")).toMatchObject({ taken: 0 });
+    expect(await run("wide")).toMatchObject({ taken: 0 });
+
+    // Node remains held, untouched, with no free evidence attached and nothing reindexed or leaked.
+    expect(read((db) => stateOf(db, { nodeId: heldId }).state)).toBe("held");
+    expect(rows("SELECT source FROM career_evidence WHERE target = ?", `node:${heldId}`)).toEqual([{ source: `${talk.link}#turn=0` }]);
+    expect(read((db) => find(db, "Glaze Maker", { kind: "fact" }))).toEqual([]);
+    expect(read((db) => find(db, "Private held summary", { kind: "fact" }))).toEqual([]);
+    const opened = read((db) => open(db, `sosia:fact/${heldId}`));
+    expect(opened).toMatchObject({
+      link: `sosia:fact/${heldId}`,
+      fact: expect.objectContaining({ evidence: [] }),
+    });
+    expect(opened).not.toHaveProperty("autoAccepted");
+    expect(log().lines).toEqual([]);
+
+    // Also guard the mid-pass race in takeOne: if the fact becomes held after judged() ran, takeOne rejects it.
+    releaseRecording(home, talk.id);
+    expect(read((db) => stateOf(db, { nodeId: heldId }).state)).not.toBe("held");
+    let heldMidPass = false;
+    expect(
+      await run("careful", {
+        stop: () => {
+          if (!heldMidPass) {
+            heldMidPass = true;
+            holdRecording(home, talk.id);
+          }
+          return false;
+        },
+      }),
+    ).toMatchObject({ taken: 0 });
+    expect(read((db) => stateOf(db, { nodeId: heldId }).state)).toBe("held");
+    expect(rows("SELECT source FROM career_evidence WHERE target = ?", `node:${heldId}`)).toEqual([{ source: `${talk.link}#turn=0` }]);
+    expect(log().lines).toEqual([]);
+  });
+  it("does not leak a held or denied employer node's canonical name in autoLog", async () => {
+    const talk = addTranscript(home, { name: "emp-talk.txt", text: "Marlo Quill: Secret Quill Holding is Quill Kilns.", date: "2026-01-02" }, at) as { id: number; link: string };
+    const empId = write(home, (db) => {
+      const emp = upsertCareerNode(
+        {
+          kind: "employer",
+          name: "Secret Quill Holding",
+          attributes: { aliases: ["Quill Kilns"] },
+          confirmationState: "proposed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "answer", source: `${talk.link}#turn=0`, passage: "Secret Quill Holding is Quill Kilns." } as never, { db, now: NOW });
+      indexFacts(db);
+      return emp.id;
+    });
+    holdRecording(home, talk.id);
+    expect(read((db) => stateOf(db, { nodeId: empId }).state)).toBe("held");
+
+    both();
+    expect(await run()).toMatchObject({ taken: 1 });
+    // Active log line surfaces the free papers' employer spelling, never the held employer's canonical name.
+    expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Quill Kilns" });
+    expect(JSON.stringify(log())).not.toContain("Secret Quill Holding");
+
+    // Same when the employer node is denied rather than held.
+    releaseRecording(home, talk.id);
+    expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Secret Quill Holding" });
+    sayNoToFact(home, empId, at);
+    expect(read((db) => stateOf(db, { nodeId: empId }).state)).toBe("denied");
+    expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Quill Kilns" });
+    expect(JSON.stringify(log())).not.toContain("Secret Quill Holding");
+  });
   it("loses a line when everything it was read from is forgotten", async () => {
     const papers = both();
     await run();

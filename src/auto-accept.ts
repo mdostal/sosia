@@ -149,7 +149,8 @@ function rulesNow(db: DatabaseSync) {
       factMatches(undated as Change, facts, { withdrawn: true }).maybe.some((row) => row.invalidated_at)
     );
   };
-  return { facts, isUndone, refused, holds: sourceHolds(db), seq: nextSeq(db) };
+  const holds = sourceHolds(db);
+  return { facts, isUndone, refused, holds, states: statesFor(db, holds), seq: nextSeq(db) };
 }
 type Rules = ReturnType<typeof rulesNow>;
 
@@ -166,11 +167,12 @@ function agreedEnd(said: readonly LineWords[], end: "from" | "to", need: number)
 
 /** What a pass would take from a line at this level, or why it leaves it. `again`: the owner asks for a line they undid. */
 function judge(
-  line: Omit<WaitingLine, "fact"> & { fact: { confirmed: boolean; said: readonly LineWords[] } | null },
+  line: Omit<WaitingLine, "fact"> & { fact: { id: number; confirmed: boolean; said: readonly LineWords[] } | null },
   level: AutoLevel,
   rules: Rules,
   again = false,
 ): Take | Why {
+  if (line.fact && rules.states({ nodeId: line.fact.id }).state === "held") return "held";
   if (line.against || line.titleConflict) return "against";
   if (line.unplaced) return "unplaced";
   if (line.fact?.confirmed) return "confirmed";
@@ -195,7 +197,7 @@ function judge(
   if (!line.fact && factMatches(change, rules.facts).sure.some((row) => line.kind === "employer" || rules.facts.byId.get(row.id)!.some((entry) => entry.identity.employer))) return "on_file";
   return { change, sources, openDates: (["from", "to"] as const).filter((end) => ends[end].open) };
 }
-const asRead = (line: WaitingLine) => ({ ...line, fact: line.fact && { confirmed: line.fact.row.confirmation_state === "owner_confirmed", said: line.fact.said } });
+const asRead = (line: WaitingLine) => ({ ...line, fact: line.fact && { id: line.fact.row.id, confirmed: line.fact.row.confirmation_state === "owner_confirmed", said: line.fact.said } });
 
 // ---- in small steps, so the app goes on in between ----
 
@@ -371,7 +373,8 @@ function takeOne(
   }
   const filed = line.fact?.row;
   if (filed && JSON.stringify(rules.facts.byId.get(filed.id)?.[0]?.row) !== JSON.stringify(filed)) return "changed";
-  const said = judge(before ? { ...line, fact: { confirmed: false, said: before.said } } : asRead(line), level, rules, !!again);
+  if (filed && rules.states({ nodeId: filed.id }).state === "held") return "held";
+  const said = judge(before ? { ...line, fact: { id: before.id, confirmed: false, said: before.said } } : asRead(line), level, rules, !!again);
   if (typeof said === "string") return said;
   const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { ...rules, now: opts.now });
   const values = [`node:${took.fact}`, took.made ? 1 : 0, JSON.stringify(took.added), JSON.stringify(said.openDates), said.sources, opts.now];
@@ -576,18 +579,29 @@ function employerOfAccept(
   db: DatabaseSync,
   row: { id: number; target: string; line_kind: string; state: "active" | "undone" },
   holds: Holds,
+  states: ReturnType<typeof statesFor>,
   facts: FactIdentities,
 ): string | null {
   if (row.line_kind === "employer") return null;
   if (row.state !== "undone") {
     if (!row.target.startsWith("node:")) return null;
     const nodeId = Number(row.target.slice(5));
-    const fromFacts = employerOf(nodeId, facts);
-    if (fromFacts) return fromFacts;
-    const entry = facts.byId.get(nodeId)?.[0]?.row;
+    const entry = facts.byId.get(nodeId)?.[0];
+    const key = entry?.identity.employer;
+    if (key?.startsWith("node:")) {
+      const empId = Number(key.slice(5));
+      const empState = Number.isSafeInteger(empId) ? states({ nodeId: empId }).state : "denied";
+      if (empState !== "held" && empState !== "denied") {
+        const empName = facts.byId.get(empId)?.[0]?.row.name;
+        if (empName) return empName;
+      }
+    } else {
+      const fromFacts = employerOf(nodeId, facts);
+      if (fromFacts) return fromFacts;
+    }
     if (!entry) return null;
     try {
-      const attrs = JSON.parse(entry.attributes) as Record<string, unknown>;
+      const attrs = JSON.parse(entry.row.attributes) as Record<string, unknown>;
       return typeof attrs.suggestionEmployer === "string" ? attrs.suggestionEmployer : null;
     } catch {
       return null;
@@ -629,7 +643,7 @@ export function autoLog(db: DatabaseSync, opts: { before?: number; limit?: numbe
       state: row.state,
       link,
       name,
-      employer: name === null ? null : employerOfAccept(db, row, holds, facts),
+      employer: name === null ? null : employerOfAccept(db, row, holds, states, facts),
       sources: row.sources_count,
       openDates: JSON.parse(row.open_dates) as string[],
       at: row.accepted_at,
