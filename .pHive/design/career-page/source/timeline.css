@@ -1,0 +1,5 @@
+/* The page on the drawn timeline. */
+.nm .emp .ic{transition:none}.nm [aria-expanded] .ic{transform:none}.nm .emp.on .ic{transform:rotate(90deg)}.nm .emp[aria-expanded=true] b,.emh .emp[aria-expanded=true]{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:3px}
+.emh .emp{min-height:44px;padding:0;border:0;background:none;font:inherit;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px}
+.opened.pg{margin:0}@media(max-width:1099px){.opened.pg{margin:4px 0 12px;padding:0}}
+.opened.pg :is(button,a,h4,h5){scroll-margin-top:calc(var(--years-high,30px) + 8px)}
