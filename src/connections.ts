@@ -14,7 +14,7 @@ import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelat
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHolds, originOf, reasonShown } from "./held.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown, statesFor } from "./state.ts";
+import { edgesShown, statesFor, type PieceState } from "./state.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
@@ -84,7 +84,7 @@ export type Reason =
   | { why: "same passage"; source: string; link: string; date: string | null }
   | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
   | { why: "same document"; source: string; link: string; other: string; date: null }
-  | { why: "edge"; relation: CareerEdgeRelation; rationale: string | null; confirmation: ConfirmationState; link: string }
+  | { why: "edge"; relation: CareerEdgeRelation; rationale: string | null; confirmation: ConfirmationState; state: PieceState; link: string }
   /** Reserved for search by meaning (so-04), and always marked as such. Not made by words alone. */
   | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
 
@@ -477,6 +477,7 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
       relation: edge.relation,
       rationale: RATIONALE_RELATIONS.includes(edge.relation) ? reasonShown(edge.rationale, proofsByTarget.get(`edge:${edge.id}`) ?? [], holds) : null,
       confirmation,
+      state,
       link: `sosia:fact/${edge.from_id}`,
     });
     edgeReasons.set(key, list);
