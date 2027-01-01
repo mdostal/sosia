@@ -1,0 +1,8 @@
+step_id: test-spec
+status: completed
+timestamp: "2027-01-01T23:44:00Z"
+artifacts:
+  - web/src/__tests__/how-you-sound.test.tsx
+  - web/src/__tests__/voice-ways.test.tsx
+  - web/e2e/how-you-sound.spec.ts
+  - web/e2e/how-you-sound-ways.spec.ts
