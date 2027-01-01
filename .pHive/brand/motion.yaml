@@ -502,6 +502,17 @@ moments:
     less_motion: "The bar steps at once, status fades in 120 ms, and the finished receipt fades in already joined"
     why: "Ends are sent first in parts so a large card never blocks or loses work. Only the completed card looks joined; a stopped card shows honestly what is saved and what still waits."
     build: "One progress element inside role=status; counts are announced at each part, never per line. Go on and Undo stay outside what fades so focus rings are at full strength. Failed parts follow error (career-questions)."
+  - id: auto-undo-steps
+    name: "Undoing many automatically taken lines in steps"
+    trigger: "Undo all or Undo this pass over 50 lines, each completed step, Stop, a failure mid-way, or Go on"
+    moves: "The progress bar steps forward only when a batch of lines is undone, and stands still in between. Counts change at once. When stopped or failed mid-way, the status or alert fades in where progress stood and the bar stops at what was undone. Never plays waiting-yes or mo-meet at the end"
+    class: [mo-progress, mo-appear]
+    properties: [clip-path, opacity]
+    duration: quick
+    easing: "linear for the bar, fade for status"
+    less_motion: "The bar steps at once and status fades in 120 ms"
+    why: "Undoing up to a thousand lines takes a few seconds in clean transactions so stopping mid-way leaves nothing half undone. Automatic acceptance is never the owner's yes, so undoing or taking in again never joins halves or draws a tick."
+    build: "One progress element inside role=status; counts are announced per batch, never per line. Stop, Go on, and Take it in again stay outside what fades so focus rings are at full strength. Failures follow error (career-automatic)."
 
 never_moves:
   - "Text somebody is reading"
