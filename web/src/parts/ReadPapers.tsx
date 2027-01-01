@@ -7,7 +7,6 @@ import {
   useId,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
@@ -541,7 +540,7 @@ export function ReadPapers({
               <div className="tabs" role="group" aria-label="Paper lists">
                 <button
                   type="button"
-                  className="tab"
+                  className="tab mo-press"
                   aria-pressed={tab === "goes"}
                   onClick={() => switchTab("goes")}
                 >
@@ -549,7 +548,7 @@ export function ReadPapers({
                 </button>
                 <button
                   type="button"
-                  className="tab"
+                  className="tab mo-press"
                   aria-pressed={tab === "held"}
                   onClick={() => switchTab("held")}
                 >
@@ -557,7 +556,7 @@ export function ReadPapers({
                 </button>
                 <button
                   type="button"
-                  className="tab"
+                  className="tab mo-press"
                   aria-pressed={tab === "close"}
                   onClick={() => switchTab("close")}
                 >
@@ -566,7 +565,7 @@ export function ReadPapers({
                 {currentView.failed.length > 0 && (
                   <button
                     type="button"
-                    className="tab"
+                    className="tab mo-press"
                     aria-pressed={tab === "failed"}
                     onClick={() => switchTab("failed")}
                   >
@@ -651,7 +650,7 @@ function ReadingCard({
   onStop: (event?: MouseEvent<HTMLButtonElement>) => void;
   onOpenList: (tab: ListTab, trigger: HTMLElement | null) => void;
 }) {
-  const { done, all, currentNum, pct } = progressNumbers(view);
+  const { done, all, currentNum } = progressNumbers(view);
   const timeText =
     view.msPerPaper !== null
       ? readTimeLeft(view.msPerPaper * view.left)
@@ -729,10 +728,7 @@ function ReadingCard({
   );
 
   const renderProgress = () => (
-    <div className="gone">
-      <progress max={all} value={done} aria-labelledby="read-now" />
-      <i className="mo-progress" style={{ "--mo-done": `${pct}%` } as CSSProperties} aria-hidden="true" />
-    </div>
+    <progress className="gone" max={all} value={done} aria-labelledby="read-now" />
   );
 
   const renderActionError = () => {

@@ -6724,31 +6724,27 @@ html:has(.yu-axis) {
 }
 
 .rp .gone {
-  position: relative;
+  display: block;
+  width: 100%;
   height: 12px;
   margin: 14px 0 4px;
+  appearance: none;
   border: 1px solid var(--edge);
   border-radius: var(--radius-full);
   overflow: hidden;
   background: var(--paper);
 }
 
-.rp .gone progress {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
+.rp .gone::-webkit-progress-bar {
+  background: var(--paper);
 }
 
-.rp .gone i {
-  position: absolute;
-  inset: 0;
+.rp .gone::-webkit-progress-value {
   background: var(--twin-text);
 }
 
-.rp .now.still .gone i {
-  transition: none;
+.rp .gone::-moz-progress-bar {
+  background: var(--twin-text);
 }
 
 .rp .do1 {
@@ -6865,11 +6861,6 @@ html:has(.yu-axis) {
 .rp .under .tabs button {
   white-space: normal;
   padding: 6px 16px;
-  transition: transform var(--mo-touch) ease-out;
-}
-
-.rp .under .tabs button:active {
-  transform: scale(var(--mo-press));
 }
 
 .rp .under .tabs [aria-pressed="true"] {
@@ -7235,7 +7226,18 @@ html:has(.yu-axis) {
   .auto-reason {
     border-color: CanvasText;
   }
-  .rp .gone i {
+  .rp .gone {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+  .rp .gone::-webkit-progress-bar {
+    background: Canvas;
+  }
+  .rp .gone::-webkit-progress-value {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  .rp .gone::-moz-progress-bar {
     background: Highlight;
     forced-color-adjust: none;
   }
