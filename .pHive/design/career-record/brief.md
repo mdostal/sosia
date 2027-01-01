@@ -81,9 +81,9 @@ All **34/34** foreground/background and border pairs pass WCAG 2.2 AA in both li
 | Certificate not-on-file note (`--soft` on `--paper`) | 6.62 | 8.58 | 4.5 |
 | Split list selected row text (`--ink` on `--lift`) | 16.54 | 13.38 | 4.5 |
 | Split list selected row bar (`--ink` on `--lift`) | 16.54 | 13.38 | 3 |
-| Opened page source link (`--ink` on `--paper`) | 15.08 | 15.19 | 4.5 |
-| Opened page maroon edge (`--source` on `--paper`) | 15.08 | 15.19 | 3 |
-| Opened cert `Add it` link (`--twin-text` on `--paper`) | 8.10 | 10.34 | 4.5 |
+| Opened page source link (`--ink` on `--lift`) | 16.54 | 13.38 | 4.5 |
+| Opened page left edge (`--ink` on `--paper`) | 15.08 | 15.19 | 3 |
+| Opened cert `Add it` link (`--twin-text` on `--lift`) | 8.89 | 9.11 | 4.5 |
 | Copy of GigRadar banner text (`--ink` on `--lift`) | 16.54 | 13.38 | 4.5 |
 | Copy of GigRadar `Make it my own` link (`--twin-text` on `--lift`) | 8.89 | 9.11 | 4.5 |
 | Error alert heading (`--stopped` on `--stopped-pale`) | 6.11 | 7.86 | 4.5 |

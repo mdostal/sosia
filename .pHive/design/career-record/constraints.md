@@ -6,7 +6,7 @@
 ## Tokens & surfaces
 - Every colour, font, radius, spacing, and motion value comes strictly from `web/src/tokens.css` (zero bespoke hex codes or magic timing numbers).
 - Typography uses `Alegreya` (`--font-heading`) for headings, row/card titles, and giver group headers; `Alegreya Sans` (`--font-body`) with `lining-nums tabular-nums` for dates, counts, and source numbers.
-- Supports both `light` (`#f2f5f4` paper / `#ffffff` lift) and `dark` (`#0f1714` paper / `#17221d` lift) themes.
+- Supports both `light` (`#f2f5f4` paper / `#ffffff` lift) and `dark` (`#111917` paper / `#1b2522` lift) themes.
 
 ## Layout & breakpoint invariants
 - **Full table (`>= 1280 px`, no piece open):** Exact column sets — Jobs (6), Projects (6), Technologies (5), Certificates (7).
