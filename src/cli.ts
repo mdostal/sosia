@@ -366,7 +366,12 @@ async function main(): Promise<unknown> {
     const at = level ? { level } : {};
     if (what === "look") return lookAuto(home, level);
     if (what === "log") { const db = openTwin(home); try { return autoLog(db); } finally { db.close(); } }
-    if (what === "on" || what === "off") return setAuto(home, { enabled: what === "on", ...at });
+    if (what === "on") {
+      const settings = setAuto(home, { enabled: true, ...at });
+      const pass = await runAuto(home, at);
+      return { ...settings, pass };
+    }
+    if (what === "off") return setAuto(home, { enabled: false, ...at });
     if (what === "run") return runAuto(home, at);
     const id = values.line ?? values.pass;
     if ((what !== "undo" && what !== "again") || [values.line, values.pass, values.all].filter((one) => one !== undefined).length !== 1 || (id !== undefined && !/^[1-9]\d*$/.test(id))) throw new Error(usageFor("auto"));

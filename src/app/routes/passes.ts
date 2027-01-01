@@ -4,10 +4,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
-import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoSettings, AutoUndo } from "../../../web/src/api/passes.ts";
-import { AUTO_LEVELS, autoOverview, lookAuto, NotYetError, runAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
+import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoSetResult, AutoUndo } from "../../../web/src/api/passes.ts";
+import { answerAutoNotice, AUTO_LEVELS, autoOverview, lookAuto, NotYetError, runAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
 import { getMeta } from "../../home.ts";
-import { MirrorError } from "../../record.ts";
+import { DecisionError, MirrorError } from "../../record.ts";
 import { AppError, badRequest, decisionError, fail, json, openForRequest, readJson, withTwin } from "../http.ts";
 
 const POSITIVE = z.number().int().positive();
@@ -36,6 +36,7 @@ const AgainBody = z.union([
   z.object({ press: PRESS }).strict(),
   WhichBody,
 ]);
+const NoticeBody = z.object({ pass: POSITIVE }).strict();
 
 const defined = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
@@ -113,8 +114,17 @@ export async function passesRoute(
       const parsed = SetBody.safeParse(await readJson(req, 4096, "automatic acceptance"));
       if (!parsed.success) throw badRequest("Say enabled, level, or both.");
       assertNotMirror(opts.home);
-      const settings: AutoSettings = setAuto(opts.home, defined(parsed.data), openOpt);
-      return json(res, 200, settings);
+      const settings = setAuto(opts.home, defined(parsed.data), openOpt);
+      let result: AutoSetResult = settings;
+      if (parsed.data.enabled === true) {
+        try {
+          const pass = await runAuto(opts.home, { ...openOpt });
+          result = { ...settings, pass };
+        } catch (error) {
+          if (!(error instanceof DecisionError && error.message.includes("runs already"))) throw error;
+        }
+      }
+      return json(res, 200, result);
     }
 
     if (pathname === "/api/auto/run") {
@@ -148,6 +158,14 @@ export async function passesRoute(
         openOpt,
       );
       return json(res, 200, again);
+    }
+
+    if (pathname === "/api/auto/notice") {
+      const parsed = NoticeBody.safeParse(await readJson(req, 4096, "the notice"));
+      if (!parsed.success) throw badRequest("Name the pass of the notice.");
+      assertNotMirror(opts.home);
+      const answered = answerAutoNotice(opts.home, parsed.data.pass, openOpt);
+      return json(res, 200, answered);
     }
 
     return fail(res, 404, "not_found", "Nothing is here.");

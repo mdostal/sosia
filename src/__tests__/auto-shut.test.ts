@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { startServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
-import { autoLog, autoSettings, lookAuto, NotYetError, runAuto, setAuto, takeAgain, undoAuto } from "../auto-accept.ts";
+import { answerAutoNotice, autoLog, autoSettings, lookAuto, NotYetError, runAuto, setAuto, takeAgain, undoAuto } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
@@ -40,6 +40,7 @@ it("is shut, throws DecisionError('decided', 'Not yet...'), and nothing but its 
     () => undoAuto(home, { all: true }),
     () => takeAgain(home, { all: true }),
     async () => setAuto(home, { enabled: true }),
+    async () => answerAutoNotice(home, 1),
   ]) {
     let caught: unknown;
     try { await action(); } catch (error) { caught = error; }
@@ -77,6 +78,7 @@ it("still says what a pass would do, reads the setting as off even if stored on,
       totalInUse: 0,
       totalPasses: 0,
       offSince: null,
+      notice: null,
     });
   } finally {
     db.close();

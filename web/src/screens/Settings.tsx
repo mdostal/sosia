@@ -8,6 +8,7 @@
 // in to the claude command themselves, Sosia can start that command (ap-24);
 // it only asks whether it is signed in, and never sees how.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AutoSwitch } from "../parts/AutoSwitch.tsx";
 import { Desktop } from "../parts/Desktop.tsx";
 import { OtherDevices } from "../parts/OtherDevices.tsx";
 
@@ -53,7 +54,7 @@ function claudeSays(found: ModelAnswer["here"]["claude"]): string {
   return "Not found on this computer.";
 }
 
-export function Settings({ onSessionEnded, onGoneBack = () => {} }: { onSessionEnded: () => void; onGoneBack?: () => void }) {
+export function Settings({ section = null, onSessionEnded, onGoneBack = () => {} }: { section?: string | null; onSessionEnded: () => void; onGoneBack?: () => void }) {
   const [answer, setAnswer] = useState<ModelAnswer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked>(null);
@@ -186,6 +187,7 @@ export function Settings({ onSessionEnded, onGoneBack = () => {} }: { onSessionE
         </p>
       </section>
       <Updates ended={ended} />
+      <AutoSwitch focusNow={section === "automatic"} onSessionEnded={onSessionEnded} />
       <WayBack onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} />
       <AutomaticBackups onSessionEnded={onSessionEnded} />
       <BackUp onSessionEnded={onSessionEnded} />

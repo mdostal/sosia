@@ -15,7 +15,9 @@ import type {
   AutoLogPass,
   AutoLogSource,
   AutoLook,
+  AutoNoticeInfo,
   AutoPass,
+  AutoSetResult,
   AutoSettings,
   AutoUndo,
   AutoWhich,
@@ -97,7 +99,7 @@ import { headingAbove } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, type Tie, type TieEnd } from "./ties.ts";
 
 export { PASSES_OPEN };
-export type { AutoAgain, AutoLevel, AutoLog, AutoLogJob, AutoLogLine, AutoLogPass, AutoLogSource, AutoLook, AutoPass, AutoSettings, AutoUndo, AutoWhich, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
+export type { AutoAgain, AutoLevel, AutoLog, AutoLogJob, AutoLogLine, AutoLogPass, AutoLogSource, AutoLook, AutoNoticeInfo, AutoPass, AutoSetResult, AutoSettings, AutoUndo, AutoWhich, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
 
 export const AUTO_LEVELS = ["careful", "wide"] as const;
 /** Goes up when the rules below change, so the log says by which ones a line came in. */
@@ -122,13 +124,19 @@ const mustBeOpen = (open?: boolean): void => {
 };
 
 /**
- * The switch and level for automatic passes. While passes are shut, the setting always reads off
- * (even if an older twin wrote `auto_enabled` before passes were shut).
+ * The switch and level for automatic passes. While passes are shut, the setting always reads off.
+ * When open, an old literal `"on"` or `"off"` stored while passes were shut is read as not chosen
+ * (defaulting to on at `careful`); an explicit `"0"` stays off forever, including across upgrades.
  */
-export const autoSettings = (db: DatabaseSync, opts: { open?: boolean } = {}): AutoSettings =>
-  !isOpen(opts.open)
-    ? { enabled: false, level: "careful" }
-    : { enabled: getMeta(db, "auto_enabled") !== "0", level: getMeta(db, "auto_level") === "wide" ? "wide" : "careful" };
+export const autoSettings = (db: DatabaseSync, opts: { open?: boolean } = {}): AutoSettings => {
+  if (!isOpen(opts.open)) return { enabled: false, level: "careful" };
+  const raw = getMeta(db, "auto_enabled");
+  if (raw === "on" || raw === "off") return { enabled: true, level: "careful" };
+  return {
+    enabled: raw !== "0",
+    level: getMeta(db, "auto_level") === "wide" ? "wide" : "careful",
+  };
+};
 
 export function setAuto(home: string, input: Partial<AutoSettings>, opts: { open?: boolean; now?: string } = {}): AutoSettings {
   mustBeOpen(opts.open);
@@ -136,9 +144,44 @@ export function setAuto(home: string, input: Partial<AutoSettings>, opts: { open
     if (input.enabled !== undefined) {
       setMeta(db, "auto_enabled", input.enabled ? "1" : "0");
       setMeta(db, "auto_off_since", input.enabled ? "" : (opts.now ?? new Date().toISOString()));
+    } else {
+      const raw = getMeta(db, "auto_enabled");
+      if (raw === "on" || raw === "off") setMeta(db, "auto_enabled", "1");
     }
     if (input.level !== undefined) setMeta(db, "auto_level", input.level);
     return autoSettings(db, opts);
+  });
+}
+
+/** First-time Home notice for the first finished pass that took in lines, until answered. */
+export function autoNotice(db: DatabaseSync, opts: { open?: boolean } = {}): AutoNoticeInfo | null {
+  if (!isOpen(opts.open)) return null;
+  if (getMeta(db, "mode") === "mirror") return null;
+  if (!hasTable(db, "auto_passes")) return null;
+  const first = db
+    .prepare(
+      `SELECT id, accepted_count AS taken
+       FROM auto_passes
+       WHERE status != 'running' AND accepted_count > 0
+       ORDER BY id ASC
+       LIMIT 1`,
+    )
+    .get() as { id: number; taken: number } | undefined;
+  if (!first) return null;
+  const passId = Number(first.id);
+  const answered = Number(getMeta(db, "auto_notice_answered") ?? "0");
+  if (Number.isFinite(answered) && answered >= passId) return null;
+  return { pass: passId, taken: Number(first.taken) };
+}
+
+/** Records that the owner answered the Home notice for `pass`, so it does not come back for that pass. */
+export function answerAutoNotice(home: string, pass: number, opts: { open?: boolean } = {}): { ok: true; pass: number } {
+  mustBeOpen(opts.open);
+  return write(home, (db) => {
+    const prev = Number(getMeta(db, "auto_notice_answered") ?? "0");
+    const next = Number.isFinite(prev) && prev > pass ? prev : pass;
+    setMeta(db, "auto_notice_answered", String(next));
+    return { ok: true, pass };
   });
 }
 
@@ -3416,6 +3459,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
   const holds = sourceHolds(db);
   const rawOffSince = open && !settings.enabled ? getMeta(db, "auto_off_since") : null;
   const offSince = rawOffSince && rawOffSince.trim() ? rawOffSince.trim() : null;
+  const notice = autoNotice(db, opts);
 
   if (!hasTable(db, "auto_passes") || !hasTable(db, "auto_accepts")) {
     const disputedCount = countDisputedWaiting(db, holds);
@@ -3430,6 +3474,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
       totalInUse: 0,
       totalPasses: 0,
       offSince,
+      notice,
     };
   }
 
@@ -3438,7 +3483,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
       `SELECT
          (SELECT count(*) FROM auto_accepts) AS totalLines,
          (SELECT count(*) FROM auto_accepts WHERE state = 'active') AS totalInUse,
-         (SELECT count(*) FROM auto_passes) AS totalPasses`,
+         (SELECT count(*) FROM auto_passes p WHERE EXISTS (SELECT 1 FROM auto_accepts a WHERE a.pass_id = p.id)) AS totalPasses`,
     )
     .get() as { totalLines: number; totalInUse: number; totalPasses: number };
 
@@ -3446,7 +3491,9 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
     .prepare(
       `SELECT id, started_at AS startedAt, finished_at AS finishedAt, level, rule_version AS ruleVersion, accepted_count AS accepted, status,
       (SELECT count(*) FROM auto_accepts a WHERE a.pass_id = p.id AND a.state = 'active') AS inUse
-      FROM auto_passes p ORDER BY id DESC LIMIT ?`,
+      FROM auto_passes p
+      WHERE EXISTS (SELECT 1 FROM auto_accepts a WHERE a.pass_id = p.id)
+      ORDER BY id DESC LIMIT ?`,
     )
     .all(passesLimit) as Array<Omit<AutoLogPass, "jobs">>;
 
@@ -3463,6 +3510,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
       totalInUse: Number(totals.totalInUse),
       totalPasses: Number(totals.totalPasses),
       offSince,
+      notice,
     };
   }
 
@@ -3692,6 +3740,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
     totalInUse: Number(totals.totalInUse),
     totalPasses: Number(totals.totalPasses),
     offSince,
+    notice,
   };
 }
 

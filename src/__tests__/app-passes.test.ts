@@ -113,6 +113,7 @@ describe("automatic acceptance routes while shut", () => {
       ["/api/auto/run", {}],
       ["/api/auto/undo", { all: true }],
       ["/api/auto/again", { pass: 1 }],
+      ["/api/auto/notice", { pass: 1 }],
     ] as const) {
       const res = await app.here("POST", route, { key: app.key, body });
       expect(res.status, route).toBe(409);
@@ -140,6 +141,7 @@ describe("automatic acceptance routes while shut", () => {
       totalInUse: 0,
       totalPasses: 0,
       offSince: null,
+      notice: null,
     });
     expect(JSON.stringify(res.json).toLowerCase()).not.toContain("round");
     expect(fs.readFileSync(twinDbPath(app.home)).equals(before)).toBe(true);
@@ -152,7 +154,7 @@ describe("automatic acceptance routes while shut", () => {
   });
 });
 
-describe("all six automatic acceptance routes: the five route cases", () => {
+describe("all seven automatic acceptance routes: the five route cases", () => {
   const ALL_ROUTES = [
     ["GET", "/api/auto", undefined],
     ["POST", "/api/auto/look", {}],
@@ -160,6 +162,7 @@ describe("all six automatic acceptance routes: the five route cases", () => {
     ["POST", "/api/auto/run", {}],
     ["POST", "/api/auto/undo", { all: true }],
     ["POST", "/api/auto/again", { pass: 1 }],
+    ["POST", "/api/auto/notice", { pass: 1 }],
   ] as const;
 
   it("returns 401 with no key on every route", async () => {
@@ -774,5 +777,41 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     const res = await app.here("GET", "/api/auto", { key: app.key });
     expect(res.status).toBe(200);
     expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("runs a pass when turned on via POST /api/auto/set, keeps lines when turned off, and persists notice answers (rt-28b)", async () => {
+    const app = await started({ passesOpen: true });
+
+    // Turning off before any pass keeps passes at 0 and records offSince.
+    const off1 = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: false } });
+    expect(off1.status).toBe(200);
+    expect(off1.json).toEqual({ enabled: false, level: "careful" });
+    expect((await app.here("GET", "/api/auto", { key: app.key })).json.totalPasses).toBe(0);
+
+    // Turning back on runs one pass and takes the seeded multi-source role.
+    const on = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: true } });
+    expect(on.status).toBe(200);
+    expect(on.json.enabled).toBe(true);
+    expect(on.json.pass).toMatchObject({ pass: 1, taken: 1, stopped: false });
+
+    // Home notice appears with pass 1 and taken 1.
+    const afterOn = await app.here("GET", "/api/auto", { key: app.key });
+    expect(afterOn.json.notice).toEqual({ pass: 1, taken: 1 });
+    expect(afterOn.json.totalInUse).toBe(1);
+
+    // Turning off again keeps the taken-in line and sets offSince.
+    const off2 = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: false } });
+    expect(off2.status).toBe(200);
+    const afterOff = await app.here("GET", "/api/auto", { key: app.key });
+    expect(afterOff.json.totalInUse).toBe(1);
+    expect(afterOff.json.offSince).toBeTruthy();
+
+    // Answering the notice clears it and keeps it gone; bad body returns 400.
+    const bad = await app.here("POST", "/api/auto/notice", { key: app.key, body: { pass: 0 } });
+    expect(bad.status).toBe(400);
+    const answered = await app.here("POST", "/api/auto/notice", { key: app.key, body: { pass: 1 } });
+    expect(answered.status).toBe(200);
+    expect(answered.json).toEqual({ ok: true, pass: 1 });
+    expect((await app.here("GET", "/api/auto", { key: app.key })).json.notice).toBeNull();
   });
 });

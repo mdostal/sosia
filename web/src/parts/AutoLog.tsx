@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send } from "../api.ts";
 import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLogPass, AutoUndo, LeftLine, LeftOut } from "../api/passes.ts";
+import { settingsAutomaticHref } from "../route.ts";
 import { MarkKey, SureMark } from "./Marks.tsx";
 import { AUTO_LOG_WORDS } from "./states.ts";
 import { day } from "./Turns.tsx";
@@ -889,7 +890,7 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
           <p className="soft">{AUTO_LOG_WORDS.emptySub}</p>
           {!mirror && (
             <p className="auto-empty-act">
-              <a className="btn mo-press" href="#/settings">
+              <a className="btn mo-press" href={settingsAutomaticHref()}>
                 {AUTO_LOG_WORDS.settingsFullLink}
               </a>
             </p>
@@ -1025,7 +1026,7 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
         </div>
         {!mirror && (
           <div className="auto-top-acts">
-            <a className="lk" href="#/settings">
+            <a className="lk" href={settingsAutomaticHref()}>
               {AUTO_LOG_WORDS.settingsLink}
             </a>
             {allUndone ? (
@@ -1066,7 +1067,7 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
               <button type="button" className="btn mo-press" disabled={busy} onClick={() => void turnOn()}>
                 {AUTO_LOG_WORDS.turnOn}
               </button>
-              <a className="lk" href="#/settings">
+              <a className="lk" href={settingsAutomaticHref()}>
                 {AUTO_LOG_WORDS.settingsLink}
               </a>
             </div>

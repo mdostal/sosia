@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
-  const [path = "", query = ""] = hash.replace(/^#/, "").split(/\?(.*)/s);
+  const stripped = hash.replace(/^#/, "");
+  const [beforeAnchor = "", anchor = ""] = stripped.split(/#(.*)/s);
+  const [path = "", query = ""] = beforeAnchor.split(/\?(.*)/s);
   const params = new URLSearchParams(query);
   if (path === "/record") return { screen: "record", open: params.get("open"), view: params.get("view"), sort: params.get("sort"), only: params.get("only") };
   if (path === "/talk") return { screen: "talk", ask: params.get("ask") };
@@ -27,7 +29,10 @@ export function readRoute(hash: string = location.hash): Route {
     };
   }
   if (path === "/voice") return { screen: "voice" };
-  if (path === "/settings") return { screen: "settings" };
+  if (path === "/settings") {
+    const section = anchor || params.get("section");
+    return section ? { screen: "settings", section } : { screen: "settings" };
+  }
   if (path === "/sides") return { screen: "sides" };
   if (path === "/seen") return { screen: "seen" };
   if (path === "/public") return { screen: "public" };
@@ -69,6 +74,8 @@ export const timelineHref = (link: string): string => `#/timeline?at=${encodeURI
 export const waitingCardHref = (suggestionId: number): string => `#/waiting?card=s${suggestionId}`;
 /** The address that opens Waiting on the "Taken in automatically" log tab (rt-28a). */
 export const waitingAutoHref = (): string => "#/waiting?tab=auto";
+/** The address that opens Settings directly at the automatic acceptance section (rt-28b). */
+export const settingsAutomaticHref = (): string => "#/settings#automatic";
 
 export function useRoute(): Route {
   const [route, setRoute] = useState<Route>(() => readRoute());

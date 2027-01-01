@@ -324,6 +324,101 @@ export const AUTO_LOG_WORDS = {
     `${name}, ${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}, ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
 };
 
+// ---- Automatic acceptance switch in Settings (#automatic) and first-time Home notice (rt-28b, Brief D).
+// Always says "pass" / "passes", never "round". None of it counts as the owner's yes.
+
+export const AUTO_SWITCH_WORDS = {
+  heading: "Take in automatically",
+  lead: "On by default at careful. When your sources agree, Sosia takes a line in without asking. None of it counts as your yes.",
+  onLabel: "Automatic acceptance is on",
+  offLabel: "Automatic acceptance is off",
+  onSub: "Runs a pass when turned on and after your papers are read.",
+  offSub: "Turn on to resume automatic passes.",
+  onWord: "On",
+  offWord: "Off",
+  offNote: "Off stops new ones. What was taken in stays; undo it in the list.",
+  offSince: (date: string): string => `Off since ${date}.`,
+  openList: "Open Taken in automatically",
+  radioGroupLabel: "How careful automatic acceptance should be",
+  inUse: "In use",
+  previewing: "Previewing",
+  defaultMark: " (default)",
+  carefulName: "Careful",
+  carefulSentence: "At least two sources agree, and none disagrees. Open dates stay open.",
+  wideName: "Wide",
+  wideSentence: "Also takes a line from one source when it names the employer, the role, and the years — still never anything disputed.",
+  wouldTake: (n: number): string => `Would take ${n.toLocaleString("en")} ${n === 1 ? "line" : "lines"} now`,
+  wideMore: (n: number): string => `${n.toLocaleString("en")} more ${n === 1 ? "line" : "lines"} than careful`,
+  examplesHeading: "Three examples from your papers",
+  examplesFewHeading: "Examples from your papers",
+  noExamples: "No waiting lines would be taken in right now.",
+  wideConfirmHeading: "Switch to wide?",
+  wideConfirmBody: (more: number, wideTotal: number, carefulTotal: number): string =>
+    `Wide would take ${more.toLocaleString("en")} more ${more === 1 ? "line" : "lines"} now (${wideTotal.toLocaleString("en")} total, up from ${carefulTotal.toLocaleString("en")} at careful). Nothing has been taken in at wide yet.`,
+  stayCareful: "Stay on careful",
+  useWideAndRun: "Use wide and run a pass",
+  turnedOn: (level: string, taken?: number): string =>
+    taken === undefined
+      ? `Turned on at ${level}.`
+      : taken === 0
+        ? `Turned on at ${level}. Ran a pass; nothing new to take in.`
+        : `Turned on at ${level}. Ran a pass: ${taken.toLocaleString("en")} ${taken === 1 ? "line" : "lines"} taken in.`,
+  carefulSaved: "Saved: careful. New passes will only take lines where at least two sources agree.",
+  stayedCareful: "Stayed on careful. Nothing new was taken in.",
+  wideSaved: (taken: number): string =>
+    taken === 0
+      ? "Saved: wide. Ran a pass; nothing new to take in."
+      : `Saved: wide. Ran a pass: ${taken.toLocaleString("en")} ${taken === 1 ? "line" : "lines"} taken in.`,
+  copyBanner:
+    "It is a copy of what GigRadar holds. Nothing is taken in automatically here; turning automatic acceptance on or off waits until your twin holds its own records.",
+  copySub: "Below is what careful and wide cover.",
+  saveFailedTitle: "Sosia could not save this setting just now.",
+  saveFailedBody: "Nothing was changed. The switch stays as before.",
+  loadFailedTitle: "Sosia could not look at what a pass would take just now.",
+  loadFailedBody: "Nothing was changed.",
+  tryAgain: "Try again",
+  loading: "Looking at what a pass would take…",
+  footNote: "Examples skip held papers. Disputed lines are never taken in automatically.",
+  seeTakenIn: "See what was taken in",
+};
+
+export const AUTO_NOTICE_WORDS = {
+  lead: (n: number): string =>
+    `${n.toLocaleString("en")} ${n === 1 ? "line was" : "lines were"} taken in automatically`,
+  rest: ", because your sources agree. None of it counts as your yes.",
+  look: "Look",
+  undoAll: "Undo all",
+  turnOff: "Turn off",
+  close: "Close",
+  closeLabel: "Close notice",
+  undoAskHeading: (n: number): string => `Undo all ${n.toLocaleString("en")} ${n === 1 ? "line" : "lines"}?`,
+  undoAskBody:
+    "Lines you confirmed yourself since then stay on file. Everything else goes back to waiting, and you can take it in again in Waiting.",
+  cancel: "Cancel",
+  undoConfirm: (n: number): string => `Undo all ${n.toLocaleString("en")}`,
+  undoingHeading: (done: number, total: number): string =>
+    `Undoing ${done.toLocaleString("en")} of ${total.toLocaleString("en")}…`,
+  undoingBody: "Running in steps of 50. Lines you worked on stay as you left them.",
+  undoDoneHeading: (undone: number): string =>
+    `${undone.toLocaleString("en")} ${undone === 1 ? "line" : "lines"} undone`,
+  wentBack: (undone: number): string =>
+    `${undone.toLocaleString("en")} ${undone === 1 ? "line" : "lines"} went back to waiting.`,
+  stayedNone: "0 stayed.",
+  stayedSome: (kept: number, why: string): string =>
+    `${kept.toLocaleString("en")} stayed because ${why}.`,
+  takeAgain: "Take it in again",
+  openList: "Open list",
+  takenAgainNote: (taken: number): string =>
+    `${taken.toLocaleString("en")} ${taken === 1 ? "line" : "lines"} taken in again.`,
+  turnedOffHeading: "Automatic acceptance is off",
+  turnedOffBody: "Off stops new ones. What was taken in stays; undo it in the list.",
+  openAuto: "Open Taken in automatically",
+  settings: "Settings",
+  failedTitle: "Sosia could not finish that just now.",
+  failedBody: "Nothing was changed.",
+  tryAgain: "Try again",
+};
+
 // ---- Reading all papers (rt-74, .pHive/design/career-reading/brief.md).
 // One words module for Add (Read my papers) and Home (the one line).
 

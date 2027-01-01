@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
-import { closeStoppedPasses, PASSES_OPEN, runAuto, undoAuto } from "../auto-accept.ts";
+import { closeStoppedPasses, PASSES_OPEN, runAuto, setAuto, undoAuto } from "../auto-accept.ts";
 import { LEFT_OUT, makeBackup, readBackupList } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { makeOwnTwin } from "../first-run.ts";
@@ -530,6 +530,41 @@ describe("reading all papers in the server (rt-73)", () => {
 
     const passes = withDb((db) => db.prepare("SELECT COUNT(*) AS n FROM auto_passes").get() as { n: number });
     expect(passes.n).toBe(0);
+  });
+
+  it("runs a follow-on pass when reading finishes and automatic acceptance is on, and skips when turned off (rt-28b)", async () => {
+    for (const label of ["one", "two"]) {
+      const text = `Nadia Voss served as Dock Master at Gullwing Ferries (${label}).`;
+      const docId = addPaper(`dock-${label}.txt`, text);
+      suggest(home, {
+        source: `sosia:document/${docId}`,
+        change: { do: "fact", kind: "role", name: "Dock Master", employer: "Gullwing Ferries" },
+        passage: text,
+      });
+    }
+
+    // Off: reading finishes cleanly, no pass runs.
+    setAuto(home, { enabled: false }, { open: true });
+    startReading(home, fakeModel([emptyAnswer, emptyAnswer]), {
+      runPass: (h, o) => runAuto(h, { open: true, ...(o?.stop ? { stop: o.stop } : {}) }),
+    });
+    const doneOff = await waitForReading(home);
+    expect(doneOff.state).toBe("done");
+    expect((withDb((db) => db.prepare("SELECT COUNT(*) AS n FROM auto_passes").get()) as { n: number }).n).toBe(0);
+
+    // On: a new paper finishes reading and the follow-on pass runs and takes the eligible line.
+    addPaper("dock-three.txt", "Nadia Voss kept harbour logs at Gullwing Ferries.");
+    setAuto(home, { enabled: true }, { open: true });
+    startReading(home, fakeModel([emptyAnswer]), {
+      runPass: (h, o) => runAuto(h, { open: true, ...(o?.stop ? { stop: o.stop } : {}) }),
+    });
+    const doneOn = await waitForReading(home);
+    expect(doneOn.state).toBe("done");
+    const passes = withDb((db) => db.prepare("SELECT accepted_count AS taken, status FROM auto_passes ORDER BY id").all()) as Array<{
+      taken: number;
+      status: string;
+    }>;
+    expect(passes).toEqual([{ taken: 1, status: "done" }]);
   });
 
   it("AC9: reading.json holds no paper name or word, and no backup includes reading.json or .reading.lock", async () => {
