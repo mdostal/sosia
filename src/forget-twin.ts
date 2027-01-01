@@ -322,6 +322,7 @@ function forgetUndone(db: DatabaseSync, p: Plan): void {
 function forgetAnswers(db: DatabaseSync, p: Plan): void {
   if (!hasTable(db, "question_answers")) return;
   const goneNodes = new Set(p.nodesGone.map((node) => node.id));
+  const weakerNodes = new Set(p.weaker.map((node) => node.id));
   const gone = new Set([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`), ...p.suggestions.map((id) => `s${id}`)]);
   const going = new Set(p.suggestions), rewritten = new Set(p.retainedSuggestions.map((row) => row.id));
   const undoTouched = (raw: string | null): boolean => {
@@ -331,6 +332,7 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
         factId?: number;
         invalidatedFactId?: number;
         stayId?: number;
+        renamed?: boolean;
         oldNameFrom?: number | null;
         waitingIds?: number[];
         refusedIds?: number[];
@@ -338,6 +340,7 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
         setAsideIds?: number[];
       };
       if (undo.factId !== undefined && goneNodes.has(undo.factId)) return true;
+      if (undo.factId !== undefined && undo.renamed === true && undo.oldNameFrom == null && weakerNodes.has(undo.factId)) return true;
       if (undo.invalidatedFactId !== undefined && goneNodes.has(undo.invalidatedFactId)) return true;
       if (undo.stayId !== undefined && goneNodes.has(undo.stayId)) return true;
       if (undo.oldNameFrom !== undefined && undo.oldNameFrom !== null && (going.has(undo.oldNameFrom) || rewritten.has(undo.oldNameFrom))) return true;

@@ -859,3 +859,23 @@ In the window, `web/src/parts/Page.tsx` provides the reusable page-with-margin l
 ### The rich made-up career
 
 `src/demo-career.ts` (`richCareer()`) deterministically builds a 17-year (2009–2026), 100-paper made-up career for Marlo Quill across five invented employers (six jobs, including two stays at Larkspur Maps), 34 technologies, 14 projects, six certificates from three givers (two versions of one and one with a dedicated certificate paper), eight tailored versions of one resume sharing 0.6–0.9 of their five-word runs (one family under `familiesOf`), a six-part LinkedIn export, a five-page website folder, two held papers (one health by its words rather than filename, one about somebody else), one hostile paper (orders to tie names, hidden HTML, and a fake `>>>` fence), and fixed JSON model answers for every paper, with Ledgerline tied at Gullwing Ferries by two distinct sources and at Moorhen Press by one (D9, D44, D54, D84). `RICH_CAREER_TABLE` at the top of `src/demo-career.ts` records the expected counts (jobs, technologies, multi-source ties, and expected card questions) for tests and the release (d) check, and `RICH_CAREER_NAMES` lists every invented name in one place. `makeDemo({ home, career: "rich" })` in `src/demo.ts` installs the rich career's 100 papers into an `own` twin while leaving the plain demo and `career: true` byte for byte unchanged.
+
+### The certificate itself, and its version
+
+`src/certificates.ts` adds `isPaperOf`, `paperOf`, `versionIn`, and `versionsApart` without changing format 10, `certificateKey`, or certificate date rules (D29, D71). `isPaperOf` decides whether a document is the certificate paper itself, reading owner names with the same folding as `src/recordings.ts`; `paperOf(db, factId)` walks active document evidence through `sourceHolds`/`evidenceHolds` and returns `sosia:document/N`, `"held"` (revealing neither name nor link), or `null`. `versionIn` extracts only an explicit version marker (`v5`, `version 4.2`) or a conservative trailing version number (`"5"` in `"Harbour safety 5"`), leaving levels (`"Rigging Level 2"`), years (`"Safety course 2014"`), Roman numerals, exams, standards, and course codes untouched (`null`). `sameCertificate` keeps versions apart by default (so `suggest` never merges or renames them silently) and joins compatible versions only via `versionsApart` on job cards (`src/career-cards.ts`), where the `version` question in `src/card-questions.ts` lets the owner pick the version and rename the certificate on file.
+
+| Document | `isPaperOf` / `paperOf` |
+| --- | --- |
+| Uploaded file marked `readAsCertificate` (unless explicitly made out to someone else) | Paper itself (`true` / `sosia:document/N`) |
+| Document naming the owner, the giver and this certificate, and no other certificate | Paper itself (`true` / `sosia:document/N`) |
+| Resume, CV, LinkedIn export, or list naming another certificate | Not the paper (`false` / `null`) |
+| Certificate made out to another person, or missing owner/giver | Not the owner's paper (`false` / `null`) |
+| Matching certificate paper that is held (by owner or by words) | `"held"` (no name, no link) |
+
+| Two certificate entries | Result on a card |
+| --- | --- |
+| Same credential number (even with different case or punctuation in the name) | One certificate |
+| Different credential numbers, or different dates with no number | Two certificates |
+| Names differing only in a version (`versionsApart`), with no differing number or date | One card line with `"Which version?"` (answer renames) |
+| Names differing in a version with a differing number or date | Two certificates, no question |
+| Levels (`Rigging Level 2` / `3`), years (`2014` / `2019`), Roman numerals, exams, or course codes | Two certificates, no question |

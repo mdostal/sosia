@@ -35,7 +35,7 @@ import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
 import { checkPaperIn } from "./paper-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import { endsNamed } from "./tie-heading.ts";
-import { endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
+import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 import { followHolds } from "./writing-holds.ts";
@@ -1038,7 +1038,11 @@ export function acceptTie(
   let far: ReturnType<typeof endOnFile>;
   if (opts.farId !== undefined) {
     const picked = facts.byId.get(opts.farId)?.[0]?.row;
-    far = picked && !picked.invalidated_at && picked.kind === tie.to.kind ? picked : "none";
+    if (picked && !picked.invalidated_at && picked.kind === tie.to.kind) {
+      far = tie.to.kind === "certification" ? (certRowMatchesTieEnd(picked, tie.to, { versions: true }) ? picked : "none") : picked;
+    } else {
+      far = "none";
+    }
   } else {
     far = endOnFile(tie.to, facts);
   }
