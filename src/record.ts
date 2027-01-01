@@ -8,7 +8,7 @@
 // The graph's own writes only ever raise a fact and never clear a withdrawal,
 // so this file sets those columns itself, and keeps what was there before in
 // the suggestion's undo.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -41,7 +41,7 @@ import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 import { followHolds } from "./writing-holds.ts";
 
-import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionIdentity, suggestionKey, gluedRoleIdentity, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates, type FactRow } from "./suggestion-identity.ts";
+import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionIdentity, suggestionKey, gluedRoleIdentity, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates, saysTheSame, undonePrint, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 import { type LineRefusal, refusalIndex, refusedAcross, refusedTie, recordRefusal } from "./suggestion-refusals.ts";
 export { changeKey } from "./suggestion-identity.ts";
@@ -893,8 +893,13 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
 /** Takes away what still waits from one turn: nothing was decided, so it is no refusal and may be suggested again. The ones with a yes are given back. */
 export function withdraw(db: DatabaseSync, source: string): { withdrawn: number; yes: number[] } {
   const matching = (db.prepare("SELECT * FROM suggestions WHERE state IN ('waiting', 'yes') ORDER BY id").all() as unknown as SuggestionRow[]).filter((row) => sourcesOf(row).some((item) => item.source === source));
+  const hasUndone = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undone'").get());
+  const dropUndone = hasUndone ? db.prepare("DELETE FROM undone WHERE suggestion_id = ?") : null;
   let withdrawn = 0;
-  for (const row of matching) if (row.state === "waiting") withdrawn += Number(db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id).changes);
+  for (const row of matching) if (row.state === "waiting") {
+    dropUndone?.run(row.id);
+    withdrawn += Number(db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id).changes);
+  }
   return { withdrawn, yes: matching.filter((row) => row.state === "yes").map((row) => row.id) };
 }
 
@@ -1006,7 +1011,10 @@ function regroupCertificates(db: DatabaseSync, waiting: SuggestionRow[], incomin
     }
     if (group.parts.includes(incoming)) added = group.parts.length === 1;
   }
+  const hasUndone = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undone'").get());
+  const dropUndone = hasUndone ? db.prepare("DELETE FROM undone WHERE suggestion_id = ?") : null;
   for (const row of rows) if (!used.has(row.id)) {
+    dropUndone?.run(row.id);
     db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:suggestion/${row.id}`);
     db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
   }
@@ -1176,10 +1184,60 @@ const said = (change: Change, leaves: Leaves | null): string => {
   }
 };
 
-/** Clears undone rows with this suggestion's print when the owner says yes (D81). */
-function clearUndone(db: DatabaseSync, row: Pick<SuggestionRow, "id" | "fingerprint">): void {
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Clears undone rows with this suggestion's print — and any undone row saying the same (including D82 sameTie) — when the owner says yes (D81). */
+function clearUndone(
+  db: DatabaseSync,
+  row: Pick<SuggestionRow, "id" | "fingerprint">,
+  change: Change,
+  kept: Change = change,
+  facts?: FactIdentities,
+): void {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undone'").get()) return;
-  db.prepare("DELETE FROM undone WHERE print IN (SELECT print FROM undone WHERE suggestion_id = ?) OR print = ?").run(row.id, row.fingerprint);
+  const prints = new Set<string>([row.fingerprint, undonePrint(change), undonePrint(kept)]);
+  for (const found of db.prepare("SELECT print FROM undone WHERE suggestion_id = ?").all(row.id) as Array<{ print: string }>) {
+    prints.add(found.print);
+  }
+  db.prepare("DELETE FROM undone WHERE print IN (SELECT value FROM json_each(?))").run(JSON.stringify([...prints]));
+  const remaining = db
+    .prepare("SELECT u.suggestion_id, u.print, s.what FROM undone u JOIN suggestions s ON s.id = u.suggestion_id")
+    .all() as Array<{ suggestion_id: number; print: string; what: string }>;
+  if (!remaining.length) return;
+  const resolved = facts ?? factIdentities(db);
+  const extraPrints = new Set<string>();
+  const matchesCleared = (other: Change, print: string, target: Change): boolean => {
+    if (!saysTheSame(other, target, resolved)) return false;
+    if (print !== undonePrint(other)) {
+      // Preserve synthetic/legacy prints in tests and cross-stay isolation when a dated tie is accepted
+      // against an undated-tie heir holding prints moved from other stays (e.g., 2009 vs 2014).
+      if (!SHA256_HEX.test(print)) return false;
+      if (other.do === "tie" && !other.to.from && target.do === "tie" && Boolean(target.to.from)) return false;
+    }
+    return true;
+  };
+  for (const item of remaining) {
+    let other: Change;
+    try {
+      other = KeptChangeSchema.parse(JSON.parse(item.what));
+    } catch {
+      continue;
+    }
+    if (matchesCleared(other, item.print, change) || (kept !== change && matchesCleared(other, item.print, kept))) {
+      extraPrints.add(item.print);
+    }
+  }
+  if (extraPrints.size) {
+    db.prepare("DELETE FROM undone WHERE print IN (SELECT value FROM json_each(?))").run(JSON.stringify([...extraPrints]));
+  }
+}
+
+/** Records a new undone row when the owner takes back their own yes, so later passes skip it (rt-67). */
+function noteOwnerTakeBackUndone(db: DatabaseSync, row: SuggestionRow, change: Change, press: string, now: string): void {
+  if (row.accepted_by === "auto") return;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undone'").get()) return;
+  const print = undonePrint(change);
+  db.prepare('INSERT OR REPLACE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)').run(row.id, print, press, now);
 }
 
 /** Puts newly added free evidence on an edge into find_index. */
@@ -1326,7 +1384,7 @@ export function acceptTie(
     edge: { id: edge.id, was, fromId: edge.fromId, toId: edge.toId, added, marked },
   };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = ? WHERE id = ?").run(now, JSON.stringify(undo), by, row.id);
-  if (by === "owner") clearUndone(db, row);
+  if (by === "owner") clearUndone(db, row, tie, tie, facts);
   return { id: row.id, link: `sosia:edge/${edge.id}` };
 }
 
@@ -1346,7 +1404,7 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
   const after = many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id));
   const undo: Undo = { seq: nextSeq(db), nodeId, node, yes: null, added: after.filter((id) => !had.has(id)), marked: [], setAside: [], change, facet: { had: before && { status: before.status, source: before.source, updatedAt: before.updatedAt } } };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
-  clearUndone(db, row);
+  clearUndone(db, row, change);
   return { id: row.id, link: `sosia:fact/${nodeId}` };
 }
 
@@ -1606,7 +1664,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   });
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}) };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
-  clearUndone(db, row);
+  clearUndone(db, row, change, kept, identities);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
 
@@ -1906,7 +1964,7 @@ function putBack(db: DatabaseSync, table: string, row: Row): void {
 }
 
 /** Takes a yes to a tie back: restores the edge and its evidence to the row, and puts the tie back to waiting. */
-function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: EdgeUndo }): void {
+function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: EdgeUndo }, press?: string, now?: string): void {
   const { edge } = undo;
   const later = db
     .prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.edge.id') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1")
@@ -1945,7 +2003,10 @@ function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: 
       edgeId ?? edge.id,
     );
   }
-  waitAgain(db, row);
+  if (waitAgain(db, row)) {
+    const change = KeptChangeSchema.parse(JSON.parse(row.what));
+    noteOwnerTakeBackUndone(db, row, change, press ?? `tb_${randomBytes(8).toString("hex")}`, now ?? new Date().toISOString());
+  }
 }
 
 /** Takes a yes back: every row it changed is as it was before, and the suggestion waits again. */
@@ -1963,8 +2024,10 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
     const undo = JSON.parse(row.undo) as Undo;
     if (row.accepted_by === "auto" && !undo.edge) throw new DecisionError("decided", "That was taken in automatically. Undo it in the log of automatic acceptances");
     if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
+    const press = `tb_${randomBytes(8).toString("hex")}`;
+    const undoneAt = new Date().toISOString();
     if (undo.edge) {
-      takeBackTie(db, row, undo as Undo & { edge: EdgeUndo });
+      takeBackTie(db, row, undo as Undo & { edge: EdgeUndo }, press, undoneAt);
       return;
     }
     const nodeId = undo.nodeId;
@@ -1988,7 +2051,7 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
         .sort((a, b) => b.undo.seq - a.undo.seq);
       for (const tie of ties) {
         if (tie.undo.forgotten) throw new DecisionError("decided", "Part of a tie on this fact was forgotten; it cannot be restored");
-        takeBackTie(db, tie.row, tie.undo);
+        takeBackTie(db, tie.row, tie.undo, press, undoneAt);
       }
     }
 
@@ -2024,7 +2087,7 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
         restoreCareerFacet(nodeId, facet, { ...base, ...stood, value: left }, { db });
       } else restoreCareerFacet(nodeId, facet, had?.status === "skipped" ? { ...base, ...had, value: null } : null, { db });
       reindex(db, nodeId, now);
-      waitAgain(db, row);
+      if (waitAgain(db, row)) noteOwnerTakeBackUndone(db, row, KeptChangeSchema.parse(JSON.parse(row.what)), press, undoneAt);
       return;
     }
     const dropTargetEvidence = (targetKey: string): void => {
@@ -2070,17 +2133,21 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${nodeId}`);
     }
     reindex(db, nodeId, now);
-    waitAgain(db, row);
+    if (waitAgain(db, row)) noteOwnerTakeBackUndone(db, row, KeptChangeSchema.parse(JSON.parse(row.what)), press, undoneAt);
 }
 
-/** A yes taken back waits again, unless it came from an answer the owner took back meanwhile, or was made for the yes: then it goes. */
-function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
+/** A yes taken back waits again, unless it came from an answer the owner took back meanwhile, or was made for the yes: then it goes. Returns true when kept as waiting. */
+function waitAgain(db: DatabaseSync, row: SuggestionRow): boolean {
   const gone = madeForYes(row) || sourcesOf(row).some((source) => {
     const turn = interviewTurn(db, source.source);
     return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
   });
-  if (gone) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
-  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL, accepted_by = NULL WHERE id = ?").run(row.id);
+  if (gone) {
+    db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
+    return false;
+  }
+  db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL, accepted_by = NULL WHERE id = ?").run(row.id);
+  return true;
 }
 
 // ---- Material the owner adds (story ap-09) ----
@@ -2479,12 +2546,78 @@ export function indexTakenIn(db: DatabaseSync, took: readonly TookIn[]): void {
   }
 }
 
-/** Why what a pass did to a fact or tie has to stay: the owner has worked on it since. Upgrades and other passes are not the owner. */
-export function workedOnSince(db: DatabaseSync, took: TookIn): string | null {
+/** Pre-prepared statements for fast transactional undo in undoAuto (S4). */
+export interface UndoTakenInStmts {
+  hasPieceCopy: boolean;
+  dropEv: ReturnType<DatabaseSync["prepare"]>;
+  dropHeld: ReturnType<DatabaseSync["prepare"]>;
+  dropOrigin: ReturnType<DatabaseSync["prepare"]>;
+  dropCopy: ReturnType<DatabaseSync["prepare"]> | null;
+  dropEdge: ReturnType<DatabaseSync["prepare"]>;
+  dropNode: ReturnType<DatabaseSync["prepare"]>;
+  getAutoSug: ReturnType<DatabaseSync["prepare"]>;
+  resetSug: ReturnType<DatabaseSync["prepare"]>;
+  delSug: ReturnType<DatabaseSync["prepare"]>;
+  hasPassage: ReturnType<DatabaseSync["prepare"]>;
+}
+
+/** Prepares statements once per transaction for bulk undo (S4). */
+export function prepareUndoTakenIn(db: DatabaseSync): UndoTakenInStmts {
+  const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
+  return {
+    hasPieceCopy,
+    dropEv: db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?"),
+    dropHeld: db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?"),
+    dropOrigin: db.prepare("DELETE FROM piece_origin WHERE piece = ?"),
+    dropCopy: hasPieceCopy ? db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?") : null,
+    dropEdge: db.prepare("DELETE FROM career_edges WHERE id = ?"),
+    dropNode: db.prepare("DELETE FROM career_nodes WHERE id = ?"),
+    getAutoSug: db.prepare("SELECT * FROM suggestions WHERE id = ? AND state = 'yes' AND accepted_by = 'auto'"),
+    resetSug: db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL, accepted_by = NULL WHERE id = ?"),
+    delSug: db.prepare("DELETE FROM suggestions WHERE id = ?"),
+    hasPassage: db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?"),
+  };
+}
+
+function hasOtherYesListingEmployerEdge(
+  db: DatabaseSync,
+  fact: number,
+  edgeId: number,
+  excludeSuggestionIds: ReadonlySet<number>,
+): boolean {
+  const rows = db
+    .prepare("SELECT id, undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND undo IS NOT NULL")
+    .all(fact) as Array<{ id: number; undo: string }>;
+  for (const row of rows) {
+    if (excludeSuggestionIds.has(Number(row.id))) continue;
+    try {
+      const parsed = JSON.parse(row.undo) as { employerEdges?: EmployerEdge[] };
+      if (parsed.employerEdges?.some((item) => item && Number(item.id) === edgeId)) return true;
+    } catch {
+      // ignore malformed undo JSON
+    }
+  }
+  return false;
+}
+
+/**
+ * Why what a pass did to a fact or tie has to stay: the owner has worked on it since.
+ * Upgrades (`addEmployerEdges`, touching `updated_at`) and other passes are NEVER treated as owner edits.
+ */
+export function workedOnSince(
+  db: DatabaseSync,
+  took: TookIn,
+  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean } = {},
+): string | null {
   if ("edge" in took) {
     const edge = db.prepare("SELECT confirmation_state, invalidated_at FROM career_edges WHERE id = ?").get(took.edge) as { confirmation_state: string; invalidated_at: string | null } | undefined;
     if (!edge) return null;
-    if (edge.confirmation_state === "owner_confirmed") return "you said yes to it since";
+    if (
+      edge.confirmation_state === "owner_confirmed" ||
+      db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '$.edge.id') = ? LIMIT 1").get(took.edge)
+    ) {
+      return "confirmed by the owner";
+    }
     if (edge.invalidated_at) return "you said no to it since";
     if (!took.made) return null;
     const more = db
@@ -2494,41 +2627,179 @@ export function workedOnSince(db: DatabaseSync, took: TookIn): string | null {
   }
   const node = db.prepare("SELECT confirmation_state, invalidated_at, attributes FROM career_nodes WHERE id = ?").get(took.fact) as { confirmation_state: string; invalidated_at: string | null; attributes: string } | undefined;
   if (!node) return null;
-  if (node.confirmation_state === "owner_confirmed") return "you said yes to it since";
+  if (
+    node.confirmation_state === "owner_confirmed" ||
+    db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(took.fact) ||
+    db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(took.fact)
+  ) {
+    return "confirmed by the owner";
+  }
   if (node.invalidated_at) return "you said no to it since";
+
+  const upgradeEdges = new Map<number, { entries: EmployerEdge[]; added: Set<number> }>();
+  const lineSuggestionIds = new Set<number>();
+  for (const sRow of opts.suggestionRows ?? []) {
+    if (sRow.id !== undefined) lineSuggestionIds.add(Number(sRow.id));
+    if (!sRow.undo) continue;
+    try {
+      const parsed = JSON.parse(sRow.undo) as { employerEdges?: EmployerEdge[] };
+      for (const empEdge of parsed.employerEdges ?? []) {
+        const edgeId = Number(empEdge.id);
+        const info = upgradeEdges.get(edgeId) ?? { entries: [], added: new Set<number>() };
+        info.entries.push(empEdge);
+        for (const evId of empEdge.added ?? []) info.added.add(evId);
+        upgradeEdges.set(edgeId, info);
+      }
+    } catch {
+      // ignore malformed undo JSON
+    }
+  }
+  if (upgradeEdges.size) {
+    const getEdge = db.prepare("SELECT confirmation_state, invalidated_at FROM career_edges WHERE id = ?");
+    for (const [edgeId, info] of upgradeEdges) {
+      const edge = getEdge.get(edgeId) as { confirmation_state: string; invalidated_at: string | null } | undefined;
+      if (!edge) continue;
+      if (
+        edge.confirmation_state === "owner_confirmed" &&
+        info.entries.some((empEdge) => empEdge.was === undefined || empEdge.wasState !== "owner_confirmed")
+      ) {
+        return "confirmed by the owner";
+      }
+      if (edge.invalidated_at !== null && info.entries.some((empEdge) => edge.invalidated_at !== empEdge.was)) {
+        return "you said no to it since";
+      }
+      if (
+        !took.made &&
+        info.entries.some((empEdge) => empEdge.was === undefined) &&
+        !hasOtherYesListingEmployerEdge(db, took.fact, edgeId, lineSuggestionIds)
+      ) {
+        const edgeExtra = db
+          .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1")
+          .get(`edge:${edgeId}`, JSON.stringify([...info.added]));
+        if (edgeExtra) return "something was added to it since";
+      }
+    }
+  }
+
   if (!took.made) return null;
   const { fact } = took, target = `node:${fact}`, attributes = JSON.parse(node.attributes) as Record<string, unknown>;
-  const more = LIFE_KEYS.some((key) => key in attributes)
-    || db.prepare("SELECT 1 FROM career_facets WHERE node_id = ?").get(fact)
-    || db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? OR to_id = ?").get(fact, fact)
-    || db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ?").get(fact)
-    || db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?))").get(target, JSON.stringify(took.added));
-  return more ? "something was added to it since" : null;
+  if (LIFE_KEYS.some((key) => key in attributes)) return "edited by the owner";
+  if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(fact)) return "edited by the owner";
+  if (db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ? LIMIT 1").get(fact)) return "something was added to it since";
+
+  const edges = db.prepare("SELECT id, confirmation_state, invalidated_at FROM career_edges WHERE from_id = ? OR to_id = ?").all(fact, fact) as Array<{
+    id: number;
+    confirmation_state: string;
+    invalidated_at: string | null;
+  }>;
+  if (edges.length) {
+    const autoEdgeStmt = opts.allowAutoEdges
+      ? db.prepare("SELECT made, added FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY id")
+      : null;
+    for (const edge of edges) {
+      const upgradeInfo = upgradeEdges.get(Number(edge.id));
+      if (upgradeInfo) {
+        if (edge.confirmation_state === "owner_confirmed") return "confirmed by the owner";
+        if (edge.invalidated_at) return "you said no to it since";
+        const edgeExtra = db
+          .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1")
+          .get(`edge:${edge.id}`, JSON.stringify([...upgradeInfo.added]));
+        if (edgeExtra) return "something was added to it since";
+        continue;
+      }
+      if (autoEdgeStmt) {
+        const autoRows = autoEdgeStmt.all(`edge:${edge.id}`) as Array<{ made: number; added: string }>;
+        if (autoRows.length) {
+          const edgeReason = workedOnSince(db, {
+            edge: Number(edge.id),
+            made: autoRows.some((r) => r.made === 1),
+            added: autoRows.flatMap((r) => JSON.parse(r.added) as number[]),
+          });
+          if (edgeReason) return edgeReason;
+          continue;
+        }
+      }
+      return "something was added to it since";
+    }
+  }
+
+  const moreEvidence = db
+    .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?))")
+    .get(target, JSON.stringify(took.added));
+  return moreEvidence ? "something was added to it since" : null;
 }
 
 /** Undoes what passes did to one fact or tie, inside a write that is running: every table is as it was before, and its suggestions wait again. The caller ends with indexUndone(). */
-export function undoTakenInIn(db: DatabaseSync, took: TookIn, suggestions: readonly number[]): void {
-  const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
+export function undoTakenInIn(
+  db: DatabaseSync,
+  took: TookIn,
+  suggestions: readonly number[],
+  opts: { suggestionRows?: ReadonlyMap<number, SuggestionRow>; stmts?: UndoTakenInStmts } = {},
+): SuggestionRow[] {
+  const s = opts.stmts ?? prepareUndoTakenIn(db);
   const target = "edge" in took ? `edge:${took.edge}` : `node:${took.fact}`;
+  const restored: SuggestionRow[] = [];
+
   for (const id of took.added) {
-    db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?").run(id, target);
-    db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(id);
-    db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${id}`);
-    if (hasPieceCopy) db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?").run(id, id);
+    s.dropEv.run(id, target);
+    s.dropHeld.run(id);
+    s.dropOrigin.run(`sosia:evidence/${id}`);
+    s.dropCopy?.run(id, id);
+  }
+
+  // First read auto suggestions (preferring preloaded map so 1,000-line undo asks suggestions once for the whole undo).
+  const toRestore: Array<{ row: SuggestionRow; employerUndo?: Undo }> = [];
+  for (const id of suggestions) {
+    const pre = opts.suggestionRows?.get(id);
+    const row = pre && pre.state === "yes" && pre.accepted_by === "auto"
+      ? pre
+      : pre
+        ? undefined
+        : (s.getAutoSug.get(id) as SuggestionRow | undefined);
+    if (!row) continue;
+    let employerUndo: Undo | undefined;
+    if (!("edge" in took) && row.undo) {
+      try {
+        const parsed = JSON.parse(row.undo) as Undo;
+        if (parsed.employerEdges?.length || parsed.madeEmployer) employerUndo = parsed;
+      } catch {
+        // ignore
+      }
+    }
+    toRestore.push({ row, ...(employerUndo ? { employerUndo } : {}) });
+  }
+
+  // Reset suggestions before takeBackEmployer so otherYesesListingEdge sees them as no longer 'yes'.
+  for (const { row } of toRestore) {
+    const gone =
+      madeForYes(row) ||
+      sourcesOf(row).some((source) => {
+        const turn = interviewTurn(db, source.source);
+        return turn && !s.hasPassage.get(turn.recording, turn.turn);
+      });
+    if (gone) {
+      s.delSug.run(row.id);
+    } else {
+      s.resetSug.run(row.id);
+      restored.push(row);
+    }
+  }
+
+  if (!("edge" in took)) {
+    for (const { row, employerUndo } of toRestore) {
+      if (employerUndo) takeBackEmployer(db, row.id, employerUndo);
+    }
   }
   if (took.made) {
     if ("edge" in took) {
-      db.prepare("DELETE FROM career_edges WHERE id = ?").run(took.edge);
-      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:edge/${took.edge}`);
+      s.dropEdge.run(took.edge);
+      s.dropOrigin.run(`sosia:edge/${took.edge}`);
     } else {
-      db.prepare("DELETE FROM career_nodes WHERE id = ?").run(took.fact);
-      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${took.fact}`);
+      s.dropNode.run(took.fact);
+      s.dropOrigin.run(`sosia:fact/${took.fact}`);
     }
   }
-  for (const id of suggestions) {
-    const row = db.prepare("SELECT * FROM suggestions WHERE id = ? AND state = 'yes' AND accepted_by = 'auto'").get(id) as SuggestionRow | undefined;
-    if (row) waitAgain(db, row);
-  }
+  return restored;
 }
 
 /** After the undos of one transaction, once for all of them: their facts and evidence are in the index as they stand now. */

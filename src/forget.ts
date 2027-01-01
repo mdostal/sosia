@@ -19,6 +19,7 @@ import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError,
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
+import { notifyReadingForgot } from "./material/reading-cache.ts";
 import { letGoOfMarks } from "./hardly-shown.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
@@ -511,6 +512,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
           check.close();
         }
         scrubTwinFile(twinFile, work.prints, livePlan);
+        notifyReadingForgot(home);
         for (const file of work.files) fs.rmSync(path.join(home, file), { force: true });
       }
       const chats = dropChats(path.join(home, "chats.db"), work.links);

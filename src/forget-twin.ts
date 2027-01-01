@@ -9,9 +9,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { withoutWords } from "./facet-words.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
+import { notifyReadingForgot } from "./material/reading-cache.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
-import { factIdentities, namedKey, saysTheSame } from "./suggestion-identity.ts";
+import { factIdentities, gluedRoleIdentity, namedKey, saysTheSame } from "./suggestion-identity.ts";
 import type { Tie } from "./ties.ts";
 
 export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -292,16 +293,44 @@ function heirsOf(db: DatabaseSync, undone: ReadonlySet<number>, going: readonly 
   const heirs = new Map<number, number[]>();
   if (!undone.size) return heirs;
   const facts = factIdentities(db);
-  const name = (change: Change | Tie): string => namedKey(change, facts);
-  const byName = new Map<string, Array<{ id: number; change: Change | Tie }>>();
+  const bucketKeys = (change: Change | Tie): string[] => {
+    const keys = [namedKey(change, facts)];
+    if (change.do !== "tie" && change.kind === "role") {
+      const glued = gluedRoleIdentity(change, facts);
+      if (glued) keys.push(`role:${glued.key}`);
+    }
+    if (change.do === "fact" && change.kind === "certification" && change.credentialId) {
+      keys.push(`certcred:${change.credentialId.normalize("NFKC").trim().toLowerCase()}`);
+    }
+    return keys;
+  };
+  const byBucket = new Map<string, Array<{ id: number; change: Change | Tie }>>();
   for (const row of db.prepare("SELECT id, what FROM suggestions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify([...undone])) as Array<{ id: number; what: string }>) {
     const change = JSON.parse(row.what) as Change | Tie;
-    byName.set(name(change), [...(byName.get(name(change)) ?? []), { id: row.id, change }]);
+    const entry = { id: row.id, change };
+    for (const key of bucketKeys(change)) {
+      const list = byBucket.get(key);
+      if (list) list.push(entry);
+      else byBucket.set(key, [entry]);
+    }
   }
+  const seen = new Map<number, Set<number>>();
   for (const row of db.prepare("SELECT id, what FROM suggestions WHERE state = 'waiting' AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify(going)) as Array<{ id: number; what: string }>) {
     const change = JSON.parse(row.what) as Change | Tie;
     // The name first: a twin has tens of thousands of these, and the whole comparison costs more.
-    for (const one of byName.get(name(change)) ?? []) if (saysTheSame(one.change, change, facts)) heirs.set(one.id, [...(heirs.get(one.id) ?? []), row.id]);
+    for (const key of bucketKeys(change)) {
+      for (const one of byBucket.get(key) ?? []) {
+        let added = seen.get(one.id);
+        if (added?.has(row.id)) continue;
+        if (saysTheSame(one.change, change, facts)) {
+          if (!added) { added = new Set(); seen.set(one.id, added); }
+          added.add(row.id);
+          const list = heirs.get(one.id);
+          if (list) list.push(row.id);
+          else heirs.set(one.id, [row.id]);
+        }
+      }
+    }
   }
   return heirs;
 }
@@ -489,6 +518,15 @@ export function apply(db: DatabaseSync, p: Plan): void {
     for (const mark of ["page-url:", "gigradar-copy:", "read-by-model:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
     ifTable("paper_holds", "DELETE FROM paper_holds WHERE document_id = ?", document.id);
     run("DELETE FROM documents WHERE id = ?", document.id);
+  }
+  if (p.documents.length) {
+    try {
+      const dbList = db.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>;
+      const mainFile = dbList.find((row) => row.name === "main")?.file;
+      if (mainFile) notifyReadingForgot(path.dirname(mainFile));
+    } catch {
+      /* never abort forgetting */
+    }
   }
   if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) {
     for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);

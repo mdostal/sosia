@@ -51,7 +51,8 @@ const answers = (home: string) =>
 function rows(home: string): Record<string, unknown[]> {
   const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
   try {
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'find_index%' ORDER BY name").all() as Array<{ name: string }>;
+    // `undone` intentionally records taken-back owner yeses so passes skip them (rt-67).
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'find_index%' AND name <> 'undone' ORDER BY name").all() as Array<{ name: string }>;
     const all: Record<string, unknown[]> = {};
     for (const { name } of tables) all[name] = db.prepare(`SELECT * FROM "${name}" ORDER BY 1, 2`).all().map((row) => ({ ...row }));
     all.find_index = db.prepare("SELECT text, link, kind FROM find_index ORDER BY link, text").all().map((row) => ({ ...row }));

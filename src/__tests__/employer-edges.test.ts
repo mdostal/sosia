@@ -44,8 +44,9 @@ function rows(file = twinDbPath(home)): Record<string, Row[]> {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const out: Record<string, Row[]> = {};
+    // `undone` intentionally records taken-back owner yeses so passes skip them (rt-67).
     const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'find_index*' ORDER BY name")
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'find_index*' AND name <> 'undone' ORDER BY name")
       .all() as Array<{ name: string }>;
     for (const { name } of tables) {
       out[name] = (db.prepare(`SELECT * FROM "${name}" ORDER BY 1, 2`).all() as Row[]).map((row) => ({ ...row }));

@@ -21,8 +21,13 @@ const SetBody = z
 const RunBody = z.object({ level: LEVEL.optional() }).strict();
 const WhichBody = z.union([
   z.object({ line: POSITIVE }).strict(),
+  z.object({ job: POSITIVE }).strict(),
   z.object({ pass: POSITIVE }).strict(),
   z.object({ all: z.literal(true) }).strict(),
+]);
+const AgainBody = z.union([
+  z.object({ press: z.string().min(1).max(4096) }).strict(),
+  WhichBody,
 ]);
 
 const defined = <T extends object>(value: T): T =>
@@ -79,15 +84,15 @@ export async function passesRoute(
 
     if (pathname === "/api/auto/undo") {
       const parsed = WhichBody.safeParse(await readJson(req, 4096, "what to undo"));
-      if (!parsed.success) throw badRequest("Name one line, one pass, or all.");
+      if (!parsed.success) throw badRequest("Name one line, one job, one pass, or all.");
       const undone: AutoUndo = await undoAuto(opts.home, parsed.data);
       return json(res, 200, undone);
     }
 
     if (pathname === "/api/auto/again") {
-      const parsed = WhichBody.safeParse(await readJson(req, 4096, "what to take in again"));
-      if (!parsed.success) throw badRequest("Name one line, one pass, or all.");
-      const again: AutoAgain = await takeAgain(opts.home, parsed.data);
+      const parsed = AgainBody.safeParse(await readJson(req, 4096, "what to take in again"));
+      if (!parsed.success) throw badRequest("Name a press, one line, one job, one pass, or all.");
+      const again: AutoAgain = await takeAgain(opts.home, "press" in parsed.data ? parsed.data.press : parsed.data);
       return json(res, 200, again);
     }
 

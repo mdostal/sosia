@@ -2,12 +2,13 @@
 // rule for older LinkedIn roles ("<title> at <employer>" on the last whole-word
 // "at"): it matches a role with that title and employer only when one is on
 // file or waits, never renames any fact on file, and never guesses.
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { careerNodeKey } from './graph/index.ts';
 import { datesOf, readWrittenDate } from './graph/dates.ts';
 import { certificateKey, certificateNameKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
-import { sameTie, type Tie } from './ties.ts';
+import { sameTie, tieKey, type Tie } from './ties.ts';
 import { edgesShown } from './state.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
@@ -73,6 +74,40 @@ export function suggestionIdentity(change: Change, facts?: FactIdentities): Iden
 }
 export const identityKey = (id: Identity): string => JSON.stringify([id.kind, id.key, id.employer, id.start]);
 export const suggestionKey = (change: Change, facts?: FactIdentities): string => identityKey(suggestionIdentity(change, facts));
+/**
+ * One-way print of what a suggestion says (kind and folded names only, never a plain name or source).
+ * Stored in `undone.print` (D51, D52, rt-67). Stable across employer creation; aliases, glued roles
+ * and undated ties are matched alongside this print via `saysTheSame` / `sameTie` (D82).
+ */
+export function undonePrint(change: Change): string {
+    let payload: unknown;
+    switch (change.do) {
+        case 'tie':
+            payload = ['tie', tieKey(change)];
+            break;
+        case 'fact':
+            if (change.kind === 'certification') {
+                payload = ['fact', 'certification', certificateKey(normalizedDates(change) as Extract<Change, { do: 'fact' }>)];
+            } else {
+                const id = suggestionIdentity(change);
+                payload = ['fact', id.kind, id.key, id.employer, id.start];
+            }
+            break;
+        case 'level':
+            payload = ['level', change.kind, careerNodeKey(change.kind, change.name), change.level];
+            break;
+        case 'test':
+            payload = ['test', change.kind, careerNodeKey(change.kind, change.name), change.level, change.test];
+            break;
+        case 'evidence':
+            payload = ['evidence', change.kind, careerNodeKey(change.kind, change.name), change.stance];
+            break;
+        case 'facet':
+            payload = ['facet', change.kind, careerNodeKey(change.kind, change.name), change.facet, change.value];
+            break;
+    }
+    return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
 /** The name of what a claim is about, folded as the comparisons below fold it: two claims with another one never say the same. */
 export function namedKey({ kind, name }: Change | Tie, facts: FactIdentities): string {
     const key = kind === 'certification' ? certificateNameKey(name) : careerNodeKey(kind, name);

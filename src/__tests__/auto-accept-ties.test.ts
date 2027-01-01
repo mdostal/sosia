@@ -128,7 +128,7 @@ const everything = () =>
       (
         db
           .prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'find_index_%' AND name NOT LIKE 'auto_%' AND name <> 'sqlite_sequence' ORDER BY name",
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'find_index_%' AND name NOT LIKE 'auto_%' AND name NOT IN ('sqlite_sequence', 'undone') ORDER BY name",
           )
           .all() as Array<{ name: string }>
       ).map(({ name }) => [
@@ -1758,6 +1758,7 @@ describe("cross-PR integration regressions (rt-68 × rt-66, train/7)", () => {
           .run(NOW, passId).lastInsertRowid,
       );
       db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(acceptId, sugId);
+      db.prepare('INSERT INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)').run(sugId, "u-glued-print", `p_0000000000000001:1:${acceptId}`, NOW);
     });
 
     addFactPaper({ do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" }, "Gullwing Ferries — Systems developer (2020).");

@@ -186,7 +186,7 @@ describe("reading everything that was loaded", () => {
     expect(model.asked).toHaveLength(1);
   });
 
-  it("goes by the words of a web page, not by its address", async () => {
+  it("groups versions of the same web page into one family as close, and still reads a different page", async () => {
     const page = (n: number, url: string): void => write(home, (twin) => {
       const { hash } = twin.prepare("SELECT hash FROM documents WHERE name = ?").get(`paper-${n}.txt`) as { hash: string };
       setMeta(twin, `page-url:${hash}`, url);
@@ -194,10 +194,47 @@ describe("reading everything that was loaded", () => {
     add(1);
     page(1, "https://example.com/bio");
     addDocument(home, { name: "copy.txt", text: "Alex threw  pot number 1 on the wheel.\n" });
-    expect(await readAll(home, reader())).toMatchObject({ read: 1, passedOver: { same: 1 } });
+    expect(await readAll(home, reader())).toMatchObject({ read: 1, passedOver: { same: 1, close: 0 } });
+    // Another snapshot of the same web page belongs to the same family (`familiesOf`) and is counted in `close`.
     add(2);
     page(2, "https://example.com/bio");
-    expect(await readAll(home, reader())).toMatchObject({ read: 1, suggested: 1 });
+    expect(await readAll(home, reader())).toMatchObject({ read: 0, passedOver: { readBefore: 1, same: 1, close: 1 } });
+    // A page at a different address is a separate family and is read.
+    add(3);
+    page(3, "https://example.com/work");
+    expect(await readAll(home, reader())).toMatchObject({ read: 1, suggested: 1, passedOver: { close: 1 } });
+  });
+
+  it("orders work papers first and reads only the longest of each close family", async () => {
+    const base = [
+      "Alex Rivera - Resume",
+      "Work Experience",
+      "Master Potter at Kiln Works (2018 - 2024)",
+      "Built the stoneware reduction kiln and maintained digital pyrometer logs across twelve workshop firings.",
+      "Designed ash glaze recipes for tableware lines delivered to coastal restaurants and regional galleries.",
+      "Trained four apprentice potters on wheel centering, clay wedging, and safe gas burner calibration.",
+      "Skills: Stoneware, Ash Glaze, Reduction Firing, Wheel Throwing, Kiln Maintenance.",
+    ];
+    addDocument(home, { name: "errand-list.txt", text: "Buy grog, sponges, and wooden ribs from the supply shed." });
+    addDocument(home, { name: "resume-short.txt", text: base.join("\n") });
+    addDocument(home, {
+      name: "resume-long.txt",
+      text: [...base, "Additional exhibition at Harbour Craft Hall in 2023 showing twenty stoneware bowls."].join("\n"),
+    });
+    const asked: string[] = [];
+    const model: ModelClient = {
+      model: "scripted",
+      async ask(prompt) {
+        const m = /^The document is called:\s*(.+)$/m.exec(prompt);
+        if (m) asked.push(m[1]!.trim());
+        return JSON.stringify({ suggestions: [] });
+      },
+    };
+    const report = await readAll(home, model);
+    expect(report).toMatchObject({ read: 2, left: 0, passedOver: { close: 1 } });
+    expect(asked).toContain("resume-long.txt");
+    expect(asked).not.toContain("resume-short.txt");
+    expect(asked.indexOf("resume-long.txt")).toBeLessThan(asked.indexOf("errand-list.txt"));
   });
 
   it("refuses a mirror before anything is sent", async () => {
