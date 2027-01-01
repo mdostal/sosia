@@ -236,7 +236,7 @@ test("state: over 100 lines batches ends-first (100 saved, 30 fail) and recovers
 test("state: nothing to ask shows Nothing asks for you. without legacy tabs or keys legend", async ({ page, serve }) => {
   await openWaiting(page, await serve("empty"));
   await expect(page.getByText("Nothing asks for you.")).toBeVisible();
-  await expect(page.getByRole("tablist", { name: "Show as" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Show as" })).toHaveCount(0);
   await expect(page.getByText(/Nothing here is true until you say so/)).toHaveCount(0);
 });
 
