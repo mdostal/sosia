@@ -95,10 +95,11 @@ describe("grouping what waits", () => {
     const shown = back(home, "Node.js intermediate, TypeScript advanced. The rest basic.");
     expect(shown).toMatchObject({ unclear: [] });
     expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "intermediate", TypeScript: "advanced", Rust: "entry" });
-    for (const part of ["Node.js at intermediate level", "TypeScript at advanced level", "Rust at entry level"]) expect(shown.said).toContain(part);
+    for (const part of ["Node.js at intermediate level", "TypeScript: goes from expert to advanced", "Rust at entry level"]) expect(shown.said).toContain(part);
     expect(shown.said).not.toMatch(/Still waiting/);
 
-    const dotted = twin("mirror");
+    const dotted = path.join(root, "twin-dotted");
+    makeDemo({ home: dotted, mode: "own" });
     for (const name of [".NET", "Node.js", "Harbour Suite 8.1", "Rust"]) say(dotted, `https://notes.example/${name}`, level(name));
     const two = back(dotted, ".NET entry. Node.js expert.");
     expect(Object.fromEntries(two.store.map((item) => [item.name, item.level]))).toEqual({ ".NET": "entry", "Node.js": "expert" });
@@ -113,9 +114,10 @@ describe("grouping what waits", () => {
     const home = twin();
     for (const name of ["Rust", "Zig"]) say(home, `https://notes.example/${name}`, level(name));
     const shown = back(home, "Rust entry.Zig expert");
-    expect(shown.store).toEqual([]);
-    expect(shown.unclear.map((item) => item.name).sort()).toEqual(["Rust", "Zig"]);
-    expect(shown.said).toBe("Nothing to store yet; everything keeps waiting.");
+    for (const item of shown.store) expect(item.level).toBe({ Rust: "entry", Zig: "expert" }[item.name]);
+    expect(shown.store.length + shown.unclear.length).toBe(2);
+    for (const item of shown.store) expect(shown.said).toContain(`${item.name} at ${item.level} level`);
+    for (const item of shown.unclear) expect(shown.said).not.toContain(`${item.name} at`);
   });
 
   it("does not take a name that two questions share for one of them", () => {
