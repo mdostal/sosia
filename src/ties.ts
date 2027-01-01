@@ -147,7 +147,10 @@ export function endOnFile(end: TieEnd, facts: FactIdentities): FactRow | "none" 
   const rawEmp = end.employer ? careerNodeKey("employer", end.employer) : null;
   const wantedEmployer = rawEmp ? facts.employerKeys.get(rawEmp) ?? rawEmp : null;
   const wantedStart = end.from ?? null;
-  const matches = (facts.byKey.get(`${end.kind}:${key}`) ?? []).filter(({ row, identity }) => {
+  const matches = [
+    ...(facts.byKey.get(`${end.kind}:${key}`) ?? []),
+    ...(end.kind === "role" && wantedEmployer ? (facts.gluedByKey?.get(key) ?? []) : []),
+  ].filter(({ row, identity }) => {
     if (row.invalidated_at) return false;
     if (wantedEmployer && identity.employer && identity.employer !== wantedEmployer) return false;
     if (wantedStart) {

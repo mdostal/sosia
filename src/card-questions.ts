@@ -29,7 +29,7 @@ import {
   write,
 } from "./record.ts";
 import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
-import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, startsMeet } from "./suggestion-identity.ts";
+import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import type { Tie } from "./ties.ts";
 
 export type QuestionKind = "dates" | "one_or_two" | "employer_spelling" | "source_no" | "version" | "which_stay";
@@ -919,16 +919,23 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
   const titleKeys = new Set<string>();
   const allAffirmPlaces: Place[] = [];
 
+  const unwrapRoleTitle = (rawTitle: string): string => {
+    if (line.kind !== "role" || !empNameKey) return rawTitle;
+    const glued = splitGluedRole(rawTitle);
+    return glued && canonicalEmployerScopeKey(glued.employer, ctx) === empNameKey ? glued.title : rawTitle;
+  };
+
   if (liveFact) {
     if (liveFact.from) allFromDates.push(liveFact.from);
     if (liveFact.to) allToDates.push(liveFact.to);
     allAffirmPlaces.push(...liveFact.affirmPlaces);
-    const fk = liveFact.row.kind === "certification" ? certificateNameKey(liveFact.row.name) : careerNodeKey(liveFact.row.kind, liveFact.row.name);
+    const factTitle = unwrapRoleTitle(liveFact.row.name);
+    const fk = liveFact.row.kind === "certification" ? certificateNameKey(factTitle) : careerNodeKey(liveFact.row.kind, factTitle);
     titleKeys.add(fk);
     if (line.kind === "role") {
       const srcId = liveFact.affirmPlaces[0]?.link ?? `node:${liveFact.row.id}`;
       titleClaims.push({
-        title: liveFact.row.name,
+        title: factTitle,
         source: ctx.sourceKey(srcId),
         ...(liveFact.from ? { from: liveFact.from } : {}),
         ...(liveFact.to ? { to: liveFact.to } : {}),
@@ -945,11 +952,12 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
       if (s.to) allToDates.push(s.to);
       const place: Place = { link: s.link, name: ctx.nameOf(s.source), passage: s.passage };
       allAffirmPlaces.push(place);
-      const nk = line.kind === "certification" ? certificateNameKey(s.name) : careerNodeKey(line.kind, s.name);
+      const claimedTitle = unwrapRoleTitle(s.name);
+      const nk = line.kind === "certification" ? certificateNameKey(claimedTitle) : careerNodeKey(line.kind, claimedTitle);
       titleKeys.add(nk);
       if (line.kind === "role") {
         titleClaims.push({
-          title: s.name,
+          title: claimedTitle,
           source: s.identity,
           ...(s.from ? { from: s.from } : {}),
           ...(s.to ? { to: s.to } : {}),

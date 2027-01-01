@@ -33,7 +33,7 @@ import { nearFactKey, sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
 import { acceptLineIn, acceptTie, type Change, DecisionError, refuseLineIn, refuseTiesIn, type Said, saidFreely, sourcesOf, type SuggestionRow, writer } from "./record.ts";
 import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
-import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, startsMeet } from "./suggestion-identity.ts";
+import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
 import { certRowMatchesTieEnd, endOnFile, type Tie } from "./ties.ts";
 
@@ -586,6 +586,7 @@ export function groupLines(db: DatabaseSync) {
     // Place waiting facts into their card group.
     for (const fact of liveFacts) {
       let group: string;
+      let lineName = fact.item.name;
       if (fact.kind === "employer") {
         group = groupOf(fact.item.name);
         noteGroup(group, "employer", fact.item.name);
@@ -613,11 +614,23 @@ export function groupLines(db: DatabaseSync) {
       } else if (fact.employer) {
         group = groupOf(fact.employer);
         noteGroup(group, "employer", fact.employer);
+      } else if (fact.kind === "role") {
+        const glued = splitGluedRole(fact.item.name);
+        const gluedGroup = glued ? groupOf(glued.employer) : null;
+        const gluedLine = glued ? `role|${keyOf("role")(glued.title)}` : null;
+        if (glued && gluedGroup && gluedLine && scopedEmployers.get(gluedLine)?.has(gluedGroup)) {
+          group = gluedGroup;
+          lineName = glued.title;
+          noteGroup(group, "employer");
+        } else {
+          group = NONE_GROUP;
+          noteGroup(NONE_GROUP, "none");
+        }
       } else {
         group = NONE_GROUP;
         noteGroup(NONE_GROUP, "none");
       }
-      const line = `${fact.kind}|${nameKey(fact.kind, fact.item.name, group)}`;
+      const line = `${fact.kind}|${nameKey(fact.kind, lineName, group)}`;
       if (!items.has(group)) items.set(group, new Map());
       push(items.get(group)!, line, fact.item);
       if (groupOfType.get(group) === "employer") {
@@ -770,6 +783,23 @@ export function groupLines(db: DatabaseSync) {
         continue;
       }
       const group = identity.employer;
+      if (row.kind === "role") {
+        const glued = splitGluedRole(row.name);
+        if (glued) {
+          const gluedGroup = groupOf(glued.employer);
+          const resolvedGroup = group ? foldedEmployers.get(group)?.target ?? group : null;
+          const gluedLine = `role|${keyOf("role")(glued.title)}`;
+          if (
+            (!resolvedGroup || resolvedGroup === gluedGroup) &&
+            (items.get(gluedGroup)?.get(gluedLine)?.some((item) => factMatches(item.change, facts).maybe.some((m) => m.id === row.id)) ||
+              tieTargets.get(gluedGroup)?.has(gluedLine))
+          ) {
+            if (!groupOfType.has(gluedGroup)) groupOfType.set(gluedGroup, "employer");
+            put(gluedGroup, gluedLine, filed(row));
+            continue;
+          }
+        }
+      }
       if (group) {
         const line = `${row.kind}|${nameKey(row.kind, row.name, group)}`;
         if (openFact(row) || items.get(group)?.has(line) || tieTargets.get(group)?.has(line)) {
@@ -884,7 +914,7 @@ export function groupLines(db: DatabaseSync) {
 
       // Group role titles of one stay on this employer card using titleRelation (D84), respecting answered "two".
       const empScopeKey = of === "employer" ? canonicalEmployerScopeKey(employer, qCtx) : "";
-      const mergedFactLines = of === "employer" ? mergeRoleStays(rawFactLines, empScopeKey, employer, qCtx.answers) : rawFactLines;
+      const mergedFactLines = of === "employer" ? mergeRoleStays(rawFactLines, empScopeKey, employer, qCtx.answers, qCtx) : rawFactLines;
       const factLines = mergedFactLines.map((line) => finalizeLineWithQuestions(db, line, empScopeKey, qCtx));
 
       const { extraEnds: rawExtraEnds, tieLines: rawTieLines, usedContextKeys } = ties.length
@@ -982,7 +1012,19 @@ export function groupLines(db: DatabaseSync) {
     if (before && before.items === said && before.denied === denied && before.print === print) return before.lines;
     const lines = slotsOf(kind, said, known)
       .filter((slot) => slot.items.length || (slot.fact && ((!slot.fact.confirmed && states({ nodeId: slot.fact.row.id }).state !== "taken_in") || keepConfirmed)))
-      .map((slot) => lineOf(slot, employer, denied));
+      .map((slot) =>
+        lineOf(
+          slot,
+          employer,
+          denied,
+          kind === "role" && employer !== NO_EMPLOYER_NAME
+            ? (rawName: string) => {
+                const glued = splitGluedRole(rawName);
+                return glued && groupOf(glued.employer) === groupOf(employer) ? glued.title : rawName;
+              }
+            : undefined,
+        ),
+      );
     made.set(at, { items: said, denied, print, lines });
     return lines;
   }
@@ -1832,13 +1874,17 @@ function slotsOf(kind: CardFactKind, items: readonly Item[], filed: readonly Fil
   return slots;
 }
 
-function lineOf(slot: Slot, employer: string, waitingNo: readonly Words[]): Line {
+function lineOf(slot: Slot, employer: string, waitingNo: readonly Words[], displayName?: (rawName: string) => string): Line {
   const denied = [...waitingNo, ...(slot.fact?.denied ?? [])];
   const said = [...slot.items.flatMap((item) => item.said), ...(slot.fact?.said ?? []), ...(slot.brought ?? [])];
   const sources = new Set(said.map((one) => one.identity));
   const { fact } = slot;
   const items = [...slot.items].sort((a, b) => a.id - b.id);
-  const name = fact?.row.name ?? (slot.items.length ? commonest(slot.items.flatMap((item) => item.said.map((one) => one.name))) : slot.broughtName ?? slot.cert?.name ?? employer);
+  const name =
+    fact?.row.name ??
+    (slot.items.length
+      ? commonest(slot.items.flatMap((item) => item.said.map((one) => (displayName && !one.employer ? displayName(one.name) : one.name))))
+      : slot.broughtName ?? slot.cert?.name ?? employer);
   const broughtPrint = slot.brought?.length
     ? [name, slot.from, slot.to, slot.cert ?? null, !!slot.refused, slot.brought.map((one) => [one.source, one.passage])]
     : null;
@@ -2431,14 +2477,18 @@ const yearsApart = (a: Dates, b: Dates): boolean => {
   return (!!at && !!bf && at < bf) || (!!bt && !!af && bt < af);
 };
 
-function claimTuplesOfRoleLine(line: Line): TitleClaimTuple[] {
+function claimTuplesOfRoleLine(line: Line, empGroupKey: string, qCtx: QuestionContext): TitleClaimTuple[] {
+  const unwrap = (raw: string): string => {
+    const glued = splitGluedRole(raw);
+    return glued && empGroupKey && canonicalEmployerScopeKey(glued.employer, qCtx) === empGroupKey ? glued.title : raw;
+  };
   const map = new Map<string, TitleClaimTuple>();
   if (line.fact) {
     const src = line.fact.said[0]?.identity ?? `node:${line.fact.row.id}`;
-    addTitleClaimTuple(map, line.fact.row.name, src, line.fact.from, line.fact.to);
+    addTitleClaimTuple(map, unwrap(line.fact.row.name), src, line.fact.from, line.fact.to);
   }
   for (const item of line.items) {
-    for (const s of item.said) addTitleClaimTuple(map, s.name, s.identity, s.from, s.to);
+    for (const s of item.said) addTitleClaimTuple(map, unwrap(s.name), s.identity, s.from, s.to);
   }
   return [...map.values()];
 }
@@ -2473,6 +2523,7 @@ function mergeRoleStays(
   empGroupKey: string,
   employer: string,
   answers: ReadonlyMap<string, QuestionAnswerRow>,
+  qCtx: QuestionContext,
 ): Line[] {
   const eligibleIdx: number[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -2485,7 +2536,7 @@ function mergeRoleStays(
 
   const n = eligibleIdx.length;
   const roleLines = eligibleIdx.map((idx) => lines[idx]!);
-  const claims = roleLines.map(claimTuplesOfRoleLine);
+  const claims = roleLines.map((line) => claimTuplesOfRoleLine(line, empGroupKey, qCtx));
   const titleKeys = roleLines.map((l) => careerNodeKey("role", l.name));
 
   // Fast exit if every eligible role line already shares the exact same title key.
