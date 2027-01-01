@@ -851,3 +851,24 @@ Each owner read asks `statesFor(db)` once per request so the owner sees every un
 ### The job card on screen
 
 In the window, `web/src/parts/Page.tsx` provides the reusable page-with-margin layout (claims on the left, numbered collapsible sources in the right margin above `47rem` and below on narrow screens, with slots for ticks and inline questions), and `web/src/parts/JobCard.tsx` composes it with `web/src/parts/Question.tsx` and shared copy in `web/src/parts/card-words.ts` to render up to three job cards at a time on `Waiting`. Undisputed lines start ticked (including single-source lines marked `"one source so far"`, D64), half-done ticks persist in `localStorage` across reloads, unticked lines are never sent as no, cards with over 100 ticked lines save in ends-first batches of at most 100 with resumable recovery, and **Undo** takes back all saved lines in reverse save order (ties before ends) until the owner leaves the page. `GET /api/career-cards?suggestion=<id>` backs `#/waiting?card=s<id>` deep links from `?` bars on **Timeline** (`YearsOfUse.tsx` and `SourcePanel.tsx`), placing the linked card first with focus (or explaining when it was already answered), while mirrors skip writes and render no card controls.
+
+
+### The certificate itself, and its version
+
+`src/certificates.ts` adds `isPaperOf`, `paperOf`, `versionIn`, and `versionsApart` without changing format 10, `certificateKey`, or certificate date rules (D29, D71). `isPaperOf` decides whether a document is the certificate paper itself, reading owner names with the same folding as `src/recordings.ts`; `paperOf(db, factId)` walks active document evidence through `sourceHolds`/`evidenceHolds` and returns `sosia:document/N`, `"held"` (revealing neither name nor link), or `null`. `versionIn` extracts only an explicit version marker (`v5`, `version 4.2`) or a conservative trailing version number (`"5"` in `"Harbour safety 5"`), leaving levels (`"Rigging Level 2"`), years (`"Safety course 2014"`), Roman numerals, exams, standards, and course codes untouched (`null`). `sameCertificate` keeps versions apart by default (so `suggest` never merges or renames them silently) and joins compatible versions only via `versionsApart` on job cards (`src/career-cards.ts`), where the `version` question in `src/card-questions.ts` lets the owner pick the version and rename the certificate on file.
+
+| Document | `isPaperOf` / `paperOf` |
+| --- | --- |
+| Uploaded file marked `readAsCertificate` (unless explicitly made out to someone else) | Paper itself (`true` / `sosia:document/N`) |
+| Document naming the owner, the giver and this certificate, and no other certificate | Paper itself (`true` / `sosia:document/N`) |
+| Resume, CV, LinkedIn export, or list naming another certificate | Not the paper (`false` / `null`) |
+| Certificate made out to another person, or missing owner/giver | Not the owner's paper (`false` / `null`) |
+| Matching certificate paper that is held (by owner or by words) | `"held"` (no name, no link) |
+
+| Two certificate entries | Result on a card |
+| --- | --- |
+| Same credential number (even with different case or punctuation in the name) | One certificate |
+| Different credential numbers, or different dates with no number | Two certificates |
+| Names differing only in a version (`versionsApart`), with no differing number or date | One card line with `"Which version?"` (answer renames) |
+| Names differing in a version with a differing number or date | Two certificates, no question |
+| Levels (`Rigging Level 2` / `3`), years (`2014` / `2019`), Roman numerals, exams, or course codes | Two certificates, no question |
