@@ -17,7 +17,7 @@ import type { ModelClient, ModelErrorCode } from "../model/client.ts";
 import { privateFolder } from "../private-folder.ts";
 import { DecisionError, MirrorError } from "../record.ts";
 import { upgradeHeld } from "../upgrade-held.ts";
-import { planToRead, readAll, readingLockHolder, takeReadingLock, type ReadPlan } from "./read-all.ts";
+import { planToRead, readAll, ReadingBusyError, readingLockHolder, takeReadingLock, type ReadPlan } from "./read-all.ts";
 import { registerReadingCacheClearer } from "./reading-cache.ts";
 
 /** File in the twin's folder holding counts, states and times only (never paper names or words). */
@@ -266,7 +266,8 @@ function scheduleLimitRetry(runner: ActiveRunner, reader: ModelClient, opts: Rea
 }
 
 async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: ReadingOptions): Promise<void> {
-  if (runner.stopReason !== null || runners.get(runner.key) !== runner) return;
+  const isCurrent = (): boolean => runners.get(runner.key) === runner;
+  if (runner.stopReason !== null || !isCurrent()) return;
   const retryIntervalMs = opts.retryIntervalMs ?? LIMIT_RETRY_MS;
   let releaseLock: () => void;
   try {
@@ -274,6 +275,10 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
   } catch {
     // Another reading holds the lock right now; wait another interval.
     scheduleLimitRetry(runner, reader, opts, retryIntervalMs);
+    return;
+  }
+  if (runner.stopReason !== null || !isCurrent()) {
+    releaseLock();
     return;
   }
   runner.running = true;
@@ -309,7 +314,7 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
           runner.state.held += 1;
         }
         runner.state.left = rep.left;
-        if (runner.stopReason === null) persistRunner(runner);
+        if (runner.stopReason === null && isCurrent()) persistRunner(runner);
       },
       onStop: (code) => {
         stopCode = code;
@@ -317,6 +322,11 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
       },
     });
 
+    if (!isCurrent()) {
+      releaseLock();
+      runner.running = false;
+      return;
+    }
     if (runner.stopReason === "owner") {
       runner.state.state = "stopped";
       runner.state.byOwner = true;
@@ -374,7 +384,7 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
       /* already released */
     }
     runner.running = false;
-    if (runner.stopReason === null) {
+    if (isCurrent() && runner.stopReason === null) {
       runner.state.state = "stopped";
       runner.state.byOwner = false;
       runner.state.stopped = WRITE_PROBLEM_WORDS;
@@ -389,6 +399,7 @@ async function executeReading(
   releaseLock: () => void,
   opts: ReadingOptions,
 ): Promise<void> {
+  const isCurrent = (): boolean => runners.get(runner.key) === runner;
   const retryIntervalMs = opts.retryIntervalMs ?? LIMIT_RETRY_MS;
   const baseElapsed = runner.elapsedMs;
   const baseMeasured = runner.measured;
@@ -414,7 +425,7 @@ async function executeReading(
         runner.state.left = plan.waiting.length;
         runner.state.held = plan.actuallyHeld;
         runner.state.close = plan.passedOver.close;
-        if (runner.stopReason === null) persistRunner(runner);
+        if (runner.stopReason === null && isCurrent()) persistRunner(runner);
       },
       onPaper: (event, rep) => {
         if (event.kind === "read") {
@@ -427,7 +438,7 @@ async function executeReading(
           runner.state.held += 1;
         }
         runner.state.left = rep.left;
-        if (runner.stopReason === null) persistRunner(runner);
+        if (runner.stopReason === null && isCurrent()) persistRunner(runner);
       },
       onStop: (code) => {
         stopCode = code;
@@ -435,6 +446,9 @@ async function executeReading(
       },
     });
 
+    if (!isCurrent()) {
+      return;
+    }
     if (runner.stopReason === "owner") {
       runner.state.state = "stopped";
       runner.state.byOwner = true;
@@ -476,8 +490,10 @@ async function executeReading(
     runner.state.stopped = null;
     persistRunner(runner);
     letGo();
+    runner.running = false;
     await runFollowOnPass(runner.key, opts);
   } catch {
+    if (!isCurrent()) return;
     if (runner.stopReason === "owner") {
       runner.state.state = "stopped";
       runner.state.byOwner = true;
@@ -495,6 +511,47 @@ async function executeReading(
     letGo();
     runner.running = false;
   }
+}
+
+async function startAfterPrevious(
+  prev: ActiveRunner,
+  runner: ActiveRunner,
+  reader: ModelClient,
+  opts: ReadingOptions,
+): Promise<void> {
+  await prev.done;
+  const isCurrent = (): boolean => runners.get(runner.key) === runner;
+  if (!isCurrent()) {
+    runner.running = false;
+    return;
+  }
+  if (runner.stopReason === "owner") {
+    runner.state.state = "stopped";
+    runner.state.byOwner = true;
+    runner.state.stopped = null;
+    persistRunner(runner);
+    runner.running = false;
+    return;
+  }
+  if (runner.stopReason === "shutdown") {
+    persistRunner(runner);
+    runner.running = false;
+    return;
+  }
+  let releaseLock: () => void;
+  try {
+    releaseLock = takeReadingLock(runner.key, "server");
+  } catch (error) {
+    runner.running = false;
+    if (isCurrent() && runner.stopReason === null) {
+      runner.state.state = "stopped";
+      runner.state.byOwner = false;
+      runner.state.stopped = error instanceof ReadingBusyError ? error.message : WRITE_PROBLEM_WORDS;
+      persistRunner(runner);
+    }
+    return;
+  }
+  await executeReading(runner, reader, releaseLock, opts);
 }
 
 /**
@@ -522,12 +579,23 @@ export function startReading(home: string, reader: ModelClient, opts: ReadingOpt
     existing.retryTimer = null;
   }
 
-  const releaseLock = takeReadingLock(key, "server");
+  const stopping = existing && existing.running && existing.stopReason !== null ? existing : null;
+  let releaseLock: (() => void) | null = null;
+  if (stopping) {
+    // Still fail synchronously if an external/CLI process holds the reading lock.
+    const holder = readingLockHolder(key);
+    if (holder && (holder.by !== "server" || holder.pid !== process.pid)) {
+      throw new ReadingBusyError(holder);
+    }
+  } else {
+    releaseLock = takeReadingLock(key, "server");
+  }
+
   const clock = opts.now ?? (() => Date.now());
   const prior = readPersisted(key);
-  const elapsedMs = prior?.elapsedMs ?? 0;
-  const measured = prior?.measured ?? 0;
-  const startedAt = prior?.startedAt ?? new Date(clock()).toISOString();
+  const elapsedMs = prior?.elapsedMs ?? existing?.elapsedMs ?? 0;
+  const measured = prior?.measured ?? existing?.measured ?? 0;
+  const startedAt = prior?.startedAt ?? existing?.startedAt ?? new Date(clock()).toISOString();
 
   const initialState: ReadingState = {
     state: plan.waiting.length === 0 ? "done" : "going",
@@ -559,12 +627,18 @@ export function startReading(home: string, reader: ModelClient, opts: ReadingOpt
   persistRunner(runner);
 
   if (plan.waiting.length === 0) {
-    releaseLock();
-    runner.done = runFollowOnPass(key, opts).catch(() => {});
+    releaseLock?.();
+    runner.done = stopping
+      ? stopping.done
+          .then(() => (runners.get(key) === runner && runner.stopReason === null ? runFollowOnPass(key, opts) : undefined))
+          .catch(() => {})
+      : runFollowOnPass(key, opts).catch(() => {});
     return snapshotOf(runner.state);
   }
 
-  runner.done = executeReading(runner, reader, releaseLock, opts).catch(() => {});
+  runner.done = stopping
+    ? startAfterPrevious(stopping, runner, reader, opts).catch(() => {})
+    : executeReading(runner, reader, releaseLock!, opts).catch(() => {});
   return snapshotOf(runner.state);
 }
 
@@ -576,6 +650,9 @@ export function stopReading(home: string): ReadingState {
   const key = resolveHome(home);
   const runner = runners.get(key);
   if (runner) {
+    if (!runner.running && runner.retryTimer === null && runner.state.state === "done") {
+      return readingState(key);
+    }
     runner.stopReason = "owner";
     if (runner.retryTimer) {
       clearTimeout(runner.retryTimer);
@@ -589,6 +666,9 @@ export function stopReading(home: string): ReadingState {
     return snapshotOf(runner.state);
   }
   const current = readingState(key);
+  if (current.state === "done") {
+    return current;
+  }
   const next: ReadingState = { ...current, state: "stopped", byOwner: true, stopped: null };
   const prior = readPersisted(key);
   if (prior || fs.existsSync(twinDbPath(key))) {
@@ -608,7 +688,7 @@ export function readingState(home: string): ReadingState {
   const key = resolveHome(home);
   const runner = runners.get(key);
   if (runner && (runner.running || runner.retryTimer !== null || runner.state.state !== "going")) {
-    if (runner.refreshCounts) {
+    if (!runner.running || runner.refreshCounts) {
       runner.refreshCounts = false;
       const livePlan = readPlanReadOnly(key);
       if (livePlan) {

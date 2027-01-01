@@ -1600,23 +1600,35 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
     if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
     let report: Awaited<ReturnType<typeof restoreBackup>>;
     const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
+    let stoppedReading = false;
     let stoppedPaperLook = false;
     let restartedPaperLook = false;
+    let restored = false;
     try {
       letKeyGo();
       // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
       if (replace) {
         await stopIntakeRead(opts.home);
         await shutdownReading(opts.home);
+        stoppedReading = true;
         await paperLook.stop();
         stoppedPaperLook = true;
       }
       report = await restoreBackup({ file: incoming, home: opts.home, replace });
+      restored = true;
       followHolds(opts.home);
       await paperLook.restart(opts.home);
       restartedPaperLook = true;
     } catch (error) {
       if (stoppedPaperLook && !restartedPaperLook) await paperLook.restart(opts.home);
+      if (stoppedReading && !restored && process.env.SOSIA_UPDATE_PROBE !== "1" && needsResume(opts.home)) {
+        try {
+          const { setting } = savedModel(opts.home);
+          resumeReading(opts.home, setting ? clientFor(opts, setting) : null);
+        } catch {
+          /* leave backupError as the thrown error */
+        }
+      }
       throw backupError(error);
     }
     json(res, 200, report);

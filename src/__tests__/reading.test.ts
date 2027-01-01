@@ -1,8 +1,10 @@
 // Reading all papers in the server (rt-73, PANT-4868).
 // Made-up people, firms, papers and scripted models only.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -13,8 +15,8 @@ import { LEFT_OUT, makeBackup, readBackupList } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { makeOwnTwin } from "../first-run.ts";
 import { forget } from "../forget.ts";
-import { openTwin, setMeta } from "../home.ts";
-import { planToRead, readAll, READING_LOCK_FILE, ReadingBusyError } from "../material/read-all.ts";
+import { openTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../home.ts";
+import { planToRead, readAll, READING_LOCK_FILE, ReadingBusyError, readingLockHolder, readingLockPath } from "../material/read-all.ts";
 import {
   READING_FILE,
   readingPath,
@@ -29,7 +31,7 @@ import { PART_CHARS } from "../material/suggest.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { saveModel } from "../model/config.ts";
 import { fakeModel, type Line } from "../model/fake.ts";
-import { holdPaper } from "../paper-hold.ts";
+import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { addDocument, listSuggestions, MirrorError, write } from "../record.ts";
 
 let root: string;
@@ -794,5 +796,342 @@ describe("reading all papers in the server (rt-73)", () => {
     expect(plan.waiting.slice(30).every((p) => !p.work)).toBe(true);
     // Fast: well under 2 seconds even on a loaded machine (typically <100ms).
     expect(elapsedMs).toBeLessThan(2000);
+  });
+
+  it("allows immediate stopReading -> startReading while prior runner is unwinding, without ReadingBusyError or clobbered state", async () => {
+    for (let i = 1; i <= 5; i += 1) {
+      addPaper(`unwind-${i}.txt`, `Nadia Voss checked distinct rudder assembly ${i} at Gullwing Ferries.`);
+    }
+
+    let inFlight!: () => void;
+    const started = new Promise<void>((resolve) => {
+      inFlight = resolve;
+    });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const slowModel: ModelClient = {
+      model: "scripted",
+      async ask() {
+        inFlight();
+        // Deliberately ignore abort until firstGate resolves so runner1 stays unwinding and holds .reading.lock.
+        await firstGate;
+        throw new ModelError("failed", "Cancelled.");
+      },
+    };
+
+    const fastAsked: string[] = [];
+    const fastModel: ModelClient = {
+      model: "scripted",
+      async ask(prompt) {
+        fastAsked.push(paperNameFrom(prompt));
+        return emptyAnswer;
+      },
+    };
+
+    startReading(home, slowModel);
+    await started;
+
+    const stopped = stopReading(home);
+    expect(stopped.state).toBe("stopped");
+    expect(stopped.byOwner).toBe(true);
+
+    // Immediately press Go on while runner1 is still unwinding and holding .reading.lock!
+    const resumed = startReading(home, fastModel);
+    expect(resumed.state).toBe("going");
+    expect(resumed.byOwner).toBe(false);
+
+    // Unblock runner1 so it finishes unwinding after runner2 has already superseded it.
+    releaseFirst();
+
+    const done = await waitForReading(home);
+    expect(done).toMatchObject({ state: "done", byOwner: false, read: 5, left: 0, stopped: null });
+    expect(fastAsked).toHaveLength(5);
+
+    const persisted = JSON.parse(fs.readFileSync(readingPath(home), "utf8")) as { state: string; byOwner: boolean; read: number };
+    expect(persisted).toMatchObject({ state: "done", byOwner: false, read: 5 });
+  });
+
+  it("allows startReading on newly added papers while runFollowOnPass is still in flight", async () => {
+    addPaper("first-pass-paper.txt", "Nadia Voss inspected coastal lighthouse lens alpha at Bramwell Foundry.");
+
+    let inPass!: () => void;
+    const passStarted = new Promise<void>((resolve) => {
+      inPass = resolve;
+    });
+    let releasePass!: () => void;
+    const passGate = new Promise<void>((resolve) => {
+      releasePass = resolve;
+    });
+
+    startReading(home, fakeModel([emptyAnswer]), {
+      runPass: async () => {
+        inPass();
+        await passGate;
+      },
+    });
+    await passStarted;
+
+    // Reading is done and lock released even though runFollowOnPass is still waiting.
+    expect(readingState(home).state).toBe("done");
+
+    // Add a new paper and immediately call startReading while the follow-on pass is still running!
+    addPaper("second-pass-paper.txt", "Nadia Voss inspected coastal lighthouse lens beta at Bramwell Foundry.");
+    const secondModel = fakeModel([emptyAnswer]);
+    const restarted = startReading(home, secondModel);
+    expect(restarted.state).toBe("going");
+    expect(restarted.left).toBe(1);
+
+    const done = await waitForReading(home);
+    expect(done).toMatchObject({ state: "done", read: 2, left: 0, stopped: null });
+    expect(secondModel.asked).toHaveLength(1);
+
+    releasePass();
+  });
+
+  it("refreshes live counts in readingState(home) when idle (done, stopped, limit) after add, hold, release, or CLI readAll", async () => {
+    // 1. After "done": add 2 papers, hold 1, release it, then read via CLI readAll.
+    addPaper("live-1.txt", "Nadia Voss logged drydock milestone alpha at Kestrel Works.");
+    startReading(home, fakeModel([emptyAnswer]));
+    expect(await waitForReading(home)).toMatchObject({ state: "done", read: 1, left: 0, held: 0, close: 0 });
+
+    const id2 = addPaper("live-2.txt", "Nadia Voss logged drydock milestone beta at Kestrel Works.");
+    addPaper("live-3.txt", "Nadia Voss logged drydock milestone gamma at Kestrel Works.");
+    holdPaper(home, id2);
+    expect(readingState(home)).toMatchObject({ state: "done", read: 1, left: 1, held: 1, close: 0 });
+
+    releasePaper(home, id2);
+    expect(readingState(home)).toMatchObject({ state: "done", read: 1, left: 2, held: 0, close: 0 });
+
+    await readAll(home, fakeModel([emptyAnswer, emptyAnswer]));
+    expect(readingState(home)).toMatchObject({ state: "done", read: 3, left: 0, held: 0, close: 0 });
+
+    // 2. After "stopped": add and hold papers, verify live counts.
+    const homeStopped = path.join(root, "twin-live-stopped");
+    makeOwnTwin(homeStopped, "Nadia Voss");
+    activeHomes.push(homeStopped);
+    const s1 = addPaper("stop-1.txt", "Nadia Voss logged turbine test one at Kestrel Works.", homeStopped);
+    startReading(homeStopped, {
+      model: "scripted",
+      async ask() {
+        throw new ModelError("offline", "Offline");
+      },
+    });
+    expect((await waitForReading(homeStopped)).state).toBe("stopped");
+    const s2 = addPaper("stop-2.txt", "Nadia Voss logged turbine test two at Kestrel Works.", homeStopped);
+    holdPaper(homeStopped, s1);
+    expect(readingState(homeStopped)).toMatchObject({ state: "stopped", read: 0, left: 1, held: 1 });
+    releasePaper(homeStopped, s1);
+    expect(readingState(homeStopped)).toMatchObject({ state: "stopped", read: 0, left: 2, held: 0 });
+    expect(s2).toBeGreaterThan(0);
+
+    // 3. While in "limit": add paper, hold paper, and run CLI readAll -> live counts update immediately.
+    const homeLimit = path.join(root, "twin-live-limit");
+    makeOwnTwin(homeLimit, "Nadia Voss");
+    activeHomes.push(homeLimit);
+    const l1 = addPaper("lim-1.txt", "Nadia Voss logged anchor check one at Kestrel Works.", homeLimit);
+    startReading(
+      homeLimit,
+      {
+        model: "scripted",
+        async ask() {
+          throw new ModelError("too_many", "Rate limit");
+        },
+      },
+      { retryIntervalMs: 60 * 60 * 1000 },
+    );
+    expect((await waitForReading(homeLimit)).state).toBe("limit");
+
+    const l2 = addPaper("lim-2.txt", "Nadia Voss logged anchor check two at Kestrel Works.", homeLimit);
+    holdPaper(homeLimit, l1);
+    expect(readingState(homeLimit)).toMatchObject({ state: "limit", read: 0, left: 1, held: 1 });
+    await readAll(homeLimit, fakeModel([emptyAnswer]));
+    expect(readingState(homeLimit)).toMatchObject({ state: "limit", read: 1, left: 0, held: 1 });
+    releasePaper(homeLimit, l1);
+    expect(readingState(homeLimit)).toMatchObject({ state: "limit", read: 1, left: 1, held: 0 });
+    expect(l2).toBeGreaterThan(0);
+  });
+
+  it("preserves done state when stopReading(home) is called on an already-done reading", async () => {
+    addPaper("already-done.txt", "Nadia Voss inspected breakwater seawall alpha at Bramwell Foundry.");
+    startReading(home, fakeModel([emptyAnswer]));
+    expect(await waitForReading(home)).toMatchObject({ state: "done", byOwner: false, read: 1, left: 0 });
+
+    // With idle runner still in memory:
+    const afterInMem = stopReading(home);
+    expect(afterInMem).toMatchObject({ state: "done", byOwner: false, read: 1, left: 0 });
+    expect(JSON.parse(fs.readFileSync(readingPath(home), "utf8"))).toMatchObject({ state: "done", byOwner: false });
+
+    // After shutdownReading (no in-memory runner, only reading.json on disk):
+    await shutdownReading(home);
+    const afterDiskOnly = stopReading(home);
+    expect(afterDiskOnly).toMatchObject({ state: "done", byOwner: false, read: 1, left: 0 });
+    expect(JSON.parse(fs.readFileSync(readingPath(home), "utf8"))).toMatchObject({ state: "done", byOwner: false });
+  });
+
+  it("resumes reading when POST /api/restore?replace=1 fails before replacing the twin", async () => {
+    for (let i = 1; i <= 5; i += 1) {
+      addPaper(`restore-fail-${i}.txt`, `Nadia Voss logged harbour fender check ${i} at Gullwing Ferries.`);
+    }
+    saveModel(home, { provider: "ollama", model: "scripted-local" });
+
+    let pauseFirst = true;
+    let firstStarted!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    const model: ModelClient = {
+      model: "scripted-local",
+      async ask(_prompt, { signal } = {}) {
+        if (pauseFirst) {
+          firstStarted();
+          await new Promise<void>((resolve) => {
+            if (signal?.aborted) return resolve();
+            signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+          throw new ModelError("failed", "Paused for restore.");
+        }
+        return emptyAnswer;
+      },
+    };
+
+    const session = new Session();
+    const server = await startServer({
+      home,
+      port: 0,
+      session,
+      demoHome: path.join(root, "demo"),
+      modelClient: () => model,
+    });
+    try {
+      const base = new URL(server.url).origin;
+      const { key } = (await fetch(`${base}/api/start`, {
+        method: "POST",
+        headers: { Origin: base, "Content-Type": "application/json" },
+        body: JSON.stringify({ code: session.pageCode }),
+      }).then((r) => r.json())) as { key: string };
+
+      startReading(home, model);
+      await inFlight;
+
+      // After restore shuts down reading, let resumed calls finish immediately.
+      pauseFirst = false;
+      const res = await fetch(`${base}/api/restore?replace=1`, {
+        method: "POST",
+        headers: { Origin: base, "Content-Type": "application/octet-stream", Authorization: `Bearer ${key}` },
+        body: Buffer.from("not a valid sosia backup"),
+      });
+      expect(res.status).toBe(400);
+
+      // Reading should have automatically resumed on the untouched twin and finish all 5 papers!
+      const deadline = Date.now() + 3000;
+      while (readingState(home).state !== "done" && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const done = await waitForReading(home);
+      expect(done).toMatchObject({ state: "done", byOwner: false, read: 5, left: 0, stopped: null });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("reads shorter free sibling when the longest paper in a familiesOf family is held (D48 / Item 1)", async () => {
+    const longestId = addPaper("nadia-resume-long.txt", makeResumeVersion(1, 10));
+    addPaper("nadia-resume-short.txt", makeResumeVersion(2, 2));
+    holdPaper(home, longestId);
+
+    const askedNames: string[] = [];
+    const model: ModelClient = {
+      model: "scripted",
+      async ask(prompt) {
+        askedNames.push(paperNameFrom(prompt));
+        return emptyAnswer;
+      },
+    };
+
+    startReading(home, model);
+    const done = await waitForReading(home);
+    expect(done).toMatchObject({ state: "done", read: 1, left: 0, held: 1, close: 0, stopped: null });
+    expect(askedNames).toEqual(["nadia-resume-short.txt"]);
+  });
+
+  it("recovers cleanly from a stale .reading.lock left by a dead PID", async () => {
+    addPaper("stale-lock-paper.txt", "Nadia Voss inspected foghorn valve alpha at Gullwing Ferries.");
+    const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+    const deadPid = Number(gone.stdout);
+    fs.writeFileSync(
+      readingLockPath(home),
+      JSON.stringify({ by: "cli", pid: deadPid, since: "2026-01-01T00:00:00.000Z" }),
+      { mode: 0o600 },
+    );
+
+    expect(readingLockHolder(home)).toBeNull();
+    startReading(home, fakeModel([emptyAnswer]));
+    const done = await waitForReading(home);
+    expect(done).toMatchObject({ state: "done", read: 1, left: 0, stopped: null });
+    expect(fs.existsSync(readingLockPath(home))).toBe(false);
+  });
+
+  it("writes reading.json with 0600 file permissions", async () => {
+    addPaper("mode-check.txt", "Nadia Voss verified harbour lock key schedule at Bramwell Foundry.");
+    startReading(home, fakeModel([emptyAnswer]));
+    await waitForReading(home);
+    const mode = fs.statSync(readingPath(home)).mode & 0o777;
+    expect(mode).toBe(0o600);
+  });
+
+  it("never upgrades, reads, or triggers runAuto on an older-format twin (user_version < TWIN_FORMAT)", async () => {
+    addPaper("older-format-paper.txt", "Nadia Voss logged drydock valve alpha at Kestrel Works.");
+    const oldFormat = TWIN_FORMAT - 1;
+    expect(oldFormat).toBeLessThan(TWIN_FORMAT);
+
+    // Downgrade user_version directly on twin.db and plant a resumable reading.json.
+    const rawDb = new DatabaseSync(twinDbPath(home));
+    try {
+      rawDb.exec(`PRAGMA user_version = ${oldFormat}`);
+    } finally {
+      rawDb.close();
+    }
+    fs.writeFileSync(
+      readingPath(home),
+      JSON.stringify({
+        state: "going",
+        byOwner: false,
+        read: 0,
+        left: 1,
+        held: 0,
+        close: 0,
+        msPerPaper: null,
+        stopped: null,
+        startedAt: "2026-06-01T00:00:00.000Z",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+        elapsedMs: 0,
+        measured: 0,
+      }),
+      { mode: 0o600 },
+    );
+
+    const model = fakeModel([emptyAnswer]);
+    let passCalled = 0;
+    resumeReading(home, model, {
+      runPass: async () => {
+        passCalled += 1;
+      },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(model.asked).toHaveLength(0);
+    expect(passCalled).toBe(0);
+
+    // Confirm user_version was never upgraded!
+    const checkDb = new DatabaseSync(twinDbPath(home), { readOnly: true });
+    try {
+      const version = Number((checkDb.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+      expect(version).toBe(oldFormat);
+    } finally {
+      checkDb.close();
+    }
   });
 });
