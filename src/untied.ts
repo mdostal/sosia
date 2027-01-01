@@ -3,7 +3,7 @@
 // never appear. Every fact on file stands in the years, in one tray, or in both with `alsoInYears: true` (counted once).
 import type { DatabaseSync } from "node:sqlite";
 
-import { sameCertificate } from "./certificates.ts";
+import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { themes } from "./connections.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { careerNodeKey, datesOfRow, severalEmployers, type CareerNodeKind } from "./graph/index.ts";
@@ -99,14 +99,15 @@ const joinNames = (names: string[]): string | undefined => {
 const compareRows = (a: TrayRow, b: TrayRow): number =>
   a.name.localeCompare(b.name, "en") || a.why.localeCompare(b.why, "en") || (a.link < b.link ? -1 : a.link > b.link ? 1 : 0);
 
-/** Visible fact IDs referenced by any schema-valid, non-held waiting tie suggestion (near or far end), excluding ties whose other end is denied or held on file. */
+/** Visible fact IDs referenced by any schema-valid, non-held waiting tie suggestion (near or far end), excluding ties whose other end is denied/withdrawn on file or whose edge was denied. Held facts are invisible (non-interference). */
 function waitingTiedNodeIds(
   db: DatabaseSync,
   holds: (source: string) => string | null,
-  allNodes: readonly NodeRow[],
+  unheldNodes: readonly NodeRow[],
   visibleIds: ReadonlySet<number>,
   employerKeys: ReadonlyMap<string, number>,
   employersByNode: ReadonlyMap<number, ReadonlySet<number>>,
+  deniedTieEdges: ReadonlySet<string>,
   datesByNode: ReadonlyMap<number, ReturnType<typeof datesOfRow>>,
   several: (id: number) => boolean,
 ): Set<number> {
@@ -117,14 +118,17 @@ function waitingTiedNodeIds(
     .all() as Array<{ from_source: string; what: string; sources: string | null }>;
   if (!rows.length) return found;
 
+  const endKey = (kind: CareerNodeKind, name: string): string =>
+    `${kind}|${kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name)}`;
+
   const nodesByKey = new Map<string, NodeRow[]>();
   const addByKey = (key: string, node: NodeRow): void => {
     const list = nodesByKey.get(key);
     if (list) list.push(node);
     else nodesByKey.set(key, [node]);
   };
-  for (const node of allNodes) {
-    addByKey(`${node.kind}|${careerNodeKey(node.kind, node.name)}`, node);
+  for (const node of unheldNodes) {
+    addByKey(endKey(node.kind, node.name), node);
     if (node.kind === "employer" && node.attributes.includes("aliases")) {
       const attrs = parseObject(node.attributes);
       if (attrs && Array.isArray(attrs.aliases)) {
@@ -137,15 +141,15 @@ function waitingTiedNodeIds(
     }
   }
 
-  const nodeById = new Map<number, NodeRow>(allNodes.map((n) => [n.id, n]));
+  const nodeById = new Map<number, NodeRow>(unheldNodes.map((n) => [n.id, n]));
   const attrCache = new Map<number, Record<string, unknown> | null>();
   const attrsOf = (node: NodeRow): Record<string, unknown> | null => {
     if (!attrCache.has(node.id)) attrCache.set(node.id, parseObject(node.attributes));
     return attrCache.get(node.id)!;
   };
 
-  const matchEnd = (end: TieEnd): { visible: NodeRow[]; hidden: boolean } => {
-    const key = `${end.kind}|${careerNodeKey(end.kind, end.name)}`;
+  const matchEnd = (end: TieEnd): { visible: NodeRow[]; denied: boolean } => {
+    const key = endKey(end.kind, end.name);
     const raw = nodesByKey.get(key) ?? [];
     const seen = new Set<number>();
     const candidates: NodeRow[] = [];
@@ -165,7 +169,7 @@ function waitingTiedNodeIds(
         }
       }
     }
-    if (!candidates.length) return { visible: [], hidden: false };
+    if (!candidates.length) return { visible: [], denied: false };
 
     const filtered = candidates.filter((node) => {
       if (end.kind === "certification" && (end.issuer || end.credentialId || end.from)) {
@@ -213,9 +217,9 @@ function waitingTiedNodeIds(
       return true;
     });
 
-    if (!filtered.length) return { visible: [], hidden: false };
+    if (!filtered.length) return { visible: [], denied: false };
     const visible = filtered.filter((n) => visibleIds.has(n.id));
-    return { visible, hidden: visible.length === 0 };
+    return { visible, denied: visible.length === 0 };
   };
 
   const record = (obj: Record<string, unknown> | null): void => {
@@ -223,10 +227,21 @@ function waitingTiedNodeIds(
     const parsed = TieSchema.safeParse(obj);
     if (!parsed.success) return;
     const tie = parsed.data;
-    if (!relationOf(tie.kind, tie.to.kind)) return;
+    const rel = relationOf(tie.kind, tie.to.kind);
+    if (!rel) return;
     const near = matchEnd({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) });
     const far = matchEnd(tie.to);
-    if (near.hidden || far.hidden) return;
+    if (near.denied || far.denied) return;
+    if (near.visible.length > 0 && far.visible.length > 0) {
+      for (const n of near.visible) {
+        for (const f of far.visible) {
+          if (deniedTieEdges.has(`${rel.relation}|${n.id}|${f.id}`)) continue;
+          found.add(n.id);
+          found.add(f.id);
+        }
+      }
+      return;
+    }
     for (const node of near.visible) found.add(node.id);
     for (const node of far.visible) found.add(node.id);
   };
@@ -277,13 +292,20 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
   const byId = new Map<number, NodeRow>();
   const visibleNodes: NodeRow[] = [];
   const visibleIds = new Set<number>();
+  const unheldNodes: NodeRow[] = [];
+  const heldIds = new Set<number>();
 
   for (const node of allNodes) {
     byId.set(node.id, node);
     const state = node.invalidated_at !== null ? "denied" : snapshot.nodeStates({ nodeId: node.id }).state;
-    if (state !== "denied" && state !== "held") {
-      visibleNodes.push(node);
-      visibleIds.add(node.id);
+    if (state === "held") {
+      heldIds.add(node.id);
+    } else {
+      unheldNodes.push(node);
+      if (state !== "denied") {
+        visibleNodes.push(node);
+        visibleIds.add(node.id);
+      }
     }
   }
 
@@ -337,14 +359,30 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
   const deniedEdge = (edgeId: number): boolean => snapshot.edgeStates.get(edgeId)?.state === "denied";
 
   const employersByNode = new Map<number, Set<number>>();
+  const allUnheldEmployersByNode = new Map<number, Set<number>>();
   const workEdgesByNode = new Set<number>();
   const deniedEmployerPairs = new Set<string>();
+  const deniedTieEdges = new Set<string>();
 
   for (const edge of snapshot.edges) {
     const a = byId.get(edge.a);
     const b = byId.get(edge.b);
     if (!a || !b) continue;
+    const edgeState = snapshot.edgeStates.get(edge.id)?.state;
+    if (!heldIds.has(edge.a) && !heldIds.has(edge.b) && edgeState !== "held") {
+      if (b.kind === "employer" && a.kind !== "employer" && (edge.relation === "role_at" || edge.relation === "part_of")) {
+        let set = allUnheldEmployersByNode.get(edge.a);
+        if (!set) allUnheldEmployersByNode.set(edge.a, (set = new Set()));
+        set.add(edge.b);
+      } else if (a.kind === "employer" && b.kind !== "employer" && (edge.relation === "role_at" || edge.relation === "part_of")) {
+        let set = allUnheldEmployersByNode.get(edge.b);
+        if (!set) allUnheldEmployersByNode.set(edge.b, (set = new Set()));
+        set.add(edge.a);
+      }
+    }
     if (deniedEdge(edge.id)) {
+      deniedTieEdges.add(`${edge.relation}|${edge.a}|${edge.b}`);
+      deniedTieEdges.add(`${edge.relation}|${edge.b}|${edge.a}`);
       if (b.kind === "employer") deniedEmployerPairs.add(`${edge.a}|${edge.b}`);
       if (a.kind === "employer") deniedEmployerPairs.add(`${edge.b}|${edge.a}`);
       continue;
@@ -423,7 +461,17 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
   for (const node of visibleNodes) datesByNode.set(node.id, datesOfRow(node, several));
 
   // Waiting tie suggestions for every schema-valid tie (near and far ends).
-  const waitingTiedIds = waitingTiedNodeIds(db, snapshot.holds, allNodes, visibleIds, employerKeys, employersByNode, datesByNode, several);
+  const waitingTiedIds = waitingTiedNodeIds(
+    db,
+    snapshot.holds,
+    unheldNodes,
+    visibleIds,
+    employerKeys,
+    allUnheldEmployersByNode,
+    deniedTieEdges,
+    datesByNode,
+    several,
+  );
 
   // Drawn in "What you did".
   const drawnDidIds = new Set<number>();

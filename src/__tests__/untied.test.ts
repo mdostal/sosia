@@ -15,6 +15,7 @@ import {
   CAREER_NODE_KINDS,
   addCareerEvidence,
   careerNodeKey,
+  invalidateCareerEdge,
   invalidateCareerNode,
   linkCareerNodes,
   upsertCareerNode,
@@ -527,6 +528,95 @@ describe("trays (src/untied.ts)", () => {
     expect(afterWithdraw.trays.untied.map((r) => r.link)).toContain(`sosia:fact/${pgId}`);
     expect(afterWithdraw.accounted.missing).toEqual([]);
     expect(afterWithdraw.accounted.doubleCounted).toEqual([]);
+  });
+
+  it("PR #284 review findings: denied edges, held non-interference, certificateNameKey normalization, and withdrawn role/project at different employer", () => {
+    const home = freshTwin("pr284-review-findings");
+    const pub = addDocument(
+      home,
+      {
+        name: "public.txt",
+        text: [
+          "Used DeniedEdgeSkill at Gullwing Ferries.",
+          "Used DeniedCertSkill for DeniedEdgeCert.",
+          "Used HeldTargetSkill at SecretOnlyCo.",
+          "Used CertNormSkill for Harbour Safety Certification.",
+          "Used OtherEmpSkill on Portal at Employer A.",
+        ].join("\n"),
+      },
+      AT,
+    );
+    const heldDoc = addDocument(home, { name: "held.txt", text: "Private note about SecretOnlyCo and SecretAliasCo." }, AT);
+
+    let deniedEdgeSkillId = 0;
+    let deniedCertSkillId = 0;
+    let deniedEdgeCertId = 0;
+    let heldTargetSkillId = 0;
+    let certNormSkillId = 0;
+    let certNormCertId = 0;
+    let otherEmpSkillId = 0;
+
+    write(home, (db) => {
+      const on = { db, ...AT };
+      const yes = { confirmationState: "owner_confirmed" as const };
+
+      // Finding 1: denied uses_skill and denied evidenced_by edges must NOT be overridden by a still-waiting tie suggestion.
+      const gullwing = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", ...yes }, on);
+      deniedEdgeSkillId = upsertCareerNode({ kind: "skill", name: "DeniedEdgeSkill", ...yes }, on).id;
+      const e1 = linkCareerNodes({ fromId: gullwing.id, toId: deniedEdgeSkillId, relation: "uses_skill", ...yes }, on);
+      invalidateCareerEdge(e1.id, on);
+      putTie(db, `${pub.link}#line=1`, { kind: "skill", name: "DeniedEdgeSkill", to: { kind: "employer", name: "Gullwing Ferries" } });
+
+      deniedCertSkillId = upsertCareerNode({ kind: "skill", name: "DeniedCertSkill", ...yes }, on).id;
+      deniedEdgeCertId = upsertCareerNode({ kind: "certification", name: "DeniedEdgeCert", validFrom: "2020", ...yes }, on).id;
+      const e2 = linkCareerNodes({ fromId: deniedCertSkillId, toId: deniedEdgeCertId, relation: "evidenced_by", ...yes }, on);
+      invalidateCareerEdge(e2.id, on);
+      putTie(db, `${pub.link}#line=2`, { kind: "skill", name: "DeniedCertSkill", to: { kind: "certification", name: "DeniedEdgeCert" } });
+
+      // Finding 2: a held employer (and its alias) must NOT suppress an unheld waiting tie targeting that name.
+      heldTargetSkillId = upsertCareerNode({ kind: "skill", name: "HeldTargetSkill", ...yes }, on).id;
+      const heldEmp = upsertCareerNode({ kind: "employer", name: "SecretOnlyCo", attributes: { aliases: ["SecretAliasCo"] } }, on);
+      addCareerEvidence({ nodeId: heldEmp.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Private note about SecretOnlyCo and SecretAliasCo." }, on);
+      putTie(db, `${pub.link}#line=3`, { kind: "skill", name: "HeldTargetSkill", to: { kind: "employer", name: "SecretAliasCo" } });
+
+      // Finding 3: certificateNameKey normalization matches "Certificate" / "Certification" variants.
+      certNormSkillId = upsertCareerNode({ kind: "skill", name: "CertNormSkill", ...yes }, on).id;
+      certNormCertId = upsertCareerNode({ kind: "certification", name: "Harbour Safety Certificate", validFrom: "2021", ...yes }, on).id;
+      putTie(db, `${pub.link}#line=4`, { kind: "skill", name: "CertNormSkill", to: { kind: "certification", name: "Harbour Safety Certification" } });
+
+      // Finding 4: withdrawn project linked via part_of to Employer B (no suggestionEmployer attr) must NOT suppress a waiting tie for "Portal" at Employer A.
+      const empB = upsertCareerNode({ kind: "employer", name: "Employer B", ...yes }, on);
+      const withdrawnProj = upsertCareerNode({ kind: "project", name: "Portal", ...yes }, on);
+      linkCareerNodes({ fromId: withdrawnProj.id, toId: empB.id, relation: "part_of", ...yes }, on);
+      invalidateCareerNode(withdrawnProj.id, {}, on);
+      otherEmpSkillId = upsertCareerNode({ kind: "skill", name: "OtherEmpSkill", ...yes }, on).id;
+      putTie(db, `${pub.link}#line=5`, { kind: "skill", name: "OtherEmpSkill", to: { kind: "project", name: "Portal", employer: "Employer A" } });
+    });
+
+    holdPaper(home, heldDoc.id);
+    write(home, (db) => holdEvidence(db));
+
+    const { result, accounted } = readDb(home, (db) => ({ result: trays(db), accounted: accountedPieces(db) }));
+    const untiedLinks = new Set(result.untied.map((r) => r.link));
+
+    // Finding 1: denied edges stay untied despite still-waiting tie suggestions.
+    expect(untiedLinks.has(`sosia:fact/${deniedEdgeSkillId}`)).toBe(true);
+    expect(untiedLinks.has(`sosia:fact/${deniedCertSkillId}`)).toBe(true);
+    expect(untiedLinks.has(`sosia:fact/${deniedEdgeCertId}`)).toBe(true);
+
+    // Finding 2: held employer / alias does NOT interfere with unheld waiting tie.
+    expect(untiedLinks.has(`sosia:fact/${heldTargetSkillId}`)).toBe(false);
+
+    // Finding 3: "Harbour Safety Certificate" matches waiting tie to "Harbour Safety Certification".
+    expect(untiedLinks.has(`sosia:fact/${certNormSkillId}`)).toBe(false);
+    expect(untiedLinks.has(`sosia:fact/${certNormCertId}`)).toBe(false);
+
+    // Finding 4: withdrawn "Portal" at Employer B does NOT suppress waiting tie for "Portal" at Employer A.
+    expect(untiedLinks.has(`sosia:fact/${otherEmpSkillId}`)).toBe(false);
+
+    expect(accounted.missing).toEqual([]);
+    expect(accounted.doubleCounted).toEqual([]);
+    expect(accounted.total).toBe(accounted.visibleFacts.length);
   });
 
   it("D34 rich-career probe: every skill, certification, client and project has a tie OR stands in untied (none in neither, none in both) across pass, Undo all, and Take it in again", async () => {
