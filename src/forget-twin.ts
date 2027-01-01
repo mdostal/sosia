@@ -10,6 +10,7 @@ import { withoutWords } from "./facet-words.ts";
 import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
+import { prunePageList } from "./material/page-list-store.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
@@ -737,6 +738,17 @@ export function apply(db: DatabaseSync, p: Plan): void {
     if (hasTable(db, "consolidation_proposals") && hasColumn(db, "consolidation_proposals", "episode_id")) run("DELETE FROM consolidation_proposals WHERE episode_id = ?", episode.id);
     run("DELETE FROM episodes WHERE id = ?", episode.id);
   }
+  const forgottenPageUrls: string[] = [];
+  if (p.documents.length) {
+    const readMeta = hasTable(db, "twin_meta") ? db.prepare("SELECT value FROM twin_meta WHERE key = ?") : null;
+    const readDocName = hasTable(db, "documents") ? db.prepare("SELECT name FROM documents WHERE id = ?") : null;
+    for (const document of p.documents) {
+      const metaRow = readMeta?.get(`page-url:${document.hash}`) as { value: string } | undefined;
+      if (metaRow?.value) forgottenPageUrls.push(metaRow.value);
+      const nameRow = readDocName?.get(document.id) as { name: string } | undefined;
+      if (nameRow?.name.startsWith("https://")) forgottenPageUrls.push(nameRow.name);
+    }
+  }
   for (const document of p.documents) {
     // A page's address and a copy's mark are kept under the document's hash: they go with it.
     for (const mark of ["page-url:", "gigradar-copy:", "read-by-model:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
@@ -747,7 +759,13 @@ export function apply(db: DatabaseSync, p: Plan): void {
     try {
       const dbList = db.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>;
       const mainFile = dbList.find((row) => row.name === "main")?.file;
-      if (mainFile) notifyReadingForgot(path.dirname(mainFile));
+      if (mainFile) {
+        const home = path.dirname(mainFile);
+        notifyReadingForgot(home);
+        if (forgottenPageUrls.length && path.basename(mainFile) === "twin.db") {
+          prunePageList(home, forgottenPageUrls);
+        }
+      }
     } catch {
       /* never abort forgetting */
     }

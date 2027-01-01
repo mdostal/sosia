@@ -36,6 +36,7 @@ import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
 import { stopSpeechSetup } from "./material/speech-setup.ts";
 import { READING_LOCK_FILE } from "./material/read-all.ts";
 import { READING_FILE } from "./material/reading.ts";
+import { PAGE_LIST_FILE } from "./material/page-list-store.ts";
 
 export { RESTORE_NOT_FINISHED, unfinishedRestores } from "./backup-leftovers.ts";
 
@@ -58,6 +59,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "speech.bin, tools/ and local transcription work", why: "the model, tools, sound lock and unfinished work belong to this computer" },
   { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
   { what: READING_FILE, why: "where reading all papers stopped on this computer; a restore starts fresh" },
+  { what: PAGE_LIST_FILE, why: "the last list of pages from the owner's website; listing the site again rebuilds it" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
   { what: `${TAILNET_NODE_DIR}/`, why: "private Tailscale identity and keys belong to this computer and never travel in a backup" },
   { what: DEVICES_FILE, why: "paired device keys and this computer's tailnet settings belong to this computer only and never travel in a backup" },
@@ -73,7 +75,7 @@ export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
 
 const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 
-const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR, UPGRADE_HELD_FILE]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, PAGE_LIST_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR, UPGRADE_HELD_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */

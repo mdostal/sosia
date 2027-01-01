@@ -949,3 +949,16 @@ Automatic acceptance (`src/auto-accept.ts`, `src/passes-open.ts`) is on by defau
 ## Joining two names
 
 Format 11 adds the `joins` table (with partial index `joins_drop` on active rows; `moved` stores only numeric IDs and timestamps, never names or paper words) and `src/join.ts` (`joinLook`, `joinFacts`, `undoJoin`, `joinedInto` via `src/joined.ts`) so the owner can join two facts of the same joinable kind (`skill`, `employer`, `role`, `client`, `project`, never certificates) in one atomic `write()` transaction while refusing mirrors, mismatched kinds, different-employer roles, self-joins, and withdrawn or denied facts. Joining moves `drop`'s edges (merging duplicate edges and withdrawing edges between `keep` and `drop` without ever writing a second live employer edge on one fact), evidence, skill versions, and facets onto `keep`, withdraws `drop` without deleting it, preserves `keep`'s confirmation state (never copying a yes from `drop`), fills missing dates from `drop` while surfacing differing dates as a card `dates` question (`src/card-questions.ts`, `src/career-cards.ts`), lets later papers, suggestions, `open()`, and `skills` follow active chains to `keep` without renaming `keep` or treating `drop` as refused, scrubs `joins` on `forget`, and supports exact `undoJoin` while refusing when a later yes, no, edit, or chained join rests on any moved row.
+
+## The owner's website: its pages
+
+`src/material/page-list.ts` (`listSite`, `takePages`) and `src/app/routes/pages.ts` (`POST /api/pages/list`, `POST /api/pages/take`, leaving `/api/site/*` for the public website link) list pages on the owner's own website from `robots.txt` and `/sitemap.xml` (or, without a sitemap, links on the given page and one step further) over `fetchPage`'s optional `{ sameHost, types }` controls in `src/material/page.ts` (off by default, keeping single-page `POST /api/documents/page` and all `https:`/private-IP/pinned-DNS checks unchanged). Every redirect stays on the same host (`www.` and the bare name match only when the first page redirected between them), addresses differing only in query or fragment deduplicate to one entry, titles are stripped to plain text, PDFs are read through `readFile` like dropped files, script-only empty pages say `"This page shows nothing without scripts. Save it and add the file."`, and the last list is kept with an id in `page-list.json` (excluded from backups in `LEFT_OUT` and `TOP_LEFT_OUT` of `src/backup.ts`, and pruned when a page is forgotten in `src/forget-twin.ts`) so `takePages` accepts only ticked addresses from that list and re-checks each one before calling `addPage`.
+
+| Limit | Value |
+| --- | --- |
+| requests for one list, site maps counted | 60 |
+| one page | 2 MB, 15 s, 5 redirects (as today) |
+| all together | 5 min (†), 50 MB (†) |
+| site map | depth 2 (†), 5 MB unpacked (†) |
+| PDF | 10 MB (†) |
+| at the same time | one |

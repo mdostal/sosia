@@ -1,0 +1,687 @@
+// Listing and taking pages from the owner's own website (story rt-69).
+// Finds pages from robots.txt / /sitemap.xml (up to depth 2, 5 MB unpacked),
+// else from links on the given page and one step further, on the same host only.
+// Strictly bounded in requests (60), pages (60), total bytes (50 MB), total time
+// (5 min), concurrency (1), and per-page limits (2 MB HTML/text, 10 MB PDF).
+// Keeps the last list in page-list.json with an id; takePages accepts only
+// addresses from that list, re-checks every one, and adds it via addPage.
+import { randomUUID } from "node:crypto";
+
+import { Parser } from "htmlparser2";
+import { SaxesParser } from "saxes";
+
+import { ForgottenError } from "../choices.ts";
+import { getMeta, openTwin } from "../home.ts";
+import { MirrorError } from "../record.ts";
+import { htmlText } from "./legacy.ts";
+import {
+  addPage,
+  fetchRawPage,
+  hasScriptTag,
+  MAX_SITEMAP_BYTES,
+  parsePageUrl,
+  requestPage,
+  SCRIPT_ONLY_PAGE,
+  type AddedPage,
+  type PageLookup,
+  type PageRequest,
+  type RawFetchedPage,
+} from "./page.ts";
+import { pageUrlKey, readPageList, savePageList, type ListedPage } from "./page-list-store.ts";
+import { ReadError, tidy } from "./read.ts";
+
+export { PAGE_LIST_FILE, prunePageList, readPageList, type ListedPage, type SavedPageList } from "./page-list-store.ts";
+
+export const MAX_LIST_REQUESTS = 60;
+export const MAX_LIST_PAGES = 60;
+export const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+export const MAX_TOTAL_MS = 5 * 60 * 1000;
+export const MAX_SITEMAP_DEPTH = 2;
+export const MAX_TAKE_URLS = 60;
+
+const MAX_XML_DEPTH = 64;
+const MAX_TITLE_CHARS = 200;
+const MAX_SITEMAP_CANDIDATES = 5000;
+const ASSET_EXTENSIONS = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp|tiff?|css|m?js|cjs|map|woff2?|ttf|otf|eot|mp4|webm|mov|avi|mp3|wav|ogg|m4a|flac|zip|tar|gz|tgz|bz2|xz|7z|rar|dmg|exe|bin|iso|wasm)$/i;
+
+export interface ListOptions {
+  /** When given, checks the twin is not a mirror, persists page-list.json and returns its list id. */
+  home?: string;
+  request?: PageRequest;
+  lookup?: PageLookup;
+  now?: string;
+  timeoutMs?: number;
+  totalTimeoutMs?: number;
+  maxTotalBytes?: number;
+  maxRequests?: number;
+  maxPages?: number;
+}
+
+export interface TakePagesOptions {
+  request?: PageRequest;
+  lookup?: PageLookup;
+  now?: string;
+  timeoutMs?: number;
+  totalTimeoutMs?: number;
+  maxTotalBytes?: number;
+}
+
+export interface FailedPage {
+  url: string;
+  reason: string;
+}
+
+export interface TakenPages {
+  added: AddedPage[];
+  failed: FailedPage[];
+}
+
+class BudgetError extends ReadError {}
+
+function normalizeHost(host: string): string {
+  return host.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+}
+
+function isAllowedHost(host: string, canonicalHost: string, altHost: string | null): boolean {
+  const normalized = normalizeHost(host);
+  return normalized === canonicalHost || (altHost !== null && normalized === altHost);
+}
+
+/**
+ * Strips any HTML markup (raw or decoded) from a title string and returns clean
+ * plain text, or null when nothing readable remains.
+ */
+export function sanitizeTitle(raw: string): string | null {
+  if (!raw) return null;
+  let out = "";
+  let skipDepth = 0;
+  const parser = new Parser(
+    {
+      onopentag(name) {
+        if (name === "script" || name === "style") skipDepth += 1;
+      },
+      ontext(text) {
+        if (skipDepth === 0) out += text;
+      },
+      onclosetag(name) {
+        if ((name === "script" || name === "style") && skipDepth > 0) skipDepth -= 1;
+      },
+    },
+    { decodeEntities: false },
+  );
+  parser.end(raw);
+  const cleaned = out.replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+  return cleaned.length > MAX_TITLE_CHARS ? cleaned.slice(0, MAX_TITLE_CHARS).trimEnd() : cleaned;
+}
+
+/** Extracts the document's <title> as plain text (ignoring <title> inside <svg>). */
+export function extractHtmlTitle(bytes: Uint8Array): string | null {
+  const html = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  let svgDepth = 0;
+  let inTitle = false;
+  let found = false;
+  let raw = "";
+  const parser = new Parser(
+    {
+      onopentag(name) {
+        if (name === "svg") svgDepth += 1;
+        else if (name === "title" && svgDepth === 0 && !found) inTitle = true;
+      },
+      ontext(text) {
+        if (inTitle) raw += text;
+      },
+      onclosetag(name) {
+        if (name === "svg" && svgDepth > 0) svgDepth -= 1;
+        else if (name === "title" && inTitle) {
+          inTitle = false;
+          found = true;
+        }
+      },
+    },
+    { decodeEntities: true },
+  );
+  parser.end(html);
+  return sanitizeTitle(raw);
+}
+
+/** Extracts same-host https:// links from <a href> attributes of an HTML page. */
+function extractSameHostLinks(bytes: Uint8Array, baseUrl: string, canonicalHost: string, altHost: string | null): string[] {
+  const html = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  const links: string[] = [];
+  const parser = new Parser(
+    {
+      onopentag(name, attributes) {
+        if (name !== "a") return;
+        const href = attributes.href?.trim();
+        if (!href) return;
+        let resolved: URL;
+        try {
+          resolved = new URL(href, baseUrl);
+        } catch {
+          return;
+        }
+        if (resolved.protocol !== "https:") return;
+        if (resolved.username || resolved.password || resolved.port) return;
+        if (!isAllowedHost(resolved.hostname, canonicalHost, altHost)) return;
+        if (ASSET_EXTENSIONS.test(resolved.pathname)) return;
+        resolved.hash = "";
+        links.push(resolved.href);
+      },
+    },
+    { decodeEntities: true },
+  );
+  parser.end(html);
+  return links;
+}
+
+/** Parses Sitemap: directives from robots.txt, keeping only same-host https:// addresses. */
+function parseRobotsSitemaps(bytes: Uint8Array, canonicalHost: string, altHost: string | null): string[] {
+  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  const sitemaps: string[] = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    const match = /^sitemap\s*:\s*(\S+)$/i.exec(line);
+    if (!match) continue;
+    let url: URL;
+    try {
+      url = new URL(match[1]!);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "https:") continue;
+    if (url.username || url.password || url.port) continue;
+    if (!isAllowedHost(url.hostname, canonicalHost, altHost)) continue;
+    url.hash = "";
+    sitemaps.push(url.href);
+  }
+  return sitemaps;
+}
+
+/** Parses an XML sitemap or sitemap index safely (no DOCTYPE, bounded depth). */
+function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string[] } | null {
+  const xml = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  const pages: string[] = [];
+  const sitemaps: string[] = [];
+  const stack: string[] = [];
+  let locKind: "url" | "sitemap" | null = null;
+  let locText = "";
+  let failed = false;
+
+  const parser = new SaxesParser({ xmlns: true });
+  parser.on("doctype", () => {
+    failed = true;
+  });
+  parser.on("error", () => {
+    failed = true;
+  });
+  parser.on("opentag", ({ local: localName, name }) => {
+    if (failed) return;
+    const el = (localName || name).toLowerCase();
+    stack.push(el);
+    if (stack.length > MAX_XML_DEPTH) {
+      failed = true;
+      return;
+    }
+    if (el === "loc" && stack.length >= 2) {
+      const parent = stack[stack.length - 2];
+      if (parent === "url") {
+        locKind = "url";
+        locText = "";
+      } else if (parent === "sitemap") {
+        locKind = "sitemap";
+        locText = "";
+      }
+    }
+  });
+  parser.on("text", (text) => {
+    if (failed || !locKind) return;
+    locText += text;
+  });
+  parser.on("cdata", (text) => {
+    if (failed || !locKind) return;
+    locText += text;
+  });
+  parser.on("closetag", () => {
+    if (failed) return;
+    const closed = stack.pop();
+    if (closed === "loc" && locKind) {
+      const value = locText.trim();
+      if (value) {
+        if (locKind === "url") pages.push(value);
+        else sitemaps.push(value);
+      }
+      locKind = null;
+      locText = "";
+    }
+  });
+
+  try {
+    parser.write(xml).close();
+  } catch {
+    return null;
+  }
+  if (failed) return null;
+  return { pages, sitemaps };
+}
+
+function normalizeCandidateUrl(raw: string, canonicalHost: string, altHost: string | null): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (url.username || url.password || url.port) return null;
+  if (!isAllowedHost(url.hostname, canonicalHost, altHost)) return null;
+  url.hash = "";
+  return url.href;
+}
+
+function assertOwnTwin(home: string): void {
+  const twin = openTwin(home);
+  try {
+    if (getMeta(twin, "mode") !== "own") throw new MirrorError();
+  } finally {
+    twin.close();
+  }
+}
+
+export function listSite(url: string, opts: ListOptions & { home: string }): Promise<{ list: string; pages: ListedPage[]; cut: boolean }>;
+export function listSite(url: string, opts?: ListOptions): Promise<{ list?: string; pages: ListedPage[]; cut: boolean }>;
+export async function listSite(url: string, opts: ListOptions = {}): Promise<{ list?: string; pages: ListedPage[]; cut: boolean }> {
+  if (opts.home) assertOwnTwin(opts.home);
+
+  // Check entry address syntax, credentials, port and local/private name up front (DNS happens once inside fetchRawPage).
+  const checked = parsePageUrl(url);
+  const initialHost = normalizeHost(checked.host);
+
+  const maxRequests = Math.max(1, opts.maxRequests ?? MAX_LIST_REQUESTS);
+  const maxPages = Math.max(1, opts.maxPages ?? MAX_LIST_PAGES);
+  const totalLimit = new AbortController();
+  const totalTimer = setTimeout(() => totalLimit.abort(), opts.totalTimeoutMs ?? MAX_TOTAL_MS);
+
+  let requestsUsed = 0;
+  let remainingBytes = opts.maxTotalBytes ?? MAX_TOTAL_BYTES;
+  const baseRequest: PageRequest = opts.request ?? ((target, addresses, signal) => requestPage(target, addresses, signal));
+  const countedRequest: PageRequest = async (target, addresses, signal) => {
+    if (totalLimit.signal.aborted) throw new BudgetError("Listing the site took too long.");
+    if (remainingBytes <= 0) throw new BudgetError("The 50 MB limit for listing the site was reached.");
+    if (requestsUsed >= maxRequests) throw new BudgetError("The 60-request limit for listing the site was reached.");
+    requestsUsed += 1;
+    return baseRequest(target, addresses, signal);
+  };
+  const onBytes = (bytes: number): void => {
+    remainingBytes = Math.max(0, remainingBytes - bytes);
+  };
+  const budgetLeft = (): boolean => requestsUsed < maxRequests && remainingBytes > 0 && !totalLimit.signal.aborted;
+
+  try {
+    // 1. Fetch the given entry page first (allowing a bare <-> www. redirect on this first page only).
+    let entryRaw: RawFetchedPage;
+    try {
+      entryRaw = await fetchRawPage(checked.url.href, {
+        request: countedRequest,
+        lookup: opts.lookup,
+        timeoutMs: opts.timeoutMs,
+        sameHost: initialHost,
+        allowWwwRedirect: true,
+        types: ["html", "text", "pdf"],
+        signal: totalLimit.signal,
+        byteBudget: remainingBytes,
+        onBytes,
+      });
+    } catch (error) {
+      if (error instanceof ReadError) throw error;
+      throw new ReadError("Sosia could not reach that address.");
+    }
+
+    const finalHost = normalizeHost(new URL(entryRaw.url).hostname);
+    const canonicalHost = finalHost;
+    const altHost = entryRaw.wwwRedirectHost ? (finalHost === initialHost ? entryRaw.wwwRedirectHost : initialHost) : null;
+    const entryKey = pageUrlKey(entryRaw.url, canonicalHost, altHost)!;
+    const entryTitle = entryRaw.kind === "html" ? extractHtmlTitle(entryRaw.bytes) : null;
+    const entryTextEmpty = entryRaw.kind === "html" ? !tidy(htmlText(entryRaw.bytes)) : false;
+    const entryHasScript = entryRaw.kind === "html" ? hasScriptTag(entryRaw.bytes) : false;
+
+    const fetchSiteRaw = (targetUrl: string, types: readonly ("html" | "text" | "xml" | "pdf")[], maxBytes?: number): Promise<RawFetchedPage> =>
+      fetchRawPage(targetUrl, {
+        request: countedRequest,
+        lookup: opts.lookup,
+        timeoutMs: opts.timeoutMs,
+        sameHost: canonicalHost,
+        sameHostAlt: altHost ?? undefined,
+        types,
+        maxBytes,
+        signal: totalLimit.signal,
+        byteBudget: remainingBytes,
+        onBytes,
+      });
+
+    // 2. Discover sitemaps via robots.txt and /sitemap.xml.
+    let cut = false;
+    const sitemapQueue: Array<{ url: string; depth: number }> = [];
+    const queuedSitemaps = new Set<string>();
+    const enqueueSitemap = (rawUrl: string, depth: number): void => {
+      const normalized = normalizeCandidateUrl(rawUrl, canonicalHost, altHost);
+      if (!normalized || queuedSitemaps.has(normalized)) return;
+      queuedSitemaps.add(normalized);
+      sitemapQueue.push({ url: normalized, depth });
+    };
+
+    if (budgetLeft()) {
+      try {
+        const robots = await fetchSiteRaw(`https://${canonicalHost}/robots.txt`, ["text"]);
+        for (const sm of parseRobotsSitemaps(robots.bytes, canonicalHost, altHost)) {
+          enqueueSitemap(sm, 0);
+        }
+      } catch (error) {
+        if (error instanceof BudgetError) cut = true;
+        // Missing or unreadable robots.txt is normal; fall through to /sitemap.xml.
+      }
+    } else {
+      cut = true;
+    }
+    if (!sitemapQueue.length) {
+      enqueueSitemap(`https://${canonicalHost}/sitemap.xml`, 0);
+    }
+
+    const visitedSitemaps = new Set<string>();
+    const sitemapCandidates: string[] = [];
+    const seenSitemapKeys = new Set<string>();
+    let sitemapBudgetHit = false;
+
+    while (sitemapQueue.length) {
+      const next = sitemapQueue.shift()!;
+      if (visitedSitemaps.has(next.url)) continue;
+      if (!budgetLeft()) {
+        cut = true;
+        sitemapBudgetHit = true;
+        break;
+      }
+      visitedSitemaps.add(next.url);
+      let raw: RawFetchedPage;
+      try {
+        raw = await fetchSiteRaw(next.url, ["xml"], MAX_SITEMAP_BYTES);
+      } catch (error) {
+        if (error instanceof BudgetError) {
+          cut = true;
+          sitemapBudgetHit = true;
+          break;
+        }
+        if (error instanceof ReadError && /too large/i.test(error.message)) {
+          cut = true;
+        }
+        continue;
+      }
+      visitedSitemaps.add(raw.url);
+      const parsed = parseSitemapXml(raw.bytes);
+      if (!parsed) continue;
+
+      for (const child of parsed.sitemaps) {
+        const normalized = normalizeCandidateUrl(child, canonicalHost, altHost);
+        if (!normalized || visitedSitemaps.has(normalized) || queuedSitemaps.has(normalized)) continue;
+        if (next.depth >= MAX_SITEMAP_DEPTH) {
+          cut = true;
+          continue;
+        }
+        enqueueSitemap(normalized, next.depth + 1);
+      }
+
+      for (const loc of parsed.pages) {
+        const normalized = normalizeCandidateUrl(loc, canonicalHost, altHost);
+        if (!normalized) continue;
+        const key = pageUrlKey(normalized, canonicalHost, altHost);
+        if (!key || seenSitemapKeys.has(key)) continue;
+        seenSitemapKeys.add(key);
+        if (sitemapCandidates.length < MAX_SITEMAP_CANDIDATES) {
+          sitemapCandidates.push(normalized);
+        } else {
+          cut = true;
+        }
+      }
+
+      // Stop reading more sitemaps once we already have far more candidates than maxPages.
+      if (sitemapCandidates.length > maxPages) {
+        cut = true;
+        break;
+      }
+    }
+
+    const pages: ListedPage[] = [];
+    const addedKeys = new Set<string>();
+
+    if (sitemapCandidates.length > 0) {
+      // 3a. Site has its own list of pages: take up to maxPages, fetching titles while budget allows.
+      let index = 0;
+      while (index < sitemapCandidates.length && pages.length < maxPages) {
+        const candidate = sitemapCandidates[index++]!;
+        const candidateKey = pageUrlKey(candidate, canonicalHost, altHost)!;
+        if (addedKeys.has(candidateKey)) continue;
+
+        if (candidateKey === entryKey) {
+          addedKeys.add(entryKey);
+          pages.push({ url: entryRaw.url, title: entryTitle });
+          continue;
+        }
+
+        if (!budgetLeft() || sitemapBudgetHit) {
+          // Keep the sitemap URL with title: null so up to 60 pages are returned within the 60-request cap.
+          // takePages still re-checks every ticked URL before adding it.
+          addedKeys.add(candidateKey);
+          pages.push({ url: candidate, title: null });
+          continue;
+        }
+
+        try {
+          const fetched = await fetchSiteRaw(candidate, ["html", "text", "pdf"]);
+          const finalKey = pageUrlKey(fetched.url, canonicalHost, altHost);
+          if (!finalKey || addedKeys.has(finalKey)) continue;
+          addedKeys.add(candidateKey);
+          addedKeys.add(finalKey);
+          const title = fetched.kind === "html" ? extractHtmlTitle(fetched.bytes) : null;
+          pages.push({ url: fetched.url, title });
+        } catch (error) {
+          if (error instanceof BudgetError || remainingBytes <= 0 || totalLimit.signal.aborted) {
+            sitemapBudgetHit = true;
+            cut = true;
+            addedKeys.add(candidateKey);
+            pages.push({ url: candidate, title: null });
+          }
+          // Non-page, off-host redirect, private redirect, or broken URL is left out of the list.
+        }
+      }
+      if (index < sitemapCandidates.length) cut = true;
+    } else {
+      // 3b. No sitemap: collect links from the given page and one step further, same host only.
+      const entryLinks = entryRaw.kind === "html" ? extractSameHostLinks(entryRaw.bytes, entryRaw.url, canonicalHost, altHost) : [];
+      if (entryRaw.kind === "html" && entryTextEmpty && entryHasScript && entryLinks.length === 0) {
+        throw new ReadError(SCRIPT_ONLY_PAGE);
+      }
+
+      addedKeys.add(entryKey);
+      pages.push({ url: entryRaw.url, title: entryTitle });
+
+      const seenQueued = new Set<string>([entryKey]);
+      const depth1: string[] = [];
+      for (const link of entryLinks) {
+        const key = pageUrlKey(link, canonicalHost, altHost);
+        if (!key || seenQueued.has(key)) continue;
+        seenQueued.add(key);
+        depth1.push(link);
+      }
+
+      const depth2: string[] = [];
+      let stoppedEarly = false;
+
+      for (let i = 0; i < depth1.length; i += 1) {
+        if (pages.length >= maxPages) {
+          cut = true;
+          stoppedEarly = true;
+          break;
+        }
+        if (!budgetLeft()) {
+          cut = true;
+          stoppedEarly = true;
+          break;
+        }
+        const link = depth1[i]!;
+        const linkKey = pageUrlKey(link, canonicalHost, altHost)!;
+        if (addedKeys.has(linkKey)) continue;
+        try {
+          const fetched = await fetchSiteRaw(link, ["html", "text", "pdf"]);
+          const finalKey = pageUrlKey(fetched.url, canonicalHost, altHost);
+          if (!finalKey || addedKeys.has(finalKey)) continue;
+          addedKeys.add(linkKey);
+          addedKeys.add(finalKey);
+          const title = fetched.kind === "html" ? extractHtmlTitle(fetched.bytes) : null;
+          pages.push({ url: fetched.url, title });
+          if (fetched.kind === "html") {
+            for (const sub of extractSameHostLinks(fetched.bytes, fetched.url, canonicalHost, altHost)) {
+              const subKey = pageUrlKey(sub, canonicalHost, altHost);
+              if (!subKey || seenQueued.has(subKey)) continue;
+              seenQueued.add(subKey);
+              depth2.push(sub);
+            }
+          }
+        } catch (error) {
+          if (error instanceof BudgetError || remainingBytes <= 0 || totalLimit.signal.aborted) {
+            cut = true;
+            stoppedEarly = true;
+            break;
+          }
+        }
+      }
+
+      if (!stoppedEarly) {
+        for (let i = 0; i < depth2.length; i += 1) {
+          if (pages.length >= maxPages) {
+            cut = true;
+            break;
+          }
+          if (!budgetLeft()) {
+            cut = true;
+            break;
+          }
+          const link = depth2[i]!;
+          const linkKey = pageUrlKey(link, canonicalHost, altHost)!;
+          if (addedKeys.has(linkKey)) continue;
+          try {
+            const fetched = await fetchSiteRaw(link, ["html", "text", "pdf"]);
+            const finalKey = pageUrlKey(fetched.url, canonicalHost, altHost);
+            if (!finalKey || addedKeys.has(finalKey)) continue;
+            addedKeys.add(linkKey);
+            addedKeys.add(finalKey);
+            const title = fetched.kind === "html" ? extractHtmlTitle(fetched.bytes) : null;
+            pages.push({ url: fetched.url, title });
+          } catch (error) {
+            if (error instanceof BudgetError || remainingBytes <= 0 || totalLimit.signal.aborted) {
+              cut = true;
+              break;
+            }
+          }
+        }
+      } else if (depth2.length > 0 && pages.length >= maxPages) {
+        cut = true;
+      }
+    }
+
+    if (opts.home) {
+      const id = randomUUID();
+      savePageList(opts.home, {
+        id,
+        host: canonicalHost,
+        altHost,
+        createdAt: opts.now ?? new Date().toISOString(),
+        pages,
+      });
+      return { list: id, pages, cut };
+    }
+    return { pages, cut };
+  } finally {
+    clearTimeout(totalTimer);
+  }
+}
+
+/**
+ * Adds ticked pages from the saved list `list` in `home`.
+ * Refuses (and adds nothing) on a mirror, when `list` does not match the saved
+ * list, when more than 60 addresses are given, or when any address is not in
+ * that list. Re-checks every page on the same host and adds it via `addPage`,
+ * one at a time, within the 5-minute / 50 MB limits.
+ */
+export async function takePages(home: string, list: string, urls: readonly string[], opts: TakePagesOptions = {}): Promise<TakenPages> {
+  assertOwnTwin(home);
+
+  const saved = readPageList(home);
+  if (!saved || !list || saved.id !== list) {
+    throw new ReadError("That page list is no longer current. List the site again.");
+  }
+  if (!urls.length) {
+    throw new ReadError("Choose at least one page to add.");
+  }
+  if (urls.length > MAX_TAKE_URLS) {
+    throw new ReadError(`You can add at most ${MAX_TAKE_URLS} pages at a time.`);
+  }
+
+  const allowed = new Set(saved.pages.map((entry) => entry.url));
+  const uniqueUrls: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of urls) {
+    if (!allowed.has(raw)) {
+      throw new ReadError("Every address must come from the current list.");
+    }
+    if (!seen.has(raw)) {
+      seen.add(raw);
+      uniqueUrls.push(raw);
+    }
+  }
+
+  const totalLimit = new AbortController();
+  const totalTimer = setTimeout(() => totalLimit.abort(), opts.totalTimeoutMs ?? MAX_TOTAL_MS);
+  let remainingBytes = opts.maxTotalBytes ?? MAX_TOTAL_BYTES;
+
+  const added: AddedPage[] = [];
+  const failed: FailedPage[] = [];
+
+  try {
+    for (const targetUrl of uniqueUrls) {
+      if (totalLimit.signal.aborted) {
+        failed.push({ url: targetUrl, reason: "Taking the pages took too long." });
+        continue;
+      }
+      if (remainingBytes <= 0) {
+        failed.push({ url: targetUrl, reason: "The 50 MB limit for taking pages was reached." });
+        continue;
+      }
+      try {
+        const result = await addPage(home, targetUrl, {
+          request: opts.request,
+          lookup: opts.lookup,
+          now: opts.now,
+          timeoutMs: opts.timeoutMs,
+          sameHost: saved.host,
+          sameHostAlt: saved.altHost ?? undefined,
+          types: ["html", "text", "pdf"],
+          signal: totalLimit.signal,
+          byteBudget: remainingBytes,
+          onBytes: (bytes) => {
+            remainingBytes = Math.max(0, remainingBytes - bytes);
+          },
+        });
+        added.push(result);
+      } catch (error) {
+        if (error instanceof MirrorError) throw error;
+        if (error instanceof ReadError || error instanceof ForgottenError) {
+          failed.push({ url: targetUrl, reason: error.message });
+        } else {
+          failed.push({ url: targetUrl, reason: "Sosia could not add that page." });
+        }
+      }
+    }
+    return { added, failed };
+  } finally {
+    clearTimeout(totalTimer);
+  }
+}
