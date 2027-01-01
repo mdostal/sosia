@@ -513,6 +513,17 @@ moments:
     less_motion: "The bar steps at once and status fades in 120 ms"
     why: "Undoing up to a thousand lines takes a few seconds in clean transactions so stopping mid-way leaves nothing half undone. Automatic acceptance is never the owner's yes, so undoing or taking in again never joins halves or draws a tick."
     build: "One progress element inside role=status; counts are announced per batch, never per line. Stop, Go on, and Take it in again stay outside what fades so focus rings are at full strength. Failures follow error (career-automatic)."
+  - id: record-piece-open
+    name: "Opening a piece beside the Record list"
+    trigger: "Click or Enter on a job, project, technology or certificate row in Record"
+    moves: "From 1280 px, the full table switches to the 280 px list at once (never animating width) and the opened page fades in beside it. Below 1280 px, the opened page fades in directly under its row or block. Closing returns to the full table at once with no exit animation"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    easing: fade
+    less_motion: "The same, 120 ms"
+    why: "Opened many times while browsing Record. Animating column width would break never_change and move text under the pointer; an immediate 280 px list with a quick fade keeps scanning calm and predictable."
+    build: "Only the opened page body fades; the heading that takes focus and Close stay outside what fades so focus rings appear at full strength. Escape closes the paper, an unfolded source, a followed page, or the piece itself in order, returning focus to the row button. Switching to another row swaps the opened page in place with mo-appear (career-record)."
 
 never_moves:
   - "Text somebody is reading"
