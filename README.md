@@ -52,7 +52,7 @@ node src/cli.ts read --max 10    # ten papers; what it finds waits for your yes
 
 The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
 
-On **Add**, you can also open a folder of Markdown notes from another program (such as Mnemosyne): Sosia lists only titles and dates, stores nothing until you tick which notes are about you, respects folders marked never read with zero trace, and shows corrections beside the piece they correct.
+On **Add**, you can also open a folder of Markdown notes from another program (such as Mnemosyne): Sosia lists only titles and dates, stores nothing until you tick which notes are about you, respects folders marked never read with zero trace, and shows corrections beside the piece they correct. Structured note lines can also suggest skill ties using `Used: <skill> at <employer>`, `Skills at <employer>: <skill>, ...`, or `Skills: <skill>, ...` under a heading naming an employer or role.
 
 To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
 
