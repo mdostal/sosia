@@ -152,7 +152,7 @@ test("Home notice: exact count, Look dismisses permanently; Undo all asks once a
   await expect(page.getByRole("heading", { level: 1, name: "Your twin" })).toBeVisible();
   await expect(page.locator(".home-notice-wrap")).toHaveCount(0);
 
-  // Flow B: Undo all asks once with the count, undoes 5, reports 1 stayed and why, and stays gone on reload.
+  // Flow B: Undo all asks once with the count, undoes 4, reports 2 stayed (confirmed role + its linked employer) and why, and stays gone on reload.
   const servedB = await serve("auto-notice");
   await openWindow(page, servedB);
   const noticeB = page.locator(".home-notice-wrap");
@@ -161,8 +161,8 @@ test("Home notice: exact count, Look dismisses permanently; Undo all asks once a
   await noticeB.getByRole("button", { name: "Undo all" }).click();
   await expect(noticeB.getByRole("heading", { level: 2, name: "Undo all 6 lines?" })).toBeVisible();
   await noticeB.getByRole("button", { name: "Undo all 6" }).click();
-  await expect(noticeB.getByRole("heading", { level: 2, name: "5 lines undone" })).toBeVisible();
-  await expect(noticeB).toContainText("1 stayed because confirmed by the owner.");
+  await expect(noticeB.getByRole("heading", { level: 2, name: "4 lines undone" })).toBeVisible();
+  await expect(noticeB).toContainText(/2 stayed because .*1 confirmed by the owner.*1 something was added to it since|2 stayed because .*1 something was added to it since.*1 confirmed by the owner/);
   await expect(noticeB.getByRole("button", { name: "Take it in again" })).toBeVisible();
 
   await noticeB.getByRole("button", { name: "Close notice" }).click();

@@ -43,6 +43,7 @@ import {
 } from "./career-cards.ts";
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
+import { pruneEmptyAutoMadeEmployer } from "./employer-edges.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
 import { onOneSource, sourceKeyOf } from "./distinct-sources.ts";
 import { datesOf } from "./graph/dates.ts";
@@ -789,15 +790,45 @@ function rulesNow(db: DatabaseSync) {
     });
   };
 
+  const madeEmployerIds = new Set<number>([
+    ...(hasTable(db, "suggestions")
+      ? (
+          db
+            .prepare(
+              "SELECT DISTINCT json_extract(undo, '$.madeEmployer.id') AS id FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL AND json_extract(undo, '$.madeEmployer.id') IS NOT NULL",
+            )
+            .all() as Array<{ id: number }>
+        ).map((r) => Number(r.id))
+      : []),
+    ...(
+      db
+        .prepare(
+          "SELECT id FROM career_nodes WHERE kind = 'employer' AND confirmation_state = 'proposed' AND invalidated_at IS NULL AND json_extract(attributes, '$.autoMadeEmployer') = 1",
+        )
+        .all() as Array<{ id: number }>
+    ).map((r) => Number(r.id)),
+  ]);
+
   const noteMade = (took: TookIn, change?: FactChange): void => {
-    if (!took.made) return;
     if ("fact" in took) {
-      madeNodes.add(took.fact);
-      if (change?.kind === "employer" && allFreeEmployers && allFreeEmployerSet && !allFreeEmployerSet.has(change.name)) {
-        allFreeEmployerSet.add(change.name);
-        allFreeEmployers.push(change.name);
+      if (took.made) {
+        madeNodes.add(took.fact);
+        if (change?.kind === "employer" && allFreeEmployers && allFreeEmployerSet && !allFreeEmployerSet.has(change.name)) {
+          allFreeEmployerSet.add(change.name);
+          allFreeEmployers.push(change.name);
+        }
       }
-    } else {
+      if (took.madeEmployer?.created) {
+        madeNodes.add(took.madeEmployer.id);
+        if (allFreeEmployers && allFreeEmployerSet && !allFreeEmployerSet.has(took.madeEmployer.name)) {
+          allFreeEmployerSet.add(took.madeEmployer.name);
+          allFreeEmployers.push(took.madeEmployer.name);
+        }
+      }
+      if (took.employerEdge?.created) {
+        madeEdges.add(took.employerEdge.id);
+      }
+    } else if (took.made) {
       madeEdges.add(took.edge);
     }
   };
@@ -836,6 +867,7 @@ function rulesNow(db: DatabaseSync) {
     readDoc,
     otherEmployers,
     edgeEvidence,
+    madeEmployerIds,
     seq: nextSeq(db),
   };
 }
@@ -1925,7 +1957,7 @@ function takeOne(
   });
   if (typeof said === "string") return said;
   if (said.kind !== "fact") return "changed";
-  const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource });
+  const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource, madeEmployerIds: rules.madeEmployerIds });
   rules.noteMade(took, said.change);
   const values = [`node:${took.fact}`, took.made ? 1 : 0, JSON.stringify(took.added), JSON.stringify(said.openDates), said.sources, opts.now];
   if (again) {
@@ -2406,6 +2438,7 @@ export async function undoAuto(
              WHERE a.state = 'active' AND (e.from_id = ? OR e.to_id = ?)
              ORDER BY a.id DESC`,
           ),
+          getEdgeEnds: db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?"),
           markUndone: db.prepare("UPDATE auto_accepts SET state = 'undone', added = '[]' WHERE id = ?"),
           insUndone: plan.hasUndone
             ? db.prepare('INSERT OR REPLACE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)')
@@ -2449,6 +2482,9 @@ export async function undoAuto(
             const tieLines = tieRow.made ? (c.getByTarget.all(tieRow.target) as unknown as Logged[]) : [tieRow];
             const tieSugIds = tieLines.flatMap((line) => plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
             const tieTook: TookIn = { edge: edgeOf(tieRow), made: !!tieRow.made, added: tieLines.flatMap((line) => JSON.parse(line.added) as number[]) };
+            const tieEnds = tieTook.made
+              ? (c.getEdgeEnds.get(tieTook.edge) as { from_id: number; to_id: number } | undefined)
+              : undefined;
             const restoredTies = undoTakenInIn(db, tieTook, tieSugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
             if (c.insUndone) {
               for (const sRow of restoredTies) {
@@ -2456,10 +2492,18 @@ export async function undoAuto(
               }
             }
             for (const line of tieLines) c.markUndone.run(line.id);
+            if (tieEnds) {
+              pruneEmptyAutoMadeEmployer(db, Number(tieEnds.from_id));
+              pruneEmptyAutoMadeEmployer(db, Number(tieEnds.to_id));
+            }
             c.took.push(tieTook);
             c.undone.push(...tieLines.map((line) => line.id));
           }
         }
+        const edgeEnds =
+          "edge" in took && took.made
+            ? (c.getEdgeEnds.get(took.edge) as { from_id: number; to_id: number } | undefined)
+            : undefined;
         const restored = undoTakenInIn(db, took, sugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
         if (c.insUndone) {
           for (const sRow of restored) {
@@ -2467,6 +2511,12 @@ export async function undoAuto(
           }
         }
         for (const line of lines) c.markUndone.run(line.id);
+        if ("fact" in took && !took.made) {
+          pruneEmptyAutoMadeEmployer(db, took.fact);
+        } else if (edgeEnds) {
+          pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.from_id));
+          pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.to_id));
+        }
         c.took.push(took);
         c.undone.push(...lines.map((line) => line.id));
       },
@@ -2686,7 +2736,7 @@ export function keptLines(db: DatabaseSync): LeftLine[] {
     const took: TookIn = row.target.startsWith("edge:")
       ? { edge: edgeOf(row), made: !!row.made, added }
       : { fact: factOf(row), made: !!row.made, added };
-    const reason = workedOnSince(db, took, { suggestionRows: sugRows, allowAutoEdges: true });
+    const reason = workedOnSince(db, took, { suggestionRows: sugRows, allowAutoEdges: true, allowAutoEmployerEdges: true });
     if (reason) kept.push({ id: row.id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, { holds, states }), reason });
   }
   return kept;

@@ -222,12 +222,12 @@ describe("full classification table (taken and not taken for every cell)", () =>
     );
 
     expect(await run("careful")).toMatchObject({ taken: 1 });
-    expect(liveFacts().map((f) => [f.kind, f.name])).toEqual([["role", "Senior software developer"]]);
+    expect(liveFacts().filter((f) => f.kind === "role").map((f) => [f.kind, f.name])).toEqual([["role", "Senior software developer"]]);
     expect(log().lines[0]).toMatchObject({ kind: "role", name: "Senior software developer", employer: "Gullwing Ferries", sources: 2 });
 
     // Wide must ALSO leave the conflicting pair and employer-less role out!
     expect(await run("wide")).toMatchObject({ taken: 0 });
-    expect(liveFacts()).toHaveLength(1);
+    expect(liveFacts().filter((f) => f.kind === "role")).toHaveLength(1);
   });
 
   it("project and outcome: taken with known employer and 2 sources (never summary); left out without known employer", async () => {
@@ -268,7 +268,7 @@ describe("full classification table (taken and not taken for every cell)", () =>
     );
 
     expect(await run("careful")).toMatchObject({ taken: 2 });
-    const saved = liveFacts();
+    const saved = liveFacts().filter((f) => f.kind !== "employer");
     expect(saved.map((f) => [f.kind, f.name]).sort()).toEqual([
       ["outcome", "Halved boarding queues"],
       ["project", "Ticket desk"],
@@ -1804,8 +1804,10 @@ describe("cross-PR integration regressions (rt-68 × rt-66, train/7)", () => {
     const unheldRole = liveFacts().find((f) => f.kind === "role" && f.id !== heldGluedId);
     expect(unheldRole).toMatchObject({ name: "Systems developer" });
     const edges = liveEdges();
-    expect(edges).toHaveLength(1);
-    expect(edges[0]).toMatchObject({ from_id: unheldRole!.id, relation: "uses_skill" });
+    const skillEdges = edges.filter((e) => e.relation === "uses_skill");
+    expect(skillEdges).toHaveLength(1);
+    expect(skillEdges[0]).toMatchObject({ from_id: unheldRole!.id, relation: "uses_skill" });
+    expect(edges.filter((e) => e.relation === "role_at")).toHaveLength(1);
     // Held glued role remains untouched and unlinked
     expect(read((db) => stateOf(db, { nodeId: heldGluedId }).state)).toBe("held");
     expect(edges.some((e) => e.from_id === heldGluedId || e.to_id === heldGluedId)).toBe(false);

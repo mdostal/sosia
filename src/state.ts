@@ -71,20 +71,24 @@ function readYeses(db: DatabaseSync): { edges: Map<number, Yes[]>; autoFacts: Se
   const hasAcceptedBy = hasColumn(db, "suggestions", "accepted_by");
   const hasSources = hasColumn(db, "suggestions", "sources");
   const sql = hasAcceptedBy
-    ? `SELECT accepted_by AS "by", from_source, ${hasSources ? "sources" : "'[]' AS sources"}, json_extract(undo, '$.nodeId') AS node, json_extract(undo, '$.employerEdges') AS edges
-       FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL AND (accepted_by = 'auto' OR json_array_length(undo, '$.employerEdges') > 0)`
-    : `SELECT 'owner' AS "by", from_source, ${hasSources ? "sources" : "'[]' AS sources"}, json_extract(undo, '$.nodeId') AS node, json_extract(undo, '$.employerEdges') AS edges
-       FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL AND json_array_length(undo, '$.employerEdges') > 0`;
-  const rows = db.prepare(sql).all() as Array<{ by: string | null; from_source: string; sources: string | null; node: number | null; edges: string | null }>;
+    ? `SELECT accepted_by AS "by", from_source, ${hasSources ? "sources" : "'[]' AS sources"}, json_extract(undo, '$.nodeId') AS node, json_extract(undo, '$.employerEdges') AS edges, json_extract(undo, '$.madeEmployer.id') AS made_emp
+       FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL AND (accepted_by = 'auto' OR json_array_length(undo, '$.employerEdges') > 0 OR json_extract(undo, '$.madeEmployer.id') IS NOT NULL)`
+    : `SELECT 'owner' AS "by", from_source, ${hasSources ? "sources" : "'[]' AS sources"}, json_extract(undo, '$.nodeId') AS node, json_extract(undo, '$.employerEdges') AS edges, json_extract(undo, '$.madeEmployer.id') AS made_emp
+       FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL AND (json_array_length(undo, '$.employerEdges') > 0 OR json_extract(undo, '$.madeEmployer.id') IS NOT NULL)`;
+  const rows = db.prepare(sql).all() as Array<{ by: string | null; from_source: string; sources: string | null; node: number | null; edges: string | null; made_emp: number | null }>;
+  const autoMadeEmployers = new Set<number>(), ownerMadeEmployers = new Set<number>();
   for (const row of rows) {
     const auto = row.by === "auto", nodeId = row.node === null ? null : Number(row.node);
     if (auto && nodeId !== null) autoFacts.add(nodeId);
+    const madeEmp = row.made_emp === null || row.made_emp === undefined ? null : Number(row.made_emp);
+    if (madeEmp !== null) (auto ? autoMadeEmployers : ownerMadeEmployers).add(madeEmp);
     const listed = JSON.parse(row.edges ?? "[]") as Array<{ id: number; was?: string | null }>;
     if (!listed.length || nodeId === null) continue;
     const yes: Yes = { auto, nodeId, sources: [row.from_source, ...(JSON.parse(row.sources ?? "[]") as Array<{ source: string }>).map((one) => one.source)] };
     // `was: null` is an edge that stood before this yes: one it closed. It did not make that one.
     for (const { id, was } of listed) if (was !== null) edges.set(id, [...(edges.get(id) ?? []), yes]);
   }
+  for (const empId of autoMadeEmployers) if (!ownerMadeEmployers.has(empId)) autoFacts.add(empId);
   return { edges, autoFacts };
 }
 

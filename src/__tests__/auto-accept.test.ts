@@ -105,7 +105,7 @@ describe("what a pass takes in", () => {
     expect((await lookAuto(home, "wide", OPEN)).counts).toMatchObject({ take: 1, oneSource: 1 });
     expect(read((db) => lookAuto(db, "wide", OPEN)).counts).toMatchObject({ take: 1, oneSource: 1 });
     await run("wide");
-    expect(facts().map((fact) => fact.name)).toEqual(["Glaze Maker"]);
+    expect(facts().filter((fact) => fact.kind === "role").map((fact) => fact.name)).toEqual(["Glaze Maker"]);
   });
   it("counts two copies of one paper as one source", async () => {
     const text = "Glaze Maker at Quill Kilns.";
@@ -145,7 +145,7 @@ describe("what a pass takes in", () => {
     sayNoToFact(home, facts().find((fact) => fact.name === "Night Stoker")!.id, at);
     both({ name: "Night Stoker", from: "2020" }, "-stoker-again");
     expect(await run("wide")).toMatchObject({ taken: 0 });
-    expect(facts().map((fact) => fact.name)).toEqual(["Glaze Maker"]);
+    expect(facts().filter((fact) => fact.kind === "role").map((fact) => fact.name)).toEqual(["Glaze Maker"]);
   });
   it("never changes a fact the owner said yes to", async () => {
     const [one] = both({ from: "2020" });
@@ -170,21 +170,21 @@ describe("dates and words", () => {
     paper("one", { from: "2019", to: "2021" });
     paper("two", { from: "2019-03", to: "2021" });
     await run();
-    expect(facts()).toEqual([expect.objectContaining({ from: "2019-03", to: "2021" })]);
+    expect(facts().filter((f) => f.kind === "role")).toEqual([expect.objectContaining({ from: "2019-03", to: "2021" })]);
     expect(log().lines[0]!.openDates).toEqual([]);
   });
   it("stores the shared year when months differ inside one year", async () => {
     paper("one", { from: "2019-03", to: "2021" });
     paper("two", { from: "2019-05", to: "2021" });
     await run();
-    expect(facts()).toEqual([expect.objectContaining({ from: "2019", to: "2021" })]);
+    expect(facts().filter((f) => f.kind === "role")).toEqual([expect.objectContaining({ from: "2019", to: "2021" })]);
     expect(log().lines[0]!.openDates).toEqual([]);
   });
   it("leaves a disputed start year (2018 vs 2019) out while the employer and the title come in", async () => {
     paper("one", { from: "2018", to: "2021" });
     paper("two", { from: "2019", to: "2021" });
     await run();
-    expect(facts()).toEqual([expect.objectContaining({ name: "Glaze Maker", from: null, to: "2021" })]);
+    expect(facts().filter((f) => f.kind === "role")).toEqual([expect.objectContaining({ name: "Glaze Maker", from: null, to: "2021" })]);
     expect(log().lines).toEqual([expect.objectContaining({ employer: "Quill Kilns", openDates: ["from"] })]);
   });
   it("takes a promotion as two jobs, not as a conflict", async () => {
@@ -394,8 +394,9 @@ describe("undo", () => {
     expect(facts()).toEqual([]);
     expect(rows("SELECT DISTINCT state FROM suggestions")).toEqual([{ state: "waiting" }]);
     expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 2, leftOut: [], left: [], stopped: false });
-    expect(facts()).toHaveLength(1);
-    expect(rows("SELECT DISTINCT target, state FROM auto_accepts")).toEqual([{ target: `node:${facts()[0]!.id}`, state: "active" }]);
+    const role = facts().find((f) => f.kind === "role")!;
+    expect(facts().filter((f) => f.kind === "role")).toHaveLength(1);
+    expect(rows("SELECT DISTINCT target, state FROM auto_accepts")).toEqual([{ target: `node:${role.id}`, state: "active" }]);
     expect(rows("SELECT DISTINCT state FROM suggestions")).toEqual([{ state: "yes" }]);
   });
   it("takes only its own sources from a fact that an earlier line made", async () => {
@@ -404,8 +405,9 @@ describe("undo", () => {
     paper("three");
     await run();
     await undoAuto(home, { line: 2 }, OPEN);
-    expect(facts()).toHaveLength(1);
-    expect(rows("SELECT * FROM career_evidence")).toHaveLength(2);
+    const roles = facts().filter((f) => f.kind === "role");
+    expect(roles).toHaveLength(1);
+    expect(rows("SELECT * FROM career_evidence WHERE target = ?", `node:${roles[0]!.id}`)).toHaveLength(2);
   });
   it.each<[string, (id: number) => void, string]>([
     ["a yes", (id) => { sayYesToFact(home, id, at); }, "confirmed by the owner"],
@@ -425,7 +427,7 @@ describe("undo", () => {
     const [one] = both();
     await run();
     expect(() => takeBack(home, one.id)).toThrow();
-    expect(facts()).toHaveLength(1);
+    expect(facts().filter((f) => f.kind === "role")).toHaveLength(1);
   });
   it("keeps no evidence in an undone line, and outlives the forgetting of its paper", async () => {
     const [one, two] = both();
@@ -483,7 +485,7 @@ describe("a pass that ends early", () => {
     const stopped = await run("careful", { stop: () => ++slices > 2 });
     clock.mockRestore();
     expect(stopped).toMatchObject({ stopped: true, taken: 2 });
-    expect(facts()).toHaveLength(2);
+    expect(facts().filter((f) => f.kind === "role")).toHaveLength(2);
     expect(log().passes[0]).toMatchObject({ status: "stopped", accepted: 2 });
     expect(rows("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'")[0]!.n).toBe(8);
     expect(await run()).toMatchObject({ taken: 4, stopped: false });
@@ -498,7 +500,7 @@ describe("a pass that ends early", () => {
     clock.mockRestore();
     expect(half).toMatchObject({ stopped: true });
     expect(half.undone).toHaveLength(3);
-    expect(facts()).toHaveLength(3);
+    expect(facts().filter((f) => f.kind === "role")).toHaveLength(3);
     expect((await undoAuto(home, { all: true }, OPEN)).undone).toHaveLength(3);
     expect(everything()).toEqual(before);
   });
@@ -550,9 +552,9 @@ describe("what came from GigRadar", () => {
       return node.id;
     });
     both({ from: "2020" });
-    const before = everything(), node = rows("SELECT * FROM career_nodes"), old = rows("SELECT * FROM career_evidence"), waits = read((db) => listFacts(db, { waiting: true }).items.length);
+    const before = everything(), node = rows("SELECT * FROM career_nodes WHERE id = ?", id), old = rows("SELECT * FROM career_evidence"), waits = read((db) => listFacts(db, { waiting: true }).items.length);
     expect(await run()).toMatchObject({ taken: 1 });
-    expect(rows("SELECT * FROM career_nodes")).toEqual(node);
+    expect(rows("SELECT * FROM career_nodes WHERE id = ?", id)).toEqual(node);
     expect(rows("SELECT * FROM career_evidence")).toEqual(expect.arrayContaining(old));
     expect(rows("SELECT made, target FROM auto_accepts")).toEqual([{ made: 0, target: `node:${id}` }]);
     // It still waits for the owner, as it did.

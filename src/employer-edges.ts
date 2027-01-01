@@ -13,7 +13,7 @@ import {
   type CareerEvidence,
 } from "./graph/index.ts";
 import { holdEvidence } from "./held.ts";
-import { factIdentities, SCOPED } from "./suggestion-identity.ts";
+import { factIdentities, SCOPED, suggestionIdentity, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 /** One employer edge touched by a yes, kept in Undo.employerEdges. */
 export interface EmployerEdge {
@@ -256,8 +256,8 @@ export function writeEmployerEdge(
   yes: EmployerEdgeSuggestion,
   by: "owner" | "auto",
   now: string,
-  opts?: { change?: unknown },
-): { edge: EmployerEdge; madeEmployer?: MadeEmployer } | null {
+  opts?: { change?: unknown; facts?: FactIdentities; deferHold?: boolean; madeEmployerIds?: Set<number> },
+): { edge: EmployerEdge; madeEmployer?: MadeEmployer; createdEmployer?: boolean; createdEdge?: boolean; employerName?: string } | null {
   const trimmedName = employerName.trim();
   if (!trimmedName) return null;
 
@@ -267,7 +267,7 @@ export function writeEmployerEdge(
   if (!factRow || factRow.invalidated_at || !SCOPED.has(factRow.kind)) return null;
 
   const relation: CareerEdgeRelation = factRow.kind === "role" ? "role_at" : "part_of";
-  const identities = factIdentities(db);
+  const identities = opts?.facts ?? factIdentities(db);
   const attr = parseJson(factRow.attributes);
   let employerRow = resolveEmployerRow(db, trimmedName, attr, identities.employerKeys);
   if (employerRow?.invalidated_at) return null;
@@ -288,20 +288,64 @@ export function writeEmployerEdge(
 
   let createdEmployer = false;
   if (!employerRow) {
-    const made = upsertCareerNode({ kind: "employer", name: trimmedName, confirmationState: "proposed" }, { db, now });
+    const made = upsertCareerNode(
+      {
+        kind: "employer",
+        name: trimmedName,
+        confirmationState: "proposed",
+        ...(by === "auto" ? { attributes: { autoMadeEmployer: true } } : {}),
+      },
+      { db, now },
+    );
     employerRow = { id: made.id, name: made.name, confirmation_state: made.confirmationState, invalidated_at: made.invalidatedAt };
     createdEmployer = true;
-    identities.employerKeys.set(careerNodeKey("employer", trimmedName), `node:${made.id}`);
+    const empKey = careerNodeKey("employer", trimmedName);
+    const empRef = `node:${made.id}`;
+    identities.employerKeys.set(empKey, empRef);
+    opts?.madeEmployerIds?.add(Number(made.id));
+    if (opts?.facts) {
+      for (const entry of identities.entries) {
+        if (entry.identity.employer === empKey) entry.identity.employer = empRef;
+      }
+      if (identities.gluedByKey) {
+        for (const list of identities.gluedByKey.values()) {
+          for (const entry of list) {
+            if (entry.identity.employer === empKey) entry.identity.employer = empRef;
+          }
+        }
+      }
+      const row = db.prepare("SELECT n.*, NULL AS said_at FROM career_nodes n WHERE n.id = ?").get(made.id) as FactRow | undefined;
+      if (row) {
+        const id = suggestionIdentity({ do: "fact", kind: "employer", name: row.name }, identities);
+        const entry = { row, identity: { ...id, employer: null } };
+        identities.entries.push(entry);
+        const byId = identities.byId.get(made.id) ?? [];
+        byId.push(entry);
+        identities.byId.set(made.id, byId);
+        const key = `${id.kind}:${id.key}`;
+        const byKey = identities.byKey.get(key) ?? [];
+        byKey.push(entry);
+        identities.byKey.set(key, byKey);
+      }
+    }
   }
   const employerId = Number(employerRow.id);
 
   const isMadeEmployer =
     createdEmployer ||
-    Boolean(
-      db
-        .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1")
-        .get(yes.id, employerId),
-    );
+    (opts?.madeEmployerIds
+      ? opts.madeEmployerIds.has(employerId)
+      : Boolean(
+          db
+            .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1")
+            .get(yes.id, employerId),
+        )) ||
+    (employerRow.confirmation_state === "proposed" &&
+      Boolean(
+        db
+          .prepare("SELECT 1 FROM career_nodes WHERE id = ? AND json_extract(attributes, '$.autoMadeEmployer') = 1 LIMIT 1")
+          .get(employerId),
+      ));
 
   const existingEdge = db
     .prepare("SELECT id, confirmation_state, invalidated_at, updated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?")
@@ -311,6 +355,7 @@ export function writeEmployerEdge(
 
   let edgeId: number;
   let edgeEntry: EmployerEdge;
+  let createdEdge = false;
   if (!existingEdge) {
     const created = linkCareerNodes(
       { fromId: fact, toId: employerId, relation, confirmationState: by === "owner" ? "owner_confirmed" : "proposed" },
@@ -318,6 +363,7 @@ export function writeEmployerEdge(
     );
     edgeId = created.id;
     edgeEntry = { id: edgeId };
+    createdEdge = true;
   } else if (existingEdge.invalidated_at !== null) {
     if (by === "auto") return null;
     db.prepare("UPDATE career_edges SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, existingEdge.id);
@@ -346,6 +392,15 @@ export function writeEmployerEdge(
         wasState: prior?.wasState ?? existingEdge.confirmation_state,
         ...(upgraded ? { wasUpdatedAt: existingEdge.updated_at } : {}),
       };
+    }
+  }
+
+  if (opts?.facts) {
+    const empRef = `node:${employerId}`;
+    for (const entry of identities.byId.get(fact) ?? []) {
+      if (SCOPED.has(entry.row.kind) && entry.identity.employer === null) {
+        entry.identity.employer = empRef;
+      }
     }
   }
 
@@ -380,12 +435,15 @@ export function writeEmployerEdge(
   const edgeAdded = originals.length ? copyEvidenceTo(db, originals, { edgeId }, now) : [];
   const employerAdded = isMadeEmployer && originals.length ? copyEvidenceTo(db, originals, { nodeId: employerId }, now) : [];
   const allAdded = [...edgeAdded, ...employerAdded];
-  if (allAdded.length > 0) holdEvidence(db, allAdded);
+  if (allAdded.length > 0 && !opts?.deferHold) holdEvidence(db, allAdded);
   if (edgeAdded.length > 0) edgeEntry.added = edgeAdded;
 
   return {
     edge: edgeEntry,
     ...(isMadeEmployer ? { madeEmployer: { id: employerId, added: employerAdded } } : {}),
+    ...(createdEmployer ? { createdEmployer: true } : {}),
+    ...(createdEdge ? { createdEdge: true } : {}),
+    employerName: employerRow.name,
   };
 }
 
@@ -411,7 +469,10 @@ function deleteTargetEvidence(db: DatabaseSync, target: string): void {
  * edge reaches it, and the owner has said no yes to it; otherwise it stays as `proposed`.
  */
 export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: EmployerUndo): void {
+  const touchedEmployers = new Set<number>();
   for (const edge of undo.employerEdges ?? []) {
+    const edgeRow = db.prepare("SELECT to_id FROM career_edges WHERE id = ?").get(edge.id) as { to_id: number } | undefined;
+    if (edgeRow) touchedEmployers.add(Number(edgeRow.to_id));
     const edgeTarget = `edge:${edge.id}`;
     for (const evId of edge.added ?? []) deleteCopiedEvidence(db, evId, edgeTarget);
 
@@ -448,17 +509,91 @@ export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: Emp
       .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.madeEmployer.id') = ? LIMIT 1")
       .get(suggestion, empId);
     const anyEdgeReaches = db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? OR to_id = ? LIMIT 1").get(empId, empId);
-    const empRow = db.prepare("SELECT confirmation_state FROM career_nodes WHERE id = ?").get(empId) as { confirmation_state: string } | undefined;
-    const ownerSaidYes =
-      empRow?.confirmation_state === "owner_confirmed" ||
+    const empRow = db
+      .prepare("SELECT confirmation_state, invalidated_at, summary, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
+      .get(empId) as
+      | {
+          confirmation_state: string;
+          invalidated_at: string | null;
+          summary: string | null;
+          valid_from: string | null;
+          valid_to: string | null;
+          attributes: string | null;
+        }
+      | undefined;
+    const empAttrs = parseJson(empRow?.attributes);
+    const ownerEdited =
+      !empRow ||
+      empRow.confirmation_state === "owner_confirmed" ||
+      empRow.invalidated_at !== null ||
+      empRow.summary !== null ||
+      empRow.valid_from !== null ||
+      empRow.valid_to !== null ||
+      (empAttrs !== null && Object.keys(empAttrs).some((k) => k !== "autoMadeEmployer")) ||
       Boolean(db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) ||
-      Boolean(db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(empId));
+      Boolean(db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(empId)) ||
+      Boolean(db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' LIMIT 1").get(`sosia:fact/${empId}`)) ||
+      Boolean(db.prepare("SELECT 1 FROM career_evidence WHERE target = ? LIMIT 1").get(empTarget)) ||
+      Boolean(db.prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? LIMIT 1").get(suggestion, empId)) ||
+      (Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get()) &&
+        Boolean(db.prepare("SELECT 1 FROM auto_accepts WHERE state = 'active' AND target = ? LIMIT 1").get(empTarget)));
 
-    if (!otherYesLists && !anyEdgeReaches && !ownerSaidYes) {
-      deleteTargetEvidence(db, empTarget);
+    if (!otherYesLists && !anyEdgeReaches && !ownerEdited) {
       db.prepare("DELETE FROM career_nodes WHERE id = ?").run(empId);
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${empId}`);
       db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:fact/${empId}`);
     }
   }
+
+  for (const empId of touchedEmployers) {
+    pruneEmptyAutoMadeEmployer(db, empId);
+  }
+}
+
+/**
+ * Removes an auto-created `proposed` `madeEmployer` placeholder once nothing rests on it:
+ * no remaining edges, no remaining evidence, no active `auto_accepts` row, no remaining `yes`
+ * suggestions, and never confirmed or edited by the owner.
+ */
+export function pruneEmptyAutoMadeEmployer(db: DatabaseSync, empId: number): boolean {
+  const row = db
+    .prepare("SELECT kind, confirmation_state, invalidated_at, summary, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
+    .get(empId) as
+    | {
+        kind: string;
+        confirmation_state: string;
+        invalidated_at: string | null;
+        summary: string | null;
+        valid_from: string | null;
+        valid_to: string | null;
+        attributes: string | null;
+      }
+    | undefined;
+  if (!row || row.kind !== "employer" || row.confirmation_state !== "proposed" || row.invalidated_at !== null) return false;
+  if (row.summary !== null || row.valid_from !== null || row.valid_to !== null) return false;
+  const attrs = parseJson(row.attributes);
+  if (!attrs || attrs.autoMadeEmployer !== true) return false;
+  if (Object.keys(attrs).some((k) => k !== "autoMadeEmployer")) return false;
+  if (db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ? LIMIT 1").get(empId)) return false;
+  if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(empId)) return false;
+  if (db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' LIMIT 1").get(`sosia:fact/${empId}`)) return false;
+  if (db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? OR to_id = ? LIMIT 1").get(empId, empId)) return false;
+  if (db.prepare("SELECT 1 FROM career_evidence WHERE target = ? LIMIT 1").get(`node:${empId}`)) return false;
+  if (
+    db
+      .prepare("SELECT 1 FROM suggestions WHERE state = 'yes' AND (json_extract(undo, '$.nodeId') = ? OR json_extract(undo, '$.madeEmployer.id') = ?) LIMIT 1")
+      .get(empId, empId)
+  ) {
+    return false;
+  }
+  if (
+    Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get()) &&
+    db.prepare("SELECT 1 FROM auto_accepts WHERE state = 'active' AND target = ? LIMIT 1").get(`node:${empId}`)
+  ) {
+    return false;
+  }
+  db.prepare("DELETE FROM career_nodes WHERE id = ?").run(empId);
+  db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${empId}`);
+  db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:fact/${empId}`);
+  return true;
 }

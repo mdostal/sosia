@@ -77,10 +77,12 @@ test("few lines, undo, take in again, kept-yes receipt, disputed jump, and sourc
   await expect(undoBtn).toBeVisible();
   await expect(undoBtn).toBeFocused();
 
-  // Undo Kestrel Boats job: Lead boatbuilder was confirmed by the owner so it stays and shows the kept receipt.
+  // Undo Kestrel Boats job: Lead boatbuilder was confirmed by the owner, so both it and its linked employer Kestrel Boats stay, while Spar lamination is undone.
   await page.locator(".auto-inline-lines", { hasText: "Kestrel Boats" }).getByRole("button", { name: "Undo this job" }).click();
-  await expect(page.getByRole("heading", { level: 3, name: /stayed, because you worked on/ })).toBeVisible();
-  await expect(page.getByText("Kept — you worked on it")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: /2 stayed, because you worked on/ })).toBeVisible();
+  await expect(page.locator("li.auto-line", { hasText: "Lead boatbuilder" }).getByText("Kept — you worked on it")).toBeVisible();
+  await expect(page.locator("li.auto-line", { hasText: "Kestrel Boats" }).getByText("Kept — you worked on it")).toBeVisible();
+  await expect(sparRow).toHaveClass(/is-undone/);
 
   // Look in For you switches tab cleanly.
   await page.getByRole("button", { name: "Look in For you" }).click();
