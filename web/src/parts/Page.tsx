@@ -60,6 +60,7 @@ export interface PageProps {
 
 const SOURCE_COLLAPSE_AT = 6;
 const SOURCE_SHOWN_FIRST = 5;
+const REFS_SHOWN_FIRST = 3;
 const YEAR_GROUP_THRESHOLD = 20;
 
 export function Page({
@@ -82,6 +83,7 @@ export function Page({
   const [linkedLine, setLinkedLine] = useState<string | null>(null);
   const [linkedSource, setLinkedSource] = useState<number | null>(null);
   const [openSources, setOpenSources] = useState<ReadonlySet<number>>(() => new Set());
+  const [expandedRefs, setExpandedRefs] = useState<ReadonlySet<string>>(() => new Set());
   const [showAllSources, setShowAllSources] = useState(false);
   const [pendingFocusSource, setPendingFocusSource] = useState<number | null>(null);
 
@@ -187,7 +189,10 @@ export function Page({
             {line.note && <span className="pg-note"> {line.note}</span>}
             {line.refs.length > 0 && (
               <span className="pg-refs">
-                {line.refs.map((n) => {
+                {(line.refs.length > REFS_SHOWN_FIRST && !expandedRefs.has(line.key)
+                  ? line.refs.slice(0, REFS_SHOWN_FIRST)
+                  : line.refs
+                ).map((n) => {
                   const src = sourceByN.get(n);
                   const label = src?.name ? `Source ${n}: ${src.name}` : `Source ${n}`;
                   return (
@@ -204,6 +209,16 @@ export function Page({
                     </button>
                   );
                 })}
+                {line.refs.length > REFS_SHOWN_FIRST && !expandedRefs.has(line.key) && (
+                  <button
+                    type="button"
+                    className="pg-ref pg-ref-more mo-press"
+                    aria-label={`Show ${line.refs.length - REFS_SHOWN_FIRST} more ${line.refs.length - REFS_SHOWN_FIRST === 1 ? "source" : "sources"}`}
+                    onClick={() => setExpandedRefs((prev) => new Set([...prev, line.key]))}
+                  >
+                    +{line.refs.length - REFS_SHOWN_FIRST}
+                  </button>
+                )}
               </span>
             )}
           </div>
@@ -220,17 +235,17 @@ export function Page({
       const byYear = new Map<string, PageLine[]>();
       const parentYear = new Map<string, string>();
       for (const l of group.lines) {
-        if (!l.under) parentYear.set(l.key, l.year ?? "Undated");
+        if (!l.under) parentYear.set(l.key, l.year ?? CARD_WORDS.withoutDates);
       }
       for (const l of group.lines) {
-        const y = l.under ? parentYear.get(l.under) ?? l.year ?? "Undated" : l.year ?? "Undated";
+        const y = l.under ? parentYear.get(l.under) ?? l.year ?? CARD_WORDS.withoutDates : l.year ?? CARD_WORDS.withoutDates;
         const bucket = byYear.get(y);
         if (bucket) bucket.push(l);
         else byYear.set(y, [l]);
       }
       const years = [...byYear.keys()].sort((a, b) => {
-        if (a === "Undated") return 1;
-        if (b === "Undated") return -1;
+        if (a === CARD_WORDS.withoutDates) return 1;
+        if (b === CARD_WORDS.withoutDates) return -1;
         return b.localeCompare(a);
       });
       return (
@@ -326,7 +341,14 @@ export function Page({
                         >
                           <span className="pg-src-n">[{src.n}]</span>
                           <span className="pg-src-name">{src.name ?? "Paper"}</span>
-                          {src.against && <span className="pg-src-no">says no</span>}
+                          {src.against && (
+                            <span className="pg-src-no">
+                              <svg className="pg-src-no-x" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+                                <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" strokeWidth="2.25" />
+                              </svg>
+                              <span>Says no</span>
+                            </span>
+                          )}
                         </button>
                         <div id={`${uid}-src-body-${src.n}`} className="pg-src-body" hidden={!isOpen}>
                           {isOpen && (

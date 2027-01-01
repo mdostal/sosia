@@ -152,6 +152,7 @@ export interface Status {
   held: Record<string, number>;
   mode: "own" | "mirror";
   importedAt: string | null;
+  twinId?: string;
 }
 
 export interface Freshness {
@@ -1012,7 +1013,7 @@ export interface CareerCard {
   sources: number;
   lines: CareerLine[];
 }
-export interface CareerCards { cards: CareerCard[]; more: boolean }
+export interface CareerCards { cards: CareerCard[]; more: boolean; oneSource?: number }
 export interface CareerCardOne { card: CareerCard }
 export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
 export interface LineResult {

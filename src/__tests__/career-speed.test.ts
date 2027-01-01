@@ -90,16 +90,16 @@ describe("the same answers as before", () => {
   }, 60_000);
 
   it("makes the same career cards", () => {
-    // Card line keys include the distinct source count (rt-62), plus D84 stay merging, D30 shared dates, and line questions (rt-64b), refreshing the card digests below.
+    // Card line keys include the distinct source count (rt-62), plus D84 stay merging, D30 shared dates, and inline line questions (rt-64b / rt-18), refreshing the card digests below.
     const { cards } = read(few, (db) => careerCards(db, { limit: 100 }));
     expect([cards.length, cards.reduce((n, card) => n + card.lines.length, 0), digest(cards)]).toMatchInlineSnapshot(`
       [
         24,
         1033,
-        "af701bba632f1fd6",
+        "d169291074770650",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"7e0704e81b72511d"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"219945c323743cd7"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -161,7 +161,7 @@ describe("the same answers as before", () => {
         "3bb22bf113f8f2c5",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"129ac1f3daf39349"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"edcfc7f8169e5c40"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {

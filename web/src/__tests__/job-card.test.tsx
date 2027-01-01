@@ -362,4 +362,257 @@ describe("JobCard (rt-18, all 13 states & invariants)", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("button", { name: /Yes to/ })).toBeNull();
   });
+
+  it("Something else on dates supports ranges (from+to and to:null for present), preserves takeBack for Undo, and is absent on employer_spelling and version", async () => {
+    const user = userEvent.setup();
+    const { calls } = fakeServer({
+      "/api/career-cards": {
+        body: { lines: [{ key: keyOf(1), state: "saved", fact: 77, takeBack: [501, 502] }] },
+      },
+      "/api/suggestions/take-back": { body: { id: 501, state: "waiting" } },
+    });
+
+    const datesQ: Question = {
+      print: keyOf(1),
+      question: "d".repeat(32),
+      kind: "dates",
+      choices: [
+        { choice: "s1", label: "2008 to 2011", sources: [{ link: "sosia:document/1#line=1", name: "a.txt", passage: "2008-2011" }] },
+        { choice: "s2", label: "2009 to 2012", sources: [{ link: "sosia:document/2#line=1", name: "b.txt", passage: "2009-2012" }] },
+      ],
+    };
+    const spellQ: Question = {
+      print: keyOf(2),
+      question: "e".repeat(32),
+      kind: "employer_spelling",
+      choices: [
+        { choice: "s3", label: "Gullwing Ferries", sources: [] },
+        { choice: "other", label: "Different firms", sources: [] },
+      ],
+    };
+    const verQ: Question = {
+      print: keyOf(3),
+      question: "v".repeat(32),
+      kind: "version",
+      choices: [
+        { choice: "s4", label: "Safety 1", sources: [] },
+        { choice: "s5", label: "Safety 2", sources: [] },
+      ],
+    };
+
+    const card = makeCard([
+      makeLine(1, {
+        name: "Night dispatch lead",
+        ticked: false,
+        from: [
+          { at: "2008", sources: 1 },
+          { at: "2009", sources: 1 },
+        ],
+        to: [
+          { at: "2011", sources: 1 },
+          { at: "2012", sources: 1 },
+        ],
+        question: datesQ.question,
+        questions: [datesQ],
+      }),
+      makeLine(2, { kind: "employer", name: "Gullwing Ferries", ticked: false, question: spellQ.question, questions: [spellQ] }),
+      makeLine(3, { kind: "certification", name: "Safety", ticked: false, question: verQ.question, questions: [verQ] }),
+    ]);
+
+    const onCardChanged = vi.fn();
+    render(<JobCard card={card} onCardChanged={onCardChanged} />);
+
+    // Only the dates question shows Something else — NEVER employer_spelling or version!
+    expect(screen.getAllByRole("button", { name: "Something else" })).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Something else" }));
+    const input = screen.getByLabelText(/Other dates/i);
+
+    // Single date when both from and to disagree is rejected with a helpful prompt.
+    await user.type(input, "2010");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert").textContent).toContain("both start and end");
+    expect(calls).toHaveLength(0);
+
+    // Range with present sends from + to: null and keeps takeBack for Undo.
+    await user.clear(input);
+    await user.type(input, "2010–present");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Saved: 2010–present")).toBeTruthy();
+    const post = calls.find((c) => c.url.pathname === "/api/career-cards")!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      lines: [{ key: keyOf(1), yes: true, from: "2010", to: null }],
+    });
+    expect(onCardChanged).toHaveBeenCalledWith(card, "question");
+
+    // Undo calls take-back for [501, 502] and restores the question cleanly.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Undone. Everything is back as it was.")).toBeTruthy();
+    const takeBacks = calls
+      .filter((c) => c.url.pathname === "/api/suggestions/take-back")
+      .map((c) => JSON.parse(String(c.init.body)).id);
+    expect(takeBacks).toEqual([501, 502]);
+  });
+
+  it("preserves Question Undo receipt across live card prop refresh while updating tickability and Yes count", async () => {
+    const user = userEvent.setup();
+    const { calls } = fakeServer({
+      "/api/career-cards/answer-question": (_url, init) => {
+        const body = JSON.parse(String(init.body)) as { takeBack?: boolean };
+        return { body: { print: keyOf(1), state: body.takeBack ? "undone" : "answered" } };
+      },
+    });
+    const datesQ: Question = {
+      print: keyOf(1),
+      question: "q".repeat(32),
+      kind: "dates",
+      choices: [
+        { choice: "s1", label: "2008", sources: [{ link: "sosia:document/1#line=1", name: "a.txt", passage: "2008" }] },
+        { choice: "s2", label: "2009", sources: [{ link: "sosia:document/2#line=1", name: "b.txt", passage: "2009" }] },
+      ],
+    };
+
+    const beforeCard = makeCard([
+      makeLine(1, { name: "Night dispatch lead", ids: [10, 11], ticked: false, question: datesQ.question, questions: [datesQ] }),
+      makeLine(2, { name: "Systems developer", ids: [12], ticked: true }),
+    ]);
+    const refreshedCard = makeCard([
+      makeLine(99, { name: "Night dispatch lead", ids: [10, 11], ticked: true, from: [{ at: "2009", sources: 1 }] }),
+      makeLine(2, { name: "Systems developer", ids: [12], ticked: true }),
+    ]);
+
+    const onCardChanged = vi.fn();
+    const { rerender } = render(<JobCard card={beforeCard} onCardChanged={onCardChanged} />);
+    expect(screen.getByRole("button", { name: "Yes to 1 line" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Choose 2009" }));
+    expect(await screen.findByText("Saved: 2009")).toBeTruthy();
+    expect(onCardChanged).toHaveBeenCalledWith(beforeCard, "question");
+
+    // Simulate parent live refresh replacing card with resolved line (new key 99, tickable & ticked).
+    rerender(<JobCard card={refreshedCard} onCardChanged={onCardChanged} />);
+    expect((screen.getByRole("checkbox", { name: "Night dispatch lead" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Yes to 2 lines" })).toBeTruthy();
+    // Question Undo receipt MUST still be visible!
+    expect(screen.getByText("Saved: 2009")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+
+    // Clicking Undo on the persisted receipt takes back the question answer and notifies parent.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(calls.some((c) => JSON.parse(String(c.init.body)).takeBack === true)).toBe(true);
+    expect(onCardChanged).toHaveBeenLastCalledWith(refreshedCard, "question");
+  });
+
+  it("409 partial save retains takeBack with Undo button and calls onCardChanged(card, 'partial-save')", async () => {
+    const user = userEvent.setup();
+    const { calls } = fakeServer({
+      "/api/career-cards": {
+        status: 409,
+        body: {
+          error: { code: "changed", message: "Not every line was saved." },
+          lines: [
+            { key: keyOf(1), state: "changed" },
+            { key: keyOf(2), state: "saved", fact: 22, takeBack: [201, 202] },
+          ],
+        },
+      },
+      "/api/suggestions/take-back": { body: { id: 201, state: "waiting" } },
+    });
+    const card = makeCard([makeLine(1, { name: "Changed role" }), makeLine(2, { name: "Kept role" })]);
+    const onCardChanged = vi.fn();
+
+    render(<JobCard card={card} onCardChanged={onCardChanged} />);
+    await user.click(screen.getByRole("button", { name: "Yes to 2 lines" }));
+
+    expect(await screen.findByText("This line is new, look again")).toBeTruthy();
+    expect(screen.getByText("Saved 1 line. Look again at what changed above.")).toBeTruthy();
+    expect(onCardChanged).toHaveBeenCalledWith(card, "partial-save");
+
+    // Undo button is present and takes back the saved lines cleanly!
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Undone. Everything is back as it was.")).toBeTruthy();
+    const takeBacks = calls
+      .filter((c) => c.url.pathname === "/api/suggestions/take-back")
+      .map((c) => JSON.parse(String(c.init.body)).id);
+    expect(takeBacks).toEqual([201, 202]);
+    expect(onCardChanged).toHaveBeenLastCalledWith(card, "card-undone");
+  });
+
+  it("failed Undo partway through takeBack IDs enters undo-error and Try again retries ONLY remaining Undo IDs (never Save)", async () => {
+    const user = userEvent.setup();
+    let failSecond = true;
+    const { calls } = fakeServer({
+      "/api/career-cards": {
+        body: { lines: [{ key: keyOf(1), state: "saved", fact: 10, takeBack: [301, 302] }] },
+      },
+      "/api/suggestions/take-back": (_url, init) => {
+        const { id } = JSON.parse(String(init.body)) as { id: number };
+        if (id === 302 && failSecond) {
+          return { status: 500, body: { error: { code: "internal", message: "boom" } } };
+        }
+        return { status: 200, body: { id, state: "waiting" } };
+      },
+    });
+
+    render(<JobCard card={makeCard([makeLine(1, { name: "Systems developer" })])} />);
+    await user.click(screen.getByRole("button", { name: "Yes to 1 line" }));
+    await screen.findByRole("heading", { name: "Saved 1 line for Gullwing Ferries." });
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Sosia undid 1 of 2 lines");
+    expect(alert.textContent).not.toContain("could not save");
+    expect(alert.textContent).not.toContain("Nothing was changed");
+
+    // Try again MUST retry ONLY take-back 302, NEVER POST /api/career-cards!
+    failSecond = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Undone. Everything is back as it was.")).toBeTruthy();
+
+    const saveCalls = calls.filter((c) => c.url.pathname === "/api/career-cards");
+    const takeBacks = calls
+      .filter((c) => c.url.pathname === "/api/suggestions/take-back")
+      .map((c) => JSON.parse(String(c.init.body)).id);
+    expect(saveCalls).toHaveLength(1);
+    expect(takeBacks).toEqual([301, 302, 302]);
+  });
+
+  it("cascades untick and re-tick transitively across line.needs as well as line.under", async () => {
+    const user = userEvent.setup();
+    const { calls } = fakeServer({
+      "/api/career-cards": {
+        body: { lines: [{ key: keyOf(2), state: "saved", fact: 20, takeBack: [2] }] },
+      },
+    });
+
+    const emp = makeLine(1, { kind: "employer", name: "Gullwing Ferries" });
+    const role = makeLine(2, { kind: "role", name: "Systems developer" });
+    const tie = makeLine(3, { kind: "tie", name: "Ledgerline", under: role.key, needs: [emp.key, role.key] });
+    render(<JobCard card={makeCard([emp, role, tie])} />);
+
+    const empCb = screen.getByRole("checkbox", { name: "Gullwing Ferries" }) as HTMLInputElement;
+    const roleCb = screen.getByRole("checkbox", { name: "Systems developer" }) as HTMLInputElement;
+    const tieCb = screen.getByRole("checkbox", { name: "Ledgerline" }) as HTMLInputElement;
+
+    // Unticking employer (needed by tie, even though tie.under is role!) MUST untick tie!
+    await user.click(empCb);
+    expect(empCb.checked).toBe(false);
+    expect(roleCb.checked).toBe(true);
+    expect(tieCb.checked).toBe(false);
+    expect(screen.getByRole("button", { name: "Yes to 1 line" })).toBeTruthy();
+
+    // Ticking tie MUST re-tick BOTH employer and role!
+    await user.click(tieCb);
+    expect(empCb.checked).toBe(true);
+    expect(roleCb.checked).toBe(true);
+    expect(tieCb.checked).toBe(true);
+
+    // Unticking employer again and saving sends ONLY role (no dangling tie -> no 409!).
+    await user.click(empCb);
+    expect(tieCb.checked).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Yes to 1 line" }));
+    const post = calls.find((c) => c.url.pathname === "/api/career-cards")!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ lines: [{ key: role.key, yes: true }] });
+  });
 });

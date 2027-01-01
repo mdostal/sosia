@@ -21,9 +21,9 @@ import {
   type WaitingRow,
 } from "../api.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
-import { CARD_WORDS } from "../parts/card-words.ts";
-import { openHref } from "../route.ts";
-import { JobCard } from "../parts/JobCard.tsx";
+import { CARD_WORDS, oneSourceLinkWords } from "../parts/card-words.ts";
+import { openHref, recordHref } from "../route.ts";
+import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -31,7 +31,12 @@ import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
+type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; demo: boolean; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
+interface CardSlot {
+  id: string;
+  card: CareerCard;
+  knownIds: number[];
+}
 /** What the owner decided here, by suggestion id. A yes keeps the fact it wrote, for the record's link. */
 type Decided = { state: "yes"; fact: string } | { state: "no"; kept?: boolean };
 type Opener = (link: string, button: HTMLElement) => void;
@@ -179,8 +184,9 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
   const [moreError, setMoreError] = useState("");
   const [news, setNews] = useState("");
   // Career job cards (rt-18): at most three shown at a time above the legacy waiting list.
-  const [careerCards, setCareerCards] = useState<CareerCard[]>([]);
+  const [careerCards, setCareerCards] = useState<CardSlot[]>([]);
   const [careerMore, setCareerMore] = useState(false);
+  const [oneSourceCount, setOneSourceCount] = useState(0);
   const [seenKeys, setSeenKeys] = useState<string[]>([]);
   const [careerError, setCareerError] = useState("");
   const [loadingNextCards, setLoadingNextCards] = useState(false);
@@ -192,11 +198,21 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
   const firstCardHeading = useRef<HTMLHeadingElement | null>(null);
   const answeredBanner = useRef<HTMLParagraphElement>(null);
   const pendingCardFocus = useRef<"first" | "answered" | null>(null);
+  const slotSeq = useRef(0);
+  const careerCardsRef = useRef<CardSlot[]>(careerCards);
+  careerCardsRef.current = careerCards;
+
+  const toSlots = (cards: CareerCard[]): CardSlot[] =>
+    cards.map((c) => ({
+      id: `slot-${++slotSeq.current}`,
+      card: c,
+      knownIds: [...new Set(c.lines.flatMap((l) => l.ids))],
+    }));
 
   useEffect(() => {
     let live = true;
     (async () => {
-      const { twin } = await getStatus();
+      const { twin, demo } = await getStatus<{ demo?: boolean }>();
       if (!twin) return live && setLoaded({ state: "none" });
       const fetchInitialCards = async (): Promise<CareerCards> => {
         if (twin.mode !== "own") return { cards: [], more: false };
@@ -205,6 +221,10 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
         } catch (error) {
           if (error instanceof ApiError && error.code === "session_ended") throw error;
           if (error instanceof ApiError && (error.status === 404 || error.code === "mirror")) {
+            return { cards: [], more: false };
+          }
+          if (error instanceof ApiError && error.status === 403 && error.message) {
+            if (live) setCareerError(error.message);
             return { cards: [], more: false };
           }
           if (live) setCareerError("Sosia could not read your job cards just now.");
@@ -248,13 +268,14 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
         pendingCardFocus.current = "answered";
       }
 
-      setCareerCards(shownCards);
+      setCareerCards(toSlots(shownCards));
       setCareerMore(hasMore);
+      setOneSourceCount(initialCards.oneSource ?? 0);
       setSeenKeys(shownCards.flatMap((c) => c.seen));
       setFromTimelineCard(isFromTimeline);
       setAnsweredMeanwhile(isMissing);
       setStoppedForNow(false);
-      setLoaded({ state: "ready", twin, facts, suggestions });
+      setLoaded({ state: "ready", twin, demo: Boolean(demo), facts, suggestions });
     })().catch((error: unknown) => {
       if (!live) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -275,6 +296,86 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
     else if (target === "first") firstCardHeading.current?.focus();
   }, [loaded.state, careerCards, answeredMeanwhile]);
 
+  const refreshCard = async (slotId: string, changedCard: CareerCard, reason?: CardChangeReason) => {
+    if (loaded.state !== "ready" || loaded.twin.mode !== "own") return;
+    // While a card shows its full-card Saved receipt, keep its card lines intact so Undo restores immediately.
+    if (reason === "card-saved") return;
+
+    const currentSlot = careerCardsRef.current.find((s) => s.id === slotId);
+    const candidateIds: number[] = [];
+    const addId = (id: number) => {
+      if (!candidateIds.includes(id)) candidateIds.push(id);
+    };
+    const lineIds = changedCard.lines.filter((l) => l.ids.length > 0).map((l) => l.ids[0]!);
+    for (const id of lineIds.slice(0, 3)) addId(id);
+    for (const id of lineIds.slice(-3).reverse()) addId(id);
+    for (const id of lineIds) addId(id);
+    if (currentSlot) {
+      for (const id of currentSlot.knownIds) addId(id);
+    }
+
+    const oldSeen = new Set(changedCard.seen);
+    const matchCard = (cards: CareerCard[]): CareerCard | undefined =>
+      cards.find((c) => c.of === changedCard.of && c.seen.some((k) => oldSeen.has(k)));
+
+    let fresh: CareerCard | null = null;
+    for (const id of candidateIds.slice(0, 6)) {
+      try {
+        const one = await get<CareerCardOne | CareerCards>("/api/career-cards", { suggestion: id });
+        if (one && "card" in one && one.card) {
+          fresh = one.card;
+          break;
+        }
+        if (one && "cards" in one && Array.isArray(one.cards)) {
+          const matched = matchCard(one.cards);
+          if (matched) {
+            fresh = matched;
+            break;
+          }
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "session_ended") {
+          onSessionEnded();
+          return;
+        }
+        if (error instanceof ApiError && error.status === 404) continue;
+        return;
+      }
+    }
+
+    if (!fresh) {
+      try {
+        const list = await get<CareerCards>("/api/career-cards");
+        if (typeof list.oneSource === "number") setOneSourceCount(list.oneSource);
+        fresh = matchCard(list.cards) ?? null;
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "session_ended") {
+          onSessionEnded();
+          return;
+        }
+        return;
+      }
+    }
+
+    if (fresh) {
+      const freshIds = fresh.lines.flatMap((l) => l.ids);
+      setCareerCards((prev) =>
+        prev.map((entry) =>
+          entry.id === slotId
+            ? { ...entry, card: fresh!, knownIds: [...new Set([...entry.knownIds, ...freshIds])] }
+            : entry,
+        ),
+      );
+      setSeenKeys((prev) => [...new Set([...prev, ...fresh!.seen])]);
+    } else {
+      // All waiting lines on this card are settled on the server; clear lines while keeping the card mounted
+      // (and knownIds preserved) so active Question Undo or partial-save Undo receipts stay visible and usable.
+      setCareerCards((prev) =>
+        prev.map((entry) => (entry.id === slotId ? { ...entry, card: { ...entry.card, lines: [] } } : entry)),
+      );
+    }
+  };
+
   const loadNextThree = async () => {
     if (loadingNextCards || loaded.state !== "ready" || loaded.twin.mode !== "own") return;
     setLoadingNextCards(true);
@@ -282,7 +383,7 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
     try {
       const next = await send<CareerCards>("POST", "/api/career-cards/next", { seen: seenKeys });
       const batch = next.cards.slice(0, 3);
-      setCareerCards(batch);
+      setCareerCards(toSlots(batch));
       setCareerMore(next.more || next.cards.length > 3);
       setSeenKeys((prev) => [...new Set([...prev, ...batch.flatMap((c) => c.seen)])]);
       setFromTimelineCard(false);
@@ -291,6 +392,7 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
       pendingCardFocus.current = "first";
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      else if (error instanceof ApiError && error.status === 403 && error.message) setCareerError(error.message);
       else setCareerError("Sosia could not load the next three cards just now.");
     } finally {
       setLoadingNextCards(false);
@@ -437,7 +539,11 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
   const left = waitingCount(decided, factDecided);
   const busy = working !== null || factWorking !== null;
   const hasJobCardsSection = careerCards.length > 0 || answeredMeanwhile || Boolean(careerError);
+  const hasLegacyWaiting =
+    loaded.state === "ready" && (rows.length > 0 || facts.length > 0 || Boolean(loaded.facts.next) || Boolean(loaded.suggestions.next));
   const nothingToAsk = loaded.state === "ready" && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
+  const twinScope = loaded.state === "ready" ? (loaded.twin.twinId ?? (loaded.demo ? "demo" : loaded.twin.mode)) : "own";
+  const cardStoragePrefix = `sosia-card-ticks:${twinScope}:`;
 
   return (
     <>
@@ -479,15 +585,17 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
                 </div>
               ) : (
                 <>
-                  {careerCards.map((c, idx) => (
+                  {careerCards.map((slot, idx) => (
                     <JobCard
-                      key={`${c.of}:${c.seen[0] ?? c.employer}:${idx}`}
-                      card={c}
+                      key={slot.id}
+                      card={slot.card}
                       headingLevel={2}
                       headingRef={idx === 0 ? firstCardHeading : undefined}
                       fromTimeline={idx === 0 && fromTimelineCard}
                       mirror={mirror}
+                      storagePrefix={cardStoragePrefix}
                       onOpenSource={onOpen}
+                      onCardChanged={(changed, reason) => void refreshCard(slot.id, changed, reason)}
                       onSessionEnded={onSessionEnded}
                     />
                   ))}
@@ -508,19 +616,31 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
             </section>
           )}
           {nothingToAsk && (
-            <p className="soft wait-none">{CARD_WORDS.nothingAsks}</p>
-          )}
-          <Tabs label="Show as" tabs={VIEWS} on={view} onPick={show} />
-          {!mirror && (
-            <p className="soft keys">
-              Keys: <Key k="j" /> and <Key k="k" /> move · <Key k="y" /> yes · <Key k="n" /> no · <Key k="c" /> change it first · <Key k="u" /> take it back
+            <p className="soft wait-none">
+              {CARD_WORDS.nothingAsks}
+              {oneSourceCount > 0 && (
+                <>
+                  {" "}
+                  <a className="plain-link" href={recordHref({ view: "facts", sort: "proof" })}>
+                    {oneSourceLinkWords(oneSourceCount)}
+                  </a>
+                </>
+              )}
             </p>
           )}
-          {/* The rule is said once, above every card (ap-34). */}
-          <p className="soft">
-            <Mark tone="ask" /> Nothing here is true until you say so.
-          </p>
-          <ul className={rowsView ? "asks rows" : "asks"} aria-label="Waiting for your yes" onKeyDown={mirror ? undefined : onKeys}>
+          {hasLegacyWaiting && (
+            <>
+              <Tabs label="Show as" tabs={VIEWS} on={view} onPick={show} />
+              {!mirror && (
+                <p className="soft keys">
+                  Keys: <Key k="j" /> and <Key k="k" /> move · <Key k="y" /> yes · <Key k="n" /> no · <Key k="c" /> change it first · <Key k="u" /> take it back
+                </p>
+              )}
+              {/* The rule is said once, above every card (ap-34). */}
+              <p className="soft">
+                <Mark tone="ask" /> Nothing here is true until you say so.
+              </p>
+              <ul className={rowsView ? "asks rows" : "asks"} aria-label="Waiting for your yes" onKeyDown={mirror ? undefined : onKeys}>
             {rows.map((row, index) => {
               const done = decided[row.id];
               const heading = `ask-${row.id}`;
@@ -663,7 +783,9 @@ export function Waiting({ card = null, onSessionEnded }: { card?: number | null;
                 </li>
               );
             })}
-          </ul>
+              </ul>
+            </>
+          )}
           {moreError && <p role="alert">{moreError}</p>}
           {(loaded.facts.next || loaded.suggestions.next) && <button type="button" className="btn" disabled={loadingMore} onClick={showMore}>{loadingMore ? "Loading…" : "Show more"}</button>}
           <FromWebsite onSessionEnded={onSessionEnded} />

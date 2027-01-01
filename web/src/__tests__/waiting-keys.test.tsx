@@ -413,4 +413,142 @@ describe("job cards on Waiting, keyboard order, focus & timeline deep-links (rt-
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Yes/ })).toBeNull();
   });
+
+  it("refreshes the card in-place when a Question is answered, keeps the Question Undo receipt, and restores on Undo", async () => {
+    const user = userEvent.setup();
+    let answered = false;
+    const datesQ = {
+      print: "1".repeat(32),
+      question: "q".repeat(32),
+      kind: "dates" as const,
+      choices: [
+        { choice: "s1", label: "2008", sources: [{ link: "sosia:document/1#line=1", name: "a.txt", passage: "Started 2008." }] },
+        { choice: "s2", label: "2009", sources: [{ link: "sosia:document/2#line=1", name: "b.txt", passage: "Started 2009." }] },
+      ],
+    };
+    const buildCard = () => ({
+      of: "employer" as const,
+      employer: "Gullwing Ferries",
+      spellings: ["Gullwing Ferries"],
+      seen: ["gullwing ferries"],
+      sources: 2,
+      lines: [
+        {
+          key: answered ? "9".repeat(32) : "1".repeat(32),
+          kind: "role" as const,
+          name: "Night dispatch lead",
+          ids: [10, 11],
+          fact: null,
+          sources: 2,
+          ticked: answered,
+          against: false,
+          unplaced: false,
+          from: answered ? [{ at: "2009", sources: 1 }] : [{ at: "2008", sources: 1 }, { at: "2009", sources: 1 }],
+          to: [{ at: "2011", sources: 2 }],
+          places: [{ link: "sosia:document/1#line=1", name: "a.txt, line 1", passage: "Night dispatch lead." }],
+          ...(answered ? {} : { question: datesQ.question, questions: [datesQ] }),
+        },
+        {
+          key: "2".repeat(32),
+          kind: "role" as const,
+          name: "Systems developer",
+          ids: [12],
+          fact: null,
+          sources: 2,
+          ticked: true,
+          against: false,
+          unplaced: false,
+          from: [{ at: "2019", sources: 2 }],
+          to: [{ at: "2022", sources: 2 }],
+          places: [{ link: "sosia:document/2#line=1", name: "b.txt, line 1", passage: "Systems developer." }],
+        },
+      ],
+    });
+
+    serve({
+      "/api/waiting": page([]),
+      "/api/career-cards": (url) => {
+        if (url.searchParams.has("suggestion")) return { body: { card: buildCard() } };
+        return { body: { cards: [buildCard()], more: false } };
+      },
+      "/api/career-cards/answer-question": (_url, init) => {
+        const body = JSON.parse(String(init.body)) as { takeBack?: boolean };
+        answered = !body.takeBack;
+        return { body: { print: datesQ.print, state: body.takeBack ? "undone" : "answered" } };
+      },
+    });
+
+    render(<Waiting onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("button", { name: "Yes to 1 line" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Night dispatch lead" })).toBeNull();
+
+    // Answer the dates question -> card refreshes live WITHOUT page reload!
+    await user.click(screen.getByRole("button", { name: "Choose 2009" }));
+    expect(await screen.findByRole("checkbox", { name: "Night dispatch lead" })).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: "Night dispatch lead" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Yes to 2 lines" })).toBeTruthy();
+    expect(screen.getByText("Saved: 2009")).toBeTruthy();
+
+    // Click Undo on the persisted Question receipt -> restores disputed question live!
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: "Choose 2008" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Yes to 1 line" })).toBeTruthy();
+    expect(screen.getByText("Undone. Everything is back as it was.")).toBeTruthy();
+  });
+
+  it("shows empty state with one-source plain link and suppresses legacy tabs/legend when no legacy items wait", async () => {
+    serve({
+      "/api/waiting": page([]),
+      "/api/career-cards": { body: { cards: [], more: false, oneSource: 180 } },
+    });
+
+    render(<Waiting onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Nothing asks for you.")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "180 lines have one source so far" });
+    expect(link.getAttribute("href")).toBe("#/record?view=facts&sort=proof");
+    // Legacy chrome is suppressed when no legacy waiting items exist
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByText(/Nothing here is true until you say so/)).toBeNull();
+  });
+
+  it("surfaces the server 403 paired-device message when /api/career-cards is forbidden", async () => {
+    serve({
+      "/api/waiting": page([]),
+      "/api/career-cards": {
+        status: 403,
+        body: { error: { code: "forbidden", message: "This paired device can only read. Answer cards on the main computer." } },
+      },
+    });
+
+    render(<Waiting onSessionEnded={() => {}} />);
+    expect(await screen.findByText("This paired device can only read. Answer cards on the main computer.")).toBeTruthy();
+  });
+
+  it("scopes card tick localStorage by twinId so two twins on the same origin do not collide", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    serve({
+      "/api/status": { body: { twin: { ...STATUS, mode: "own", twinId: "twin-alpha" } } },
+      "/api/waiting": page([]),
+      "/api/career-cards": { body: { cards: [mkCard(1, "Alder Rail")], more: false } },
+    });
+
+    const first = render(<Waiting onSessionEnded={() => {}} />);
+    const cb = (await screen.findByRole("checkbox", { name: "Role at Alder Rail" })) as HTMLInputElement;
+    await user.click(cb);
+    expect(cb.checked).toBe(false);
+    first.unmount();
+
+    // Switch to a second twin on the same origin -> ticks from twin-alpha do NOT bleed into twin-beta!
+    serve({
+      "/api/status": { body: { twin: { ...STATUS, mode: "own", twinId: "twin-beta" } } },
+      "/api/waiting": page([]),
+      "/api/career-cards": { body: { cards: [mkCard(1, "Alder Rail")], more: false } },
+    });
+    render(<Waiting onSessionEnded={() => {}} />);
+    const cb2 = (await screen.findByRole("checkbox", { name: "Role at Alder Rail" })) as HTMLInputElement;
+    expect(cb2.checked).toBe(true);
+    expect(screen.queryByText("Your ticks from earlier are still here.")).toBeNull();
+    localStorage.clear();
+  });
 });

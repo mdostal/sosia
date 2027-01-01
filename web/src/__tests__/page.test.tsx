@@ -136,4 +136,38 @@ describe("Page reusable page-with-margin (Brief E)", () => {
     expect((screen.getByRole("checkbox", { name: "Pick Builder" }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText("After Builder")).toBeTruthy();
   });
+
+  it("uses 'Without dates' for undated year buckets, collapses > 3 refs behind +N, and marks against sources with Brief A Says no", async () => {
+    const user = userEvent.setup();
+    const sources = makeSources(5);
+    sources[1] = { ...sources[1]!, against: true };
+    const lines: PageLine[] = Array.from({ length: 22 }, (_, i) => ({
+      key: `p-${i}`,
+      kind: "project",
+      name: `Project ${i + 1}`,
+      year: i === 0 ? null : "2021",
+      refs: i === 0 ? [1, 2, 3, 4, 5] : [1],
+    }));
+
+    const { container } = render(
+      <Page title="Ref Collapse" groups={[{ id: "project", label: "Projects", lines }]} sources={sources} />,
+    );
+
+    const yearHeadings = screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent);
+    expect(yearHeadings).toEqual(["2021", "Without dates"]);
+
+    // First line has 5 refs -> only first 3 shown initially + "+2" expander button.
+    const moreRefs = screen.getByRole("button", { name: "Show 2 more sources" });
+    expect(moreRefs.textContent).toBe("+2");
+    expect(screen.queryByRole("button", { name: "Source 4: paper-4.txt, line 1" })).toBeNull();
+
+    await user.click(moreRefs);
+    expect(screen.getByRole("button", { name: "Source 4: paper-4.txt, line 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Source 5: paper-5.txt, line 1" })).toBeTruthy();
+
+    // Against source renders Brief A "Says no" with SVG cross icon.
+    const saysNo = container.querySelector(".pg-src-no");
+    expect(saysNo?.textContent).toContain("Says no");
+    expect(saysNo?.querySelector("svg")).toBeTruthy();
+  });
 });

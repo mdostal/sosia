@@ -4,22 +4,36 @@
 // One Yes button per card; NEVER sends unticked lines as no; batches > 100 lines ends-first.
 import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 
-import { ApiError, send, type CareerCard, type CareerLine, type LineAnswer, type LineKind, type LineResult } from "../api.ts";
+import {
+  ApiError,
+  send,
+  type CareerCard,
+  type CareerLine,
+  type LineAnswer,
+  type LineKind,
+  type LineResult,
+  type Question as QuestionData,
+} from "../api.ts";
 import {
   batchProgressWords,
   batchStoppedWords,
   CARD_WORDS,
   formatLineDates,
   goOnLabel,
+  parseCustomDateInput,
+  partialSavedWords,
   savedReceiptHeading,
   SECTION_LABEL,
   sourceCount,
   tickSummaryWords,
+  undoFailedWords,
   untickedWaitingWords,
   yesButtonLabel,
 } from "./card-words.ts";
 import { Page, type PageGroup, type PageLine, type PageSource } from "./Page.tsx";
-import { Question } from "./Question.tsx";
+import { Question, QuestionReceipt, type QuestionSavedPhase } from "./Question.tsx";
+
+export type CardChangeReason = "card-saved" | "card-undone" | "question" | "partial-save";
 
 export interface JobCardProps {
   card: CareerCard;
@@ -28,7 +42,7 @@ export interface JobCardProps {
   fromTimeline?: boolean;
   mirror?: boolean;
   onOpenSource?: (link: string, opener: HTMLElement) => void;
-  onCardChanged?: (card: CareerCard) => void;
+  onCardChanged?: (card: CareerCard, reason?: CardChangeReason) => void;
   onSessionEnded?: () => void;
   storagePrefix?: string;
 }
@@ -120,6 +134,22 @@ export function buildSaveBatches(lines: readonly CareerLine[], tickedKeys: Reado
   return batches;
 }
 
+interface StoredQuestionReceipt {
+  questionId: string;
+  question: QuestionData;
+  lineKey: string;
+  lineName: string;
+  lineKind: LineKind;
+  lineIds: number[];
+  lineFactId: number | null;
+  saved: QuestionSavedPhase;
+}
+
+interface ChangedLineInfo {
+  name: string;
+  message: string;
+}
+
 type SavePhase =
   | { state: "idle" }
   | { state: "saving"; saved: number; total: number }
@@ -132,7 +162,18 @@ type SavePhase =
       savedKeys: string[];
       message: string;
     }
+  | { state: "partial"; savedCount: number; takeBack: number[] }
   | { state: "saved"; savedCount: number; untickedCount: number; takeBack: number[] }
+  | {
+      state: "undo-error";
+      remainingTakeBack: number[];
+      undoneCount: number;
+      totalCount: number;
+      returnTo: "saved" | "partial";
+      savedCount: number;
+      untickedCount: number;
+      message: string;
+    }
   | { state: "error"; message: string };
 
 export function JobCard({
@@ -178,13 +219,15 @@ export function JobCard({
     return { ticks: map, restored: hadDiff };
   });
 
-  // Remember which children were ticked before a parent was unticked, so re-ticking restores them.
+  // Remember which dependents were ticked before a parent/needed end was unticked, so re-ticking restores them.
   const [stashedChildren, setStashedChildren] = useState<Record<string, Record<string, boolean>>>({});
   const [savedKeys, setSavedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [changedLines, setChangedLines] = useState<Record<string, string>>({});
+  const [changedLines, setChangedLines] = useState<Record<string, ChangedLineInfo>>({});
   const [phase, setPhase] = useState<SavePhase>({ state: "idle" });
   const [undoneNote, setUndoneNote] = useState(false);
   const [undoing, setUndoing] = useState(false);
+  const [questionReceipts, setQuestionReceipts] = useState<StoredQuestionReceipt[]>([]);
+  const [undoneQuestionIds, setUndoneQuestionIds] = useState<ReadonlySet<string>>(() => new Set());
 
   // Sync if card.lines changes (e.g., after a question is answered and parent reloads card).
   useEffect(() => {
@@ -219,6 +262,23 @@ export function JobCard({
     return map;
   }, [card.lines]);
 
+  /** Dependents keyed by both `under` AND every `needs` entry (for transitive untick/re-tick cascades). */
+  const dependentsByKey = useMemo(() => {
+    const map = new Map<string, CareerLine[]>();
+    const add = (parentKey: string, dep: CareerLine) => {
+      const list = map.get(parentKey);
+      if (!list) map.set(parentKey, [dep]);
+      else if (!list.some((existing) => existing.key === dep.key)) list.push(dep);
+    };
+    for (const line of card.lines) {
+      if (line.under) add(line.under, line);
+      if (line.needs) {
+        for (const need of line.needs) add(need, line);
+      }
+    }
+    return map;
+  }, [card.lines]);
+
   const lineByKey = useMemo(() => new Map(card.lines.map((l) => [l.key, l])), [card.lines]);
 
   const persistTicks = (next: Record<string, boolean>) => {
@@ -226,47 +286,130 @@ export function JobCard({
     writeSavedTicks(sKey, next);
   };
 
+  /** Collects all tickable, unsaved lines that transitively depend on `rootKey` via `under` or `needs` (BFS order). */
+  const collectTransitiveDependents = (rootKey: string): CareerLine[] => {
+    const visited = new Set<string>([rootKey]);
+    const queue = [rootKey];
+    const result: CareerLine[] = [];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const dep of dependentsByKey.get(cur) ?? []) {
+        if (visited.has(dep.key)) continue;
+        visited.add(dep.key);
+        if (isTickable(dep) && !savedKeys.has(dep.key)) {
+          result.push(dep);
+        }
+        queue.push(dep.key);
+      }
+    }
+    return result;
+  };
+
+  /** Collects all dependency keys (`under` and `needs`) transitively required by `line`. */
+  const collectTransitiveDependencies = (line: CareerLine): string[] => {
+    const visited = new Set<string>([line.key]);
+    const queue: CareerLine[] = [line];
+    const deps: string[] = [];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const parents = [...(cur.under ? [cur.under] : []), ...(cur.needs ?? [])];
+      for (const pKey of parents) {
+        if (visited.has(pKey)) continue;
+        visited.add(pKey);
+        deps.push(pKey);
+        const parentLine = lineByKey.get(pKey);
+        if (parentLine) queue.push(parentLine);
+      }
+    }
+    return deps;
+  };
+
+  const allDependenciesTicked = (dep: CareerLine, map: Record<string, boolean>): boolean => {
+    if (dep.under && Object.prototype.hasOwnProperty.call(map, dep.under) && !map[dep.under]) return false;
+    if (dep.needs) {
+      for (const need of dep.needs) {
+        if (Object.prototype.hasOwnProperty.call(map, need) && !map[need]) return false;
+      }
+    }
+    return true;
+  };
+
+  // StrictMode-safe: compute next tick & stash state outside state updaters, then apply cleanly.
   const toggleLine = (line: CareerLine) => {
     if (mirror || !isTickable(line) || savedKeys.has(line.key)) return;
     setUndoneNote(false);
-    setTickState((prev) => {
-      const next = { ...prev.ticks };
-      const willTick = !prev.ticks[line.key];
-      next[line.key] = willTick;
 
-      const children = childrenByParent.get(line.key) ?? [];
-      if (!willTick && children.length > 0) {
-        // Unticking a parent unticks its children and stashes their prior state.
-        const stash: Record<string, boolean> = {};
-        for (const child of children) {
-          if (!isTickable(child)) continue;
-          stash[child.key] = Boolean(prev.ticks[child.key]);
-          next[child.key] = false;
+    const next: Record<string, boolean> = { ...ticks };
+    const willTick = !ticks[line.key];
+    next[line.key] = willTick;
+
+    let nextStashed: Record<string, Record<string, boolean>> | null = null;
+    const dependents = collectTransitiveDependents(line.key);
+
+    if (!willTick && dependents.length > 0) {
+      // Unticking a parent or needed end transitively unticks every dependent line and stashes their prior state.
+      const stash: Record<string, boolean> = {};
+      for (const dep of dependents) {
+        stash[dep.key] = Boolean(ticks[dep.key]);
+        next[dep.key] = false;
+      }
+      nextStashed = { ...stashedChildren, [line.key]: stash };
+    } else if (willTick) {
+      // Ticking a child/dependent transitively re-ticks every parent (`under`) and required end (`needs`).
+      for (const depKey of collectTransitiveDependencies(line)) {
+        if (Object.prototype.hasOwnProperty.call(next, depKey)) {
+          next[depKey] = true;
         }
-        setStashedChildren((s) => ({ ...s, [line.key]: stash }));
-      } else if (willTick && children.length > 0) {
-        // Re-ticking a parent restores stashed children (or ticks default-tickable children).
+      }
+      // Re-ticking a parent/needed end restores stashed dependents whose other dependencies are also ticked.
+      if (dependents.length > 0) {
         const stash = stashedChildren[line.key];
-        for (const child of children) {
-          if (!isTickable(child)) continue;
-          next[child.key] = stash ? Boolean(stash[child.key]) : defaultTick(child);
+        for (const dep of dependents) {
+          const want = stash ? Boolean(stash[dep.key]) : defaultTick(dep);
+          if (want && allDependenciesTicked(dep, next)) {
+            next[dep.key] = true;
+          }
         }
       }
+    }
 
-      // Ticking a child whose parent is unticked re-ticks its parent (and any needs).
-      if (willTick && line.under && Object.prototype.hasOwnProperty.call(next, line.under)) {
-        next[line.under] = true;
-      }
-      if (willTick && line.needs) {
-        for (const need of line.needs) {
-          if (Object.prototype.hasOwnProperty.call(next, need)) next[need] = true;
-        }
-      }
-
-      persistTicks(next);
-      return { ticks: next, restored: false };
-    });
+    setTickState({ ticks: next, restored: false });
+    if (nextStashed) setStashedChildren(nextStashed);
+    persistTicks(next);
   };
+
+  // Match persisted question receipts (whose original question disappeared after live card refresh)
+  // either to their refreshed line or to the card-level unmatched receipts list.
+  const { receiptByLineKey, unmatchedReceipts } = useMemo(() => {
+    const byLine = new Map<string, StoredQuestionReceipt[]>();
+    const unmatched: StoredQuestionReceipt[] = [];
+    const openQuestionIds = new Set<string>();
+    for (const line of card.lines) {
+      for (const q of line.questions ?? []) openQuestionIds.add(q.question);
+    }
+
+    for (const receipt of questionReceipts) {
+      // If the Question component itself is still mounted for this question (e.g. standalone card without parent refresh),
+      // let Question render its own receipt so we never duplicate it.
+      if (openQuestionIds.has(receipt.questionId)) continue;
+
+      const matched =
+        card.lines.find(
+          (l) => l.kind === receipt.lineKind && receipt.lineIds.length > 0 && l.ids.some((id) => receipt.lineIds.includes(id)),
+        ) ??
+        card.lines.find((l) => l.kind === receipt.lineKind && receipt.lineFactId !== null && l.fact?.id === receipt.lineFactId) ??
+        card.lines.find((l) => l.key === receipt.lineKey);
+
+      if (matched) {
+        const list = byLine.get(matched.key);
+        if (list) list.push(receipt);
+        else byLine.set(matched.key, [receipt]);
+      } else {
+        unmatched.push(receipt);
+      }
+    }
+    return { receiptByLineKey: byLine, unmatchedReceipts: unmatched };
+  }, [card.lines, questionReceipts]);
 
   // Deduplicate all places on the card into numbered margin sources (1..N).
   const { pageSources, pageGroups } = useMemo(() => {
@@ -296,13 +439,16 @@ export function JobCard({
       const dates = hasDateQuestion ? null : formatLineDates(line.from, line.to);
       const year = line.from[0]?.at.slice(0, 4) ?? line.to[0]?.at.slice(0, 4) ?? null;
       const disputed = Boolean(line.question || (line.questions && line.questions.length > 0));
-      const parentUnticked = Boolean(line.under && isTickable(lineByKey.get(line.under)!) && !ticks[line.under]);
+      const parentUnticked = Boolean(
+        (line.under && lineByKey.has(line.under) && isTickable(lineByKey.get(line.under)!) && !ticks[line.under]) ||
+          line.needs?.some((need) => lineByKey.has(need) && isTickable(lineByKey.get(need)!) && !ticks[need]),
+      );
       const selfUnticked = isTickable(line) && !ticks[line.key];
 
       let note: string | null = null;
       if (savedKeys.has(line.key)) {
         note = "saved";
-      } else if (selfUnticked && (childrenByParent.get(line.key)?.length ?? 0) > 0) {
+      } else if (selfUnticked && (dependentsByKey.get(line.key)?.length ?? 0) > 0) {
         note = CARD_WORDS.leftOutWithUnder;
       } else if (!disputed && line.sources === 1 && !line.against && !line.unplaced) {
         note = CARD_WORDS.oneSourceSoFar;
@@ -331,7 +477,6 @@ export function JobCard({
     for (const kind of KIND_ORDER) {
       const items = byKind.get(kind);
       if (!items || items.length === 0) continue;
-      // Omit redundant standalone employer line when it has no separate details and matches card title on mirror? No, always show waiting employer lines so they can be ticked!
       const flat: PageLine[] = [];
       for (const line of items) {
         flat.push(toPageLine(line));
@@ -343,7 +488,7 @@ export function JobCard({
       groups.push({ id: kind, label: SECTION_LABEL[kind], lines: flat });
     }
     return { pageSources: srcList, pageGroups: groups };
-  }, [card.lines, childrenByParent, lineByKey, ticks, savedKeys, changedLines, mirror]);
+  }, [card.lines, childrenByParent, dependentsByKey, lineByKey, ticks, savedKeys, changedLines, mirror]);
 
   const tickableLines = useMemo(() => card.lines.filter((l) => isTickable(l) && !savedKeys.has(l.key)), [card.lines, savedKeys]);
   const tickedLines = useMemo(() => tickableLines.filter((l) => ticks[l.key]), [tickableLines, ticks]);
@@ -356,7 +501,7 @@ export function JobCard({
     const batches = buildSaveBatches(toSave, tickedSet);
     const doneKeys = new Set<string>(prevSavedKeys);
     const allTakeBack = [...prevTakeBack];
-    const nextChanged: Record<string, string> = {};
+    const nextChanged: Record<string, ChangedLineInfo> = {};
 
     setUndoneNote(false);
     setPhase({ state: "saving", saved: doneKeys.size, total });
@@ -374,9 +519,9 @@ export function JobCard({
             doneKeys.add(r.key);
             if (r.takeBack?.length) allTakeBack.unshift(...r.takeBack);
           } else if (r.state === "changed") {
-            nextChanged[r.key] = CARD_WORDS.lineIsNew;
+            nextChanged[r.key] = { name: lineByKey.get(r.key)?.name ?? "Line", message: CARD_WORDS.lineIsNew };
           } else if (r.state === "conflict") {
-            nextChanged[r.key] = r.message ?? CARD_WORDS.lineIsNew;
+            nextChanged[r.key] = { name: lineByKey.get(r.key)?.name ?? "Line", message: r.message ?? CARD_WORDS.lineIsNew };
           }
         }
         setSavedKeys(new Set(doneKeys));
@@ -394,9 +539,9 @@ export function JobCard({
               doneKeys.add(r.key);
               if (r.takeBack?.length) allTakeBack.unshift(...r.takeBack);
             } else if (r.state === "changed") {
-              nextChanged[r.key] = CARD_WORDS.lineIsNew;
+              nextChanged[r.key] = { name: lineByKey.get(r.key)?.name ?? "Line", message: CARD_WORDS.lineIsNew };
             } else if (r.state === "conflict") {
-              nextChanged[r.key] = r.message ?? CARD_WORDS.lineIsNew;
+              nextChanged[r.key] = { name: lineByKey.get(r.key)?.name ?? "Line", message: r.message ?? CARD_WORDS.lineIsNew };
             }
           }
           setSavedKeys(new Set(doneKeys));
@@ -426,55 +571,173 @@ export function JobCard({
 
     if (Object.keys(nextChanged).length > 0) {
       setChangedLines((prev) => ({ ...prev, ...nextChanged }));
-      setPhase({ state: "idle" });
+      const uniqueTakeBack = [...new Set(allTakeBack)];
+      if (doneKeys.size > 0) {
+        setPhase({ state: "partial", savedCount: doneKeys.size, takeBack: uniqueTakeBack });
+        onCardChanged?.(card, "partial-save");
+      } else {
+        setPhase({ state: "idle" });
+      }
       return;
     }
 
     clearSavedTicks(sKey);
     const remainingUnticked = card.lines.filter((l) => isTickable(l) && !doneKeys.has(l.key)).length;
+    setQuestionReceipts([]);
     setPhase({
       state: "saved",
       savedCount: doneKeys.size,
       untickedCount: remainingUnticked,
       takeBack: [...new Set(allTakeBack)],
     });
-    onCardChanged?.(card);
+    onCardChanged?.(card, "card-saved");
   };
 
-  const handleUndoSaved = async () => {
-    if (phase.state !== "saved" || undoing) return;
+  /** Runs Undo for the given remaining take-back IDs; on failure moves into a dedicated undo-error phase. */
+  const runUndo = async (
+    takeBackIds: number[],
+    ctx: {
+      returnTo: "saved" | "partial";
+      savedCount: number;
+      untickedCount: number;
+      totalCount?: number;
+      prevUndoneCount?: number;
+    },
+  ) => {
+    if (undoing || takeBackIds.length === 0) return;
     setUndoing(true);
+    const total = ctx.totalCount ?? takeBackIds.length;
+    let undone = ctx.prevUndoneCount ?? 0;
+
     try {
-      for (const id of phase.takeBack) {
-        await send("POST", "/api/suggestions/take-back", { id });
+      for (let i = 0; i < takeBackIds.length; i++) {
+        try {
+          await send("POST", "/api/suggestions/take-back", { id: takeBackIds[i]! });
+          undone += 1;
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "session_ended") {
+            onSessionEnded?.();
+            return;
+          }
+          const remaining = takeBackIds.slice(i);
+          setPhase({
+            state: "undo-error",
+            remainingTakeBack: remaining,
+            undoneCount: undone,
+            totalCount: total,
+            returnTo: ctx.returnTo,
+            savedCount: ctx.savedCount,
+            untickedCount: ctx.untickedCount,
+            message: undoFailedWords(undone, total, remaining.length),
+          });
+          return;
+        }
       }
       setSavedKeys(new Set());
       setChangedLines({});
       setPhase({ state: "idle" });
       setUndoneNote(true);
-      onCardChanged?.(card);
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "session_ended") {
-        onSessionEnded?.();
-        return;
-      }
-      setPhase({ state: "error", message: CARD_WORDS.couldNotSave });
+      onCardChanged?.(card, "card-undone");
     } finally {
       setUndoing(false);
     }
   };
 
-  const handleQuestionSomethingElse = (line: CareerLine) => async (value: string) => {
-    // Save a custom date on the line via POST /api/career-cards (from date).
-    await send<{ lines: LineResult[] }>("POST", "/api/career-cards", {
-      lines: [{ key: line.key, yes: true, from: value }],
+  const recordQuestionReceipt = (line: CareerLine, openQ: QuestionData, saved: QuestionSavedPhase) => {
+    setUndoneQuestionIds((prev) => {
+      if (!prev.has(openQ.question)) return prev;
+      const next = new Set(prev);
+      next.delete(openQ.question);
+      return next;
     });
-    setSavedKeys((prev) => new Set([...prev, line.key]));
-    onCardChanged?.(card);
+    setQuestionReceipts((prev) => [
+      ...prev.filter((r) => r.questionId !== openQ.question),
+      {
+        questionId: openQ.question,
+        question: openQ,
+        lineKey: line.key,
+        lineName: line.name,
+        lineKind: line.kind,
+        lineIds: [...line.ids],
+        lineFactId: line.fact?.id ?? null,
+        saved,
+      },
+    ]);
   };
 
-  // Saved receipt replaces the card body (with focus moved to receipt heading and Undo button).
-  if (phase.state === "saved") {
+  const handleQuestionUndone = (q: QuestionData, customLineKey?: string) => {
+    setQuestionReceipts((prev) => prev.filter((r) => r.questionId !== q.question));
+    setUndoneQuestionIds((prev) => new Set([...prev, q.question]));
+    if (customLineKey) {
+      setSavedKeys((prev) => {
+        if (!prev.has(customLineKey)) return prev;
+        const next = new Set(prev);
+        next.delete(customLineKey);
+        return next;
+      });
+    }
+    onCardChanged?.(card, "question");
+  };
+
+  const handleQuestionSomethingElse = (line: CareerLine, openQ: QuestionData) => async (value: string): Promise<{ takeBack: number[] }> => {
+    const parsed = parseCustomDateInput(value);
+    if (!parsed) {
+      throw new ApiError(400, "bad_request", "Use a year or month, or a range like 2019–2021 or 2019–present.");
+    }
+    let dates: { from?: string; to?: string | null };
+    if (parsed.kind === "range") {
+      dates = { from: parsed.from, to: parsed.to };
+    } else if (parsed.kind === "from") {
+      dates = { from: parsed.from };
+    } else if (parsed.kind === "to") {
+      dates = { to: parsed.to };
+    } else {
+      const fromDisagrees = line.from.length > 1;
+      const toDisagrees = line.to.length > 1;
+      if (fromDisagrees && toDisagrees) {
+        throw new ApiError(
+          400,
+          "bad_request",
+          "Your sources differ on both start and end. Enter a range like 2019–2021 or 2019–present.",
+        );
+      }
+      dates = toDisagrees && !fromDisagrees ? { to: parsed.at } : { from: parsed.at };
+    }
+
+    let reply: { lines: LineResult[] };
+    try {
+      reply = await send<{ lines: LineResult[] }>("POST", "/api/career-cards", {
+        lines: [{ key: line.key, yes: true, ...dates }],
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const body = error.body as { lines?: LineResult[] } | undefined;
+        const lineRes = body?.lines?.find((r) => r.key === line.key);
+        if (lineRes?.message) {
+          throw new ApiError(409, "conflict", lineRes.message, error.body);
+        }
+      }
+      throw error;
+    }
+
+    const res = reply.lines.find((r) => r.key === line.key);
+    if (!res || res.state !== "saved") {
+      throw new ApiError(409, res?.state ?? "conflict", res?.message ?? CARD_WORDS.lineIsNew);
+    }
+    const takeBack = res.takeBack ?? [];
+    setSavedKeys((prev) => new Set([...prev, line.key]));
+    recordQuestionReceipt(line, openQ, {
+      kind: "saved_factual",
+      choice: "custom",
+      label: value,
+      ...(takeBack.length ? { customTakeBack: takeBack } : {}),
+    });
+    onCardChanged?.(card, "question");
+    return { takeBack };
+  };
+
+  // Saved receipt (and saved-receipt undo-error) replaces the card body.
+  if (phase.state === "saved" || (phase.state === "undo-error" && phase.returnTo === "saved")) {
     const ReceiptHeading = `h${headingLevel}` as const;
     return (
       <article className="opened pg jc-card jc-saved" aria-labelledby={`${uid}-rcpt`}>
@@ -490,13 +753,45 @@ export function JobCard({
             </ReceiptHeading>
             {phase.untickedCount > 0 && <p>{untickedWaitingWords(phase.untickedCount)}</p>}
             <p className="soft">{CARD_WORDS.undoUntilLeave}</p>
-            {phase.takeBack.length > 0 && (
-              <button type="button" className="btn mo-press" disabled={undoing} onClick={() => void handleUndoSaved()}>
+            {phase.state === "saved" && phase.takeBack.length > 0 && (
+              <button
+                type="button"
+                className="btn mo-press"
+                disabled={undoing}
+                onClick={() =>
+                  void runUndo(phase.takeBack, {
+                    returnTo: "saved",
+                    savedCount: phase.savedCount,
+                    untickedCount: phase.untickedCount,
+                  })
+                }
+              >
                 {CARD_WORDS.undo}
               </button>
             )}
           </div>
         </div>
+        {phase.state === "undo-error" && (
+          <div className="jc-err jc-undo-err" role="alert">
+            <p>{phase.message}</p>
+            <button
+              type="button"
+              className="btn mo-press"
+              disabled={undoing}
+              onClick={() =>
+                void runUndo(phase.remainingTakeBack, {
+                  returnTo: "saved",
+                  savedCount: phase.savedCount,
+                  untickedCount: phase.untickedCount,
+                  totalCount: phase.totalCount,
+                  prevUndoneCount: phase.undoneCount,
+                })
+              }
+            >
+              {CARD_WORDS.tryAgain}
+            </button>
+          </div>
+        )}
       </article>
     );
   }
@@ -533,9 +828,82 @@ export function JobCard({
 
   const isMultiBatch = tickedLines.length > MAX_BATCH || (phase.state === "saving" && phase.total > MAX_BATCH) || phase.state === "stopped";
   const summaryId = `${uid}-sum`;
+  const orphanedChanged = Object.entries(changedLines).filter(([k]) => !lineByKey.has(k));
 
   const footer = !mirror ? (
     <div className="jc-foot">
+      {unmatchedReceipts.map((r) => (
+        <div key={r.questionId} className="jc-unmatched-receipt">
+          <p className="soft">{r.lineName}</p>
+          <QuestionReceipt
+            question={r.question}
+            saved={r.saved}
+            readOnly={mirror}
+            autoFocusIfLost
+            onUndone={(q) => handleQuestionUndone(q, r.saved.kind === "saved_factual" && r.saved.choice === "custom" ? r.lineKey : undefined)}
+            onSessionEnded={onSessionEnded}
+          />
+        </div>
+      ))}
+
+      {orphanedChanged.map(([k, info]) => (
+        <p key={k} className="jc-changed" role="alert">
+          {info.name}: {info.message}
+        </p>
+      ))}
+
+      {phase.state === "partial" && (
+        <div className="jc-join mo-still" role="status" aria-live="polite">
+          <span className="jc-join-mark mo-meet" aria-hidden="true">
+            <svg className="jc-tick mo-tick" viewBox="0 0 20 20" width="20" height="20" focusable="false">
+              <path pathLength={1} d="M4 10.5l4 4 8-8.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <div className="jc-join-body">
+            <p className="jc-join-h">{partialSavedWords(phase.savedCount)}</p>
+            <p className="soft">{CARD_WORDS.undoUntilLeave}</p>
+            {phase.takeBack.length > 0 && (
+              <button
+                type="button"
+                className="btn mo-press"
+                disabled={undoing}
+                onClick={() =>
+                  void runUndo(phase.takeBack, {
+                    returnTo: "partial",
+                    savedCount: phase.savedCount,
+                    untickedCount,
+                  })
+                }
+              >
+                {CARD_WORDS.undo}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {phase.state === "undo-error" && phase.returnTo === "partial" && (
+        <div className="jc-err jc-undo-err" role="alert">
+          <p>{phase.message}</p>
+          <button
+            type="button"
+            className="btn mo-press"
+            disabled={undoing}
+            onClick={() =>
+              void runUndo(phase.remainingTakeBack, {
+                returnTo: "partial",
+                savedCount: phase.savedCount,
+                untickedCount: phase.untickedCount,
+                totalCount: phase.totalCount,
+                prevUndoneCount: phase.undoneCount,
+              })
+            }
+          >
+            {CARD_WORDS.tryAgain}
+          </button>
+        </div>
+      )}
+
       {phase.state === "saving" && isMultiBatch && (
         <div className="jc-prog" role="status" aria-live="polite">
           <p id={`${uid}-prog`}>{batchProgressWords(phase.saved, phase.total)}</p>
@@ -574,7 +942,13 @@ export function JobCard({
             disabled={tickedLines.length === 0 || phase.state === "saving"}
             aria-disabled={tickedLines.length === 0 || phase.state === "saving" ? "true" : undefined}
             aria-describedby={summaryId}
-            onClick={() => void runSave(tickedLines)}
+            onClick={() =>
+              void runSave(
+                tickedLines,
+                phase.state === "partial" ? [...savedKeys] : [],
+                phase.state === "partial" ? phase.takeBack : [],
+              )
+            }
           >
             {phase.state === "saving" ? "Saving…" : yesButtonLabel(tickedLines.length)}
           </button>
@@ -623,25 +997,48 @@ export function JobCard({
       renderAfterLine={(pageLine) => {
         const line = lineByKey.get(pageLine.key);
         if (!line) return null;
-        const changeMsg = changedLines[line.key];
+        const changeInfo = changedLines[line.key];
         const openQ = line.questions?.[0];
-        if (!changeMsg && !openQ) return null;
+        const lineReceipts = receiptByLineKey.get(line.key) ?? [];
+        if (!changeInfo && !openQ && lineReceipts.length === 0) return null;
         return (
           <div className="jc-after">
-            {changeMsg && (
+            {changeInfo && (
               <p className="jc-changed" role="alert">
-                {changeMsg}
+                {changeInfo.message}
               </p>
             )}
+            {lineReceipts.map((r) => (
+              <QuestionReceipt
+                key={r.questionId}
+                question={r.question}
+                saved={r.saved}
+                readOnly={mirror}
+                autoFocusIfLost
+                onUndone={(q) => handleQuestionUndone(q, r.saved.kind === "saved_factual" && r.saved.choice === "custom" ? r.lineKey : undefined)}
+                onSessionEnded={onSessionEnded}
+              />
+            ))}
             {openQ && (
               <Question
+                key={openQ.question}
                 question={openQ}
                 lineName={line.name}
                 readOnly={mirror}
+                initialUndoneNote={undoneQuestionIds.has(openQ.question)}
                 onOpenSource={onOpenSource}
-                onSomethingElse={openQ.kind === "dates" ? handleQuestionSomethingElse(line) : undefined}
-                onAnswered={() => onCardChanged?.(card)}
-                onUndone={() => onCardChanged?.(card)}
+                onSomethingElse={openQ.kind === "dates" ? handleQuestionSomethingElse(line, openQ) : undefined}
+                onAnswered={(_reply, choice, label) => {
+                  recordQuestionReceipt(
+                    line,
+                    openQ,
+                    choice === "unknown" || choice === "later"
+                      ? { kind: "saved_quiet", choice }
+                      : { kind: "saved_factual", choice, label },
+                  );
+                  onCardChanged?.(card, "question");
+                }}
+                onUndone={(q) => handleQuestionUndone(q, line.key)}
                 onSessionEnded={onSessionEnded}
               />
             )}

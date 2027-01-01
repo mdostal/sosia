@@ -42,7 +42,7 @@ import { twinUpgradeHeld } from "../upgrade.ts";
 import { UpgradeHeldError } from "../upgrade-held.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
+import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, countOneSourceFacts, MAX_SEEN } from "../career-cards.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
@@ -933,7 +933,9 @@ async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts:
       const db = openForRequest(opts.home);
       try {
         if (getMeta(db, "mode") !== "own") throw new MirrorError();
-        return json(res, 200, careerCards(db));
+        const page = careerCards(db);
+        const oneSource = page.cards.length === 0 ? countOneSourceFacts(db) : 0;
+        return json(res, 200, oneSource > 0 ? { ...page, oneSource } : page);
       } finally {
         db.close();
       }
@@ -2095,7 +2097,10 @@ async function handle(
     const extra = { ...(stopped.length ? { restoreStopped: stopped } : {}), ...(looking.on ? { demo: true } : {}), ...(openingSeen(ownOpts.home) ? {} : { opening: "new" }) };
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
     // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
-    const withWaiting = (db: DatabaseSync) => ({ ...status(db), suggestionsWaiting: countWaiting(db) });
+    const withWaiting = (db: DatabaseSync) => {
+      const twinId = getMeta(db, "twin_id");
+      return { ...status(db), suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
+    };
     let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
       read = withTwin(opts.home, withWaiting);

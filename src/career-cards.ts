@@ -791,7 +791,7 @@ export function groupLines(db: DatabaseSync) {
               .map(([k, fs]) => `${k}:${fs.map((f) => `${f.row.id},${f.row.name},${f.from ?? ""},${f.to ?? ""},${f.confirmed ? 1 : 0},${f.said.length},${f.denied.length}`).join(";")}`)
               .join("|")
           : "";
-        const nodeSig = node && !node.invalidated_at ? `${node.id}:${node.name}:${node.attributes}` : "";
+        const nodeSig = node && !node.invalidated_at ? `${node.id}:${node.name}:${node.confirmation_state}:${node.attributes}` : "";
         const fold = foldedEmployers.get(key);
         groupSig = `${of}|${itemsRev.get(key) ?? 0}|${knownSig}|${nodeSig}|${fold?.target ?? ""}:${fold?.preferredName ?? ""}|${clusterSig}|${denialSig}`;
         const cached = builtGroups.get(key);
@@ -928,19 +928,41 @@ export function groupLines(db: DatabaseSync) {
         qCtx.liveById.delete(id);
         qCtx.liveSuggestionCache.delete(id);
       }
+      const beforeFacts = facts;
       const before = facts.employerKeys;
       states = statesFor(db, holds);
       shows = edgesShown(db, "owner", undefined, states);
       facts = factIdentities(db, shows);
       const employerKeysChanged = before.size !== facts.employerKeys.size || [...before].some(([key, node]) => facts.employerKeys.get(key) !== node);
+      const clusterNodeChanged =
+        qCtx.spellingClusters.length > 0 &&
+        qCtx.spellingClusters.some((c) =>
+          c.options.some((o) => {
+            if (o.nodeId === null) return false;
+            const prev = beforeFacts.byId.get(o.nodeId)?.[0]?.row;
+            const curr = facts.byId.get(o.nodeId)?.[0]?.row;
+            return (
+              prev?.confirmation_state !== curr?.confirmation_state ||
+              prev?.name !== curr?.name ||
+              prev?.invalidated_at !== curr?.invalidated_at
+            );
+          }),
+        );
       qCtx.states = states;
       qCtx.shows = shows;
       qCtx.facts = facts;
       if (qCtx.waitingDenials.length) {
-        qCtx.waitingDenials = qCtx.waitingDenials.filter((d) => !answered.has(d.id));
+        qCtx.waitingDenials = qCtx.waitingDenials
+          .filter((d) => !answered.has(d.id))
+          .map((d) =>
+            employerKeysChanged && d.kind === "employer"
+              ? { ...d, employerGroup: facts.employerKeys.get(d.nameKey) ?? d.nameKey }
+              : d,
+          );
       }
       const clusterTouched =
         employerKeysChanged ||
+        clusterNodeChanged ||
         (qCtx.spellingClusters.length > 0 && ids.length > 0 && qCtx.spellingClusters.some((c) => c.suggestionIds.some((id) => ids.includes(id))));
       if (clusterTouched) {
         qCtx.spellingClusters = findEmployerSpellingClusters(db, holds, qCtx.evHolds, qCtx.aside, qCtx.nameOf, facts, qCtx.answers, qCtx.liveById, qCtx.evidenceStmt);
@@ -948,7 +970,7 @@ export function groupLines(db: DatabaseSync) {
       refreshFolded();
       const hasTies = waiting.ties.length > 0;
       // An employer was made, renamed or let go, or ties are present: re-sort from the in-memory waiting set.
-      if (hasTies || employerKeysChanged) {
+      if (hasTies || employerKeysChanged || clusterNodeChanged) {
         builtGroups.clear();
         sort(answered);
       } else if (ids.length) {
@@ -1585,6 +1607,46 @@ function toCareerCard(nameOf: ReturnType<typeof sourceNames>, group: Group): Car
     sources: group.sources.size,
     lines: group.lines.map((line) => shown(nameOf, line)),
   };
+}
+
+/** Counts active, non-held, non-denied facts on file backed by exactly one distinct free source. */
+export function countOneSourceFacts(db: DatabaseSync): number {
+  const holds = sourceHolds(db);
+  const states = statesFor(db, holds);
+  const sourceKey = sourceKeyOf(db);
+  const evHolds = evidenceHolds(db, holds);
+  const aside = evidenceSetAside(db);
+  const activeNodes = db
+    .prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL")
+    .all() as Array<{ id: number }>;
+  if (!activeNodes.length) return 0;
+  const eligible = new Set<number>();
+  for (const row of activeNodes) {
+    const st = states({ nodeId: Number(row.id) }).state;
+    if (st !== "held" && st !== "denied") eligible.add(Number(row.id));
+  }
+  if (!eligible.size) return 0;
+  const sourcesByNode = new Map<number, Set<string>>();
+  const rows = db
+    .prepare("SELECT id, target, source, source_kind, stance FROM career_evidence WHERE target LIKE 'node:%'")
+    .all() as Array<{ id: number; target: string; source: string; source_kind: string; stance: string | null }>;
+  for (const row of rows) {
+    const nodeId = Number(row.target.slice(5));
+    if (!eligible.has(nodeId)) continue;
+    if (aside.has(Number(row.id)) || row.stance === "denies" || /^sosia:(?:suggestion|fact)\//.test(row.source) || evHolds(row) !== null) continue;
+    const identity = sourceKey(row.source, row.source_kind);
+    let set = sourcesByNode.get(nodeId);
+    if (!set) {
+      set = new Set();
+      sourcesByNode.set(nodeId, set);
+    }
+    set.add(identity);
+  }
+  let count = 0;
+  for (const set of sourcesByNode.values()) {
+    if (set.size === 1) count += 1;
+  }
+  return count;
 }
 
 /** The next few cards, those with the most distinct sources first. Reads only. `seen`: card keys already shown. */

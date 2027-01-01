@@ -35,6 +35,7 @@ export const CARD_WORDS = {
   unplacedNote: "Which stay was this?",
   sourcesHeading: "Sources",
   showFewer: "Show fewer",
+  withoutDates: "Without dates",
 } as const;
 
 export const QUESTION_LEAD: Record<QuestionKind, string> = {
@@ -102,6 +103,79 @@ export function goOnLabel(remaining: number): string {
 
 export function oneSourceLinkWords(count: number): string {
   return count === 1 ? "1 line has one source so far" : `${count} lines have one source so far`;
+}
+
+export function partialSavedWords(saved: number): string {
+  return `Saved ${saved} ${saved === 1 ? "line" : "lines"}. Look again at what changed above.`;
+}
+
+export function undoFailedWords(undone: number, total: number, remaining: number): string {
+  if (undone <= 0) return "Sosia could not undo that just now. Nothing was changed.";
+  return `Sosia undid ${undone} of ${total} ${total === 1 ? "line" : "lines"} before something went wrong. Try again for the remaining ${remaining}.`;
+}
+
+export type ParsedCustomDate =
+  | { kind: "single"; at: string }
+  | { kind: "range"; from: string; to: string | null }
+  | { kind: "from"; from: string }
+  | { kind: "to"; to: string };
+
+const DATE_TOKEN = "(?:\\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01]))?)?)";
+const SINGLE_DATE_RE = new RegExp(`^${DATE_TOKEN}$`);
+const RANGE_DATE_RE = new RegExp(`^(${DATE_TOKEN})\\s*(?:–|—|\\bto\\b|-)\\s*(${DATE_TOKEN}|present|now|ongoing)$`, "i");
+const FROM_DATE_RE = new RegExp(`^from\\s+(${DATE_TOKEN})$`, "i");
+const TO_DATE_RE = new RegExp(`^(?:until|to)\\s+(${DATE_TOKEN})$`, "i");
+
+function dateStartDay(iso: string): string {
+  if (iso.length === 4) return `${iso}-01-01`;
+  if (iso.length === 7) return `${iso}-01`;
+  return iso;
+}
+
+function dateEndDay(iso: string): string {
+  if (iso.length === 4) return `${iso}-12-31`;
+  if (iso.length === 7) return `${iso}-31`;
+  return iso;
+}
+
+function isValidCalendarDate(iso: string): boolean {
+  const year = Number(iso.slice(0, 4));
+  if (year < 1000 || year > 9999) return false;
+  if (iso.length <= 7) return true;
+  const month = Number(iso.slice(5, 7));
+  const day = Number(iso.slice(8, 10));
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+
+/** Parses a custom date or date range typed in "Something else" (e.g. 2019, 2019-03, 2019–2021, 2019–present). */
+export function parseCustomDateInput(raw: string): ParsedCustomDate | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (SINGLE_DATE_RE.test(trimmed)) {
+    return isValidCalendarDate(trimmed) ? { kind: "single", at: trimmed } : null;
+  }
+  const range = RANGE_DATE_RE.exec(trimmed);
+  if (range) {
+    const from = range[1]!;
+    const endRaw = range[2]!;
+    if (!isValidCalendarDate(from)) return null;
+    if (/^(?:present|now|ongoing)$/i.test(endRaw)) {
+      return { kind: "range", from, to: null };
+    }
+    if (!isValidCalendarDate(endRaw)) return null;
+    if (dateStartDay(from) > dateEndDay(endRaw)) return null;
+    return { kind: "range", from, to: endRaw };
+  }
+  const fromOnly = FROM_DATE_RE.exec(trimmed);
+  if (fromOnly && isValidCalendarDate(fromOnly[1]!)) {
+    return { kind: "from", from: fromOnly[1]! };
+  }
+  const toOnly = TO_DATE_RE.exec(trimmed);
+  if (toOnly && isValidCalendarDate(toOnly[1]!)) {
+    return { kind: "to", to: toOnly[1]! };
+  }
+  return null;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

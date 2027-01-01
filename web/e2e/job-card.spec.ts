@@ -46,6 +46,17 @@ test("states: full, one source, disputed, which stay, giver, No employer named, 
   await expect(disputedLine.getByRole("checkbox")).toHaveCount(0);
   await expect(disputedLine.getByRole("region", { name: /Which one is right\?/ })).toBeVisible();
 
+  // Verify 2-column side-by-side .qb-sides layout at 1440px (Brief F).
+  const sideBoxes1440 = await disputedLine.locator(".qb-side").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: Math.round(r.left), top: Math.round(r.top) };
+    }),
+  );
+  expect(sideBoxes1440.length).toBe(2);
+  expect(sideBoxes1440[1]!.left).toBeGreaterThan(sideBoxes1440[0]!.left);
+  expect(Math.abs(sideBoxes1440[1]!.top - sideBoxes1440[0]!.top)).toBeLessThan(8);
+
   // Sources margin: clicking [1] opens passage in margin; Open the paper opens SourcePanel; Escape restores focus.
   const firstRef = gullwing.locator("button.pg-ref").first();
   await firstRef.click();
@@ -69,15 +80,40 @@ test("states: full, one source, disputed, which stay, giver, No employer named, 
   await expect(guild).toContainText("Certificate giver");
   await expect(guild).toContainText("Harbour Safety Level 2");
 
-  // 6. Answer disputed dates question on Gullwing Ferries via its first Choose button.
+  // 6. Live refresh on answering disputed dates question (no page reload!) + Question Undo + Something else custom range.
+  const yesBtn = gullwing.getByRole("button", { name: /^Yes to \d+ lines?$/ });
+  const beforeYesText = (await yesBtn.textContent()) ?? "";
+  const beforeCount = Number(beforeYesText.match(/\d+/)?.[0] ?? 0);
+  expect(beforeCount).toBeGreaterThan(0);
+
   const chooseBtn = disputedLine.getByRole("button", { name: /^Choose / }).first();
   await expect(chooseBtn).toBeVisible();
   await chooseBtn.click();
-  await expect(disputedLine).toContainText("Undo");
+  // Live refresh makes Night dispatch lead tickable & ticked, increments Yes count, AND keeps Question Undo receipt!
+  await expect(disputedLine.getByRole("checkbox", { name: "Night dispatch lead" })).toBeChecked();
+  await expect(gullwing.getByRole("button", { name: `Yes to ${beforeCount + 1} lines` })).toBeVisible();
+  await expect(disputedLine.getByRole("button", { name: "Undo" })).toBeVisible();
+
+  // Question Undo restores disputed dates question live without reload!
+  await disputedLine.getByRole("button", { name: "Undo" }).click();
+  await expect(disputedLine.getByRole("checkbox")).toHaveCount(0);
+  await expect(disputedLine).toContainText("Undone. Everything is back as it was.");
+  await expect(gullwing.getByRole("button", { name: `Yes to ${beforeCount} lines` })).toBeVisible();
+
+  // Something else custom date range (2010–2013) saves directly and supports Undo cleanly!
+  await disputedLine.getByRole("button", { name: "Something else" }).click();
+  await disputedLine.getByLabel(/Other dates/i).fill("2010–2013");
+  await disputedLine.getByRole("button", { name: "Save" }).click();
+  await expect(gullwing).toContainText("Saved: 2010–2013");
+  await gullwing.locator(".jc-unmatched-receipt, .jc-after").getByRole("button", { name: "Undo" }).first().click();
+  await expect(disputedLine.getByRole("button", { name: /^Choose / }).first()).toBeVisible();
+
+  // Re-answer via Choose so the card save includes Night dispatch lead too.
+  await disputedLine.getByRole("button", { name: /^Choose / }).first().click();
+  await expect(disputedLine.getByRole("checkbox", { name: "Night dispatch lead" })).toBeChecked();
 
   // 7. Saved: press Yes on Gullwing Ferries (saves role + tie + project + client + employer), focus moves to receipt.
-  const yesBtn = gullwing.getByRole("button", { name: /^Yes to \d+ lines?$/ });
-  await yesBtn.click();
+  await gullwing.getByRole("button", { name: `Yes to ${beforeCount + 1} lines` }).click();
   const receiptHeading = page.getByRole("heading", { name: /Saved \d+ lines? for Gullwing Ferries\./ });
   await expect(receiptHeading).toBeVisible();
   await expect(receiptHeading).toBeFocused();
@@ -197,9 +233,11 @@ test("state: over 100 lines batches ends-first (100 saved, 30 fail) and recovers
   await expect(page.locator("article.jc-saved")).toContainText("Undo is here until you leave this page.");
 });
 
-test("state: nothing to ask shows Nothing asks for you.", async ({ page, serve }) => {
+test("state: nothing to ask shows Nothing asks for you. without legacy tabs or keys legend", async ({ page, serve }) => {
   await openWaiting(page, await serve("empty"));
   await expect(page.getByText("Nothing asks for you.")).toBeVisible();
+  await expect(page.getByRole("tablist")).toHaveCount(0);
+  await expect(page.getByText(/Nothing here is true until you say so/)).toHaveCount(0);
 });
 
 test("deep links: #/waiting?card=s<id> puts a card outside the first three first with focus, and explains when already answered", async ({ page, serve }) => {
@@ -323,6 +361,15 @@ test("layout, touch targets, 200% text, reduced motion, and strict axe-core (zer
 
     if (width === 390) {
       const gullwing = cardNamed(page, "Gullwing Ferries");
+      // Verify .qb-sides stacks into 1 column at 390px.
+      const sideBoxes390 = await gullwing.locator(".qb-side").evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { left: Math.round(r.left), top: Math.round(r.top) };
+        }),
+      );
+      expect(sideBoxes390.length).toBe(2);
+      expect(sideBoxes390[1]!.top).toBeGreaterThan(sideBoxes390[0]!.top);
       const targets = [
         gullwing.locator(".jc-tick-wrap").first(),
         gullwing.locator("button.pg-ref").first(),

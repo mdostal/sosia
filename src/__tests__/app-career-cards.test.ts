@@ -240,6 +240,43 @@ describe("GET /api/career-cards?suggestion=<id>", () => {
     expect(answered.status).toBe(200);
     expect(answered.body.state).toBe("answered");
   });
+
+  it("returns oneSource count when no cards wait and exposes twinId on /api/status", async () => {
+    const p1 = paper(home, "Single-source role at Alder Rail.");
+    const s1 = say(
+      home,
+      `${p1.link}#line=1`,
+      { do: "fact", kind: "role", name: "Deckhand", employer: "Alder Rail", from: "2020", to: "2021" },
+      "Single-source role at Alder Rail.",
+    );
+
+    const { req } = await boot();
+    const status = await req("GET", "/api/status");
+    expect(status.status).toBe(200);
+    expect(typeof (status.body.twin as { twinId?: string }).twinId).toBe("string");
+    expect(((status.body.twin as { twinId?: string }).twinId ?? "").length).toBeGreaterThan(0);
+
+    // Accept all waiting lines on Alder Rail so 0 career cards remain, leaving single-source facts on file.
+    const initial = await req("GET", "/api/career-cards");
+    const card = (initial.body as unknown as CareerCards).cards[0]!;
+    const roleLine = card.lines.find((l) => l.ids.includes(s1))!;
+    const saved = await req("POST", "/api/career-cards", { lines: [{ key: roleLine.key, yes: true }] });
+    expect(saved.status).toBe(200);
+    // Confirm the unconfirmed employer line created alongside the role.
+    const second = await req("GET", "/api/career-cards");
+    const remaining = (second.body as unknown as CareerCards).cards[0];
+    if (remaining) {
+      const savedEmp = await req("POST", "/api/career-cards", {
+        lines: remaining.lines.map((l) => ({ key: l.key, yes: true })),
+      });
+      expect(savedEmp.status).toBe(200);
+    }
+
+    const empty = await req("GET", "/api/career-cards");
+    expect(empty.status).toBe(200);
+    expect((empty.body as unknown as CareerCards).cards).toEqual([]);
+    expect((empty.body as { oneSource?: number }).oneSource).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe("performance: 30,000 waiting rows", () => {

@@ -190,6 +190,109 @@ describe("Question block (Brief F)", () => {
     expect(await screen.findByText("Saved: 2010-03")).toBeTruthy();
   });
 
+  it("never renders Something else when no custom handler is provided (including employer_spelling and version)", () => {
+    for (const kind of ["dates", "one_or_two", "employer_spelling", "source_no", "version", "which_stay"] as const) {
+      const view = render(<Question question={makeQuestion(kind)} />);
+      expect(screen.queryByRole("button", { name: "Something else" })).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("validates custom date ranges (YYYY–YYYY, YYYY-MM–YYYY-MM, YYYY–present) and rejects inverted ranges", async () => {
+    const user = userEvent.setup();
+    const onSomethingElse = vi.fn().mockResolvedValue({ takeBack: [41] });
+    render(<Question question={makeQuestion("dates")} onSomethingElse={onSomethingElse} />);
+
+    await user.click(screen.getByRole("button", { name: "Something else" }));
+    const input = screen.getByLabelText(/Other dates/i);
+
+    await user.type(input, "2022–2019");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert").textContent).toContain("Use a year or month");
+    expect(onSomethingElse).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, "2019-03–present");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSomethingElse).toHaveBeenCalledWith("2019-03–present");
+    expect(await screen.findByText("Saved: 2019-03–present")).toBeTruthy();
+  });
+
+  it("supports Undo for custom Something else answers with takeBack IDs and retries only remaining IDs on Undo failure", async () => {
+    const user = userEvent.setup();
+    let failSecond = true;
+    const { calls } = fakeServer({
+      "/api/suggestions/take-back": (_url, init) => {
+        const { id } = JSON.parse(String(init.body)) as { id: number };
+        if (id === 12 && failSecond) {
+          return { status: 500, body: { error: { code: "internal", message: "boom" } } };
+        }
+        return { status: 200, body: { id, state: "waiting" } };
+      },
+    });
+    const onSomethingElse = vi.fn().mockResolvedValue({ takeBack: [11, 12] });
+    const onUndone = vi.fn();
+
+    render(<Question question={makeQuestion("dates")} onSomethingElse={onSomethingElse} onUndone={onUndone} />);
+    await user.click(screen.getByRole("button", { name: "Something else" }));
+    await user.type(screen.getByLabelText(/Other dates/i), "2010–2013");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved: 2010–2013")).toBeTruthy();
+
+    // First Undo succeeds on 11, fails on 12 -> shows accurate partway undo failure, NOT save failure!
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Sosia undid 1 of 2 lines");
+    expect(alert.textContent).not.toContain("could not save");
+    expect(alert.textContent).not.toContain("Nothing was changed");
+    expect(onSomethingElse).toHaveBeenCalledTimes(1);
+
+    // Retry Undo -> retries ONLY ID 12, never re-calls onSomethingElse!
+    failSecond = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Undone. Everything is back as it was.")).toBeTruthy();
+    expect(onUndone).toHaveBeenCalledTimes(1);
+    expect(onSomethingElse).toHaveBeenCalledTimes(1);
+    const takeBacks = calls
+      .filter((c) => c.url.pathname === "/api/suggestions/take-back")
+      .map((c) => JSON.parse(String(c.init.body)).id);
+    expect(takeBacks).toEqual([11, 12, 12]);
+  });
+
+  it("enters dedicated undo-error state when standard question Undo fails and retries Undo (not Save)", async () => {
+    const user = userEvent.setup();
+    let failUndo = true;
+    const { calls } = fakeServer({
+      "/api/career-cards/answer-question": (_url, init) => {
+        const body = JSON.parse(String(init.body)) as { takeBack?: boolean };
+        if (body.takeBack && failUndo) {
+          return { status: 500, body: { error: { code: "internal", message: "boom" } } };
+        }
+        return { status: 200, body: { print: "a".repeat(32), state: body.takeBack ? "undone" : "answered" } };
+      },
+    });
+
+    render(<Question question={makeQuestion("dates")} />);
+    await user.click(screen.getByRole("button", { name: "Choose 2008" }));
+    expect(await screen.findByText("Saved: 2008")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Sosia could not undo that just now");
+    expect(alert.textContent).not.toContain("could not save");
+
+    failUndo = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Undone. Everything is back as it was.")).toBeTruthy();
+
+    const bodies = calls.map((c) => JSON.parse(String(c.init.body)) as { takeBack?: boolean; choice?: string });
+    expect(bodies).toEqual([
+      { print: "a".repeat(32), question: "b".repeat(32), choice: "s1" },
+      { print: "a".repeat(32), question: "b".repeat(32), takeBack: true },
+      { print: "a".repeat(32), question: "b".repeat(32), takeBack: true },
+    ]);
+  });
+
   it("shows alert and Try again on error, and recovers on retry", async () => {
     const user = userEvent.setup();
     let fail = true;
