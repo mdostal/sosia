@@ -113,12 +113,14 @@ function nextToRead(db: DatabaseSync, recording: number): ToRead | null {
   return null;
 }
 
-/** This answer needs no reading any more. One held while the model read it is read again when it is let go. */
-function markReadIn(db: DatabaseSync, recording: number, turn: number): void {
+/** This answer needs no reading any more. One held or no longer the owner's while the model read it is read again later. */
+function markReadIn(db: DatabaseSync, recording: number, turn: number): boolean {
   const kept = keptInterview(db, recording);
-  if (!kept || recordingHoldOf(db, recording) !== null) return;
+  if (!kept || recordingHoldOf(db, recording) !== null) return false;
+  if (!db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ? AND own = 1").get(recording, turn)) return false;
   const progress = { ...kept.progress, unread: kept.progress.unread.filter((one) => one !== turn) };
   db.prepare("UPDATE interviews SET progress = ? WHERE recording_id = ?").run(JSON.stringify(progress), recording);
+  return true;
 }
 
 /**
@@ -143,8 +145,12 @@ export async function readAnswers(home: string, recording: number, reader: Model
     }
     const tieOrder = validTies.map((entry, i) => ({ entry, i })).sort((a, b) => b.entry.passage.length - a.entry.passage.length || a.i - b.i);
     const items = read?.items ?? [];
+    let marked = false;
     write(home, (db) => {
-      const batch = items.length || tieOrder.length ? suggestionBatch(db) : undefined;
+      const stillOwn =
+        recordingHoldOf(db, recording) === null &&
+        Boolean(db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ? AND own = 1").get(recording, item.turn));
+      const batch = stillOwn && (items.length || tieOrder.length) ? suggestionBatch(db) : undefined;
       for (const { change, passage } of items) {
         const print = fingerprint({ source: base, change });
         if (before.has(print)) {
@@ -157,6 +163,10 @@ export async function readAnswers(home: string, recording: number, reader: Model
           continue;
         }
         before.add(print);
+        if (!stillOwn) {
+          outcome.dropped++;
+          continue;
+        }
         // suggestIn() looks at the turn again: an answer taken back, or held, while the model read it takes no suggestion.
         const kept = suggestIn(db, { source, change, passage }, { batch, ...(opts.now ? { now: opts.now } : {}) });
         if (kept === "added") outcome.suggested++;
@@ -164,15 +174,19 @@ export async function readAnswers(home: string, recording: number, reader: Model
         else outcome.dropped++;
       }
       for (const { entry } of tieOrder) {
+        if (!stillOwn) {
+          outcome.dropped++;
+          continue;
+        }
         const kept = suggestIn(db, { source, change: entry.change, passage: entry.passage }, { batch, ...(opts.now ? { now: opts.now } : {}) });
         if (kept === "added") outcome.ties++;
         else if (kept === "seen") outcome.repeats++;
         else outcome.dropped++;
       }
-      markReadIn(db, recording, item.turn);
+      marked = markReadIn(db, recording, item.turn);
     });
     outcome.dropped += read?.dropped ?? 0;
-    outcome.read.push(item.turn);
+    if (marked) outcome.read.push(item.turn);
   }
   return outcome;
 }

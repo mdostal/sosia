@@ -16,7 +16,7 @@ import { answerQuestion, catchUp, keepGoing, startInterview, takeBackAnswer, tur
 import { readDocument } from "../material/suggest.ts";
 import type { ModelClient } from "../model/client.ts";
 import { fakeModel } from "../model/fake.ts";
-import { accept, addDocument, holdRecording, refuse, releaseRecording, suggest, takeBack, write } from "../record.ts";
+import { accept, addDocument, holdRecording, nameSpeaker, refuse, releaseRecording, suggest, takeBack, unnameSpeaker, write } from "../record.ts";
 import { readRecording } from "../owner.ts";
 import { find, open } from "../twin.ts";
 import { twinFormat, upgradeTwin } from "../upgrade.ts";
@@ -559,5 +559,44 @@ describe("ties from interview answers (rt-72b)", () => {
     releaseRecording(home, recording);
     expect(await readAnswers(home, recording, fakeModel([JSON.stringify({ suggestions: [], ties: [tie("Ledgerline", "Gullwing Ferries", text)] })]), at)).toMatchObject({ ties: 1 });
     expect(tiesWaiting(home)).toHaveLength(1);
+  });
+
+  it("does not mark an answer read when unnameSpeaker runs while its request is in flight, and reads it once re-claimed", async () => {
+    const home = weaver(root, [{ kind: "employer", name: "Gullwing Ferries" }]);
+    // Start the interview with no owner_names so the answer's ownership comes from ownerSpeakers ("Me").
+    write(home, (db) => {
+      db.prepare("UPDATE twin_meta SET value = '[]' WHERE key = 'owner_names'").run();
+    });
+    const recording = start(home);
+    const text = "At Gullwing Ferries I built the ticket desk in Ledgerline.";
+    const { turn } = say(home, text);
+
+    const slow: ModelClient = {
+      model: "slow-unname",
+      async ask() {
+        unnameSpeaker(home, recording, "Me");
+        return JSON.stringify({
+          suggestions: [fact("Ledgerline", text)],
+          ties: [tie("Ledgerline", "Gullwing Ferries", text)],
+        });
+      },
+    };
+    const first = await readAnswers(home, recording, slow, at);
+    expect(first).toMatchObject({ read: [], suggested: 0, ties: 0, dropped: 2 });
+    expect(byModel(home)).toEqual([]);
+    expect(tiesWaiting(home)).toEqual([]);
+    expect(view(home, recording).unread).toBe(1);
+
+    // Re-claiming the speaker lets readAnswers read that turn and keep its fact and tie.
+    nameSpeaker(home, recording, "Me");
+    const second = await readAnswers(
+      home,
+      recording,
+      fakeModel([JSON.stringify({ suggestions: [fact("Ledgerline", text)], ties: [tie("Ledgerline", "Gullwing Ferries", text)] })]),
+      at,
+    );
+    expect(second).toMatchObject({ read: [turn], suggested: 1, ties: 1 });
+    expect(tiesWaiting(home)).toHaveLength(1);
+    expect(view(home, recording).unread).toBe(0);
   });
 });

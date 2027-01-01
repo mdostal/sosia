@@ -18,7 +18,7 @@ import { startInterview, turnLink } from "../interview/session.ts";
 import { PART_CHARS } from "../material/suggest.ts";
 import type { ModelClient } from "../model/client.ts";
 import { fakeModel } from "../model/fake.ts";
-import { addTranscript, holdRecording, listSuggestions, MirrorError, nameSpeaker, releaseRecording, write } from "../record.ts";
+import { addTranscript, holdRecording, listSuggestions, MirrorError, nameSpeaker, releaseRecording, unnameSpeaker, write } from "../record.ts";
 
 const OWNER = "Marlo Quill";
 const OTHER = "Rowan Vale";
@@ -385,6 +385,171 @@ describe("held recordings, chunking, idempotency, and distinct sources", () => {
     expect(model2.asked[0]).not.toContain("Speaker 2");
     expect(model2.asked[0]).not.toContain("Moorhen Press");
     expect(model2.asked[0]).not.toContain("Cobalt");
+  });
+
+  it("skips a later part whose speaker was unnamed mid-read, leaves it unread, and reads it once re-claimed", async () => {
+    const home = makeTwin();
+    const lines: Array<[string, string]> = [
+      ...Array.from({ length: TURNS_PER_PART }, (_, i): [string, string] => [
+        OWNER,
+        i === 0 ? "At Gullwing Ferries I built the ticket desk in Ledgerline." : `Routine harbour update number ${i}.`,
+      ]),
+      ["Speaker 2", "At Moorhen Press I moved the print queue to Cobalt."],
+    ];
+    const recording = addCall(home, "unname-skip-part.txt", lines);
+    nameSpeaker(home, recording, "Speaker 2");
+
+    const asked: string[] = [];
+    const midUnnameModel: ModelClient = {
+      model: "scripted-unname-skip",
+      async ask(prompt) {
+        asked.push(prompt);
+        unnameSpeaker(home, recording, "Speaker 2");
+        return JSON.stringify({
+          ties: [tie("Ledgerline", "Gullwing Ferries", "At Gullwing Ferries I built the ticket desk in Ledgerline.")],
+        });
+      },
+    };
+
+    const first = await readOwnTurns(home, recording, midUnnameModel, at);
+    // Part 2 held only Speaker 2's turn, so it must be skipped completely.
+    expect(first.asked).toBe(1);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).not.toContain("Moorhen Press");
+    expect(asked[0]).not.toContain("Cobalt");
+    expect(first.ties).toBe(1);
+    expect(first.read).toEqual(Array.from({ length: TURNS_PER_PART }, (_, i) => i));
+    const metaAfterFirst = read(home, (db) => JSON.parse((db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(recording) as { metadata: string }).metadata) as { ownTurnsRead?: { turns: number[] } });
+    expect(metaAfterFirst.ownTurnsRead?.turns).not.toContain(TURNS_PER_PART);
+
+    // Re-claiming Speaker 2 reads that turn later.
+    nameSpeaker(home, recording, "Speaker 2");
+    const secondModel = fakeModel([
+      JSON.stringify({ ties: [tie("Cobalt", "Moorhen Press", "At Moorhen Press I moved the print queue to Cobalt.")] }),
+    ]);
+    const second = await readOwnTurns(home, recording, secondModel, at);
+    expect(second).toMatchObject({ recording, read: [TURNS_PER_PART], ties: 1, asked: 1 });
+    expect(secondModel.asked[0]).toContain("Moorhen Press");
+    expect(secondModel.asked[0]).not.toContain("Gullwing Ferries");
+    expect(tiesWaiting(home)).toHaveLength(2);
+  });
+
+  it("omits unnamed speaker turns from a mixed later part while keeping still-owner turns, and reads unnamed turns once re-claimed", async () => {
+    const home = makeTwin();
+    const lines: Array<[string, string]> = [
+      ...Array.from({ length: TURNS_PER_PART }, (_, i): [string, string] => [
+        OWNER,
+        i === 0 ? "At Gullwing Ferries I built the ticket desk in Ledgerline." : `Port status update number ${i}.`,
+      ]),
+      ["Speaker 2", "At Moorhen Press I moved the print queue to Cobalt."],
+      [OWNER, "At Larkspur Maps I maintained the tiles with Slate."],
+    ];
+    const recording = addCall(home, "unname-mixed-part.txt", lines);
+    nameSpeaker(home, recording, "Speaker 2");
+
+    const asked: string[] = [];
+    let calls = 0;
+    const midUnnameModel: ModelClient = {
+      model: "scripted-unname-mixed",
+      async ask(prompt) {
+        asked.push(prompt);
+        calls++;
+        if (calls === 1) {
+          unnameSpeaker(home, recording, "Speaker 2");
+          return JSON.stringify({
+            ties: [tie("Ledgerline", "Gullwing Ferries", "At Gullwing Ferries I built the ticket desk in Ledgerline.")],
+          });
+        }
+        return JSON.stringify({
+          ties: [tie("Slate", "Larkspur Maps", "At Larkspur Maps I maintained the tiles with Slate.")],
+        });
+      },
+    };
+
+    const first = await readOwnTurns(home, recording, midUnnameModel, at);
+    expect(first.asked).toBe(2);
+    expect(asked).toHaveLength(2);
+    // Part 2 must contain OWNER's turn and zero words of Speaker 2.
+    expect(asked[1]).toContain("Larkspur Maps");
+    expect(asked[1]).not.toContain("Moorhen Press");
+    expect(asked[1]).not.toContain("Cobalt");
+    expect(first.ties).toBe(2);
+    expect(first.read).toEqual([...Array.from({ length: TURNS_PER_PART }, (_, i) => i), TURNS_PER_PART + 1]);
+    expect(first.read).not.toContain(TURNS_PER_PART);
+
+    // Re-claiming Speaker 2 reads only the previously skipped turn.
+    nameSpeaker(home, recording, "Speaker 2");
+    const secondModel = fakeModel([
+      JSON.stringify({ ties: [tie("Cobalt", "Moorhen Press", "At Moorhen Press I moved the print queue to Cobalt.")] }),
+    ]);
+    const second = await readOwnTurns(home, recording, secondModel, at);
+    expect(second).toMatchObject({ recording, read: [TURNS_PER_PART], ties: 1, asked: 1 });
+    expect(tiesWaiting(home)).toHaveLength(3);
+  });
+
+  it("drops ties and does not mark turns read when unnameSpeaker runs while that part's request is in flight, then reads them once re-claimed", async () => {
+    const home = makeTwin();
+    const ownerLine = "At Gullwing Ferries I built the ticket desk in Ledgerline.";
+    const speaker2Line = "At Moorhen Press I moved the print queue to Cobalt.";
+    const recording = addCall(home, "unname-in-flight.txt", [
+      [OWNER, ownerLine],
+      ["Speaker 2", speaker2Line],
+    ]);
+    nameSpeaker(home, recording, "Speaker 2");
+
+    const inFlightModel: ModelClient = {
+      model: "scripted-unname-in-flight",
+      async ask() {
+        // Speaker 2 stops being the owner while this very request is running.
+        unnameSpeaker(home, recording, "Speaker 2");
+        return JSON.stringify({
+          ties: [
+            tie("Ledgerline", "Gullwing Ferries", ownerLine),
+            tie("Cobalt", "Moorhen Press", speaker2Line),
+          ],
+        });
+      },
+    };
+
+    const first = await readOwnTurns(home, recording, inFlightModel, at);
+    expect(first).toMatchObject({ recording, read: [0], ties: 1, dropped: 1, asked: 1 });
+    expect(tiesWaiting(home)).toMatchObject([
+      { source: turnLink(recording, 0), change: { name: "Ledgerline", to: { name: "Gullwing Ferries" } } },
+    ]);
+    const meta = read(home, (db) => JSON.parse((db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(recording) as { metadata: string }).metadata) as { ownTurnsRead?: { turns: number[] } });
+    expect(meta.ownTurnsRead?.turns).toEqual([0]);
+
+    // Re-claiming Speaker 2 reads turn 1 later and keeps its tie.
+    nameSpeaker(home, recording, "Speaker 2");
+    const secondModel = fakeModel([JSON.stringify({ ties: [tie("Cobalt", "Moorhen Press", speaker2Line)] })]);
+    const second = await readOwnTurns(home, recording, secondModel, at);
+    expect(second).toMatchObject({ recording, read: [1], ties: 1, asked: 1 });
+    expect(secondModel.asked[0]).toContain("Moorhen Press");
+    expect(secondModel.asked[0]).not.toContain("Gullwing Ferries");
+    expect(tiesWaiting(home)).toHaveLength(2);
+  });
+
+  it("sends nothing and writes no read mark for an unchecked episode source outside CHECKED_SOURCES", async () => {
+    const home = makeTwin();
+    const body = `# Zoom call\n\n## Transcript\n\n- [0:05] **${OWNER}:** At Gullwing Ferries I built the ticket desk in Ledgerline.\n`;
+    const zoomId = write(home, (db) => {
+      const inserted = db
+        .prepare(
+          "INSERT INTO episodes (source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("zoom", "zoom-1", NOW, "Dock sync", JSON.stringify([OWNER]), body, "{}", "hash-zoom-1", NOW, NOW);
+      return Number(inserted.lastInsertRowid);
+    });
+
+    const model = fakeModel([
+      JSON.stringify({ ties: [tie("Ledgerline", "Gullwing Ferries", "At Gullwing Ferries I built the ticket desk in Ledgerline.")] }),
+    ]);
+    const outcome = await readOwnTurns(home, zoomId, model, at);
+    expect(outcome).toEqual({ recording: zoomId, read: [], ties: 0, dropped: 0, repeats: 0, unreadable: 0, asked: 0 });
+    expect(model.asked).toEqual([]);
+    expect(tiesWaiting(home)).toEqual([]);
+    const storedMeta = read(home, (db) => (db.prepare("SELECT metadata FROM episodes WHERE id = ?").get(zoomId) as { metadata: string }).metadata);
+    expect(JSON.parse(storedMeta)).toEqual({});
   });
 });
 

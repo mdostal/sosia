@@ -9,11 +9,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin } from "../home.ts";
-import { metadataOf } from "../index-recordings.ts";
+import { CHECKED_SQL, metadataOf } from "../index-recordings.ts";
 import { MAX_TIES_PER_PART, PART_CHARS, readAnswer } from "../material/suggest.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { MirrorError, suggestIn, suggestionBatch, write } from "../record.ts";
-import { EPISODE, type EpisodeRow, ownerNames, recordingHoldOf, recordingOf } from "../recording-hold.ts";
+import { recordingHoldOf } from "../recording-hold.ts";
 import type { Tie } from "../ties.ts";
 import { fenceFor, spokenTiePassage } from "./read.ts";
 import { turnLink } from "./session.ts";
@@ -167,28 +167,47 @@ interface RecordingPlan {
   parts: Part[];
 }
 
+function ownTurnsNow(db: DatabaseSync, recording: number): Set<number> {
+  const rows = db
+    .prepare("SELECT seq FROM passages WHERE recording_id = ? AND own = 1")
+    .all(recording) as Array<{ seq: number }>;
+  return new Set(rows.map((row) => Number(row.seq)));
+}
+
 function planRecording(db: DatabaseSync, recording: number): RecordingPlan | null {
   if (getMeta(db, "mode") !== "own") throw new MirrorError();
   if (recordingHoldOf(db, recording) !== null) return null;
   const row = db
-    .prepare(`${EPISODE.replace("FROM episodes", ", content_hash FROM episodes")} WHERE id = ?`)
-    .get(recording) as (EpisodeRow & { content_hash: string }) | undefined;
+    .prepare(`SELECT metadata, content_hash FROM episodes WHERE id = ? AND ${CHECKED_SQL}`)
+    .get(recording) as { metadata: string | null; content_hash: string } | undefined;
   if (!row) return null;
-  const rec = recordingOf(db, row, () => ownerNames(db));
-  if (rec.held !== null) return null;
   const alreadyRead = readMarkOf(row.metadata, row.content_hash);
-  // Only turns marked as the owner's (`own`), never any other speaker's turn.
-  const unread = rec.turns
-    .filter((turn) => turn.own && !alreadyRead.has(turn.seq))
-    .map((turn) => ({ seq: turn.seq, text: turn.text }));
+  // Only turns marked as the owner's (`own = 1` in passages), never any other speaker's turn.
+  const rows = db
+    .prepare("SELECT seq, text FROM passages WHERE recording_id = ? AND own = 1 ORDER BY seq")
+    .all(recording) as Array<{ seq: number; text: string }>;
+  const unread = rows
+    .map((turn) => ({ seq: Number(turn.seq), text: turn.text }))
+    .filter((turn) => !alreadyRead.has(turn.seq));
   if (!unread.length) return null;
   return { contentHash: row.content_hash, parts: chunkTurns(unread) };
 }
 
 function mayContinue(db: DatabaseSync, recording: number, contentHash: string): boolean {
   if (recordingHoldOf(db, recording) !== null) return false;
-  const row = db.prepare("SELECT content_hash FROM episodes WHERE id = ?").get(recording) as { content_hash: string } | undefined;
+  const row = db
+    .prepare(`SELECT content_hash FROM episodes WHERE id = ? AND ${CHECKED_SQL}`)
+    .get(recording) as { content_hash: string } | undefined;
   return Boolean(row && row.content_hash === contentHash);
+}
+
+function livePartFor(db: DatabaseSync, recording: number, contentHash: string, part: Part): "stop" | Part {
+  if (!mayContinue(db, recording, contentHash)) return "stop";
+  const own = ownTurnsNow(db, recording);
+  return {
+    items: part.items.filter((item) => own.has(item.seq)),
+    finishes: part.finishes.filter((seq) => own.has(seq)),
+  };
 }
 
 /**
@@ -196,8 +215,9 @@ function mayContinue(db: DatabaseSync, recording: number, contentHash: string): 
  * suggests ties when both ends are named in the same single turn.
  *
  * Throws MirrorError on a mirror (before anything is sent), and the model's
- * own ModelError when it cannot answer. Sends nothing for a held recording,
- * and re-checks the hold before every part and before writing.
+ * own ModelError when it cannot answer. Sends nothing for a held or unchecked
+ * recording, and re-checks the hold and which turns are still the owner's
+ * before every part and before writing.
  */
 export async function readOwnTurns(home: string, recording: number, reader: ModelClient, opts: OwnTurnsOptions = {}): Promise<OwnTurnsRead> {
   const outcome: OwnTurnsRead = { recording, read: [], ties: 0, dropped: 0, repeats: 0, unreadable: 0, asked: 0 };
@@ -206,10 +226,12 @@ export async function readOwnTurns(home: string, recording: number, reader: Mode
 
   for (const [i, part] of plan.parts.entries()) {
     if (opts.signal?.aborted) throw new ModelError("failed", "The reading was stopped.");
-    if (i > 0 && !using(home, (db) => mayContinue(db, recording, plan.contentHash))) break;
+    const live = using(home, (db) => livePartFor(db, recording, plan.contentHash, part));
+    if (live === "stop") break;
+    if (!live.items.length) continue;
 
     outcome.asked++;
-    const said = await reader.ask(ownTurnsPrompt(part.items, { at: i + 1, of: plan.parts.length }), opts.signal ? { signal: opts.signal } : {});
+    const said = await reader.ask(ownTurnsPrompt(live.items, { at: i + 1, of: plan.parts.length }), opts.signal ? { signal: opts.signal } : {});
     const parsed = readAnswer(said);
     if (!parsed) {
       outcome.unreadable++;
@@ -220,7 +242,7 @@ export async function readOwnTurns(home: string, recording: number, reader: Mode
     const validTies: Array<{ seq: number; change: Tie; passage: string }> = [];
     for (const { change, passage } of parsed.ties) {
       let matched: { seq: number; passage: string } | null = null;
-      for (const turn of part.items) {
+      for (const turn of live.items) {
         const clean = spokenTiePassage(turn.text, passage, change);
         if (clean) {
           matched = { seq: turn.seq, passage: clean };
@@ -238,8 +260,13 @@ export async function readOwnTurns(home: string, recording: number, reader: Mode
         stopped = true;
         return;
       }
+      const stillOwn = ownTurnsNow(db, recording);
       const batch = tieOrder.length ? suggestionBatch(db) : undefined;
       for (const { entry } of tieOrder) {
+        if (!stillOwn.has(entry.seq)) {
+          outcome.dropped++;
+          continue;
+        }
         const kept = suggestIn(
           db,
           { source: turnLink(recording, entry.seq), change: entry.change, passage: entry.passage },
@@ -249,19 +276,22 @@ export async function readOwnTurns(home: string, recording: number, reader: Mode
         else if (kept === "seen") outcome.repeats++;
         else outcome.dropped++;
       }
-      if (part.finishes.length) {
-        const row = db.prepare("SELECT metadata, content_hash FROM episodes WHERE id = ?").get(recording) as { metadata: string; content_hash: string } | undefined;
+      const finished = live.finishes.filter((seq) => stillOwn.has(seq));
+      if (finished.length) {
+        const row = db
+          .prepare(`SELECT metadata, content_hash FROM episodes WHERE id = ? AND ${CHECKED_SQL}`)
+          .get(recording) as { metadata: string; content_hash: string } | undefined;
         if (row && row.content_hash === plan.contentHash) {
           const meta = metadataOf(row.metadata);
           const done = readMarkOf(row.metadata, plan.contentHash);
-          for (const seq of part.finishes) done.add(seq);
+          for (const seq of finished) done.add(seq);
           const nextMark: ReadMark = {
             hash: plan.contentHash,
             turns: [...done].sort((a, b) => a - b),
             at: opts.now ?? new Date().toISOString(),
           };
           db.prepare("UPDATE episodes SET metadata = ? WHERE id = ?").run(JSON.stringify({ ...meta, ownTurnsRead: nextMark }), recording);
-          outcome.read.push(...part.finishes);
+          outcome.read.push(...finished);
         }
       }
     });
