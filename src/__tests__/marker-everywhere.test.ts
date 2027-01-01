@@ -32,6 +32,7 @@ import { answerQuestion, questionsView, snapshotOf, startInterview, viewIntervie
 import { searchablePieces } from "../meaning.ts";
 import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
+import { opened } from "../opened.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, openSource, readRecording, waitingLabel } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { planCopy } from "../public-copy.ts";
@@ -128,6 +129,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("spans", (db) => spans(db)),
   place("waitingSpans", (db) => waitingSpans(db)),
   place("trays", (db) => trays(db)),
+  place("opened", (db) => all(db, "fact").map((link) => opened(db, Number(link.split("/")[1])))),
   place("hardlyShown", (db) => hardlyShown(db, readHardlyShown(homeOf(db)))),
   place("markableDocuments", (db) => markableDocuments(db, readHardlyShown(homeOf(db)))),
   place("readDocument", (db) => all(db, "document").map((link) => readDocument(db, Number(link.split("/")[1])))),
