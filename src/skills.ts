@@ -12,7 +12,7 @@ import { edgesShown, statesFor } from "./state.ts";
 import { openTwinOrSay } from "./twin-problem.ts";
 import { openNeighbours, type Neighbour } from "./neighbours.ts";
 import { lifeOf } from "./graph/life.ts";
-import { joinedInto as joinedIntoFact } from "./joined.ts";
+import { joinedTrail } from "./joined.ts";
 
 const PAGE_SIZE = 100;
 const LIFETIME = 7 * 24 * 60 * 60 * 1000;
@@ -144,16 +144,20 @@ export function skillsFor(home: string, neighbour: Neighbour, input: { since?: s
     if (previous) for (const link of Object.keys(previous.rows)) {
       if (rows[link]) continue;
       const old = getCareerNode(Number(link.split("/")[1]), { db });
-      const joinedId = old?.invalidatedAt ? joinedIntoFact(db, old.id) : null;
+      const resolved = old?.invalidatedAt ? joinedTrail(db, old.id) : null;
       const survivor =
-        joinedId !== null
-          ? { id: joinedId }
+        resolved !== null
+          ? { id: resolved.target }
           : old?.invalidatedAt
             ? db.prepare("SELECT id FROM career_nodes WHERE supersedes_id = ? AND invalidated_at IS NULL ORDER BY id LIMIT 1").get(old.id)
             : undefined;
       // Private wins: a skill the owner closed is not told to have gone into another.
       const onSide = neighbour.side === null ? null : sideLimit(db, choices, neighbour.side);
-      const closed = (pieceSeen(choices, link) !== null && seenLimit(db, choices)(link) === "private") || (onSide !== null && onSide(link) !== "here");
+      const seen = seenLimit(db, choices);
+      const trailLinks = resolved ? resolved.trail.map((nodeId) => `sosia:fact/${nodeId}`) : [link];
+      const closed = trailLinks.some(
+        (step) => (pieceSeen(choices, step) !== null && seen(step) === "private") || (onSide !== null && onSide(step) !== "here"),
+      );
       const joinedInto = survivor && !closed ? `sosia:fact/${survivor.id}` : null;
       changes.push({ link, state: "withdrawn", ...(joinedInto && rows[joinedInto] ? { joinedInto } : {}) });
     }

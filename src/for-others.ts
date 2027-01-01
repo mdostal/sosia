@@ -332,6 +332,17 @@ interface EvidenceLike {
   createdAt: string;
 }
 
+function chainLinks(result: { link: string; joinedFrom?: string; joinedTrail?: readonly string[] }): string[] {
+  const links: string[] = [];
+  if (result.joinedTrail?.length) {
+    for (const link of result.joinedTrail) if (!links.includes(link)) links.push(link);
+  } else if (result.joinedFrom) {
+    links.push(result.joinedFrom);
+  }
+  if (!links.includes(result.link)) links.push(result.link);
+  return links;
+}
+
 function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenLimit, states: ReturnType<typeof statesFor>): Pick<OthersAnswer, "passages" | "described"> {
   const none = { passages: [], described: [] };
   if (!result) return none;
@@ -341,16 +352,11 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
     const { node, evidence, versions, edges } = result.fact;
     const skill = SKILL_KINDS.has(node.kind);
     const state = result.withdrawn ? "withdrawn" : node.confirmationState;
-    if (limit(result.link) === "private") return none;
-    if ("joinedFrom" in result && result.joinedFrom) {
-      const fromSeen = limit(result.joinedFrom);
-      if (fromSeen === "private") return none;
-      if (!skill && fromSeen === "described") return { passages: [], described: [describe(db, result.joinedFrom)] };
-    }
-    if (!skill) {
-      const seen = limit(result.link);
-      if (seen === "private") return none;
-      if (seen === "described") return { passages: [], described: [describe(db, result.link)] };
+    const chain = chainLinks(result);
+    if (chain.some((link) => limit(link) === "private")) return none;
+    if (!skill && chain.some((link) => limit(link) === "described")) {
+      const describeLink = "joinedFrom" in result && result.joinedFrom ? result.joinedFrom : result.link;
+      return { passages: [], described: [describe(db, describeLink)] };
     }
     passages.push({ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary && !skill ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document", ...("autoAccepted" in result && result.autoAccepted ? { autoAccepted: true as const } : {}) });
     const details = certificateDetails(db, node.id);
@@ -409,10 +415,7 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
 export function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit, requestedSkill = "", states = statesFor(db)): OthersAnswer {
   // A lookup by an old name can resolve to a newly private name. Only echo
   // the caller's own text here, never the canonical name stored in the twin.
-  if (
-    result.answer !== "unknown" &&
-    (limit(result.link) === "private" || ("joinedFrom" in result && result.joinedFrom && limit(result.joinedFrom) === "private"))
-  )
+  if (result.answer !== "unknown" && chainLinks(result).some((link) => limit(link) === "private"))
     return { answer: { skill: requestedSkill, answer: "unknown", say: NOT_KNOWN }, passages: [], described: [] };
   const mentions = sortHits(db, result.mentions, limit, states);
   if (result.answer === "unknown") return { answer: { skill: result.skill, answer: "unknown", say: NOT_KNOWN }, ...mentions };

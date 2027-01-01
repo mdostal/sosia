@@ -11,7 +11,7 @@ import { runAuto, undoAuto } from "../auto-accept.ts";
 import { makeBackup, restoreBackup } from "../backup.ts";
 import { answerQuestion, takeBackAnswer } from "../card-questions.ts";
 import { careerCards } from "../career-cards.ts";
-import { addSide, openChoices } from "../choices.ts";
+import { addSide, openChoices, setSourceSide } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { askForOthers, chooseSeen } from "../for-others.ts";
@@ -29,6 +29,7 @@ import {
 } from "../graph/index.ts";
 import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { joinFacts, joinedInto, joinLook, JoinError, undoJoin } from "../join.ts";
+import { forModel, NOT_ON_FILE, type SideOf } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import {
@@ -1135,6 +1136,249 @@ describe("rt-84: joining two names that are one", () => {
       const acc = accountedPieces(db);
       expect(acc.missing).toEqual([]);
       expect(acc.doubleCounted).toEqual([]);
+    });
+  });
+
+  it("Delta 1: joining two employers moves unique role_at and part_of edges onto keep and restores cleanly on undo", () => {
+    const empKeep = makeFact({ kind: "employer", name: "North Harbor Works", confirmed: true, docText: "North Harbor Works." });
+    const empDrop = makeFact({ kind: "employer", name: "N. Harbor Works Ltd", confirmed: true, docText: "N. Harbor Works Ltd." });
+    const empThird = makeFact({ kind: "employer", name: "South Quay Co", confirmed: true, docText: "South Quay Co." });
+
+    const captain = makeFact({ kind: "role", name: "Captain", validFrom: "2020", validTo: "2022", confirmed: true, docText: "Captain role." });
+    const harborProj = makeFact({ kind: "project", name: "Project Harbor", validFrom: "2021", validTo: "2022", confirmed: true, docText: "Project Harbor." });
+    const bosun = makeFact({ kind: "role", name: "Bosun", validFrom: "2019", validTo: "2020", confirmed: true, docText: "Bosun role." });
+    const mate = makeFact({ kind: "role", name: "Mate", validFrom: "2022", validTo: "2023", confirmed: true, docText: "Mate role." });
+
+    const captainDropEdge = linkWithEvidence(captain.id, empDrop.id, "role_at", captain.docLink!, "Captain at N. Harbor Works Ltd.", { confirmed: true });
+    const harborDropEdge = linkWithEvidence(harborProj.id, empDrop.id, "part_of", harborProj.docLink!, "Project Harbor part of N. Harbor Works Ltd.", { confirmed: true });
+    const bosunThirdEdge = linkWithEvidence(bosun.id, empThird.id, "role_at", bosun.docLink!, "Bosun at South Quay Co.", { confirmed: true });
+    const bosunDropEdge = linkWithEvidence(bosun.id, empDrop.id, "role_at", empDrop.docLink!, "Bosun also listed at N. Harbor Works Ltd.", { confirmed: false });
+    const mateKeepEdge = linkWithEvidence(mate.id, empKeep.id, "role_at", empKeep.docLink!, "Mate at North Harbor Works.", { confirmed: true });
+    const mateDropEdge = linkWithEvidence(mate.id, empDrop.id, "role_at", empDrop.docLink!, "Mate at N. Harbor Works Ltd.", { confirmed: false });
+
+    const { join } = joinFacts(home, empKeep.id, empDrop.id, { now: new Date(T1) });
+
+    read((db) => {
+      // Unique role_at and part_of edges moved cleanly onto empKeep as live edges
+      const capOnKeep = db
+        .prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'role_at' AND invalidated_at IS NULL")
+        .get(captain.id, empKeep.id) as { id: number } | undefined;
+      expect(capOnKeep).toBeDefined();
+      const capEvs = db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`edge:${capOnKeep!.id}`) as Array<{ id: number }>;
+      expect(capEvs.some((r) => Number(r.id) === captainDropEdge.evId)).toBe(true);
+
+      const projOnKeep = db
+        .prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'part_of' AND invalidated_at IS NULL")
+        .get(harborProj.id, empKeep.id) as { id: number } | undefined;
+      expect(projOnKeep).toBeDefined();
+      const projEvs = db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`edge:${projOnKeep!.id}`) as Array<{ id: number }>;
+      expect(projEvs.some((r) => Number(r.id) === harborDropEdge.evId)).toBe(true);
+
+      // Bosun already had a live employer edge to empThird, so must NOT gain a second live employer edge to empKeep
+      const bosunLive = db
+        .prepare("SELECT id, to_id FROM career_edges WHERE from_id = ? AND relation IN ('role_at', 'part_of') AND invalidated_at IS NULL")
+        .all(bosun.id) as Array<{ id: number; to_id: number }>;
+      expect(bosunLive.map((r) => Number(r.to_id))).toEqual([empThird.id]);
+      expect(Number(bosunLive[0]!.id)).toBe(bosunThirdEdge.edgeId);
+
+      // Mate already had a live employer edge to empKeep, so drop's evidence merged into it
+      const mateLive = db
+        .prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'role_at' AND invalidated_at IS NULL")
+        .all(mate.id, empKeep.id) as Array<{ id: number }>;
+      expect(mateLive.map((r) => Number(r.id))).toEqual([mateKeepEdge.edgeId]);
+      const mateEvs = db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`edge:${mateKeepEdge.edgeId}`) as Array<{ id: number }>;
+      expect(mateEvs.some((r) => Number(r.id) === mateDropEdge.evId)).toBe(true);
+    });
+
+    // undoJoin restores all original edges on empDrop and removes created edges on empKeep
+    undoJoin(home, join, { now: new Date(T2) });
+    read((db) => {
+      expect(db.prepare("SELECT invalidated_at FROM career_edges WHERE id = ?").get(captainDropEdge.edgeId)).toEqual({ invalidated_at: null });
+      expect(db.prepare("SELECT invalidated_at FROM career_edges WHERE id = ?").get(harborDropEdge.edgeId)).toEqual({ invalidated_at: null });
+      expect(db.prepare("SELECT invalidated_at FROM career_edges WHERE id = ?").get(bosunDropEdge.edgeId)).toEqual({ invalidated_at: null });
+      expect(db.prepare("SELECT invalidated_at FROM career_edges WHERE id = ?").get(mateDropEdge.edgeId)).toEqual({ invalidated_at: null });
+      expect(db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? AND to_id = ?").get(captain.id, empKeep.id)).toBeUndefined();
+      expect(db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? AND to_id = ?").get(harborProj.id, empKeep.id)).toBeUndefined();
+    });
+  });
+
+  it("Delta 2: chained joins A -> B -> C enforce intermediate node visibility/side in openFor, proveFor, skillsFor, and forModel", () => {
+    const choices = openChoices(home);
+    try {
+      const workSide = addSide(choices, { name: "Work", tone: "plain" });
+      const hobbySide = addSide(choices, { name: "Hobby", tone: "plain" });
+
+      // 2.1: A (public) -> B (private) -> C (public): openFor(A) returns 0 passages
+      const pA = makeFact({ kind: "project", name: "Drydock Alpha", confirmed: true, docText: "Drydock Alpha." });
+      const pB = makeFact({ kind: "project", name: "Drydock Beta", confirmed: true, docText: "Drydock Beta." });
+      const pC = makeFact({ kind: "project", name: "Drydock Gamma", confirmed: true, docText: "Drydock Gamma." });
+      read((db) => {
+        chooseSeen(db, choices, `sosia:fact/${pA.id}`, "public");
+        chooseSeen(db, choices, `sosia:fact/${pB.id}`, "private");
+        chooseSeen(db, choices, `sosia:fact/${pC.id}`, "public");
+      });
+      joinFacts(home, pB.id, pA.id, { now: new Date(T1) });
+      joinFacts(home, pC.id, pB.id, { now: new Date(T2) });
+      const ans1 = read((db) => askForOthers(db, choices, { tool: "open", link: `sosia:fact/${pA.id}` }));
+      expect(ans1).toEqual({ passages: [], described: [] });
+
+      // 2.2: A (Work, public) -> B (Hobby, described) -> C (Work, public)
+      const qA = makeFact({ kind: "project", name: "Beacon A", confirmed: true, docText: "Beacon A." });
+      const qB = makeFact({ kind: "project", name: "Beacon B", confirmed: true, docText: "Beacon B." });
+      const qC = makeFact({ kind: "project", name: "Beacon C", confirmed: true, docText: "Beacon C." });
+      read((db) => {
+        chooseSeen(db, choices, `sosia:fact/${qA.id}`, "public");
+        chooseSeen(db, choices, `sosia:fact/${qB.id}`, "described");
+        chooseSeen(db, choices, `sosia:fact/${qC.id}`, "public");
+        chooseSide(db, choices, `sosia:fact/${qA.id}`, workSide.id);
+        chooseSide(db, choices, `sosia:fact/${qB.id}`, hobbySide.id);
+        chooseSide(db, choices, `sosia:fact/${qC.id}`, workSide.id);
+        chooseSide(db, choices, `sosia:evidence/${qC.evId!}`, workSide.id);
+      });
+      joinFacts(home, qB.id, qA.id, { now: new Date(T1) });
+      joinFacts(home, qC.id, qB.id, { now: new Date(T2) });
+
+      const ans2Default = read((db) => askForOthers(db, choices, { tool: "open", link: `sosia:fact/${qA.id}` }));
+      expect(ans2Default.passages).toHaveLength(0);
+      expect(ans2Default.described).toHaveLength(1);
+
+      const ans2Work = read((db) =>
+        askForOthers(db, choices, { tool: "open", link: `sosia:fact/${qA.id}` }, sideLimit(db, choices, workSide.id)),
+      );
+      expect(ans2Work).toEqual({ passages: [], described: [] });
+
+      // 2.3: sA ("PressTools", default/described) -> sB ("PressTooling", private) -> sC ("Press tools", default/described)
+      const sA = makeFact({ kind: "skill", name: "PressTools", confirmed: true, docText: "PressTools note." });
+      const sB = makeFact({ kind: "skill", name: "PressTooling", confirmed: true, docText: "PressTooling note." });
+      const sC = makeFact({ kind: "skill", name: "Press tools", confirmed: true, docText: "Press tools note." });
+      read((db) => {
+        chooseSeen(db, choices, `sosia:fact/${sB.id}`, "private");
+      });
+      const neighbours = openNeighbours(home);
+      const { neighbour } = addNeighbour(neighbours, { name: "Dock neighbour", reads: ["skills"] });
+      neighbours.close();
+      const snap0 = skillsFor(home, neighbour, {});
+      expect("mark" in snap0).toBe(true);
+      const snapMark = (snap0 as { mark: string }).mark;
+      joinFacts(home, sB.id, sA.id, { now: new Date(T1) });
+      joinFacts(home, sC.id, sB.id, { now: new Date(T2) });
+
+      const ans3 = read((db) => askForOthers(db, choices, { tool: "prove", skill: "PressTools" }));
+      expect(ans3.answer).toMatchObject({ skill: "PressTools", answer: "unknown" });
+      expect(ans3.passages).toEqual([]);
+      expect(ans3.described).toEqual([]);
+
+      // skillsFor delta also must not leak joinedInto through private intermediate sB
+      const delta = skillsFor(home, neighbour, { since: snapMark });
+      const sADelta = (delta as { skills: Array<{ link: string; state: string; joinedInto?: string }> }).skills.find(
+        (s) => s.link === `sosia:fact/${sA.id}`,
+      );
+      expect(sADelta).toEqual({ link: `sosia:fact/${sA.id}`, state: "withdrawn" });
+
+      // 2.4: forModel open & prove on single-hop B (Hobby) -> C (Work) and chained A (Work) -> B (Hobby) -> C (Work)
+      setSourceSide(choices, "document", workSide.id);
+      const singleB = makeFact({ kind: "project", name: "Kiln Shed", confirmed: true, docText: "Kiln Shed." });
+      const singleC = makeFact({ kind: "project", name: "Shop Kiln", confirmed: true, docText: "Shop Kiln." });
+      read((db) => {
+        chooseSide(db, choices, `sosia:fact/${singleB.id}`, hobbySide.id);
+        chooseSide(db, choices, `sosia:fact/${singleC.id}`, workSide.id);
+        chooseSide(db, choices, `sosia:evidence/${singleC.evId!}`, workSide.id);
+      });
+      joinFacts(home, singleC.id, singleB.id, { now: new Date(T1) });
+
+      read((db) => {
+        const workLim = sideLimit(db, choices, workSide.id);
+        // Single-hop open: B (Hobby) -> C (Work)
+        const singleOpen = forModel({ tool: "open", result: open(db, `sosia:fact/${singleB.id}`) }, workLim);
+        expect(singleOpen.passages).toEqual([]);
+        expect(singleOpen.left?.elsewhere).toBeGreaterThanOrEqual(1);
+
+        // Chained open: qA (Work) -> qB (Hobby) -> qC (Work)
+        const chainOpen = forModel({ tool: "open", result: open(db, `sosia:fact/${qA.id}`) }, workLim);
+        expect(chainOpen.passages).toEqual([]);
+        expect(chainOpen.left?.elsewhere).toBeGreaterThanOrEqual(1);
+
+        // Single-hop prove: sB (elsewhere) -> sC (here)
+        const singleProveElsewhere: SideOf = (link) => (link === `sosia:fact/${sB.id}` ? "elsewhere" : "here");
+        const sp = forModel({ tool: "prove", result: prove(db, "PressTooling"), requestedSkill: "PressTooling" }, singleProveElsewhere);
+        expect(sp.passages).toEqual([]);
+        expect(sp.answer).toBeUndefined();
+        expect(sp.left).toEqual({ elsewhere: 1, waiting: 0 });
+
+        // Chained prove: sA (here) -> sB (elsewhere) -> sC (here)
+        const cp = forModel({ tool: "prove", result: prove(db, "PressTools"), requestedSkill: "PressTools" }, singleProveElsewhere);
+        expect(cp.passages).toEqual([]);
+        expect(cp.answer).toBeUndefined();
+        expect(cp.left).toEqual({ elsewhere: 1, waiting: 0 });
+
+        // Single-hop & chained prove when intermediate/source is hidden: returns unknown, zero count
+        const hiddenMid: SideOf = (link) => (link === `sosia:fact/${sB.id}` ? "hidden" : "here");
+        const spHidden = forModel({ tool: "prove", result: prove(db, "PressTooling"), requestedSkill: "PressTooling" }, hiddenMid);
+        expect(spHidden.answer).toEqual({ skill: "PressTooling", answer: "unknown", say: NOT_ON_FILE });
+        expect(spHidden.passages).toEqual([]);
+        expect(spHidden.left).toEqual({ elsewhere: 0, waiting: 0 });
+
+        const cpHidden = forModel({ tool: "prove", result: prove(db, "PressTools"), requestedSkill: "PressTools" }, hiddenMid);
+        expect(cpHidden.answer).toEqual({ skill: "PressTools", answer: "unknown", say: NOT_ON_FILE });
+        expect(cpHidden.passages).toEqual([]);
+        expect(cpHidden.left).toEqual({ elsewhere: 0, waiting: 0 });
+      });
+    } finally {
+      choices.close();
+    }
+  });
+
+  it("Delta 3: forgetJoins keeps surviving edge_new (stripping dead from and updating st) so out-of-order guard and undoJoin clean up edge 3", () => {
+    const docA = addDocument(home, { name: "delta3-a.txt", text: "Used LatheA on Hull 4." }, { now: T0 });
+    const docB = addDocument(home, { name: "delta3-b.txt", text: "Used LatheB on Hull 4." }, { now: T0 });
+    const hull = makeFact({ kind: "project", name: "Hull 4", validFrom: "2020", validTo: "2022", confirmed: true, docText: "Hull 4." });
+    const a = makeFact({ kind: "skill", name: "LatheA", confirmed: true, docText: "LatheA." });
+    const b = makeFact({ kind: "skill", name: "LatheB", confirmed: true, docText: "LatheB." });
+    const c = makeFact({ kind: "skill", name: "Lathe work", confirmed: true, docText: "Lathe work." });
+
+    let eAId = 0;
+    let eBId = 0;
+    write(home, (db) => {
+      const at = { db, now: T0 };
+      const eA = linkCareerNodes({ fromId: hull.id, toId: a.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, at);
+      eAId = eA.id;
+      addCareerEvidence({ edgeId: eA.id }, { sourceKind: "document", source: docA.link, passage: "Used LatheA on Hull 4.", ownerConfirmed: true }, at);
+      const eB = linkCareerNodes({ fromId: hull.id, toId: b.id, relation: "uses_skill", confirmationState: "proposed" }, at);
+      eBId = eB.id;
+      addCareerEvidence({ edgeId: eB.id }, { sourceKind: "document", source: docB.link, passage: "Used LatheB on Hull 4.", ownerConfirmed: false }, at);
+    });
+
+    // j1 creates edge 3 (hull -> c) from eA; j2 merges evB into edge 3
+    const j1 = joinFacts(home, c.id, a.id, { now: new Date(T1) });
+    const edge3Id = read((db) =>
+      Number((db.prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND invalidated_at IS NULL").get(hull.id, c.id) as { id: number }).id),
+    );
+    const j2 = joinFacts(home, c.id, b.id, { now: new Date(T2) });
+
+    // Forgetting docA deletes eA while edge 3 survives (backed by evB, weakened to proposed)
+    forget(home, docA.link, { now: T3 });
+
+    read((db) => {
+      expect(db.prepare("SELECT 1 FROM career_edges WHERE id = ?").get(eAId)).toBeUndefined();
+      expect(db.prepare("SELECT confirmation_state FROM career_edges WHERE id = ?").get(edge3Id)).toEqual({ confirmation_state: "proposed" });
+      const j1Moved = JSON.parse((db.prepare("SELECT moved FROM joins WHERE id = ?").get(j1.join) as { moved: string }).moved) as Array<Record<string, unknown>>;
+      const edgeNew = j1Moved.find((e) => e.t === "edge_new" && e.id === edge3Id);
+      expect(edgeNew).toBeDefined();
+      expect(edgeNew!.from).toBeUndefined();
+      expect(edgeNew!.st).toBe(1);
+    });
+
+    // Out-of-order guard: undoJoin(j1) MUST still refuse while j2 is active!
+    expect(() => undoJoin(home, j1.join, { now: new Date("2026-07-01T14:00:00.000Z") })).toThrow(JoinError);
+
+    // Undoing j2 then j1 succeeds cleanly and deletes edge 3 (zero orphaned live edges on c)!
+    undoJoin(home, j2.join, { now: new Date("2026-07-01T14:00:00.000Z") });
+    undoJoin(home, j1.join, { now: new Date("2026-07-01T15:00:00.000Z") });
+
+    read((db) => {
+      expect(db.prepare("SELECT 1 FROM career_edges WHERE id = ?").get(edge3Id)).toBeUndefined();
+      expect(db.prepare("SELECT id FROM career_edges WHERE (from_id = ? OR to_id = ?) AND invalidated_at IS NULL").all(c.id, c.id)).toEqual([]);
+      expect(db.prepare("SELECT invalidated_at FROM career_edges WHERE id = ?").get(eBId)).toEqual({ invalidated_at: null });
     });
   });
 });

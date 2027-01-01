@@ -32,7 +32,7 @@ import { edgesShown, stateOf, statesFor } from "./state.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, evidenceHolds, evidenceSetAside, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
-import { joinedInto } from "./joined.ts";
+import { joinedTrail } from "./joined.ts";
 import { recordingHold, recordingHoldOf, sourceHolds } from "./recording-hold.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
@@ -192,16 +192,18 @@ export function open(db: DatabaseSync, link: string) {
   if (kind === "fact") {
     let targetId = id;
     let joinedFrom: string | undefined;
+    let joinedFromTrail: string[] | undefined;
     let detail = getCareerNodeDetail(id, { db });
     if (!detail) return null;
     if (detail.node.invalidatedAt !== null) {
-      const keptId = joinedInto(db, id);
-      if (keptId !== null) {
-        const keptDetail = getCareerNodeDetail(keptId, { db });
+      const resolved = joinedTrail(db, id);
+      if (resolved !== null) {
+        const keptDetail = getCareerNodeDetail(resolved.target, { db });
         if (keptDetail) {
-          targetId = keptId;
+          targetId = resolved.target;
           detail = keptDetail;
           joinedFrom = link;
+          joinedFromTrail = resolved.trail.map((nodeId) => `sosia:fact/${nodeId}`);
         }
       }
     }
@@ -227,7 +229,7 @@ export function open(db: DatabaseSync, link: string) {
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
     const autoAccepted = states({ nodeId: detail.node.id }).takenIn;
-    return { link: resolvedLink, ...(joinedFrom ? { joinedFrom } : {}), visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, ...(autoAccepted ? { autoAccepted: true as const } : {}), fact };
+    return { link: resolvedLink, ...(joinedFrom ? { joinedFrom } : {}), ...(joinedFromTrail ? { joinedTrail: joinedFromTrail } : {}), visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, ...(autoAccepted ? { autoAccepted: true as const } : {}), fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { target: string; source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;
@@ -330,7 +332,7 @@ export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin:
 
 const SKILL_KINDS = ["skill", "methodology", "concept"] as const;
 /** The skill under this name, a current one before a withdrawn one. One hidden from the side never stands before one it may see. Follows active joins to the kept fact. */
-function findSkill(db: DatabaseSync, name: string, side?: SideOf): { node: CareerNode; joinedFrom?: string } | null {
+function findSkill(db: DatabaseSync, name: string, side?: SideOf): { node: CareerNode; joinedFrom?: string; joinedTrail?: string[] } | null {
   const all = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
   const seen = side ? all.filter((node) => side(`sosia:fact/${node.id}`) !== "hidden") : all;
   const hits = seen.length ? seen : all;
@@ -338,10 +340,16 @@ function findSkill(db: DatabaseSync, name: string, side?: SideOf): { node: Caree
   if (live) return { node: live };
   const first = hits[0];
   if (!first) return null;
-  const keptId = joinedInto(db, first.id);
-  if (keptId !== null) {
-    const kept = getCareerNode(keptId, { db });
-    if (kept) return { node: kept, joinedFrom: `sosia:fact/${first.id}` };
+  const resolved = joinedTrail(db, first.id);
+  if (resolved !== null) {
+    const kept = getCareerNode(resolved.target, { db });
+    if (kept) {
+      return {
+        node: kept,
+        joinedFrom: `sosia:fact/${first.id}`,
+        joinedTrail: resolved.trail.map((nodeId) => `sosia:fact/${nodeId}`),
+      };
+    }
   }
   return { node: first };
 }
@@ -443,7 +451,9 @@ export function deniedFacts(db: DatabaseSync): Set<number> {
 export function prove(db: DatabaseSync, name: string, side?: SideOf) {
   const found = findSkill(db, name, side);
   const res = proveNode(db, name, found?.node ?? null);
-  return found?.joinedFrom && res.answer !== "unknown" ? { ...res, joinedFrom: found.joinedFrom } : res;
+  return found?.joinedFrom && res.answer !== "unknown"
+    ? { ...res, joinedFrom: found.joinedFrom, ...(found.joinedTrail ? { joinedTrail: found.joinedTrail } : {}) }
+    : res;
 }
 
 /** The same proof for an already-resolved identity, so a rename never changes an export link. */

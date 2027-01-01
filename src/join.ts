@@ -24,10 +24,10 @@ import { firstDay, lastDay } from "./suggestion-identity.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { evidenceHolds, evidenceSetAside } from "./held.ts";
 import { getMeta } from "./home.ts";
-import { activeJoinedSources, joinedInto } from "./joined.ts";
+import { activeJoinedSources, joinedInto, joinedTrail } from "./joined.ts";
 import { reindexFact, write } from "./record.ts";
 
-export { activeJoinedSources, joinedInto };
+export { activeJoinedSources, joinedInto, joinedTrail };
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { factIdentities } from "./suggestion-identity.ts";
@@ -73,7 +73,7 @@ export interface JoinLook {
  */
 export type MovedEntry =
   | { t: "meta"; seq: number; keepAt: string; keepYes: string | null; ans: number; auto: number; aside: number }
-  | { t: "edge_new"; id: number; from: number; origin?: 1; st?: number }
+  | { t: "edge_new"; id: number; from?: number; origin?: 1; st?: number }
   | { t: "edge_drop"; id: number; at: string; to?: number }
   | { t: "auto_edge"; id: number; was: number; to: number }
   | { t: "ev_edge"; id: number; was: number; to: number; toAt?: string; toSt?: number }
@@ -564,7 +564,7 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
       // Never revive a previously withdrawn edge on `keep`, and never write a second live employer edge for one fact.
       const existingWithdrawn = findWithdrawnMatchingEdge(db, keep, newFrom, newTo, edge.relation, isEmployerEdge);
       const otherLiveEmployer = isEmployerEdge
-        ? (liveEmployerOnStmt.all(newFrom) as Array<{ id: number; to_id: number }>).some((e) => Number(e.to_id) !== newTo)
+        ? (liveEmployerOnStmt.all(newFrom) as Array<{ id: number; to_id: number }>).some((e) => Number(e.id) !== edge.id && Number(e.to_id) !== newTo)
         : false;
       if (existingWithdrawn || otherLiveEmployer) {
         invalidateCareerEdge(edge.id, { db, now });

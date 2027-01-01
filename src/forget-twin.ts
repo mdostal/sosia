@@ -568,16 +568,21 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
         }
         next.push(e);
       } else if (t === "edge_new") {
-        if ((typeof e.id === "number" && goneEdges.has(e.id)) || (typeof e.from === "number" && goneEdges.has(e.from))) {
+        if (typeof e.id === "number" && goneEdges.has(e.id)) {
           changed = true;
           continue;
         }
-        if (typeof e.id === "number" && weakerEdges.has(e.id) && e.st !== 1) {
+        let entry = e;
+        if (typeof entry.from === "number" && goneEdges.has(entry.from)) {
+          const { from: _from, ...rest } = entry;
+          entry = rest;
           changed = true;
-          next.push({ ...e, st: 1 });
-          continue;
         }
-        next.push(e);
+        if (typeof entry.id === "number" && weakerEdges.has(entry.id) && entry.st !== 1) {
+          entry = { ...entry, st: 1 };
+          changed = true;
+        }
+        next.push(entry);
       } else if (t === "edge_drop") {
         if (typeof e.id === "number" && goneEdges.has(e.id)) {
           changed = true;
