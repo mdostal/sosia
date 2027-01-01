@@ -50,7 +50,7 @@ export interface ReadingOptions {
   /** Optional writer for `reading.json` (used to test disk-full handling cleanly). */
   writeStateFile?: (file: string, content: string) => void;
   /** Optional follow-on pass runner (defaults to `runAuto`). */
-  runPass?: (home: string) => Promise<unknown>;
+  runPass?: (home: string, opts?: { stop?: () => boolean }) => Promise<unknown>;
 }
 
 interface PersistedReading extends ReadingState {
@@ -67,6 +67,7 @@ interface ActiveRunner {
   elapsedMs: number;
   measured: number;
   running: boolean;
+  followOn: boolean;
   refreshCounts: boolean;
   stopReason: "owner" | "shutdown" | null;
   abort: AbortController;
@@ -74,6 +75,11 @@ interface ActiveRunner {
   done: Promise<void>;
   writeStateFile?: (file: string, content: string) => void;
   now: () => number;
+}
+
+interface ActiveFollowOn {
+  abort: AbortController;
+  done: Promise<void>;
 }
 
 const STOP_WORDS: Readonly<Record<ModelErrorCode, string>> = {
@@ -93,6 +99,7 @@ const WRITE_PROBLEM_WORDS = "Sosia could not save its place while reading.";
 const VALID_STATES: ReadonlySet<string> = new Set<ReadingStatus>(["going", "stopped", "limit", "done"]);
 
 const runners = new Map<string, ActiveRunner>();
+const activeFollowOns = new Map<string, Set<ActiveFollowOn>>();
 
 function resolveHome(home: string): string {
   try {
@@ -238,15 +245,49 @@ function computeMsPerPaper(elapsedMs: number, measured: number): number | null {
   return Math.max(0, Math.round(elapsedMs / measured));
 }
 
-async function runFollowOnPass(home: string, opts: ReadingOptions): Promise<void> {
-  try {
-    await (opts.runPass ? opts.runPass(home) : runAuto(home, opts.at ? { now: opts.at } : {}));
-  } catch (error) {
-    if (error instanceof NotYetError || error instanceof DecisionError || error instanceof BusyError || error instanceof MirrorError) {
-      return;
-    }
-    // Never surface a follow-on pass failure as an error on the completed reading or crash the server.
+async function runFollowOnPass(runner: ActiveRunner, opts: ReadingOptions): Promise<void> {
+  if (runner.stopReason !== null || runner.abort.signal.aborted) return;
+  const key = runner.key;
+
+  const abort = new AbortController();
+  const onRunnerAbort = (): void => abort.abort();
+  runner.abort.signal.addEventListener("abort", onRunnerAbort, { once: true });
+
+  const entry: ActiveFollowOn = { abort, done: Promise.resolve() };
+  let set = activeFollowOns.get(key);
+  if (!set) {
+    set = new Set();
+    activeFollowOns.set(key, set);
   }
+  set.add(entry);
+  runner.followOn = true;
+
+  const task = (async () => {
+    try {
+      if (runner.stopReason !== null || runner.abort.signal.aborted || abort.signal.aborted) return;
+      const shouldStop = (): boolean =>
+        runner.stopReason !== null || runner.abort.signal.aborted || abort.signal.aborted;
+      await (opts.runPass
+        ? opts.runPass(key, { stop: shouldStop })
+        : runAuto(key, { ...(opts.at ? { now: opts.at } : {}), stop: shouldStop }));
+    } catch (error) {
+      if (error instanceof NotYetError || error instanceof DecisionError || error instanceof BusyError || error instanceof MirrorError) {
+        return;
+      }
+      // Never surface a follow-on pass failure as an error on the completed reading or crash the server.
+    } finally {
+      runner.followOn = false;
+      runner.abort.signal.removeEventListener("abort", onRunnerAbort);
+      const current = activeFollowOns.get(key);
+      if (current) {
+        current.delete(entry);
+        if (current.size === 0) activeFollowOns.delete(key);
+      }
+    }
+  })();
+
+  entry.done = task;
+  await task;
 }
 
 function scheduleLimitRetry(runner: ActiveRunner, reader: ModelClient, opts: ReadingOptions, delayMs: number): void {
@@ -368,7 +409,7 @@ async function retryOnePaper(runner: ActiveRunner, reader: ModelClient, opts: Re
       persistRunner(runner);
       releaseLock();
       runner.running = false;
-      await runFollowOnPass(runner.key, opts);
+      await runFollowOnPass(runner, opts);
       return;
     }
     // The limit lifted and papers remain: keep the lock and read the rest!
@@ -491,7 +532,7 @@ async function executeReading(
     persistRunner(runner);
     letGo();
     runner.running = false;
-    await runFollowOnPass(runner.key, opts);
+    await runFollowOnPass(runner, opts);
   } catch {
     if (!isCurrent()) return;
     if (runner.stopReason === "owner") {
@@ -615,6 +656,7 @@ export function startReading(home: string, reader: ModelClient, opts: ReadingOpt
     elapsedMs,
     measured,
     running: plan.waiting.length > 0,
+    followOn: false,
     refreshCounts: false,
     stopReason: null,
     abort: new AbortController(),
@@ -630,9 +672,9 @@ export function startReading(home: string, reader: ModelClient, opts: ReadingOpt
     releaseLock?.();
     runner.done = stopping
       ? stopping.done
-          .then(() => (runners.get(key) === runner && runner.stopReason === null ? runFollowOnPass(key, opts) : undefined))
+          .then(() => (runners.get(key) === runner && runner.stopReason === null ? runFollowOnPass(runner, opts) : undefined))
           .catch(() => {})
-      : runFollowOnPass(key, opts).catch(() => {});
+      : runFollowOnPass(runner, opts).catch(() => {});
     return snapshotOf(runner.state);
   }
 
@@ -787,6 +829,7 @@ export function resumeReading(home: string, reader: ModelClient | null, opts: Re
         elapsedMs: persisted.elapsedMs,
         measured: persisted.measured,
         running: false,
+        followOn: false,
         refreshCounts: false,
         stopReason: null,
         abort: new AbortController(),
@@ -797,7 +840,7 @@ export function resumeReading(home: string, reader: ModelClient | null, opts: Re
       };
       runners.set(key, runner);
       persistRunner(runner);
-      runner.done = runFollowOnPass(key, opts).catch(() => {});
+      runner.done = runFollowOnPass(runner, opts).catch(() => {});
       return;
     }
     const runner: ActiveRunner = {
@@ -816,6 +859,7 @@ export function resumeReading(home: string, reader: ModelClient | null, opts: Re
       elapsedMs: persisted.elapsedMs,
       measured: persisted.measured,
       running: false,
+      followOn: false,
       refreshCounts: false,
       stopReason: null,
       abort: new AbortController(),
@@ -846,15 +890,23 @@ export function resumeReading(home: string, reader: ModelClient | null, opts: Re
 export async function shutdownReading(home: string): Promise<void> {
   const key = resolveHome(home);
   const runner = runners.get(key);
-  if (!runner) return;
-  runner.stopReason = "shutdown";
-  if (runner.retryTimer) {
-    clearTimeout(runner.retryTimer);
-    runner.retryTimer = null;
+  if (runner) {
+    runner.stopReason = "shutdown";
+    if (runner.retryTimer) {
+      clearTimeout(runner.retryTimer);
+      runner.retryTimer = null;
+    }
+    runner.abort.abort();
   }
-  runner.abort.abort();
-  await runner.done;
-  if (runners.get(key) === runner) runners.delete(key);
+  const followOns = activeFollowOns.get(key);
+  if (followOns) {
+    for (const entry of followOns) entry.abort.abort();
+  }
+  const waits: Promise<void>[] = [];
+  if (runner) waits.push(runner.done);
+  if (followOns) for (const entry of followOns) waits.push(entry.done);
+  if (waits.length) await Promise.all(waits);
+  if (runner && runners.get(key) === runner) runners.delete(key);
 }
 
 /** Waits for any currently running reading (or its follow-on pass) to settle and returns its state. */
@@ -870,7 +922,7 @@ export function clearReadingState(home: string): void {
   const key = resolveHome(home);
   const runner = runners.get(key);
   if (!runner) return;
-  if (!runner.running && runner.retryTimer === null) {
+  if (!runner.running && !runner.followOn && runner.retryTimer === null) {
     runners.delete(key);
     return;
   }

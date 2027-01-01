@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
-import { PASSES_OPEN } from "../auto-accept.ts";
+import { closeStoppedPasses, PASSES_OPEN, runAuto, undoAuto } from "../auto-accept.ts";
 import { LEFT_OUT, makeBackup, readBackupList } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { makeOwnTwin } from "../first-run.ts";
@@ -32,7 +32,7 @@ import { ModelError, type ModelClient } from "../model/client.ts";
 import { saveModel } from "../model/config.ts";
 import { fakeModel, type Line } from "../model/fake.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { addDocument, listSuggestions, MirrorError, write } from "../record.ts";
+import { addDocument, DecisionError, listSuggestions, MirrorError, suggest, write } from "../record.ts";
 
 let root: string;
 let home: string;
@@ -1133,5 +1133,173 @@ describe("reading all papers in the server (rt-73)", () => {
     } finally {
       checkDb.close();
     }
+  });
+
+  it("closes stale running passes after POST /api/restore?replace=1 and POST /api/desktop/pick", async () => {
+    // Prepare a backup whose twin has a dead-pid running pass.
+    const backupSrc = path.join(root, "backup-src");
+    makeOwnTwin(backupSrc, "Nadia Voss");
+    write(backupSrc, (db) => {
+      db.prepare("INSERT INTO auto_passes (started_at, level, rule_version, status, pid) VALUES (?, 'careful', 1, 'running', 999999)").run(
+        "2026-06-01T00:00:00.000Z",
+      );
+    });
+    const backupFile = path.join(root, "stale-pass.sosia");
+    await makeBackup({ home: backupSrc, to: backupFile });
+
+    // Prepare a second twin for /api/desktop/pick that also has a dead-pid running pass.
+    const pickedHome = path.join(root, "picked-home");
+    makeOwnTwin(pickedHome, "Nadia Voss");
+    write(pickedHome, (db) => {
+      db.prepare("INSERT INTO auto_passes (started_at, level, rule_version, status, pid) VALUES (?, 'careful', 1, 'running', 999999)").run(
+        "2026-06-02T00:00:00.000Z",
+      );
+    });
+
+    const session = new Session();
+    const server = await startServer({
+      home,
+      session,
+      desktop: {
+        resolve: (h: string) => h,
+        view: () => ({ override: false, login: false, background: false, menu: false }),
+        pick: async () => pickedHome,
+        set: () => {},
+        close: () => {},
+      },
+    });
+    try {
+      const base = server.url.replace(/\/$/, "");
+      const headers = { Authorization: `Bearer ${session.key}`, Origin: base };
+
+      // 1. POST /api/restore?replace=1 must close the stale running pass in the restored twin.
+      const restoreRes = await fetch(`${base}/api/restore?replace=1`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/octet-stream" },
+        body: fs.readFileSync(backupFile),
+      });
+      expect(restoreRes.status).toBe(200);
+      const restoredPass = withDb((db) =>
+        db.prepare("SELECT status, finished_at FROM auto_passes").get() as { status: string; finished_at: string | null },
+      );
+      expect(restoredPass.status).toBe("stopped");
+      expect(restoredPass.finished_at).not.toBeNull();
+
+      // 2. POST /api/desktop/pick must close the stale running pass in the picked twin.
+      const pickRes = await fetch(`${base}/api/desktop/pick`, { method: "POST", headers });
+      expect(pickRes.status).toBe(200);
+      const pickedDb = openTwin(pickedHome);
+      try {
+        const pickedPass = pickedDb.prepare("SELECT status, finished_at FROM auto_passes").get() as {
+          status: string;
+          finished_at: string | null;
+        };
+        expect(pickedPass.status).toBe("stopped");
+        expect(pickedPass.finished_at).not.toBeNull();
+      } finally {
+        pickedDb.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("canonicalizes symlinked twin paths between reading.ts and auto-accept.ts so closeStoppedPasses/runAuto/undoAuto share one lock key", async () => {
+    const linkHome = path.join(root, "home-symlink");
+    fs.symlinkSync(home, linkHome);
+
+    // Seed two distinct-family papers agreeing on a skill so a real runAuto pass has work and invokes stop().
+    const d1 = addPaper(
+      "nadia-resume.txt",
+      "Nadia Voss — Curriculum Vitae 2025. Experience at Kestrel Works managing coastal cranes and marine hydraulics across northern ports.",
+    );
+    const d2 = addPaper(
+      "performance-note.txt",
+      "Annual review summary for Nadia Voss noting strong leadership in vessel scheduling and marine hydraulics during winter maintenance.",
+    );
+    suggest(
+      home,
+      {
+        source: `sosia:document/${d1}#line=1`,
+        change: { do: "fact", kind: "skill", name: "Marine Hydraulics" },
+        passage: "Experience at Kestrel Works managing coastal cranes and marine hydraulics across northern ports.",
+      },
+      { now: "2026-06-01T00:00:00.000Z" },
+    );
+    suggest(
+      home,
+      {
+        source: `sosia:document/${d2}#line=1`,
+        change: { do: "fact", kind: "skill", name: "Marine Hydraulics" },
+        passage: "Annual review summary for Nadia Voss noting strong leadership in vessel scheduling and marine hydraulics during winter maintenance.",
+      },
+      { now: "2026-06-01T00:00:00.000Z" },
+    );
+    write(home, (db) => {
+      setMeta(db, "auto_enabled", "1");
+    });
+
+    const realHome = fs.realpathSync(home);
+    let closedViaLink = -1;
+    let runBusy = false;
+    let undoBusy = false;
+
+    const passPromise = runAuto(realHome, {
+      open: true,
+      stop: () => {
+        if (closedViaLink === -1) {
+          // Called while runAuto holds `running` under realHome: probing via the symlink must see the live pass!
+          closedViaLink = closeStoppedPasses(linkHome);
+        }
+        return false;
+      },
+    });
+    try {
+      await runAuto(linkHome, { open: true });
+    } catch (err) {
+      if (err instanceof DecisionError) runBusy = true;
+    }
+    try {
+      await undoAuto(linkHome, { all: true }, { open: true });
+    } catch (err) {
+      if (err instanceof DecisionError) undoBusy = true;
+    }
+    const passResult = await passPromise;
+    expect(passResult.taken).toBeGreaterThan(0);
+    expect(closedViaLink).toBe(0);
+    expect(runBusy).toBe(true);
+    expect(undoBusy).toBe(true);
+  });
+
+  it("keeps in-flight runFollowOnPass tracked across forget() and forwards stop cancellation on shutdownReading()", async () => {
+    const docId = addPaper("follow-cancel.txt", "Nadia Voss inspected coastal beacon alpha at Bramwell Foundry.");
+
+    let passStartedResolve!: () => void;
+    const passStarted = new Promise<void>((resolve) => {
+      passStartedResolve = resolve;
+    });
+    let passFinished = false;
+    let sawStopTrue = false;
+
+    startReading(home, fakeModel([emptyAnswer]), {
+      runPass: async (_h, passOpts) => {
+        passStartedResolve();
+        const deadline = Date.now() + 2000;
+        while (!passOpts?.stop?.() && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        sawStopTrue = Boolean(passOpts?.stop?.());
+        passFinished = true;
+      },
+    });
+    await passStarted;
+
+    // Forgetting a document while runFollowOnPass is running must NOT detach the runner from shutdownReading.
+    forget(home, `sosia:document/${docId}`);
+
+    // shutdownReading must forward stop() -> true AND wait until runFollowOnPass exits before resolving.
+    await shutdownReading(home);
+    expect(sawStopTrue).toBe(true);
+    expect(passFinished).toBe(true);
   });
 });

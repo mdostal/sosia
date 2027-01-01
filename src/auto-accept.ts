@@ -1907,6 +1907,15 @@ function clearUndoneForRestored(db: DatabaseSync, rows: readonly SuggestionRow[]
 const running = new Set<string>();
 const undoing = new Set<string>();
 
+/** Canonical twin folder key matching `reading.ts`'s `realpathSync` so symlinks (e.g. macOS `/var` -> `/private/var`) share one lock key. */
+function resolveTwin(home: string): string {
+  try {
+    return fs.realpathSync(home);
+  } catch {
+    return path.resolve(home);
+  }
+}
+
 /**
  * Closes any `auto_passes` row left `"running"` whose process is gone, marking it `"stopped"` (rt-67).
  * Uses a read-only pre-check so clean twins, mirrors, older-format twins, and shut passes take no write lock and change zero bytes.
@@ -1914,7 +1923,7 @@ const undoing = new Set<string>();
 export function closeStoppedPasses(home: string, opts: { now?: string } = {}): number {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) return 0;
-  const twin = path.resolve(home);
+  const twin = resolveTwin(home);
   const isStale = (pid: number | null): boolean =>
     pid === null || (pid === process.pid ? !running.has(twin) : !alive(pid));
   let hasStale = false;
@@ -1960,7 +1969,7 @@ export async function runAuto(
   opts: { level?: AutoLevel; now?: string; stop?: () => boolean; open?: boolean } = {},
 ): Promise<AutoPass> {
   mustBeOpen(opts.open);
-  const twin = path.resolve(home), now = opts.now ?? new Date().toISOString();
+  const twin = resolveTwin(home), now = opts.now ?? new Date().toISOString();
   if (running.has(twin) || undoing.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
   running.add(twin);
   try {
@@ -2150,7 +2159,7 @@ export async function undoAuto(
   } = {},
 ): Promise<AutoUndo> {
   mustBeOpen(opts.open);
-  const twin = path.resolve(home);
+  const twin = resolveTwin(home);
   if (running.has(twin) || undoing.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
   undoing.add(twin);
   try {
