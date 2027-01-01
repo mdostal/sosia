@@ -186,7 +186,8 @@ const UNSURE = /\b(?:maybe|perhaps|probably|unsure|not sure|no idea|guess|don'?t
 /** Words that turn a level around ("not expert"). */
 const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
 const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
-const PIECES = /[.;,!?\n]+|\b(?:but|while|whereas|except|apart from)\b/;
+// A full stop ends a piece only when space or the end follows it: "Node.js", ".NET" and "8.1" keep theirs.
+const PIECES = /(?:[;,!?\n]|\.+(?=\s|$))+|\b(?:but|while|whereas|except|apart from)\b/;
 /** Places in the question's list ("the first", "the 2nd", "the last"), in the order the question named them. */
 const PLACES: ReadonlyArray<[number, RegExp]> = [
   [0, /\b(?:first|1st)\b(?: one)?/g],

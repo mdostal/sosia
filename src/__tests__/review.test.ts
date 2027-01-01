@@ -89,6 +89,35 @@ describe("grouping what waits", () => {
     for (const name of ["Node-JS", "Node JS"]) expect(back(home, `${name} intermediate, Rust entry`)).toMatchObject({ unclear: [], store: [{ name: "Node-JS", level: "intermediate" }, { name: "Rust", level: "entry" }] });
   });
 
+  it("keeps a full stop inside or at the front of a name: Node.js, .NET, 8.1", () => {
+    const home = twin();
+    for (const name of ["Node.js", "TypeScript", "Rust"]) say(home, `https://notes.example/${name}`, level(name));
+    const shown = back(home, "Node.js intermediate, TypeScript advanced. The rest basic.");
+    expect(shown).toMatchObject({ unclear: [] });
+    expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "intermediate", TypeScript: "advanced", Rust: "entry" });
+    for (const part of ["Node.js at intermediate level", "TypeScript at advanced level", "Rust at entry level"]) expect(shown.said).toContain(part);
+    expect(shown.said).not.toMatch(/Still waiting/);
+
+    const dotted = twin("mirror");
+    for (const name of [".NET", "Node.js", "Harbour Suite 8.1", "Rust"]) say(dotted, `https://notes.example/${name}`, level(name));
+    const two = back(dotted, ".NET entry. Node.js expert.");
+    expect(Object.fromEntries(two.store.map((item) => [item.name, item.level]))).toEqual({ ".NET": "entry", "Node.js": "expert" });
+    expect(two.said).toContain(".NET at entry level");
+    expect(two.said).toContain("Node.js at expert level");
+    const version = back(dotted, "Harbour Suite 8.1 advanced, Rust entry");
+    expect(Object.fromEntries(version.store.map((item) => [item.name, item.level]))).toEqual({ "Harbour Suite 8.1": "advanced", Rust: "entry" });
+    expect(version.said).toContain("Harbour Suite 8.1 at advanced level");
+  });
+
+  it("a sentence end with no space after it is never stored wrong", () => {
+    const home = twin();
+    for (const name of ["Rust", "Zig"]) say(home, `https://notes.example/${name}`, level(name));
+    const shown = back(home, "Rust entry.Zig expert");
+    expect(shown.store).toEqual([]);
+    expect(shown.unclear.map((item) => item.name).sort()).toEqual(["Rust", "Zig"]);
+    expect(shown.said).toBe("Nothing to store yet; everything keeps waiting.");
+  });
+
   it("does not take a name that two questions share for one of them", () => {
     const home = twin();
     for (const employer of ["Northwind", "Eastwind"]) say(home, `https://notes.example/${employer}`, { do: "fact", kind: "project", name: "Kiln rebuild", employer });
