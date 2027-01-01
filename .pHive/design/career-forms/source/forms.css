@@ -415,6 +415,7 @@
 
 /* ---- Small forms under a piece (Say where, These two are one, Certificate typed) ---- */
 .piece-head {
+  margin-top: 16px;
   background: var(--lift);
   border: 1px solid var(--edge);
   border-left: 4px solid var(--ink);

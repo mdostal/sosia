@@ -33,7 +33,7 @@
       claim: "Print orders at Hollowbrook Millwork (2022 to 2024)",
       detail: "Taken in at careful in pass 3",
       changedByOwner: true,
-      changedNote: "You changed its year to 2021–2024 on 31 December 2026.",
+      changedNote: "you changed its year to 2021–2024 on 31 December 2026.",
       sources: [
         { id: "s-3", title: "Hollowbrook shop notes 2023.txt", quote: "“Print orders cut turnaround from four days to two.”" },
         { id: "s-4", title: "CV 2024.pdf — page 1", quote: "“Built Print orders scheduling sheet for Hollowbrook Millwork.”" },
@@ -104,8 +104,7 @@
   };
 
   function icon(name) {
-    if (name === "tick") return '<svg class="ic" aria-hidden="true" viewBox="0 0 18 18"><path d="M3.5 9.5l3.5 3.5 7.5-8"/></svg>';
-    if (name === "auto") return '<svg class="ic" aria-hidden="true" viewBox="0 0 18 18"><path d="M4.5 9.5l3 3 6.5-7"/><circle cx="13.5" cy="13.5" r="2"/></svg>';
+    if (name === "auto") return '<svg class="mk-shape" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M1 1H15V15H1ZM3 3V13H8V3Z" fill="currentColor" fill-rule="evenodd" shape-rendering="crispEdges"/></svg>';
     if (name === "warn") return '<svg class="ic" aria-hidden="true" viewBox="0 0 18 18"><path d="M9 3.5v6.5M9 13.5v.5"/></svg>';
     return "";
   }

@@ -3,6 +3,7 @@
 - **Story:** `rt-38-brief-h-forms-judging-settings` (`PANT-4827`)
 - **Topic:** `career-forms` · **Rendition:** `v2`
 - **Downstream stories:** `rt-85` (Say where & These two are one), `rt-86` (Judging what was taken in), `rt-87` (Home & Settings as drawn), `rt-93` (Search by meaning), `rt-97` (Voice file & base model), `rt-99` (Forget turns voice off), `rt-103` (Certificate typed by the owner)
+- **Pictures:** 173 PNGs — all 43 states rendered at `1440` and `390` in both `light` and `dark` (`172` state PNGs + `v2.png` hero; `0` missing dark PNGs), listed in `.pHive/design/index.yaml`.
 - **Drawings:**
   - [settings.html](settings.html) — Settings five groups, Voice + base model (`Who thinks`), Search block (`This app`), old-address landing, Copy of GigRadar, Paired device
   - [home.html](home.html) — Home quiet line while Search by meaning is being built (absent once built)
@@ -31,9 +32,9 @@
 
 ### 1.2 Search block (`settings.html?group=app`) & Home quiet line (`home.html`) — drawn first (`rt-93`)
 - **Settings → `This app` → `Search`:**
-  - `on` (`?group=app&search=on`): search by meaning active alongside word search; `Rebuild` and `Turn search by meaning off`.
+  - `on` (`?group=app&search=on`): search by meaning active alongside word search (`8,400` pieces indexed, held papers out); `Turn search by meaning off`.
   - `building` (`?group=app&search=building`): live count `"Being built, 1,200 of 8,400."`, progress bar (`--twin-text` on `--lift`), reassures `"Search by words works meanwhile. Held papers and unread files stay out."`, `Turn search by meaning off`.
-  - `off` / `off-user` / `off-space` (`?group=app&search=off`): clearly explains why it is off (helper missing, turned off by owner, or low disk space) while word search stays on, with `Turn search by meaning on`.
+  - `off` / `off-user` / `off-space` (`?group=app&search=off`): clearly explains why it is off (helper stopped four times, turned off by owner, or low disk space) while word search stays on, with `Try again` (on error) or `Turn search by meaning on` (when turned off by owner).
 - **Home (`home.html`):**
   - `search=building`: one quiet single-line strip above the main cards (`"Search by meaning is being built (1,200 of 8,400). Search by words works meanwhile."` + `See Search in Settings`).
   - `search=on`: strip is completely absent (zero clutter once built).

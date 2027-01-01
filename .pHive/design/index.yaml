@@ -1454,7 +1454,7 @@ designs:
   brief_path: .pHive/design/career-forms/brief.md
   pieces: .pHive/design/career-forms/source/README.md
   drawings: [.pHive/design/career-forms/settings.html, .pHive/design/career-forms/home.html, .pHive/design/career-forms/forms.html, .pHive/design/career-forms/judge.html]
-  motion: [voice-file-check, judge-reasons, card-mark, card-later, note-saved, row-open, error]
+  motion: [voice-file-check, judge-reasons, card-throw, card-later, note-saved, row-open, error]
   rendition: v2
   selected_rendition: 2
   review: .pHive/audits/design-review/2026-12-31T212500/report.md
@@ -1471,9 +1471,13 @@ designs:
   - .pHive/design/career-forms/v2-base-fetching-1440-light.png
   - .pHive/design/career-forms/v2-base-fetching-390-dark.png
   - .pHive/design/career-forms/v2-base-fetching-390-light.png
+  - .pHive/design/career-forms/v2-base-stopped-1440-dark.png
   - .pHive/design/career-forms/v2-base-stopped-1440-light.png
+  - .pHive/design/career-forms/v2-base-stopped-390-dark.png
   - .pHive/design/career-forms/v2-base-stopped-390-light.png
+  - .pHive/design/career-forms/v2-base-wrong-1440-dark.png
   - .pHive/design/career-forms/v2-base-wrong-1440-light.png
+  - .pHive/design/career-forms/v2-base-wrong-390-dark.png
   - .pHive/design/career-forms/v2-base-wrong-390-light.png
   - .pHive/design/career-forms/v2-cert-empty-1440-dark.png
   - .pHive/design/career-forms/v2-cert-empty-1440-light.png
@@ -1483,9 +1487,13 @@ designs:
   - .pHive/design/career-forms/v2-cert-exists-1440-light.png
   - .pHive/design/career-forms/v2-cert-exists-390-dark.png
   - .pHive/design/career-forms/v2-cert-exists-390-light.png
+  - .pHive/design/career-forms/v2-cert-not-saved-1440-dark.png
   - .pHive/design/career-forms/v2-cert-not-saved-1440-light.png
+  - .pHive/design/career-forms/v2-cert-not-saved-390-dark.png
   - .pHive/design/career-forms/v2-cert-not-saved-390-light.png
+  - .pHive/design/career-forms/v2-cert-saved-1440-dark.png
   - .pHive/design/career-forms/v2-cert-saved-1440-light.png
+  - .pHive/design/career-forms/v2-cert-saved-390-dark.png
   - .pHive/design/career-forms/v2-cert-saved-390-light.png
   - .pHive/design/career-forms/v2-cert-year-only-1440-dark.png
   - .pHive/design/career-forms/v2-cert-year-only-1440-light.png
@@ -1495,23 +1503,33 @@ designs:
   - .pHive/design/career-forms/v2-home-search-building-1440-light.png
   - .pHive/design/career-forms/v2-home-search-building-390-dark.png
   - .pHive/design/career-forms/v2-home-search-building-390-light.png
+  - .pHive/design/career-forms/v2-home-search-on-1440-dark.png
   - .pHive/design/career-forms/v2-home-search-on-1440-light.png
+  - .pHive/design/career-forms/v2-home-search-on-390-dark.png
   - .pHive/design/career-forms/v2-home-search-on-390-light.png
+  - .pHive/design/career-forms/v2-join-choose-1440-dark.png
   - .pHive/design/career-forms/v2-join-choose-1440-light.png
+  - .pHive/design/career-forms/v2-join-choose-390-dark.png
   - .pHive/design/career-forms/v2-join-choose-390-light.png
   - .pHive/design/career-forms/v2-join-compare-1440-dark.png
   - .pHive/design/career-forms/v2-join-compare-1440-light.png
   - .pHive/design/career-forms/v2-join-compare-390-dark.png
   - .pHive/design/career-forms/v2-join-compare-390-light.png
+  - .pHive/design/career-forms/v2-join-joined-1440-dark.png
   - .pHive/design/career-forms/v2-join-joined-1440-light.png
+  - .pHive/design/career-forms/v2-join-joined-390-dark.png
   - .pHive/design/career-forms/v2-join-joined-390-light.png
+  - .pHive/design/career-forms/v2-join-not-joined-1440-dark.png
   - .pHive/design/career-forms/v2-join-not-joined-1440-light.png
+  - .pHive/design/career-forms/v2-join-not-joined-390-dark.png
   - .pHive/design/career-forms/v2-join-not-joined-390-light.png
   - .pHive/design/career-forms/v2-join-undo-refused-1440-dark.png
   - .pHive/design/career-forms/v2-join-undo-refused-1440-light.png
   - .pHive/design/career-forms/v2-join-undo-refused-390-dark.png
   - .pHive/design/career-forms/v2-join-undo-refused-390-light.png
+  - .pHive/design/career-forms/v2-join-undone-1440-dark.png
   - .pHive/design/career-forms/v2-join-undone-1440-light.png
+  - .pHive/design/career-forms/v2-join-undone-390-dark.png
   - .pHive/design/career-forms/v2-join-undone-390-light.png
   - .pHive/design/career-forms/v2-judge-changed-1440-dark.png
   - .pHive/design/career-forms/v2-judge-changed-1440-light.png
@@ -1525,7 +1543,9 @@ designs:
   - .pHive/design/career-forms/v2-judge-line-1440-light.png
   - .pHive/design/career-forms/v2-judge-line-390-dark.png
   - .pHive/design/career-forms/v2-judge-line-390-light.png
+  - .pHive/design/career-forms/v2-judge-not-saved-1440-dark.png
   - .pHive/design/career-forms/v2-judge-not-saved-1440-light.png
+  - .pHive/design/career-forms/v2-judge-not-saved-390-dark.png
   - .pHive/design/career-forms/v2-judge-not-saved-390-light.png
   - .pHive/design/career-forms/v2-judge-tally-1440-dark.png
   - .pHive/design/career-forms/v2-judge-tally-1440-light.png
@@ -1535,9 +1555,13 @@ designs:
   - .pHive/design/career-forms/v2-judge-wrong-1440-light.png
   - .pHive/design/career-forms/v2-judge-wrong-390-dark.png
   - .pHive/design/career-forms/v2-judge-wrong-390-light.png
+  - .pHive/design/career-forms/v2-say-where-many-1440-dark.png
   - .pHive/design/career-forms/v2-say-where-many-1440-light.png
+  - .pHive/design/career-forms/v2-say-where-many-390-dark.png
   - .pHive/design/career-forms/v2-say-where-many-390-light.png
+  - .pHive/design/career-forms/v2-say-where-not-saved-1440-dark.png
   - .pHive/design/career-forms/v2-say-where-not-saved-1440-light.png
+  - .pHive/design/career-forms/v2-say-where-not-saved-390-dark.png
   - .pHive/design/career-forms/v2-say-where-not-saved-390-light.png
   - .pHive/design/career-forms/v2-say-where-open-1440-dark.png
   - .pHive/design/career-forms/v2-say-where-open-1440-light.png
@@ -1547,7 +1571,9 @@ designs:
   - .pHive/design/career-forms/v2-say-where-saved-1440-light.png
   - .pHive/design/career-forms/v2-say-where-saved-390-dark.png
   - .pHive/design/career-forms/v2-say-where-saved-390-light.png
+  - .pHive/design/career-forms/v2-say-where-undone-1440-dark.png
   - .pHive/design/career-forms/v2-say-where-undone-1440-light.png
+  - .pHive/design/career-forms/v2-say-where-undone-390-dark.png
   - .pHive/design/career-forms/v2-say-where-undone-390-light.png
   - .pHive/design/career-forms/v2-search-building-1440-dark.png
   - .pHive/design/career-forms/v2-search-building-1440-light.png
@@ -1577,13 +1603,21 @@ designs:
   - .pHive/design/career-forms/v2-settings-paired-1440-light.png
   - .pHive/design/career-forms/v2-settings-paired-390-dark.png
   - .pHive/design/career-forms/v2-settings-paired-390-light.png
+  - .pHive/design/career-forms/v2-settings-records-1440-dark.png
   - .pHive/design/career-forms/v2-settings-records-1440-light.png
+  - .pHive/design/career-forms/v2-settings-records-390-dark.png
   - .pHive/design/career-forms/v2-settings-records-390-light.png
+  - .pHive/design/career-forms/v2-settings-see-1440-dark.png
   - .pHive/design/career-forms/v2-settings-see-1440-light.png
+  - .pHive/design/career-forms/v2-settings-see-390-dark.png
   - .pHive/design/career-forms/v2-settings-see-390-light.png
+  - .pHive/design/career-forms/v2-settings-you-1440-dark.png
   - .pHive/design/career-forms/v2-settings-you-1440-light.png
+  - .pHive/design/career-forms/v2-settings-you-390-dark.png
   - .pHive/design/career-forms/v2-settings-you-390-light.png
+  - .pHive/design/career-forms/v2-voice-checking-1440-dark.png
   - .pHive/design/career-forms/v2-voice-checking-1440-light.png
+  - .pHive/design/career-forms/v2-voice-checking-390-dark.png
   - .pHive/design/career-forms/v2-voice-checking-390-light.png
   - .pHive/design/career-forms/v2-voice-forgotten-1440-dark.png
   - .pHive/design/career-forms/v2-voice-forgotten-1440-light.png

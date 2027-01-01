@@ -145,89 +145,82 @@ const inspect = async (page, what, { small = false, forced = false } = {}) => {
 };
 
 // Every required surface and state from rt-38 + rt-85/86/87/93/97/99/103.
-// full: true captures 1440 + 390 in both light & dark; others capture 1440 + 390 in light (and are axe-checked in dark too).
+// All 43 states capture 1440 and 390 in both light and dark (172 state PNGs + 1 hero v2.png = 173 PNGs).
 const STATES = {
   // Voice in Who thinks (rt-97, rt-99)
-  "voice-none": { url: "settings.html?group=who&voice=none&base=ready", full: true },
-  "voice-checking": { url: "settings.html?group=who&voice=checking&base=ready", full: false },
-  "voice-refused": { url: "settings.html?group=who&voice=refused&base=ready", full: true },
-  "voice-in-use": { url: "settings.html?group=who&voice=in-use&base=ready", full: true },
-  "voice-forgotten": { url: "settings.html?group=who&voice=forgotten&base=ready", full: true },
+  "voice-none": "settings.html?group=who&voice=none&base=ready",
+  "voice-checking": "settings.html?group=who&voice=checking&base=ready",
+  "voice-refused": "settings.html?group=who&voice=refused&base=ready",
+  "voice-in-use": "settings.html?group=who&voice=in-use&base=ready",
+  "voice-forgotten": "settings.html?group=who&voice=forgotten&base=ready",
 
   // Base model inside Who thinks (rt-97)
-  "base-absent": { url: "settings.html?group=who&voice=none&base=absent", full: true },
-  "base-fetching": { url: "settings.html?group=who&voice=none&base=fetching", full: true },
-  "base-stopped": { url: "settings.html?group=who&voice=none&base=stopped", full: false },
-  "base-wrong": { url: "settings.html?group=who&voice=none&base=wrong", full: false },
+  "base-absent": "settings.html?group=who&voice=none&base=absent",
+  "base-fetching": "settings.html?group=who&voice=none&base=fetching",
+  "base-stopped": "settings.html?group=who&voice=none&base=stopped",
+  "base-wrong": "settings.html?group=who&voice=none&base=wrong",
 
   // Search block in Settings + Home quiet line (rt-93)
-  "search-on": { url: "settings.html?group=app&search=on", full: true },
-  "search-building": { url: "settings.html?group=app&search=building", full: true },
-  "search-off": { url: "settings.html?group=app&search=off", full: true },
-  "home-search-building": { url: "home.html?search=building", full: true },
-  "home-search-on": { url: "home.html?search=on", full: false },
+  "search-on": "settings.html?group=app&search=on",
+  "search-building": "settings.html?group=app&search=building",
+  "search-off": "settings.html?group=app&search=off",
+  "home-search-building": "home.html?search=building",
+  "home-search-on": "home.html?search=on",
 
   // Settings five groups, mobile menu, old address, Copy of GigRadar, Paired device (rt-87)
-  "settings-you": { url: "settings.html?group=you", full: false },
-  "settings-see": { url: "settings.html?group=see", full: false },
-  "settings-records": { url: "settings.html?group=records", full: false },
-  "settings-menu": { url: "settings.html", full: true },
-  "settings-old-address": { url: "settings.html#neighbours", full: true },
-  "settings-copy": { url: "settings.html?group=records&mode=copy", full: true },
-  "settings-paired": { url: "settings.html?group=see&mode=paired", full: true },
+  "settings-you": "settings.html?group=you",
+  "settings-see": "settings.html?group=see",
+  "settings-records": "settings.html?group=records",
+  "settings-menu": "settings.html",
+  "settings-old-address": "settings.html#neighbours",
+  "settings-copy": "settings.html?group=records&mode=copy",
+  "settings-paired": "settings.html?group=see&mode=paired",
 
   // Small forms under a piece: Say where (rt-85)
-  "say-where-open": { url: "forms.html?form=say-where&state=open", full: true },
-  "say-where-many": { url: "forms.html?form=say-where&state=open-many", full: false },
-  "say-where-saved": { url: "forms.html?form=say-where&state=saved", full: true },
-  "say-where-not-saved": { url: "forms.html?form=say-where&state=not-saved", full: false },
-  "say-where-undone": { url: "forms.html?form=say-where&state=undone", full: false },
+  "say-where-open": "forms.html?form=say-where&state=open",
+  "say-where-many": "forms.html?form=say-where&state=open-many",
+  "say-where-saved": "forms.html?form=say-where&state=saved",
+  "say-where-not-saved": "forms.html?form=say-where&state=not-saved",
+  "say-where-undone": "forms.html?form=say-where&state=undone",
 
   // Small forms under a piece: These two are one (rt-85)
-  "join-choose": { url: "forms.html?form=join&state=choose", full: false },
-  "join-compare": { url: "forms.html?form=join&state=compare", full: true },
-  "join-joined": { url: "forms.html?form=join&state=joined", full: false },
-  "join-not-joined": { url: "forms.html?form=join&state=not-joined", full: false },
-  "join-undone": { url: "forms.html?form=join&state=undone", full: false },
-  "join-undo-refused": { url: "forms.html?form=join&state=undo-refused", full: true },
+  "join-choose": "forms.html?form=join&state=choose",
+  "join-compare": "forms.html?form=join&state=compare",
+  "join-joined": "forms.html?form=join&state=joined",
+  "join-not-joined": "forms.html?form=join&state=not-joined",
+  "join-undone": "forms.html?form=join&state=undone",
+  "join-undo-refused": "forms.html?form=join&state=undo-refused",
 
   // Small forms under a piece: Certificate typed by the owner (rt-103)
-  "cert-empty": { url: "forms.html?form=cert&state=empty", full: true },
-  "cert-year-only": { url: "forms.html?form=cert&state=year-only", full: true },
-  "cert-saved": { url: "forms.html?form=cert&state=saved", full: false },
-  "cert-exists": { url: "forms.html?form=cert&state=exists", full: true },
-  "cert-not-saved": { url: "forms.html?form=cert&state=not-saved", full: false },
+  "cert-empty": "forms.html?form=cert&state=empty",
+  "cert-year-only": "forms.html?form=cert&state=year-only",
+  "cert-saved": "forms.html?form=cert&state=saved",
+  "cert-exists": "forms.html?form=cert&state=exists",
+  "cert-not-saved": "forms.html?form=cert&state=not-saved",
 
   // Judging what was taken in (rt-86)
-  "judge-line": { url: "judge.html?state=line", full: true },
-  "judge-wrong": { url: "judge.html?state=wrong", full: true },
-  "judge-tally": { url: "judge.html?state=tally", full: true },
-  "judge-few": { url: "judge.html?state=few", full: true },
-  "judge-changed": { url: "judge.html?state=changed", full: true },
-  "judge-not-saved": { url: "judge.html?state=not-saved", full: false },
+  "judge-line": "judge.html?state=line",
+  "judge-wrong": "judge.html?state=wrong",
+  "judge-tally": "judge.html?state=tally",
+  "judge-few": "judge.html?state=few",
+  "judge-changed": "judge.html?state=changed",
+  "judge-not-saved": "judge.html?state=not-saved",
 };
 
 if (!only || only === "pictures") {
   const jobs = [];
-  for (const [slug, cfg] of Object.entries(STATES)) {
-    const schemes = cfg.full ? ["light", "dark"] : ["light"];
+  for (const [slug, url] of Object.entries(STATES)) {
     for (const width of [1440, 390]) {
-      for (const scheme of schemes) {
-        jobs.push({ slug, url: cfg.url, width, scheme, shoot: true });
+      for (const scheme of ["light", "dark"]) {
+        jobs.push({ slug, url, width, scheme });
       }
-    }
-    if (!cfg.full) {
-      // Still axe + layout check in dark mode at 1440 without saving redundant PNGs
-      jobs.push({ slug, url: cfg.url, width: 1440, scheme: "dark", shoot: false });
     }
   }
 
-  await pool(jobs, async ({ slug, url, width, scheme, shoot }) => {
+  await pool(jobs, async ({ slug, url, width, scheme }) => {
     const page = await open(url, { width, colorScheme: scheme });
     await inspect(page, `${slug} ${width} ${scheme}`, { small: width < 1100 });
-    if (shoot) {
-      await page.screenshot({ path: path.join(here, `${V}-${slug}-${width}-${scheme}.png`), fullPage: true });
-    }
+    await page.screenshot({ path: path.join(here, `${V}-${slug}-${width}-${scheme}.png`), fullPage: true });
     await page.context().close();
   });
 
