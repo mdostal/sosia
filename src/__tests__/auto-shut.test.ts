@@ -65,7 +65,19 @@ it("still says what a pass would do, reads the setting as off even if stored on,
   try {
     expect(autoSettings(db)).toEqual({ enabled: false, level: "careful" });
     expect(lookAuto(db)).toEqual(look);
-    expect(autoLog(db)).toEqual({ enabled: false, level: "careful", open: false, passes: [], lines: [], next: null });
+    expect(autoLog(db)).toEqual({
+      enabled: false,
+      level: "careful",
+      open: false,
+      passes: [],
+      lines: [],
+      next: null,
+      disputedCount: 0,
+      totalLines: 0,
+      totalInUse: 0,
+      totalPasses: 0,
+      offSince: null,
+    });
   } finally {
     db.close();
   }

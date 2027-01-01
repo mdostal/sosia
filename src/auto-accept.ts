@@ -24,7 +24,13 @@ import type {
   LeftOutWhy,
   UndoProgress,
 } from "../web/src/api/passes.ts";
-import type { QuestionKind } from "./card-questions.ts";
+import {
+  addTitleClaimTuple,
+  employerCore,
+  pairHasTitleRelation,
+  type QuestionKind,
+  type TitleClaimTuple,
+} from "./card-questions.ts";
 import {
   type AutoCandidate,
   type AutoFactCandidate,
@@ -58,6 +64,7 @@ import {
   nextSeq,
   prepareUndoTakenIn,
   programOf,
+  saidFreely,
   type SuggestionRow,
   takeInIn,
   takeInTieIn,
@@ -2115,8 +2122,19 @@ function parsePress(press: string): { token: string; count: number; acceptIds: n
   return { token, count, acceptIds, keptIds };
 }
 
+interface OverviewLookupCache {
+  facts: FactIdentities;
+  edges: ReadonlyMap<number, { from_id: number; to_id: number; from_name: string; to_name: string }>;
+  empEdgesByFrom: ReadonlyMap<number, readonly number[]>;
+}
+
 /** Employer node ids that a node stands at (itself if employer, via employer edges, or via suggestionEmployer). */
-function employerIdsOfNode(db: DatabaseSync, nodeId: number, facts: FactIdentities): Set<number> {
+function employerIdsOfNode(
+  db: DatabaseSync,
+  nodeId: number,
+  facts: FactIdentities,
+  empEdgesByFrom?: ReadonlyMap<number, readonly number[]>,
+): Set<number> {
   const out = new Set<number>();
   const entries = facts.byId.get(nodeId);
   if (entries?.length) {
@@ -2134,27 +2152,38 @@ function employerIdsOfNode(db: DatabaseSync, nodeId: number, facts: FactIdentiti
       if (mapped?.startsWith("node:")) out.add(Number(mapped.slice(5)));
     }
   }
-  for (const edge of db.prepare(
-    "SELECT e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('role_at', 'part_of', 'client_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL",
-  ).all(nodeId) as Array<{ to_id: number }>) {
-    out.add(Number(edge.to_id));
+  if (empEdgesByFrom) {
+    for (const toId of empEdgesByFrom.get(nodeId) ?? []) out.add(toId);
+  } else {
+    for (const edge of db.prepare(
+      "SELECT e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('role_at', 'part_of', 'client_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL",
+    ).all(nodeId) as Array<{ to_id: number }>) {
+      out.add(Number(edge.to_id));
+    }
   }
   return out;
 }
 
 /** Employer node ids that an auto_accepts target (`node:<id>` or `edge:<id>`) stands at. */
-function employerIdsOfTarget(db: DatabaseSync, target: string, facts: FactIdentities): Set<number> {
+function employerIdsOfTarget(
+  db: DatabaseSync,
+  target: string,
+  facts: FactIdentities,
+  cache?: OverviewLookupCache,
+): Set<number> {
   if (target.startsWith("node:")) {
     const id = Number(target.slice(5));
-    return Number.isSafeInteger(id) ? employerIdsOfNode(db, id, facts) : new Set();
+    return Number.isSafeInteger(id) ? employerIdsOfNode(db, id, facts, cache?.empEdgesByFrom) : new Set();
   }
   if (target.startsWith("edge:")) {
     const edgeId = Number(target.slice(5));
     if (!Number.isSafeInteger(edgeId)) return new Set();
-    const edge = db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(edgeId) as { from_id: number; to_id: number } | undefined;
+    const edge =
+      cache?.edges.get(edgeId) ??
+      (db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(edgeId) as { from_id: number; to_id: number } | undefined);
     if (!edge) return new Set();
-    const out = employerIdsOfNode(db, Number(edge.from_id), facts);
-    for (const id of employerIdsOfNode(db, Number(edge.to_id), facts)) out.add(id);
+    const out = employerIdsOfNode(db, Number(edge.from_id), facts, cache?.empEdgesByFrom);
+    for (const id of employerIdsOfNode(db, Number(edge.to_id), facts, cache?.empEdgesByFrom)) out.add(id);
     return out;
   }
   return new Set();
@@ -2701,7 +2730,7 @@ function unheldUndoneChange(db: DatabaseSync, holds: Holds, acceptId: number): C
 export function nameOfAccept(
   db: DatabaseSync,
   row: { id: number; target: string; state?: "active" | "undone" },
-  ctx?: { holds?: Holds; states?: ReturnType<typeof statesFor> },
+  ctx?: { holds?: Holds; states?: ReturnType<typeof statesFor>; cache?: OverviewLookupCache },
 ): string | null {
   const state =
     row.state ??
@@ -2713,16 +2742,21 @@ export function nameOfAccept(
     if (row.target.startsWith("node:")) {
       const nodeId = Number(row.target.slice(5));
       if (!Number.isSafeInteger(nodeId)) return null;
-      const node = db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(nodeId) as { name: string } | undefined;
-      if (!node || states({ nodeId }).state === "held") return null;
-      return node.name;
+      const cachedName = ctx?.cache?.facts.byId.get(nodeId)?.[0]?.row.name;
+      const nodeName =
+        cachedName ??
+        (db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(nodeId) as { name: string } | undefined)?.name;
+      if (!nodeName || states({ nodeId }).state === "held") return null;
+      return nodeName;
     }
     if (row.target.startsWith("edge:")) {
       const edgeId = Number(row.target.slice(5));
       if (!Number.isSafeInteger(edgeId)) return null;
-      const edge = db.prepare(
-        "SELECT e.from_id, e.to_id, f.name AS from_name, t.name AS to_name FROM career_edges e JOIN career_nodes f ON f.id = e.from_id JOIN career_nodes t ON t.id = e.to_id WHERE e.id = ?",
-      ).get(edgeId) as { from_id: number; to_id: number; from_name: string; to_name: string } | undefined;
+      const edge =
+        ctx?.cache?.edges.get(edgeId) ??
+        (db.prepare(
+          "SELECT e.from_id, e.to_id, f.name AS from_name, t.name AS to_name FROM career_edges e JOIN career_nodes f ON f.id = e.from_id JOIN career_nodes t ON t.id = e.to_id WHERE e.id = ?",
+        ).get(edgeId) as { from_id: number; to_id: number; from_name: string; to_name: string } | undefined);
       if (!edge) return null;
       if (
         states({ edgeId }).state === "held" ||
@@ -2738,38 +2772,49 @@ export function nameOfAccept(
   return first.do === "tie" ? `${first.name} — ${first.to.name}` : first.name;
 }
 
-function resolveVisibleEmployer(rawName: string, states: ReturnType<typeof statesFor>, facts: FactIdentities): string | null {
+interface EmployerLookup {
+  employer: string | null;
+  employerHeld: boolean;
+}
+
+function resolveVisibleEmployer(rawName: string, states: ReturnType<typeof statesFor>, facts: FactIdentities): EmployerLookup {
   const mapped = facts.employerKeys.get(careerNodeKey("employer", rawName));
   if (mapped?.startsWith("node:")) {
     const empId = Number(mapped.slice(5));
     const empState = Number.isSafeInteger(empId) ? states({ nodeId: empId }).state : "denied";
     const empName = Number.isSafeInteger(empId) ? facts.byId.get(empId)?.[0]?.row.name ?? null : null;
     if (empState === "held" || empState === "denied") {
-      if (!empName || careerNodeKey("employer", rawName) === careerNodeKey("employer", empName)) return null;
-      return rawName;
+      if (!empName || careerNodeKey("employer", rawName) === careerNodeKey("employer", empName)) {
+        return { employer: null, employerHeld: empState === "held" };
+      }
+      return { employer: rawName, employerHeld: false };
     }
-    return empName ?? rawName;
+    return { employer: empName ?? rawName, employerHeld: false };
   }
-  return rawName;
+  return { employer: rawName, employerHeld: false };
 }
 
-function employerOfNode(nodeId: number, states: ReturnType<typeof statesFor>, facts: FactIdentities): string | null {
+function employerOfNode(nodeId: number, states: ReturnType<typeof statesFor>, facts: FactIdentities): EmployerLookup {
   const entry = facts.byId.get(nodeId)?.[0];
-  if (!entry) return null;
+  if (!entry) return { employer: null, employerHeld: false };
   if (entry.row.kind === "employer") {
     const st = states({ nodeId }).state;
-    return st !== "held" && st !== "denied" ? entry.row.name : null;
+    return st !== "held" && st !== "denied"
+      ? { employer: entry.row.name, employerHeld: false }
+      : { employer: null, employerHeld: st === "held" };
   }
   const attrs = parseNodeAttrs(entry.row.attributes);
   const suggestionEmployer = typeof attrs.suggestionEmployer === "string" ? attrs.suggestionEmployer : null;
-  const resolveEmpId = (empId: number): string | null => {
+  const resolveEmpId = (empId: number): EmployerLookup => {
     const empState = Number.isSafeInteger(empId) ? states({ nodeId: empId }).state : "denied";
     const empName = Number.isSafeInteger(empId) ? facts.byId.get(empId)?.[0]?.row.name ?? null : null;
     if (empState === "held" || empState === "denied") {
-      if (!suggestionEmployer || !empName) return null;
-      return careerNodeKey("employer", suggestionEmployer) === careerNodeKey("employer", empName) ? null : suggestionEmployer;
+      if (!suggestionEmployer || !empName) return { employer: null, employerHeld: empState === "held" };
+      return careerNodeKey("employer", suggestionEmployer) === careerNodeKey("employer", empName)
+        ? { employer: null, employerHeld: empState === "held" }
+        : { employer: suggestionEmployer, employerHeld: false };
     }
-    return empName;
+    return { employer: empName, employerHeld: false };
   };
   const key = entry.identity.employer;
   if (key?.startsWith("node:")) {
@@ -2779,7 +2824,7 @@ function employerOfNode(nodeId: number, states: ReturnType<typeof statesFor>, fa
     return resolveEmpId(attrs.suggestionEmployerId);
   }
   const raw = suggestionEmployer ?? employerOf(nodeId, facts);
-  return raw ? resolveVisibleEmployer(raw, states, facts) : null;
+  return raw ? resolveVisibleEmployer(raw, states, facts) : { employer: null, employerHeld: false };
 }
 
 function employerOfAccept(
@@ -2788,22 +2833,30 @@ function employerOfAccept(
   holds: Holds,
   states: ReturnType<typeof statesFor>,
   facts: FactIdentities,
-): string | null {
-  if (row.line_kind === "employer") return null;
+  cache?: OverviewLookupCache,
+): EmployerLookup {
+  if (row.line_kind === "employer") return { employer: null, employerHeld: false };
   if (row.state !== "undone") {
     if (row.target.startsWith("node:")) {
       return employerOfNode(Number(row.target.slice(5)), states, facts);
     }
     if (row.target.startsWith("edge:")) {
       const edgeId = Number(row.target.slice(5));
-      const edge = db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(edgeId) as { from_id: number; to_id: number } | undefined;
-      if (!edge) return null;
-      return employerOfNode(Number(edge.from_id), states, facts) ?? employerOfNode(Number(edge.to_id), states, facts);
+      const edge =
+        cache?.edges.get(edgeId) ??
+        (db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(edgeId) as { from_id: number; to_id: number } | undefined);
+      if (!edge) return { employer: null, employerHeld: false };
+      const fromRes = employerOfNode(Number(edge.from_id), states, facts);
+      const toRes = employerOfNode(Number(edge.to_id), states, facts);
+      return {
+        employer: fromRes.employer ?? toRes.employer,
+        employerHeld: fromRes.employerHeld || toRes.employerHeld,
+      };
     }
-    return null;
+    return { employer: null, employerHeld: false };
   }
   const first = unheldUndoneChange(db, holds, row.id);
-  if (!first) return null;
+  if (!first) return { employer: null, employerHeld: false };
   const raw =
     first.do === "tie"
       ? first.to.kind === "employer"
@@ -2812,7 +2865,7 @@ function employerOfAccept(
       : first.do === "fact"
         ? first.employer ?? null
         : null;
-  return raw ? resolveVisibleEmployer(raw, states, facts) : null;
+  return raw ? resolveVisibleEmployer(raw, states, facts) : { employer: null, employerHeld: false };
 }
 
 const NO_EMPLOYER = "No employer named";
@@ -2866,6 +2919,7 @@ function jobOfAccept(
   employer: string | null,
   states: ReturnType<typeof statesFor>,
   facts: FactIdentities,
+  cache?: OverviewLookupCache,
 ): ResolvedJob {
   if (name === null) {
     return { jobId: null, jobName: NO_EMPLOYER, jobKey: `p${row.pass_id}:none` };
@@ -2902,7 +2956,7 @@ function jobOfAccept(
   let jobId: number | null = null;
   const wantKey = careerNodeKey("employer", employer);
   if (row.state !== "undone") {
-    const empIds = employerIdsOfTarget(db, row.target, facts);
+    const empIds = employerIdsOfTarget(db, row.target, facts, cache);
     for (const id of empIds) {
       if (!visibleEmpId(id)) continue;
       const empName = facts.byId.get(id)?.[0]?.row.name;
@@ -2935,6 +2989,7 @@ function sourcesOfAccept(
   aside: ReadonlySet<number>,
   docNames: Map<number, string>,
   epCache: { byId: Map<number, string>; byExt: Map<string, { id: number; title: string }> },
+  hidePassages = false,
 ): AutoLogSource[] {
   const raw: Array<{ source: string; passage: string; place: string | null; evId?: number }> = [];
   let hasEvidenceRows = false;
@@ -2947,7 +3002,7 @@ function sourcesOfAccept(
       if (ev.stance === "denies") continue;
       const evId = Number(ev.id);
       if (aside.has(evId) || /^sosia:(?:suggestion|fact)\//.test(ev.source) || evHolds({ id: evId, source: ev.source }) !== null) continue;
-      raw.push({ source: ev.source, passage: ev.passage, place: null, evId });
+      raw.push({ source: ev.source, passage: hidePassages ? "" : ev.passage, place: null, evId });
     }
   }
   if (!raw.length && (row.state === "undone" || !hasEvidenceRows)) {
@@ -2959,10 +3014,10 @@ function sourcesOfAccept(
       if (listed.length) {
         for (const item of listed) {
           if (/^sosia:(?:suggestion|fact)\//.test(item.source) || holds(item.source) !== null) continue;
-          raw.push({ source: item.source, passage: item.passage ?? sug.passage, place: item.place ?? sug.place });
+          raw.push({ source: item.source, passage: hidePassages ? "" : (item.passage ?? sug.passage), place: item.place ?? sug.place });
         }
       } else if (!/^sosia:(?:suggestion|fact)\//.test(sug.from_source) && holds(sug.from_source) === null) {
-        raw.push({ source: sug.from_source, passage: sug.passage, place: sug.place });
+        raw.push({ source: sug.from_source, passage: hidePassages ? "" : sug.passage, place: sug.place });
       }
     }
   }
@@ -3019,10 +3074,253 @@ function sourcesOfAccept(
   return out;
 }
 
-function countDisputedWaiting(db: DatabaseSync, holds: Holds): number {
+/**
+ * Fast exact proof that zero waiting lines can be disputed (against or blocking open question)
+ * on large queues (> 500 waiting rows), avoiding a full 30k-row `waitingForAuto()` rebuild on every GET /api/auto.
+ * Returns true only when it is mathematically guaranteed that `countDisputedWaiting` is 0.
+ */
+function canHaveDisputedWaiting(db: DatabaseSync, holds: Holds, facts: FactIdentities): boolean {
+  const ASCII_ONLY = /^[\x00-\x7f]*$/;
+  const hasWaitingMatchForName = (name: string): boolean => {
+    if (!ASCII_ONLY.test(name)) return true;
+    const tokens = keyTokens(foldText(name)).filter((t) => t.length >= 3);
+    if (!tokens.length) return true;
+    tokens.sort((a, b) => b.length - a.length);
+    const probe = tokens[0]!.replace(/[%_\\]/g, "\\$&");
+    return Boolean(
+      db
+        .prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND lower(what) LIKE ? ESCAPE '\\' LIMIT 1")
+        .get(`%${probe}%`),
+    );
+  };
+
+  // 1a. Any waiting denial can make `line.against` or `source_no` true.
+  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND what LIKE '%denies%' LIMIT 1").get()) return true;
+
+  // 1b. Any live unheld filed denial whose target could match a waiting suggestion.
+  const deniedEmployerNodeIds = new Set<number>();
+  if (hasTable(db, "career_evidence")) {
+    const evDenials = db
+      .prepare("SELECT id, target, source, source_kind FROM career_evidence WHERE stance = 'denies'")
+      .all() as Array<{ id: number; target: string; source: string; source_kind: string }>;
+    if (evDenials.length > 0) {
+      const evHolds = evidenceHolds(db, holds);
+      const aside = evidenceSetAside(db);
+      let checkedTie: boolean | null = null;
+      for (const ev of evDenials) {
+        if (aside.has(Number(ev.id)) || evHolds({ id: Number(ev.id), source: ev.source }) !== null) continue;
+        if (ev.target.startsWith("edge:")) {
+          if (checkedTie === null) {
+            checkedTie = Boolean(db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND what LIKE '%tie%' LIMIT 1").get());
+          }
+          if (checkedTie) return true;
+          continue;
+        }
+        if (ev.target.startsWith("node:")) {
+          const nodeId = Number(ev.target.slice(5));
+          const row = facts.byId.get(nodeId)?.[0]?.row;
+          if (!row || row.invalidated_at) continue;
+          if (row.kind === "employer") {
+            deniedEmployerNodeIds.add(nodeId);
+            continue;
+          }
+          if (hasWaitingMatchForName(row.name)) return true;
+          continue;
+        }
+        return true;
+      }
+    }
+  }
+
+  // 1c. Any refused suggestion (`state = 'no'`) that could match a waiting suggestion.
+  const refusedCount = Number(
+    (db.prepare("SELECT count(*) AS n FROM suggestions WHERE state = 'no'").get() as { n: number } | undefined)?.n ?? 0,
+  );
+  if (refusedCount > 50) return true;
+  if (refusedCount > 0) {
+    const refusedRows = db.prepare("SELECT what FROM suggestions WHERE state = 'no'").all() as Array<{ what: string }>;
+    for (const r of refusedRows) {
+      let ch: Change;
+      try {
+        ch = JSON.parse(r.what) as Change;
+      } catch {
+        return true;
+      }
+      if (ch.do === "fact") {
+        if (hasWaitingMatchForName(ch.name)) return true;
+      } else if (ch.do === "tie") {
+        if (hasWaitingMatchForName(ch.name) || hasWaitingMatchForName(ch.to.name)) return true;
+      } else {
+        return true;
+      }
+    }
+  }
+
+  // 2. Any waiting certification could trigger a `version` conflict.
+  if (db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND what LIKE '%certification%' LIMIT 1").get()) return true;
+
+  // 3. `which_stay` requires >= 2 active stays of the same (kind, key) on file AND a waiting tie.
+  const stayCounts = new Map<string, number>();
+  let hasDuplicateStay = false;
+  for (const entries of facts.byId.values()) {
+    const row = entries[0]?.row;
+    if (!row || row.invalidated_at || row.kind === "employer") continue;
+    const baseKey = row.kind === "certification" ? certificateNameKey(row.name) : careerNodeKey(row.kind, row.name);
+    const k = `${row.kind}|${baseKey}`;
+    const nextCount = (stayCounts.get(k) ?? 0) + 1;
+    stayCounts.set(k, nextCount);
+    if (nextCount >= 2) {
+      hasDuplicateStay = true;
+      break;
+    }
+    if (row.kind === "role") {
+      const glued = splitGluedRole(row.name);
+      if (glued) {
+        const gk = `role|${careerNodeKey("role", glued.title)}`;
+        const gNext = (stayCounts.get(gk) ?? 0) + 1;
+        stayCounts.set(gk, gNext);
+        if (gNext >= 2) {
+          hasDuplicateStay = true;
+          break;
+        }
+      }
+    }
+  }
+  if (hasDuplicateStay && db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' AND what LIKE '%tie%' LIMIT 1").get()) {
+    return true;
+  }
+
+  // 4. Collect waiting role rows once (used for both glued employer names and `one_or_two`).
+  const roleRows = db
+    .prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND what LIKE '%role%'")
+    .all() as unknown as SuggestionRow[];
+
+  // 5. `employer_spelling` requires >= 2 distinct canonical employer keys sharing an `employerCore`.
+  //    Also check if any waiting suggestion references a denied employer node (including via alias).
+  const coreToKeys = new Map<string, Set<string>>();
+  const addEmployerName = (raw: string | null | undefined, fromWaiting: boolean): boolean => {
+    if (!raw || !raw.trim()) return false;
+    const norm = careerNodeKey("employer", raw);
+    const resolved = facts.employerKeys.get(norm) ?? norm;
+    if (fromWaiting && resolved.startsWith("node:") && deniedEmployerNodeIds.has(Number(resolved.slice(5)))) {
+      return true;
+    }
+    const canonicalLabel = resolved.startsWith("node:")
+      ? (facts.byId.get(Number(resolved.slice(5)))?.[0]?.row.name ?? raw)
+      : raw;
+    const canonicalKey = careerNodeKey("employer", canonicalLabel);
+    const core = employerCore(canonicalLabel);
+    if (!core) return false;
+    let set = coreToKeys.get(core);
+    if (!set) coreToKeys.set(core, (set = new Set()));
+    set.add(canonicalKey);
+    return set.size >= 2;
+  };
+  for (const entries of facts.byId.values()) {
+    const row = entries[0]?.row;
+    if (row && !row.invalidated_at && row.kind === "employer" && addEmployerName(row.name, false)) return true;
+  }
+  const empSqlRows = db
+    .prepare(
+      `SELECT DISTINCT
+         CASE
+           WHEN json_extract(what, '$.kind') = 'employer' THEN json_extract(what, '$.name')
+           WHEN json_extract(what, '$.do') = 'tie' AND json_extract(what, '$.to.kind') = 'employer' THEN json_extract(what, '$.to.name')
+           WHEN json_extract(what, '$.do') = 'tie' THEN COALESCE(json_extract(what, '$.to.employer'), json_extract(what, '$.employer'))
+           ELSE json_extract(what, '$.employer')
+         END AS emp
+       FROM suggestions
+       WHERE state = 'waiting'`,
+    )
+    .all() as Array<{ emp: string | null }>;
+  for (const r of empSqlRows) {
+    if (addEmployerName(r.emp, true)) return true;
+  }
+
+  // 6. `one_or_two` requires two overlapping role titles at the same employer with `titleRelation === "one_or_two"`.
+  if (roleRows.length > 0) {
+    const sourceKey = sourceKeyOf(db);
+    const evHolds = evidenceHolds(db, holds);
+    const aside = evidenceSetAside(db);
+    const tuplesByEmp = new Map<string, Map<string, TitleClaimTuple>>();
+    const empKeyOf = (empName: string): string => {
+      const k = careerNodeKey("employer", empName);
+      return facts.employerKeys.get(k) ?? k;
+    };
+    const addRoleClaim = (empKey: string, title: string, source: string, from: string | null, to: string | null) => {
+      let map = tuplesByEmp.get(empKey);
+      if (!map) tuplesByEmp.set(empKey, (map = new Map()));
+      addTitleClaimTuple(map, title, source, from, to);
+    };
+    for (const row of roleRows) {
+      const free = saidFreely(row, holds);
+      if (!free || free.change.do !== "fact" || free.change.kind !== "role") continue;
+      const glued = !free.change.employer ? splitGluedRole(free.change.name) : null;
+      const empName = free.change.employer ?? glued?.employer ?? null;
+      if (glued?.employer && addEmployerName(glued.employer, true)) return true;
+      const empKey = empName ? empKeyOf(empName) : "";
+      const title = glued ? glued.title : free.change.name;
+      for (const s of free.sources) {
+        addRoleClaim(empKey, title, sourceKey(s.source), free.change.from ?? null, free.change.to ?? null);
+      }
+    }
+    const evStmt = hasTable(db, "career_evidence")
+      ? db.prepare("SELECT id, source, source_kind, stance FROM career_evidence WHERE target = ? ORDER BY id")
+      : null;
+    for (const entries of facts.byId.values()) {
+      const first = entries[0];
+      if (!first || first.row.invalidated_at || first.row.kind !== "role") continue;
+      const glued = !first.identity.employer ? splitGluedRole(first.row.name) : null;
+      const empKey = first.identity.employer ?? (glued ? empKeyOf(glued.employer) : "");
+      if (!tuplesByEmp.has(empKey)) continue;
+      const title = glued ? glued.title : first.row.name;
+      const d = datesOf({
+        kind: first.row.kind,
+        validFrom: first.row.valid_from,
+        validTo: first.row.valid_to,
+        attributes: parseNodeAttrs(first.row.attributes),
+      });
+      let addedSource = false;
+      if (evStmt) {
+        const evRows = evStmt.all(`node:${first.row.id}`) as Array<{ id: number; source: string; source_kind: string; stance: string | null }>;
+        for (const ev of evRows) {
+          if (ev.stance === "denies" || aside.has(Number(ev.id)) || /^sosia:(?:suggestion|fact)\//.test(ev.source) || evHolds({ id: Number(ev.id), source: ev.source }) !== null) {
+            continue;
+          }
+          addRoleClaim(empKey, title, sourceKey(ev.source, ev.source_kind), d.from, d.to);
+          addedSource = true;
+        }
+      }
+      if (!addedSource) addRoleClaim(empKey, title, `node:${first.row.id}`, d.from, d.to);
+    }
+    for (const tupleMap of tuplesByEmp.values()) {
+      const tuples = [...tupleMap.values()];
+      if (tuples.length < 2) continue;
+      for (let i = 0; i < tuples.length; i++) {
+        for (let j = i + 1; j < tuples.length; j++) {
+          if (
+            pairHasTitleRelation(tuples[i]!, tuples[j]!, "one_or_two") &&
+            !pairHasTitleRelation(tuples[i]!, tuples[j]!, "promotion")
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+function countDisputedWaiting(db: DatabaseSync, holds: Holds, facts?: FactIdentities): number {
   if (!hasTable(db, "suggestions")) return 0;
-  const anyWaiting = db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' LIMIT 1").get();
-  if (!anyWaiting) return 0;
+  const waitingCount = Number(
+    (db.prepare("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'").get() as { n: number } | undefined)?.n ?? 0,
+  );
+  if (waitingCount === 0) return 0;
+  if (waitingCount > 500 && !canHaveDisputedWaiting(db, holds, facts ?? factIdentities(db))) {
+    return 0;
+  }
   const waiting = runAll(waitingForAuto(db));
   let count = 0;
   for (const line of waiting) {
@@ -3069,11 +3367,11 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
   const settings = autoSettings(db, opts);
   const open = isOpen(opts.open);
   const holds = sourceHolds(db);
-  const disputedCount = countDisputedWaiting(db, holds);
   const rawOffSince = open && !settings.enabled ? getMeta(db, "auto_off_since") : null;
   const offSince = rawOffSince && rawOffSince.trim() ? rawOffSince.trim() : null;
 
   if (!hasTable(db, "auto_passes") || !hasTable(db, "auto_accepts")) {
+    const disputedCount = countDisputedWaiting(db, holds);
     return {
       ...settings,
       open,
@@ -3106,6 +3404,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
     .all(passesLimit) as Array<Omit<AutoLogPass, "jobs">>;
 
   if (!rawPasses.length) {
+    const disputedCount = countDisputedWaiting(db, holds);
     return {
       ...settings,
       open,
@@ -3122,6 +3421,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
 
   const states = statesFor(db, holds);
   const facts = factIdentities(db);
+  const disputedCount = countDisputedWaiting(db, holds, facts);
 
   // Build per-pass job summaries from lightweight rows (no passages or evidence bodies loaded).
   const passIds = rawPasses.map((p) => Number(p.id));
@@ -3134,15 +3434,61 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
     )
     .all(JSON.stringify(passIds)) as Array<Pick<RawAcceptRow, "id" | "pass_id" | "line_kind" | "state" | "target" | "sources_count">>;
 
+  // Batch-load referenced career_edges and active employer-link edges so resolving 1,000 accepts stays O(1) queries.
+  const edges = new Map<number, { from_id: number; to_id: number; from_name: string; to_name: string }>();
+  const empEdgesByFrom = new Map<number, number[]>();
+  if (hasTable(db, "career_edges") && hasTable(db, "career_nodes")) {
+    const edgeIds = [
+      ...new Set(
+        passAccepts
+          .filter((r) => r.state !== "undone" && r.target.startsWith("edge:"))
+          .map((r) => Number(r.target.slice(5)))
+          .filter(Number.isSafeInteger),
+      ),
+    ];
+    if (edgeIds.length) {
+      for (const e of db
+        .prepare(
+          `SELECT e.id, e.from_id, e.to_id, f.name AS from_name, t.name AS to_name
+           FROM career_edges e
+           JOIN career_nodes f ON f.id = e.from_id
+           JOIN career_nodes t ON t.id = e.to_id
+           WHERE e.id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(edgeIds)) as Array<{ id: number; from_id: number; to_id: number; from_name: string; to_name: string }>) {
+        edges.set(Number(e.id), {
+          from_id: Number(e.from_id),
+          to_id: Number(e.to_id),
+          from_name: e.from_name,
+          to_name: e.to_name,
+        });
+      }
+    }
+    for (const e of db
+      .prepare(
+        `SELECT e.from_id, e.to_id
+         FROM career_edges e
+         JOIN career_nodes n ON n.id = e.to_id
+         WHERE e.relation IN ('role_at', 'part_of', 'client_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL`,
+      )
+      .all() as Array<{ from_id: number; to_id: number }>) {
+      const fromId = Number(e.from_id);
+      let list = empEdgesByFrom.get(fromId);
+      if (!list) empEdgesByFrom.set(fromId, (list = []));
+      list.push(Number(e.to_id));
+    }
+  }
+  const cache: OverviewLookupCache = { facts, edges, empEdgesByFrom };
+
   const jobsByPass = new Map<number, Map<string, AutoLogJob>>();
-  const resolvedCache = new Map<number, { name: string | null; employer: string | null; job: ResolvedJob }>();
+  const resolvedCache = new Map<number, { name: string | null; employer: string | null; employerHeld: boolean; job: ResolvedJob }>();
   const resolveRow = (row: Pick<RawAcceptRow, "id" | "pass_id" | "line_kind" | "state" | "target">) => {
     let cached = resolvedCache.get(row.id);
     if (!cached) {
-      const name = nameOfAccept(db, row, { holds, states });
-      const employer = name === null ? null : employerOfAccept(db, row, holds, states, facts);
-      const job = jobOfAccept(db, row, name, employer, states, facts);
-      cached = { name, employer, job };
+      const name = nameOfAccept(db, row, { holds, states, cache });
+      const empRes = name === null ? { employer: null, employerHeld: false } : employerOfAccept(db, row, holds, states, facts, cache);
+      const job = jobOfAccept(db, row, name, empRes.employer, states, facts, cache);
+      cached = { name, employer: empRes.employer, employerHeld: empRes.employerHeld, job };
       resolvedCache.set(row.id, cached);
     }
     return cached;
@@ -3257,7 +3603,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
   const epCache = { byId: new Map<number, string>(), byExt: new Map<string, { id: number; title: string }>() };
 
   const lines: AutoLogLine[] = pageRows.map((row) => {
-    const { name, employer, job } = resolveRow(row);
+    const { name, employer, employerHeld, job } = resolveRow(row);
     const link =
       row.state !== "active"
         ? null
@@ -3266,7 +3612,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
           : row.target.startsWith("edge:")
             ? `sosia:edge/${edgeOf(row)}`
             : null;
-    const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, evHolds, aside, docNames, epCache);
+    const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, evHolds, aside, docNames, epCache, employerHeld);
     const when = name === null ? null : whenOfAccept(db, row, holds);
     return {
       id: Number(row.id),

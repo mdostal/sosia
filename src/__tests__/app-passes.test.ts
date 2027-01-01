@@ -16,9 +16,10 @@ import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
 import { PASSES_OPEN } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
-import { addCareerEvidence } from "../graph/index.ts";
+import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { holdEvidence } from "../held.ts";
 import { openTwin, twinDbPath } from "../home.ts";
+import { indexFacts } from "../import-gigradar.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { addDocument, refuse, sayYesToFact, suggest, write } from "../record.ts";
 
@@ -521,5 +522,51 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     expect(again.status).toBe(200);
     expect(again.json.taken).toBe(3);
     expect(again.json.leftOut).toEqual([]);
+  });
+
+  it("omits source passages when a line's employer node is held, and counts disputes accurately past 500 waiting rows", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const empDoc = addDocument(app.home, { name: "emp-hold.txt", text: "Marlo Quill worked at HiddenDock Ltd." });
+    const p1 = addDocument(app.home, { name: "role-a.txt", text: "Harbour Engineer at HiddenDock Ltd." });
+    const p2 = addDocument(app.home, { name: "role-b.txt", text: "Served as Harbour Engineer at HiddenDock Ltd." });
+    write(app.home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "HiddenDock Ltd", confirmationState: "proposed" }, { db, now: "2026-06-01T00:00:00.000Z" });
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: `${empDoc.link}#line=1`, passage: "Marlo Quill worked at HiddenDock Ltd." }, { db, now: "2026-06-01T00:00:00.000Z" });
+      indexFacts(db);
+    });
+    expect(suggest(app.home, { source: `${p1.link}#line=1`, change: { do: "fact", kind: "role", name: "Harbour Engineer", employer: "HiddenDock Ltd" }, passage: "Harbour Engineer at HiddenDock Ltd." })).toBe("added");
+    expect(suggest(app.home, { source: `${p2.link}#line=1`, change: { do: "fact", kind: "role", name: "Harbour Engineer", employer: "HiddenDock Ltd" }, passage: "Served as Harbour Engineer at HiddenDock Ltd." })).toBe("added");
+
+    const ran = await app.here("POST", "/api/auto/run", { key: app.key, body: { level: "careful" } });
+    expect(ran.status).toBe(200);
+    expect(ran.json.taken).toBe(1);
+
+    holdPaper(app.home, empDoc.id);
+    const heldLog = await app.here("GET", "/api/auto", { key: app.key });
+    expect(heldLog.status).toBe(200);
+    expect(heldLog.json.lines[0]).toMatchObject({ name: "Harbour Engineer", employer: null });
+    expect(heldLog.json.lines[0].sourcesList.length).toBe(2);
+    expect(heldLog.json.lines[0].sourcesList.every((s: any) => s.passage === "")).toBe(true);
+    expect(JSON.stringify(heldLog.json)).not.toContain("HiddenDock");
+
+    // Seed >500 clean waiting rows -> fast path returns disputedCount = 0; adding a conflicting role title flips it to >= 1.
+    const bulkDoc = addDocument(app.home, { name: "bulk-a.txt", text: "Bulk projects at QuayWorks.\nPort Planner at QuayWorks (2021-2023)." });
+    const bulkDoc2 = addDocument(app.home, { name: "bulk-b.txt", text: "Dock Architect at QuayWorks (2021-2023)." });
+    write(app.home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      for (let i = 0; i < 520; i++) {
+        ins.run(`${bulkDoc.link}#line=1`, JSON.stringify({ do: "fact", kind: "project", name: `Bulk Project ${i}`, employer: "QuayWorks", from: "2022" }), `Bulk Project ${i}`, `bulk-${i}`, "2026-06-01T00:00:00.000Z");
+      }
+    });
+    const cleanBulk = await app.here("GET", "/api/auto", { key: app.key });
+    expect(cleanBulk.status).toBe(200);
+    expect(cleanBulk.json.disputedCount).toBe(0);
+
+    expect(suggest(app.home, { source: `${bulkDoc.link}#line=1`, change: { do: "fact", kind: "role", name: "Port Planner", employer: "QuayWorks", from: "2021", to: "2023" }, passage: "Port Planner at QuayWorks (2021-2023)." })).toBe("added");
+    expect(suggest(app.home, { source: `${bulkDoc2.link}#line=1`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "QuayWorks", from: "2021", to: "2023" }, passage: "Dock Architect at QuayWorks (2021-2023)." })).toBe("added");
+
+    const disputedBulk = await app.here("GET", "/api/auto", { key: app.key });
+    expect(disputedBulk.status).toBe(200);
+    expect(disputedBulk.json.disputedCount).toBeGreaterThanOrEqual(1);
   });
 });
