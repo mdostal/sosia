@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { PagesListAnswer, PagesTakeAnswer } from "../../../web/src/api/pages.ts";
 import { twinDbPath } from "../../home.ts";
 import type { PageLookup, PageRequest } from "../../material/page.ts";
-import { listSite, MAX_TAKE_URLS, takePages } from "../../material/page-list.ts";
+import { listSite, MAX_TAKE_URLS, PagesBusyError, PagesCancelledError, takePages } from "../../material/page-list.ts";
 import { ReadError } from "../../material/read.ts";
 import { AppError, decisionError, fail, json, readJson } from "../http.ts";
 
@@ -37,34 +37,55 @@ export async function pagesRoute(req: IncomingMessage, res: ServerResponse, opts
   if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
 
+  const stop = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) stop.abort();
+  };
+  res.on("close", onClose);
+  req.on("aborted", onClose);
+
   const fetchOpts = {
+    signal: stop.signal,
     ...(opts.pageRequest ? { request: opts.pageRequest } : {}),
     ...(opts.pageLookup ? { lookup: opts.pageLookup } : {}),
   };
 
-  if (pathname === "/api/pages/list") {
-    const parsed = ListInput.safeParse(await readJson(req, LIST_BODY_MAX, "a website address"));
-    if (!parsed.success) return fail(res, 400, "bad_request", "Type a web address starting with https://.");
-    try {
-      const answer: PagesListAnswer = await listSite(parsed.data.url, { home: opts.home, ...fetchOpts });
-      return json(res, 200, answer);
-    } catch (error) {
-      if (error instanceof ReadError) return fail(res, 400, "bad_request", error.message);
-      throw error instanceof AppError ? error : decisionError(error);
+  try {
+    if (pathname === "/api/pages/list") {
+      const parsed = ListInput.safeParse(await readJson(req, LIST_BODY_MAX, "a website address"));
+      if (stop.signal.aborted || res.writableEnded || res.destroyed) return;
+      if (!parsed.success) return fail(res, 400, "bad_request", "Type a web address starting with https://.");
+      try {
+        const answer: PagesListAnswer = await listSite(parsed.data.url, { home: opts.home, ...fetchOpts });
+        if (stop.signal.aborted || res.writableEnded || res.destroyed) return;
+        return json(res, 200, answer);
+      } catch (error) {
+        if (error instanceof PagesCancelledError || stop.signal.aborted || res.writableEnded || res.destroyed) return;
+        if (error instanceof PagesBusyError) return fail(res, 409, "busy", error.message);
+        if (error instanceof ReadError) return fail(res, 400, "bad_request", error.message);
+        throw error instanceof AppError ? error : decisionError(error);
+      }
     }
-  }
 
-  if (pathname === "/api/pages/take") {
-    const parsed = TakeInput.safeParse(await readJson(req, TAKE_BODY_MAX, "the chosen pages"));
-    if (!parsed.success) return fail(res, 400, "bad_request", `Choose between 1 and ${MAX_TAKE_URLS} addresses from the list.`);
-    try {
-      const answer: PagesTakeAnswer = await takePages(opts.home, parsed.data.list, parsed.data.urls, fetchOpts);
-      return json(res, 200, answer);
-    } catch (error) {
-      if (error instanceof ReadError) return fail(res, 400, "bad_request", error.message);
-      throw error instanceof AppError ? error : decisionError(error);
+    if (pathname === "/api/pages/take") {
+      const parsed = TakeInput.safeParse(await readJson(req, TAKE_BODY_MAX, "the chosen pages"));
+      if (stop.signal.aborted || res.writableEnded || res.destroyed) return;
+      if (!parsed.success) return fail(res, 400, "bad_request", `Choose between 1 and ${MAX_TAKE_URLS} addresses from the list.`);
+      try {
+        const answer: PagesTakeAnswer = await takePages(opts.home, parsed.data.list, parsed.data.urls, fetchOpts);
+        if (stop.signal.aborted || res.writableEnded || res.destroyed) return;
+        return json(res, 200, answer);
+      } catch (error) {
+        if (error instanceof PagesCancelledError || stop.signal.aborted || res.writableEnded || res.destroyed) return;
+        if (error instanceof PagesBusyError) return fail(res, 409, "busy", error.message);
+        if (error instanceof ReadError) return fail(res, 400, "bad_request", error.message);
+        throw error instanceof AppError ? error : decisionError(error);
+      }
     }
-  }
 
-  return fail(res, 404, "not_found", "Nothing is here.");
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } finally {
+    res.off("close", onClose);
+    req.off("aborted", onClose);
+  }
 }

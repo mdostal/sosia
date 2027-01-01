@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { SaxesParser } from "saxes";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { distinctSources } from "../distinct-sources.ts";
 import { forget } from "../forget.ts";
@@ -19,7 +20,7 @@ import {
   type PageLookup,
   type PageRequest,
 } from "../material/page.ts";
-import { listSite, PAGE_LIST_FILE, readPageList, takePages } from "../material/page-list.ts";
+import { extractHtmlTitle, listSite, PAGE_LIST_FILE, readPageList, sanitizeTitle, takePages } from "../material/page-list.ts";
 import { addText, MirrorError } from "../record.ts";
 import { answers } from "./material/decks.ts";
 import { makePdf } from "./material/make.ts";
@@ -631,5 +632,296 @@ describe("takePages, PDFs, distinctSources, and forget", () => {
     );
     expect(taken.added.length).toBeGreaterThanOrEqual(1);
     expect(taken.failed.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("security review regressions (rt-69)", () => {
+  it("stops SaxesParser immediately on deeply nested XML, DOCTYPE, and parse errors without reading further text", async () => {
+    const cases: Array<{ name: string; xml: string; maxOpenTags: number; maxPosition: number }> = [
+      {
+        name: "deeply nested XML",
+        xml: "<a>".repeat(2000) + "</a>".repeat(2000),
+        maxOpenTags: 65,
+        maxPosition: 400,
+      },
+      {
+        name: "deeply nested XML (50k)",
+        xml: "<a>".repeat(50_000) + "</a>".repeat(50_000),
+        maxOpenTags: 65,
+        maxPosition: 400,
+      },
+      {
+        name: "DOCTYPE",
+        xml: `<!DOCTYPE foo [<!ENTITY x "y">]><urlset>${"<url><loc>https://marlo.example/p</loc></url>".repeat(500)}</urlset>`,
+        maxOpenTags: 0,
+        maxPosition: 100,
+      },
+      {
+        name: "parse error",
+        xml: `<urlset><broken attr=unquoted>${"<url><loc>https://marlo.example/p</loc></url>".repeat(500)}</urlset>`,
+        maxOpenTags: 2,
+        maxPosition: 100,
+      },
+    ];
+
+    for (const tc of cases) {
+      let openTags = 0;
+      let lastPosition = 0;
+      let fedChars = 0;
+      const origOn = SaxesParser.prototype.on;
+      const origWrite = SaxesParser.prototype.write;
+      const onSpy = vi.spyOn(SaxesParser.prototype, "on").mockImplementation(function (this: SaxesParser, name: string, handler: unknown) {
+        if (name === "opentag" && typeof handler === "function") {
+          const wrapped = function (this: unknown, ...args: unknown[]) {
+            openTags += 1;
+            return (handler as (...a: unknown[]) => unknown).apply(this, args);
+          };
+          return origOn.call(this, name as never, wrapped as never);
+        }
+        return origOn.call(this, name as never, handler as never);
+      });
+      const writeSpy = vi.spyOn(SaxesParser.prototype, "write").mockImplementation(function (this: SaxesParser, chunk: unknown) {
+        if (typeof chunk === "string") fedChars += chunk.length;
+        try {
+          return origWrite.call(this, chunk as never);
+        } finally {
+          lastPosition = this.position;
+        }
+      });
+
+      try {
+        const request = answers(async (rawUrl) => {
+          const u = new URL(rawUrl);
+          if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+          if (u.pathname === "/sitemap.xml") return xmlResponse(tc.xml);
+          if (u.pathname === "/") return htmlPage("Home", "<p>Safe</p>");
+          return new Response("Not found", { status: 404 });
+        });
+        const listed = await listSite("https://marlo.example/", { request, lookup: publicLookup });
+        expect(listed.pages, tc.name).toEqual([{ url: "https://marlo.example/", title: "Home" }]);
+        expect(openTags, `${tc.name}: openTags`).toBeLessThanOrEqual(tc.maxOpenTags);
+        expect(lastPosition, `${tc.name}: parser position`).toBeLessThanOrEqual(tc.maxPosition);
+        expect(fedChars, `${tc.name}: fed chars`).toBeLessThan(tc.xml.length);
+      } finally {
+        onSpy.mockRestore();
+        writeSpy.mockRestore();
+      }
+    }
+  });
+
+  it("strips nested or reconstituted HTML markup from titles while preserving text around '<'", () => {
+    const enc = (html: string) => new TextEncoder().encode(html);
+    expect(extractHtmlTitle(enc("<title><<script></script>script>alert(1)<<script></script>/script></title>"))).toBeNull();
+    expect(extractHtmlTitle(enc("<title><<style></style>img src=x onerror=alert(1)>Hello</title>"))).toBe("Hello");
+    expect(extractHtmlTitle(enc("<title>&lt;<script></script>img src=x onerror=alert(1)&gt;Real</title>"))).toBe("Real");
+
+    const deeplyNested = `${"<".repeat(12)}${"<b></b>".repeat(12)}img src=x onerror=alert(1)> Safe`;
+    const cleanedDeep = sanitizeTitle(deeplyNested);
+    expect(cleanedDeep ?? "").not.toMatch(/[<>]/);
+    expect(cleanedDeep).toBe("Safe");
+
+    // Normal title with "<" in its text may lose only the sign, never more.
+    expect(extractHtmlTitle(enc("<title>Speed < 5 ms</title>"))).toBe("Speed 5 ms");
+    expect(extractHtmlTitle(enc("<title>Speed &lt; 5 ms</title>"))).toBe("Speed 5 ms");
+    expect(extractHtmlTitle(enc("<title>Speed <5 ms</title>"))).toBe("Speed 5 ms");
+  });
+
+  it("sets cut: true whenever byte, time, request, or page limits leave something out (sitemap and crawl)", async () => {
+    const bigHtml = (title: string) => {
+      const body = `<!doctype html><html><head><title>${title}</title></head><body><p>${"Kiln notes. ".repeat(320)}</p></body></html>`;
+      return new Response(body, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8", "content-length": String(Buffer.byteLength(body)) },
+      });
+    };
+
+    // 4a-sitemap: Content-Length exceeds remaining byteBudget (< per-page 2 MB) -> keeps URLs with title: null and cut: true.
+    const reqByteSitemap = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") return xmlResponse(sitemapXml(["https://marlo.example/p1", "https://marlo.example/p2"]));
+      if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+      if (u.pathname === "/p1") return bigHtml("P1");
+      if (u.pathname === "/p2") return bigHtml("P2");
+      return new Response("Not found", { status: 404 });
+    });
+    const byteSitemap = await listSite("https://marlo.example/", { request: reqByteSitemap, lookup: publicLookup, maxTotalBytes: 2500 });
+    expect(byteSitemap.cut).toBe(true);
+    expect(byteSitemap.pages).toEqual([
+      { url: "https://marlo.example/p1", title: null },
+      { url: "https://marlo.example/p2", title: null },
+    ]);
+
+    // 4a-crawl: Content-Length exceeds remaining byteBudget in crawl mode -> cut: true.
+    const reqByteCrawl = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt" || u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+      if (u.pathname === "/") return htmlPage("Home", `<a href="/p1">P1</a> <a href="/p2">P2</a>`);
+      if (u.pathname === "/p1") return bigHtml("P1");
+      if (u.pathname === "/p2") return bigHtml("P2");
+      return new Response("Not found", { status: 404 });
+    });
+    const byteCrawl = await listSite("https://marlo.example/", { request: reqByteCrawl, lookup: publicLookup, maxTotalBytes: 2500 });
+    expect(byteCrawl.cut).toBe(true);
+    expect(byteCrawl.pages).toEqual([{ url: "https://marlo.example/", title: "Home" }]);
+
+    // 4b: totalTimeoutMs expires during /sitemap.xml fetch -> cut: true.
+    const reqSlowSitemap: PageRequest = async (url, addresses, signal) => {
+      if (url.pathname === "/sitemap.xml") {
+        await new Promise<void>((_, reject) => {
+          const timer = setTimeout(() => reject(new Error("should have aborted")), 5000);
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new Error("aborted"));
+          }, { once: true });
+        });
+      }
+      const base = answers(async (rawUrl) => {
+        const u = new URL(rawUrl);
+        if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+        if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+        return new Response("Not found", { status: 404 });
+      });
+      return base(url, addresses, signal);
+    };
+    const slowSitemap = await listSite("https://marlo.example/", { request: reqSlowSitemap, lookup: publicLookup, totalTimeoutMs: 40 });
+    expect(slowSitemap.cut).toBe(true);
+    expect(slowSitemap.pages).toEqual([{ url: "https://marlo.example/", title: "Home" }]);
+
+    // 4c: request cap leaves sitemap titles un-fetched even when candidate count <= maxPages -> cut: true.
+    const reqSmallCap = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") {
+        return xmlResponse(sitemapXml(["https://marlo.example/p1", "https://marlo.example/p2", "https://marlo.example/p3"]));
+      }
+      return htmlPage(`Title ${u.pathname}`, "<p>Body</p>");
+    });
+    const reqCappedSitemap = await listSite("https://marlo.example/", { request: reqSmallCap, lookup: publicLookup, maxRequests: 4, maxPages: 60 });
+    expect(reqCappedSitemap.cut).toBe(true);
+    expect(reqCappedSitemap.pages).toEqual([
+      { url: "https://marlo.example/p1", title: "Title /p1" },
+      { url: "https://marlo.example/p2", title: null },
+      { url: "https://marlo.example/p3", title: null },
+    ]);
+
+    // 4d: crawl hitting request cap, page cap, and totalTimeoutMs -> cut: true.
+    const reqCrawl = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt" || u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+      if (u.pathname === "/") return htmlPage("Home", `<a href="/a">A</a> <a href="/b">B</a> <a href="/c">C</a>`);
+      return htmlPage(`Page ${u.pathname}`, "<p>Body</p>");
+    });
+    expect((await listSite("https://marlo.example/", { request: reqCrawl, lookup: publicLookup, maxRequests: 4 })).cut).toBe(true);
+    expect((await listSite("https://marlo.example/", { request: reqCrawl, lookup: publicLookup, maxPages: 2 })).cut).toBe(true);
+
+    const reqSlowCrawl: PageRequest = async (url, addresses, signal) => {
+      if (url.pathname === "/a") {
+        await new Promise<void>((_, reject) => {
+          const timer = setTimeout(() => reject(new Error("should have aborted")), 5000);
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new Error("aborted"));
+          }, { once: true });
+        });
+      }
+      return reqCrawl(url, addresses, signal);
+    };
+    const slowCrawl = await listSite("https://marlo.example/", { request: reqSlowCrawl, lookup: publicLookup, totalTimeoutMs: 40 });
+    expect(slowCrawl.cut).toBe(true);
+    expect(slowCrawl.pages).toEqual([{ url: "https://marlo.example/", title: "Home" }]);
+  });
+
+  it("refuses redirect from www.marlo.example to www.www.marlo.example", async () => {
+    const request = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.hostname === "www.marlo.example" && u.pathname === "/") {
+        return new Response(null, { status: 301, headers: { location: "https://www.www.marlo.example/" } });
+      }
+      return htmlPage("Nope", "<p>Nope</p>");
+    });
+    await expect(listSite("https://www.marlo.example/", { request, lookup: publicLookup })).rejects.toThrow(/another host/i);
+  });
+
+  it("removes the listed pre-redirect URL from page-list.json when forgetting a page taken through a same-host redirect", async () => {
+    const home = makeHome();
+    const request = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") {
+        return xmlResponse(sitemapXml(["https://marlo.example/keep", "https://marlo.example/old-secret"]));
+      }
+      if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+      if (u.pathname === "/keep") return htmlPage("Keep", "<p>Stoneware glazes</p>");
+      if (u.pathname === "/old-secret") {
+        return new Response(null, { status: 302, headers: { location: "https://marlo.example/canonical" } });
+      }
+      if (u.pathname === "/canonical") return htmlPage("Canonical", "<p>Private ceramic note</p>");
+      return new Response("Not found", { status: 404 });
+    });
+
+    // maxRequests: 4 -> /, robots.txt, sitemap.xml, /keep; /old-secret is saved un-fetched with title: null.
+    const listed = await listSite("https://marlo.example/", { home, request, lookup: publicLookup, maxRequests: 4 });
+    expect(listed.pages).toEqual([
+      { url: "https://marlo.example/keep", title: "Keep" },
+      { url: "https://marlo.example/old-secret", title: null },
+    ]);
+
+    const taken = await takePages(home, listed.list, ["https://marlo.example/old-secret"], { request, lookup: publicLookup });
+    expect(taken.failed).toEqual([]);
+    expect(taken.added).toHaveLength(1);
+    expect(taken.added[0]!.url).toBe("https://marlo.example/canonical");
+
+    forget(home, taken.added[0]!.link);
+    const after = readPageList(home);
+    expect(after?.pages).toEqual([{ url: "https://marlo.example/keep", title: "Keep" }]);
+    expect(fs.readFileSync(path.join(home, PAGE_LIST_FILE), "utf8")).not.toContain("old-secret");
+  });
+
+  it("enforces one list/take at a time and frees the slot after timeout and failure", async () => {
+    const home = makeHome();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let hits = 0;
+
+    const slowReq: PageRequest = async (url, addresses, signal) => {
+      hits += 1;
+      if (url.pathname === "/") await gate;
+      const base = answers(async (rawUrl) => {
+        const u = new URL(rawUrl);
+        if (u.pathname === "/robots.txt" || u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+        return htmlPage("Home", "<p>Home</p>");
+      });
+      return base(url, addresses, signal);
+    };
+
+    const first = listSite("https://marlo.example/", { home, request: slowReq, lookup: publicLookup });
+    try {
+      // Wait a tick so first enters slowReq.
+      await new Promise((r) => setTimeout(r, 10));
+      const hitsBefore = hits;
+      await expect(listSite("https://marlo.example/", { home, request: slowReq, lookup: publicLookup })).rejects.toThrow(/already|busy/i);
+      await expect(takePages(home, "any", ["https://marlo.example/"], { request: slowReq, lookup: publicLookup })).rejects.toThrow(/already|busy/i);
+      expect(hits).toBe(hitsBefore);
+    } finally {
+      release();
+      await first.catch(() => {});
+    }
+
+    // Freed after timeout:
+    const hanging: PageRequest = async (_url, _addresses, signal) =>
+      new Promise<PageAnswer>((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    await expect(listSite("https://marlo.example/", { home, request: hanging, lookup: publicLookup, timeoutMs: 30 })).rejects.toThrow(/too long/i);
+
+    // Next call succeeds immediately after timeout freed the slot:
+    const fast = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt" || u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+      return htmlPage("Home", "<p>Home</p>");
+    });
+    const ok = await listSite("https://marlo.example/", { home, request: fast, lookup: publicLookup });
+    expect(ok.pages).toEqual([{ url: "https://marlo.example/", title: "Home" }]);
   });
 });

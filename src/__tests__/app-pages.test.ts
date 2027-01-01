@@ -13,6 +13,7 @@ import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
 import { makeDemo } from "../demo.ts";
 import type { PageAddress, PageLookup, PageRequest } from "../material/page.ts";
+import { PAGE_LIST_FILE } from "../material/page-list.ts";
 import { answers } from "./material/decks.ts";
 
 const HOST = "example-box.example.test";
@@ -213,5 +214,130 @@ describe("/api/pages routes", () => {
     expect((await app.here("POST", "/api/pages/list", { key: app.key, raw: "url=https://marlo.example/", contentType: "text/plain" })).status).toBe(415);
     expect((await app.here("GET", "/api/pages/list", { key: app.key })).status).toBe(404);
     expect((await app.here("GET", "/api/pages/take", { key: app.key })).status).toBe(404);
+  });
+
+  it("allows only one list or take at a time (409 busy without fetching or touching page-list.json) and frees the slot after success, failure, and disconnect", async () => {
+    let gate: Promise<void> | null = null;
+    let release: (() => void) | null = null;
+    let failNext = false;
+    let hangOnSignal = false;
+    let entered: (() => void) | null = null;
+    let fetchCount = 0;
+
+    const baseSite = fakeSite();
+    const controllable: PageRequest = async (url, addresses, signal) => {
+      fetchCount += 1;
+      entered?.();
+      entered = null;
+      if (hangOnSignal) {
+        await new Promise<never>((_, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      if (failNext) {
+        throw new Error("network down");
+      }
+      if (gate) await gate;
+      return baseSite(url, addresses, signal);
+    };
+
+    const app = await started("own", controllable);
+
+    // First do a normal list so page-list.json exists with a known list id and content.
+    const initial = await app.here("POST", "/api/pages/list", { key: app.key, body: { url: "https://marlo.example/" } });
+    expect(initial.status).toBe(200);
+    const listFilePath = path.join(app.home, PAGE_LIST_FILE);
+    const beforeFile = fs.readFileSync(listFilePath, "utf8");
+    const listId = initial.json.list as string;
+
+    // 1. Pause a /api/pages/list in flight; concurrent list AND take both get 409 busy, start no fetch, and leave page-list.json untouched.
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    const enteredList = new Promise<void>((resolve) => { entered = resolve; });
+    const inFlightList = app.here("POST", "/api/pages/list", { key: app.key, body: { url: "https://marlo.example/" } });
+    await enteredList;
+    const countWhileBusy = fetchCount;
+
+    const busyList = await app.here("POST", "/api/pages/list", { key: app.key, body: { url: "https://marlo.example/" } });
+    expect(busyList.status).toBe(409);
+    expect(busyList.json.error.code).toBe("busy");
+    expect(busyList.json.error.message).toMatch(/\S/);
+
+    const busyTake = await app.here("POST", "/api/pages/take", { key: app.key, body: { list: listId, urls: ["https://marlo.example/about"] } });
+    expect(busyTake.status).toBe(409);
+    expect(busyTake.json.error.code).toBe("busy");
+
+    expect(fetchCount).toBe(countWhileBusy);
+    expect(fs.readFileSync(listFilePath, "utf8")).toBe(beforeFile);
+
+    // Release -> freed after success.
+    gate = null;
+    release!();
+    const finishedList = await inFlightList;
+    expect(finishedList.status).toBe(200);
+    const freshListId = finishedList.json.list as string;
+
+    // 2. Pause a /api/pages/take in flight; concurrent list AND take both get 409 busy without fetching.
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    const enteredTake = new Promise<void>((resolve) => { entered = resolve; });
+    const inFlightTake = app.here("POST", "/api/pages/take", { key: app.key, body: { list: freshListId, urls: ["https://marlo.example/about"] } });
+    await enteredTake;
+    const countDuringTake = fetchCount;
+
+    expect((await app.here("POST", "/api/pages/list", { key: app.key, body: { url: "https://marlo.example/" } })).status).toBe(409);
+    expect((await app.here("POST", "/api/pages/take", { key: app.key, body: { list: freshListId, urls: ["https://marlo.example/"] } })).status).toBe(409);
+    expect(fetchCount).toBe(countDuringTake);
+
+    gate = null;
+    release!();
+    expect((await inFlightTake).status).toBe(200);
+
+    // 3. Freed after failure.
+    failNext = true;
+    const failedList = await app.here("POST", "/api/pages/list", { key: app.key, body: { url: "https://marlo.example/" } });
+    expect(failedList.status).toBe(400);
+    failNext = false;
+    const afterFail = await app.here("POST", "/api/pages/list", { key: app.key, body: { url: "https://marlo.example/" } });
+    expect(afterFail.status).toBe(200);
+
+    // 4. Freed after a client disconnects mid-request.
+    const savedBeforeDisconnect = fs.readFileSync(listFilePath, "utf8");
+    hangOnSignal = true;
+    const enteredHang = new Promise<void>((resolve) => { entered = resolve; });
+    const payload = JSON.stringify({ url: "https://marlo.example/" });
+    const port = server!.port;
+    const clientReq = http.request({
+      host: "127.0.0.1",
+      port,
+      method: "POST",
+      path: "/api/pages/list",
+      headers: {
+        host: `127.0.0.1:${port}`,
+        origin: `http://127.0.0.1:${port}`,
+        authorization: `Bearer ${app.key}`,
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(payload)),
+      },
+      agent: false,
+    });
+    clientReq.on("error", () => {});
+    clientReq.write(payload);
+    clientReq.end();
+
+    await enteredHang;
+    clientReq.destroy();
+    hangOnSignal = false;
+
+    // Wait briefly for close/abort to propagate, confirm page-list.json was not changed by the dropped request, and verify the slot is free.
+    let recovered: Reply | null = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      expect(fs.readFileSync(listFilePath, "utf8")).toBe(savedBeforeDisconnect);
+      const reply = await app.here("POST", "/api/pages/list", { key: app.key, body: { url: "https://marlo.example/" } });
+      if (reply.status === 200) {
+        recovered = reply;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(recovered?.status).toBe(200);
   });
 });

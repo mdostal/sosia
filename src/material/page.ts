@@ -95,12 +95,22 @@ export interface AddedPage {
   text: string;
 }
 
-/** True when two hostnames are the bare/www. pair for the same domain. */
+/** Thrown when a fetch exceeds the caller's remaining total byte budget rather than the per-page limit. */
+export class ByteBudgetError extends ReadError {
+  constructor(message = "The total size limit was reached.") {
+    super(message);
+    this.name = "ByteBudgetError";
+  }
+}
+
+/** True when two hostnames are the bare/www. pair for the same domain (exactly one leading www.). */
 export function isWwwPair(a: string, b: string): boolean {
   const left = normalizeHost(a);
   const right = normalizeHost(b);
   if (!left || !right || left === right) return false;
-  return left === `www.${right}` || right === `www.${left}`;
+  if (!left.startsWith("www.") && right === `www.${left}`) return true;
+  if (!right.startsWith("www.") && left === `www.${right}`) return true;
+  return false;
 }
 
 function normalizeHost(host: string): string {
@@ -243,11 +253,16 @@ export function requestPage(url: URL, addresses: readonly PageAddress[], signal:
 async function readBody(
   answer: PageAnswer,
   maxBytes: number,
-  opts: { unpackGzipBody?: boolean; forceGzipBody?: boolean; onBytes?: (bytes: number) => void } = {},
+  opts: { unpackGzipBody?: boolean; forceGzipBody?: boolean; onBytes?: (bytes: number) => void; baseCap?: number; byteBudget?: number } = {},
 ): Promise<Buffer> {
   const limitMb = Math.max(1, Math.round(maxBytes / 1024 / 1024));
   const tooLarge = () => new ReadError(`This page is too large to fetch (limit is ${limitMb} MB).`);
-  if (Number(answer.headers["content-length"] ?? 0) > maxBytes) throw tooLarge();
+  const overLimit = (size: number): ReadError =>
+    opts.byteBudget !== undefined && size > opts.byteBudget && size <= (opts.baseCap ?? maxBytes)
+      ? new ByteBudgetError()
+      : tooLarge();
+  const contentLength = Number(answer.headers["content-length"] ?? 0);
+  if (contentLength > maxBytes) throw overLimit(contentLength);
   const encoding = (answer.headers["content-encoding"] ?? "").trim().toLowerCase();
   const headerUnpack = encoding && encoding !== "identity" ? (Object.hasOwn(UNPACK, encoding) ? UNPACK[encoding]!() : undefined) : null;
   if (headerUnpack === undefined) throw new ReadError("This page could not be read as text.");
@@ -259,7 +274,7 @@ async function readBody(
       async function* counted(): AsyncGenerator<Uint8Array> {
         for await (const chunk of answer.body) {
           wireTotal += chunk.byteLength;
-          if (wireTotal > maxBytes) throw tooLarge();
+          if (wireTotal > maxBytes) throw overLimit(wireTotal);
           yield chunk;
         }
       }
@@ -268,7 +283,7 @@ async function readBody(
       const body: AsyncIterable<Uint8Array> = pipeline(counted, headerUnpack, () => {}) as unknown as Readable;
       for await (const chunk of body) {
         outTotal += chunk.byteLength;
-        if (outTotal > maxBytes) throw tooLarge();
+        if (outTotal > maxBytes) throw overLimit(outTotal);
         chunks.push(chunk);
       }
       return Buffer.concat(chunks);
@@ -284,7 +299,7 @@ async function readBody(
         if (step.done) break;
         const chunk = step.value;
         wireTotal += chunk.byteLength;
-        if (wireTotal > maxBytes) throw tooLarge();
+        if (wireTotal > maxBytes) throw overLimit(wireTotal);
         headChunks.push(chunk);
         headLen += chunk.byteLength;
       }
@@ -298,7 +313,7 @@ async function readBody(
             if (step.done) break;
             const chunk = step.value;
             wireTotal += chunk.byteLength;
-            if (wireTotal > maxBytes) throw tooLarge();
+            if (wireTotal > maxBytes) throw overLimit(wireTotal);
             yield chunk;
           }
         }
@@ -306,7 +321,7 @@ async function readBody(
         const body: AsyncIterable<Uint8Array> = pipeline(restCounted, zlib.createGunzip(), () => {}) as unknown as Readable;
         for await (const chunk of body) {
           outTotal += chunk.byteLength;
-          if (outTotal > maxBytes) throw tooLarge();
+          if (outTotal > maxBytes) throw overLimit(outTotal);
           chunks.push(chunk);
         }
         return Buffer.concat(chunks);
@@ -319,7 +334,7 @@ async function readBody(
         const chunk = step.value;
         wireTotal += chunk.byteLength;
         outTotal += chunk.byteLength;
-        if (wireTotal > maxBytes) throw tooLarge();
+        if (wireTotal > maxBytes) throw overLimit(wireTotal);
         chunks.push(chunk);
       }
       return Buffer.concat(chunks);
@@ -329,7 +344,7 @@ async function readBody(
     for await (const chunk of answer.body) {
       wireTotal += chunk.byteLength;
       outTotal += chunk.byteLength;
-      if (wireTotal > maxBytes) throw tooLarge();
+      if (wireTotal > maxBytes) throw overLimit(wireTotal);
       chunks.push(chunk);
     }
     return Buffer.concat(chunks);
@@ -440,6 +455,8 @@ async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: Abo
         unpackGzipBody: kind === "xml",
         forceGzipBody,
         onBytes: opts.onBytes,
+        baseCap,
+        byteBudget: opts.byteBudget,
       });
       return { url: url.href, kind, bytes, contentType, wwwRedirectHost };
     } finally {
@@ -520,6 +537,7 @@ export async function addPage(home: string, rawUrl: string, opts: FetchPageOptio
     twin.close();
   }
   const page = await fetchPage(rawUrl, opts);
+  const requestedUrl = parsePageUrl(rawUrl).url.href;
   const hash =
     page.rawHash && !page.text
       ? createHash("sha256").update(`page:${page.url}\nbytes:${page.rawHash}`).digest("hex")
@@ -537,6 +555,23 @@ export async function addPage(home: string, rawUrl: string, opts: FetchPageOptio
       .prepare("INSERT INTO documents (name, hash, file, text, added_at, read_note) VALUES (?, ?, NULL, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
       .run(page.url, hash, page.text, page.fetchedAt, readNote);
     db.prepare("INSERT INTO twin_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(`page-url:${hash}`, page.url);
+    if (requestedUrl !== page.url) {
+      const existing = db.prepare("SELECT value FROM twin_meta WHERE key = ?").get(`page-listed-url:${hash}`) as { value: string } | undefined;
+      let aliases: string[] = [];
+      if (existing?.value) {
+        try {
+          const parsed = JSON.parse(existing.value);
+          if (Array.isArray(parsed)) aliases = parsed.filter((entry): entry is string => typeof entry === "string");
+        } catch {
+          aliases = [];
+        }
+      }
+      if (!aliases.includes(requestedUrl)) aliases.push(requestedUrl);
+      db.prepare("INSERT INTO twin_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(
+        `page-listed-url:${hash}`,
+        JSON.stringify(aliases),
+      );
+    }
     // The page says again what an earlier version said: that version is the newest one now.
     const back = !inserted.changes && kept !== undefined && kept.hash !== hash;
     if (back) db.prepare("UPDATE documents SET added_at = ? WHERE hash = ?").run(page.fetchedAt, hash);

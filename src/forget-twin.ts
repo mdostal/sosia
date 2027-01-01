@@ -745,13 +745,24 @@ export function apply(db: DatabaseSync, p: Plan): void {
     for (const document of p.documents) {
       const metaRow = readMeta?.get(`page-url:${document.hash}`) as { value: string } | undefined;
       if (metaRow?.value) forgottenPageUrls.push(metaRow.value);
+      const listedRow = readMeta?.get(`page-listed-url:${document.hash}`) as { value: string } | undefined;
+      if (listedRow?.value) {
+        try {
+          const parsed = JSON.parse(listedRow.value);
+          if (Array.isArray(parsed)) {
+            for (const entry of parsed) if (typeof entry === "string" && entry) forgottenPageUrls.push(entry);
+          }
+        } catch {
+          /* ignore malformed metadata */
+        }
+      }
       const nameRow = readDocName?.get(document.id) as { name: string } | undefined;
       if (nameRow?.name.startsWith("https://")) forgottenPageUrls.push(nameRow.name);
     }
   }
   for (const document of p.documents) {
     // A page's address and a copy's mark are kept under the document's hash: they go with it.
-    for (const mark of ["page-url:", "gigradar-copy:", "read-by-model:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
+    for (const mark of ["page-url:", "page-listed-url:", "gigradar-copy:", "read-by-model:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
     ifTable("paper_holds", "DELETE FROM paper_holds WHERE document_id = ?", document.id);
     run("DELETE FROM documents WHERE id = ?", document.id);
   }

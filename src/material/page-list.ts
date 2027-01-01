@@ -16,6 +16,7 @@ import { MirrorError } from "../record.ts";
 import { htmlText } from "./legacy.ts";
 import {
   addPage,
+  ByteBudgetError,
   fetchRawPage,
   hasScriptTag,
   MAX_SITEMAP_BYTES,
@@ -40,7 +41,9 @@ export const MAX_SITEMAP_DEPTH = 2;
 export const MAX_TAKE_URLS = 60;
 
 const MAX_XML_DEPTH = 64;
+const XML_CHUNK_CHARS = 1024;
 const MAX_TITLE_CHARS = 200;
+const MAX_TITLE_STRIP_PASSES = 8;
 const MAX_SITEMAP_CANDIDATES = 5000;
 const ASSET_EXTENSIONS = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp|tiff?|css|m?js|cjs|map|woff2?|ttf|otf|eot|mp4|webm|mov|avi|mp3|wav|ogg|m4a|flac|zip|tar|gz|tgz|bz2|xz|7z|rar|dmg|exe|bin|iso|wasm)$/i;
 
@@ -55,6 +58,8 @@ export interface ListOptions {
   maxTotalBytes?: number;
   maxRequests?: number;
   maxPages?: number;
+  /** Optional caller abort signal (e.g. HTTP client disconnect). */
+  signal?: AbortSignal;
 }
 
 export interface TakePagesOptions {
@@ -64,6 +69,8 @@ export interface TakePagesOptions {
   timeoutMs?: number;
   totalTimeoutMs?: number;
   maxTotalBytes?: number;
+  /** Optional caller abort signal (e.g. HTTP client disconnect). */
+  signal?: AbortSignal;
 }
 
 export interface FailedPage {
@@ -76,7 +83,28 @@ export interface TakenPages {
   failed: FailedPage[];
 }
 
+export class PagesBusyError extends Error {
+  constructor(message = "Sosia is already reading pages from a website. Wait for it to finish.") {
+    super(message);
+    this.name = "PagesBusyError";
+  }
+}
+
+export class PagesCancelledError extends Error {
+  constructor(message = "Stopped reading pages.") {
+    super(message);
+    this.name = "PagesCancelledError";
+  }
+}
+
 class BudgetError extends ReadError {}
+class BadSitemapXml extends Error {}
+const badSitemap = (): never => {
+  throw new BadSitemapXml();
+};
+
+/** App-wide concurrency-1 guard shared by listSite and takePages. */
+let pagesBusy = false;
 
 function normalizeHost(host: string): string {
   return host.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
@@ -87,12 +115,7 @@ function isAllowedHost(host: string, canonicalHost: string, altHost: string | nu
   return normalized === canonicalHost || (altHost !== null && normalized === altHost);
 }
 
-/**
- * Strips any HTML markup (raw or decoded) from a title string and returns clean
- * plain text, or null when nothing readable remains.
- */
-export function sanitizeTitle(raw: string): string | null {
-  if (!raw) return null;
+function stripHtmlOnce(input: string): string {
   let out = "";
   let skipDepth = 0;
   const parser = new Parser(
@@ -109,8 +132,23 @@ export function sanitizeTitle(raw: string): string | null {
     },
     { decodeEntities: false },
   );
-  parser.end(raw);
-  const cleaned = out.replace(/\s+/g, " ").trim();
+  parser.end(input);
+  return out;
+}
+
+/**
+ * Strips any HTML markup (raw, decoded, or nested) from a title string using
+ * htmlparser2 and drops any remaining angle brackets so no markup can survive.
+ */
+export function sanitizeTitle(raw: string): string | null {
+  if (!raw) return null;
+  let current = raw;
+  for (let pass = 0; pass < MAX_TITLE_STRIP_PASSES; pass += 1) {
+    const next = stripHtmlOnce(current);
+    if (next === current) break;
+    current = next;
+  }
+  const cleaned = current.replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
   if (!cleaned) return null;
   return cleaned.length > MAX_TITLE_CHARS ? cleaned.slice(0, MAX_TITLE_CHARS).trimEnd() : cleaned;
 }
@@ -198,7 +236,7 @@ function parseRobotsSitemaps(bytes: Uint8Array, canonicalHost: string, altHost: 
   return sitemaps;
 }
 
-/** Parses an XML sitemap or sitemap index safely (no DOCTYPE, bounded depth). */
+/** Parses an XML sitemap or sitemap index safely (no DOCTYPE, bounded depth), stopping immediately on violation. */
 function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string[] } | null {
   const xml = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   const pages: string[] = [];
@@ -206,23 +244,14 @@ function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string
   const stack: string[] = [];
   let locKind: "url" | "sitemap" | null = null;
   let locText = "";
-  let failed = false;
 
   const parser = new SaxesParser({ xmlns: true });
-  parser.on("doctype", () => {
-    failed = true;
-  });
-  parser.on("error", () => {
-    failed = true;
-  });
+  parser.on("doctype", badSitemap);
+  parser.on("error", badSitemap);
   parser.on("opentag", ({ local: localName, name }) => {
-    if (failed) return;
     const el = (localName || name).toLowerCase();
     stack.push(el);
-    if (stack.length > MAX_XML_DEPTH) {
-      failed = true;
-      return;
-    }
+    if (stack.length > MAX_XML_DEPTH) badSitemap();
     if (el === "loc" && stack.length >= 2) {
       const parent = stack[stack.length - 2];
       if (parent === "url") {
@@ -235,15 +264,14 @@ function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string
     }
   });
   parser.on("text", (text) => {
-    if (failed || !locKind) return;
+    if (!locKind) return;
     locText += text;
   });
   parser.on("cdata", (text) => {
-    if (failed || !locKind) return;
+    if (!locKind) return;
     locText += text;
   });
   parser.on("closetag", () => {
-    if (failed) return;
     const closed = stack.pop();
     if (closed === "loc" && locKind) {
       const value = locText.trim();
@@ -257,11 +285,20 @@ function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string
   });
 
   try {
-    parser.write(xml).close();
+    let offset = 0;
+    while (offset < xml.length) {
+      let end = Math.min(xml.length, offset + XML_CHUNK_CHARS);
+      if (end < xml.length) {
+        const code = xml.charCodeAt(end - 1);
+        if (code >= 0xd800 && code <= 0xdbff) end += 1;
+      }
+      parser.write(xml.slice(offset, end));
+      offset = end;
+    }
+    parser.close();
   } catch {
     return null;
   }
-  if (failed) return null;
   return { pages, sitemaps };
 }
 
@@ -291,33 +328,51 @@ function assertOwnTwin(home: string): void {
 export function listSite(url: string, opts: ListOptions & { home: string }): Promise<{ list: string; pages: ListedPage[]; cut: boolean }>;
 export function listSite(url: string, opts?: ListOptions): Promise<{ list?: string; pages: ListedPage[]; cut: boolean }>;
 export async function listSite(url: string, opts: ListOptions = {}): Promise<{ list?: string; pages: ListedPage[]; cut: boolean }> {
-  if (opts.home) assertOwnTwin(opts.home);
+  if (pagesBusy) throw new PagesBusyError();
+  pagesBusy = true;
 
-  // Check entry address syntax, credentials, port and local/private name up front (DNS happens once inside fetchRawPage).
-  const checked = parsePageUrl(url);
-  const initialHost = normalizeHost(checked.host);
-
-  const maxRequests = Math.max(1, opts.maxRequests ?? MAX_LIST_REQUESTS);
-  const maxPages = Math.max(1, opts.maxPages ?? MAX_LIST_PAGES);
-  const totalLimit = new AbortController();
-  const totalTimer = setTimeout(() => totalLimit.abort(), opts.totalTimeoutMs ?? MAX_TOTAL_MS);
-
-  let requestsUsed = 0;
-  let remainingBytes = opts.maxTotalBytes ?? MAX_TOTAL_BYTES;
-  const baseRequest: PageRequest = opts.request ?? ((target, addresses, signal) => requestPage(target, addresses, signal));
-  const countedRequest: PageRequest = async (target, addresses, signal) => {
-    if (totalLimit.signal.aborted) throw new BudgetError("Listing the site took too long.");
-    if (remainingBytes <= 0) throw new BudgetError("The 50 MB limit for listing the site was reached.");
-    if (requestsUsed >= maxRequests) throw new BudgetError("The 60-request limit for listing the site was reached.");
-    requestsUsed += 1;
-    return baseRequest(target, addresses, signal);
-  };
-  const onBytes = (bytes: number): void => {
-    remainingBytes = Math.max(0, remainingBytes - bytes);
-  };
-  const budgetLeft = (): boolean => requestsUsed < maxRequests && remainingBytes > 0 && !totalLimit.signal.aborted;
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
+  const stop = new AbortController();
+  const onCancel = () => stop.abort();
 
   try {
+    if (opts.signal?.aborted) throw new PagesCancelledError();
+    opts.signal?.addEventListener("abort", onCancel, { once: true });
+
+    if (opts.home) assertOwnTwin(opts.home);
+
+    // Check entry address syntax, credentials, port and local/private name up front (DNS happens once inside fetchRawPage).
+    const checked = parsePageUrl(url);
+    const initialHost = normalizeHost(checked.host);
+
+    const maxRequests = Math.max(1, opts.maxRequests ?? MAX_LIST_REQUESTS);
+    const maxPages = Math.max(1, opts.maxPages ?? MAX_LIST_PAGES);
+    let totalTimedOut = false;
+    let budgetExhausted = false;
+    totalTimer = setTimeout(() => {
+      totalTimedOut = true;
+      stop.abort();
+    }, opts.totalTimeoutMs ?? MAX_TOTAL_MS);
+
+    let requestsUsed = 0;
+    let remainingBytes = opts.maxTotalBytes ?? MAX_TOTAL_BYTES;
+    const baseRequest: PageRequest = opts.request ?? ((target, addresses, signal) => requestPage(target, addresses, signal));
+    const countedRequest: PageRequest = async (target, addresses, signal) => {
+      if (opts.signal?.aborted) throw new PagesCancelledError();
+      if (totalTimedOut) throw new BudgetError("Listing the site took too long.");
+      if (budgetExhausted || remainingBytes <= 0) throw new BudgetError("The 50 MB limit for listing the site was reached.");
+      if (requestsUsed >= maxRequests) throw new BudgetError("The 60-request limit for listing the site was reached.");
+      requestsUsed += 1;
+      return baseRequest(target, addresses, signal);
+    };
+    const onBytes = (bytes: number): void => {
+      remainingBytes = Math.max(0, remainingBytes - bytes);
+    };
+    const budgetLeft = (): boolean =>
+      !budgetExhausted && requestsUsed < maxRequests && remainingBytes > 0 && !totalTimedOut && !opts.signal?.aborted;
+    const isBudgetStop = (error: unknown): boolean =>
+      error instanceof BudgetError || error instanceof ByteBudgetError || budgetExhausted || remainingBytes <= 0 || totalTimedOut;
+
     // 1. Fetch the given entry page first (allowing a bare <-> www. redirect on this first page only).
     let entryRaw: RawFetchedPage;
     try {
@@ -328,11 +383,12 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
         sameHost: initialHost,
         allowWwwRedirect: true,
         types: ["html", "text", "pdf"],
-        signal: totalLimit.signal,
+        signal: stop.signal,
         byteBudget: remainingBytes,
         onBytes,
       });
     } catch (error) {
+      if (opts.signal?.aborted) throw new PagesCancelledError();
       if (error instanceof ReadError) throw error;
       throw new ReadError("Sosia could not reach that address.");
     }
@@ -354,7 +410,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
         sameHostAlt: altHost ?? undefined,
         types,
         maxBytes,
-        signal: totalLimit.signal,
+        signal: stop.signal,
         byteBudget: remainingBytes,
         onBytes,
       });
@@ -370,6 +426,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
       sitemapQueue.push({ url: normalized, depth });
     };
 
+    if (opts.signal?.aborted) throw new PagesCancelledError();
     if (budgetLeft()) {
       try {
         const robots = await fetchSiteRaw(`https://${canonicalHost}/robots.txt`, ["text"]);
@@ -377,7 +434,11 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
           enqueueSitemap(sm, 0);
         }
       } catch (error) {
-        if (error instanceof BudgetError) cut = true;
+        if (opts.signal?.aborted) throw new PagesCancelledError();
+        if (isBudgetStop(error)) {
+          if (error instanceof ByteBudgetError) budgetExhausted = true;
+          cut = true;
+        }
         // Missing or unreadable robots.txt is normal; fall through to /sitemap.xml.
       }
     } else {
@@ -393,6 +454,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
     let sitemapBudgetHit = false;
 
     while (sitemapQueue.length) {
+      if (opts.signal?.aborted) throw new PagesCancelledError();
       const next = sitemapQueue.shift()!;
       if (visitedSitemaps.has(next.url)) continue;
       if (!budgetLeft()) {
@@ -405,7 +467,9 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
       try {
         raw = await fetchSiteRaw(next.url, ["xml"], MAX_SITEMAP_BYTES);
       } catch (error) {
-        if (error instanceof BudgetError) {
+        if (opts.signal?.aborted) throw new PagesCancelledError();
+        if (isBudgetStop(error)) {
+          if (error instanceof ByteBudgetError) budgetExhausted = true;
           cut = true;
           sitemapBudgetHit = true;
           break;
@@ -456,6 +520,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
       // 3a. Site has its own list of pages: take up to maxPages, fetching titles while budget allows.
       let index = 0;
       while (index < sitemapCandidates.length && pages.length < maxPages) {
+        if (opts.signal?.aborted) throw new PagesCancelledError();
         const candidate = sitemapCandidates[index++]!;
         const candidateKey = pageUrlKey(candidate, canonicalHost, altHost)!;
         if (addedKeys.has(candidateKey)) continue;
@@ -469,6 +534,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
         if (!budgetLeft() || sitemapBudgetHit) {
           // Keep the sitemap URL with title: null so up to 60 pages are returned within the 60-request cap.
           // takePages still re-checks every ticked URL before adding it.
+          cut = true;
           addedKeys.add(candidateKey);
           pages.push({ url: candidate, title: null });
           continue;
@@ -483,7 +549,9 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
           const title = fetched.kind === "html" ? extractHtmlTitle(fetched.bytes) : null;
           pages.push({ url: fetched.url, title });
         } catch (error) {
-          if (error instanceof BudgetError || remainingBytes <= 0 || totalLimit.signal.aborted) {
+          if (opts.signal?.aborted) throw new PagesCancelledError();
+          if (isBudgetStop(error)) {
+            if (error instanceof ByteBudgetError) budgetExhausted = true;
             sitemapBudgetHit = true;
             cut = true;
             addedKeys.add(candidateKey);
@@ -516,6 +584,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
       let stoppedEarly = false;
 
       for (let i = 0; i < depth1.length; i += 1) {
+        if (opts.signal?.aborted) throw new PagesCancelledError();
         if (pages.length >= maxPages) {
           cut = true;
           stoppedEarly = true;
@@ -546,7 +615,9 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
             }
           }
         } catch (error) {
-          if (error instanceof BudgetError || remainingBytes <= 0 || totalLimit.signal.aborted) {
+          if (opts.signal?.aborted) throw new PagesCancelledError();
+          if (isBudgetStop(error)) {
+            if (error instanceof ByteBudgetError) budgetExhausted = true;
             cut = true;
             stoppedEarly = true;
             break;
@@ -556,6 +627,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
 
       if (!stoppedEarly) {
         for (let i = 0; i < depth2.length; i += 1) {
+          if (opts.signal?.aborted) throw new PagesCancelledError();
           if (pages.length >= maxPages) {
             cut = true;
             break;
@@ -576,7 +648,9 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
             const title = fetched.kind === "html" ? extractHtmlTitle(fetched.bytes) : null;
             pages.push({ url: fetched.url, title });
           } catch (error) {
-            if (error instanceof BudgetError || remainingBytes <= 0 || totalLimit.signal.aborted) {
+            if (opts.signal?.aborted) throw new PagesCancelledError();
+            if (isBudgetStop(error)) {
+              if (error instanceof ByteBudgetError) budgetExhausted = true;
               cut = true;
               break;
             }
@@ -587,6 +661,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
       }
     }
 
+    if (opts.signal?.aborted) throw new PagesCancelledError();
     if (opts.home) {
       const id = randomUUID();
       savePageList(opts.home, {
@@ -600,7 +675,9 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
     }
     return { pages, cut };
   } finally {
-    clearTimeout(totalTimer);
+    if (totalTimer !== undefined) clearTimeout(totalTimer);
+    opts.signal?.removeEventListener("abort", onCancel);
+    pagesBusy = false;
   }
 }
 
@@ -612,42 +689,56 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
  * one at a time, within the 5-minute / 50 MB limits.
  */
 export async function takePages(home: string, list: string, urls: readonly string[], opts: TakePagesOptions = {}): Promise<TakenPages> {
-  assertOwnTwin(home);
+  if (pagesBusy) throw new PagesBusyError();
+  pagesBusy = true;
 
-  const saved = readPageList(home);
-  if (!saved || !list || saved.id !== list) {
-    throw new ReadError("That page list is no longer current. List the site again.");
-  }
-  if (!urls.length) {
-    throw new ReadError("Choose at least one page to add.");
-  }
-  if (urls.length > MAX_TAKE_URLS) {
-    throw new ReadError(`You can add at most ${MAX_TAKE_URLS} pages at a time.`);
-  }
-
-  const allowed = new Set(saved.pages.map((entry) => entry.url));
-  const uniqueUrls: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of urls) {
-    if (!allowed.has(raw)) {
-      throw new ReadError("Every address must come from the current list.");
-    }
-    if (!seen.has(raw)) {
-      seen.add(raw);
-      uniqueUrls.push(raw);
-    }
-  }
-
-  const totalLimit = new AbortController();
-  const totalTimer = setTimeout(() => totalLimit.abort(), opts.totalTimeoutMs ?? MAX_TOTAL_MS);
-  let remainingBytes = opts.maxTotalBytes ?? MAX_TOTAL_BYTES;
-
-  const added: AddedPage[] = [];
-  const failed: FailedPage[] = [];
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
+  const stop = new AbortController();
+  const onCancel = () => stop.abort();
 
   try {
+    if (opts.signal?.aborted) throw new PagesCancelledError();
+    opts.signal?.addEventListener("abort", onCancel, { once: true });
+
+    assertOwnTwin(home);
+
+    const saved = readPageList(home);
+    if (!saved || !list || saved.id !== list) {
+      throw new ReadError("That page list is no longer current. List the site again.");
+    }
+    if (!urls.length) {
+      throw new ReadError("Choose at least one page to add.");
+    }
+    if (urls.length > MAX_TAKE_URLS) {
+      throw new ReadError(`You can add at most ${MAX_TAKE_URLS} pages at a time.`);
+    }
+
+    const allowed = new Set(saved.pages.map((entry) => entry.url));
+    const uniqueUrls: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of urls) {
+      if (!allowed.has(raw)) {
+        throw new ReadError("Every address must come from the current list.");
+      }
+      if (!seen.has(raw)) {
+        seen.add(raw);
+        uniqueUrls.push(raw);
+      }
+    }
+
+    let totalTimedOut = false;
+    totalTimer = setTimeout(() => {
+      totalTimedOut = true;
+      stop.abort();
+    }, opts.totalTimeoutMs ?? MAX_TOTAL_MS);
+    let remainingBytes = opts.maxTotalBytes ?? MAX_TOTAL_BYTES;
+
+    const added: AddedPage[] = [];
+    const failed: FailedPage[] = [];
+
     for (const targetUrl of uniqueUrls) {
-      if (totalLimit.signal.aborted) {
+      if (opts.signal?.aborted) throw new PagesCancelledError();
+      if (totalTimedOut) {
         failed.push({ url: targetUrl, reason: "Taking the pages took too long." });
         continue;
       }
@@ -664,7 +755,7 @@ export async function takePages(home: string, list: string, urls: readonly strin
           sameHost: saved.host,
           sameHostAlt: saved.altHost ?? undefined,
           types: ["html", "text", "pdf"],
-          signal: totalLimit.signal,
+          signal: stop.signal,
           byteBudget: remainingBytes,
           onBytes: (bytes) => {
             remainingBytes = Math.max(0, remainingBytes - bytes);
@@ -672,8 +763,12 @@ export async function takePages(home: string, list: string, urls: readonly strin
         });
         added.push(result);
       } catch (error) {
+        if (opts.signal?.aborted) throw new PagesCancelledError();
         if (error instanceof MirrorError) throw error;
-        if (error instanceof ReadError || error instanceof ForgottenError) {
+        if (error instanceof ByteBudgetError) {
+          remainingBytes = 0;
+          failed.push({ url: targetUrl, reason: "The 50 MB limit for taking pages was reached." });
+        } else if (error instanceof ReadError || error instanceof ForgottenError) {
           failed.push({ url: targetUrl, reason: error.message });
         } else {
           failed.push({ url: targetUrl, reason: "Sosia could not add that page." });
@@ -682,6 +777,8 @@ export async function takePages(home: string, list: string, urls: readonly strin
     }
     return { added, failed };
   } finally {
-    clearTimeout(totalTimer);
+    if (totalTimer !== undefined) clearTimeout(totalTimer);
+    opts.signal?.removeEventListener("abort", onCancel);
+    pagesBusy = false;
   }
 }

@@ -14,7 +14,7 @@ import { startServer } from "../app/server.ts";
 import { forget } from "../forget.ts";
 import { hardlyShown, markableDocuments, markPublic, readHardlyShown, strongButHidden } from "../hardly-shown.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
-import { addPage, checkPageUrl, fetchPage, isPrivateIp, MAX_PDF_BYTES, requestPage, SCRIPT_ONLY_PAGE, type PageAddress, type PageRequest } from "../material/page.ts";
+import { addPage, checkPageUrl, fetchPage, isPrivateIp, isWwwPair, MAX_PDF_BYTES, requestPage, SCRIPT_ONLY_PAGE, type PageAddress, type PageRequest } from "../material/page.ts";
 import { accept, addText, listSuggestions, MirrorError, suggest } from "../record.ts";
 import { answers } from "./material/decks.ts";
 import { makePdf } from "./material/make.ts";
@@ -306,5 +306,13 @@ describe("optional sameHost and types on fetchPage", () => {
     expect(gotPdf.pages).toBe(1);
     await expect(fetchPage("https://marlo.example/huge.pdf", { request, lookup, types: ["pdf"] })).rejects.toThrow(/too large.*10 MB/i);
     await expect(fetchPage("https://marlo.example/spa", { request, lookup })).rejects.toThrow(SCRIPT_ONLY_PAGE);
+  });
+
+  it("isWwwPair matches only a bare domain and a single leading www., never www.www.", () => {
+    expect(isWwwPair("marlo.example", "www.marlo.example")).toBe(true);
+    expect(isWwwPair("www.marlo.example", "marlo.example")).toBe(true);
+    expect(isWwwPair("www.marlo.example", "www.www.marlo.example")).toBe(false);
+    expect(isWwwPair("www.www.marlo.example", "www.marlo.example")).toBe(false);
+    expect(isWwwPair("marlo.example", "www.www.marlo.example")).toBe(false);
   });
 });
