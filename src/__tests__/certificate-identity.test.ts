@@ -7,7 +7,7 @@ import { makeDemo } from '../demo.ts';
 import { openTwin, twinDbPath, TWIN_FORMAT } from '../home.ts';
 import { upsertCareerNode, listCareerNodes } from '../graph/index.ts';
 import { accept, suggest, listSuggestions, takeBack, changeKey, type Change } from '../record.ts';
-import { certificateKey } from '../certificates.ts';
+import { certificateKey, sameCertificate } from '../certificates.ts';
 import { open } from '../twin.ts';
 import { readAnswer } from '../material/suggest.ts';
 let home: string;
@@ -121,4 +121,18 @@ it('matches legacy credential-bearing keys by attributes and omits the key at th
  expect(nodes).toHaveLength(1);
  expect(nodes[0]?.id).toBe(node.id);
  expect(nodes[0]?.key).toBe(node.key);
+});
+
+it('keeps versions apart in suggest() and joins versions only through sameCertificate(..., { versions: true }) when no number or date differs', () => {
+ add('v4', { name: 'Harbour safety 4', issuer: 'Tidewell Institute' });
+ add('v5', { name: 'Harbour safety 5', issuer: 'Tidewell Institute' });
+ expect(waiting()).toHaveLength(2);
+ expect(sameCertificate({ name: 'Harbour safety 4', issuer: 'Tidewell Institute' }, { name: 'Harbour safety 5', issuer: 'Tidewell Institute' })).toBe(false);
+ expect(sameCertificate({ name: 'Harbour safety 4', issuer: 'Tidewell Institute' }, { name: 'Harbour safety 5', issuer: 'Tidewell Institute' }, { versions: true })).toBe(true);
+ expect(sameCertificate({ name: 'Harbour safety 4', issuer: 'Tidewell Institute', credentialId: 'TI-204' }, { name: 'Harbour safety 5', issuer: 'Tidewell Institute', credentialId: 'TI-377' }, { versions: true })).toBe(false);
+ expect(sameCertificate({ name: 'Harbour safety 4', issuer: 'Tidewell Institute', from: '2014' }, { name: 'Harbour safety 5', issuer: 'Tidewell Institute', from: '2019' }, { versions: true })).toBe(false);
+ expect(sameCertificate({ name: 'Rigging Level 2', issuer: 'Tidewell Institute' }, { name: 'Rigging Level 3', issuer: 'Tidewell Institute' }, { versions: true })).toBe(false);
+ expect(sameCertificate({ name: 'Safety course 2014', issuer: 'Tidewell Institute' }, { name: 'Safety course 2019', issuer: 'Tidewell Institute' }, { versions: true })).toBe(false);
+ expect(sameCertificate({ name: 'Rigging II', issuer: 'Tidewell Institute' }, { name: 'Rigging III', issuer: 'Tidewell Institute' }, { versions: true })).toBe(false);
+ expect(sameCertificate({ name: 'AZ-104', issuer: 'Tidewell Institute' }, { name: 'AZ-204', issuer: 'Tidewell Institute' }, { versions: true })).toBe(false);
 });

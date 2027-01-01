@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { listAdded } from "../added.ts";
 import { goOn } from "../app/chats.ts";
+import { autoLog, lookAuto } from "../auto-accept.ts";
 import { makeBackup } from "../backup.ts";
 import { careerCards } from "../career-cards.ts";
 import { conflictsOf } from "../card-questions.ts";
@@ -100,6 +101,8 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("readBack", (db) => [0, 1, 2].flatMap((skip) => ["all intermediate", "yes to all", "maybe"].map((answer) => readBack(db, answer, { skip })))),
   place("careerCards", (db) => careerCards(db, { limit: 100 })),
   place("cardQuestions", (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines.flatMap((line) => conflictsOf(db, line)))),
+  place("lookAuto", (db) => [lookAuto(db, "careful"), lookAuto(db, "wide")]),
+  place("autoLog", (db) => autoLog(db)),
   place("listEvidence", (db) => listEvidence(db, { limit: 200 })),
   place("edge evidence", (db) => [
     ...all(db, "fact").flatMap((link) => {
@@ -260,6 +263,12 @@ function readFrom(home: string, source: string, recording: number | null): void 
     const waits = (print: string, what: object, sources: object[] = []) => suggest.run(source, JSON.stringify(what), SAID, JSON.stringify(sources), print, NOW);
     waits("job", { do: "fact", kind: "role", name: `${MARKER} smith`, employer: "Quill Kilns", from: "2018", to: "2021" });
     suggest.run(`${cv}#line=1`, JSON.stringify({ do: "fact", kind: "role", name: "Loom weaver", employer: "Quill Kilns", from: "2018", to: "2021" }), "Potter at Quill Kilns", "[]", "job-free", NOW);
+    // For lookAuto (wide, including examples) and autoLog (undone line whose name is read live while unheld).
+    suggest.run(source, JSON.stringify({ do: "fact", kind: "project", name: `${MARKER} kiln`, employer: "Quill Kilns" }), `${MARKER} kiln at Quill Kilns: ${SAID}`, "[]", "project-auto", NOW);
+    const undoneSug = Number(suggest.run(source, JSON.stringify({ do: "fact", kind: "project", name: `${MARKER} turner`, employer: "Quill Kilns" }), SAID, "[]", "project-undone", NOW).lastInsertRowid);
+    const passId = Number(db.prepare("INSERT INTO auto_passes (started_at, finished_at, level, rule_version, accepted_count, status, pid) VALUES (?, ?, 'wide', '1', 1, 'done', 1)").run(NOW, NOW).lastInsertRowid);
+    const acceptId = Number(db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', 'node:999999', 1, '[]', '[]', 1, ?, 'undone')").run(passId, NOW).lastInsertRowid);
+    db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(acceptId, undoneSug);
     waits("skill", { do: "fact", kind: "skill", name: `${MARKER} firing` });
     waits("tie", { do: "tie", kind: "skill", name: `${MARKER} glazing`, to: { kind: "role", name: "Potter", employer: "Quill Kilns" } });
     // One that a free source says too, and one that a free source denies.

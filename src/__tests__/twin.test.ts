@@ -218,7 +218,7 @@ describe("the door", () => {
     const client = new Client({ name: "test", version: "0" });
     await Promise.all([buildServer(home).connect(a), client.connect(b)]);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status", "twin_suggest", "twin_hardly_shown"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status", "twin_suggest", "twin_hardly_shown", "twin_auto_look"]);
     // Every tool but twin_suggest reads; none says yes, no or takes back (ap-23). twin_hardly_shown (ap-29) reads both lists.
     expect(tools.filter((tool) => !tool.annotations?.readOnlyHint).map((tool) => tool.name)).toEqual(["twin_suggest"]);
     expect(tools.map((tool) => tool.name).join(" ")).not.toMatch(/accept|refuse|take|yes|decide|confirm/i);

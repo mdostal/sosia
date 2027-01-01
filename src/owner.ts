@@ -133,9 +133,13 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     args.push(...kinds);
   }
   if (opts.waiting) {
-    // A fact the owner denied has its answer, a no; it waits for nothing (PANT-4037).
+    // A fact the owner denied has its answer, a no (PANT-4037), and one a pass took in does not wait either (rt-27b; a GigRadar fact keeps waiting).
+    const autoIds = hasTable(db, "auto_accepts")
+      ? (db.prepare("SELECT DISTINCT CAST(substr(target, 6) AS INTEGER) AS id FROM auto_accepts WHERE state = 'active' AND target LIKE 'node:%'").all() as Array<{ id: number }>).map((row) => Number(row.id))
+      : [];
+    const answeredByPass = autoIds.length ? (() => { const st = statesFor(db); return autoIds.filter((id) => st({ nodeId: id }).state === "taken_in"); })() : [];
     where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))");
-    args.push(JSON.stringify([...deniedFacts(db)]));
+    args.push(JSON.stringify([...deniedFacts(db), ...answeredByPass]));
   }
   if (opts.text?.trim()) {
     where.push("(n.name LIKE ? ESCAPE '\\' OR COALESCE(n.summary, '') LIKE ? ESCAPE '\\' OR (n.kind = 'certification' AND COALESCE(json_extract(n.attributes, '$.issuer'), '') LIKE ? ESCAPE '\\'))");

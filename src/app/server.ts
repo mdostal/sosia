@@ -101,6 +101,7 @@ import { addressFor, pickName, register, registryDir, unregister, type LocalName
 import { cardQuestionsRoute } from "./routes/card-questions.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { papersRoute } from "./routes/papers.ts";
+import { passesRoute } from "./routes/passes.ts";
 import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
@@ -2183,6 +2184,7 @@ async function handle(
   if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
   if (pathname === "/api/papers" || pathname.startsWith("/api/papers/")) return papersRoute(req, res, opts, pathname, searchParams, Boolean(remote));
+  if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return passesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");

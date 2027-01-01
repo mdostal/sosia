@@ -28,7 +28,7 @@ import {
 } from "./graph/index.ts";
 import type { SideOf } from "./model/for-model.ts";
 import { factsHiddenFromWork } from "./sides.ts";
-import { edgesShown, statesFor } from "./state.ts";
+import { edgesShown, stateOf, statesFor } from "./state.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, evidenceHolds, evidenceSetAside, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -50,6 +50,8 @@ export interface Hit {
   ownerOnly?: true;
   /** Evidence of a tie taken in automatically, not checked by the owner (rt-53). */
   takenIn?: true;
+  /** A fact taken in automatically, not yet checked by the owner (rt-27b). */
+  autoAccepted?: true;
 }
 
 const clip = (text: string, max = 400): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
@@ -63,25 +65,33 @@ const PASSAGE = "SELECT p.*, e.title, e.occurred_at, e.metadata FROM passages p 
 
 interface EdgeEvidenceGate {
   check: (evidenceId: number, target: string) => { allowed: boolean; ownerOnly: boolean; takenIn: boolean };
+  factTakenIn: (nodeId: number) => boolean;
 }
 function edgeEvidenceGate(db: DatabaseSync): EdgeEvidenceGate {
   let loaded: { states: ReturnType<typeof statesFor>; owner: (id: number) => boolean; model: (id: number) => boolean; aside: Set<number> } | undefined;
+  const load = () => {
+    if (!loaded) {
+      const states = statesFor(db);
+      loaded = {
+        states,
+        owner: edgesShown(db, "owner", undefined, states),
+        model: edgesShown(db, "model", undefined, states),
+        aside: setAside(db),
+      };
+    }
+    return loaded;
+  };
   return {
     check(evidenceId, target) {
       if (!target.startsWith("edge:")) return { allowed: true, ownerOnly: false, takenIn: false };
       const edgeId = Number(target.slice(5));
       if (!Number.isInteger(edgeId)) return { allowed: false, ownerOnly: false, takenIn: false };
-      if (!loaded) {
-        const states = statesFor(db);
-        loaded = {
-          states,
-          owner: edgesShown(db, "owner", undefined, states),
-          model: edgesShown(db, "model", undefined, states),
-          aside: setAside(db),
-        };
-      }
-      if (loaded.aside.has(evidenceId) || !loaded.owner(edgeId)) return { allowed: false, ownerOnly: false, takenIn: false };
-      return { allowed: true, ownerOnly: !loaded.model(edgeId), takenIn: loaded.states({ edgeId }).state === "taken_in" };
+      const state = load();
+      if (state.aside.has(evidenceId) || !state.owner(edgeId)) return { allowed: false, ownerOnly: false, takenIn: false };
+      return { allowed: true, ownerOnly: !state.model(edgeId), takenIn: state.states({ edgeId }).state === "taken_in" };
+    },
+    factTakenIn(nodeId) {
+      return load().states({ nodeId }).takenIn;
     },
   };
 }
@@ -99,7 +109,8 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind, gate?: E
   if (kind === "fact") {
     const node = getCareerNode(id, { db });
     if (node?.invalidatedAt) return null;
-    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}) };
+    const autoAccepted = node && (gate ? gate.factTakenIn(node.id) : stateOf(db, { nodeId: node.id }).takenIn);
+    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}), ...(autoAccepted ? { autoAccepted: true as const } : {}) };
   }
   if (evidenceHold(db, id) !== null) return null;
   const row = db.prepare("SELECT target, source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { target: string; source_kind: string; source: string; passage: string; created_at: string } | undefined;
@@ -200,7 +211,8 @@ export function open(db: DatabaseSync, link: string) {
       }),
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
-    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
+    const autoAccepted = states({ nodeId: detail.node.id }).takenIn;
+    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, ...(autoAccepted ? { autoAccepted: true as const } : {}), fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { target: string; source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;

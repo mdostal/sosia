@@ -17,7 +17,10 @@ import { getMeta, openTwin } from "../home.ts";
 import { readIntake } from "../intake.ts";
 import { checkPaperIn } from "../paper-hold.ts";
 import { ChangeSchema, fileName, keptOut, listSuggestions, MirrorError, noteProgram, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
+import { edgesShown, statesFor } from "../state.ts";
 import { activeCertificates, factIdentities, sameSuggestionIdentity, SCOPED, suggestionIdentity, type FactIdentities } from "../suggestion-identity.ts";
+import { endsNamed, headingAbove } from "../tie-heading.ts";
+import { tieKey, TieSchema, type Tie } from "../ties.ts";
 import { MAX_FILE_BYTES, tidy } from "./read.ts";
 
 export const DEFAULT_NOTES_PROGRAM = "mnemosyne";
@@ -475,16 +478,90 @@ function parseCorrectionTarget(raw: string): { kind: CareerNodeKind; name: strin
   return { untypedName: stripped };
 }
 
+export interface NoteKnownRole {
+  name: string;
+  employer?: string;
+  from?: string;
+}
+
+export interface NoteKnown {
+  /** Active (non-held, non-denied, non-withdrawn) employer names on file. */
+  employers?: readonly string[];
+  /** Active (non-held, non-denied, non-withdrawn) roles on file. */
+  roles?: readonly NoteKnownRole[];
+}
+
+const stripNotePrefix = (trimmed: string): string =>
+  trimmed
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^\*\*([^*]+)\*\*\s*:\s*/, "$1: ")
+    .replace(/^\*\*([^*:]+):\*\*\s*/, "$1: ");
+
+/** Resolves the best employer or role target in the heading reaching `lineNo`, validated by `endsNamed`. */
+function headingTargetFor(
+  lines: string[],
+  lineNo: number,
+  skills: readonly string[],
+  employers: readonly string[],
+  roles: readonly NoteKnownRole[],
+  others: readonly string[],
+): Tie["to"] | null {
+  const check = (to: Tie["to"]): Tie["to"] | null => {
+    for (const skill of skills) {
+      const parsed = TieSchema.safeParse({ do: "tie", kind: "skill", name: skill, to });
+      if (parsed.success && endsNamed(lines, lineNo, lineNo, parsed.data, others, { note: true })) return parsed.data.to;
+    }
+    return null;
+  };
+
+  let bestRole: { to: Tie["to"]; score: number } | null = null;
+  for (const role of roles) {
+    const variants: Array<{ to: Tie["to"]; score: number }> = [];
+    if (role.employer && role.from) variants.push({ to: { kind: "role", name: role.name, employer: role.employer, from: role.from }, score: 4 });
+    if (role.employer) variants.push({ to: { kind: "role", name: role.name, employer: role.employer }, score: 3 });
+    if (role.from) variants.push({ to: { kind: "role", name: role.name, from: role.from }, score: 2 });
+    variants.push({ to: { kind: "role", name: role.name }, score: 1 });
+    for (const variant of variants) {
+      if (bestRole && variant.score <= bestRole.score) break;
+      const matched = check(variant.to);
+      if (matched) {
+        bestRole = { to: matched, score: variant.score };
+        break;
+      }
+    }
+  }
+  if (bestRole) return bestRole.to;
+
+  let bestEmployer: Tie["to"] | null = null;
+  for (const employer of employers) {
+    const matched = check({ kind: "employer", name: employer });
+    if (matched && (!bestEmployer || employer.length > bestEmployer.name.length)) bestEmployer = matched;
+  }
+  return bestEmployer;
+}
+
 /**
- * Extracts deterministic suggestions from a Markdown note, skipping fenced code
- * blocks and anchoring frontmatter `corrects:` to its exact line.
+ * Extracts deterministic suggestions and ties from a Markdown note, skipping
+ * fenced code blocks and anchoring frontmatter `corrects:` to its exact line.
  */
-export function parseNote(text: string): ParsedNote {
+export function parseNote(text: string, opts: { known?: NoteKnown } = {}): ParsedNote {
   const lines = text.split("\n");
   const fm = parseFrontmatter(text);
   const items: NoteItem[] = [];
   const unresolvedCorrections: UnresolvedCorrection[] = [];
   const skipped: string[] = [];
+
+  const noteEmployers: string[] = [];
+  const noteEmployerKeys = new Set<string>();
+  const addNoteEmployer = (name: string): void => {
+    const key = careerNodeKey("employer", name);
+    if (!key || noteEmployerKeys.has(key)) return;
+    noteEmployerKeys.add(key);
+    noteEmployers.push(name);
+  };
+  const noteRoles: NoteKnownRole[] = [];
+  const pendingExplicitTies: Array<{ line: number; passage: string; skill: string; tie: Tie }> = [];
+  const pendingHeadingSkills: Array<{ line: number; passage: string; skills: string[] }> = [];
 
   let fence: CodeFence | null = null;
   for (let i = fm.bodyStartLine - 1; i < lines.length; i++) {
@@ -495,10 +572,7 @@ export function parseNote(text: string): ParsedNote {
     if (step.isFenceLine || fence) continue;
 
     const lineNo = i + 1;
-    const stripped = trimmed
-      .replace(/^[-*+]\s+/, "")
-      .replace(/^\*\*([^*]+)\*\*\s*:\s*/, "$1: ")
-      .replace(/^\*\*([^*:]+):\*\*\s*/, "$1: ");
+    const stripped = stripNotePrefix(trimmed);
     if (!stripped || stripped.startsWith("#")) continue;
 
     const corr = /^(?:corrects|correction)\s*:\s*(.+)$/i.exec(stripped);
@@ -519,8 +593,62 @@ export function parseNote(text: string): ParsedNote {
       continue;
     }
 
+    // Form 1: `Used: <skill> at <employer>` (lazy split preserves employers like "At Sea").
+    const used = /^used\s*:\s*(.+)$/i.exec(stripped);
+    if (used) {
+      if (/[|\t]/.test(rawLine)) continue;
+      const atMatch = /^(.+?)\s+at\s+(.+)$/i.exec(used[1]!.trim());
+      if (!atMatch) continue;
+      const skillName = atMatch[1]!.trim();
+      const { value: employerName, badDate } = stripDates(atMatch[2]!);
+      if (badDate) {
+        skipped.push("Skipped a line with a date that could not be read.");
+        continue;
+      }
+      if (!skillName || !employerName) continue;
+      if (skillName.length > MAX_NAME_CHARS || employerName.length > MAX_NAME_CHARS) {
+        skipped.push("Skipped a line whose name is too long.");
+        continue;
+      }
+      const parsedTie = TieSchema.safeParse({ do: "tie", kind: "skill", name: skillName, to: { kind: "employer", name: employerName } });
+      if (!parsedTie.success) continue;
+      pendingExplicitTies.push({ line: lineNo, passage: trimmed, skill: skillName, tie: parsedTie.data });
+      continue;
+    }
+
+    // Form 2: `Skills at <employer>: <skill>, ...`
+    const skillsAt = /^skills\s+at\s+(.+?)\s*:\s*(.+)$/i.exec(stripped);
+    if (skillsAt) {
+      if (/[|\t]/.test(rawLine)) continue;
+      const { value: employerName, badDate } = stripDates(skillsAt[1]!);
+      if (badDate) {
+        skipped.push("Skipped a line with a date that could not be read.");
+        continue;
+      }
+      if (!employerName) continue;
+      if (employerName.length > MAX_NAME_CHARS) {
+        skipped.push("Skipped a line whose name is too long.");
+        continue;
+      }
+      for (const part of skillsAt[2]!.split(",")) {
+        const name = part.trim();
+        if (!name) continue;
+        if (name.length > MAX_NAME_CHARS) {
+          skipped.push("Skipped a skill name that is too long.");
+          continue;
+        }
+        const parsedTie = TieSchema.safeParse({ do: "tie", kind: "skill", name, to: { kind: "employer", name: employerName } });
+        if (parsedTie.success) {
+          pendingExplicitTies.push({ line: lineNo, passage: trimmed, skill: name, tie: parsedTie.data });
+        }
+      }
+      continue;
+    }
+
+    // Form 3: `Skills: <skill>, ...` (always suggests the skills; adds ties under a matching heading).
     const skills = /^skills\s*:\s*(.+)$/i.exec(stripped);
     if (skills) {
+      const validSkills: string[] = [];
       for (const part of skills[1]!.split(",")) {
         const name = part.trim();
         if (!name) continue;
@@ -528,7 +656,11 @@ export function parseNote(text: string): ParsedNote {
           skipped.push("Skipped a skill name that is too long.");
           continue;
         }
+        validSkills.push(name);
         items.push({ line: lineNo, to: lineNo, passage: trimmed, change: { do: "fact", kind: "skill", name } });
+      }
+      if (validSkills.length > 0 && !/[|\t]/.test(rawLine)) {
+        pendingHeadingSkills.push({ line: lineNo, passage: trimmed, skills: validSkills });
       }
       continue;
     }
@@ -538,11 +670,67 @@ export function parseNote(text: string): ParsedNote {
       const kind = kindFromLabel(kv[1]!);
       if (kind) {
         const parsed = parseFactValue(kind, kv[2]!);
-        if ("change" in parsed) items.push({ line: lineNo, to: lineNo, passage: trimmed, change: parsed.change });
-        else skipped.push(parsed.skip);
+        if ("change" in parsed) {
+          items.push({ line: lineNo, to: lineNo, passage: trimmed, change: parsed.change });
+          if (parsed.change.do === "fact") {
+            if (parsed.change.kind === "employer") addNoteEmployer(parsed.change.name);
+            else if (parsed.change.kind === "role") {
+              noteRoles.push({
+                name: parsed.change.name,
+                ...(parsed.change.employer ? { employer: parsed.change.employer } : {}),
+                ...(parsed.change.from ? { from: parsed.change.from } : {}),
+              });
+              if (parsed.change.employer) addNoteEmployer(parsed.change.employer);
+            }
+          }
+        } else {
+          skipped.push(parsed.skip);
+        }
       }
     }
   }
+
+  // Pass B: validate explicit ties and resolve `Skills:` lines under reaching headings via `headingAbove` + `endsNamed`.
+  const allEmployers: string[] = [...noteEmployers];
+  const seenEmployerKeys = new Set<string>(noteEmployerKeys);
+  const addKnownEmployer = (employer: string): void => {
+    const key = careerNodeKey("employer", employer);
+    if (!key || seenEmployerKeys.has(key)) return;
+    seenEmployerKeys.add(key);
+    allEmployers.push(employer);
+  };
+  for (const employer of opts.known?.employers ?? []) addKnownEmployer(employer);
+  const allRoles: NoteKnownRole[] = [...noteRoles, ...(opts.known?.roles ?? [])];
+
+  for (const entry of pendingExplicitTies) {
+    if (!endsNamed(lines, entry.line, entry.line, entry.tie, allEmployers, { note: true })) continue;
+    addKnownEmployer(entry.tie.to.name);
+    items.push({ line: entry.line, to: entry.line, passage: entry.passage, change: { do: "fact", kind: "skill", name: entry.skill } });
+    items.push({ line: entry.line, to: entry.line, passage: entry.passage, change: entry.tie });
+  }
+  const others = allEmployers;
+
+  if (pendingHeadingSkills.length > 0) {
+    const headingNames = [...new Set([...allEmployers, ...allRoles.map((role) => role.name)])];
+    if (headingNames.length > 0) {
+      for (const entry of pendingHeadingSkills) {
+        const heading = headingAbove(lines, entry.line, headingNames, others);
+        if (!heading) continue;
+        if (/^(?:corrects|correction)\s*:/i.test(stripNotePrefix(heading.trim()))) continue;
+        const to = headingTargetFor(lines, entry.line, entry.skills, allEmployers, allRoles, others);
+        if (!to) continue;
+        for (const skillName of entry.skills) {
+          const parsedTie = TieSchema.safeParse({ do: "tie", kind: "skill", name: skillName, to });
+          if (parsedTie.success && endsNamed(lines, entry.line, entry.line, parsedTie.data, others, { note: true })) {
+            items.push({ line: entry.line, to: entry.line, passage: entry.passage, change: parsedTie.data });
+          }
+        }
+      }
+    }
+  }
+
+  // Keep body items in line order (facts before ties on the same line) before appending frontmatter corrections.
+  items.sort((a, b) => a.line - b.line || (a.change.do === "tie" ? 1 : 0) - (b.change.do === "tie" ? 1 : 0));
 
   // Frontmatter `corrects:` anchors directly to the `corrects:` line itself,
   // and is kept beside any different body correction (only deduplicated if identical).
@@ -586,7 +774,11 @@ const sameAs = (change: Change, passage: string): string =>
   JSON.stringify([
     change.do,
     change.kind,
-    change.do !== "tie" && change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name),
+    change.do === "tie"
+      ? tieKey(change)
+      : change.kind === "certification"
+        ? certificateKey(change)
+        : careerNodeKey(change.kind, change.name),
     change.do === "evidence" ? change.stance : null,
     squeeze(passage),
   ]);
@@ -650,7 +842,7 @@ export function readTickedNotes(
   }
 
   // Phase 1: check every note before writing anything (all-or-nothing batch).
-  const valid: Array<{ note: WalkedNote; hash: string; parsed: ParsedNote }> = [];
+  const valid: Array<{ note: WalkedNote; hash: string }> = [];
   const skipped: SkippedNote[] = [];
   for (const note of selected) {
     if (!squeeze(note.text)) {
@@ -658,8 +850,7 @@ export function readTickedNotes(
       continue;
     }
     const hash = createHash("sha256").update(note.text).digest("hex");
-    const parsed = parseNote(note.text);
-    valid.push({ note, hash, parsed });
+    valid.push({ note, hash });
   }
 
   // Check forgotten status for every valid note before writing anything (throws ForgottenError -> 409).
@@ -674,8 +865,54 @@ export function readTickedNotes(
   // Phase 2: write all valid notes, origins, and suggestions in ONE transaction.
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
-    const batch = suggestionBatch(db);
-    const facts = factIdentities(db);
+    const states = statesFor(db);
+    const shows = edgesShown(db, "owner", undefined, states);
+    const facts = factIdentities(db, shows);
+    const isVisible = (nodeId: number): boolean => {
+      const { state } = states({ nodeId });
+      return state !== "held" && state !== "denied";
+    };
+    const employerRows = db
+      .prepare("SELECT id, name FROM career_nodes WHERE kind = 'employer' AND invalidated_at IS NULL")
+      .all() as Array<{ id: number; name: string }>;
+    const visibleEmployerById = new Map<number, string>();
+    for (const r of employerRows) {
+      if (isVisible(Number(r.id))) visibleEmployerById.set(Number(r.id), r.name);
+    }
+    const visibleRoles = (
+      db
+        .prepare("SELECT id, name FROM career_nodes WHERE kind = 'role' AND invalidated_at IS NULL")
+        .all() as Array<{ id: number; name: string }>
+    ).filter((r) => isVisible(Number(r.id)));
+    const visibleRoleIds = new Set(visibleRoles.map((r) => Number(r.id)));
+    const roleEmployers = new Map<number, string[]>();
+    if (visibleRoleIds.size && visibleEmployerById.size) {
+      const edgeRows = db
+        .prepare("SELECT id, from_id, to_id FROM career_edges WHERE relation = 'role_at' AND invalidated_at IS NULL")
+        .all() as Array<{ id: number; from_id: number; to_id: number }>;
+      for (const edge of edgeRows) {
+        if (!shows(Number(edge.id))) continue;
+        const roleId = Number(edge.from_id);
+        if (!visibleRoleIds.has(roleId)) continue;
+        const empName = visibleEmployerById.get(Number(edge.to_id));
+        if (!empName) continue;
+        let employers = roleEmployers.get(roleId);
+        if (!employers) {
+          employers = [];
+          roleEmployers.set(roleId, employers);
+        }
+        if (!employers.includes(empName)) employers.push(empName);
+      }
+    }
+    const known: NoteKnown = {
+      employers: [...visibleEmployerById.values()],
+      roles: visibleRoles.flatMap((r) => {
+        const employers = roleEmployers.get(Number(r.id));
+        return employers?.length ? employers.map((employer) => ({ name: r.name, employer })) : [{ name: r.name }];
+      }),
+    };
+
+    const parsedValid = valid.map(({ note, hash }) => ({ note, hash, parsed: parseNote(note.text, { known }) }));
     const before = new Set(
       listSuggestions(db).flatMap((s) =>
         (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage)),
@@ -685,8 +922,8 @@ export function readTickedNotes(
     // What an untyped correction can be about, beside the facts on file.
     const candidates: Change[] = activeCertificates(db).map(({ name }) => ({ do: "fact", kind: "certification", name }));
     for (const s of listSuggestions(db, "waiting")) if (s.change.do !== "tie") candidates.push(s.change);
-    for (const entry of valid) {
-      for (const item of entry.parsed.items) candidates.push(item.change);
+    for (const entry of parsedValid) {
+      for (const item of entry.parsed.items) if (item.change.do !== "tie") candidates.push(item.change);
     }
 
     const prepared: Array<{
@@ -699,7 +936,7 @@ export function readTickedNotes(
       seen: number;
     }> = [];
 
-    for (const { note, hash, parsed } of valid) {
+    for (const { note, hash, parsed } of parsedValid) {
       const docName = fileName(note.name);
       const inserted = db
         .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
@@ -735,22 +972,27 @@ export function readTickedNotes(
       prepared.push({ note, docLink, documentId, added: Number(inserted.changes) > 0, items, suggested: 0, seen: 0 });
     }
 
-    // Suggest facts before evidence/corrections so corrections in the same batch
-    // always see waiting facts and certificates regardless of note order.
+    // One suggestionBatch for the note batch (created after checkPaperIn so holds are current):
+    // suggest facts first, then evidence/corrections, then ties.
+    const batch = suggestionBatch(db);
     let totalSuggested = 0;
     let totalSeen = 0;
-    for (const pass of ["fact", "other"] as const) {
+    for (const pass of ["fact", "evidence", "tie"] as const) {
       for (const entry of prepared) {
         for (const item of entry.items) {
-          const isFact = item.change.do === "fact";
-          if ((pass === "fact") !== isFact) continue;
+          const matchesPass =
+            pass === "fact"
+              ? item.change.do === "fact"
+              : pass === "tie"
+                ? item.change.do === "tie"
+                : item.change.do !== "fact" && item.change.do !== "tie";
+          if (!matchesPass) continue;
           const print = sameAs(item.change, item.passage);
           if (before.has(print)) {
             entry.seen += 1;
             totalSeen += 1;
             continue;
           }
-          before.add(print);
           const said = suggestIn(
             db,
             {
@@ -760,15 +1002,17 @@ export function readTickedNotes(
               place: item.to > item.line ? `lines ${item.line}-${item.to}` : `line ${item.line}`,
               program,
             },
-            { now, batch },
+            { now, batch, ...(item.change.do === "tie" ? { note: true } : {}) },
           );
           if (said === "added") {
+            before.add(print);
             entry.suggested += 1;
             totalSuggested += 1;
           } else if (said === "seen") {
+            before.add(print);
             entry.seen += 1;
             totalSeen += 1;
-          } else if (said === "refused") {
+          } else if (said === "refused" && item.change.do === "evidence") {
             skipped.push({ id: entry.note.id, title: entry.note.title, reason: "Could not match this correction to a piece on file or waiting." });
           }
         }

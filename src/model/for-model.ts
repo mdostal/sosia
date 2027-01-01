@@ -19,6 +19,8 @@ export interface Passage {
   who: "owner" | "other" | "document" | "entry";
   /** Where a fact or a piece of evidence came from, in words ("the twin's own entry", "LinkedIn", "a repository"). */
   from?: string;
+  /** True when the fact was taken in automatically and has not been checked by the owner (rt-27b). */
+  autoAccepted?: true;
 }
 
 type ProveResult = ReturnType<typeof prove>;
@@ -109,8 +111,8 @@ const withTakenIn = (text: string, takenIn: boolean): string => (takenIn ? `${te
 
 /** A fact in words: what it is, whether the owner said yes to it, and since when. */
 const STANDS: Readonly<Record<string, string>> = { owner_confirmed: "confirmed by the owner", proposed: "not confirmed by the owner yet", inferred: "not confirmed by the owner yet" };
-const factText = (title: string, standing: string, since: string | null, summary: string | null, denied = false): string =>
-  `${title} (${denied ? "denied by the owner" : (STANDS[standing] ?? standing)}${since ? `, since ${since}` : ""})${summary ? `: ${summary}` : ""}`;
+const factText = (title: string, standing: string, since: string | null, summary: string | null, denied = false, autoAccepted = false): string =>
+  `${title} (${denied ? "denied by the owner" : autoAccepted && standing !== "owner_confirmed" ? "taken in automatically, you have not checked it" : (STANDS[standing] ?? standing)}${since ? `, since ${since}` : ""})${summary ? `: ${summary}` : ""}`;
 /**
  * Only a recording was said on its date. A fact's date is when it began, which
  * its words say; a piece of evidence has only the date it was added to the
@@ -144,9 +146,9 @@ const LINK_WORDS: Readonly<Record<CareerEdgeRelation, string>> = {
 function fromHit(hit: Hit): Passage {
   // Only the owner's own turns are in the word index, so a recording hit is the owner speaking.
   const who = hit.kind === "recording" ? "owner" : hit.kind === "fact" ? ENTRY.who : OWNER_KINDS.has(hit.standing) ? "owner" : "document";
-  const base = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text, hit.denied) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
+  const base = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text, hit.denied, hit.autoAccepted) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
   const text = hit.kind === "evidence" && hit.takenIn ? withTakenIn(base, true) : base;
-  return { link: hit.link, text, date: dateOf(hit.kind, hit.date), who, ...(hit.kind === "evidence" ? fromOf(hit.standing) : hit.kind === "fact" ? { from: ENTRY.from } : {}) };
+  return { link: hit.link, text, date: dateOf(hit.kind, hit.date), who, ...(hit.kind === "evidence" ? fromOf(hit.standing) : hit.kind === "fact" ? { from: ENTRY.from } : {}), ...(hit.autoAccepted ? { autoAccepted: true as const } : {}) };
 }
 
 interface EvidenceLike {
@@ -162,9 +164,10 @@ function openPassages(result: OpenResult, limit?: SideOf, question?: string): Pa
     // A withdrawn fact backs nothing, so there is nothing in it to quote.
     if (result.withdrawn) return [];
     const { node, evidence, versions } = result.fact;
+    const isAuto = "autoAccepted" in result && Boolean(result.autoAccepted);
     // `edgeShown` for the model, on what open() gave: a held or denied edge is not in it, and one that waits or leads to a withdrawn fact goes no further.
     const edges = result.fact.edges.filter((edge) => edge.state !== "waits" && edge.state !== "held" && edge.state !== "denied" && !edge.other.withdrawn);
-    const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner"), date: null, ...ENTRY }];
+    const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner", isAuto), date: null, ...ENTRY, ...(isAuto ? { autoAccepted: true as const } : {}) }];
     // The facts it is linked to, each under its own link, so a side leaves out what is not in it.
     // Prefer an owner-confirmed or GigRadar edge over a taken-in edge to the same neighbour.
     const linked = new Map<number, (typeof edges)[number]>();
