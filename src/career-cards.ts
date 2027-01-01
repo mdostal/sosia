@@ -31,7 +31,7 @@ import { checkedDate } from "./graph/life.ts";
 import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
 import { nearFactKey, sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
-import { acceptLineIn, acceptTie, type Change, DecisionError, refuseLineIn, refuseTiesIn, type Said, saidFreely, type SuggestionRow, writer } from "./record.ts";
+import { acceptLineIn, acceptTie, type Change, DecisionError, refuseLineIn, refuseTiesIn, type Said, saidFreely, sourcesOf, type SuggestionRow, writer } from "./record.ts";
 import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
 import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, startsMeet } from "./suggestion-identity.ts";
 import { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
@@ -1128,14 +1128,16 @@ function buildCertVersionCoverage(
 
   interface VersionAnswerEntry {
     question: string;
-    about: string | null;
     rowSugKeys: Set<string>;
+    allowHashFallback: boolean;
   }
   const versionAnswersByNode = new Map<number, VersionAnswerEntry[]>();
   const pendingAnswers: Array<{
     ans: QuestionAnswerRow;
     nodeIds: number[];
+    sugIds: number[];
     refSugIds: number[];
+    isDirectRename: boolean;
   }> = [];
   const missingSugIds = new Set<number>();
 
@@ -1150,11 +1152,13 @@ function buildCertVersionCoverage(
     }
     let oldNameFrom: number | null = null;
     let undoFactId: number | null = null;
+    let isDirectRename = false;
     if (ans.undo) {
       try {
-        const parsed = JSON.parse(ans.undo) as { oldNameFrom?: unknown; factId?: unknown };
+        const parsed = JSON.parse(ans.undo) as { oldNameFrom?: unknown; factId?: unknown; renamed?: unknown };
         if (typeof parsed.oldNameFrom === "number" && Number.isSafeInteger(parsed.oldNameFrom)) oldNameFrom = parsed.oldNameFrom;
         if (typeof parsed.factId === "number" && Number.isSafeInteger(parsed.factId)) undoFactId = parsed.factId;
+        if (parsed.renamed === true && parsed.oldNameFrom == null) isDirectRename = true;
       } catch {
         // ignore malformed undo
       }
@@ -1174,21 +1178,33 @@ function buildCertVersionCoverage(
     for (const sid of refSugIds) {
       if (!sugRowsById.has(sid) && !qCtx.liveById.has(sid)) missingSugIds.add(sid);
     }
-    pendingAnswers.push({ ans, nodeIds: [...matchedNodeIds], refSugIds });
+    pendingAnswers.push({ ans, nodeIds: [...matchedNodeIds], sugIds, refSugIds, isDirectRename });
   }
 
   if (missingSugIds.size) {
     const extraRows = db
-      .prepare("SELECT * FROM suggestions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id")
+      .prepare("SELECT * FROM suggestions WHERE state IN ('waiting', 'yes') AND id IN (SELECT value FROM json_each(?)) ORDER BY id")
       .all(JSON.stringify([...missingSugIds])) as unknown as SuggestionRow[];
     for (const row of extraRows) sugRowsById.set(row.id, row);
   }
 
-  for (const { ans, nodeIds, refSugIds } of pendingAnswers) {
+  const nodeHeldEvidenceCache = new Map<number, boolean>();
+  const nodeHasHeldEvidence = (nodeId: number): boolean => {
+    const cached = nodeHeldEvidenceCache.get(nodeId);
+    if (cached !== undefined) return cached;
+    const pieces = qCtx.evidenceStmt.all(`node:${nodeId}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>;
+    const hasHeld = pieces.some((piece) => qCtx.evHolds(piece) !== null);
+    nodeHeldEvidenceCache.set(nodeId, hasHeld);
+    return hasHeld;
+  };
+
+  for (const { ans, nodeIds, sugIds, refSugIds, isDirectRename } of pendingAnswers) {
     const rowSugKeys = new Set<string>();
+    const freeById = new Map<number, { row: SuggestionRow; free: Said | null }>();
     for (const sid of refSugIds) {
       const live = qCtx.liveById.get(sid);
       if (live) {
+        freeById.set(sid, { row: live.row, free: live.said });
         if (live.said.change.do === "fact") {
           rowSugKeys.add(certificateNameKey(live.said.change.name));
           for (const s of live.said.sources) {
@@ -1198,10 +1214,32 @@ function buildCertVersionCoverage(
         continue;
       }
       const row = sugRowsById.get(sid);
-      if (row) addFreeNames(row, rowSugKeys);
+      if (row) {
+        const free = saidFreely(row, qCtx.holds);
+        freeById.set(sid, { row, free });
+        if (free && free.change.do === "fact") {
+          rowSugKeys.add(certificateNameKey(free.change.name));
+          for (const s of free.sources) {
+            if (s.change?.do === "fact") rowSugKeys.add(certificateNameKey(s.change.name));
+          }
+        }
+      }
     }
-    const entry: VersionAnswerEntry = { question: ans.question, about: ans.about, rowSugKeys };
+
+    const allSugIdsUnheld =
+      sugIds.length > 0 &&
+      sugIds.every((sid) => {
+        const rec = freeById.get(sid);
+        return rec !== undefined && rec.free !== null && rec.free.sources.length === sourcesOf(rec.row).length;
+      });
+
     for (const nid of nodeIds) {
+      const allowHashFallback =
+        isDirectRename &&
+        ans.about === `node:${nid}` &&
+        allSugIdsUnheld &&
+        !nodeHasHeldEvidence(nid);
+      const entry: VersionAnswerEntry = { question: ans.question, rowSugKeys, allowHashFallback };
       let list = versionAnswersByNode.get(nid);
       if (!list) {
         list = [];
@@ -1221,7 +1259,8 @@ function buildCertVersionCoverage(
       const baseNameKey = certificateNameKey(baseCert.name);
       for (const entry of ansList) {
         if (entry.rowSugKeys.has(farNameKey)) return true;
-        const scopeKey = entry.about ?? JSON.stringify(["certification", certificateNameKey(baseCert.issuer ?? "")]);
+        if (!entry.allowHashFallback) continue;
+        const scopeKey = `node:${nodeId}`;
         if (
           versionPrint(scopeKey, [...entry.rowSugKeys, farNameKey]) === entry.question ||
           versionPrint(scopeKey, [...entry.rowSugKeys, baseNameKey, farNameKey]) === entry.question

@@ -19,6 +19,7 @@ import {
   type CertificateIdentity,
 } from "../certificates.ts";
 import { makeDemo } from "../demo.ts";
+import { forget } from "../forget.ts";
 import { addCareerEvidence, listCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin, setMeta } from "../home.ts";
 import { checkPapers, holdPaper, releasePaper } from "../paper-hold.ts";
@@ -1094,5 +1095,198 @@ describe("one, two, or a question on cards", () => {
         fs.rmSync(twinHome, { recursive: true, force: true });
       }
     }
+  });
+
+  it("does not leak a held waiting v5 via versionPrint when a free lone tie targets v5", () => {
+    const doc1 = addText(home, { name: "priv-1-v4.txt", text: "Harbour safety 4 from Tidewell Institute" });
+    const doc2 = addText(home, { name: "priv-1-v5.txt", text: "Harbour safety 5 from Tidewell Institute" });
+    const doc3 = addText(home, { name: "priv-1-tie.txt", text: "Knot tying for Harbour safety 5 from Tidewell Institute" });
+    suggestFromLines(home, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+    const s4 = read((db) => listSuggestions(db, "waiting"))[0]!.id;
+    accept(home, [s4]);
+    suggestFromLines(home, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: q.choices.find((c) => c.label === "Harbour safety 4")!.choice }, { now: NOW });
+
+    holdPaper(home, doc2.id);
+    suggestFromLines(home, {
+      document: doc3.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+    });
+
+    const giverCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthEnd = giverCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 5")!;
+    const tieLine = giverCard.lines.find((l) => l.kind === "tie")!;
+    expect(synthEnd).toBeDefined();
+    expect(synthEnd.fact).toBeNull();
+    expect(tieLine.under).toBe(synthEnd.key);
+    expect(tieLine.needs).toEqual([synthEnd.key]);
+  });
+
+  it("does not leak a held accepted v5 via versionPrint when a free lone tie targets v5", () => {
+    const doc1 = addText(home, { name: "priv-2-v4.txt", text: "Harbour safety 4 from Tidewell Institute" });
+    const doc2 = addText(home, { name: "priv-2-v5.txt", text: "Harbour safety 5 from Tidewell Institute" });
+    const doc3 = addText(home, { name: "priv-2-tie.txt", text: "Knot tying for Harbour safety 5 from Tidewell Institute" });
+    suggestFromLines(home, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+    suggestFromLines(home, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: q.choices.find((c) => c.label === "Harbour safety 4")!.choice }, { now: NOW });
+
+    const afterQ = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certLine = afterQ.lines.find((l) => l.kind === "certification")!;
+    expect(answerCard(home, { lines: [{ key: certLine.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    holdPaper(home, doc2.id);
+    suggestFromLines(home, {
+      document: doc3.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+    });
+
+    const giverCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthEnd = giverCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 5")!;
+    const tieLine = giverCard.lines.find((l) => l.kind === "tie")!;
+    expect(synthEnd).toBeDefined();
+    expect(synthEnd.fact).toBeNull();
+    expect(tieLine.under).toBe(synthEnd.key);
+    expect(tieLine.needs).toEqual([synthEnd.key]);
+  });
+
+  it("does not leak a forgotten v5 via versionPrint when a free lone tie targets v5", () => {
+    const doc1 = addText(home, { name: "priv-3-v4.txt", text: "Harbour safety 4 from Tidewell Institute" });
+    const doc2 = addText(home, { name: "priv-3-v5.txt", text: "Harbour safety 5 from Tidewell Institute" });
+    const doc3 = addText(home, { name: "priv-3-tie.txt", text: "Knot tying for Harbour safety 5 from Tidewell Institute" });
+    suggestFromLines(home, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+    suggestFromLines(home, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: q.choices.find((c) => c.label === "Harbour safety 4")!.choice }, { now: NOW });
+
+    const afterQ = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certLine = afterQ.lines.find((l) => l.kind === "certification")!;
+    expect(answerCard(home, { lines: [{ key: certLine.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    forget(home, doc2.link, { now: NOW });
+    suggestFromLines(home, {
+      document: doc3.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+    });
+
+    const giverCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthEnd = giverCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 5")!;
+    const tieLine = giverCard.lines.find((l) => l.kind === "tie")!;
+    expect(synthEnd).toBeDefined();
+    expect(synthEnd.fact).toBeNull();
+    expect(tieLine.under).toBe(synthEnd.key);
+    expect(tieLine.needs).toEqual([synthEnd.key]);
+  });
+
+  it("does not attach a free lone tie to v4 when the v5 suggestion was refused", () => {
+    const doc1 = addText(home, { name: "priv-ref-v4.txt", text: "Harbour safety 4 from Tidewell Institute" });
+    const doc2 = addText(home, { name: "priv-ref-v5.txt", text: "Harbour safety 5 from Tidewell Institute" });
+    const doc3 = addText(home, { name: "priv-ref-tie.txt", text: "Knot tying for Harbour safety 5 from Tidewell Institute" });
+    suggestFromLines(home, { document: doc1.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: GIVER } });
+    const s4 = read((db) => listSuggestions(db, "waiting"))[0]!.id;
+    accept(home, [s4]);
+    suggestFromLines(home, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+    suggestFromLines(home, {
+      document: doc3.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 5", issuer: GIVER } },
+    });
+
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: q.choices.find((c) => c.label === "Harbour safety 4")!.choice }, { now: NOW });
+
+    const afterQ = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certLine = afterQ.lines.find((l) => l.kind === "certification")!;
+    expect(answerCard(home, { lines: [{ key: certLine.key, yes: false }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    const giverCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthEnd = giverCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 5")!;
+    const tieLine = giverCard.lines.find((l) => l.kind === "tie")!;
+    expect(synthEnd).toBeDefined();
+    expect(synthEnd.fact).toBeNull();
+    expect(tieLine.under).toBe(synthEnd.key);
+    expect(tieLine.needs).toEqual([synthEnd.key]);
+  });
+
+  it("gates directly-filed rename versionPrint fallback to unheld v5 and unheld node evidence", () => {
+    const doc1 = addText(home, { name: "priv-4-v4.txt", text: "Harbour safety 4 from Tidewell Institute" });
+    const doc2 = addText(home, { name: "priv-4-v5.txt", text: "Harbour safety 5 from Tidewell Institute" });
+    const doc3 = addText(home, { name: "priv-4-tie.txt", text: "Knot tying for Harbour safety 4 from Tidewell Institute" });
+    addCertNode(
+      { name: "Harbour safety 4", issuer: GIVER },
+      { confirmed: true, evidence: [{ source: `sosia:document/${doc1.id}#line=1`, passage: "Harbour safety 4 from Tidewell Institute" }] },
+    );
+    suggestFromLines(home, { document: doc2.id, from: 1, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: GIVER } });
+    suggestFromLines(home, {
+      document: doc3.id,
+      from: 1,
+      change: { do: "tie", kind: "skill", name: "Knot tying", to: { kind: "certification", name: "Harbour safety 4", issuer: GIVER } },
+    });
+
+    const beforeCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certBefore = beforeCard.lines.find((l) => l.kind === "certification")!;
+    const q = read((db) => conflictsOf(db, certBefore)).find((one) => one.kind === "version")!;
+    answerQuestion(home, { print: certBefore.key, question: q.question, choice: q.choices.find((c) => c.label === "Harbour safety 5")!.choice }, { now: NOW });
+
+    // While v5 and original node evidence are unheld, tie -> v4 attaches to renamed confirmed v5 node.
+    const unheldCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const unheldCerts = unheldCard.lines.filter((l) => l.kind === "certification");
+    const unheldTie = unheldCard.lines.find((l) => l.kind === "tie")!;
+    expect(unheldCerts).toHaveLength(1);
+    expect(unheldCerts[0]!.name).toBe("Harbour safety 5");
+    expect(unheldTie.under).toBe(unheldCerts[0]!.key);
+    expect(unheldTie.needs).toBeUndefined();
+
+    // Holding v5 disables the versionPrint fallback: tie -> v4 synthesizes a missing v4 end.
+    holdPaper(home, doc2.id);
+    const heldV5Card = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthAfterHoldV5 = heldV5Card.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 4")!;
+    const tieAfterHoldV5 = heldV5Card.lines.find((l) => l.kind === "tie")!;
+    expect(synthAfterHoldV5).toBeDefined();
+    expect(synthAfterHoldV5.fact).toBeNull();
+    expect(tieAfterHoldV5.under).toBe(synthAfterHoldV5.key);
+    expect(tieAfterHoldV5.needs).toEqual([synthAfterHoldV5.key]);
+
+    // Releasing v5 restores coverage, and accepting v5 onto the node keeps the node live when doc1 is later held or forgotten.
+    releasePaper(home, doc2.id);
+    const releasedCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const certToSave = releasedCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 5")!;
+    expect(answerCard(home, { lines: [{ key: certToSave.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    // Holding the original pre-rename paper (doc1) disables the versionPrint fallback too.
+    holdPaper(home, doc1.id);
+    const heldOrigCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthAfterHoldOrig = heldOrigCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 4")!;
+    const tieAfterHoldOrig = heldOrigCard.lines.find((l) => l.kind === "tie")!;
+    expect(synthAfterHoldOrig).toBeDefined();
+    expect(synthAfterHoldOrig.fact).toBeNull();
+    expect(tieAfterHoldOrig.under).toBe(synthAfterHoldOrig.key);
+    expect(tieAfterHoldOrig.needs).toEqual([synthAfterHoldOrig.key]);
+
+    // Forgetting the original pre-rename paper (doc1) clears undo and disables the fallback permanently.
+    releasePaper(home, doc1.id);
+    forget(home, doc1.link, { now: NOW });
+    const forgottenOrigCard = read((db) => careerCards(db, { limit: 50 }).cards).find((c) => c.of === "giver" && c.employer === GIVER)!;
+    const synthAfterForgetOrig = forgottenOrigCard.lines.find((l) => l.kind === "certification" && l.name === "Harbour safety 4")!;
+    const tieAfterForgetOrig = forgottenOrigCard.lines.find((l) => l.kind === "tie")!;
+    expect(synthAfterForgetOrig).toBeDefined();
+    expect(synthAfterForgetOrig.fact).toBeNull();
+    expect(tieAfterForgetOrig.under).toBe(synthAfterForgetOrig.key);
+    expect(tieAfterForgetOrig.needs).toEqual([synthAfterForgetOrig.key]);
   });
 });
