@@ -1,0 +1,27 @@
+step_id: ui-design
+status: completed
+timestamp: "2027-01-01"
+artifacts:
+  - .pHive/design/career-record/brief.md
+  - .pHive/design/career-record/constraints.md
+  - .pHive/design/career-record/accessibility-constraints.md
+  - .pHive/design/career-record/animations-constraints.md
+  - .pHive/design/career-record/v2-jobs-full-1440-light.png
+  - .pHive/design/career-record/v2-jobs-open-1440-light.png
+  - .pHive/design/career-record/v2-jobs-full-1440-dark.png
+  - .pHive/design/career-record/v2-projects-full-1440-light.png
+  - .pHive/design/career-record/v2-tech-full-1440-light.png
+  - .pHive/design/career-record/v2-jobs-open-390-light.png
+  - .pHive/design/career-record/v2-error-1440-light.png
+notes: |-
+  Reviewed Brief G (.pHive/design/career-record/) drawings, constraints, accessibility constraints, motion constraints, and HTML/CSS/JS source.
+  Eight required states mapped to the drawing:
+  1. Full (Jobs, Projects, Technologies tables at 1440 and 390, light and dark).
+  2. 50 rows and more (server-side 50-row paging with Show more moving focus to row 51).
+  3. Empty (tab with no rows: "No <tab> on file yet. That does not mean there were none." + Add a paper / Tell your twin links, hidden in copy mode).
+  4. Empty filter (active chip yields zero rows: names active filter(s) and offers Clear filter).
+  5. Nothing found (search yields zero hits: names searched words, "That does not mean no.", Back to everything).
+  6. No piece open (full-width list).
+  7. Piece open (280px compact left list + Page on right at >= 1280px; inline row at 1100-1279px; stacked block card + Page underneath at < 1100px or @container max-width 50rem).
+  8. Error ("Could not be read" / "Sosia could not read this just now. Nothing was changed." + Try again, respecting --mo-patience).
+  Copy of GigRadar shows one banner at top of Record with "Make it my own"; Page runs with canAnswer={!mirror} and mirror={false} so no second banner appears.

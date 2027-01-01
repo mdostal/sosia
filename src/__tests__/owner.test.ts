@@ -9,11 +9,16 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { makeDemo } from "../demo.ts";
+import { Session } from "../app/launch.ts";
+import { startServer } from "../app/server.ts";
+import { runAuto, setAuto } from "../auto-accept.ts";
+import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/store.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
-import { addDocument, suggest } from "../record.ts";
+import { holdPaper } from "../paper-hold.ts";
+import { addDocument, sayYesToFact, suggest } from "../record.ts";
 import { prove, status } from "../twin.ts";
 
 let dir: string;
@@ -406,6 +411,343 @@ describe("a skill's four answers (ap-06)", () => {
       expect(skills.some((skill) => skill.withdrawn && skill.answer === "withdrawn" && skill.proof === 0)).toBe(true);
     } finally {
       db.close();
+    }
+  });
+});
+
+describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
+  const RESUME_V1 = [
+    "Marlo Quill — Systems Engineer",
+    "Experience across mapping, routing, print production queues and warehouse automation over fourteen years of commercial work.",
+    "Worked as Lead engineer at Larkspur Maps from 2019 to 2023 building Print orders, Tile cache and Map export pipelines in Node, Rust, TypeScript and SQLite.",
+    "Earlier built dispatch tooling, geospatial indexing, offline map packaging, telemetry checks and automated print proofing for regional map teams.",
+    "Collaborated with editors, cartographers and field surveyors on dependable releases, clear documentation and quiet on-call handovers.",
+  ].join("\n");
+  const RESUME_V2 = [
+    "Marlo Quill — Principal Systems Engineer",
+    "Experience across mapping, routing, print production queues and warehouse automation over fourteen years of commercial work.",
+    "Worked as Lead engineer at Larkspur Maps from 2019 to 2023 building Print orders, Tile cache and Map export pipelines in Node, Rust, TypeScript and SQLite.",
+    "Earlier built dispatch tooling, geospatial indexing, offline map packaging, telemetry checks and automated print proofing for regional map teams.",
+    "Collaborated with editors, cartographers and field surveyors on dependable releases, clear documentation and quiet on-call handovers.",
+  ].join("\n");
+
+  function makeCareerTwin(name: string): { home: string; db: DatabaseSync } {
+    const home = path.join(dir, name);
+    createTwin(twinDbPath(home), "own").close();
+    const db = new DatabaseSync(twinDbPath(home));
+    setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+    return { home, db };
+  }
+
+  it("AC 1: groups roles under Jobs with employer, years, projects, technologies, distinct sources and owner yes; keeps an employer without a role", () => {
+    const { home, db } = makeCareerTwin("ac1");
+    try {
+      const doc1 = addDocument(home, { name: "cv.txt", text: "Larkspur Maps career history." }).link;
+      const doc2 = addDocument(home, { name: "notes.txt", text: "Separate engineering notes about Larkspur Maps and its print orders." }).link;
+
+      const emp = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", validFrom: "2018", validTo: "2024", confirmationState: "owner_confirmed" }, { db });
+      const role1 = upsertCareerNode({ kind: "role", name: "Senior engineer", validFrom: "2018", validTo: "2021", confirmationState: "owner_confirmed" }, { db });
+      const role2 = upsertCareerNode({ kind: "role", name: "Staff engineer", validFrom: "2021", validTo: "2024", confirmationState: "owner_confirmed" }, { db });
+      linkCareerNodes({ fromId: role1.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db });
+      linkCareerNodes({ fromId: role2.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db });
+      addCareerEvidence({ nodeId: role1.id }, { sourceKind: "document", source: `${doc1}#line=1`, passage: "Senior engineer at Larkspur Maps", ownerConfirmed: true }, { db });
+      addCareerEvidence({ nodeId: role1.id }, { sourceKind: "document", source: `${doc2}#line=1`, passage: "Notes on Senior engineer role", ownerConfirmed: true }, { db });
+      addCareerEvidence({ nodeId: role2.id }, { sourceKind: "document", source: `${doc1}#line=1`, passage: "Staff engineer at Larkspur Maps", ownerConfirmed: true }, { db });
+
+      const projectNames = ["Print orders", "Tile cache", "Map export"];
+      const techNames = ["TypeScript", "SQLite", "Rust", "PostgreSQL", "PostGIS", "Docker", "Linux", "Redis", "GraphQL"];
+      const projects = projectNames.map((n) => {
+        const p = upsertCareerNode({ kind: "project", name: n, validFrom: "2019", validTo: "2023", confirmationState: "owner_confirmed" }, { db });
+        linkCareerNodes({ fromId: p.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, { db });
+        addCareerEvidence({ nodeId: p.id }, { sourceKind: "document", source: `${doc1}#line=1`, passage: `${n} at Larkspur Maps`, ownerConfirmed: true }, { db });
+        return p;
+      });
+      techNames.forEach((n, idx) => {
+        const t = upsertCareerNode({ kind: "skill", name: n, confirmationState: "owner_confirmed" }, { db });
+        linkCareerNodes({ fromId: projects[idx % 3]!.id, toId: t.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db });
+        addCareerEvidence({ nodeId: t.id }, { sourceKind: "document", source: `${doc1}#line=1`, passage: `Used ${n}`, ownerConfirmed: true }, { db });
+      });
+
+      // An employer with no role stays a row of its own in Jobs.
+      const solo = upsertCareerNode({ kind: "employer", name: "Solitary Loom", validFrom: "2015", validTo: "2017", confirmationState: "owner_confirmed" }, { db });
+      addCareerEvidence({ nodeId: solo.id }, { sourceKind: "document", source: `${doc1}#line=1`, passage: "Worked at Solitary Loom", ownerConfirmed: true }, { db });
+
+      const jobs = listFacts(db, { group: "jobs" }).items;
+      const larkspur = jobs.filter((row) => row.employers.includes("Larkspur Maps"));
+      expect(larkspur).toHaveLength(2);
+      expect(jobs.some((row) => row.kind === "employer" && row.name === "Larkspur Maps")).toBe(false);
+      for (const row of larkspur) {
+        expect(row.employers).toEqual(["Larkspur Maps"]);
+        expect(row.projects).toBe(3);
+        expect(row.technologies).toBe(9);
+        expect(row.state).toBe("yes");
+        expect(row.takenIn).toBe(false);
+      }
+      expect(larkspur.find((r) => r.name === "Senior engineer")).toMatchObject({ from: "2018", to: "2021", sources: 2 });
+      expect(larkspur.find((r) => r.name === "Staff engineer")).toMatchObject({ from: "2021", to: "2024", sources: 1 });
+      const soloRow = jobs.find((row) => row.name === "Solitary Loom");
+      expect(soloRow).toMatchObject({ kind: "employer", from: "2015", to: "2017", projects: 0, technologies: 0, sources: 1, state: "yes", takenIn: false });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("AC 2: two close versions of one resume count as 1 distinct source and match only='one-source'", () => {
+    const { home, db } = makeCareerTwin("ac2");
+    try {
+      const d1 = addDocument(home, { name: "resume-2023-a.txt", text: RESUME_V1 }).link;
+      const d2 = addDocument(home, { name: "resume-2023-b.txt", text: RESUME_V2 }).link;
+      const other = addDocument(home, { name: "performance-review.txt", text: "Annual review praising reliable on-call rotation and database migrations for the ferry timetable platform." }).link;
+
+      const oneSourceRole = upsertCareerNode({ kind: "role", name: "Lead engineer", validFrom: "2019", validTo: "2023", confirmationState: "owner_confirmed" }, { db });
+      addCareerEvidence({ nodeId: oneSourceRole.id }, { sourceKind: "document", source: `${d1}#line=3`, passage: "Lead engineer at Larkspur Maps" }, { db });
+      addCareerEvidence({ nodeId: oneSourceRole.id }, { sourceKind: "document", source: `${d2}#line=3`, passage: "Lead engineer at Larkspur Maps" }, { db });
+
+      const twoSourceRole = upsertCareerNode({ kind: "role", name: "Systems developer", validFrom: "2015", validTo: "2019", confirmationState: "owner_confirmed" }, { db });
+      addCareerEvidence({ nodeId: twoSourceRole.id }, { sourceKind: "document", source: `${d1}#line=4`, passage: "Systems developer" }, { db });
+      addCareerEvidence({ nodeId: twoSourceRole.id }, { sourceKind: "document", source: `${other}#line=1`, passage: "Reliable on-call rotation" }, { db });
+
+      const allJobs = listFacts(db, { group: "jobs" }).items;
+      expect(allJobs.find((r) => r.name === "Lead engineer")?.sources).toBe(1);
+      expect(allJobs.find((r) => r.name === "Systems developer")?.sources).toBe(2);
+
+      const oneOnly = listFacts(db, { group: "jobs", only: "one-source" }).items;
+      expect(oneOnly.map((r) => r.name)).toEqual(["Lead engineer"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("AC 3: Orderbase taken in automatically is in only='taken-in'; after owner yes it leaves only='taken-in'", async () => {
+    const { home, db } = makeCareerTwin("ac3");
+    try {
+      const emp = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", validFrom: "2019", validTo: "2023", confirmationState: "owner_confirmed" }, { db });
+      const ts = upsertCareerNode({ kind: "skill", name: "TypeScript", confirmationState: "owner_confirmed" }, { db });
+      db.close();
+
+      const doc1Text = "Marlo Quill built Orderbase at Larkspur Maps (2020-2022) using TypeScript.";
+      const doc2Text = "Reference for Marlo Quill: Orderbase at Larkspur Maps (2020-2022) with TypeScript.";
+      const doc1 = addDocument(home, { name: "cv-1.txt", text: doc1Text }).link;
+      const doc2 = addDocument(home, { name: "notes-2.txt", text: doc2Text }).link;
+      const w = new DatabaseSync(twinDbPath(home));
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: doc1, passage: doc1Text, ownerConfirmed: true }, { db: w });
+      addCareerEvidence({ nodeId: ts.id }, { sourceKind: "document", source: doc1, passage: doc1Text, ownerConfirmed: true }, { db: w });
+      w.close();
+
+      // Suggest Orderbase project + tie to Orderbase from two independent sources, then let auto-accept take both in.
+      expect(suggest(home, { source: doc1, change: { do: "fact", kind: "project", name: "Orderbase", employer: "Larkspur Maps", from: "2020", to: "2022" }, passage: doc1Text })).toBe("added");
+      expect(suggest(home, { source: doc2, change: { do: "fact", kind: "project", name: "Orderbase", employer: "Larkspur Maps", from: "2020", to: "2022" }, passage: doc2Text })).toBe("added");
+      expect(suggest(home, {
+        source: doc1,
+        change: { do: "tie", kind: "skill", name: "TypeScript", to: { kind: "project", name: "Orderbase", employer: "Larkspur Maps" } },
+        passage: doc1Text,
+      })).toBe("added");
+      expect(suggest(home, {
+        source: doc2,
+        change: { do: "tie", kind: "skill", name: "TypeScript", to: { kind: "project", name: "Orderbase", employer: "Larkspur Maps" } },
+        passage: doc2Text,
+      })).toBe("added");
+      setAuto(home, { enabled: true, level: "careful" }, { open: true });
+      const pass = await runAuto(home, { level: "careful", open: true });
+      expect(pass.taken).toBeGreaterThanOrEqual(2);
+
+      const reader1 = openTwin(home);
+      try {
+        const taken = listFacts(reader1, { kind: "project", only: "taken-in" }).items;
+        const orderbase = taken.find((r) => r.name === "Orderbase");
+        expect(orderbase).toBeDefined();
+        expect(orderbase?.state).toBe("taken_in");
+        expect(orderbase?.takenIn).toBe(true);
+        const orderbaseId = Number(orderbase!.link.split("/")[1]);
+        reader1.close();
+
+        // Owner says yes -> leaves only='taken-in' and only='not-yet'.
+        sayYesToFact(home, orderbaseId);
+      } finally {
+        try { reader1.close(); } catch { /* already closed */ }
+      }
+
+      const reader2 = openTwin(home);
+      try {
+        expect(listFacts(reader2, { kind: "project", only: "taken-in" }).items.some((r) => r.name === "Orderbase")).toBe(false);
+        expect(listFacts(reader2, { kind: "project", only: "not-yet" }).items.some((r) => r.name === "Orderbase")).toBe(false);
+        const row = listFacts(reader2, { kind: "project" }).items.find((r) => r.name === "Orderbase");
+        expect(row?.state).toBe("yes");
+      } finally {
+        reader2.close();
+      }
+    } finally {
+      try { db.close(); } catch { /* closed above */ }
+    }
+  });
+
+  it("AC 8 & Projects: technology Where lists 3 jobs + more count and useSpans; project lists forWhom and technologies; held pieces speak nowhere", () => {
+    const { home, db } = makeCareerTwin("ac8");
+    try {
+      const freeDoc = addDocument(home, { name: "career.txt", text: "Career facts." });
+      const heldDoc = addDocument(home, { name: "private-diary.txt", text: "Secret client and secret project." });
+      db.close();
+      holdPaper(home, heldDoc.id);
+
+      const w = new DatabaseSync(twinDbPath(home));
+      try {
+        const emps = [
+          ["Larkspur Maps", "Lead engineer", "2019", "2023"],
+          ["Moorhen Press", "Senior engineer", "2016", "2018"],
+          ["Gullwing Ferries", "Systems developer", "2013", "2015"],
+          ["Kestrel Rail", "Junior developer", "2010", "2012"],
+        ] as const;
+        const sql = upsertCareerNode({ kind: "skill", name: "SQLite", confirmationState: "owner_confirmed" }, { db: w });
+        addCareerEvidence({ nodeId: sql.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "SQLite across jobs", ownerConfirmed: true }, { db: w });
+
+        let larkspurId = 0;
+        for (const [empName, roleName, from, to] of emps) {
+          const e = upsertCareerNode({ kind: "employer", name: empName, validFrom: from, validTo: to, confirmationState: "owner_confirmed" }, { db: w });
+          if (empName === "Larkspur Maps") larkspurId = e.id;
+          const r = upsertCareerNode({ kind: "role", name: roleName, validFrom: from, validTo: to, confirmationState: "owner_confirmed" }, { db: w });
+          linkCareerNodes({ fromId: r.id, toId: e.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db: w });
+          const edge = linkCareerNodes({ fromId: r.id, toId: sql.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db: w });
+          addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: `SQLite at ${empName}`, ownerConfirmed: true }, { db: w });
+        }
+
+        // Held employer + held edge to SQLite + held project + held client: must never show or add to counts.
+        const heldEmp = upsertCareerNode({ kind: "employer", name: "Secret Vault Corp", validFrom: "2024", validTo: "2025" }, { db: w });
+        addCareerEvidence({ nodeId: heldEmp.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Secret Vault Corp" }, { db: w });
+        const heldEdge = linkCareerNodes({ fromId: heldEmp.id, toId: sql.id, relation: "uses_skill" }, { db: w });
+        addCareerEvidence({ edgeId: heldEdge.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "SQLite at Secret Vault Corp" }, { db: w });
+
+        const client = upsertCareerNode({ kind: "client", name: "Northsea Hydro", confirmationState: "owner_confirmed" }, { db: w });
+        const heldClient = upsertCareerNode({ kind: "client", name: "Covert Client" }, { db: w });
+        addCareerEvidence({ nodeId: heldClient.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Covert Client" }, { db: w });
+
+        const proj = upsertCareerNode({ kind: "project", name: "Print orders", validFrom: "2020", validTo: "2022", confirmationState: "owner_confirmed" }, { db: w });
+        linkCareerNodes({ fromId: proj.id, toId: larkspurId, relation: "part_of", confirmationState: "owner_confirmed" }, { db: w });
+        linkCareerNodes({ fromId: proj.id, toId: client.id, relation: "client_of", confirmationState: "owner_confirmed" }, { db: w });
+        const heldClientEdge = linkCareerNodes({ fromId: proj.id, toId: heldClient.id, relation: "client_of" }, { db: w });
+        addCareerEvidence({ edgeId: heldClientEdge.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "For Covert Client" }, { db: w });
+        linkCareerNodes({ fromId: proj.id, toId: sql.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db: w });
+        addCareerEvidence({ nodeId: proj.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Print orders" }, { db: w });
+        addCareerEvidence({ nodeId: proj.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Private note on Print orders" }, { db: w });
+
+        const heldProj = upsertCareerNode({ kind: "project", name: "Hidden Initiative", validFrom: "2021", validTo: "2022" }, { db: w });
+        addCareerEvidence({ nodeId: heldProj.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Hidden Initiative" }, { db: w });
+        const heldProjEdge = linkCareerNodes({ fromId: heldProj.id, toId: larkspurId, relation: "part_of" }, { db: w });
+        addCareerEvidence({ edgeId: heldProjEdge.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Hidden Initiative at Larkspur Maps" }, { db: w });
+
+        const techs = listFacts(w, { kind: ["skill", "concept", "methodology"] }).items;
+        const sqlRow = techs.find((r) => r.name === "SQLite")!;
+        expect(sqlRow.where).toBeDefined();
+        expect(sqlRow.where!.names).toHaveLength(3);
+        expect(sqlRow.where!.more).toBe(1);
+        expect(sqlRow.where!.names).not.toContain("Secret Vault Corp");
+        expect(sqlRow.useSpans?.length).toBeGreaterThan(0);
+        expect(sqlRow.from).toBe("2010");
+        expect(sqlRow.to).toBe("2023");
+
+        const projRows = listFacts(w, { kind: "project" }).items;
+        const printOrders = projRows.find((r) => r.name === "Print orders")!;
+        expect(printOrders.forWhom).toEqual(["Larkspur Maps", "Northsea Hydro"]);
+        expect(printOrders.forWhom).not.toContain("Covert Client");
+        expect(printOrders.technologies).toBe(1);
+        expect(printOrders.sources).toBe(1);
+        expect(projRows.some((r) => r.name === "Hidden Initiative")).toBe(false);
+
+        const jobs = listFacts(w, { group: "jobs" }).items;
+        expect(jobs.some((r) => r.name === "Secret Vault Corp")).toBe(false);
+        const larkspurJob = jobs.find((r) => r.employers.includes("Larkspur Maps"))!;
+        expect(larkspurJob.projects).toBe(1);
+      } finally {
+        w.close();
+      }
+    } finally {
+      try { db.close(); } catch { /* closed */ }
+    }
+  });
+
+  it("AC 9: 5,000 facts and 30,000 waiting suggestions read a filtered page of 50 under 0.5 s CPU", () => {
+    const { home, db } = makeCareerTwin("ac9-perf");
+    try {
+      db.exec("BEGIN");
+      const insNode = db.prepare(
+        "INSERT INTO career_nodes (kind, name, key, summary, valid_from, valid_to, confirmation_state, attributes, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?, ?, '{}', '2026-07-01T10:00:00.000Z', '2026-07-01T10:00:00.000Z')",
+      );
+      const insEv = db.prepare(
+        "INSERT INTO career_evidence (target, source_kind, source, passage, owner_confirmed, created_at) VALUES (?, 'document', ?, ?, 0, '2026-07-01T10:00:00.000Z')",
+      );
+      const insSug = db.prepare(
+        "INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, state, made_at) VALUES (?, ?, ?, '[]', ?, 'waiting', '2026-07-01T10:00:00.000Z')",
+      );
+      for (let i = 1; i <= 5000; i += 1) {
+        const kind = i <= 1500 ? "role" : i <= 3000 ? "project" : "skill";
+        const conf = i % 3 === 0 ? "owner_confirmed" : "proposed";
+        const res = insNode.run(kind, `Item ${i}`, `${kind}:item ${i}`, "2018", "2022", conf);
+        const id = Number(res.lastInsertRowid);
+        insEv.run(`node:${id}`, `notes-${i % 25}.txt`, `Line about item ${i}`);
+        if (i % 2 === 0) insEv.run(`node:${id}`, `memo-${i % 19}.txt`, `Second mention of item ${i}`);
+      }
+      for (let s = 1; s <= 30000; s += 1) {
+        insSug.run(`notes-${s % 25}.txt`, `{"do":"fact","kind":"skill","name":"Wait ${s}"}`, `Waiting passage ${s}`, `fp-${s}`);
+      }
+      db.exec("COMMIT");
+
+      const measureCpuSec = (fn: () => unknown): number => {
+        const before = process.threadCpuUsage();
+        fn();
+        const diff = process.threadCpuUsage(before);
+        return (diff.user + diff.system) / 1e6;
+      };
+
+      const tNotYet = measureCpuSec(() => {
+        const p = listFacts(db, { group: "jobs", only: "not-yet", limit: 50 });
+        expect(p.items).toHaveLength(50);
+        expect(p.next).not.toBeNull();
+      });
+      const tOneSource = measureCpuSec(() => {
+        const p = listFacts(db, { group: "jobs", only: "one-source", limit: 50 });
+        expect(p.items).toHaveLength(50);
+        expect(p.items.every((r) => r.sources === 1)).toBe(true);
+      });
+      const tTakenIn = measureCpuSec(() => {
+        const p = listFacts(db, { group: "jobs", only: "taken-in", limit: 50 });
+        expect(p.items).toEqual([]);
+      });
+      expect(tNotYet).toBeLessThan(0.5);
+      expect(tOneSource).toBeLessThan(0.5);
+      expect(tTakenIn).toBeLessThan(0.5);
+    } finally {
+      db.close();
+    }
+    void home;
+  });
+
+  it("GET /api/facts validates group and only query parameters", async () => {
+    const home = path.join(dir, "http-facts");
+    makeDemo({ home, mode: "own" });
+    const session = new Session();
+    const started = await startServer({ home, session });
+    try {
+      const origin = `http://127.0.0.1:${started.port}`;
+      const tokenRes = await fetch(`${origin}/api/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ code: session.pageCode }),
+      });
+      expect(tokenRes.status).toBe(200);
+      const { key } = (await tokenRes.json()) as { key: string };
+      const headers = { Authorization: `Bearer ${key}`, Origin: origin };
+
+      const okJobs = await fetch(`${origin}/api/facts?group=jobs&only=not-yet,one-source&limit=50`, { headers });
+      expect(okJobs.status).toBe(200);
+      const body = (await okJobs.json()) as { items: owner.FactRow[]; next: string | null };
+      expect(Array.isArray(body.items)).toBe(true);
+
+      const badGroup = await fetch(`${origin}/api/facts?group=bogus`, { headers });
+      expect(badGroup.status).toBe(400);
+
+      const badOnly = await fetch(`${origin}/api/facts?only=bogus`, { headers });
+      expect(badOnly.status).toBe(400);
+    } finally {
+      await started.close();
     }
   });
 });

@@ -155,8 +155,16 @@ const QUERIES = {
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
-  // kind=role, or kind=client,domain for several.
-  facts: z.object({ kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
+  // kind=role, or kind=client,domain for several; group=jobs for Jobs; only=not-yet,taken-in,one-source.
+  facts: z.object({
+    kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(),
+    group: z.enum(["jobs"]).optional(),
+    only: z.string().max(100).transform((v) => v.split(",")).pipe(z.array(z.enum(["not-yet", "taken-in", "one-source"])).min(1)).optional(),
+    waiting: flag,
+    text: z.string().max(200).optional(),
+    after: cursor,
+    limit,
+  }),
   evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.

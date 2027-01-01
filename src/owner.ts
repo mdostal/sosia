@@ -7,13 +7,14 @@ import { certificateIdentity, employerOf, factChoices, factIdentities, factMatch
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
-import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
+import { sourceKeyOf } from "./distinct-sources.ts";
+import { careerNodeKey, computeFreshness, datesOfRow, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
 import { evidenceHolds, evidenceSetAside, originOf, type EvidenceHolds, type Origin } from "./held.ts";
 import { getMeta, WAITING_NOT_TIED } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
-import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
+import { careerStateSnapshot, edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -46,6 +47,9 @@ const idOfLink = (value: number | string, kind: "fact" | "recording"): number | 
   return match ? Number(match[1]) : null;
 };
 const like = (text: string): string => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+export type FactOnly = "not-yet" | "taken-in" | "one-source";
+export type FactGroup = "jobs";
 
 export interface FactRow {
   certificates?: LinkedCertificate[];
@@ -86,6 +90,26 @@ export interface FactRow {
   /** Years from what was done, or the owner's own word. Null when not on file. A job title does not set this. */
   years: number | null;
   practiceWords: string | null;
+  /** Distinct sources (rt-62); held, set-aside, denying and internal sources do not count. */
+  sources: number;
+  /** State of this fact from src/state.ts (rt-51). */
+  state: PieceState;
+  /** Whether an automatic acceptance rests on this fact. */
+  takenIn: boolean;
+  /** Start date on file, or earliest tied work year for a technology. */
+  from: string | null;
+  /** End date on file, "going" when ongoing, or latest tied work year for a technology. */
+  to: string | null;
+  /** Merged year spans of tied work for a technology (skill, concept, methodology). */
+  useSpans?: Array<{ from: string; to: string | null }>;
+  /** Distinct visible projects under this role or employer. */
+  projects?: number;
+  /** Distinct visible technologies under this role, employer or project. */
+  technologies?: number;
+  /** Visible employer and client names for a project. */
+  forWhom?: string[];
+  /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
+  where?: { names: string[]; more: number };
 }
 
 const EMPLOYER_STATE_RANK: Record<PieceState, number> = { yes: 4, gigradar: 3, taken_in: 2, waits: 1, denied: 0, held: 0 };
@@ -121,50 +145,323 @@ function employersOf(
   return found;
 }
 
+const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
+const TECH_KINDS = new Set<CareerNodeKind>(["skill", "concept", "methodology"]);
+const WORK_KINDS = new Set<CareerNodeKind>(["role", "project", "employer", "client"]);
+
+interface LightNode {
+  id: number;
+  kind: CareerNodeKind;
+  name: string;
+  validFrom: string | null;
+  validTo: string | null;
+  attributes: string;
+  invalidatedAt: string | null;
+}
+
+function yearOf(date: string | null): number | null {
+  if (!date || date === "going") return null;
+  const m = /^(\d{4})/.exec(date);
+  return m ? Number(m[1]) : null;
+}
+
+function mergeUseSpans(spans: Array<{ from: string; to: string | null }>): Array<{ from: string; to: string | null }> {
+  if (spans.length <= 1) return spans;
+  const sorted = [...spans].sort((a, b) => {
+    const ya = yearOf(a.from) ?? 0;
+    const yb = yearOf(b.from) ?? 0;
+    if (ya !== yb) return ya - yb;
+    if (a.from !== b.from) return a.from.localeCompare(b.from);
+    if (a.to === b.to) return 0;
+    if (a.to === "going") return 1;
+    if (b.to === "going") return -1;
+    if (a.to === null) return 1;
+    if (b.to === null) return -1;
+    return a.to.localeCompare(b.to);
+  });
+  const out: Array<{ from: string; to: string | null }> = [{ ...sorted[0]! }];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const cur = sorted[i]!;
+    const prev = out[out.length - 1]!;
+    const prevEnd = prev.to === "going" ? 9999 : prev.to === null ? yearOf(prev.from) : yearOf(prev.to);
+    const curStart = yearOf(cur.from);
+    if (prevEnd !== null && curStart !== null && curStart <= prevEnd + 1) {
+      if (prev.to === "going" || cur.to === "going") {
+        prev.to = "going";
+      } else if (cur.to !== null) {
+        if (prev.to === null || cur.to > prev.to) prev.to = cur.to;
+      }
+    } else {
+      out.push({ ...cur });
+    }
+  }
+  return out;
+}
+
+function collectAutoCandidateIds(db: DatabaseSync): Set<number> {
+  const autoIdSet = new Set<number>();
+  if (hasTable(db, "auto_accepts")) {
+    for (const row of db.prepare("SELECT DISTINCT CAST(substr(target, 6) AS INTEGER) AS id FROM auto_accepts WHERE state = 'active' AND target LIKE 'node:%'").all() as Array<{ id: number }>) {
+      autoIdSet.add(Number(row.id));
+    }
+  }
+  if (
+    hasTable(db, "suggestions") &&
+    Boolean(db.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name = 'accepted_by'").get())
+  ) {
+    for (const row of db
+      .prepare(
+        `SELECT json_extract(undo, '$.nodeId') AS node_id, json_extract(undo, '$.madeEmployer.id') AS emp_id
+         FROM suggestions
+         WHERE state = 'yes' AND accepted_by = 'auto' AND undo IS NOT NULL`,
+      )
+      .all() as Array<{ node_id: number | null; emp_id: number | null }>) {
+      if (row.node_id !== null && row.node_id !== undefined) autoIdSet.add(Number(row.node_id));
+      if (row.emp_id !== null && row.emp_id !== undefined) autoIdSet.add(Number(row.emp_id));
+    }
+  }
+  return autoIdSet;
+}
+
+/**
+ * Counts distinct non-held, non-set-aside, non-denying, non-internal sources across a set of nodes
+ * (or all nodes when `targetIds` is null), in one batched pass using `sourceKeyOf(db)` (rt-62).
+ */
+function distinctSourcesForNodes(
+  db: DatabaseSync,
+  targetIds: Set<number> | null,
+  snap: ReturnType<typeof careerStateSnapshot>,
+  liveNodeIds: Set<number>,
+  holds: EvidenceHolds,
+  aside: Set<number>,
+  keyOf: (source: string, sourceKind?: string) => string,
+  countOnlyOne: boolean,
+): { counts: Map<number, number>; oneSource: Set<number> } {
+  const firstKey = new Map<number, string>();
+  const multi = new Set<number>();
+  const sets = countOnlyOne ? null : new Map<number, Set<string>>();
+
+  const add = (nodeId: number, source: string, sourceKind: string) => {
+    if (targetIds !== null && !targetIds.has(nodeId)) return;
+    if (INTERNAL_SOURCE.test(source)) return;
+    const key = keyOf(source, sourceKind);
+    if (countOnlyOne) {
+      if (multi.has(nodeId)) return;
+      const prev = firstKey.get(nodeId);
+      if (prev === undefined) firstKey.set(nodeId, key);
+      else if (prev !== key) multi.add(nodeId);
+    } else {
+      let s = sets!.get(nodeId);
+      if (!s) {
+        s = new Set();
+        sets!.set(nodeId, s);
+      }
+      s.add(key);
+    }
+  };
+
+  // 1. Direct evidence on nodes.
+  const nodeEvRows =
+    targetIds !== null && targetIds.size <= 200
+      ? (db
+          .prepare("SELECT id, target, source, source_kind, stance FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify([...targetIds].map((id) => `node:${id}`))) as Array<{ id: number; target: string; source: string; source_kind: string; stance: string | null }>)
+      : (() => {
+          const stmt = db.prepare("SELECT id, target, source, source_kind, stance FROM career_evidence WHERE target >= 'node:' AND target < 'node;'");
+          stmt.setReturnArrays(true);
+          return (stmt.all() as unknown as Array<[number, string, string, string, string | null]>).map((r) => ({
+            id: Number(r[0]),
+            target: r[1],
+            source: r[2],
+            source_kind: r[3],
+            stance: r[4],
+          }));
+        })();
+  for (let i = 0; i < nodeEvRows.length; i += 1) {
+    const ev = nodeEvRows[i]!;
+    if (ev.stance === "denies" || aside.has(ev.id) || holds(ev) !== null) continue;
+    const nodeId = Number(ev.target.slice(5));
+    if (!Number.isSafeInteger(nodeId)) continue;
+    add(nodeId, ev.source, ev.source_kind);
+  }
+
+  // 2. Skill version evidence.
+  if (hasTable(db, "career_skill_versions")) {
+    const vRows =
+      targetIds !== null && targetIds.size <= 200
+        ? (db
+            .prepare(
+              `SELECT e.id, v.skill_id, e.source, e.source_kind, e.stance
+               FROM career_skill_versions v
+               JOIN career_evidence e ON e.target = 'version:' || v.id
+               WHERE v.skill_id IN (SELECT value FROM json_each(?))`,
+            )
+            .all(JSON.stringify([...targetIds])) as Array<{ id: number; skill_id: number; source: string; source_kind: string; stance: string | null }>)
+        : (db
+            .prepare(
+              `SELECT e.id, v.skill_id, e.source, e.source_kind, e.stance
+               FROM career_skill_versions v
+               JOIN career_evidence e ON e.target = 'version:' || v.id`,
+            )
+            .all() as Array<{ id: number; skill_id: number; source: string; source_kind: string; stance: string | null }>);
+    for (let i = 0; i < vRows.length; i += 1) {
+      const ev = vRows[i]!;
+      if (ev.stance === "denies" || aside.has(ev.id) || holds(ev) !== null) continue;
+      add(Number(ev.skill_id), ev.source, ev.source_kind);
+    }
+  }
+
+  // 3. Standing evidence on visible edges touching the node (far end must be live and not held/denied).
+  const isNodeVisible = (id: number): boolean => {
+    if (!liveNodeIds.has(id)) return false;
+    const st = snap.nodeStates({ nodeId: id }).state;
+    return st !== "held" && st !== "denied";
+  };
+  for (let i = 0; i < snap.edges.length; i += 1) {
+    const edge = snap.edges[i]!;
+    const aTarget = targetIds === null || targetIds.has(edge.a);
+    const bTarget = targetIds === null || targetIds.has(edge.b);
+    if (!aTarget && !bTarget) continue;
+    const standing = snap.edgeEvidence.get(edge.id);
+    if (!standing || standing.length === 0) continue;
+    const edgeState = snap.edgeStates.get(edge.id);
+    if (!edgeState || edgeState.state === "held" || edgeState.state === "denied") continue;
+    const bVisible = aTarget && isNodeVisible(edge.b);
+    const aVisible = bTarget && isNodeVisible(edge.a);
+    if (!bVisible && !aVisible) continue;
+    for (let j = 0; j < standing.length; j += 1) {
+      const ev = standing[j]!;
+      if (bVisible) add(edge.a, ev.source, ev.kind);
+      if (aVisible) add(edge.b, ev.source, ev.kind);
+    }
+  }
+
+  const counts = new Map<number, number>();
+  const oneSource = new Set<number>();
+  if (countOnlyOne) {
+    for (const id of firstKey.keys()) {
+      if (!multi.has(id)) {
+        oneSource.add(id);
+        counts.set(id, 1);
+      }
+    }
+  } else {
+    for (const [id, set] of sets!) {
+      counts.set(id, set.size);
+      if (set.size === 1) oneSource.add(id);
+    }
+  }
+  return { counts, oneSource };
+}
+
 /** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes that the owner has not denied. `text`: in the name or summary. */
-export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKind | CareerNodeKind[]; waiting?: boolean; text?: string } = {}): Page<FactRow> {
+export function listFacts(
+  db: DatabaseSync,
+  opts: Paging & {
+    kind?: CareerNodeKind | CareerNodeKind[];
+    group?: FactGroup;
+    waiting?: boolean;
+    only?: FactOnly | FactOnly[];
+    text?: string;
+  } = {},
+): Page<FactRow> {
   const limit = limitOf(opts.limit);
+  const after = afterOf(opts.after);
+  const onlyList: FactOnly[] = opts.only === undefined ? [] : [...new Set([opts.only].flat())];
+  const wantNotYet = onlyList.includes("not-yet");
+  const wantTakenIn = onlyList.includes("taken-in");
+  const wantOneSource = onlyList.includes("one-source");
+
+  const snap = careerStateSnapshot(db);
+  const states = snap.nodeStates;
+  const holds = evidenceHolds(db);
+  const aside = evidenceSetAside(db);
+  const keyOf = sourceKeyOf(db);
+
+  // Fast lookup of live nodes for visibility checks and graph projections.
+  const allNodeRows = (() => {
+    const stmt = db.prepare("SELECT id, kind, name, valid_from, valid_to, attributes, invalidated_at FROM career_nodes");
+    stmt.setReturnArrays(true);
+    return stmt.all() as unknown as Array<[number, CareerNodeKind, string, string | null, string | null, string, string | null]>;
+  })();
+  const lightById = new Map<number, LightNode>();
+  const liveNodeIds = new Set<number>();
+  for (let i = 0; i < allNodeRows.length; i += 1) {
+    const r = allNodeRows[i]!;
+    const id = Number(r[0]);
+    const ln: LightNode = { id, kind: r[1], name: r[2], validFrom: r[3], validTo: r[4], attributes: r[5], invalidatedAt: r[6] };
+    lightById.set(id, ln);
+    if (ln.invalidatedAt === null) liveNodeIds.add(id);
+  }
+
+  const isVisibleNode = (id: number): boolean => {
+    if (!liveNodeIds.has(id)) return false;
+    const st = states({ nodeId: id }).state;
+    return st !== "held" && st !== "denied";
+  };
+
+  // Build visible adjacency once when needed for jobs/projects/technologies or group=jobs.
+  const visibleOut = new Map<number, Array<{ to: number; relation: string }>>();
+  const visibleIn = new Map<number, Array<{ from: number; relation: string }>>();
+  const employersWithRole = new Set<number>();
+  for (let i = 0; i < snap.edges.length; i += 1) {
+    const edge = snap.edges[i]!;
+    const est = snap.edgeStates.get(edge.id);
+    if (!est || est.state === "held" || est.state === "denied") continue;
+    if (!isVisibleNode(edge.a) || !isVisibleNode(edge.b)) continue;
+    let outList = visibleOut.get(edge.a);
+    if (!outList) { outList = []; visibleOut.set(edge.a, outList); }
+    outList.push({ to: edge.b, relation: edge.relation });
+    let inList = visibleIn.get(edge.b);
+    if (!inList) { inList = []; visibleIn.set(edge.b, inList); }
+    inList.push({ from: edge.a, relation: edge.relation });
+    if (edge.relation === "role_at" && lightById.get(edge.a)?.kind === "role" && lightById.get(edge.b)?.kind === "employer") {
+      employersWithRole.add(edge.b);
+    }
+  }
+
   const where = ["n.id > ?"];
-  const args: Array<string | number> = [afterOf(opts.after)];
-  // One kind, or several: Record's last tab browses every kind no other tab shows (PANT-4042).
+  const args: Array<string | number> = [after];
   const kinds = opts.kind === undefined ? [] : [opts.kind].flat();
-  if (kinds.length) {
+  if (opts.group === "jobs") {
+    where.push("n.invalidated_at IS NULL");
+    where.push("n.kind IN ('role', 'employer')");
+  } else if (kinds.length) {
     where.push(`n.kind IN (${kinds.map(() => "?").join(", ")})`);
     args.push(...kinds);
   }
   if (opts.waiting) {
     // A fact the owner denied has its answer, a no (PANT-4037), and one a pass took in does not wait either (rt-27b; a GigRadar fact keeps waiting).
-    const autoIdSet = new Set<number>();
-    if (hasTable(db, "auto_accepts")) {
-      for (const row of db.prepare("SELECT DISTINCT CAST(substr(target, 6) AS INTEGER) AS id FROM auto_accepts WHERE state = 'active' AND target LIKE 'node:%'").all() as Array<{ id: number }>) {
-        autoIdSet.add(Number(row.id));
-      }
-    }
-    if (
-      hasTable(db, "suggestions") &&
-      Boolean(db.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name = 'accepted_by'").get())
-    ) {
-      for (const row of db
-        .prepare("SELECT DISTINCT json_extract(undo, '$.madeEmployer.id') AS id FROM suggestions WHERE state = 'yes' AND accepted_by = 'auto' AND undo IS NOT NULL AND json_extract(undo, '$.madeEmployer.id') IS NOT NULL")
-        .all() as Array<{ id: number }>) {
-        autoIdSet.add(Number(row.id));
-      }
-    }
-    const autoIds = [...autoIdSet];
-    const answeredByPass = autoIds.length ? (() => { const st = statesFor(db); return autoIds.filter((id) => st({ nodeId: id }).state === "taken_in"); })() : [];
+    const autoIds = [...collectAutoCandidateIds(db)];
+    const answeredByPass = autoIds.length ? autoIds.filter((id) => states({ nodeId: id }).state === "taken_in") : [];
     where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))");
     args.push(JSON.stringify([...deniedFacts(db), ...answeredByPass]));
+  }
+  if (wantNotYet) {
+    where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed'");
+  }
+  if (wantTakenIn) {
+    const autoCandidates = [...collectAutoCandidateIds(db)].filter((id) => {
+      if (!liveNodeIds.has(id)) return false;
+      const st = states({ nodeId: id });
+      return st.takenIn && st.state !== "yes" && st.state !== "denied" && st.state !== "held";
+    });
+    if (autoCandidates.length === 0) return { items: [], next: null };
+    where.push("n.id IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(autoCandidates));
   }
   if (opts.text?.trim()) {
     where.push("(n.name LIKE ? ESCAPE '\\' OR COALESCE(n.summary, '') LIKE ? ESCAPE '\\' OR (n.kind = 'certification' AND COALESCE(json_extract(n.attributes, '$.issuer'), '') LIKE ? ESCAPE '\\'))");
     args.push(like(opts.text.trim()), like(opts.text.trim()), like(opts.text.trim()));
   }
-  const rows = db
-    .prepare(
-      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
-       FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id LIMIT ?`,
-    )
-    .all(...args, limit + 1) as Array<{
+
+  let oneSourceIds: Set<number> | null = null;
+  if (wantOneSource) {
+    oneSourceIds = distinctSourcesForNodes(db, null, snap, liveNodeIds, holds, aside, keyOf, true).oneSource;
+    if (oneSourceIds.size === 0) return { items: [], next: null };
+  }
+
+  type RawFact = {
     id: number;
     kind: CareerNodeKind;
     name: string;
@@ -173,17 +470,46 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     confirmation_state: ConfirmationState;
     invalidated_at: string | null;
     last_practiced_at: string | null;
-  }>;
-  const holds = evidenceHolds(db), pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
-  const nodes = getCareerNodes(rows.slice(0, limit).map((row) => row.id), { db });
+  };
+  const needsPostFilter = opts.group === "jobs" || wantNotYet || wantOneSource || kinds.length > 0 || opts.only !== undefined;
+  const sql = `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
+               FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`;
+
+  const picked: RawFact[] = [];
+  if (!needsPostFilter) {
+    for (const row of db.prepare(`${sql} LIMIT ?`).all(...args, limit + 1) as RawFact[]) {
+      picked.push(row);
+    }
+  } else {
+    for (const row of db.prepare(sql).iterate(...args) as Iterable<RawFact>) {
+      const id = Number(row.id);
+      if (opts.group === "jobs" && row.kind === "employer" && employersWithRole.has(id)) continue;
+      if (oneSourceIds !== null && !oneSourceIds.has(id)) continue;
+      const st = states({ nodeId: id });
+      // A held fact speaks nowhere (rt-82).
+      if (st.state === "held") continue;
+      if (wantNotYet && (st.state === "yes" || st.state === "denied")) continue;
+      picked.push(row);
+      if (picked.length > limit) break;
+    }
+  }
+
+  const pageSlice = picked.slice(0, limit);
+  const pageIds = pageSlice.map((row) => Number(row.id));
+  const pageIdSet = new Set(pageIds);
+  const sourceCounts = distinctSourcesForNodes(db, pageIdSet, snap, liveNodeIds, holds, aside, keyOf, false).counts;
+
+  const pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
+  const nodes = getCareerNodes(pageIds, { db });
   const nodeOf = new Map(nodes.map((node) => [node.id, node]));
   const standing = standings(db, nodes);
   const now = new Date();
-  const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states), states);
-  const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
+  const shows = edgesShown(db, "owner", undefined, states);
+  const employers = employersOf(db, pageIds, shows, states);
+  const certificates = linkedCertificatesFor(db, pageIds);
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
-    const ids = JSON.stringify(nodes.map(n => n.id));
+    const ids = JSON.stringify(pageIds);
     const dated = [
       ...db.prepare(`SELECT e.id AS edge, e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
         WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
@@ -196,14 +522,138 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
     }
   }
-  const facts = rows.map((row) => {
-    const stands = standing.get(row.id);
-    const node = nodeOf.get(row.id);
+
+  const techsOfNode = (nodeId: number, into: Set<number>) => {
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      if (e.relation === "uses_skill" && TECH_KINDS.has(lightById.get(e.to)!.kind)) into.add(e.to);
+    }
+    for (const e of visibleIn.get(nodeId) ?? []) {
+      if ((e.relation === "practiced_in" || e.relation === "learned_in") && TECH_KINDS.has(lightById.get(e.from)!.kind)) into.add(e.from);
+    }
+  };
+  const projectsOfNode = (nodeId: number, into: Set<number>) => {
+    for (const e of visibleIn.get(nodeId) ?? []) {
+      if (e.relation === "part_of" && lightById.get(e.from)?.kind === "project") into.add(e.from);
+    }
+  };
+  const employersOfVisibleNode = (nodeId: number): LightNode[] => {
+    const out: LightNode[] = [];
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      if ((e.relation === "role_at" || e.relation === "part_of") && lightById.get(e.to)?.kind === "employer") {
+        out.push(lightById.get(e.to)!);
+      }
+    }
+    return out;
+  };
+  const datesOfLight = (ln: LightNode): { from: string | null; to: string | null } => {
+    const d = datesOfRow(
+      { id: ln.id, kind: ln.kind, valid_from: ln.validFrom, valid_to: ln.validTo, attributes: ln.attributes },
+      (nodeId) => ln.kind === "role" && employersOfVisibleNode(nodeId).length > 1,
+    );
+    return { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
+  };
+
+  const facts: FactRow[] = pageSlice.map((row) => {
+    const id = Number(row.id);
+    const stands = standing.get(id);
+    const node = nodeOf.get(id);
     const proof = stands?.proof ?? 0;
-    const evidence = pieces.all(`node:${row.id}`) as Array<{ id: number; source: string }>, held = evidence.filter((piece) => holds(piece) !== null).length;
-    const employerEntries = employers.get(row.id) ?? [];
+    const evidence = pieces.all(`node:${id}`) as Array<{ id: number; source: string }>;
+    const held = evidence.filter((piece) => holds(piece) !== null).length;
+    const employerEntries = employers.get(id) ?? [];
+    const stated = states({ nodeId: id });
+    let from: string | null = node?.validFrom ?? null;
+    let to: string | null = node?.end === "ongoing" ? "going" : (node?.validTo ?? null);
+
+    let projects: number | undefined;
+    let technologies: number | undefined;
+    let forWhom: string[] | undefined;
+    let whereField: { names: string[]; more: number } | undefined;
+    let useSpans: Array<{ from: string; to: string | null }> | undefined;
+
+    if (row.kind === "role" || row.kind === "employer") {
+      const projIds = new Set<number>();
+      const techIds = new Set<number>();
+      projectsOfNode(id, projIds);
+      techsOfNode(id, techIds);
+      if (row.kind === "role") {
+        for (const emp of employersOfVisibleNode(id)) {
+          projectsOfNode(emp.id, projIds);
+          techsOfNode(emp.id, techIds);
+        }
+      }
+      for (const pid of projIds) techsOfNode(pid, techIds);
+      projects = projIds.size;
+      technologies = techIds.size;
+    } else if (row.kind === "project") {
+      const namesSeen = new Set<string>();
+      const whom: string[] = [];
+      for (const emp of employersOfVisibleNode(id)) {
+        if (!namesSeen.has(emp.name)) { namesSeen.add(emp.name); whom.push(emp.name); }
+      }
+      for (const e of visibleOut.get(id) ?? []) {
+        const target = lightById.get(e.to);
+        if (target?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) {
+          if (!namesSeen.has(target.name)) { namesSeen.add(target.name); whom.push(target.name); }
+        }
+      }
+      for (const e of visibleIn.get(id) ?? []) {
+        const src = lightById.get(e.from);
+        if (src?.kind === "client" && e.relation === "client_of") {
+          if (!namesSeen.has(src.name)) { namesSeen.add(src.name); whom.push(src.name); }
+        }
+      }
+      forWhom = whom;
+      const techIds = new Set<number>();
+      techsOfNode(id, techIds);
+      technologies = techIds.size;
+    } else if (TECH_KINDS.has(row.kind)) {
+      const workIds = new Set<number>();
+      for (const e of visibleIn.get(id) ?? []) {
+        if (e.relation === "uses_skill" && WORK_KINDS.has(lightById.get(e.from)!.kind)) workIds.add(e.from);
+      }
+      for (const e of visibleOut.get(id) ?? []) {
+        if ((e.relation === "practiced_in" || e.relation === "learned_in") && WORK_KINDS.has(lightById.get(e.to)!.kind)) workIds.add(e.to);
+      }
+      const rawSpans: Array<{ from: string; to: string | null }> = [];
+      const jobEntries: Array<{ name: string; sortKey: number; id: number }> = [];
+      for (const wid of workIds) {
+        const w = lightById.get(wid)!;
+        const d = datesOfLight(w);
+        if (d.from) rawSpans.push({ from: d.from, to: d.to });
+        const sortKey = d.to === "going" ? 9999 : (yearOf(d.to) ?? yearOf(d.from) ?? 0);
+        if (w.kind === "role" || w.kind === "project") {
+          const emps = employersOfVisibleNode(w.id);
+          if (emps.length) {
+            for (const emp of emps) jobEntries.push({ name: emp.name, sortKey, id: emp.id });
+          } else {
+            jobEntries.push({ name: w.name, sortKey, id: w.id });
+          }
+        } else {
+          jobEntries.push({ name: w.name, sortKey, id: w.id });
+        }
+      }
+      jobEntries.sort((a, b) => (b.sortKey !== a.sortKey ? b.sortKey - a.sortKey : a.id - b.id));
+      const uniqueJobs: string[] = [];
+      const seenJobs = new Set<string>();
+      for (const entry of jobEntries) {
+        if (!seenJobs.has(entry.name)) {
+          seenJobs.add(entry.name);
+          uniqueJobs.push(entry.name);
+        }
+      }
+      whereField = { names: uniqueJobs.slice(0, 3), more: Math.max(0, uniqueJobs.length - 3) };
+      useSpans = mergeUseSpans(rawSpans);
+      if (useSpans.length > 0) {
+        from = useSpans[0]!.from;
+        to = useSpans.some((s) => s.to === "going")
+          ? "going"
+          : (useSpans[useSpans.length - 1]!.to ?? null);
+      }
+    }
+
     return {
-      link: `sosia:fact/${row.id}`,
+      link: `sosia:fact/${id}`,
       kind: row.kind,
       name: row.name,
       summary: row.summary,
@@ -211,14 +661,14 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       level: stands?.level ?? null,
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
-      saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${row.id}`) !== undefined,
+      saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${id}`) !== undefined,
       withdrawn: row.invalidated_at !== null,
       validFrom: node?.validFrom ?? null,
       validTo: node?.validTo ?? null,
       end: node?.end ?? "unknown",
       datesRead: node?.datesRead ?? false,
       ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
-      certificates: (certificates.get(row.id) ?? []),
+      certificates: (certificates.get(id) ?? []),
       employers: employerEntries.map((entry) => entry.name),
       employerStates: employerEntries.map((entry) => entry.state),
       lastPracticedAt: row.last_practiced_at,
@@ -226,14 +676,27 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       proofMeans: PROOF_MEANS[proof],
       answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
       fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
-      evidence: evidence.length - held + (certificates.get(row.id) ?? []).length,
+      evidence: evidence.length - held + (certificates.get(id) ?? []).length,
       held,
       life: lifeOf(node?.attributes),
       lifeWords: lifeWords(lifeOf(node?.attributes)),
-      ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(row.id) ?? [], now.toISOString())),
+      ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(id) ?? [], now.toISOString())),
+      sources: sourceCounts.get(id) ?? 0,
+      state: stated.state,
+      takenIn: stated.takenIn,
+      from,
+      to,
+      ...(useSpans !== undefined ? { useSpans } : {}),
+      ...(projects !== undefined ? { projects } : {}),
+      ...(technologies !== undefined ? { technologies } : {}),
+      ...(forWhom !== undefined ? { forWhom } : {}),
+      ...(whereField !== undefined ? { where: whereField } : {}),
     };
   });
-  return page(facts, limit, (fact) => Number(fact.link.split("/")[1]));
+  return {
+    items: facts,
+    next: picked.length > limit ? String(pageIds[pageIds.length - 1]!) : null,
+  };
 }
 
 export interface EvidenceRow {
