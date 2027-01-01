@@ -16,7 +16,8 @@ import { listWaiting } from "../owner.ts";
 import { documentHeld, holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, DecisionError, listSuggestions, refuse, saidFreely, suggest, write, type SuggestionRow } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
-import { HEADING_REACH } from "../tie-heading.ts";
+import { edgesShown, statesFor } from "../state.ts";
+import { endsNamed, HEADING_REACH } from "../tie-heading.ts";
 import type { Tie } from "../ties.ts";
 import { open } from "../twin.ts";
 
@@ -134,6 +135,35 @@ const TABLE_CASES: readonly NoteCase[] = [
       { skill: "Orderbase", to: { kind: "employer", name: "Gullwing Ferries" }, passage: "- **Skills:** Ledgerline, Orderbase" },
     ],
     skills: ["Ledgerline", "Orderbase"],
+  },
+  {
+    name: 'Form 3 (+ bullet Skills label): "+ Skills: Ledgerline, Orderbase" under "## Gullwing Ferries"',
+    career: true,
+    text: "## Gullwing Ferries\n\n+ Skills: Ledgerline, Orderbase\n",
+    ties: [
+      { skill: "Ledgerline", to: { kind: "employer", name: "Gullwing Ferries" }, passage: "+ Skills: Ledgerline, Orderbase" },
+      { skill: "Orderbase", to: { kind: "employer", name: "Gullwing Ferries" }, passage: "+ Skills: Ledgerline, Orderbase" },
+    ],
+    skills: ["Ledgerline", "Orderbase"],
+  },
+  {
+    name: 'Form 3 (+ bullet bold Skills label): "+ **Skills:** Ledgerline, Orderbase" under "## Gullwing Ferries"',
+    career: true,
+    text: "## Gullwing Ferries\n\n+ **Skills:** Ledgerline, Orderbase\n",
+    ties: [
+      { skill: "Ledgerline", to: { kind: "employer", name: "Gullwing Ferries" }, passage: "+ **Skills:** Ledgerline, Orderbase" },
+      { skill: "Orderbase", to: { kind: "employer", name: "Gullwing Ferries" }, passage: "+ **Skills:** Ledgerline, Orderbase" },
+    ],
+    skills: ["Ledgerline", "Orderbase"],
+  },
+  {
+    name: 'Form 3 (first skill fails endsNamed): "Skills: Gullwing Ferries, Ledgerline" under "## Gullwing Ferries"',
+    career: true,
+    text: "## Gullwing Ferries\n\nSkills: Gullwing Ferries, Ledgerline\n",
+    ties: [
+      { skill: "Ledgerline", to: { kind: "employer", name: "Gullwing Ferries" }, passage: "Skills: Gullwing Ferries, Ledgerline" },
+    ],
+    skills: ["Gullwing Ferries", "Ledgerline"],
   },
   {
     name: 'AC 3: "Skills: Ledgerline, Orderbase" under "## Reading list" gives only the two skills',
@@ -572,5 +602,137 @@ describe("rt-72a: notes give ties", () => {
       { skill: "Ledgerline", to: { kind: "role", name: "Systems developer" } },
     ]);
     expect(waitingSkills(home, docLink).map((s) => s.change.name)).toEqual(["Ledgerline", "Orderbase", "Copperpot"]);
+  });
+
+  it("gates role_at edges via edgesShown so held, denied, and withdrawn role_at edges neither leak nor shadow active employers", () => {
+    const home = twin({ career: false });
+    const heldDoc = addDocument(home, { name: "held-role.txt", text: "Role: Systems developer at Held Harbour\n" }, { now: NOW });
+    const activeDoc = addDocument(
+      home,
+      { name: "active-role.txt", text: "Role: Systems developer at Gullwing Ferries\nRole: Systems developer at Moorhen Press\n" },
+      { now: NOW },
+    );
+
+    const ids = write(home, (db) => {
+      const insertNode = (kind: "role" | "employer", key: string, name: string) =>
+        Number(
+          db
+            .prepare("INSERT INTO career_nodes (kind, key, name, confirmation_state, created_at, updated_at) VALUES (?, ?, ?, 'owner_confirmed', ?, ?)")
+            .run(kind, key, name, NOW, NOW).lastInsertRowid,
+        );
+      const roleId = insertNode("role", "systems developer", "Systems developer");
+      const heldEmpId = insertNode("employer", "held harbour", "Held Harbour");
+      const deniedEmpId = insertNode("employer", "denied dock", "Denied Dock");
+      const withdrawnEmpId = insertNode("employer", "withdrawn wharf", "Withdrawn Wharf");
+      const activeEmp1Id = insertNode("employer", "gullwing ferries", "Gullwing Ferries");
+      const activeEmp2Id = insertNode("employer", "moorhen press", "Moorhen Press");
+
+      // Insert held, denied, and withdrawn role_at edges BEFORE the active edges so they have lower IDs.
+      const heldEdgeId = Number(
+        db
+          .prepare("INSERT INTO career_edges (from_id, to_id, relation, confirmation_state, created_at, updated_at) VALUES (?, ?, 'role_at', 'proposed', ?, ?)")
+          .run(roleId, heldEmpId, NOW, NOW).lastInsertRowid,
+      );
+      db.prepare("INSERT INTO career_evidence (target, source_kind, source, passage, stance, created_at) VALUES (?, 'document', ?, 'Role: Systems developer at Held Harbour', 'affirms', ?)")
+        .run(`edge:${heldEdgeId}`, `${heldDoc.link}#line=1`, NOW);
+
+      const deniedEdgeId = Number(
+        db
+          .prepare("INSERT INTO career_edges (from_id, to_id, relation, confirmation_state, created_at, updated_at) VALUES (?, ?, 'role_at', 'proposed', ?, ?)")
+          .run(roleId, deniedEmpId, NOW, NOW).lastInsertRowid,
+      );
+      db.prepare("INSERT INTO career_evidence (target, source_kind, source, passage, stance, created_at) VALUES (?, 'document', ?, 'corrects: role_at Denied Dock', 'denies', ?)")
+        .run(`edge:${deniedEdgeId}`, `${activeDoc.link}#line=1`, NOW);
+
+      const withdrawnEdgeId = Number(
+        db
+          .prepare("INSERT INTO career_edges (from_id, to_id, relation, confirmation_state, invalidated_at, created_at, updated_at) VALUES (?, ?, 'role_at', 'owner_confirmed', ?, ?, ?)")
+          .run(roleId, withdrawnEmpId, NOW, NOW, NOW).lastInsertRowid,
+      );
+
+      const activeEdge1Id = Number(
+        db
+          .prepare("INSERT INTO career_edges (from_id, to_id, relation, confirmation_state, created_at, updated_at) VALUES (?, ?, 'role_at', 'owner_confirmed', ?, ?)")
+          .run(roleId, activeEmp1Id, NOW, NOW).lastInsertRowid,
+      );
+      const activeEdge2Id = Number(
+        db
+          .prepare("INSERT INTO career_edges (from_id, to_id, relation, confirmation_state, created_at, updated_at) VALUES (?, ?, 'role_at', 'owner_confirmed', ?, ?)")
+          .run(roleId, activeEmp2Id, NOW, NOW).lastInsertRowid,
+      );
+
+      return { heldEdgeId, deniedEdgeId, withdrawnEdgeId, activeEdge1Id, activeEdge2Id };
+    });
+    holdPaper(home, heldDoc.id);
+
+    // Sanity check: edgesShown and statesFor match the expected states before reading the note.
+    read(home, (db) => {
+      const states = statesFor(db);
+      const shows = edgesShown(db, "owner", undefined, states);
+      expect(states({ edgeId: ids.heldEdgeId }).state).toBe("held");
+      expect(states({ edgeId: ids.deniedEdgeId }).state).toBe("denied");
+      expect(shows(ids.heldEdgeId)).toBe(false);
+      expect(shows(ids.deniedEdgeId)).toBe(false);
+      expect(shows(ids.withdrawnEdgeId)).toBe(false);
+      expect(shows(ids.activeEdge1Id)).toBe(true);
+      expect(shows(ids.activeEdge2Id)).toBe(true);
+    });
+
+    const folder = path.join(root, "role-at-states");
+    put(
+      path.join(folder, "roles.md"),
+      [
+        "## Systems developer at Held Harbour",
+        "",
+        "Skills: Ledgerline",
+        "",
+        "## Systems developer at Denied Dock",
+        "",
+        "Skills: Orderbase",
+        "",
+        "## Systems developer at Withdrawn Wharf",
+        "",
+        "Skills: Copperpot",
+        "",
+        "## Systems developer at Gullwing Ferries",
+        "",
+        "Skills: Tideclock",
+        "",
+        "## Systems developer at Moorhen Press",
+        "",
+        "Skills: Seaweed",
+        "",
+        "## Systems developer",
+        "",
+        "Skills: Barnacle",
+      ].join("\n"),
+    );
+
+    const id = listNotesFolder(home, folder).notes[0]!.id;
+    const outcome = readTickedNotes(home, { folder, notes: [id] }, { now: NOW });
+    const docLink = outcome.read[0]!.link;
+    const ties = waitingTies(home, docLink);
+    expect(ties.map((t) => ({ skill: t.change.name, to: (t.change as Tie).to }))).toEqual([
+      { skill: "Ledgerline", to: { kind: "role", name: "Systems developer" } },
+      { skill: "Orderbase", to: { kind: "role", name: "Systems developer" } },
+      { skill: "Copperpot", to: { kind: "role", name: "Systems developer" } },
+      { skill: "Tideclock", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" } },
+      { skill: "Seaweed", to: { kind: "role", name: "Systems developer", employer: "Moorhen Press" } },
+      { skill: "Barnacle", to: { kind: "role", name: "Systems developer" } },
+    ]);
+  });
+
+  it("keeps + Skills: bullet support strictly opt-in to note mode and resolves past an overlapping first role skill", () => {
+    const lines = ["## Gullwing Ferries", "", "+ Skills: Ledgerline, Orderbase"];
+    const tie: Tie = { do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "employer", name: "Gullwing Ferries" } };
+    expect(endsNamed(lines, 3, 3, tie, ["Gullwing Ferries"], { note: true })).toBe(true);
+    expect(endsNamed(lines, 3, 3, tie, ["Gullwing Ferries"])).toBe(false);
+
+    const parsed = parseNote(
+      ["Role: Systems developer", "", "## Systems developer", "", "Skills: Systems developer, Orderbase"].join("\n"),
+    );
+    expect(parsed.items.filter((i) => i.change.do === "tie").map((i) => i.change)).toEqual([
+      { do: "tie", kind: "skill", name: "Orderbase", to: { kind: "role", name: "Systems developer" } },
+    ]);
   });
 });

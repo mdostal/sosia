@@ -627,6 +627,7 @@ export function headingInto(lines: string[], at: number, others: readonly string
 const isNoteSkills = (text: string): boolean =>
   /^skills\s*:\s*\S/i.test(
     text
+      .replace(/^\+\s+/, "")
       .replace(/^\*\*([^*]+)\*\*\s*:\s*/, "$1: ")
       .replace(/^\*\*([^*:]+):\*\*\s*/, "$1: "),
   );

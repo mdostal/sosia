@@ -17,7 +17,7 @@ import { getMeta, openTwin } from "../home.ts";
 import { readIntake } from "../intake.ts";
 import { checkPaperIn } from "../paper-hold.ts";
 import { ChangeSchema, fileName, keptOut, listSuggestions, MirrorError, noteProgram, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
-import { statesFor } from "../state.ts";
+import { edgesShown, statesFor } from "../state.ts";
 import { activeCertificates, factIdentities, sameSuggestionIdentity, SCOPED, suggestionIdentity, type FactIdentities } from "../suggestion-identity.ts";
 import { endsNamed, headingAbove } from "../tie-heading.ts";
 import { tieKey, TieSchema, type Tie } from "../ties.ts";
@@ -501,15 +501,17 @@ const stripNotePrefix = (trimmed: string): string =>
 function headingTargetFor(
   lines: string[],
   lineNo: number,
-  sampleSkill: string,
+  skills: readonly string[],
   employers: readonly string[],
   roles: readonly NoteKnownRole[],
   others: readonly string[],
 ): Tie["to"] | null {
   const check = (to: Tie["to"]): Tie["to"] | null => {
-    const parsed = TieSchema.safeParse({ do: "tie", kind: "skill", name: sampleSkill, to });
-    if (!parsed.success) return null;
-    return endsNamed(lines, lineNo, lineNo, parsed.data, others, { note: true }) ? parsed.data.to : null;
+    for (const skill of skills) {
+      const parsed = TieSchema.safeParse({ do: "tie", kind: "skill", name: skill, to });
+      if (parsed.success && endsNamed(lines, lineNo, lineNo, parsed.data, others, { note: true })) return parsed.data.to;
+    }
+    return null;
   };
 
   let bestRole: { to: Tie["to"]; score: number } | null = null;
@@ -715,7 +717,7 @@ export function parseNote(text: string, opts: { known?: NoteKnown } = {}): Parse
         const heading = headingAbove(lines, entry.line, headingNames, others);
         if (!heading) continue;
         if (/^(?:corrects|correction)\s*:/i.test(stripNotePrefix(heading.trim()))) continue;
-        const to = headingTargetFor(lines, entry.line, entry.skills[0]!, allEmployers, allRoles, others);
+        const to = headingTargetFor(lines, entry.line, entry.skills, allEmployers, allRoles, others);
         if (!to) continue;
         for (const skillName of entry.skills) {
           const parsedTie = TieSchema.safeParse({ do: "tie", kind: "skill", name: skillName, to });
@@ -863,8 +865,9 @@ export function readTickedNotes(
   // Phase 2: write all valid notes, origins, and suggestions in ONE transaction.
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
-    const facts = factIdentities(db);
     const states = statesFor(db);
+    const shows = edgesShown(db, "owner", undefined, states);
+    const facts = factIdentities(db, shows);
     const isVisible = (nodeId: number): boolean => {
       const { state } = states({ nodeId });
       return state !== "held" && state !== "denied";
@@ -876,27 +879,37 @@ export function readTickedNotes(
     for (const r of employerRows) {
       if (isVisible(Number(r.id))) visibleEmployerById.set(Number(r.id), r.name);
     }
-    const roleRows = db
-      .prepare("SELECT id, name FROM career_nodes WHERE kind = 'role' AND invalidated_at IS NULL")
-      .all() as Array<{ id: number; name: string }>;
-    const roleEmployers = new Map<number, string>();
-    if (roleRows.length && visibleEmployerById.size) {
+    const visibleRoles = (
+      db
+        .prepare("SELECT id, name FROM career_nodes WHERE kind = 'role' AND invalidated_at IS NULL")
+        .all() as Array<{ id: number; name: string }>
+    ).filter((r) => isVisible(Number(r.id)));
+    const visibleRoleIds = new Set(visibleRoles.map((r) => Number(r.id)));
+    const roleEmployers = new Map<number, string[]>();
+    if (visibleRoleIds.size && visibleEmployerById.size) {
       const edgeRows = db
-        .prepare("SELECT from_id, to_id FROM career_edges WHERE relation = 'role_at' AND invalidated_at IS NULL")
-        .all() as Array<{ from_id: number; to_id: number }>;
+        .prepare("SELECT id, from_id, to_id FROM career_edges WHERE relation = 'role_at' AND invalidated_at IS NULL")
+        .all() as Array<{ id: number; from_id: number; to_id: number }>;
       for (const edge of edgeRows) {
+        if (!shows(Number(edge.id))) continue;
+        const roleId = Number(edge.from_id);
+        if (!visibleRoleIds.has(roleId)) continue;
         const empName = visibleEmployerById.get(Number(edge.to_id));
-        if (empName && !roleEmployers.has(Number(edge.from_id))) roleEmployers.set(Number(edge.from_id), empName);
+        if (!empName) continue;
+        let employers = roleEmployers.get(roleId);
+        if (!employers) {
+          employers = [];
+          roleEmployers.set(roleId, employers);
+        }
+        if (!employers.includes(empName)) employers.push(empName);
       }
     }
     const known: NoteKnown = {
       employers: [...visibleEmployerById.values()],
-      roles: roleRows
-        .filter((r) => isVisible(Number(r.id)))
-        .map((r) => {
-          const employer = roleEmployers.get(Number(r.id));
-          return { name: r.name, ...(employer ? { employer } : {}) };
-        }),
+      roles: visibleRoles.flatMap((r) => {
+        const employers = roleEmployers.get(Number(r.id));
+        return employers?.length ? employers.map((employer) => ({ name: r.name, employer })) : [{ name: r.name }];
+      }),
     };
 
     const parsedValid = valid.map(({ note, hash }) => ({ note, hash, parsed: parseNote(note.text, { known }) }));
