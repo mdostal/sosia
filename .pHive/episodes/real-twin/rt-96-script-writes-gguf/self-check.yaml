@@ -1,0 +1,9 @@
+step_id: self-check
+status: completed
+timestamp: "2026-12-31"
+validation:
+  - python3 -B -m unittest discover training - 25 tests pass.
+  - The real b13869 converter, without network or graphics card, turned an adapter of random numbers in Qwen3-4B's shapes into a GGUF of 504 tensors, type adapter, architecture qwen3. The sum in the .json matches and the file holds no path.
+limitations:
+  - A real trained add-on was not converted and llama-server was not started; the planner runs that.
+  - scripts/verify was not run; the planner runs the full gate.

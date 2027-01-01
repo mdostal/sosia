@@ -8,14 +8,14 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { ensureCareerGraphSchema } from "./graph/index.ts";
+import { ensureCareerGraphSchema } from "./graph/schema.ts";
 import { BusyError, lockHolder } from "./lock.ts";
 import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). 9: who accepted a suggestion, and the log of automatic acceptances (rt-27). */
-export const TWIN_FORMAT = 9;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). 9: who accepted a suggestion, and the log of automatic acceptances (rt-27). 10: copies, holds on papers, undos and answers (rt-40b). */
+export const TWIN_FORMAT = 10;
 export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
 
 /**
@@ -57,6 +57,48 @@ export const AUTO_TABLES = `
   );
 `;
 
+/** What waits and is no tie. A query says exactly this, or SQLite does not use the index made for it. */
+export const WAITING_NOT_TIED = "state = 'waiting' AND json_extract(what, '$.do') <> 'tie'";
+
+/**
+ * What the career stories need (rt-40b), as format 10 adds it. Frozen: a column more is another upgrade of the
+ * owner's twin. No name and no word of a paper is kept here. A suggestion's and a document's id can be given
+ * again, so what names one goes with it.
+ */
+export const CAREER_TABLES = `
+  -- Evidence that was copied to another fact or link. original_id is the first original, never a copy. It may be
+  -- gone, and then the copy waits.
+  CREATE TABLE IF NOT EXISTS piece_copy (copy_id INTEGER PRIMARY KEY, original_id INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS piece_copy_original ON piece_copy(original_id);
+  -- Whether a paper waits. No row: nobody looked at it yet. rule: the version of the check that said so.
+  CREATE TABLE IF NOT EXISTS paper_holds (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, state TEXT NOT NULL CHECK (state IN ('held', 'free')),
+    "by" TEXT NOT NULL CHECK ("by" IN ('owner', 'words')), reason TEXT, rule TEXT, looked_at TEXT NOT NULL
+  );
+  -- What was taken back, so no pass takes it in again. print: what the line says, one-way. press: one press of
+  -- the button, the set that "Take it in again" brings back. One suggestion can stand for several such lines: a tie
+  -- without a start says the same as the one from 2009 and as the one from 2014.
+  CREATE TABLE IF NOT EXISTS undone (
+    suggestion_id INTEGER NOT NULL REFERENCES suggestions(id) ON DELETE CASCADE, print TEXT NOT NULL, press TEXT NOT NULL,
+    "by" TEXT NOT NULL CHECK ("by" IN ('owner', 'auto')), undone_at TEXT NOT NULL, PRIMARY KEY (suggestion_id, print)
+  );
+  CREATE INDEX IF NOT EXISTS undone_print ON undone(print);
+  CREATE INDEX IF NOT EXISTS undone_press ON undone(press);
+  -- The owner's answer where sources disagree. question: a one-way print of it. about: node:<id>, edge:<id> or null.
+  -- answer: what was chosen, s<id> or node:<id>, or a fixed word. undo: JSON, what the answer changed, in ids.
+  CREATE TABLE IF NOT EXISTS question_answers (
+    question TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('dates', 'one_or_two', 'employer_spelling', 'source_no', 'version', 'which_stay')),
+    about TEXT, answer TEXT, suggestion_ids TEXT NOT NULL DEFAULT '[]', undo TEXT,
+    state TEXT NOT NULL CHECK (state IN ('answered', 'later')), answered_at TEXT NOT NULL
+  );
+  -- The waiting list without ties, page by page, and the yeses that rest on a fact or a link.
+  CREATE INDEX IF NOT EXISTS suggestions_waiting_not_tied ON suggestions(id) WHERE ${WAITING_NOT_TIED};
+  CREATE INDEX IF NOT EXISTS suggestions_yes_node ON suggestions(json_extract(undo, '$.nodeId')) WHERE state = 'yes';
+  CREATE INDEX IF NOT EXISTS suggestions_yes_edge_from ON suggestions(json_extract(undo, '$.edge.fromId')) WHERE state = 'yes';
+  CREATE INDEX IF NOT EXISTS suggestions_yes_edge_to ON suggestions(json_extract(undo, '$.edge.toId')) WHERE state = 'yes';
+`;
+
 /**
  * What others suggest and the owner decides (story so-06), as format 3 adds
  * them. Only src/record.ts writes to them. IF NOT EXISTS, so the upgrade from
@@ -77,6 +119,7 @@ export const SUGGESTION_TABLES = `
   CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL, read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only'));
   -- Evidence the owner chose against when two sources disagreed. It still opens; it no longer counts.
   CREATE TABLE IF NOT EXISTS evidence_set_aside (evidence_id INTEGER PRIMARY KEY, suggestion_id INTEGER NOT NULL, at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS suggestions_yes ON suggestions(id) WHERE state = 'yes' AND undo IS NOT NULL;
 `;
 
 /**
@@ -166,7 +209,8 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
       -- Recordings that are kept out of search until the owner says what they are.
       CREATE TABLE held_recordings (recording_id INTEGER PRIMARY KEY, reason TEXT NOT NULL);
       -- Evidence that came out of a held recording, or cannot be told apart from one. Out of every answer while it is here.
-      CREATE TABLE held_evidence (evidence_id INTEGER PRIMARY KEY, recording_id INTEGER, reason TEXT NOT NULL);
+      -- source: what it quotes, when that is known; it waits as long as that does.
+      CREATE TABLE held_evidence (evidence_id INTEGER PRIMARY KEY, recording_id INTEGER, reason TEXT NOT NULL, source TEXT);
       -- When the owner said yes to a fact, and the level it had then. Evidence added later needs its own yes to count as proof.
       CREATE TABLE owner_yes (node_id INTEGER PRIMARY KEY REFERENCES career_nodes(id) ON DELETE CASCADE, said_at TEXT NOT NULL, fluency_tier TEXT);
       -- The index says where, the record says what: rebuilt from the tables above at any time.
@@ -176,6 +220,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
     db.exec(INTERVIEW_TABLES);
     db.exec(ORIGIN_TABLE);
     db.exec(AUTO_TABLES);
+    db.exec(CAREER_TABLES);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
     setMeta(db, "twin_id", randomBytes(16).toString("hex"));

@@ -1,0 +1,155 @@
+id: rt-47-tie-no-and-forget
+epic: real-twin
+title: A tie's no and forget; a fact with its ties
+status: pending
+tracker_id: PANT-4839
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-46b-tie-suggest-yes-take-back
+parallel_allowed: false
+description: |-
+  The owner's no to a tie holds, and a tie follows its ends: when a fact goes, its ties go; a forgotten paper takes its part of a tie with it. Also make forget fast enough with 30,000 waiting rows.
+
+  src/suggestion-refusals.ts: refusalIndex gains ties: Array<{ tie, at, source }>, kept apart from found (whose reach would point a tie at its skill). refusedTie(tie, index) is true when the same pair was refused from any source, or an end is refused, or the edge is withdrawn. "The same pair" is asked with sameTie, never with tieKey alone (D82): a no to a tie without a start covers the stays it matches, and the key does not see that.
+  src/record.ts: refuse on a tie row touches neither end. sayNoToTie(home, edgeId) (new). takeBack of a fact that goes with it (undo.node === null) first takes back every accepted tie with fromId or toId this node, newest seq first, in the same transaction, and deletes the evidence of any other edge of the node before DELETE FROM career_nodes. A fact that was on file before the yes stays, and so do its ties. Employer edges go through takeBackEmployer.
+  src/forget-twin.ts: plan adds weakerEdges; apply sets an edge that lost the owner's evidence to proposed.
+  S7: 30,000 waiting rows and three backups forget in 5 s, with progress per backup: forget() takes onProgress.
+
+  Do:
+  - one test row per line of the case table
+  - use the number rt-45 measured as the starting point for S7
+
+  Do not change:
+  - how a no to a fact works
+  - TieSchema, tieKey, sameTie
+  - what forget removes; only its speed and its progress change
+
+  Run:
+  - npx vitest run src/__tests__/tie-no.test.ts src/__tests__/tie-yes.test.ts src/__tests__/record.test.ts src/__tests__/forget.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: record.ts, forget-twin.ts and forget.ts; waits for rt-46b.
+
+  Since the plan: forgetting reads the index in one pass, not once per row; no link table (D89).
+acceptance_criteria:
+- Given a no to "Ledgerline at Systems developer", when a second paper says it, then "seen".
+- Given that no, when a paper says Ledgerline at "Senior developer", then "added".
+- Given a no to a tie that names no start of a title held twice, when a tie from 2009 and one from 2014 are suggested, then both are "seen" (asked with sameTie).
+- Given a refused employer, when a new tie at it is suggested, then "seen".
+- Given a yes to a tie, when its only paper is forgotten, then the edge is gone.
+- Given a tie from two papers, when one is forgotten, then the edge stays, owner_confirmed while the owner's evidence is there, else proposed.
+- Given a role made by a yes and a tie on it, when the role is taken back, then the tie waits again and no evidence is left without an owner.
+- Given a role on file before the yes, when that yes is taken back, then the role is as before and the tie stays accepted.
+- Given 30,000 made-up waiting rows and three backups, when one paper is forgotten, then it takes at most 5 s and onProgress is called once per backup.
+steps:
+- id: research
+  description: Read recordRefusal, refusalIndex and refusedAcross in src/suggestion-refusals.ts, refuse and takeBack in src/record.ts, plan and apply in src/forget-twin.ts, forget and scrubTwinFile in src/forget.ts.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/tie-no.test.ts, one test per row, and the timed test.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add the tie refusals, the take-back order, weakerEdges and the speed work.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check no refusal is looked up by tieKey alone and that forget still removes every word.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request with the forget time.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/suggestion-refusals.ts
+    purpose: how a no is kept and asked
+  - path: src/record.ts
+    purpose: refuse and takeBack
+  - path: src/ties.ts
+    purpose: sameTie (new from rt-46a)
+  - path: src/forget-twin.ts
+    purpose: plan and apply
+  - path: src/forget.ts
+    purpose: the loop over snapshots and backups
+files_to_modify:
+- file: src/suggestion-refusals.ts
+  change: ties in the index; refusedTie
+- file: src/record.ts
+  change: no on a tie, sayNoToTie, take back of a fact with ties
+- file: src/forget-twin.ts
+  change: weakerEdges
+- file: src/forget.ts
+  change: speed and onProgress
+- file: src/__tests__/tie-no.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/suggestion-refusals.ts
+  snippet: |-
+    export function refusalIndex(db: DatabaseSync) {
+        const facts = factIdentities(db), found: Refusal[] = [];
+        for (const row of db.prepare("SELECT what,from_source,sources,decided_at,undo FROM suggestions WHERE state='no'").all() as Array<{
+            what: string;
+            from_source: string;
+            sources: string;
+            decided_at: string;
+            undo: string | null;
+- from: src/ties.ts (new from rt-46a)
+  snippet: |-
+    export function sameTie(a: Tie, b: Tie, facts: FactIdentities): boolean {
+      const nameKey = (kind: CareerNodeKind, name: string): string => {
+        const key = careerNodeKey(kind, name);
+        return kind === "employer" ? facts.employerKeys.get(key) ?? key : key;
+      };
+      const sameEnd = (x: Pick<Tie, "kind" | "name" | "employer">, y: Pick<Tie, "kind" | "name" | "employer">): boolean =>
+- from: src/record.ts
+  snippet: |-
+    export function takeBack(home: string, id: number): void {
+      write(home, (db) => {
+        const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+        if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
+        if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
+        const undo = JSON.parse(row.undo) as Undo;
+        if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
+        const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, undo.nodeId, undo.seq) as { id: number } | undefined;
+- from: src/forget.ts
+  snippet: |-
+    export function forget(home: string, link: string, opts: { now?: string } = {}): WhatGoes {
+      parse(link);
+      home = fs.realpathSync(home);
+      // Refuse a redirected backup tree before even an upgrade can change the twin.
+      backupsIn(home);
+      const left = unfinishedRestores(home);
+      if (left.length) throw new Error(`A restore was stopped before it finished; nothing was forgotten. ${left[0]!.say}`);
+      // Do not upgrade or forget while an active backup still holds plaintext.
+design_decisions:
+- 'D35: a fact that goes takes back its ties first, newest first.'
+- 'D81: a fact that was on file before the yes stays, with its ties.'
+- 'D82: refused is asked with sameTie, never the key alone.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "A no to a tie, and ties that follow their ends"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A refusal matched by key alone lets a refused tie come back.
+- 'The take-back order matters: a test with three ties on one fact.'
+references:
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: '- **D82 The tie''s key and its groups** (found by rt-46a). `tieKey` folds every word of the far end the same way before it is frozen: Unicode NFKC, lower case, runs of white space to one space, ends trimmed. Punctuation stays. Whoever asks "was this refused, undone or already said?" uses `sameTie`, never the key alone (rt-47, rt-66, rt-67). `sameTie` is not a grouping: a tie without a start matches several stays. So `waitingSpans` (rt-48) groups by the stay a tie names; one without a start joins a group only when exactly one fits, else it is its own line, "years not said".'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-47 A tie''s no and forget; a fact with its ties'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| role on file before the yes, tie, take the yes back | role as before, tie still accepted |'

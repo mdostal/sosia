@@ -41,7 +41,7 @@ export class BusyError extends Error {
 
 export const lockPath = (home: string): string => path.join(home, LOCK_FILE);
 
-/** Whether a process still runs. */
+/** Whether a process runs. This one always does. */
 export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);

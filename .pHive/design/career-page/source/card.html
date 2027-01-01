@@ -1,0 +1,25 @@
+<style>
+.count span::before{content:none!important}
+.wait-n{max-width:68ch;margin:6px 0 14px;color:var(--soft)}
+.pg-yes{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-top:16px;padding-top:14px;border-top:1.5px solid var(--ink)}.pg-yes p{flex:1 1 16rem}
+</style>
+<main><div id="page"></div></main>
+<script>
+// What brief F stands on, and no more: the page with ticks, and the room for its answers. The card's own words, questions and saving are brief F's.
+const big = ask.get("lines") === "130", A = ["Spring", "Autumn", "Bench", "Route", "Wheel", "Paint", "Order", "Parts", "Trail"], B = ["planner", "ledger", "label sheet", "stock count", "price list"], T = ["TypeScript", "SQL", "Python", "React", "Docker", "Git", "Rust", "CSS", "SQLite", "Node.js"], PAPERS = ["li", "web", "walk", "book", "jig"];
+Graph.prepare(Life, FULL);
+if (big) { // 1 role, 43 projects and 86 technologies: 130 lines
+  for (let i = Graph.PROJECTS.length - 1; i >= 0; i--) if (Graph.PROJECTS[i].job === "Bramblewick Cycles") Graph.PROJECTS.splice(i, 1);
+  A.flatMap((a) => B.map((b) => `${a} ${b}`)).slice(0, 43).forEach((name, i) => { const y = 2018 + (i % 8), one = i % 4 === 1; Graph.PROJECTS.push({ name, job: "Bramblewick Cycles", from: i % 5 === 4 ? null : `${y}-0${1 + (i % 6)}`, to: `${y}-0${3 + (i % 6)}`, state: one ? "one" : "waiting", src: one ? [PAPERS[i % 5]] : [PAPERS[i % 5], PAPERS[(i + 1) % 5]], results: [] }); });
+}
+if (big) { const G = Graph.G; for (let i = G.uses.length - 1; i >= 0; i--) if (G.uses[i].job === "Bramblewick Cycles") G.uses.splice(i, 1); Graph.PROJECTS.filter((p) => p.job === "Bramblewick Cycles").forEach((p, i) => [0, 3].forEach((k) => G.uses.push({ kind: "technology", name: T[(i + k) % 10], job: p.job, project: p.name, from: p.from, to: p.to, id: `b${i}-${k}`, state: (i + k) % 3 ? "waiting" : "one", src: (i + k) % 3 ? p.src.slice(0, 2) : p.src.slice(0, 1) }))); }
+const now = Page.open(big ? "job:Bramblewick Cycles" : `job:${ask.get("job") ?? "Larkspur Maps"}`, { level: 2, card: true, close: false, ticked: (n) => count(n) });
+document.getElementById("page").innerHTML = `<h1>Waiting for your yes</h1><p class="wait-n">One job, its lines, one yes. Only the page is drawn here: the questions, the answers and saving are brief F.</p>`; document.getElementById("page").append(now.el);
+var foot = document.createElement("div"); foot.className = "pg-yes"; foot.id = `${now.model.uid}-yes`; foot.tabIndex = -1; foot.innerHTML = `<p role="status" id="yes-said"></p><button type="button" class="btn yes" aria-describedby="yes-said"></button>`; now.el.querySelector(".pg-view").append(foot);
+/** The full number, and how many of them stand in a closed list. */
+function count({ on, all, hid }) { if (typeof foot === "undefined") return; foot.querySelector("button").textContent = `Yes to ${on} lines`; const s = `${on} of ${all} ticked${hid ? `, ${hid} of them not shown now` : ""}.`; if (foot.firstChild.textContent !== s) foot.firstChild.textContent = s; }
+now.tally();
+for (const id of (ask.get("whole") ?? "").split(",").filter(Boolean)) now.all(id, true); const l = now.model.lines.find((q) => q.name === ask.get("line")); if (l && ask.get("src")) now.number(l.id, ask.get("src")).click(); if (l && ask.has("point")) now.light(now.line(l.id)); if (ask.has("text")) document.documentElement.style.fontSize = `${ask.get("text")}%`;
+now.el.querySelectorAll(".mo-appear").forEach((e) => e.classList.remove("mo-appear")); document.activeElement?.blur?.(); let was = innerWidth; addEventListener("resize", () => { if (innerWidth !== was) { was = innerWidth; now.refit(); } });
+document.fonts.ready.then(() => { now.refit(); document.body.dataset.ready = "1"; });
+</script>

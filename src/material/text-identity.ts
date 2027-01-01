@@ -46,7 +46,10 @@ export function documentTextIdentity(text: string): string | null {
 
 /** A tailored original stays available, but is never an independent source. */
 export function documentCopyOf(db: DatabaseSync, hash: string): string | null {
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'twin_meta'").get()) return null;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'twin_meta'").get()) {
+    if ((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version < 10) return null;
+    throw new Error("twin_meta table is missing");
+  }
   return (db.prepare("SELECT value FROM twin_meta WHERE key = ?").get(`gigradar-copy:${hash}`) as { value: string } | undefined)?.value ?? null;
 }
 

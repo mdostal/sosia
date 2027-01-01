@@ -1,0 +1,8 @@
+step_id: verify
+status: completed
+timestamp: "2026-12-31T19:41:59Z"
+artifacts:
+  - src/upgrade-back.ts
+notes: |-
+  448 tests in 21 files, typecheck and check-public pass. The full gate has not run.
+  A twin that went back is unreadable to the window and to programs until rt-44 gives it its own answer; the command line says the sentence.

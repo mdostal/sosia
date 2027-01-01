@@ -1,8 +1,11 @@
 // The only refusal policy: a typed target, its claim and its source.
+import { evidenceSetAside } from './held.ts';
 import type { DatabaseSync } from 'node:sqlite';
+import { careerNodeKey } from './graph/index.ts';
 import type { Change } from './record.ts';
 import { factIdentities, factMatches, firstDay, lastDay, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
 import { certificateCovers, type CertificateIdentity } from './certificates.ts';
+import { endOnFile, relationOf, sameTie, type Tie, type TieEnd } from './ties.ts';
 type Refusal = {
     change: Change;
     source: string;
@@ -11,6 +14,8 @@ type Refusal = {
     whole: boolean;
     line?: LineRefusal;
 };
+/** A no to a tie: kept apart from `found` so it never points at either end. */
+export interface TieRefusal { tie: Tie; at: string; source: string }
 /** A no to a line of a career card: the dates the line covered, and the fact on file it was about. */
 export interface LineRefusal { from: string | null; to: string | null; fact: number | null }
 /** A no to a level, test or source never covers the fact. A no to the fact covers all of it only when nothing the owner confirmed could be meant. */
@@ -18,15 +23,23 @@ function reach(change: Change, facts: FactIdentities): { target: string | null; 
     const node = matchingFact(change, facts);
     return { target: node ? `node:${node.id}` : null, whole: change.do === 'fact' && !factMatches(change, facts).maybe.some(row => row.confirmation_state === 'owner_confirmed') };
 }
-export function recordRefusal(db: DatabaseSync, id: number, now: string, opts: { line?: LineRefusal; facts?: FactIdentities } = {}): void {
+const edgeRelationGroup = (relation: string): string =>
+    relation === 'uses_skill' || relation === 'practiced_in' ? 'uses_skill' : relation;
+const edgePairKey = (a: number, b: number, relation: string): string =>
+    `${Math.min(a, b)}:${Math.max(a, b)}:${edgeRelationGroup(relation)}`;
+/** What the owner could read when they said no, kept when a source of the suggestion was held: the no covers these words only. */
+interface SaidThen { change: Change; sources: Array<{ source: string; change?: Change }> }
+export function recordRefusal(db: DatabaseSync, id: number, now: string, opts: { line?: LineRefusal; facts?: FactIdentities; said?: SaidThen } = {}): void {
     const row = db.prepare('SELECT what FROM suggestions WHERE id=?').get(id) as {
         what: string;
     };
-    const refusal = { ...reach(JSON.parse(row.what) as Change, opts.facts ?? factIdentities(db)), ...(opts.line ? { line: opts.line } : {}) };
+    const change = opts.said?.change ?? JSON.parse(row.what) as Change;
+    const reached = change.do === 'tie' ? { target: null, whole: false } : reach(change, opts.facts ?? factIdentities(db));
+    const refusal = { ...reached, ...(opts.line ? { line: opts.line } : {}), ...(opts.said ? { said: opts.said } : {}) };
     db.prepare("UPDATE suggestions SET state='no',decided_at=?,undo=? WHERE id=?").run(now, JSON.stringify({ refusal }), id);
 }
-export function refusalIndex(db: DatabaseSync) {
-    const facts = factIdentities(db), found: Refusal[] = [];
+export function refusalIndex(db: DatabaseSync, knownFacts?: FactIdentities) {
+    const facts = knownFacts ?? factIdentities(db), found: Refusal[] = [], ties: TieRefusal[] = [];
     for (const row of db.prepare("SELECT what,from_source,sources,decided_at,undo FROM suggestions WHERE state='no'").all() as Array<{
         what: string;
         from_source: string;
@@ -34,50 +47,134 @@ export function refusalIndex(db: DatabaseSync) {
         decided_at: string;
         undo: string | null;
     }>) {
-        const change = JSON.parse(row.what) as Change, now = reach(change, facts), saved = row.undo ? JSON.parse(row.undo).refusal : undefined;
-        const sources = JSON.parse(row.sources ?? '[]') as Array<{
-            source: string;
-            change?: Change;
-        }>;
+        const saved = row.undo ? JSON.parse(row.undo).refusal : undefined, said = saved?.said as SaidThen | undefined;
+        const change = said?.change ?? JSON.parse(row.what) as Change;
+        const sources = said?.sources ?? JSON.parse(row.sources ?? '[]') as SaidThen['sources'];
+        if (change.do === 'tie') {
+            for (const source of sources.length ? sources : [{ source: row.from_source, change }])
+                ties.push({ tie: change, at: row.decided_at, source: source.source });
+            continue;
+        }
+        const now = reach(change, facts);
         for (const source of sources.length ? sources : [{ source: row.from_source, change }])
             found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: change.do === 'fact' && (saved?.whole ?? now.whole), ...(saved?.line ? { line: saved.line } : {}) });
     }
     for (const { row } of facts.entries)
         if (row.invalidated_at)
             found.push({ change: { do: 'fact', kind: row.kind, name: row.name }, source: 'owner', at: row.invalidated_at, target: `node:${row.id}`, whole: true });
-    for (const row of db.prepare("SELECT e.target,e.created_at FROM career_evidence e WHERE e.target LIKE 'node:%' AND e.owner_confirmed=1 AND e.stance='denies' AND NOT EXISTS(SELECT 1 FROM evidence_set_aside a WHERE a.evidence_id=e.id)").all() as Array<{
+    const aside = evidenceSetAside(db);
+    for (const row of db.prepare("SELECT e.id,e.target,e.created_at FROM career_evidence e WHERE e.target LIKE 'node:%' AND e.owner_confirmed=1 AND e.stance='denies'").all() as Array<{
+        id: number;
         target: string;
         created_at: string;
     }>) {
+        if (aside.has(Number(row.id)))
+            continue;
         const node = facts.byId.get(Number(row.target.slice(5)))?.[0]?.row;
         if (node)
             found.push({ change: { do: 'fact', kind: node.kind, name: node.name }, source: 'owner', at: row.created_at, target: row.target, whole: true });
     }
-    return { facts, found };
+    const deniedEdges = new Set<number>();
+    for (const row of db.prepare("SELECT e.id,e.target FROM career_evidence e WHERE e.target LIKE 'edge:%' AND e.owner_confirmed=1 AND e.stance='denies'").all() as Array<{
+        id: number;
+        target: string;
+    }>) {
+        if (!aside.has(Number(row.id)))
+            deniedEdges.add(Number(row.target.slice(5)));
+    }
+    const livePairs = new Set<string>(), withdrawnPairs = new Set<string>();
+    for (const row of db.prepare('SELECT id,from_id,to_id,relation,invalidated_at FROM career_edges').all() as Array<{
+        id: number;
+        from_id: number;
+        to_id: number;
+        relation: string;
+        invalidated_at: string | null;
+    }>) {
+        const key = edgePairKey(Number(row.from_id), Number(row.to_id), row.relation);
+        if (row.invalidated_at || deniedEdges.has(Number(row.id)))
+            withdrawnPairs.add(key);
+        else
+            livePairs.add(key);
+    }
+    const withdrawnEdges = new Set<string>();
+    for (const key of withdrawnPairs)
+        if (!livePairs.has(key))
+            withdrawnEdges.add(key);
+    return { facts, found, ties, withdrawnEdges };
 }
-export function refusedAcross(db: DatabaseSync, change: Change, index = refusalIndex(db), source?: string): boolean {
-    const covers = (no: Refusal, node?: FactRow): boolean => {
-        if (no.target ? no.target !== `node:${node?.id}` : !sameSuggestionIdentity(no.change, change, index.facts))
-            return false;
-        // A later yes to the fact settles a no to the fact itself, never a no to one level, test or source of it.
-        if (no.whole && node && !node.invalidated_at && node.said_at && Date.parse(node.said_at) > Date.parse(no.at))
-            return false;
-        const kept = no.change;
-        if (kept.do === 'fact' && no.whole)
-            return kept.kind !== 'certification' || (change.do === 'fact' && certificateCovers(normalizedDates(kept) as CertificateIdentity, change));
-        if (kept.do !== change.do)
-            return false;
-        if (kept.do === 'level' && change.do === 'level')
-            return kept.level === change.level;
-        if (kept.do === 'test' && change.do === 'test')
-            return kept.level === change.level && kept.test === change.test;
-        return no.source === source && JSON.stringify(kept) === JSON.stringify(change);
-    };
+function refusalCovers(no: Refusal, change: Change, index: ReturnType<typeof refusalIndex>, source?: string, node?: FactRow): boolean {
+    if (no.target ? no.target !== `node:${node?.id}` : !sameSuggestionIdentity(no.change, change, index.facts))
+        return false;
+    // A later yes to the fact settles a no to the fact itself, never a no to one level, test or source of it.
+    if (no.whole && node && !node.invalidated_at && node.said_at && Date.parse(node.said_at) > Date.parse(no.at))
+        return false;
+    const kept = no.change;
+    if (kept.do === 'fact' && no.whole)
+        return kept.kind !== 'certification' || (change.do === 'fact' && certificateCovers(normalizedDates(kept) as CertificateIdentity, change));
+    if (kept.do !== change.do)
+        return false;
+    if (kept.do === 'level' && change.do === 'level')
+        return kept.level === change.level;
+    if (kept.do === 'test' && change.do === 'test')
+        return kept.level === change.level && kept.test === change.test;
+    return no.source === source && JSON.stringify(kept) === JSON.stringify(change);
+}
+function refusedIn(change: Change, index: ReturnType<typeof refusalIndex>, source?: string): boolean {
     if (index.found.some(no => no.line && lineCovers(no, no.line, change, index.facts)))
         return true;
     // Every fact it could be about has to be covered: one that is still open keeps the question open.
     const nodes = factMatches(change, index.facts, { withdrawn: true }).sure;
-    return nodes.length ? nodes.every(node => index.found.some(no => covers(no, node))) : index.found.some(no => covers(no));
+    return nodes.length ? nodes.every(node => index.found.some(no => refusalCovers(no, change, index, source, node))) : index.found.some(no => refusalCovers(no, change, index, source));
+}
+export function refusedAcross(db: DatabaseSync, change: Change, index = refusalIndex(db), source?: string): boolean {
+    return refusedIn(change, index, source);
+}
+function refusedEnd(end: TieEnd, index: ReturnType<typeof refusalIndex>): boolean {
+    const fact: Extract<Change, { do: 'fact' }> = {
+        do: 'fact',
+        kind: end.kind,
+        name: end.name,
+        ...(end.employer ? { employer: end.employer } : {}),
+        ...(end.from ? { from: end.from } : {}),
+        ...(end.issuer ? { issuer: end.issuer } : {}),
+        ...(end.credentialId ? { credentialId: end.credentialId } : {}),
+    };
+    if (refusedIn(fact, index))
+        return true;
+    if (end.employer && refusedEnd({ kind: 'employer', name: end.employer }, index))
+        return true;
+    if (end.kind === 'employer') {
+        const mapped = index.facts.employerKeys.get(careerNodeKey('employer', end.name));
+        if (mapped?.startsWith('node:')) {
+            const node = index.facts.byId.get(Number(mapped.slice(5)))?.[0]?.row;
+            if (node && node.name !== end.name && refusedIn({ do: 'fact', kind: 'employer', name: node.name }, index))
+                return true;
+        }
+    }
+    const { sure, maybe } = factMatches(fact, index.facts, { withdrawn: true });
+    if (!sure.length && maybe.length && maybe.every(node => index.found.some(no => refusalCovers(no, fact, index, undefined, node))))
+        return true;
+    return false;
+}
+/**
+ * Whether a tie is already answered with a no: the same pair was refused from any source
+ * (compared by `sameTie`, never `tieKey` alone — D82), either end or its employer is refused,
+ * or the edge between its ends on file is withdrawn.
+ */
+export function refusedTie(tie: Tie, index: ReturnType<typeof refusalIndex>): boolean {
+    if (index.ties.some(no => sameTie(no.tie, tie, index.facts)))
+        return true;
+    const nearEnd: TieEnd = { kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) };
+    if (refusedEnd(nearEnd, index) || refusedEnd(tie.to, index))
+        return true;
+    const rel = relationOf(tie.kind, tie.to.kind);
+    if (!rel)
+        return false;
+    const near = endOnFile(nearEnd, index.facts);
+    const far = endOnFile(tie.to, index.facts);
+    if (typeof near === 'object' && typeof far === 'object' && index.withdrawnEdges.has(edgePairKey(near.id, far.id, rel.relation)))
+        return true;
+    return false;
 }
 /**
  * The owner said no to a whole line, so any file that says that line again is answered: same kind,

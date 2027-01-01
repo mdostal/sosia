@@ -1,0 +1,29 @@
+/* Minimal timeline styles for the "?" bar -> "Answer on the card" path.
+   Uses only tokens from web/src/tokens.css and bar styles from career-marks/source/bars.css. */
+.tl-head{margin-bottom:14px}
+.tl-sub{color:var(--soft);margin-top:4px;max-width:68ch}
+.tl-list{margin-top:14px;border-top:1.5px solid var(--edge)}
+.tl-row{border-bottom:1px solid var(--line);padding:8px 0}
+.tl-btn{width:100%;display:grid;grid-template-columns:minmax(10rem,14rem) minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:8px 4px;border:0;background:none;color:var(--ink);text-align:left;min-height:44px;border-radius:var(--radius-small)}
+@media(hover:hover){.tl-btn:hover{background:var(--lift)}}
+.tl-name{font-weight:700;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.tl-meta{font-size:var(--text-xs);color:var(--soft);white-space:normal;overflow-wrap:anywhere}
+.tl-bar-wrap{min-width:0}
+.tl-panel{margin:10px 0 4px;padding:14px 16px;background:var(--lift);border:1.5px solid var(--ink);border-radius:var(--radius-medium);max-width:100%;overflow-wrap:anywhere}
+.tl-panel .lk{white-space:normal;text-align:left;overflow-wrap:anywhere;max-width:100%}
+.tl-panel-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 14px;margin-bottom:6px}
+.tl-panel-h h3{font:700 var(--text-base)/1.25 var(--font-heading);margin:0}
+.tl-panel-h h3:focus:not(:focus-visible){outline:none}
+.tl-quotes{margin:10px 0;padding-left:12px;border-left:2px solid var(--edge)}
+.tl-quotes blockquote{font:400 var(--text-sm)/1.45 var(--font-heading);margin:0 0 4px;overflow-wrap:anywhere}
+.tl-quotes mark{background-color:var(--source-pale);color:inherit;text-decoration:underline;text-decoration-color:var(--source);text-decoration-thickness:1.5px;text-underline-offset:3px}
+.tl-quotes p{font-size:var(--text-xs);color:var(--soft);margin:0;overflow-wrap:anywhere}
+.tl-done-banner{padding:12px 16px;background:var(--twin-field);border:1.5px solid var(--twin-text);border-radius:var(--radius-medium);margin-bottom:16px;max-width:68ch;color:var(--ink)}
+.tl-lead .btn{max-width:100%;white-space:normal;text-align:center}
+@media(max-width:760px){
+  .tl-btn{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
+  .tl-bar-wrap{grid-column:1 / -1}
+}
+@media(forced-colors:active){
+  .tl-panel,.tl-done-banner{border:1.5px solid CanvasText;background:Canvas;color:CanvasText}
+}

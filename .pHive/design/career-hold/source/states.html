@@ -1,0 +1,33 @@
+<!-- sheet: Holding a paper, every state in its three places -->
+<style>
+.sheet{max-width:1280px;margin:0 auto}.sheet main{padding:36px 40px 72px}.top0{display:flex;align-items:center;gap:12px;margin-bottom:22px}.top0 .logo{width:44px}
+.lead{max-width:62ch;margin-top:8px;font-size:var(--text-base);line-height:1.4}
+.st0{margin-top:34px;padding-top:16px;border-top:1.5px solid var(--edge)}.st0>h2+p{color:var(--soft);max-width:68ch}
+.three{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px 32px;margin-top:14px;align-items:start}
+.three h3{font:400 var(--text-xs)/1.4 var(--font-body);color:var(--soft);margin-bottom:6px}
+.three .f{grid-template-columns:.9fr 1.3fr;border-bottom:1px solid var(--line)}.three .f .do{grid-column:1/-1}
+.opened{padding:16px 20px 18px;border-left:3px solid var(--source);background:var(--lift)}.opened h3{font:700 var(--text-sm)/1.3 var(--font-body);color:var(--ink)}.opened p{margin:4px 0 8px}
+.mini+.mini{margin-top:20px}
+@media(max-width:900px){.three{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.sheet main{padding:18px 16px 40px}.three .f{grid-template-columns:minmax(0,1fr)}.opened{padding:14px 16px}}
+</style>
+<main><div class="top0" id="brand"></div><h1>Holding a paper</h1><p class="lead">Every state, on its line under Added lately, in the list before Read my papers, and on the opened paper. The same words and the same one button in all three.</p><div id="all"></div></main>
+<script>
+const W = (reason) => ({ state: "held", by: "words", reason }), F = { state: "free" }, O = { state: "held", by: "owner", reason: "owner" };
+const P = (id, name, says) => ({ id, name, says });
+const ALL = [
+  ["Not looked at yet", "Before Sosia has looked. You can hold it already.", P("a", "allotment-minutes.docx", "30 lines"), { state: "not_looked_at" }, null],
+  ["Free", "", P("b", "timetable-notes.txt", "12 lines"), F, null],
+  ["Being saved", "The words change after 240 ms. The button keeps its place and the focus.", P("b2", "timetable-notes.txt", "12 lines"), F, "slow"],
+  ["Held by you", "", P("c", "timetable-notes.txt", ""), O, null],
+  ["Held by its words", "Health, legal and tax have one sentence. It never quotes the paper.", P("d", "scan-004.txt", ""), W("health"), null],
+  ["About someone else", "", P("e", "reference-for-robin-vale.docx", ""), W("someone_else"), null],
+  ["Sosia is not sure", "", P("f", "old-resume.docx", ""), W("unsure"), null],
+  ["Let go, just now", "Until the page is left. Then it is free.", P("g", "old-resume.docx", "46 lines"), F, "free"],
+  ["Not saved, holding", "", P("h", "timetable-notes.txt", "12 lines"), F, "failed"],
+  ["Not saved, letting go", "", P("i", "scan-004.txt", ""), W("health"), "failed"],
+];
+const more = (h) => (Hold.held(h) ? "" : `<button type="button" class="lk">Read and mark</button>${h.state === "free" ? '<button type="button" class="lk">Read it for me</button>' : ""}`);
+document.getElementById("all").innerHTML = ALL.map(([name, about, p, h, now]) => `<section class="st0"><h2>${name}</h2>${about ? `<p>${about}</p>` : ""}<div class="three"><div><div class="mini"><h3>Added lately</h3><ul><li class="f"><b>${p.name}</b><span class="st">${Hold.cell(p, h, now)}</span><span class="do">${Hold.button(p, h, now)}${more(h)}</span>${now === "failed" ? Hold.notSaved(p, h) : ""}</li></ul></div><div class="mini"><h3>Before Read my papers (brief C places it)</h3><ul><li class="f"><b>${p.name}</b><span class="st">${Hold.does(h)}</span><span class="do">${Hold.button(p, h, now)}</span>${now === "failed" ? Hold.notSaved(p, h) : ""}</li></ul></div></div><div><h3>On the opened paper</h3><div class="opened">${Hold.panel(p, h, now).replace('aria-labelledby="hold-h"', `aria-label="${name}, on the opened paper"`).replace(' id="hold-h"', "").replaceAll("does-this", `does-${p.id}`)}</div></div></div></section>`).join("");
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>

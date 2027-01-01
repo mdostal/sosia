@@ -6,8 +6,9 @@ import { makeDemo } from '../demo.ts';
 import { openTwin } from '../home.ts';
 import { accept, addOwnFact, refuse, suggest, takeBack, listSuggestions, write, type Change } from '../record.ts';
 import { upsertCareerNode, linkCareerNodes, addCareerEvidence } from '../graph/index.ts';
+import { careerCards } from '../career-cards.ts';
 import { listWaiting } from '../owner.ts';
-import { employerOf, factIdentities } from '../suggestion-identity.ts';
+import { employerOf, factChoices, factIdentities } from '../suggestion-identity.ts';
 import { nextTalk } from '../review.ts';
 import { forget } from '../forget.ts';
 import { prove } from '../twin.ts';
@@ -68,8 +69,8 @@ it('B5 forget one grouped source preserves owner evidence', async () => {
     expect(read(db => db.prepare("SELECT count(*) AS n FROM career_evidence WHERE target=? AND source_kind='owner'").get(`node:${n.link.split('/')[1]}`))?.n).toBe(1);
 });
 it('B6 unconfirmed existing details are shown and yes keeps the shown proposal', () => {
-    const n = write(home, db => upsertCareerNode({ kind: 'project', name: 'Kiln', summary: 'Old', validFrom: '2018', validTo: '2019' }, { db }));
-    offer({ do: 'fact', kind: 'project', name: 'Kiln', summary: 'Updated', from: '2019', to: '2022' });
+    const n = write(home, db => upsertCareerNode({ kind: 'skill', name: 'Kiln craft', summary: 'Old', validFrom: '2018', validTo: '2019' }, { db }));
+    offer({ do: 'fact', kind: 'skill', name: 'Kiln craft', summary: 'Updated', from: '2019', to: '2022' });
     expect(read(db => listWaiting(db)).items[0]!.existing?.summary).toBe('Old');
     accept(home, [waiting()[0]!.id]);
     expect(read(db => db.prepare('SELECT summary,valid_from,valid_to FROM career_nodes WHERE id=?').get(n.id))).toMatchObject({ summary: 'Updated', valid_from: '2019', valid_to: '2022' });
@@ -106,8 +107,8 @@ it('B2 ambiguous matches show both and cannot be accepted or bulk confirmed', ()
     for (const employer of ['Northwind', 'Southwind'])
         addOwnFact(home, { do: 'fact', kind: 'project', name: 'Kiln', employer });
     offer({ do: 'fact', kind: 'project', name: 'Kiln' });
-    const row = read(db => listWaiting(db)).items[0]!;
-    expect(row.matches).toHaveLength(2);
+    const row = waiting()[0]!;
+    expect(read(db => factChoices(row.change, factIdentities(db)))).toHaveLength(2);
     expect(() => accept(home, [row.id])).toThrow(/more than one fact/);
     expect(read(db => nextTalk(db))).toBeNull();
 });
@@ -201,8 +202,8 @@ it('a no to a role without a start says nothing about one with a start, nor the 
 it('a role on file is never joined by itself when a start is missing on one side', () => {
     const dated = addOwnFact(home, potter({ from: '2019' }) as never);
     offer(potter());
-    const id = waiting()[0]!.id, row = read(db => listWaiting(db)).items[0]!;
-    expect(row.matches).toMatchObject([{ link: dated.link, employer: 'Northwind', from: '2019' }]);
+    const row = waiting()[0]!, id = row.id;
+    expect(read(db => factChoices(row.change, factIdentities(db)).map(n => ({ link: `sosia:fact/${n.id}`, employer: employerOf(n.id, factIdentities(db)), from: n.valid_from })))).toMatchObject([{ link: dated.link, employer: 'Northwind', from: '2019' }]);
     expect(read(db => nextTalk(db))).toBeNull();
     expect(() => accept(home, [id])).toThrow(/more than one fact/);
     expect(() => accept(home, [id], { change: potter({ summary: 'Threw pots' }) })).toThrow(/more than one fact/);
@@ -240,8 +241,10 @@ it('a denial that cannot name an employer is set beside every ask with that name
     offer({ do: 'evidence', kind: 'project', name: 'New-kiln', stance: 'denies' }, 'fiction:other');
     offer({ do: 'evidence', kind: 'project', name: 'NewKiln', stance: 'denies' }, 'fiction:no');
     const rows = read(db => listWaiting(db)).items;
-    expect(rows.find(row => row.from === 'fiction:a')!.against.map(side => side.source)).toEqual(['fiction:no']);
     expect(rows.find(row => row.from === 'fiction:no')!.against.map(side => side.source)).toEqual(['fiction:a']);
+    const projectLine = read(db => careerCards(db).cards.find(c => c.employer === 'Northwind')?.lines.find(l => l.name === 'NewKiln'))!;
+    expect(projectLine.against).toBe(true);
+    expect(projectLine.places.filter(p => p.against)).toHaveLength(1);
     expect(JSON.stringify(read(db => nextTalk(db)))).not.toContain('NewKiln');
 });
 it('a denial with more than one record on file keeps them all out of a bulk yes, and shows what they rest on', () => {
@@ -262,7 +265,8 @@ it('an unclear ask can be changed into another fact', () => {
 it('a certificate card shows the dates its own file gives', () => {
     addOwnFact(home, { do: 'fact', kind: 'certification', name: 'Kiln Safety', issuer: 'Guild', from: '2020-01', to: '2023-01' });
     offer({ do: 'fact', kind: 'certification', name: 'Kiln Safety', issuer: 'Guild', from: '2020', to: '2023' });
-    expect(read(db => listWaiting(db)).items[0]).toMatchObject({ change: { from: '2020', to: '2023' }, existing: { from: '2020-01', to: '2023-01' } });
+    const card = read(db => careerCards(db).cards.find(c => c.of === 'giver' && c.employer === 'Guild'))!;
+    expect(card.lines[0]).toMatchObject({ kind: 'certification', name: 'Kiln Safety', from: [{ at: '2020-01', sources: 2 }], to: [{ at: '2023-01', sources: 2 }] });
     accept(home, [waiting()[0]!.id]);
     expect(read(db => db.prepare("SELECT valid_from,valid_to FROM career_nodes WHERE kind='certification' AND name='Kiln Safety'").all())).toEqual([{ valid_from: '2020-01', valid_to: '2023-01' }]);
 });
@@ -304,8 +308,8 @@ it('an unclear ask that is changed into an unconfirmed fact fills it in and keep
 it.each(['role', 'project'] as const)('changing the employer of a %s moves its link, and taking the yes back restores it', kind => {
     const { id, north, south } = linked(kind), change = { do: 'fact', kind, name: 'Potter', employer: 'Northwind', from: '2019' } as Change;
     offer(change);
-    const row = read(db => listWaiting(db)).items[0]!;
-    expect(row.existing).toMatchObject({ employer: 'Northwind' });
+    const row = waiting()[0]!;
+    expect(read(db => employerOf(id, factIdentities(db)))).toBe('Northwind');
     accept(home, [row.id], { change: { ...change, employer: 'Southwind' } as Change });
     expect(links(id)).toEqual([south]);
     takeBack(home, row.id);
@@ -313,18 +317,21 @@ it.each(['role', 'project'] as const)('changing the employer of a %s moves its l
     accept(home, [row.id], { change: { ...change, employer: 'Southwind' } as Change });
     expect(links(id)).toEqual([south]);
     offer({ ...change, employer: 'Southwind' } as Change, 'fiction:later');
-    expect(read(db => listWaiting(db)).items[0]!.existing).toMatchObject({ employer: 'Southwind' });
+    expect(read(db => employerOf(id, factIdentities(db)))).toBe('Southwind');
     expect(accept(home, [waiting()[0]!.id])[0]!.link).toBe(`sosia:fact/${id}`);
 });
-it('an employer that is not on file closes the old link and is kept as written; an emptied one is taken away', () => {
+it('an employer that is not on file closes the old link, makes a proposed employer with an edge, and an emptied one is taken away', () => {
     const { id, north } = linked(), change = { do: 'fact', kind: 'role', name: 'Potter', employer: 'Northwind', from: '2019' } as const;
     offer(change);
     const ask = waiting()[0]!.id;
     accept(home, [ask], { change: { ...change, employer: 'Eastwind' } });
-    expect(links(id)).toEqual([]);
+    const eastwind = read(db => db.prepare("SELECT id, confirmation_state FROM career_nodes WHERE kind='employer' AND name='Eastwind'").get() as { id: number; confirmation_state: string });
+    expect(eastwind).toMatchObject({ confirmation_state: 'proposed' });
+    expect(links(id)).toEqual([eastwind.id]);
     expect(read(db => employerOf(id, factIdentities(db)))).toBe('Eastwind');
     takeBack(home, ask);
     expect(links(id)).toEqual([north]);
+    expect(read(db => db.prepare("SELECT id FROM career_nodes WHERE kind='employer' AND name='Eastwind'").all())).toEqual([]);
     accept(home, [ask], { change: { ...change, employer: null } });
     expect(links(id)).toEqual([]);
     expect(read(db => employerOf(id, factIdentities(db)))).toBeNull();

@@ -368,7 +368,7 @@ export interface AddedLinkedIn {
 
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The same thing from the same words: what it is, its key, and the row. The document it came from is left out, so a newer export does not suggest it again. */
-const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
+const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.do !== "tie" && change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
 
 /** The document and all it suggests in one step: a stop leaves both or neither. */
 function storeLinkedInRead(home: string, name: string, read: LinkedInRead, opts: { now?: string } = {}): AddedLinkedIn {

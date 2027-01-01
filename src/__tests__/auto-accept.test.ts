@@ -1,17 +1,15 @@
-// Automatic acceptance (rt-27), with passes opened for these tests only.
+// Automatic acceptance (rt-27b), tested with `{ open: true }` while `PASSES_OPEN` stays false.
 // Every person, firm and paper here is made up; every test makes its own twin.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../passes-open.ts", () => ({ PASSES_OPEN: true }));
-
-import { autoLog, type AutoLevel, lookAuto, runAuto, setAuto, takeAgain, undoAuto } from "../auto-accept.ts";
+import { autoLog, type AutoLevel, lookAuto, nameOfAccept, PASSES_OPEN, runAuto, setAuto, takeAgain, undoAuto } from "../auto-accept.ts";
 import { careerCards } from "../career-cards.ts";
 import { openChoices, setPieceSeen } from "../choices.ts";
 import { forget } from "../forget.ts";
@@ -21,8 +19,10 @@ import { indexFacts } from "../import-gigradar.ts";
 import { buildServer } from "../mcp.ts";
 import { forModel } from "../model/for-model.ts";
 import { listFacts } from "../owner.ts";
+import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { planCopy } from "../public-copy.ts";
 import { accept, addDocument, addTranscript, holdRecording, noteProgram, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggest, takeBack, write } from "../record.ts";
+import { stateOf } from "../state.ts";
 import { find, open, status } from "../twin.ts";
 
 let root: string, home: string;
@@ -30,12 +30,13 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-auto-"));
   home = path.join(root, "twin");
   const db = createTwin(twinDbPath(home), "own");
-  setMeta(db, "owner_names", JSON.stringify(["Robin Vale"]));
+  setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
   db.close();
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
+const OPEN = { open: true } as const;
 type Fact = { kind?: string; name?: string; employer?: string | undefined; from?: string; to?: string; summary?: string; [key: string]: unknown };
 
 function read<T>(work: (db: DatabaseSync) => T): T {
@@ -44,32 +45,43 @@ function read<T>(work: (db: DatabaseSync) => T): T {
 }
 const rows = (sql: string, ...args: Array<string | number>) => read((db) => (db.prepare(sql).all(...args) as Array<Record<string, any>>).map((row) => ({ ...row })));
 /** A paper that says one thing, and the suggestion read from it. */
-function paper(name: string, fact: Fact = {}, passage?: string): { link: string; id: number } {
+function paper(name: string, fact: Fact = {}, passage?: string): { docId: number; link: string; id: number } {
   const change = { do: "fact", kind: "role", name: "Glaze Maker", employer: "Quill Kilns", ...fact };
   const said = passage ?? `${change.name} at ${change.employer}, says ${name}.`;
-  const { link } = addDocument(home, { name: `${name}.txt`, text: said }, at);
+  const { id: docId, link } = addDocument(home, { name: `${name}.txt`, text: said }, at);
   expect(suggest(home, { source: link, change: JSON.parse(JSON.stringify(change)), passage: said }, at)).toBe("added");
-  return { link, id: rows("SELECT max(id) AS id FROM suggestions")[0]!.id };
+  return { docId, link, id: rows("SELECT max(id) AS id FROM suggestions")[0]!.id };
 }
 /** Two papers that say the same. */
 const both = (fact: Fact = {}, tag = "") => [paper(`one${tag}`, fact), paper(`two${tag}`, fact)] as const;
 const facts = () => rows("SELECT id, kind, name, summary, valid_from AS 'from', valid_to AS 'to', confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL ORDER BY id");
-const run = (level: AutoLevel = "careful", opts: { stop?: () => boolean } = {}) => runAuto(home, { level, now: NOW, ...opts });
-const log = () => read((db) => autoLog(db));
+const run = (level: AutoLevel = "careful", opts: { stop?: () => boolean } = {}) => runAuto(home, { level, now: NOW, ...OPEN, ...opts });
+const log = () => read((db) => autoLog(db, OPEN));
 /** Every row of every table but the log and the search index's own tables; the index as what can be found. */
 const everything = () => read((db) => Object.fromEntries((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'find_index_%' AND name NOT LIKE 'auto_%' AND name <> 'sqlite_sequence' ORDER BY name").all() as Array<{ name: string }>)
   .map(({ name }) => [name, (db.prepare(`SELECT * FROM "${name}"`).all() as Array<Record<string, unknown>>).map((row) => JSON.stringify(row)).sort()])));
 
 describe("what a pass takes in", () => {
-  it("takes what two sources agree on, marks it as automatic, and never writes the owner's yes or a level", async () => {
-    both({ from: "2020", to: "2022" });
-    expect(await run()).toMatchObject({ taken: 1, stopped: false, level: "careful" });
-    expect(facts()).toEqual([expect.objectContaining({ name: "Glaze Maker", from: "2020", to: "2022", state: "proposed" })]);
+  it("keeps PASSES_OPEN false while running with open: true, taking Marlo Quill's job at Gullwing Ferries as taken_in with ids only and no lessons file", async () => {
+    expect(PASSES_OPEN).toBe(false);
+    paper("one-ferries", { name: "Deck Officer", employer: "Gullwing Ferries", from: "2020", to: "2022" }, "Marlo Quill was Deck Officer at Gullwing Ferries from 2020 to 2022.");
+    paper("two-ferries", { name: "Deck Officer", employer: "Gullwing Ferries", from: "2020", to: "2022" }, "Reference for Marlo Quill: Deck Officer at Gullwing Ferries (2020-2022).");
+    expect(await run("careful")).toMatchObject({ taken: 1, stopped: false, level: "careful" });
+    const [job] = facts();
+    expect(job).toMatchObject({ name: "Deck Officer", from: "2020", to: "2022", state: "proposed" });
+    expect(read((db) => stateOf(db, { nodeId: job!.id }))).toEqual({ state: "taken_in", takenIn: true });
     expect(rows("SELECT state, accepted_by FROM suggestions")).toEqual([{ state: "yes", accepted_by: "auto" }, { state: "yes", accepted_by: "auto" }]);
     expect(rows("SELECT * FROM owner_yes")).toEqual([]);
     expect(rows("SELECT * FROM career_skill_versions")).toEqual([]);
     expect(rows("SELECT * FROM career_evidence WHERE owner_confirmed = 1")).toEqual([]);
     expect(read((db) => status(db).factsConfirmed)).toBe(0);
+    // Log has one line with its target, no made-up name in any auto table, and no lessons file in twin folder.
+    const autoTables = JSON.stringify(["auto_passes", "auto_accepts", "auto_accept_suggestions", "auto_ratings"].map((table) => rows(`SELECT * FROM ${table}`)));
+    expect(autoTables).toContain(`"target":"node:${job!.id}"`);
+    expect(autoTables).not.toMatch(/Marlo|Quill|Gullwing|Deck Officer/);
+    expect(log().lines).toEqual([expect.objectContaining({ kind: "role", state: "active", name: "Deck Officer", employer: "Gullwing Ferries", link: `sosia:fact/${job!.id}` })]);
+    const filesInTwin = fs.readdirSync(home);
+    expect(filesInTwin.some((file) => /lesson/i.test(file))).toBe(false);
     // It waits no longer, on a card or in the list.
     expect(read((db) => careerCards(db).cards)).toEqual([]);
     expect(read((db) => listFacts(db, { waiting: true }).items)).toEqual([]);
@@ -89,8 +101,9 @@ describe("what a pass takes in", () => {
   it("needs two sources when careful; when wide, one whose words name the employer and the thing", async () => {
     paper("one");
     paper("bare", { name: "Kiln Porter" }, "Kiln Porter for a potter.");
-    expect((await lookAuto(home, "careful")).counts).toMatchObject({ take: 0, oneSource: 2 });
-    expect((await lookAuto(home, "wide")).counts).toMatchObject({ take: 1, oneSource: 1 });
+    expect((await lookAuto(home, "careful", OPEN)).counts).toMatchObject({ take: 0, oneSource: 2 });
+    expect((await lookAuto(home, "wide", OPEN)).counts).toMatchObject({ take: 1, oneSource: 1 });
+    expect(read((db) => lookAuto(db, "wide", OPEN)).counts).toMatchObject({ take: 1, oneSource: 1 });
     await run("wide");
     expect(facts().map((fact) => fact.name)).toEqual(["Glaze Maker"]);
   });
@@ -102,20 +115,31 @@ describe("what a pass takes in", () => {
   it("leaves out what a source denies", async () => {
     const [, two] = both({ kind: "project", name: "Kiln Controller" });
     suggest(home, { source: two.link, change: { do: "evidence", kind: "project", name: "Kiln Controller", stance: "denies" }, passage: "Kiln Controller at Quill Kilns" }, at);
-    expect((await lookAuto(home, "wide")).counts).toMatchObject({ take: 0, conflicts: 1 });
+    expect((await lookAuto(home, "wide", OPEN)).counts).toMatchObject({ take: 0, conflicts: 1 });
     expect(await run("wide")).toMatchObject({ taken: 0 });
   });
-  it("leaves out what is held, and what the owner refused or withdrew", async () => {
-    const { id, link } = addTranscript(home, { name: "talk.txt", text: "Robin Vale: I was Glaze Maker at Quill Kilns.", date: "2026-01-02" }, at) as { id: number; link: string };
+  it("leaves out what is held, and what the owner refused (even when a third paper says it) or withdrew", async () => {
+    const { id, link } = addTranscript(home, { name: "talk.txt", text: "Marlo Quill: I was Glaze Maker at Quill Kilns.", date: "2026-01-02" }, at) as { id: number; link: string };
     paper("one");
     suggest(home, { source: `${link}#turn=0`, change: { do: "fact", kind: "role", name: "Glaze Maker", employer: "Quill Kilns" }, passage: "I was Glaze Maker at Quill Kilns." }, at);
     holdRecording(home, id);
     expect(await run()).toMatchObject({ taken: 0 });
     releaseRecording(home, id);
-    expect((await lookAuto(home)).counts.take).toBe(1);
+    expect((await lookAuto(home, "careful", OPEN)).counts.take).toBe(1);
 
     const [no] = both({ name: "Kiln Porter" }, "-porter");
     refuse(home, [no.id], at);
+    // A third paper says the refused line: blocked at suggest() ("seen"), and even if a third waiting row is present (changing the card key), a pass leaves it out by what it says.
+    const { link: thirdLink } = addDocument(home, { name: "three-porter.txt", text: "Kiln Porter at Quill Kilns, says three." }, at);
+    expect(suggest(home, { source: thirdLink, change: { do: "fact", kind: "role", name: "Kiln Porter", employer: "Quill Kilns" }, passage: "Kiln Porter at Quill Kilns, says three." }, at)).toBe("seen");
+    write(home, (db) => {
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, 'porter-3', 'waiting', ?)").run(
+        thirdLink,
+        JSON.stringify({ do: "fact", kind: "role", name: "Kiln Porter", employer: "Quill Kilns" }),
+        "Kiln Porter at Quill Kilns, says three.",
+        NOW,
+      );
+    });
     both({ name: "Night Stoker" }, "-stoker");
     await run();
     sayNoToFact(home, facts().find((fact) => fact.name === "Night Stoker")!.id, at);
@@ -142,16 +166,23 @@ describe("what a pass takes in", () => {
 });
 
 describe("dates and words", () => {
-  it("stores what the sources share", async () => {
+  it("takes 2019-03 when one paper says 2019 and another says 2019-03 (rt-64a)", async () => {
+    paper("one", { from: "2019", to: "2021" });
+    paper("two", { from: "2019-03", to: "2021" });
+    await run();
+    expect(facts()).toEqual([expect.objectContaining({ from: "2019-03", to: "2021" })]);
+    expect(log().lines[0]!.openDates).toEqual([]);
+  });
+  it("stores the shared year when months differ inside one year", async () => {
     paper("one", { from: "2019-03", to: "2021" });
     paper("two", { from: "2019-05", to: "2021" });
     await run();
     expect(facts()).toEqual([expect.objectContaining({ from: "2019", to: "2021" })]);
     expect(log().lines[0]!.openDates).toEqual([]);
   });
-  it("leaves a disputed year out while the employer and the title come in", async () => {
-    paper("one", { from: "2019", to: "2021" });
-    paper("two", { from: "2020", to: "2021" });
+  it("leaves a disputed start year (2018 vs 2019) out while the employer and the title come in", async () => {
+    paper("one", { from: "2018", to: "2021" });
+    paper("two", { from: "2019", to: "2021" });
     await run();
     expect(facts()).toEqual([expect.objectContaining({ name: "Glaze Maker", from: null, to: "2021" })]);
     expect(log().lines).toEqual([expect.objectContaining({ employer: "Quill Kilns", openDates: ["from"] })]);
@@ -159,7 +190,7 @@ describe("dates and words", () => {
   it("takes a promotion as two jobs, not as a conflict", async () => {
     both({ from: "2018", to: "2020" }, "-a");
     both({ name: "Head of Glazes", from: "2020", to: "2023" }, "-b");
-    expect((await lookAuto(home)).counts).toMatchObject({ take: 2, conflicts: 0 });
+    expect((await lookAuto(home, "careful", OPEN)).counts).toMatchObject({ take: 2, conflicts: 0 });
     await run();
     expect(facts().map(({ name, from, to }) => [name, from, to])).toEqual(expect.arrayContaining([["Glaze Maker", "2018", "2020"], ["Head of Glazes", "2020", "2023"]]));
   });
@@ -170,8 +201,8 @@ describe("dates and words", () => {
   });
 });
 
-describe("the log", () => {
-  it("keeps ids only, and reads names when they are shown", async () => {
+describe("the log and nameOfAccept", () => {
+  it("keeps ids only, and reads names live when they are shown", async () => {
     both();
     await run();
     const kept = JSON.stringify(["auto_passes", "auto_accepts", "auto_accept_suggestions", "auto_ratings"].map((table) => rows(`SELECT * FROM ${table}`)));
@@ -179,10 +210,10 @@ describe("the log", () => {
     expect(kept).toContain(`"target":"node:${facts()[0]!.id}"`);
     expect(log().lines).toEqual([expect.objectContaining({ kind: "role", state: "active", name: "Glaze Maker", employer: "Quill Kilns", sources: 2, link: `sosia:fact/${facts()[0]!.id}` })]);
   });
-  it("hides a name while its sources are held", async () => {
+  it("hides an active line's name while its sources are held", async () => {
     const talks = ["one", "two"].map((name) => {
       const said = `I was Glaze Maker at Quill Kilns, says ${name}.`;
-      const talk = addTranscript(home, { name: `${name}.txt`, text: `Robin Vale: ${said}`, date: "2026-01-02" }, at) as { id: number; link: string };
+      const talk = addTranscript(home, { name: `${name}.txt`, text: `Marlo Quill: ${said}`, date: "2026-01-02" }, at) as { id: number; link: string };
       suggest(home, { source: `${talk.link}#turn=0`, change: { do: "fact", kind: "role", name: "Glaze Maker", employer: "Quill Kilns" }, passage: said }, at);
       return talk.id;
     });
@@ -191,6 +222,19 @@ describe("the log", () => {
     expect(log().lines[0]).toMatchObject({ name: null, employer: null });
     releaseRecording(home, talks[0]!);
     expect(log().lines[0]).toMatchObject({ name: "Glaze Maker" });
+  });
+  it("returns null from nameOfAccept for an undone line when any of its papers is held, and brings the name back when let go", async () => {
+    const [p1] = both();
+    await run();
+    await undoAuto(home, { line: 1 }, OPEN);
+    const acceptRow = rows("SELECT id, target, state FROM auto_accepts WHERE id = 1")[0] as { id: number; target: string; state: "active" | "undone" };
+    expect(read((db) => nameOfAccept(db, acceptRow))).toBe("Glaze Maker");
+    holdPaper(home, p1.docId);
+    expect(read((db) => nameOfAccept(db, acceptRow))).toBeNull();
+    expect(log().lines[0]).toMatchObject({ name: null, employer: null });
+    releasePaper(home, p1.docId);
+    expect(read((db) => nameOfAccept(db, acceptRow))).toBe("Glaze Maker");
+    expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Quill Kilns" });
   });
   it("loses a line when everything it was read from is forgotten", async () => {
     const papers = both();
@@ -202,18 +246,18 @@ describe("the log", () => {
   it("comes in pages", async () => {
     for (const name of ["Glaze Maker", "Kiln Porter", "Night Stoker"]) both({ name }, name);
     await run();
-    const first = read((db) => autoLog(db, { limit: 2 }));
-    const second = read((db) => autoLog(db, { limit: 2, before: first.next! }));
+    const first = read((db) => autoLog(db, { limit: 2, ...OPEN }));
+    const second = read((db) => autoLog(db, { limit: 2, before: first.next!, ...OPEN }));
     expect([first.lines.length, second.lines.length, second.next]).toEqual([2, 1, null]);
     expect(new Set([...first.lines, ...second.lines].map((line) => line.name)).size).toBe(3);
     expect(first.passes).toEqual([expect.objectContaining({ accepted: 3, inUse: 3, status: "done" })]);
   });
-  it("gives other programs counts and no names", async () => {
+  it("gives other programs counts and no names over MCP twin_auto_look", async () => {
     both();
     const [a, b] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "test", version: "0" });
     await Promise.all([buildServer(home).connect(a), client.connect(b)]);
     const { content } = await client.callTool({ name: "twin_auto_look", arguments: {} }) as { content: Array<{ text: string }> };
-    expect(JSON.parse(content[0]!.text)).toMatchObject({ counts: { take: 1 } });
+    expect(JSON.parse(content[0]!.text)).toMatchObject({ enabled: false, open: false, counts: { take: 1 } });
     expect(content[0]!.text).not.toMatch(/Glaze|Quill/);
     await client.close();
   });
@@ -227,17 +271,21 @@ describe("undo", () => {
     const before = everything();
     const { pass } = await run();
     expect(everything()).not.toEqual(before);
-    expect(await undoAuto(home, { pass })).toMatchObject({ undone: [3, 2, 1], kept: [], stopped: false });
+    expect(await undoAuto(home, { pass }, OPEN)).toMatchObject({ undone: [3, 2, 1], kept: [], stopped: false });
     expect(everything()).toEqual(before);
   });
-  it("is remembered by what the line says, also when another paper says it", async () => {
+  it("is remembered by what the line says (saysTheSame), also for another paper or employer alias", async () => {
+    write(home, (db) => {
+      upsertCareerNode({ kind: "employer", name: "Quill Kilns", attributes: { aliases: ["Quill Kilns Ltd"] }, confirmationState: "owner_confirmed" }, { db, now: NOW });
+    });
     both();
     await run();
-    await undoAuto(home, { line: 1 });
-    expect((await lookAuto(home)).counts).toMatchObject({ take: 0, undone: 1 });
+    await undoAuto(home, { line: 1 }, OPEN);
+    expect((await lookAuto(home, "careful", OPEN)).counts).toMatchObject({ take: 0, undone: 1 });
     paper("three");
+    paper("four-alias", { employer: "Quill Kilns Ltd" });
     expect(await run("wide")).toMatchObject({ taken: 0 });
-    expect(facts()).toEqual([]);
+    expect(facts().filter((f) => f.kind === "role")).toEqual([]);
   });
   it("takes a fact back in one press with every later line that rests on it", async () => {
     both();
@@ -246,10 +294,10 @@ describe("undo", () => {
     paper("four");
     await run();
     expect(rows("SELECT target, made FROM auto_accepts ORDER BY id")).toEqual([{ target: "node:1", made: 1 }, { target: "node:1", made: 0 }]);
-    expect((await undoAuto(home, { line: 1 })).undone.sort()).toEqual([1, 2]);
+    expect((await undoAuto(home, { line: 1 }, OPEN)).undone.sort()).toEqual([1, 2]);
     expect(facts()).toEqual([]);
     expect(rows("SELECT DISTINCT state FROM suggestions")).toEqual([{ state: "waiting" }]);
-    expect(await takeAgain(home, { line: 1 }, at)).toEqual({ taken: 2, left: [], stopped: false });
+    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 2, left: [], stopped: false });
     expect(facts()).toHaveLength(1);
     expect(rows("SELECT DISTINCT target, state FROM auto_accepts")).toEqual([{ target: `node:${facts()[0]!.id}`, state: "active" }]);
     expect(rows("SELECT DISTINCT state FROM suggestions")).toEqual([{ state: "yes" }]);
@@ -259,7 +307,7 @@ describe("undo", () => {
     await run();
     paper("three");
     await run();
-    await undoAuto(home, { line: 2 });
+    await undoAuto(home, { line: 2 }, OPEN);
     expect(facts()).toHaveLength(1);
     expect(rows("SELECT * FROM career_evidence")).toHaveLength(2);
   });
@@ -273,7 +321,7 @@ describe("undo", () => {
     await run();
     work(facts()[0]!.id);
     const before = everything();
-    expect(await undoAuto(home, { all: true })).toEqual({ undone: [], kept: [{ id: 1, name: "Glaze Maker", reason }], stopped: false });
+    expect(await undoAuto(home, { all: true }, OPEN)).toEqual({ undone: [], kept: [{ id: 1, name: "Glaze Maker", reason }], stopped: false });
     expect(everything()).toEqual(before);
     expect(log().lines[0]!.state).toBe("active");
   });
@@ -287,14 +335,14 @@ describe("undo", () => {
     const [one, two] = both();
     await run();
     expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toHaveLength(2);
-    await undoAuto(home, { line: 1 });
+    await undoAuto(home, { line: 1 }, OPEN);
     expect(rows("SELECT added, state FROM auto_accepts")).toEqual([{ added: "[]", state: "undone" }]);
     // Two more papers say it later; then both that the line came from are forgotten.
     both({}, "-later");
     for (const { link } of [one, two]) await forget(home, link);
-    expect((await lookAuto(home)).counts).toMatchObject({ take: 0, undone: 1 });
+    expect((await lookAuto(home, "careful", OPEN)).counts).toMatchObject({ take: 0, undone: 1 });
     expect(await run("wide")).toMatchObject({ taken: 0 });
-    expect(await takeAgain(home, { line: 1 }, at)).toEqual({ taken: 1, left: [], stopped: false });
+    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 1, left: [], stopped: false });
   });
 });
 
@@ -303,11 +351,11 @@ describe("take in again", () => {
     const names = ["Glaze Maker", "Kiln Porter", "Night Stoker", "Clay Buyer"];
     const papers = new Map(names.map((name) => [name, both({ name }, name)]));
     const { pass } = await run();
-    await undoAuto(home, { pass });
+    await undoAuto(home, { pass }, OPEN);
     refuse(home, [papers.get("Kiln Porter")![0].id], at);
     await forget(home, papers.get("Night Stoker")![0].link);
     for (const { id } of papers.get("Clay Buyer")!) accept(home, [id], at);
-    const again = await takeAgain(home, { pass }, at);
+    const again = await takeAgain(home, { pass }, { ...at, ...OPEN });
     expect(again.taken).toBe(1);
     expect(Object.fromEntries(again.left.map((line) => [line.name, line.reason]))).toEqual({ "Kiln Porter": "you said no to it", "Night Stoker": "only one source says it", "Clay Buyer": "it has an answer already" });
     expect(log().lines.filter((line) => line.state === "active").map((line) => line.name)).toEqual(["Glaze Maker"]);
@@ -317,14 +365,14 @@ describe("take in again", () => {
   it("leaves out what is held now, without its name", async () => {
     const talks = ["one", "two"].map((name) => {
       const said = `I was Glaze Maker at Quill Kilns, says ${name}.`;
-      const talk = addTranscript(home, { name: `${name}.txt`, text: `Robin Vale: ${said}`, date: "2026-01-02" }, at) as { id: number; link: string };
+      const talk = addTranscript(home, { name: `${name}.txt`, text: `Marlo Quill: ${said}`, date: "2026-01-02" }, at) as { id: number; link: string };
       suggest(home, { source: `${talk.link}#turn=0`, change: { do: "fact", kind: "role", name: "Glaze Maker", employer: "Quill Kilns" }, passage: said }, at);
       return talk.id;
     });
     await run();
-    await undoAuto(home, { line: 1 });
+    await undoAuto(home, { line: 1 }, OPEN);
     for (const id of talks) holdRecording(home, id);
-    expect(await takeAgain(home, { line: 1 }, at)).toEqual({ taken: 0, left: [{ id: 1, name: null, reason: "its source is held" }], stopped: false });
+    expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 0, left: [{ id: 1, name: null, reason: "its source is held" }], stopped: false });
   });
 });
 
@@ -350,12 +398,12 @@ describe("a pass that ends early", () => {
     await run();
     let asked = 0, slices = 0;
     const clock = vi.spyOn(performance, "now").mockImplementation(() => (asked += 1) * 1000);
-    const half = await undoAuto(home, { all: true }, { stop: () => ++slices > 3 });
+    const half = await undoAuto(home, { all: true }, { stop: () => ++slices > 3, ...OPEN });
     clock.mockRestore();
     expect(half).toMatchObject({ stopped: true });
     expect(half.undone).toHaveLength(3);
     expect(facts()).toHaveLength(3);
-    expect((await undoAuto(home, { all: true })).undone).toHaveLength(3);
+    expect((await undoAuto(home, { all: true }, OPEN)).undone).toHaveLength(3);
     expect(everything()).toEqual(before);
   });
   it("is closed at the next start when its process is gone, and blocks while it lives", async () => {
@@ -374,12 +422,12 @@ describe("a pass that ends early", () => {
   });
   it("does not run when it is off, and stops when it is switched off on the way", async () => {
     jobs();
-    setAuto(home, { enabled: false });
+    setAuto(home, { enabled: false }, OPEN);
     await expect(run()).rejects.toThrow("is off");
-    setAuto(home, { enabled: true });
+    setAuto(home, { enabled: true }, OPEN);
     let slices = 0, asked = 0;
     const clock = vi.spyOn(performance, "now").mockImplementation(() => (asked += 1) * 1000);
-    const ended = await run("careful", { stop: () => { if (++slices === 3) setAuto(home, { enabled: false }); return false; } });
+    const ended = await run("careful", { stop: () => { if (++slices === 3) setAuto(home, { enabled: false }, OPEN); return false; } });
     clock.mockRestore();
     expect(ended).toMatchObject({ taken: 2, stopped: true });
   });
@@ -392,7 +440,7 @@ describe("a pass that ends early", () => {
     const [one] = both();
     expect(await run("careful", { stop: () => { if (rows("SELECT state FROM suggestions WHERE id = ?", one.id)[0]!.state === "waiting") accept(home, [one.id], at); return false; } })).toMatchObject({ taken: 0 });
     expect(rows("SELECT accepted_by FROM suggestions WHERE id = ?", one.id)).toEqual([{ accepted_by: "owner" }]);
-    expect(facts()).toEqual([expect.objectContaining({ state: "owner_confirmed" })]);
+    expect(facts().filter((fact) => fact.kind === "role")).toEqual([expect.objectContaining({ name: "Glaze Maker", state: "owner_confirmed" })]);
   });
 });
 
@@ -413,7 +461,7 @@ describe("what came from GigRadar", () => {
     expect(rows("SELECT made, target FROM auto_accepts")).toEqual([{ made: 0, target: `node:${id}` }]);
     // It still waits for the owner, as it did.
     expect(read((db) => listFacts(db, { waiting: true }).items.length)).toBe(waits);
-    await undoAuto(home, { all: true });
+    await undoAuto(home, { all: true }, OPEN);
     expect(everything()).toEqual(before);
   });
 });
@@ -422,7 +470,7 @@ describe("what came from GigRadar", () => {
 describe("many lines", () => {
   const ROWS = Number(process.env.SOSIA_AUTO_ROWS ?? 3000), TAKE = Math.round(ROWS / 30);
   it(`takes in and undoes ${TAKE} lines out of ${ROWS} waiting rows while the app goes on`, async () => {
-    const sources = Array.from({ length: 10 }, (_, i) => addDocument(home, { name: `paper-${i}.txt`, text: `Paper ${i} of Robin Vale.` }, at).link);
+    const sources = Array.from({ length: 10 }, (_, i) => addDocument(home, { name: `paper-${i}.txt`, text: `Paper ${i} of Marlo Quill.` }, at).link);
     write(home, (db) => {
       const paperRow = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
       // A twin that is in use: facts on file and things refused.
@@ -438,7 +486,7 @@ describe("many lines", () => {
     const beat = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; }, 5);
     const timed = async <T>(work: () => Promise<T>) => { await new Promise((done) => setTimeout(done, 20)); worst = 0; last = performance.now(); const begun = last, result = await work(); await new Promise((done) => setTimeout(done, 20)); return { result, took: Math.round(performance.now() - begun), freeze: Math.round(worst) }; };
     try {
-      const look = await timed(() => lookAuto(home)), pass = await timed(() => run()), undo = await timed(() => undoAuto(home, { all: true })), again = await timed(() => takeAgain(home, { all: true }, at));
+      const look = await timed(() => lookAuto(home, "careful", OPEN)), pass = await timed(() => run()), undo = await timed(() => undoAuto(home, { all: true }, OPEN)), again = await timed(() => takeAgain(home, { all: true }, { ...at, ...OPEN }));
       if (process.env.SOSIA_AUTO_OUT) fs.writeFileSync(process.env.SOSIA_AUTO_OUT, JSON.stringify({ rows: ROWS, load: os.loadavg()[0], look: [look.took, look.freeze], pass: [pass.took, pass.freeze], undo: [undo.took, undo.freeze], again: [again.took, again.freeze] }));
       expect([look.result.counts.take, pass.result.taken, undo.result.undone.length, again.result.taken]).toEqual([TAKE, TAKE, TAKE, TAKE]);
       expect(pass.took).toBeLessThan(60_000);

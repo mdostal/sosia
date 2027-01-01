@@ -1,0 +1,11 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31T18:32:21Z"
+artifacts:
+  - src/upgrade.ts
+  - src/app/server.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  Old file and copy are read side by side in key order, one pass each.
+  A disk that cannot say what is free does not block an upgrade.
+  A failed read is named without its error text, which may quote a row.

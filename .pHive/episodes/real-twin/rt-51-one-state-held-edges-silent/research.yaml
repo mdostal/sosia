@@ -1,0 +1,20 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/state.ts
+  - src/owner.ts
+  - src/connections.ts
+  - src/twin.ts
+  - src/skills.ts
+  - src/for-others.ts
+  - src/interview/session.ts
+  - src/suggestion-identity.ts
+  - src/graph/store.ts
+notes: |-
+  Readers of career_edges: owner.ts (employersOf, piece dates, listEvidence of a fact), connections.ts (twice), twin.ts (open, resumeFacts, bears),
+  model/for-model.ts through open, skills.ts, for-others.ts through open, interview/session.ts (snapshotOf). Not named in the story and also readers:
+  suggestion-identity.ts (the employer a card or a question is matched by) and severalEmployers in graph/store.ts (two employers take a role's dates away).
+  Not readers: record.ts, switch.ts, forget-twin.ts, import; sides.ts markedSubjects only keeps more out; linked-certificates.ts takes only the owner's yeses.
+  public-copy.ts and review.ts read no edges themselves; review.ts gets its employers from factIdentities.
+  rt-41 is not on this branch: automatic employer edges are made by hand in the tests.

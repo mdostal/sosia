@@ -1,3 +1,5 @@
+import type { Hold } from "./api/papers.ts";
+
 // Talking to the local server. The key lives for this tab only (sessionStorage).
 
 const KEY = "sosia-key";
@@ -7,6 +9,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -25,9 +28,19 @@ export const getKey = (): string | null => storage().getItem(KEY);
 export const dropKey = (): void => storage().removeItem(KEY);
 export const storeSessionKey = (key: string): void => storage().setItem(KEY, key);
 
+/** Told when the server says the owner took the update back (rt-44): the whole window is one page then. */
+let goneBack: (() => void) | null = null;
+export function onGoneBack(tell: () => void): () => void {
+  goneBack = tell;
+  return () => {
+    if (goneBack === tell) goneBack = null;
+  };
+}
+
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
-  if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.");
+  if (body?.error?.code === "gone_back") goneBack?.();
+  if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.", body);
   return body as T;
 }
 
@@ -139,6 +152,7 @@ export interface Status {
   held: Record<string, number>;
   mode: "own" | "mirror";
   importedAt: string | null;
+  twinId?: string;
 }
 
 export interface Freshness {
@@ -150,6 +164,8 @@ export interface Freshness {
 }
 
 export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
+
+export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 
 export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
 export interface FactRow {
@@ -174,6 +190,8 @@ export interface FactRow {
   datesRead: boolean;
   /** The employers it was at or belongs to. */
   employers: string[];
+  /** The state of each employer link, beside `employers`. */
+  employerStates?: PieceState[];
   lastPracticedAt: string | null;
   proof: 0 | 1 | 2 | 3;
   proofMeans: string;
@@ -320,7 +338,7 @@ export interface ReviewTalk {
 /** POST /api/review {answer}: what the answer would store, and what stays waiting. Nothing is written yet. */
 export interface ReviewReadBack {
   answer: string;
-  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; answer?: "yes" | "no" }>;
+  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; told?: Level; answer?: "yes" | "no" }>;
   unclear: Array<{ kind: string; name: string; ids: number[]; reason: string }>;
   said: string;
   token: string;
@@ -452,7 +470,7 @@ export type Reason =
   | { why: "same passage"; source: string; link: string; date: string | null }
   | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
   | { why: "same document"; source: string; link: string; other: string; date: null }
-  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; link: string }
+  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; state?: PieceState; link: string }
   | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
 
 export interface Connection {
@@ -686,11 +704,14 @@ export interface AddedDocument {
   kind: "document";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its name can be the private part. */
+  name: string | null;
   url?: string | null;
   addedAt: string;
   note: "no text" | "pictures only" | null;
   lineCount: number;
+  held?: string | null;
+  hold?: Hold;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -698,7 +719,8 @@ export interface AddedRecording {
   kind: "recording";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its title can be the private part. */
+  name: string | null;
   addedAt: string;
   held: string | null;
   speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
@@ -744,14 +766,15 @@ export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Add
 
 /** What the owner's model made of a document (POST /api/documents/<id>/read, ap-21). Every suggestion waits for the owner's yes. */
 export type ReadByModel =
-  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; dropped: number; repeats: number; unreadable: number; asked: number }
+  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; ties: number; dropped: number; repeats: number; unreadable: number; asked: number }
   | { ok: false; error: { code: string; message: string } };
 
-/** An opened document (GET /api/open with a sosia:document link). */
+/** An opened document (GET /api/documents/<id> or GET /api/open with a sosia:document link). */
 export interface OpenedDocument {
   link: string;
-  name: string;
+  name: string | null;
   date: string;
+  held?: string | null;
   note: string | null;
   lineCount: number;
   lines: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
@@ -914,44 +937,8 @@ export interface VoiceRound {
   summary?: VoiceSummary;
 }
 
-/** A public source: a LinkedIn export, a website, or a resume (hardly-shown.ts). */
-export interface PublicSourceRef {
-  link: string;
-  kind: "linkedin" | "site" | "resume";
-  name: string;
-}
-
-/** A strong skill a public source on file leaves out: what backs it, and where it is missing. */
-export interface HiddenSkill {
-  link: string;
-  name: string;
-  proof: number;
-  level: string | null;
-  moments: Moment[];
-  sources: number;
-  shownIn: PublicSourceRef[];
-  missingFrom: PublicSourceRef[];
-}
-
-/** A word that comes up in many of the owner's sources and is not on file as a skill. Never a fact until the yes. */
-export interface FrequentWord {
-  word: string;
-  sources: number;
-  from: { link: string; passage: string };
-  state: "new" | "waiting";
-}
-
-/** GET /api/hardly-shown: both lists. With no public source on file, `known` is false: it cannot know yet. */
-export interface HardlyShown {
-  known: boolean;
-  say: string | null;
-  offer: { label: string; to: string } | null;
-  rule: string;
-  publicSources: PublicSourceRef[];
-  skills: HiddenSkill[];
-  words: FrequentWord[];
-  documents: Array<{ link: string; name: string; as: "site" | "resume" | null }>;
-}
+/** The hardly-shown types (story rt-101). */
+export type { FrequentWord, HardlyShown, HiddenSkill, PublicSourceRef } from "./api/hardly-shown.ts";
 
 /** The owner's website (ap-31): its address, never the token, and what waits there. */
 export type SiteView = { address: string; token: true } | null;
@@ -990,4 +977,49 @@ export interface SpeechSetupStatus {
   running: boolean;
   stage: string | null;
   error: string | null;
+}
+
+import type { Question } from "./api/card-questions.ts";
+export type { Question, QuestionChoice, QuestionKind } from "./api/card-questions.ts";
+
+/** Career cards (rt-25, rt-63, rt-18): employers, certificate givers, and "No employer named". */
+export type CardOf = "employer" | "giver" | "none";
+export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
+export interface DateCount { at: string; sources: number }
+export interface Place { link: string; name: string | null; passage: string; against?: true }
+export interface CareerLine {
+  key: string;
+  kind: LineKind;
+  name: string;
+  ids: number[];
+  fact: { id: number; link: string; name: string; confirmed: boolean; from: string | null; to: string | null } | null;
+  sources: number;
+  ticked: boolean;
+  against: boolean;
+  unplaced: boolean;
+  from: DateCount[];
+  to: DateCount[];
+  places: Place[];
+  under?: string;
+  needs?: string[];
+  question?: string;
+  questions?: Question[];
+}
+export interface CareerCard {
+  of: CardOf;
+  employer: string;
+  spellings: string[];
+  seen: string[];
+  sources: number;
+  lines: CareerLine[];
+}
+export interface CareerCards { cards: CareerCard[]; more: boolean; oneSource?: number }
+export interface CareerCardOne { card: CareerCard }
+export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
+export interface LineResult {
+  key: string;
+  state: "saved" | "changed" | "conflict";
+  message?: string;
+  fact?: number;
+  takeBack?: number[];
 }

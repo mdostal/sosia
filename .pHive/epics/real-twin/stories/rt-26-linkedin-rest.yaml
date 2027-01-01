@@ -1,7 +1,7 @@
 id: rt-26-linkedin-rest
 epic: real-twin
 title: The rest of a LinkedIn export
-status: in_review
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

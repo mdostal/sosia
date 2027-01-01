@@ -8,14 +8,14 @@
 // The reading is plain words, not a model: a level word next to a name, or
 // "all of them". Whatever it cannot read for sure stays waiting, and the
 // read-back shows the owner exactly what it understood.
-import { factIdentities } from "./suggestion-identity.ts";
+import { factChoices, factIdentities, SCOPED } from "./suggestion-identity.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { careerNodeKey } from "./graph/index.ts";
 import { getMeta, openTwin } from "./home.ts";
-import { listWaiting } from "./owner.ts";
-import { changeKey, decide, MirrorError, type Change, type Decision } from "./record.ts";
+import { waitingSaid } from "./owner.ts";
+import { changeKey, decide, levelAfterTest, levelOnFile, MirrorError, yesWill, type Change, type Decision } from "./record.ts";
 import type { Level } from "./twin.ts";
 
 /** About eight things at a time. */
@@ -27,7 +27,9 @@ export type Asks = "level" | "yes";
 
 /** One question: every waiting suggestion about one fact. */
 export interface Group {
-  kind: string;
+  kind: Change["kind"];
+  /** The key of the fact it is about. */
+  key: string | null;
   /** The name as it was first suggested. */
   name: string;
   asks: Asks;
@@ -57,7 +59,10 @@ export interface Stored {
   kind: string;
   name: string;
   ids: number[];
+  /** The level the skill has afterwards. */
   level?: Level;
+  /** The level the owner said, when a higher one on file stays. */
+  told?: Level;
   answer?: "yes" | "no";
 }
 export interface Unclear {
@@ -93,44 +98,44 @@ const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "exp
  * waiting screen, where the passages are side by side.
  */
 export function waitingGroups(db: DatabaseSync): Group[] {
-  const rows: Array<{ id: number; change: Change; from: string; passage: string }> = [];
+  const facts = factIdentities(db), waiting = waitingSaid(db);
   // A denial cannot name an employer or a start, so every fact with that name is left to the waiting screen.
   const disputed = new Set<string>();
   const nameOf = (c: Change): string => JSON.stringify([c.kind, careerNodeKey(c.kind, c.name)]);
-  for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, against: false, ...(after ? { after } : {}) })); ) {
-    for (const item of page.items) {
-      if (item.type !== "suggestion" || item.held || !item.change) continue;
-      if (item.change.do === "evidence" && item.change.stance === "denies") disputed.add(nameOf(item.change));
-      if (item.matches?.length) continue;
-      // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
-      // Certificates need their giver, number and dates shown individually in Waiting.
-      if (item.change.do === "facet" || item.change.kind === "certification") continue;
-      rows.push({ id: item.id, change: item.change as Change, from: item.from ?? "", passage: item.passage ?? "" });
-    }
-    if (!page.next || !page.next.startsWith("s")) break;
-    after = page.next;
-  }
-  const facts=factIdentities(db);
+  for (const { change } of waiting) if (change.do === "evidence" && change.stance === "denies") disputed.add(nameOf(change));
+  /** The key of the fact it is about, or undefined when the owner has to choose: asked once for all that name the same thing. */
+  const about = new Map<string, string | null | undefined>();
+  const aboutOf = (c: Change): string | null | undefined => {
+    // Everything a suggestion is matched to a fact by (suggestionIdentity), for all but certificates.
+    const said = c.do === "fact" ? c : null, print = JSON.stringify([!!said, c.kind, c.name, said && SCOPED.has(c.kind) ? said.employer : null, said && c.kind === "role" ? said.from : null]);
+    if (!about.has(print)) about.set(print, factChoices(c, facts).length ? undefined : changeKey(c, db, facts));
+    return about.get(print);
+  };
   const groups = new Map<string, Group>();
-  for (const row of rows) {
-    const c = row.change;
+  for (const { id, change: c, from } of waiting) {
+    // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
+    // Ties are never asked as a skill level (rt-52); held edges stay out via waitingSaid and factIdentities.
+    // Certificates need their giver, number and dates shown individually in Waiting.
+    if (c.do === "facet" || c.do === "tie" || c.kind === "certification") continue;
+    const factKey = aboutOf(c);
+    if (factKey === undefined) continue;
     const asks: Asks = c.kind === "skill" || c.do === "level" || c.do === "test" ? "level" : "yes";
-    const key = JSON.stringify([c.kind, changeKey(c, db, facts), asks]);
+    const key = JSON.stringify([c.kind, factKey, asks]);
     let group = groups.get(key);
     if (!group) {
       const display = c.do === "fact" && c.employer && ["project", "outcome", "role"].includes(c.kind) ? `${c.name} (${c.employer}${c.kind === "role" && c.from ? `, ${c.from}` : ""})` : c.kind === "role" && c.do === "fact" && c.from ? `${c.name} (${c.from})` : c.name;
-      group = { kind: c.kind, name: display, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
+      group = { kind: c.kind, key: factKey, name: display, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
       groups.set(key, group);
     }
-    group.ids.push(row.id);
-    group.changes.push({ id: row.id, change: c });
+    group.ids.push(id);
+    group.changes.push({ id, change: c });
     if ((c.do === "level" || c.do === "test") && !group.suggested.includes(c.level)) group.suggested.push(c.level);
-    if (!group.names.includes(group.name)) group.names.push(group.name);
-    if (group.passages.length < 3) group.passages.push({ source: row.from, passage: row.passage });
+    for (const name of [group.name, c.name]) if (!group.names.includes(name)) group.names.push(name);
+    if (group.passages.length < 3) group.passages.push({ source: from.source, passage: from.passage });
   }
   return [...groups]
     .map(([, group]) => group)
-    .filter((group) => !group.changes.some(({ change }) => disputed.has(nameOf(change))))
+    .filter((group) => !disputed.size || ![...new Set(group.changes.map(({ change }) => change.name))].some((name) => disputed.has(nameOf({ kind: group.kind, name } as Change))))
     .sort((a, b) => (a.asks === b.asks ? 0 : a.asks === "level" ? -1 : 1) || b.ids.length - a.ids.length || a.ids[0]! - b.ids[0]!);
 }
 
@@ -218,9 +223,11 @@ function valueOf(piece: string, asks: Asks): Value | "unsure" | null {
 /** Reads the answer against the talk's questions: what it settles and what it leaves. */
 function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group, Value>; unsure: Set<Group> } {
   const asks = groups[0]?.asks ?? "level";
+  // A spelling that another question has too ("Kiln rebuild" at two employers) does not say which one is meant.
+  const shared = (group: Group, name: string): boolean => name !== group.name && groups.some((other) => other !== group && other.names.some((one) => fold(one).trim() === fold(name).trim()));
   // Longest names first, each masked once found, so "Java" is not found inside "Java EE".
   const spelled = groups
-    .flatMap((group) => group.names.map((name) => ({ group, name: fold(name).trim() })))
+    .flatMap((group) => group.names.filter((name) => !shared(group, name)).map((name) => ({ group, name: fold(name).trim() })))
     .filter((item) => item.name)
     .sort((a, b) => b.name.length - a.name.length);
   const got = new Map<Group, Value>();
@@ -287,7 +294,23 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   return { got, unsure };
 }
 
-const sentence = (item: Stored): string => (item.level ? `${item.name} at ${item.level} level` : `${item.name}: ${item.answer}`);
+/** The levels of a group's waiting tests. */
+const passed = (group: Group): Level[] => group.changes.flatMap(({ change }) => (change.do === "test" ? [change.level] : []));
+
+/**
+ * The level the owner's answer leaves a skill at. Saying the level of a waiting test is a yes to
+ * that test, which never lowers. Any other level, or one a source suggests as a level, is the owner's own word.
+ */
+function levelAfter(group: Group, onFile: Level | null, said: Level): Level {
+  const toTest = passed(group).includes(said) && !group.changes.some(({ change }) => change.do === "level");
+  return toTest ? levelAfterTest(onFile, said) : said;
+}
+
+function sentence(item: Stored, group: Group, onFile: Level | null): string {
+  if (!item.level) return `${item.name}: ${item.answer}`;
+  const tests = passed(group);
+  return tests.length || (onFile && onFile !== item.level) ? `${item.name}: ${yesWill(onFile, item.level, tests)}` : `${item.name} at ${item.level} level`;
+}
 
 /** What the answer would store and what stays waiting, for the talk at `skip`. Reads only. */
 export function readBack(db: DatabaseSync, answer: string, opts: { skip?: number } = {}): ReadBack {
@@ -296,18 +319,30 @@ export function readBack(db: DatabaseSync, answer: string, opts: { skip?: number
   const { got, unsure } = readAnswer(text, groups);
   const store: Stored[] = [];
   const unclear: Unclear[] = [];
+  const sentences: string[] = [];
   for (const group of groups) {
     const value = got.get(group);
     const base = { kind: group.kind, name: group.name, ids: group.ids };
-    if (!value) unclear.push({ ...base, reason: unsure.has(group) ? "The answer was not clear about it." : "The answer did not say." });
-    else store.push(value === "yes" || value === "no" ? { ...base, answer: value } : { ...base, level: value });
+    if (!value) {
+      unclear.push({ ...base, reason: unsure.has(group) ? "The answer was not clear about it." : "The answer did not say." });
+      continue;
+    }
+    const onFile = levelOnFile(db, group.kind, group.key);
+    let item: Stored;
+    if (value === "yes" || value === "no") item = { ...base, answer: value };
+    else {
+      const level = levelAfter(group, onFile, value);
+      item = { ...base, level, ...(level === value ? {} : { told: value }) };
+    }
+    store.push(item);
+    sentences.push(sentence(item, group, onFile));
   }
-  const said = store.length ? `I will store: ${store.map(sentence).join("; ")}.${unclear.length ? ` Still waiting: ${unclear.map((item) => item.name).join(", ")}.` : ""}` : "Nothing to store yet; everything keeps waiting.";
-  const token = createHash("sha256").update(JSON.stringify([text, store, unclear.map((item) => item.ids)])).digest("hex");
+  const said = store.length ? `I will store: ${sentences.join("; ")}.${unclear.length ? ` Still waiting: ${unclear.map((item) => item.name).join(", ")}.` : ""}` : "Nothing to store yet; everything keeps waiting.";
+  const token = createHash("sha256").update(JSON.stringify([text, said, store, unclear.map((item) => item.ids)])).digest("hex");
   return { answer: text, store, unclear, said, token };
 }
 
-/** The decisions a stored item makes: every suggestion of its group, the levels set to the owner's. */
+/** The decisions a stored item makes: every suggestion of its group. A test stays a test; each yes leaves the level the read-back said. */
 function decisions(group: Group, item: Stored): { yes: Decision[]; no: number[] } {
   if (item.answer === "no") return { yes: [], no: group.ids };
   if (!item.level) return { yes: group.ids.map((id) => ({ id })), no: [] };
@@ -315,7 +350,8 @@ function decisions(group: Group, item: Stored): { yes: Decision[]; no: number[] 
   // With no level suggested, the owner's level goes on one suggestion of the group: a fact if there is one.
   const carrier = group.changes.some(({ change }) => change.do === "level" || change.do === "test") ? null : (group.changes.find(({ change }) => change.do === "fact") ?? group.changes[0]!).id;
   const yes = group.changes.map(({ id, change }): Decision & { first: boolean } => {
-    if (change.do === "level" || change.do === "test") {
+    if (change.do === "test") return { id, leaves: { level, said: !item.told }, first: false };
+    if (change.do === "level") {
       if (change.level === level) return { id, first: false };
       return { id, change: { do: "level", kind: change.kind, name: change.name, level }, first: false };
     }
@@ -323,7 +359,7 @@ function decisions(group: Group, item: Stored): { yes: Decision[]; no: number[] 
     return { id, first: true };
   });
   // Facts and evidence first, so the level is the last thing written.
-  return { yes: [...yes.filter((d) => d.first), ...yes.filter((d) => !d.first)].map(({ id, change }) => (change ? { id, change } : { id })), no: [] };
+  return { yes: [...yes.filter((d) => d.first), ...yes.filter((d) => !d.first)].map(({ first: _first, ...decision }) => decision), no: [] };
 }
 
 /**
@@ -335,6 +371,9 @@ export function storeAnswer(home: string, answer: string, token: string, opts: {
   const db = openTwin(home);
   let shown: ReadBack;
   let groups: Group[];
+  const still = (now: ReadBack): void => {
+    if (now.token !== token) throw new ChangedError();
+  };
   try {
     if (getMeta(db, "mode") !== "own") throw new MirrorError();
     shown = readBack(db, answer, opts);
@@ -342,7 +381,7 @@ export function storeAnswer(home: string, answer: string, token: string, opts: {
   } finally {
     db.close();
   }
-  if (shown.token !== token) throw new ChangedError();
+  still(shown);
   if (!shown.store.length) return { yes: [], no: [], unclear: shown.unclear };
   const yes: Decision[] = [];
   const no: number[] = [];
@@ -352,7 +391,7 @@ export function storeAnswer(home: string, answer: string, token: string, opts: {
     yes.push(...made.yes);
     no.push(...made.no);
   }
-  const done = decide(home, { yes, no, said: shown.answer, ...(opts.now ? { now: opts.now } : {}) });
+  const done = decide(home, { yes, no, said: shown.answer, check: (db) => still(readBack(db, answer, opts)), ...(opts.now ? { now: opts.now } : {}) });
   return { ...done, unclear: shown.unclear };
 }
 

@@ -1,0 +1,7 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31T18:23:14Z"
+artifacts:
+  - https://github.com/mdostal/sosia/pull/216
+limitations:
+  - "Draft. The gate block and the independent review are still to come."

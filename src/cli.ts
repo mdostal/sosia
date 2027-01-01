@@ -20,6 +20,7 @@ import { claudeClient } from "./model/claude-here.ts";
 import { modelClient } from "./model/client.ts";
 import { readModel } from "./model/config.ts";
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
+import { followHolds } from "./writing-holds.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
@@ -29,6 +30,7 @@ import { switchBack, switchCheck, switchNow, switchOver, switchState } from "./s
 import { bears, named, open, prove, resumeFacts, status } from "./twin.ts";
 import { addDeckFile, cardCounts } from "./voice/cards.ts";
 import { openVoice } from "./voice/store.ts";
+import { upgradeBack } from "./upgrade-back.ts";
 import { twinFormat, upgradeTwin } from "./upgrade.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
@@ -82,6 +84,8 @@ sosia switch now --db <gigs.db> --solid [--backup <destination>] --gigradar <dir
 sosia switch go --db <gigs.db> --solid   the twin owns its records from now on; only when the owner calls Sosia solid and the check passes
 sosia switch back [--yes]   within two weeks: names everything written since the switch; --yes keeps it aside and GigRadar owns again
 sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
+sosia upgrade back [--yes]   says what was written since the last upgrade and would be lost; --yes puts the file from before it back, keeps today's beside it,
+                         and names the Sosia to install; nothing upgrades the twin again until you run sosia upgrade
 sosia app [--background] starts the window on this computer only (127.0.0.1) and opens it; --background runs without opening a window
 sosia mcp [--side ID | --for-others | --as NAME]   the twin for agents; --for-others answers somebody else, with only what you let others see;
                          --as answers one neighbour you added in the window, with its token in SOSIA_TOKEN (never on the command line)
@@ -119,6 +123,8 @@ function voice(home: string, args: readonly string[]): unknown {
 
 async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
   if (action !== "add" && action !== "status" && action !== "list" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
+  // A store from before, or one a stop left behind, is put right before it is counted or changed.
+  followHolds(home);
   const db = openWriting(home);
   try {
     if (action === "status") return writingStatus(db);
@@ -344,7 +350,11 @@ async function main(): Promise<unknown> {
     const made = await makeBackup({ home, ...(values.to ? { to: path.resolve(values.to) } : {}) });
     return { ...made, leftOut: LEFT_OUT };
   }
-  if (command === "restore" && rest[0]) return restoreBackup({ file: path.resolve(rest[0]), home, replace: values.replace ?? false });
+  if (command === "restore" && rest[0]) {
+    const report = await restoreBackup({ file: path.resolve(rest[0]), home, replace: values.replace ?? false });
+    followHolds(home);
+    return report;
+  }
   if (command === "forget" && rest[0]) {
     // Said first, done only with --yes: forgetting cannot be undone.
     if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
@@ -366,7 +376,14 @@ async function main(): Promise<unknown> {
   if (command === "public") return publicCopy(home, rest, values.to);
   if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false, values.backup, values.gigradar, values["gigradar-never-asked"]);
   if (command === "upgrade") {
-    const done = upgradeTwin(home);
+    if (rest.length > 1) throw new Error(usageFor("upgrade"));
+    if (rest[0] === "back") {
+      const report = upgradeBack(home, { yes: values.yes ?? false });
+      return values.yes ? { wentBack: true, ...report } : { wentBack: false, ...report, toGoBack: "sosia upgrade back --yes" };
+    }
+    if (rest.length) throw new Error(usageFor("upgrade"));
+    // This command is the owner asking, also after going back.
+    const done = upgradeTwin(home, { asked: true });
     return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };
   }
   if (command === "import" && rest[0] === "gigradar" && values.db) return (values.hourly ? importGigradarHourly : importGigradar)({ source: values.db, home, ownerNames: values.owner ?? [] });

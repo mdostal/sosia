@@ -1,0 +1,140 @@
+id: rt-62-distinct-sources
+epic: real-twin
+title: Distinct sources, one function
+status: pending
+tracker_id: PANT-4855
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-56-group-once-one-page
+description: |-
+  Say with one function how many sources really are different. Today the job card, the map and "hardly shown" count in three ways, and two versions of one resume made for two firms count as two sources, so a thing looks proven when one person wrote it twice. From this story on they count once.
+
+  src/distinct-sources.ts (new):
+  - familiesOf(db: DatabaseSync): Map<string, number>: each document hash with the number of its family. A family is every paper that is nearly the same text as another in it; families are connected (a like b, b like c: one family).
+  - distinctSources(db: DatabaseSync, sources: readonly string[]): number: how many families and other sources a list of links comes from.
+
+  What makes two papers one source, in this order:
+  1. today's rules, moved here from `reader().identityOf` in src/career-cards.ts: a copy and its original, a LinkedIn export and all its parts, a recording by its link, evidence of an episode by the recording, the same text;
+  2. a page and its download;
+  3. near-identical text: runs of five words; shared runs divided by the runs of the SHORTER paper, 0.5 or more (†). A paper with fewer than 40 runs is only the same when the text is equal.
+
+  A page written by somebody else counts as a source, but never as the owner's own word.
+
+  The families are held in memory only, never on disk. The key is the twin's id and a print of all document hashes, so an added or forgotten paper makes them anew. Find candidates through an index from run to papers, not by comparing every pair.
+
+  Do:
+  - move the callers together, in this pull request: `lineOf` in src/career-cards.ts (the number also goes into the line's `key`, so a card shown before a paper came is refused as changed), the fold in `gather` in src/connections.ts, and src/hardly-shown.ts
+  - give rt-48's span count this function in place of `reader().identityOf`
+  - list what was taken in before and rests on one source now: `onOneSource(db): number[]`, the ids of active `auto_accepts` rows whose sources are one family; it changes nothing
+  - export familiesOf so that rt-73 can read the longest of a family first
+
+  Do not change:
+  - which suggestions make one line, or any date
+  - the rule for what is copied (`src/material/text-identity.ts`)
+  - a stored count: no table, no column, no file
+  - anything that was taken in or said yes to: a lower count withdraws nothing
+
+  Run:
+  - npx vitest run src/__tests__/distinct-sources.test.ts src/__tests__/career-cards.test.ts src/__tests__/connections.test.ts src/__tests__/hardly-shown.test.ts src/__tests__/app-hardly-shown.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  This story does not wait for these, so look whether they are on dev: src/spans.ts (rt-48). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: src/connections.ts is changed by rt-51 before and rt-52 after this story; src/career-cards.ts by rt-56 before and rt-63 after. Take that turn. rt-53 runs beside it in other files. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given Marlo Quill's resume and the same resume made for Moorhen Press, which share 0.73 of the shorter one's runs, when a job is written in both, then distinctSources is 1.
+- Given two papers written afresh about the same job at Gullwing Ferries, sharing 0.2 of their runs, then it is 2.
+- Given two papers of 39 runs each that differ in one word, then it is 2; given they are equal, then it is 1.
+- Given paper a like b and b like c, but a not like c, then all three are 1.
+- Given a page of made-up site ledgerline.example and the file saved from it, then it is 1.
+- Given a LinkedIn export of five parts and one resume, then it is 2.
+- Given the same skill, when the job card, the map and "hardly shown" each say its number of sources, then the three numbers are equal.
+- Given a card that was shown, when a new paper changes a line's count, then an answer with the old key is answered "changed".
+- Given one paper is forgotten, when it is counted again, then nothing of its text is still held in memory.
+- Given 600 made-up papers, when the first count is made, then it takes at most 1 s, and a second card makes no new count.
+steps:
+- id: research
+  description: Read `reader`, `lineOf` and `shown` in src/career-cards.ts, `gather` in src/connections.ts, `ownSources` and the word count in src/hardly-shown.ts, and src/material/text-identity.ts. Write down where the three counts differ today, on one made-up twin.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/distinct-sources.test.ts from the criteria, with a small maker of made-up papers that can be tuned to a share of runs. Add the test that three screens say one number.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/distinct-sources.ts, then move the three callers. Tune 0.5 and 40 on the made-up papers and write the values with the reason beside the constants.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Try two short cover letters, a paper inside a longer one, an empty paper, and 600 papers from one template: no family of everything. Check that no text stays in memory after a forget. Run the speed test alone, on a quiet machine.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/career-cards.ts
+    purpose: '`reader().identityOf`: today''s rules, and `lineOf` where the count goes in the key'
+  - path: src/connections.ts
+    purpose: '`gather`: folds the sources of a theme'
+  - path: src/hardly-shown.ts
+    purpose: counts the owner's sources for a word
+  - path: src/material/text-identity.ts
+    purpose: copies, pages and equal texts
+files_to_modify:
+- file: src/distinct-sources.ts
+  change: new
+- file: src/career-cards.ts
+  change: '`identityOf` goes; `lineOf` and the key use the function'
+- file: src/connections.ts
+  change: '`gather` folds by family'
+- file: src/hardly-shown.ts
+  change: counts by family
+- file: src/spans.ts
+  change: (new in rt-48) its count uses the function
+- file: src/__tests__/distinct-sources.test.ts
+  change: new
+- file: src/__tests__/career-cards.test.ts
+  change: where a count changes by the new rule, with the reason
+- file: CHANGELOG.md
+  change: 'one line: fewer things are "Strong", and why'
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Distinct sources"; no other paragraph changed
+code_examples:
+- from: src/career-cards.ts
+  snippet: |2-
+      /** What tells one source from another: contents, not files (rt-25, rule 3). */
+      function identityOf(db: DatabaseSync, source: string): string {
+        const plain = source.split("#")[0]!;
+- from: src/career-cards.ts
+  snippet: 'ticked: line.sources.size >= 2 && !against && !line.unplaced'
+design_decisions:
+- One function for all counts, moved together (design discussion, "Sources, agreement, conflicts").
+- '0.5 of the shorter paper: a normal version made for one firm measured 0.73, so a higher bar would miss it (a starting value, D67).'
+- A copy, or a page and its download, is one source; a page by somebody else never counts as the owner's word (D54).
+- What was taken in before stays and is listed as resting on one source now.
+- Reading the longest of a family first is not here; it is in rt-73 (D76).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "Distinct sources" with the rules and the two starting values, and one line in CHANGELOG.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Many papers from one template (invoices, letters) may join into one family. A test with 50 of them must say what happens.
+- The first count reads all texts and blocks the one server process; it must stay under 1 s.
+- src/spans.ts comes from rt-48, which may still be open. Then rt-48 takes the call, and the pull request says so.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-62: "five-word runs, 0.5† of the shorter; under 40 runs only equality; a page and its download one; a page by another never the owner''s word. Held in memory keyed by the twin id and a print of all document hashes."'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'S8: first count of distinct sources 1 s and not repeated per card.'

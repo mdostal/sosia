@@ -2,8 +2,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { careerNodeKey } from './graph/index.ts';
 import { datesOf, readWrittenDate } from './graph/dates.ts';
-import { certificateKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
+import { certificateKey, certificateNameKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
+import { sameTie, type Tie } from './ties.ts';
+import { edgesShown } from './state.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
     kind: Change['kind'];
@@ -32,6 +34,28 @@ export function suggestionIdentity(change: Change, facts?: FactIdentities): Iden
 }
 export const identityKey = (id: Identity): string => JSON.stringify([id.kind, id.key, id.employer, id.start]);
 export const suggestionKey = (change: Change, facts?: FactIdentities): string => identityKey(suggestionIdentity(change, facts));
+/** The name of what a claim is about, folded as the comparisons below fold it: two claims with another one never say the same. */
+export function namedKey({ kind, name }: Change | Tie, facts: FactIdentities): string {
+    const key = kind === 'certification' ? certificateNameKey(name) : careerNodeKey(kind, name);
+    return `${kind}:${kind === 'employer' ? facts.employerKeys.get(key) ?? key : key}`;
+}
+/** What is claimed of it, the kind of change first. A summary, the dates and the skills of a fact are its wording. */
+const claimed = (change: Change): string => JSON.stringify([change.do, ...(change.do === 'level' ? [change.level] : change.do === 'test' ? [change.level, change.test] : change.do === 'evidence' ? [change.stance] : change.do === 'facet' ? [change.facet, change.value] : [])]);
+/**
+ * Whether two suggestions say the same, for what the owner undid: forgetting asks it (forget-twin.ts), and so must the
+ * rules of a pass. A tie is compared whole, with sameTie; every other claim is about the same thing by
+ * sameSuggestionIdentity, and claims the same of it. That one alone also puts a no beside the fact it denies, which is
+ * what its callers need. One more difference, on purpose: an employer under its other name on file is the same here,
+ * as it is for a tie and for a job there. There it is not, because it decides what a no covers: a no to one spelling
+ * of an employer is no no to the employer. Compare pairs; never group by it.
+ */
+export function saysTheSame(a: Change | Tie, b: Change | Tie, facts: FactIdentities): boolean {
+    if (a.do === 'tie' || b.do === 'tie')
+        return a.do === 'tie' && b.do === 'tie' && sameTie(a, b, facts);
+    if (claimed(a) !== claimed(b))
+        return false;
+    return a.kind === 'employer' ? namedKey(a, facts) === namedKey(b, facts) : sameSuggestionIdentity(a, b, facts);
+}
 export const graphKey = (change: Change): string => { const id = suggestionIdentity(change); return id.employer || id.start ? `scope:${identityKey(id)}` : id.key; };
 export type FactRow = {
     id: number;
@@ -56,28 +80,39 @@ export interface FactIdentities {
     byId: Map<number, Entry[]>;
     employerKeys: Map<string, string>;
 }
-export function factIdentities(db: DatabaseSync): FactIdentities {
+function parseAttr(raw: string): Record<string, unknown> {
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+    } catch {
+        return {};
+    }
+}
+export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')): FactIdentities {
     const rows = db.prepare('SELECT n.*, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
     const employerKeys = new Map<string, string>();
     for (const row of rows.filter(r => r.kind === 'employer')) {
-        const attr = JSON.parse(row.attributes), aliases = Array.isArray(attr.aliases) ? attr.aliases : [];
+        const attr = parseAttr(row.attributes), aliases = Array.isArray(attr.aliases) ? attr.aliases : [];
         for (const name of [row.name, ...aliases])
             if (typeof name === 'string')
                 employerKeys.set(careerNodeKey('employer', name), `node:${row.id}`);
     }
+    // A held or denied edge names no employer: not on a card, not in a question, and not as the reason one is asked. Whoever decides reads the same.
     const employers = new Map<number, string[]>();
-    for (const row of db.prepare("SELECT e.from_id,e.to_id FROM career_edges e JOIN career_nodes n ON n.id=e.to_id WHERE e.relation IN ('part_of','role_at') AND n.kind='employer' AND e.invalidated_at IS NULL").all() as Array<{
+    for (const row of db.prepare("SELECT e.id,e.from_id,e.to_id FROM career_edges e JOIN career_nodes n ON n.id=e.to_id WHERE e.relation IN ('part_of','role_at') AND n.kind='employer' AND e.invalidated_at IS NULL").all() as Array<{
+        id: number;
         from_id: number;
         to_id: number;
     }>) {
+        if (!shows(row.id)) continue;
         const list = employers.get(row.from_id) ?? [];
         list.push(`node:${row.to_id}`);
         employers.set(row.from_id, list);
     }
     const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), employerKeys };
     for (const row of rows) {
-        const attr = JSON.parse(row.attributes);
-        const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: attr.suggestionEmployer, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
+        const attr = parseAttr(row.attributes);
+        const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: typeof attr.suggestionEmployer === 'string' ? attr.suggestionEmployer : undefined, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
         const storedEmployer=typeof attr.suggestionEmployerId==='number' && rows.some(n=>n.id===attr.suggestionEmployerId&&n.kind==='employer') ? `node:${attr.suggestionEmployerId}` : identity.employer;
         const scopes = SCOPED.has(row.kind) ? employers.get(row.id) ?? [storedEmployer] : [null];
         for (const employer of new Set(scopes)) {
@@ -185,6 +220,8 @@ export function freeKey(change: Change, db: DatabaseSync): string {
 /** Coarse bucket only; callers still compare full identities at shared precision. */
 export function suggestionBucket(change: Change, facts: FactIdentities): string { return identityKey({ ...suggestionIdentity(change, facts), start: null }); }
 export function sameSuggestionIdentity(a: Change, b: Change, facts: FactIdentities): boolean {
+    if (a.do === 'tie' || b.do === 'tie')
+        return false;
     if (a.kind === 'certification' && b.kind === 'certification')
         return sameCertificate(a.do === 'fact' ? normalizedDates(a) as CertificateIdentity : { name: a.name }, b.do === 'fact' ? normalizedDates(b) as CertificateIdentity : { name: b.name });
     const x = suggestionIdentity(a, facts), y = suggestionIdentity(b, facts);

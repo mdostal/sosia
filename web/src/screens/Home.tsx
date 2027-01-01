@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Accepted, type FactRow, type ModelAnswer, type Page, type Status, type VoiceRound, type WaitingRow } from "../api.ts";
+import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -9,13 +10,13 @@ import { State } from "../parts/State.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 import { askHref, openHref, recordHref } from "../route.ts";
 import { FirstRun } from "./FirstRun.tsx";
-import { decides, failure, nameOf, OPENS } from "./Waiting.tsx";
+import { decides, failure, nameOf, OPENS, sayYes } from "./Waiting.tsx";
 
 type Loaded =
   | { state: "loading" }
   | { state: "none"; film: boolean }
   | { state: "newer" }
-  | { state: "failed" }
+  | { state: "failed"; why: string }
   | { state: "ready"; twin: Status; waiting: Waits; made?: boolean };
 
 /** What Home lists of what waits: suggestions (Waiting's order) and facts. */
@@ -44,7 +45,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   useEffect(() => {
     let live = true;
     (async () => {
-      const { twin, opening } = await get<Said>("/api/status");
+      const { twin, opening } = await getStatus<Said>();
       if (!twin) return live && setLoaded({ state: "none", film: opening === "new" });
       // Every waiting suggestion is read, so the ones ready to decide come first whatever their place (PANT-4401).
       const [facts, suggestions] = await Promise.all([
@@ -57,7 +58,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
       if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none", film: false });
-      setLoaded({ state: "failed" });
+      setLoaded({ state: "failed", why: whyNotOpen(error) });
     });
     return () => {
       live = false;
@@ -81,7 +82,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "failed" && (
         <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+          {loaded.why}
         </p>
       )}
       {loaded.state === "ready" && (
@@ -235,6 +236,8 @@ function why(row: WaitingRow): string {
  */
 function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { waiting: Waits; total: number; mirror: boolean; onOpen: Opener; onDecided: () => void; onSessionEnded: () => void }) {
   const [said, setSaid] = useState<Record<string, Answer>>({});
+  /** Rows whose words changed since Home opened, by id. */
+  const [fresh, setFresh] = useState<Record<number, WaitingRow>>({});
   const [working, setWorking] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
   const [news, setNews] = useState("");
@@ -242,7 +245,8 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
   const top = useRef<HTMLHeadingElement>(null);
 
   const all: Ask[] = [...waiting.suggestions.map((row): Ask => ({ type: "suggestion", row })), ...waiting.facts.map((fact): Ask => ({ type: "fact", fact }))];
-  const asks = [...all.filter(ready), ...all.filter((ask) => !ready(ask))].slice(0, SHORT);
+  // Each keeps the place it had when Home opened, so one that changed under a yes stays, with why nothing was stored.
+  const asks = [...all.filter(ready), ...all.filter((ask) => !ready(ask))].slice(0, SHORT).map((ask): Ask => (ask.type === "suggestion" ? { ...ask, row: fresh[ask.row.id] ?? ask.row } : ask));
   // Counted against the total Home opened with: what is decided here stays in the list with its answer.
   const more = total - asks.length;
 
@@ -263,7 +267,7 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
       if (ask.type === "fact") {
         await send("POST", `/api/facts/${what}`, { id: Number(ask.fact.link.slice("sosia:fact/".length)) });
         if (what === "yes") done = { what: "yes", fact: ask.fact.link };
-      } else if (what === "yes") done = { what: "yes", fact: (await send<Accepted>("POST", "/api/suggestions/accept", { id: ask.row.id })).fact };
+      } else if (what === "yes") done = { what: "yes", fact: (await sayYes(ask.row, {}, (now) => setFresh((old) => ({ ...old, [now.id]: now })))).fact };
       else await send("POST", "/api/suggestions/refuse", { id: ask.row.id });
       const now = { ...said, [key]: done };
       setSaid(now);

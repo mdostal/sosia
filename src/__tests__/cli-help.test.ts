@@ -34,6 +34,8 @@ describe("sosia --help", () => {
     const mcp = cli("mcp", "-h");
     expect(mcp).toContain("--as answers one neighbour");
     expect(mcp).not.toContain("sosia app");
+    const upgrade = cli("upgrade", "--help");
+    expect(upgrade).toContain("sosia upgrade back [--yes]");
     const writing = cli("writing", "--help");
     expect(writing).toContain("sosia writing add");
     expect(writing).toContain("sosia writing say");

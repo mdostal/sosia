@@ -66,10 +66,22 @@ const PROJECTS = [fact(21, "Jig planner", { kind: "project", validFrom: "2023-06
 const STUDY = [fact(22, "Night school, metalwork", { kind: "education", validFrom: "2017-09", validTo: "2018-06" })];
 
 const WORDS = "We trued the front wheel twice before it ran straight.";
+const DEFAULT_TRAYS = {
+  undated: [
+    { link: "sosia:fact/20", kind: "role", name: "Sailmaker", why: "no date in any source" },
+    { link: "sosia:evidence/31", kind: "moment", name: "notes.txt", why: "Wheel truing, Enamel badges — no date in any source" },
+    { link: "sosia:evidence/32", kind: "moment", name: "profile", why: "Saddle stitching — no date in any source" },
+    { link: "sosia:evidence/33", kind: "moment", name: "profile", why: "Spoke lacing — no date in any source" },
+  ],
+  untied: [],
+  projectsFromRepositories: [],
+};
 function opens(extra: Routes = {}): Routes {
   return {
     "/api/status": { body: { twin: STATUS } },
     "/api/themes": { body: THEMES },
+    "/api/spans": { body: { rows: [], held: 0, undrawn: 0, trays: DEFAULT_TRAYS } },
+    "/api/added": { body: { items: [], next: null } },
     "/api/facts": (url) => {
       const kind = url.searchParams.get("kind");
       return { body: { items: kind === "role" ? ROLES : kind === "project" ? PROJECTS : kind === "education" ? STUDY : [], next: null } };
@@ -173,11 +185,15 @@ describe("the timeline", () => {
     expect(within(drawn).getByText("Lock keeper, from 2020; the end is not on file").closest(".tl-open")).toBeTruthy();
   });
 
-  it("draws no bar for a role without a date, and says so", async () => {
+  it("draws no bar for a role without a date, and puts it in Work without dates instead of a sentence", async () => {
+    const user = userEvent.setup();
     show();
     const drawn = await chart();
     expect(within(drawn).queryByText("Sailmaker")).toBeNull();
-    expect(screen.getByText(/1 of what you did has no date, so it is not drawn/i)).toBeTruthy();
+    expect(screen.queryByText(/of what you did has no date/i)).toBeNull();
+    const trayBtn = screen.getByRole("button", { name: /Work without dates\s*1/ });
+    await user.click(trayBtn);
+    expect(document.getElementById("tray-work")!.textContent).toContain("Sailmaker");
   });
 
   it("leaves a gap in the years empty and never calls it a gap in employment", async () => {
@@ -242,16 +258,16 @@ describe("the timeline", () => {
     expect(within(about).getByText(/6 moments, 1 without a date/)).toBeTruthy();
   });
 
-  it("counts the undated pieces, puts them in no year, and lists them", async () => {
+  it("counts the undated moments in the Moments without a date tray and lists them", async () => {
     const user = userEvent.setup();
     show();
     await chart();
     // notes.txt is one piece for two themes; profile is one piece each for two themes, so three in all.
-    const undated = screen.getByRole("button", { name: /3 pieces have no date/i });
-    await user.click(undated);
-    const list = screen.getByRole("list", { name: "Without a date" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    expect(within(list).getByText(/notes\.txt/)).toBeTruthy();
+    const trayBtn = screen.getByRole("button", { name: /Moments without a date\s*3/ });
+    await user.click(trayBtn);
+    const body = document.getElementById("tray-moments")!;
+    expect(within(body).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(body).getByText(/notes\.txt/)).toBeTruthy();
   });
 
   it("gives screen readers the same years and themes as a table", async () => {

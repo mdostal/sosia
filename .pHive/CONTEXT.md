@@ -22,13 +22,15 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Recording** — a transcribed conversation, or a career interview typed in Sosia. Only the owner's own words in it are searchable.
 - **Turn / passage** — one piece of a recording, spoken, or typed in an interview. "Turn" in links, `passages` in the database.
 - **Held** — kept out of search or training until the owner decides.
+- **How sure** — the words for the state of a piece on every screen, kept in one module (`SURE` in `web/src/parts/states.ts`): **Yes** (the owner said it), **Taken in automatically** (the sources agree; the owner has not said yes; a pill reads "Taken in"), **Not yet** (it waits for the owner), **Which one?** (sources give different values), **Sources disagree** (one says yes, one says no), **Says no** (one source), **You said no** (the owner), **Held**, and **One source so far** (soft words, no task). Where nobody can answer, a waiting line says "not yet, you have not said yes".
 - **Suggest** — a program, a model or an answer in an interview offers something for the record, and it waits for the owner's yes or no.
 - **Facet** — one side of a thing on the record, in the owner's words: its outcomes, its scale, the owner's role in it.
 - **Writing states** — `own`, `ask`, `held`, `left out`: whether a piece of the owner's writing may train the voice model.
 - **Voice** — one trained add-on (a small model trained on the owner's words); it replaces "personal model". It gives voice, never facts. The 0 to 1 number in `src/check.ts` is the **voice score**.
 - **Recipe** — which writing a voice learns from: years, kinds, sources.
 - **Card** — one plain draft and two rewrites of it by two voices, in random order. The owner answers first, second, neither or later, or writes a fix. Kept in `voice.db`.
-- **Career card** — what waits about one employer, as lines: the employer, a job, a project, an outcome. Each line says how many distinct sources name it, and the owner answers line by line. Not a **Card**, which is about the voice.
+- **Career card / job card** — what waits about one employer, certificate giver, or "No employer named", as lines: the employer, roles, projects, outcomes, clients, certificates, and skills used there. Each line says how many distinct sources name it; on Waiting (`web/src/parts/JobCard.tsx`), up to three cards stand at a time with undisputed lines pre-ticked, disputed lines asking inline (`web/src/parts/Question.tsx`), and one Yes / Undo per card. Not a **Card**, which is about the voice.
+- **Page with a margin** — `web/src/parts/Page.tsx`, the reusable layout shared by job cards (and opened pages later): claims on the left, numbered sources in the right margin above 47 rem and below on narrow windows, with slots for ticks and inline questions.
 - **Audience** — work or friends: who a version sounds right for.
 - **Mark** — the owner's yes that a displayed version fits an audience, independent of the pick. Both audiences may be marked. No mark, including a taken-back mark, means “not said”. Marks are append-only in `voice.db`; they never finish a card or change pick counts. Marked versions teach only for their audiences; test cards never teach.
 - **Round** — five cards dealt together. Which voice wrote which version is said only once the round has ended.

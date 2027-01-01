@@ -1,0 +1,12 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/paper-hold.test.ts
+  - src/__tests__/marker-everywhere.test.ts
+  - src/__tests__/app-read-document.test.ts
+  - src/__tests__/first-loaded.test.ts
+notes: |-
+  Run against a stub that only wrote the row: 27 of the 28 new tests failed. The one that passed is forgetting, which rt-40b already does.
+  The marker test walks two ways to hold a paper, read from its link, a line of it and its tailored copy, with an index that is behind, and asks
+  for everything to be as before once it is let go.

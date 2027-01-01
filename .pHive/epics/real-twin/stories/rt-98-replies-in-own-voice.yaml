@@ -1,0 +1,189 @@
+id: rt-98-replies-in-own-voice
+epic: real-twin
+title: Replies worded by the owner's model
+status: pending
+tracker_id: PANT-4894
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-97-voice-file
+- rt-102-brief-j-voice-reply
+description: |-
+  A reply in Talk is thought by the owner's model and worded by the owner's own voice, on this computer. Facts, numbers, names and links cannot change on the way, and the plain text is one press away.
+
+  Order of a reply: the plain one arrives and is checked exactly as today. Then, when a voice is in use, each paragraph is worded; the worded ones take the plain ones' place when all are ready. The owner never waits for the voice.
+
+  src/voice/serve.ts (new): one process of the packed llama-server (rt-89) with the base and the add-on: --host 127.0.0.1 --port 0 -m <base> --lora <voice> --api-key-file <file>, web page, slots, metrics and prompt log off, short environment, started through src/layers/guard.ts, checked to be ours before any text is sent, all as in rt-92. It starts at the first reply that needs it and stops after 10 minutes† without one, at close, before an update, a restore and a forget. A crash ⇒ this reply stays plain; the second within ten minutes ⇒ the voice is off until the next start, and Settings says why.
+  The graphics card is left alone while other work runs: before a start, free memory on it is read (`llama-server --list-devices`); less than 6 GB† free ⇒ no start, and the reply stays plain with "Your computer is busy".
+
+  src/voice/rewrite.ts (new): rewrite(db, plain: string, ask: (paragraph) => Promise<string>, opts): Promise<Worded>, Worded = { paragraphs: Array<{ plain: string; worded: string | null; why: WhyPlain | null }> }, WhyPlain = "facts" | "copied" | "slow" | "stopped" | "busy" | "failed" | "nothing to word".
+  Per paragraph:
+  1. Links (LINKS of src/draft/claims.ts), web addresses and mail addresses come out and leave marks ⟦1⟧, ⟦2⟧. A paragraph that is only NOT_ON_FILE, or a list or code, is not sent. NOT_ON_FILE inside a paragraph is cut out and put back word for word.
+  2. The request: the words of VOICE in training/voice.py, then the paragraph, as the only turn, thinking off, temperature 0, lora scale 1, room as in the script. A test compares the words with training/voice.py.
+  3. Checks by code; one that fails keeps the paragraph plain: each mark is there exactly once and in the same order; the same numbers, number words, dates and units; the same names; the same count of negations and of questions; no [name]-like mark; length between 0.4 and 2.2 of the plain one; no eight words in a row from a piece of the owner's writing (writing.db) unless the plain paragraph has them.
+  4. Marks go back to links by code.
+  Time: 20 s† a paragraph, 60 s† a reply; what is not ready stays plain.
+
+  Chat: after `claims` and before `done`, ask's caller in src/app/server.ts sends { kind: "worded", paragraphs }. Stop ends it. chats.db keeps `worded` beside `text`: CHATS_FORMAT 2 → 3, one new column, old chats open as before. The next turn of the model, the claims and every check use the plain text only. Only Talk in the app: no neighbour, no sosia mcp, no public copy, no draft for others.
+  Chat.tsx: worded shown, with "Worded by your own voice" and Show it plain, and back; a paragraph that stayed plain says why in one short line; Copy takes what is shown; numbers and margin are the same in both. The choice plain or worded holds for the visit.
+
+  The rule of every screen story:
+  Drawn by brief J; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - plain first, while it is worded
+  - worded
+  - one paragraph left plain, with why
+  - all plain
+  - plain on request, and back
+  - voice off; turned off by a forget
+  - too slow; the computer is busy
+  - stopped
+  - error of the thinking model, as today
+
+  Do:
+  - keep the plain text as the truth everywhere: search in chats, checks, the next turn
+  - measure and write down the time per paragraph on a graphics card and on the processor alone, when the computer is quiet
+
+  Do not change:
+  - `ask` and the checks of src/model/chat.ts
+  - the owner's writing: worded text is the model's, so it never goes into writing.db
+  - src/layers/run.ts: search by meaning has its own process
+
+  Run:
+  - npx vitest run src/__tests__/voice-rewrite.test.ts src/__tests__/voice-serve.test.ts src/__tests__/chats.test.ts src/__tests__/chat.test.ts src/__tests__/check.test.ts
+  - npm test -w web -- chat.test.tsx
+  - npm run e2e -w web -- chat.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it changes src/app/server.ts and the chats' format. src/layers/guard.ts comes from rt-92; when that is not on dev yet, this story makes it with the contract written there (guard.ts <program> <args…>, exitWithParent, stops its child). docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given "You ran the press room at Corrigan & Vale Print from 2009 to 2012 (sosia:fact/3)." and a voice that answers "I ran the press room… ⟦1⟧", when worded, then the link stands where the mark was and the paragraph is shown worded.
+- Given answers that say 2013, "three years" for "four years", Larkspur Maps for Corrigan & Vale Print, drop a "not", turn a sentence into a question, lose a mark, double one or add a [name], when checked, then each paragraph stays plain with why "facts".
+- Given a reply that is only the sentence for what is not on file, when it arrives, then it is word for word that sentence and the voice was not asked.
+- Given an answer that repeats eight words in a row from a made-up letter in writing.db, when checked, then the paragraph stays plain with why "copied"; given the plain text has these words too, then it is worded.
+- Given three paragraphs and one that fails, when shown, then two are worded, one is plain with its reason, and Show it plain shows all three plain.
+- Given the process dies in the middle, when the reply ends, then it is plain, complete and checked, and no error is shown but the reason.
+- Given Stop while it is worded, when pressed, then the plain reply stays.
+- Given a worded chat is opened again tomorrow, when it goes on, then the model got the plain text of the earlier replies.
+- Given a chats.db of format 2, when opened, then every chat reads as before and new ones keep both texts.
+- Given less than 6 GB free on the graphics card, when a reply comes, then no process starts and the line says that the computer is busy.
+- Given a neighbour, sosia mcp, a draft and the public copy, when each gets an answer, then no word went through the voice.
+- Given the words of VOICE change in training/voice.py, when the tests run, then one fails and says that the app must follow.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief J (rt-102-brief-j-voice-reply) in .pHive/design/career-voice-reply/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: 'Read VOICE, prompt, write, added and runs_of in training/voice.py, chatRoute in src/app/server.ts, src/app/chats.ts, checkClaims in src/model/chat.ts, src/draft/claims.ts, voiceScore in src/check.ts, web/src/screens/Chat.tsx, and the drawing of brief J. Try the flags of the packed llama-server: --list-devices, lora per request, thinking off.'
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write voice-rewrite.test.ts as a table of plain, answer, expected; voice-serve.test.ts with a stand-in program; format 3 in chats.test.ts; the states in chat.test.tsx and web/e2e/chat.spec.ts.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First rewrite with its checks (no process), then the process, then the chat's event and format, then the screen.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Write twenty more rewrites that change a meaning and try to pass the checks; add each that passes to the table. Check that no text or key is in a log or on a command line. Then run /plugin-hive:visual-qa against .pHive/design/career-voice-reply/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/app/server.ts
+    purpose: 'chatRoute: the order of events, what is kept'
+  - path: src/app/chats.ts
+    purpose: CHATS_FORMAT, saveChat, readChat
+  - path: src/model/chat.ts
+    purpose: ChatEvent, checkClaims
+  - path: src/draft/claims.ts
+    purpose: LINKS, sentences, numbers and names
+  - path: training/voice.py
+    purpose: the words the voice was trained with
+  - path: src/voice/file.ts
+    purpose: new, from rt-97
+  - path: src/voice/base.ts
+    purpose: new, from rt-97
+  - path: web/src/screens/Chat.tsx
+    purpose: Answer, Checked
+  - path: .pHive/design/career-voice-reply/
+    purpose: 'new, from rt-102: the drawing'
+files_to_modify:
+- file: src/voice/rewrite.ts
+  change: new
+- file: src/voice/serve.ts
+  change: new
+- file: src/app/server.ts
+  change: the event worded, the texts kept
+- file: src/app/chats.ts
+  change: format 3
+- file: src/model/chat.ts
+  change: the event's type
+- file: web/src/api.ts
+  change: the event and the kept text
+- file: web/src/screens/Chat.tsx
+  change: worded, plain, why
+- file: web/src/motion.css
+  change: answer-stream and answer-checked as they are
+- file: src/__tests__/voice-rewrite.test.ts
+  change: new
+- file: src/__tests__/voice-serve.test.ts
+  change: new
+- file: src/__tests__/chats.test.ts
+  change: new cases
+- file: web/src/__tests__/chat.test.tsx
+  change: new cases
+- file: web/e2e/chat.spec.ts
+  change: new cases
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Replies in the owner's voice"; no other paragraph changed
+code_examples:
+- from: src/app/chats.ts
+  snippet: export const CHATS_FORMAT = 2;
+- from: src/model/chat.ts
+  snippet: |2-
+      conversation.said.push({ by: "model", text });
+      if (model) yield { kind: "model", model };
+      yield { kind: "claims", claims: opts.draft ? checkDraftClaims(text, draftLook(conversation, sent)) : checkClaims(text, sent) };
+      yield end;
+design_decisions:
+- Thinking stays with the owner's Claude; the voice only words (O14).
+- Links are taken out and put back by code, checks per paragraph, plain one press away (D13).
+- '"Not on file" stays word for word.'
+- This closes vt-14 of the epic voice-training (D61).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Replies in the owner's voice" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A rewrite can change a meaning past every check (R14): plain is one press away, and rt-100 has the owner judge blind.'
+- On the processor alone it may be too slow for a chat; then most replies stay plain and the reason says so.
+- 'About 5 GB of memory while it runs: that is why it stops after ten minutes.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'V19 replies: per paragraph; addresses out and back by code; "not on file" word for word; failed paragraph plain; rewrites built to break facts stay plain; GPU left alone'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'rt-98: plain first, worded, one paragraph left plain, plain on request, voice off, too slow, stopped'

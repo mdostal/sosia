@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 
 // A certificate's qualifiers stay in its name: level, version and exam number
 // cannot disappear when two files are compared.
@@ -40,4 +41,26 @@ export function certificateCovers(known: CertificateIdentity, incoming: Certific
     const next = incoming[field], old = known[field];
     return !next || (!!old && ((field !== "from" && field !== "to") || old.startsWith(next)));
   });
+}
+
+/**
+ * Skills backed by a certificate on file, read from confirmed `evidenced_by` edges.
+ * Works identically for skills linked via `skill -> certification` ties and older `skills` rows.
+ */
+export function certificateSkills(db: DatabaseSync, certId: number): string[] {
+  const rows = db
+    .prepare(
+      `SELECT n.name
+       FROM career_edges e
+       JOIN career_nodes n ON n.id = e.from_id
+       WHERE e.to_id = ?
+         AND e.relation = 'evidenced_by'
+         AND e.invalidated_at IS NULL
+         AND e.confirmation_state = 'owner_confirmed'
+         AND n.kind = 'skill'
+         AND n.invalidated_at IS NULL
+       ORDER BY n.name, n.id`,
+    )
+    .all(certId) as Array<{ name: string }>;
+  return [...new Set(rows.map((row) => row.name))];
 }

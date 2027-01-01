@@ -14,7 +14,10 @@ import { parseNote, type ParsedNote } from "./material/notes.ts";
 import { MAX_FILE_BYTES, readFile, ReadError, type Read } from "./material/read.ts";
 import { privateJson } from "./material/sound-worker.ts";
 import { documentTextIdentity } from "./material/text-identity.ts";
+import { HEALTH_PATTERN, TRANSCRIPT_NAME_PATTERN } from "./paper-held.ts";
 import { addFileIn, keptOut, MirrorError, noteProgram, suggestIn, suggestionBatch, write } from "./record.ts";
+
+export { HEALTH_PATTERN, TRANSCRIPT_NAME_PATTERN };
 
 export interface LoadOptions {
   folders: string[];
@@ -74,8 +77,6 @@ const SLIDE_TYPES = new Set([".pptx", ".odp"]);
 const DOCUMENT_TYPES = new Set([".pdf", ".docx", ".doc", ".odt", ".rtf", ".html", ".htm"]);
 const MAIL_TYPES = new Set([".eml", ".mbox", ".msg"]);
 const TRANSCRIPT_TYPES = new Set([".vtt", ".srt"]);
-const HEALTH_PATTERN = /(^|[\s._-])(health|medical|patient|diagnosis|prescription|bloodwork|lab[-_ ]?results?|doctor|clinic|hospital|therapy|vaccine|immunization|dental|hipaa)([\s._-]|$)/i;
-const TRANSCRIPT_NAME_PATTERN = /(^|[\s._-])transcripts?([\s._-]|$)/i;
 
 /** The origin a correction note is kept with. Its wording is not the owner's own. */
 export const CORRECTIONS_ORIGIN = "notes of your corrections";

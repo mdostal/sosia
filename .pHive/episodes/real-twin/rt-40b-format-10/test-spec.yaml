@@ -1,0 +1,8 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/format-10.test.ts
+notes: |-
+  Run before any change to src: all 20 tests failed. One test per table, the upgrades from 1, 7, 8 and 9, the shape of a new twin against an
+  upgraded one, the index plan on 30,000 rows, and what forgetting does to each table in the twin, a snapshot and a backup.

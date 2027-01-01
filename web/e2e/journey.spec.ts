@@ -55,11 +55,12 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   await added.getByRole("button", { name: "Read it for me" }).click();
   await expect(added).toContainText("3 suggestions wait for your yes in Waiting.");
 
-  // 4. Waiting: each suggestion's source opens the notes at its line. Yes to the skill and the project;
+  // 4. Waiting: skill fact and skill evidence wait in Waiting; the project waits on career cards (rt-63; screen is rt-18).
+  // Each Waiting suggestion's source opens the notes at its line. Yes to the skill (and to the project via /api/career-cards);
   // the third, the skill's evidence, is left for the talk.
   await page.getByRole("link", { name: /Waiting/ }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "3 things wait for your yes" })).toBeVisible();
-  for (const { passage } of READER_SUGGESTIONS) {
+  await expect(page.getByRole("heading", { level: 1, name: "2 things wait for your yes" })).toBeVisible();
+  for (const { passage } of [READER_SUGGESTIONS[0], READER_SUGGESTIONS[2]]) {
     const one = card(page, passage);
     // The source button says the file and the line it was read from (PANT-4398), then the item it decides (PANT-4399).
     await one.getByRole("button", { name: `${NOTES_NAME}, line ${LINE_OF[passage]}, where ` }).click();
@@ -71,11 +72,21 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
     await page.keyboard.press("Escape");
     await expect(source).toBeHidden();
   }
-  for (const { passage } of READER_SUGGESTIONS.slice(0, 2)) {
-    const one = card(page, passage);
-    await one.getByRole("button", { name: /^Yes, / }).click();
-    await expect(one).toContainText("Yes. It is on your record now.");
-  }
+  const firstSkill = card(page, READER_SUGGESTIONS[0].passage);
+  await firstSkill.getByRole("button", { name: /^Yes, / }).click();
+  await expect(firstSkill).toContainText("Yes. It is on your record now.");
+  const cardSaved = await page.evaluate(async (projectName) => {
+    const key = sessionStorage.getItem("sosia-key")!;
+    const got = await fetch("/api/career-cards", { headers: { authorization: `Bearer ${key}` } }).then((r) => r.json());
+    const line = got.cards.flatMap((c: { lines: Array<{ kind: string; name: string; key: string }> }) => c.lines).find((l: { kind: string; name: string }) => l.kind === "project" && l.name === projectName);
+    if (!line) return null;
+    return fetch("/api/career-cards", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ lines: [{ key: line.key, yes: true }] }),
+    }).then((r) => r.json());
+  }, PROJECT);
+  expect(cardSaved?.lines?.[0]?.state).toBe("saved");
 
   // 5. Talk: the level question, answered in plain words, read back, then stored.
   await page.getByRole("link", { name: "Talk" }).click();

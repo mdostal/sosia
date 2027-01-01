@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
 import { answerCard, careerCards, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
+import { sourceKeyOf } from "../distinct-sources.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { indexFacts } from "../import-gigradar.ts";
@@ -81,10 +82,11 @@ describe("what a card holds", () => {
     expect(cards().map((one) => one.employer).sort()).toEqual(["Bramble Works", "Quill Kilns"]);
     const one = saved({ key: line("Quill Kilns", "Potter").key, yes: true }), two = saved({ key: line("Bramble Works", "Potter").key, yes: true });
     expect(one.fact).not.toBe(two.fact);
-    expect(cards()).toEqual([]);
+    // Both missing employers were made as proposed and wait on their job cards; no role lines remain.
+    expect(cards().flatMap((one) => one.lines).map((one) => [one.kind, one.name]).sort()).toEqual([["employer", "Bramble Works"], ["employer", "Quill Kilns"]]);
   });
 
-  it("gathers employer, role, project and outcome, and leaves out what names no employer", () => {
+  it("gathers employer, role, project and outcome, puts employer-less projects on No employer named, and leaves out untied skills", () => {
     const a = paper();
     say(a, { kind: "employer", name: "Quill Kilns" }); role(a, "Potter", "Quill Kilns");
     say(a, { kind: "project", name: "Kiln move", employer: "Quill Kilns" }); say(a, { kind: "outcome", name: "Half the breakage", employer: "Quill Kilns" });
@@ -92,7 +94,10 @@ describe("what a card holds", () => {
     const quill = card("Quill Kilns");
     expect(quill.lines.map((one) => one.kind)).toEqual(["employer", "role", "project", "outcome"]);
     expect(quill.spellings).toEqual(expect.arrayContaining(["Quill Kilns", "QUILL KILNS"]));
-    expect(cards()).toHaveLength(1);
+    expect(cards()).toHaveLength(2);
+    const none = card("No employer named");
+    expect(none.of).toBe("none");
+    expect(none.lines.map((one) => [one.kind, one.name])).toEqual([["project", "Garden wall"]]);
   });
 
   it("does not guess that two spellings are one employer, unless an alias on file says so", () => {
@@ -167,16 +172,17 @@ describe("what a card holds", () => {
     expect(r1.cards.map((c) => c.employer)).toEqual(["Alpha", "Beta", "Gamma"]);
     saved({ key: r1.cards[0]!.lines[0]!.key, yes: false });
     const r2 = read((db) => careerCards(db, { limit: 3, seen: r1.cards.flatMap((c) => c.seen) }));
-    expect(r2.cards.map((c) => c.employer)).toEqual(["Zeta"]);
+    expect(r2.cards.map((c) => c.employer)).toEqual(["No employer named", "Zeta"]);
   });
 });
 
 describe("distinct sources", () => {
   it("counts the same resume as .docx and .txt once, and two lines of one document once", () => {
-    const text = "Robin Vale\nPotter at Quill Kilns\nSet pots";
+    const text = "Marlo Quill\nPotter at Quill Kilns\nSet pots";
     const a = paper(text, "cv.docx"), b = paper(text.replaceAll("\n", "\n\n"), "cv.txt");
     role(`${a}#line=2`, "Potter", "Quill Kilns"); role(`${b}#line=3`, "Potter", "Quill Kilns"); role(`${a}#line=3`, "Potter", "Quill Kilns");
-    expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: false });
+    // D64 (rt-63): one clean source is enough for a tick.
+    expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: true });
     expect(line("Quill Kilns", "Potter").places).toHaveLength(3);
     role(paper(), "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 2, ticked: true });
@@ -195,6 +201,25 @@ describe("distinct sources", () => {
   it("counts every LinkedIn export as one", () => {
     role(paper("LinkedIn export: Positions.csv\nPotter 2019"), "Potter", "Quill Kilns"); role(paper("LinkedIn export: Positions.csv\nPotter 2020"), "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter").sources).toBe(1);
+  });
+
+  it("does not leak cached document families across different twins with identical document ids", () => {
+    // Updated for rt-62: reader().identityOf moved to src/distinct-sources.ts (sourceKeyOf / familiesOf).
+    const other = fresh();
+    const doc1 = addDocument(home, { name: "one.txt", text: "First twin document words" }, { now: NOW }).link;
+    const doc2 = addDocument(other, { name: "two.txt", text: "Second twin completely different words" }, { now: NOW }).link;
+    const doc3 = addDocument(other, { name: "three.txt", text: "Second twin completely different words\n\n" }, { now: NOW }).link;
+    expect(doc1).toBe(doc2);
+    const db1 = openTwin(home), db2 = openTwin(other);
+    try {
+      const k1 = sourceKeyOf(db1);
+      const k2 = sourceKeyOf(db2);
+      expect(k2(doc2)).toBe(k2(doc3));
+      expect(k1(doc1)).not.toBe(k1(doc3));
+    } finally {
+      db1.close();
+      db2.close();
+    }
   });
 });
 
@@ -313,7 +338,7 @@ describe("the owner's yes", () => {
     role(a, "Potter", "Quill Kilns"); role(a, "Smith", "Quill Kilns"); say(a, { kind: "project", name: "Kiln move", employer: "Quill Kilns" });
     saved({ key: line("Quill Kilns", "Potter").key, yes: true });
     expect(waiting().map((one) => one.change.name).sort()).toEqual(["Kiln move", "Smith"]);
-    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Smith", "Kiln move"]);
+    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Quill Kilns", "Smith", "Kiln move"]);
     // Nobody said no: another paper that names it is another source.
     role(paper(), "Smith", "Quill Kilns");
     expect(line("Quill Kilns", "Smith").sources).toBe(2);
@@ -387,7 +412,7 @@ describe("answers one by one", () => {
     let count = 0;
     const given = keys.map((key) => ({ key, get yes(): boolean { if (++count === 3) throw new Error("the app closed"); return true; } }));
     expect(() => answerCard(home, { lines: given })).toThrow("the app closed");
-    expect(lines("Quill Kilns")).toHaveLength(1);
+    expect(lines("Quill Kilns").filter((one) => one.kind !== "employer")).toHaveLength(1);
     expect(waiting()).toHaveLength(1);
   });
 
@@ -538,9 +563,10 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
     suggest(home, { change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
     write(home, (db) => {
       const row = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
+      const change = { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" };
       const sources = JSON.stringify([
-        { source: `${doc}#line=1`, passage: "Potter at Quill Kilns" },
-        { source: `sosia:recording/${recId}#turn=0`, passage: "I was a Potter at Quill Kilns" },
+        { source: `${doc}#line=1`, passage: "Potter at Quill Kilns", change },
+        { source: `sosia:recording/${recId}#turn=0`, passage: "I was a Potter at Quill Kilns", change },
       ]);
       db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(sources, row.id);
     });
@@ -553,14 +579,14 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
     expect(answerCard(home, { lines: [{ key: before.key, yes: true }] }).lines[0]).toMatchObject({ state: "changed" });
     const after = line("Quill Kilns", "Potter");
     expect(after.sources).toBe(1);
-    expect(after.ticked).toBe(false);
+    expect(after.ticked).toBe(true);
     const res = saved({ key: after.key, yes: true });
     const ev = read((db) => db.prepare("SELECT source FROM career_evidence WHERE target = ?").all(`node:${res.fact}`) as Array<{ source: string }>);
     expect(ev.some((e) => e.source.includes(`recording/${recId}`))).toBe(false);
 
     // Circleback episode source pointing to a held recording is left out completely
     suggest(home, { change: { do: "fact", kind: "role", name: "Baker", employer: "Quill Kilns" }, source: "episode:circleback:cb-secret", passage: "Baker at Quill Kilns" });
-    expect(read((db) => careerCards(db)).cards).toEqual([]);
+    expect(read((db) => careerCards(db)).cards.flatMap((one) => one.lines).filter((one) => one.kind !== "employer")).toEqual([]);
   });
 
   it("counts LinkedIn profile evidence on file and a LinkedIn export document as one source", () => {
@@ -572,7 +598,7 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
     });
     const liDoc = paper("LinkedIn export: Positions.csv\nPotter, Quill Kilns", "Positions.csv");
     role(`${liDoc}#line=2`, "Potter", "Quill Kilns");
-    expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: false });
+    expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: true });
   });
 
   it("keeps a spanning range separate and unticked instead of merging two separate stays", () => {
@@ -597,10 +623,11 @@ describe("second review: one question about held recordings, and separate stays"
   /** One suggestion that a paper and a recording both say. */
   const saidByBoth = (second: string): number => {
     const doc = paper("Potter at Quill Kilns");
-    suggest(home, { change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
+    const change = { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" } as const;
+    suggest(home, { change, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
     return write(home, (db) => {
       const { id } = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
-      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: `${doc}#line=1`, passage: "Potter at Quill Kilns" }, { source: second, passage: "I was a Potter at Quill Kilns" }]), id);
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: `${doc}#line=1`, passage: "Potter at Quill Kilns", change }, { source: second, passage: "I was a Potter at Quill Kilns", change }]), id);
       return id;
     });
   };
@@ -615,7 +642,7 @@ describe("second review: one question about held recordings, and separate stays"
       const second = make();
       saidByBoth(second);
       const shown = line("Quill Kilns", "Potter");
-      expect(shown).toMatchObject({ sources: 1, ticked: false });
+      expect(shown).toMatchObject({ sources: 1, ticked: true });
       const { fact } = saved({ key: shown.key, yes: true });
       expect(evidence(fact!)).not.toContain(second);
       expect(evidence(fact!).some((source) => source.startsWith("sosia:document/"))).toBe(true);
@@ -661,7 +688,7 @@ describe("second review: one question about held recordings, and separate stays"
         for (const [from, to] of order) role(paper(), "Potter", "Quill Kilns", from, to);
         const found = lines("Quill Kilns", "Potter").map((one) => ({ from: one.from.map((date) => date.at), to: one.to.map((date) => date.at), unplaced: one.unplaced, ticked: one.ticked }));
         expect(found).toHaveLength(apart.length + between.length);
-        for (const [from, to] of apart) expect(found).toContainEqual({ from: [from], to: [to], unplaced: false, ticked: false });
+        for (const [from, to] of apart) expect(found).toContainEqual({ from: [from], to: [to], unplaced: false, ticked: true });
         for (const [from, to] of between) expect(found).toContainEqual({ from: [from], to: [to], unplaced: true, ticked: false });
       }
     });

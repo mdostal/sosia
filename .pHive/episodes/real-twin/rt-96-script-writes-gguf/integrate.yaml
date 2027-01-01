@@ -1,0 +1,4 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31"
+result: Draft pull request to dev. Independent review and the full gate are still open.

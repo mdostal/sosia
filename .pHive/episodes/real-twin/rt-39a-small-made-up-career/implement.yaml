@@ -1,0 +1,7 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/demo.ts
+  - docs/ARCHITECTURE.md
+notes: A digest of every row of the plain demo, search index included and twin_id left out, is the same before and after.

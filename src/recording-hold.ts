@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { CareerEvidence } from "./graph/index.ts";
 import { getMeta } from "./home.ts";
+import { DOCUMENT_SOURCE, documentHolds } from "./paper-held.ts";
 import { CHECKED_SOURCES, holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
 
 /** Where a piece of evidence came from, as far as can be told. */
@@ -95,13 +96,28 @@ export function recordingHold(db: DatabaseSync, recordingId: number): string | n
   return (db.prepare("SELECT reason FROM held_recordings WHERE recording_id = ?").get(recordingId) as { reason: string } | undefined)?.reason ?? null;
 }
 
-/** Why a recording waits, by its id. One that is not here waits too. */
+/**
+ * Why a recording or an episode waits, by its id: the one decision, whichever way a source names it. One that is not
+ * here waits too. A letter or a note from another program was never spoken, so no transcript is missing; it can still
+ * look private. (The list of recordings still says of it that it has no transcript.)
+ */
 export function recordingHoldOf(db: DatabaseSync, id: number, names: () => string[] = () => ownerNames(db)): string | null {
   const here = hasTable(db, "episodes") ? (db.prepare("SELECT source FROM episodes WHERE id = ?").get(id) as { source: string } | undefined) : undefined;
   if (!here) return GONE;
   // The same answer recordingOf gives, without reading every turn.
   if ((CHECKED_SOURCES as readonly string[]).includes(here.source)) return recordingHold(db, id) ?? (db.prepare("SELECT 1 FROM passages WHERE recording_id = ? LIMIT 1").get(id) ? null : "no transcript");
-  return recordingOf(db, db.prepare(`${EPISODE} WHERE id = ?`).get(id) as unknown as EpisodeRow, names).held;
+  const row = db.prepare(`${EPISODE} WHERE id = ?`).get(id) as unknown as EpisodeRow, { held } = recordingOf(db, row, names);
+  if (held !== "no transcript") return held;
+  return looksPrivate(row.title) || looksPrivate(row.body) ? "may be private" : null;
+}
+
+/**
+ * Whether what was typed in one of Sosia's interviews rests on something held,
+ * by the interview's own id. An interview that is not in the twin waits too.
+ */
+export function interviewHeld(db: DatabaseSync, interview: string): boolean {
+  const row = db.prepare("SELECT id FROM episodes WHERE source = 'interview' AND external_id = ?").get(interview) as { id: number } | undefined;
+  return !row || recordingHoldOf(db, Number(row.id)) !== null;
 }
 
 /** Why the words of a source wait, or null when they may be shown and stored. */
@@ -118,23 +134,29 @@ const memo = <K, V>(make: (key: K) => V): ((key: K) => V) => {
 /**
  * The question for one read or one transaction, asked once per source. Never
  * keep it longer: a recording can be held or let go at any time in between.
- * A source that names no recording never waits.
+ * A paper waits as paper-held.ts says. A source that names neither never waits.
  */
 export function sourceHolds(db: DatabaseSync): Holds {
   const names = memo((_: null) => ownerNames(db));
   const recording = memo((id: number) => recordingHoldOf(db, id, () => names(null)));
-  const episode = memo((source: string): string | null => {
-    const { source: from, id } = episodeOf(db, source)!;
-    if (id === null) return GONE;
-    const held = recording(id);
-    if (from === "circleback" || held !== "no transcript") return held;
-    // A letter or a note was never spoken, so no transcript is missing; it can still look private.
-    const { title, body } = db.prepare("SELECT title, body FROM episodes WHERE id = ?").get(id) as { title: string; body: string };
-    return looksPrivate(title) || looksPrivate(body) ? "may be private" : null;
-  });
+  // Both ways to name one end in its id, and only the id is asked about.
+  const idOf = memo((source: string) => episodeIdOf(db, source));
+  const paper = documentHolds(db);
+  const cache = new Map<string, string | null>();
   return (source) => {
-    const link = RECORDING_SOURCE.exec(source);
-    return link ? recording(Number(link[1])) : EPISODE_SOURCE.test(source) ? episode(source) : null;
+    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1;
+    const key = cut < 0 ? source : source.slice(0, cut);
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    let result: string | null;
+    const document = DOCUMENT_SOURCE.exec(key);
+    if (document) result = paper(Number(document[1]));
+    else {
+      const link = RECORDING_SOURCE.exec(key), id = link ? Number(link[1]) : EPISODE_SOURCE.test(key) ? idOf(key) : undefined;
+      result = id === undefined ? null : id === null ? GONE : recording(id);
+    }
+    cache.set(key, result);
+    return result;
   };
 }
 

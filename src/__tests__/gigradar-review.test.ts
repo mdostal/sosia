@@ -11,6 +11,7 @@ import { upsertCareerNode, addCareerEvidence } from '../graph/index.ts';
 import { addSide, openChoices, setSourceSide } from '../choices.ts';
 import { sideOf } from '../sides.ts';
 import { forget } from '../forget.ts';
+import { careerCards } from '../career-cards.ts';
 import { listWaiting, openSource } from '../owner.ts';
 import { lockHolder } from '../lock.ts';
 import { markableDocuments, readHardlyShown } from '../hardly-shown.ts';
@@ -37,10 +38,11 @@ it('1: existing originals, recordings and facts keep their ownership and fields,
     expect(db.prepare("SELECT * FROM twin_meta WHERE key LIKE 'gigradar-copy:%'").all()).toHaveLength(0);
   });
   suggest(home, { source: 'another-program', change: { do: 'fact', kind: 'project', name: 'Kiln upgrade', summary: 'Other summary', from: '2020' }, passage: text });
-  const waiting = read(db => listWaiting(db)).items.find(x => x.from === 'another-program')!;
-  expect(waiting.existing).toMatchObject({ summary: 'Owner own words about kiln', from: '2019-03', to: '2021-06' });
+  const waiting = rows().find(x => x.source === 'another-program')!;
+  const projectLine = read(db => careerCards(db).cards.flatMap(c => c.lines).find(l => l.kind === 'project' && l.name === 'Kiln upgrade'))!;
+  expect(projectLine.fact).toMatchObject({ id: node.id, confirmed: true, from: '2019-03', to: '2021-06' });
   accept(home, [waiting.id]);
-  expect(read(db => db.prepare('SELECT summary FROM career_nodes WHERE id = ?').get(node.id))).toEqual({ summary: 'Owner own words about kiln' });
+  expect(read(db => db.prepare('SELECT summary, valid_from, valid_to FROM career_nodes WHERE id = ?').get(node.id))).toEqual({ summary: 'Owner own words about kiln', valid_from: '2019-03', valid_to: '2021-06' });
 });
 
 it('2: refusals span programs, legal endings, withdrawn facts and owner denials', async () => {
@@ -96,10 +98,12 @@ it('5: aliases retain every spelling/date and separate jobs and employer-scoped 
   ];
   feed.roles = [{ ...item, title: 'Potter', employer: 'Northwind Co', from: '2018', to: '2020' }, { ...item, title: 'Potter', employer: 'Northwind GmbH', from: '2021', to: '2023' }];
   writeForSosia(dir, feed); expect((await readGigradarFeed(home, dir)).suggested).toBe(5);
-  const employers = read(db => listWaiting(db)).items.filter(x => x.kind === 'employer');
+  const employers = rows().filter(x => x.change.kind === 'employer');
   expect(employers).toHaveLength(1);
   expect(employers[0]!.sources?.map(x => x.change?.name)).toEqual(['Northwind Co', 'Northwind GmbH']);
   expect(employers[0]!.sources?.map(x => x.change?.do === 'fact' ? x.change.from : null)).toEqual(['2018', '2021']);
+  expect(read(db => listWaiting(db).items.filter(x => x.kind === 'employer'))).toEqual([]);
+  expect(read(db => careerCards(db).cards.find(c => c.employer.startsWith('Northwind'))?.spellings)).toEqual(expect.arrayContaining(['Northwind Co', 'Northwind GmbH']));
   const projects = rows().filter(x => x.change.kind === 'project'); accept(home, projects.map(x => x.id));
   expect(read(db => db.prepare("SELECT id FROM career_nodes WHERE kind = 'project' AND name LIKE 'Migration%'").all())).toHaveLength(2);
 });

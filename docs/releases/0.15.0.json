@@ -1,0 +1,11 @@
+{
+  "summary": "Waiting now shows job cards grouped by employer, certificate giver, or No employer named, so you can confirm work and skills with one Yes and Undo, or follow a ? bar straight from Timeline.",
+  "changes": [
+    "Waiting shows up to three job cards at a time with numbered sources in the margin, undisputed lines pre-ticked, inline questions where sources disagree, and one Yes button with Undo until you leave the page.",
+    "Pressing a ? bar on Timeline opens its source and leads straight to its job card; saying yes clears the ? on Timeline, and Undo brings it back.",
+    "Two versions of one paper (such as close resume drafts, a web page and its saved download, or parts of a LinkedIn export) now count as one source everywhere, without withdrawing anything already on file.",
+    "Certificates stand together under their certificate giver and bring the skills they back onto the card; two spellings of a technology still keep two rows of their own.",
+    "Your own reads (years of a skill, employers, Map, and Review) and neighbour doors now keep automatically taken-in ties apart from facts you confirmed with your yes."
+  ],
+  "breaks": []
+}

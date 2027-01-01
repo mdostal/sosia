@@ -1,8 +1,42 @@
 # What changed
 
-## Unreleased
+## 0.15.0: job cards in Waiting
 
+- Waiting now shows waiting work as job cards — grouped by employer, certificate giver, or "No employer named", up to three cards at a time — with numbered sources in the margin, undisputed lines pre-ticked (including single-source lines marked "one source so far"), disputed lines asking inline ("Which one is right?"), one Yes button per card with Undo until you leave the page, and unticked lines staying waiting rather than becoming a no.
+- Pressing a `?` bar on Timeline opens its source and leads straight to its job card; saying yes takes the `?` away on Timeline, and Undo brings it back.
+- Two versions of one paper count once: close versions of the same resume, a web page and its saved download, and parts of a LinkedIn export now count as one source everywhere (cards, map, timeline spans, and "hardly shown") instead of making one piece of writing look like several sources; nothing already accepted or confirmed is withdrawn.
+- Two spellings of a technology are still two rows of their own rather than silently merged.
+- A certificate brings its skills again: certificates stand together under their certificate giver and bring the skills they back as ties you can answer on the card.
+- Your own reads (years of a skill, employers, Map, and Review) and neighbour doors now distinguish automatically taken-in ties from facts you confirmed with your yes.
+
+## 0.14.0: what you worked with
+
+Breaking: your twin's format changes on first start (with a snapshot of the older file kept beside it), so an older running copy of Sosia or an older `sosia mcp` stops answering until you update it, or go back. Updaters hold this release until you say yes.
+
+- Reading a paper with your model now also finds where you used each technology and draws "What you worked with" on Timeline, using the years of the job or project where it was used (not the year of a later talk). Waiting ties carry `?`, and pressing a bar opens the paper at its line. A tie cannot be answered yet, not even with a no; if something is wrong, hold its paper and what came from it leaves the timeline.
+- Skills lists under a job and hostile instructions hidden inside a paper or web page do not become ties.
+- Sosia checks papers on this computer, without a model or network, and automatically holds papers that look like health, legal, tax, confidential or someone else's writing. Held papers never go to a model.
+- Add lists held papers with their reason and lets you hold a paper, let it go, or open it and press "Show it to me" on this computer. Opened papers and quoted passages offer the same hold controls.
+- A copy of a piece of evidence remembers its original, so holding, setting aside or marking the original private holds every copy of it too.
+- Held pieces, held edges and held interview answers stay silent everywhere, including search, Timeline, Map, neighbours, public copies and voice training.
+- On upgrade, every job, project and outcome on file gets its employer edge. Upgrades check free disk space, compare every old row and its dates, and flush the snapshot to disk before replacing the twin.
+- Settings ("Before the last update") and `sosia upgrade back` show what was written since an upgrade, let you go back to the file kept before the update (keeping anything forgotten since out), tell you which older version to install, and leave the twin alone until you press "Update again" or run `sosia upgrade`.
+- Waiting groups suggestions once and reads one page at a time so large waiting lists stay responsive.
+
+## 0.13.0: the rest of your LinkedIn
+
+- A LinkedIn export now brings in all it says about you: honors, courses, volunteering, languages, your headline and summary, beside jobs, skills, education, publications and certificates. Each line waits for your yes. Recommendations are kept as other people's words. Your birth date, address and phone number are left out.
+- An export you loaded before is read once more by `sosia load`, and only what is new waits.
+- A passed test never lowers the level you have on file. A higher test raises it on your yes, and Waiting says beforehand what your yes will do.
+- A passed test whose recording is held, or is not here, only waits: a yes to it stores nothing and says why.
+- When something changed just before your yes, Home and Waiting keep it in its place and say that nothing was stored.
+- Record and Home's count give the level you said yes to, not one that was only proposed since. A withdrawn skill shows no level.
+- In a review by talking you can use any spelling of a name that waits, such as "Node JS" for "Node-JS".
 - On a phone, the first tap after swiping a voice card is no longer lost.
+- A suggestion that a held recording and another source both make now waits for your yes from the other source alone, whichever came first. What the recording says stays out of what is shown, of which fact it goes onto and of what is stored, until you let the recording in.
+- A suggestion from an older Sosia that cannot tell what each source said waits as a whole while one of them is held.
+- Add no longer shows the title of a held transcript.
+- A program you connected is told only of the tools you let it use, not of all of them. Change what it may do and its list follows.
 
 ## 0.7.3: your work, with its dates
 

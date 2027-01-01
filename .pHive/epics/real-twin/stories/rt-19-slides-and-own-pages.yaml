@@ -1,7 +1,7 @@
 id: rt-19-slides-and-own-pages
 epic: real-twin
 title: Talks and the owner's own web pages can be added
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

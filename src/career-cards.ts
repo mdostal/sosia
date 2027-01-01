@@ -1,25 +1,54 @@
-// Career cards (rt-25): what waits about the owner's jobs, one card per employer. A model that reads
-// a few hundred old resumes offers thousands of suggestions about some ten employers. Here they are
-// grouped by employer, then into lines, and each line says how many different sources name it.
+// Career cards (rt-25, rt-63): what waits about the owner's jobs, certificates, clients, and ties.
+// One card per employer, per certificate giver, or "No employer named" for the rest.
 // Reading writes nothing; every answer goes through src/record.ts. See docs/ARCHITECTURE.md.
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { careerNodeKey } from "./graph/index.ts";
+import {
+  addTitleClaimTuple,
+  answeredClusterPrimary,
+  buildQuestionContext,
+  canonicalEmployerScopeKey,
+  conflictsOf,
+  datesPrint,
+  findEmployerSpellingClusters,
+  oneOrTwoPrint,
+  pairHasTitleRelation,
+  versionPrint,
+  whichStayPrint,
+  type PreloadedLiveRow,
+  type Question,
+  type QuestionAnswerRow,
+  type QuestionContext,
+  type TitleClaimTuple,
+} from "./card-questions.ts";
+import { certificateNameKey, exactCertificate, sameCertificate, type CertificateIdentity } from "./certificates.ts";
+import { datesDisagree, sharedDate } from "./conflicts.ts";
+import { sourceKeyOf } from "./distinct-sources.ts";
+import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
-import { LINKEDIN_TEXT } from "./hardly-shown.ts";
-import { type EvidenceHolds, evidenceHolds, originOf } from "./held.ts";
-import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
-import { sourceNameOf } from "./owner.ts";
-import { sourceHolds } from "./recording-hold.ts";
-import { answeredByPass } from "./taken-in.ts";
-import { acceptLineIn, type Change, DecisionError, DOCUMENT, refuseLineIn, saidFreely, sourcesOf, type SuggestionRow, write } from "./record.ts";
+import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
+import { nearFactKey, sourceNames } from "./owner.ts";
+import { type Holds, sourceHolds } from "./recording-hold.ts";
+import { acceptLineIn, acceptTie, type Change, DecisionError, refuseLineIn, refuseTiesIn, type Said, saidFreely, type SuggestionRow, writer } from "./record.ts";
+import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
 import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, startsMeet } from "./suggestion-identity.ts";
+import { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
+import { endOnFile, type Tie } from "./ties.ts";
 
-const KINDS = ["employer", "role", "project", "outcome"] as const;
+const FACT_KINDS = ["employer", "role", "project", "outcome", "client", "certification"] as const;
+type CardFactKind = (typeof FACT_KINDS)[number];
+const KINDS = [...FACT_KINDS, "tie"] as const;
 export type LineKind = (typeof KINDS)[number];
+export type CardOf = "employer" | "giver" | "none";
 type FactChange = Extract<Change, { do: "fact" }>;
+type NearKind = "skill" | "concept" | "methodology";
+const NEAR_KINDS = new Set<string>(["skill", "concept", "methodology"]);
+const SCOPED_FACT_KINDS = new Set<string>(["role", "project", "outcome"]);
+const NO_EMPLOYER_NAME = "No employer named";
+/** Reserved card group & `seen` key for "No employer named"; cannot collide with `careerNodeKey("employer", ...)` (which drops `:`). */
+const NONE_GROUP = "card:none";
 
 /** A date somebody gives, and how many distinct sources give it. */
 export interface DateCount { at: string; sources: number }
@@ -43,27 +72,120 @@ export interface CareerLine {
   from: DateCount[];
   to: DateCount[];
   places: Place[];
+  /** Key of the line of the tie's far end. */
+  under?: string;
+  /** Keys of ends that are not on file yet and must be taken first. */
+  needs?: string[];
+  /** Print of an open question (filled by rt-64b). */
+  question?: string;
+  /** Open questions for this line, with `print` matching `key` (rt-18). */
+  questions?: Question[];
 }
-export interface CareerCard { employer: string; spellings: string[]; /** Employer name keys for all spellings of this card; send back in `seen` to page past it. */ seen: string[]; sources: number; lines: CareerLine[] }
+export interface CareerCard {
+  of: CardOf;
+  employer: string;
+  spellings: string[];
+  /** Keys for all spellings of this card; send back in `seen` to page past it. */
+  seen: string[];
+  sources: number;
+  lines: CareerLine[];
+}
 export interface CareerCards { cards: CareerCard[]; /** True when more unseen cards remain. */ more: boolean }
 
 interface Dates { from: string | null; to: string | null }
 /** One source saying one thing. */
-export interface Said extends Dates { source: string; identity: string; passage: string; link: string }
-interface Item extends Dates { id: number; read: string; change: Change; employer: string; name: string; print: string; said: Array<Said & { name: string; employer: string | null }> }
-interface Filed extends Dates { row: FactRow; confirmed: boolean; employer: string | null; said: Said[]; denied: Said[] }
-interface Slot extends Dates { kind: LineKind; fact: Filed | null; items: Item[]; unplaced: boolean }
-interface Line extends Slot { key: string; name: string; sources: Set<string>; denied: Said[]; employer: string }
-interface Group { key: string; employer: string; spellings: string[]; seen: string[]; sources: Set<string>; lines: Line[] }
+export interface LineWords extends Dates { source: string; identity: string; passage: string; link: string }
+type Words = LineWords;
+interface CertDetails extends CertificateIdentity { skills?: string[] }
+interface Item extends Dates {
+  id: number;
+  read: string;
+  change: Change;
+  employer: string | null;
+  name: string;
+  print: string;
+  said: Array<Words & { name: string; employer: string | null; issuer: string | null }>;
+  cert?: CertDetails;
+}
+interface TieItem {
+  id: number;
+  tie: Tie;
+  print: string;
+  said: Words[];
+}
+interface Filed extends Dates {
+  row: FactRow;
+  confirmed: boolean;
+  employer: string | null;
+  said: Words[];
+  denied: Words[];
+  cert?: CertDetails;
+}
+interface Slot extends Dates {
+  kind: CardFactKind;
+  fact: Filed | null;
+  items: Item[];
+  unplaced: boolean;
+  cert?: CertDetails;
+  /** Words from ties that brought this missing end along (no waiting fact suggestions of its own). */
+  brought?: Words[];
+  broughtName?: string;
+  /** True when a synthesized missing end was previously refused by the owner. */
+  refused?: boolean;
+}
+interface Line {
+  key: string;
+  kind: LineKind;
+  name: string;
+  fact: Filed | null;
+  items: Item[];
+  unplaced: boolean;
+  from: string | null;
+  to: string | null;
+  sources: Set<string>;
+  denied: Words[];
+  employer: string;
+  cert?: CertDetails;
+  brought?: Words[];
+  refused?: boolean;
+  /** Tie-only fields. */
+  tieItems?: TieItem[];
+  tieNearKind?: CareerNodeKind;
+  ownedSkillIds?: number[];
+  under?: string;
+  needs?: string[];
+  question?: string;
+  questions?: Question[];
+  /** Dates resolved by an answered `dates` question (never mutates cached slots). */
+  resolvedDates?: { from?: DateCount[]; to?: DateCount[] };
+  /** Stay node id chosen by an answered `which_stay` question for this tie. */
+  chosenStayId?: number;
+  /** Stable slot identity for tying target keys across end-saving requests. */
+  stableTarget?: string;
+}
+interface Group {
+  of: CardOf;
+  key: string;
+  employer: string;
+  spellings: string[];
+  seen: string[];
+  sources: Set<string>;
+  lines: Line[];
+}
 
-const hasTable = (db: DatabaseSync, table: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
-const isLineKind = (kind: string): kind is LineKind => (KINDS as readonly string[]).includes(kind);
+const isFactKind = (kind: string): kind is CardFactKind => (FACT_KINDS as readonly string[]).includes(kind);
+const isNearKind = (kind: string): kind is NearKind => NEAR_KINDS.has(kind);
 const memo = <K, V>(make: (key: K) => V): ((key: K) => V) => {
   const known = new Map<K, V>();
   return (key) => {
     if (!known.has(key)) known.set(key, make(key));
     return known.get(key)!;
   };
+};
+const push = <K, V>(lists: Map<K, V[]>, key: K, ...values: V[]): void => {
+  const list = lists.get(key);
+  if (list) for (const value of values) list.push(value);
+  else lists.set(key, values);
 };
 /** What is said most often, and of those the first in the alphabet. */
 const commonest = (words: Iterable<string>): string => {
@@ -74,159 +196,1192 @@ const commonest = (words: Iterable<string>): string => {
 /** Dates the wrong way round say nothing about which stay is meant. */
 const ordered = ({ from, to }: Dates): boolean => !from || !to || firstDay(from) <= lastDay(to);
 
-/**
- * Looks up sources and suggestions. What it read stays good between the lines of one answer: a
- * document's words never change, and a suggestion is known by all it holds. Whether a recording is
- * held can change between two lines, so that is never kept here: groupLines asks it every time.
- */
-function reader() {
-  const identities = new Map<string, string>(), items = new Map<number, Item>();
+type SourceKey = ReturnType<typeof sourceKeyOf>;
 
-  /** What tells one source from another: contents, not files (rt-25, rule 3). */
-  function identityOf(db: DatabaseSync, source: string): string {
-    const plain = source.split("#")[0]!;
-    let identity = identities.get(plain);
-    if (identity === undefined) identities.set(plain, identity = contentOf(db, plain));
-    return identity;
+function parseAttr(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
   }
-  function contentOf(db: DatabaseSync, source: string): string {
-    if (source === "linkedin" || source.startsWith("linkedin:")) return "linkedin";
-    const document = DOCUMENT.exec(source);
-    if (!document) {
-      const origin = originOf(db, { source, sourceKind: "document" });
-      return origin.from === "recording" ? (origin as { link: string }).link : source;
-    }
-    type Doc = { hash: string; text: string };
-    let row = db.prepare("SELECT hash, text FROM documents WHERE id = ?").get(Number(document[1])) as Doc | undefined;
-    if (!row) return source;
-    for (const seen = new Set<string>(); !seen.has(row.hash);) {
-      seen.add(row.hash);
-      const original = documentCopyOf(db, row.hash);
-      if (!original) break;
-      const file = db.prepare("SELECT hash, text FROM documents WHERE hash = ?").get(original) as Doc | undefined;
-      if (!file) return `document:${original}`;
-      row = file;
-    }
-    return LINKEDIN_TEXT.test(row.text) ? "linkedin" : documentSourceIdentity(db, row.hash, row.text) ?? `document:${row.hash}`;
-  }
-
-  /** A waiting suggestion as a card reads it, with what held recordings say still in it. */
-  function itemOf(db: DatabaseSync, row: SuggestionRow, change: Change, employer: string): Item {
-    const print = `${readOf(row)}\n${JSON.stringify(change)}`;
-    const known = items.get(row.id);
-    if (known?.print === print) return known;
-    const dates = (said: Change): Dates => { const read = normalizedDates(said); return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null }; };
-    const said = sourcesOf(row).map((source) => {
-      const own = source.change ?? change;
-      return { source: source.source, identity: identityOf(db, source.source), passage: source.passage, link: /^(?:sosia:|https?:)/.test(source.source) ? source.source : `sosia:suggestion/${row.id}`, name: own.name, employer: own.do === "fact" && own.kind !== "employer" ? own.employer ?? null : null, ...dates(own) };
-    });
-    const item: Item = { id: row.id, read: readOf(row), change, employer, name: change.name, print, said, ...dates(change) };
-    items.set(row.id, item);
-    return item;
-  }
-  return { identityOf, itemOf };
-}
-type Reader = ReturnType<typeof reader>;
-
-/** Everything that waits, as employers and their lines. */
-function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = factIdentities(db)): Group[] {
-  const steps = groupSteps(db, read, facts);
-  for (;;) { const step = steps.next(); if (step.done) return step.value; }
 }
 
-/** groupLines() in small steps, so a pass can let the app go on in between. What it read may have changed by the end: a pass asks again before it writes. */
-function* groupSteps(db: DatabaseSync, read: Reader, facts: FactIdentities): Generator<void, Group[]> {
-  const holds = sourceHolds(db);
-  const itemOf = (row: SuggestionRow, change: Change, employer: string): Item => { const item = read.itemOf(db, row, change, employer); return { ...item, said: item.said.filter((one) => holds(one.source) === null) }; };
-  const groupOf = memo((name: string) => { const key = careerNodeKey("employer", name); return facts.employerKeys.get(key) ?? key; });
-  /** One employer is one line, however it is spelled; any other line has its own name. */
-  const nameKey = (kind: LineKind, name: string, group: string): string => (kind === "employer" ? group : careerNodeKey(kind, name));
-
-  // What waits. A suggestion from a held recording is left out, words and count, as on Waiting.
-  const items = new Map<string, Map<string, Item[]>>(), denials = new Map<string, Said[]>();
-  const claims = new Map<string, Set<string>>();
-  for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]) {
-    yield;
-    const change = saidFreely(row, holds)?.change;
-    if (!change || !isLineKind(change.kind)) continue;
-    if (change.do === "evidence" && change.stance === "denies") {
-      const key = `${change.kind}|${nameKey(change.kind, change.name, groupOf(change.name))}`;
-      denials.set(key, [...(denials.get(key) ?? []), ...itemOf(row, change, change.name).said]);
-      continue;
-    }
-    const employer = change.kind === "employer" ? change.name : change.do === "fact" ? change.employer : undefined;
-    if (!employer || (change.do !== "fact" && change.do !== "evidence")) continue;
-    const item = itemOf(row, change, employer);
-    const group = groupOf(employer), line = `${change.kind}|${nameKey(change.kind, change.name, group)}`;
-    const lines = items.get(group) ?? new Map<string, Item[]>();
-    items.set(group, lines.set(line, [...(lines.get(line) ?? []), item]));
-    claims.set(line, (claims.get(line) ?? new Set()).add(group));
-  }
-
-  // What is on file: every fact that waits for a yes, and the ones a suggestion could be about.
-  const filed = filedFacts(db, facts, read, evidenceHolds(db, holds));
-  // One a pass took in has its answer, though not the owner's.
-  const answered = answeredByPass(db);
-  const open = (fact: FactRow): boolean => fact.confirmation_state !== "owner_confirmed" && !answered.has(fact.id);
-  const onFile = new Map<string, Map<string, Filed[]>>();
-  const put = (group: string, line: string, fact: Filed): void => {
-    const lines = onFile.get(group) ?? new Map<string, Filed[]>();
-    onFile.set(group, lines.set(line, [...(lines.get(line) ?? []), fact]));
+function certFromChange(change: FactChange): CertDetails {
+  const norm = normalizedDates(change) as FactChange;
+  return {
+    name: norm.name,
+    ...(norm.issuer ? { issuer: norm.issuer } : {}),
+    ...(norm.credentialId ? { credentialId: norm.credentialId } : {}),
+    ...(norm.from ? { from: norm.from } : {}),
+    ...(norm.to ? { to: norm.to } : {}),
+    ...(norm.skills?.length ? { skills: [...new Set(norm.skills)] } : {}),
   };
-  for (const [first] of facts.byId.values()) {
-    yield;
-    const { row } = first!;
-    if (row.invalidated_at || !isLineKind(row.kind)) continue;
-    const identity = facts.byId.get(row.id)![0]!.identity;
-    const group = row.kind === "employer" ? `node:${row.id}` : identity.employer;
-    if (group) {
-      const line = `${row.kind}|${nameKey(row.kind, row.name, group)}`;
-      if (open(row) || items.get(group)?.has(line)) put(group, line, filed(row));
+}
+
+function mergeCert(a: CertDetails, b: CertDetails): CertDetails {
+  const merged = exactCertificate(a, b) as CertDetails;
+  if (a.skills?.length || b.skills?.length) {
+    merged.skills = [...new Set([...(a.skills ?? []), ...(b.skills ?? [])])];
+  }
+  return merged;
+}
+
+/** A waiting fact/denial suggestion as a card reads it: what its free sources say. */
+function itemOf(sourceKey: SourceKey, row: SuggestionRow, { change, sources }: Said, employer: string | null): Item {
+  const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
+  const dates = (said: Change): Dates => {
+    const read = normalizedDates(said);
+    return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null };
+  };
+  const said = sources.map((source) => {
+    const own = source.change ?? change;
+    return {
+      source: source.source,
+      identity: sourceKey(source.source),
+      passage: source.passage,
+      link: /^(?:sosia:|https?:)/.test(source.source) ? source.source : `sosia:suggestion/${row.id}`,
+      name: own.name,
+      employer: own.do === "fact" && own.kind !== "employer" ? own.employer ?? null : null,
+      issuer: own.do === "fact" && own.kind === "certification" ? own.issuer ?? null : null,
+      ...dates(own),
+    };
+  });
+  const cert = change.do === "fact" && change.kind === "certification" ? certFromChange(change) : undefined;
+  return { id: row.id, read: readOf(row), change, employer, name: change.name, print, said, ...dates(change), ...(cert ? { cert } : {}) };
+}
+
+function tieItemOf(sourceKey: SourceKey, row: SuggestionRow, { change, sources }: Said): TieItem {
+  const tie = change as Tie;
+  const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
+  const said = sources.map((source) => ({
+    source: source.source,
+    identity: sourceKey(source.source),
+    passage: source.passage,
+    link: /^(?:sosia:|https?:)/.test(source.source) ? source.source : `sosia:suggestion/${row.id}`,
+    from: null,
+    to: null,
+  }));
+  return { id: row.id, tie, print, said };
+}
+
+interface WaitingFact { kind: CardFactKind; employer: string | null; item: Item }
+interface WaitingDenial { kind: CareerNodeKind; name: string; said: Words[] }
+interface WaitingNear { id: number; key: string }
+interface ReadWaiting {
+  facts: WaitingFact[];
+  ties: TieItem[];
+  denials: WaitingDenial[];
+  nearFacts: WaitingNear[];
+  liveById: Map<number, PreloadedLiveRow>;
+}
+/** What the lines of one name were made from, and the lines. */
+interface Made { items: readonly Item[]; denied: readonly Words[]; print: string; lines: Line[] }
+const NONE: readonly never[] = [];
+
+/** The waiting suggestions cards can hold. One from a held recording or paper is left out, words and count. */
+function readWaiting(db: DatabaseSync, sourceKey: SourceKey, holds: Holds): ReadWaiting {
+  const facts: WaitingFact[] = [];
+  const ties: TieItem[] = [];
+  const denials: WaitingDenial[] = [];
+  const nearRows: Array<{ row: SuggestionRow; key: string }> = [];
+  const tieNearKeys = new Set<string>();
+  const liveById = new Map<number, PreloadedLiveRow>();
+
+  for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]) {
+    let raw: { do?: unknown; kind?: unknown; name?: unknown; stance?: unknown };
+    try {
+      raw = JSON.parse(row.what) as { do?: unknown; kind?: unknown; name?: unknown; stance?: unknown };
+    } catch {
       continue;
     }
-    // No employer on file: it is this line only when one employer claims it and its details say so for certain.
-    const line = `${row.kind}|${identity.key}`, claimed = claims.get(line);
-    if (claimed?.size !== 1) continue;
-    const [only] = claimed as Set<string> & Iterable<string>;
-    if (items.get(only!)!.get(line)!.some((item) => factMatches(item.change, facts).sure.some((sure) => sure.id === row.id))) put(only!, line, filed(row));
+    const whatDo = raw.do;
+    const whatKind = typeof raw.kind === "string" ? raw.kind : "";
+    if (whatDo === "fact" && isNearKind(whatKind)) {
+      if (typeof raw.name === "string") nearRows.push({ row, key: nearFactKey(whatKind, raw.name) });
+      continue;
+    }
+    if (
+      whatDo !== "tie" &&
+      !(whatDo === "fact" && isFactKind(whatKind)) &&
+      !(whatDo === "evidence" && raw.stance === "denies")
+    ) {
+      continue;
+    }
+    const free = saidFreely(row, holds), change = free?.change;
+    if (!change) continue;
+    liveById.set(row.id, { row, said: free! });
+    if (change.do === "tie") {
+      ties.push(tieItemOf(sourceKey, row, free!));
+      if (isNearKind(change.kind)) tieNearKeys.add(nearFactKey(change.kind, change.name));
+      continue;
+    }
+    if (change.do === "evidence" && change.stance === "denies") {
+      const item = itemOf(sourceKey, row, free!, null);
+      denials.push({ kind: change.kind, name: change.name, said: item.said });
+      continue;
+    }
+    if (change.do === "fact" && isFactKind(change.kind)) {
+      const employer = change.kind === "employer" ? change.name : change.employer ?? null;
+      facts.push({ kind: change.kind, employer, item: itemOf(sourceKey, row, free!, employer) });
+    }
   }
 
-  const groups: Group[] = [];
-  for (const key of new Set([...items.keys(), ...onFile.keys()])) {
-    const said = items.get(key) ?? new Map<string, Item[]>(), known = onFile.get(key) ?? new Map<string, Filed[]>();
-    const node = key.startsWith("node:") ? facts.byId.get(Number(key.slice(5)))?.[0]?.row : undefined;
-    const spelled = [...said.values()].flat().flatMap((item) => item.said.map((one) => (item.change.kind === "employer" ? one.name : one.employer ?? item.employer)));
-    const storedAs = [...known.values()].flat().map((fact) => fact.employer).filter((name) => name !== null);
-    const employer = node && !node.invalidated_at ? node.name : commonest(spelled.length ? spelled : [...storedAs, ...(node ? [node.name] : [])]);
-    const aliases = node && !node.invalidated_at ? (JSON.parse(node.attributes) as { aliases?: unknown }).aliases : [];
-    const lines: Line[] = [];
-    for (const name of new Set([...said.keys(), ...known.keys()])) {
-      yield;
-      const kind = name.slice(0, name.indexOf("|")) as LineKind;
-      for (const slot of slotsOf(kind, said.get(name) ?? [], known.get(name) ?? [])) {
-        if (slot.items.length || (slot.fact && open(slot.fact.row))) lines.push(lineOf(slot, employer, denials.get(name) ?? []));
+  // Only inspect skill/concept/methodology fact suggestions whose kind+name is named by a waiting tie.
+  const nearFacts: WaitingNear[] = [];
+  if (tieNearKeys.size) {
+    for (const { row, key } of nearRows) {
+      if (!tieNearKeys.has(key)) continue;
+      const free = saidFreely(row, holds);
+      if (free) {
+        nearFacts.push({ id: row.id, key });
+        liveById.set(row.id, { row, said: free });
       }
     }
-    if (!lines.length) continue;
-    lines.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || b.sources.size - a.sources.size || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : 1));
-    const spellings = [...new Set([employer, ...spelled, ...(Array.isArray(aliases) ? aliases.filter((alias): alias is string => typeof alias === "string") : [])])];
-    const seen = [...new Set(spellings.map((spelling) => careerNodeKey("employer", spelling)))];
-    groups.push({ key, employer, spellings, seen, lines, sources: new Set(lines.flatMap((line) => [...line.sources])) });
   }
-  return groups.sort((a, b) => b.sources.size - a.sources.size || (a.key < b.key ? -1 : 1));
+  return { facts, ties, denials, nearFacts, liveById };
+}
+
+/** Reads live, visible client -> employer associations from graph edges (`client_of`, and `project`/`role -> client` `part_of`). */
+function liveClientEmployers(
+  db: DatabaseSync,
+  facts: FactIdentities,
+  shows: (edgeId: number) => boolean,
+  states: (piece: Piece) => Stated,
+): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  const add = (clientKey: string, empGroup: string): void => {
+    const list = found.get(clientKey);
+    if (!list) found.set(clientKey, [empGroup]);
+    else if (!list.includes(empGroup)) list.push(empGroup);
+  };
+  const nodeVisible = (nodeId: number): boolean => {
+    const s = states({ nodeId }).state;
+    return s !== "held" && s !== "denied";
+  };
+
+  const clientOfRows = db
+    .prepare(
+      `SELECT e.id AS edge_id, c.id AS client_id, c.name AS client_name, e.to_id AS emp_id
+       FROM career_edges e
+       JOIN career_nodes c ON c.id = e.from_id
+       JOIN career_nodes emp ON emp.id = e.to_id
+       WHERE e.relation = 'client_of'
+         AND e.invalidated_at IS NULL
+         AND c.kind = 'client' AND c.invalidated_at IS NULL
+         AND emp.kind = 'employer' AND emp.invalidated_at IS NULL
+       ORDER BY e.id`,
+    )
+    .all() as Array<{ edge_id: number; client_id: number; client_name: string; emp_id: number }>;
+  for (const row of clientOfRows) {
+    if (!shows(Number(row.edge_id))) continue;
+    if (!nodeVisible(Number(row.client_id)) || !nodeVisible(Number(row.emp_id))) continue;
+    add(careerNodeKey("client", row.client_name), `node:${row.emp_id}`);
+  }
+
+  const projClientRows = db
+    .prepare(
+      `SELECT e.id AS edge_id, e.from_id AS proj_id, c.id AS client_id, c.name AS client_name
+       FROM career_edges e
+       JOIN career_nodes p ON p.id = e.from_id
+       JOIN career_nodes c ON c.id = e.to_id
+       WHERE e.relation = 'part_of'
+         AND e.invalidated_at IS NULL
+         AND p.kind IN ('project', 'role') AND p.invalidated_at IS NULL
+         AND c.kind = 'client' AND c.invalidated_at IS NULL
+       ORDER BY e.id`,
+    )
+    .all() as Array<{ edge_id: number; proj_id: number; client_id: number; client_name: string }>;
+  for (const row of projClientRows) {
+    if (!shows(Number(row.edge_id))) continue;
+    if (!nodeVisible(Number(row.proj_id)) || !nodeVisible(Number(row.client_id))) continue;
+    for (const entry of facts.byId.get(Number(row.proj_id)) ?? []) {
+      const emp = entry.identity.employer;
+      if (!emp) continue;
+      if (emp.startsWith("node:") && !nodeVisible(Number(emp.slice(5)))) continue;
+      add(careerNodeKey("client", row.client_name), emp);
+    }
+  }
+  return found;
+}
+
+/**
+ * Everything that waits, as employer cards, certificate giver cards, and "No employer named".
+ * Read once for a card or an answer; `settle` corrects it after a line was answered, so many lines cost one reading.
+ */
+export function groupLines(db: DatabaseSync) {
+  const sourceKey = sourceKeyOf(db);
+  const holds = sourceHolds(db), waiting = readWaiting(db, sourceKey, holds);
+  const keyOf = memo((kind: CareerNodeKind) => memo((name: string) => (kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name))));
+  const made = new Map<string, Made>();
+  const builtGroups = new Map<string, { sig: string; group: Group }>();
+  const itemsRev = new Map<string, number>();
+  const answered = new Set<number>();
+  let qCtx: QuestionContext = buildQuestionContext(db, { holds, sourceKey, liveById: waiting.liveById, gone: answered });
+  let states = qCtx.states, shows = qCtx.shows;
+  let facts = qCtx.facts, groups: Group[] = [];
+  let foldedEmployers = new Map<string, { target: string; preferredName?: string }>();
+  const refreshFolded = (): void => {
+    foldedEmployers = new Map();
+    for (const cluster of qCtx.spellingClusters) {
+      const primary = answeredClusterPrimary(cluster);
+      if (!primary) continue;
+      const ans = cluster.answered!;
+      const chosenOpt = ans.answer!.startsWith("s")
+        ? cluster.options.find((o) => o.suggestionIds.includes(Number(ans.answer!.slice(1))))
+        : ans.answer!.startsWith("node:")
+          ? cluster.options.find((o) => o.nodeId === Number(ans.answer!.slice(5)))
+          : undefined;
+      const target = primary.nodeId !== null ? `node:${primary.nodeId}` : primary.key;
+      const preferredName = chosenOpt?.label;
+      for (const opt of cluster.options) {
+        const gKey = opt.nodeId !== null ? `node:${opt.nodeId}` : opt.key;
+        if (gKey !== target || preferredName) {
+          foldedEmployers.set(gKey, { target, ...(preferredName ? { preferredName } : {}) });
+        }
+      }
+    }
+  };
+  refreshFolded();
+  const groupOf = (name: string): string => {
+    const key = keyOf("employer")(name);
+    const resolved = facts.employerKeys.get(key) ?? key;
+    return foldedEmployers.get(resolved)?.target ?? resolved;
+  };
+  const giverOf = (issuer: string): string => `giver:${certificateNameKey(issuer)}`;
+  /** One employer is one line, however it is spelled; any other line has its own name. */
+  const nameKey = (kind: CareerNodeKind, name: string, group: string): string => (kind === "employer" ? group : keyOf(kind)(name));
+
+  /** By card group and then by line, each oldest first. */
+  let items: Map<string, Map<string, Item[]>>;
+  let denials: Map<string, Words[]>;
+  let claims: Map<string, Set<string>>;
+  let activeTies: Map<string, TieItem[]>;
+  let activeNearFacts: Map<string, number[]>;
+  let groupOfType: Map<string, CardOf>;
+  let groupSpellings: Map<string, string[]>;
+
+  function sort(gone: ReadonlySet<number>): void {
+    items = new Map();
+    denials = new Map();
+    claims = new Map();
+    activeTies = new Map();
+    activeNearFacts = new Map();
+    groupOfType = new Map();
+    groupSpellings = new Map();
+
+    const noteGroup = (group: string, of: CardOf, spelling?: string): void => {
+      if (!groupOfType.has(group)) groupOfType.set(group, of);
+      if (spelling) push(groupSpellings, group, spelling);
+    };
+
+    const liveTies = waiting.ties.filter((tie) => !gone.has(tie.id));
+    const liveFacts = waiting.facts.filter((fact) => !gone.has(fact.item.id));
+
+    for (const denial of waiting.denials) {
+      if (denial.kind === "employer") {
+        // Denial of an employer matches by its resolved employer key.
+        const empGroup = groupOf(denial.name);
+        push(denials, `employer|${empGroup}`, ...denial.said);
+      } else {
+        push(denials, `${denial.kind}|${keyOf(denial.kind)(denial.name)}`, ...denial.said);
+      }
+    }
+
+    // Build maps for resolving missing employers/issuers on clients, certs, and ties.
+    const scopedEmployers = new Map<string, Set<string>>();
+    const noteScoped = (kind: CareerNodeKind, name: string, empGroup: string): void => {
+      const k = `${kind}|${keyOf(kind)(name)}`;
+      let set = scopedEmployers.get(k);
+      if (!set) { set = new Set(); scopedEmployers.set(k, set); }
+      set.add(empGroup);
+    };
+    const certIssuers = new Map<string, Set<string>>();
+    const noteCertIssuer = (name: string, issuer: string): void => {
+      const k = certificateNameKey(name);
+      let set = certIssuers.get(k);
+      if (!set) { set = new Set(); certIssuers.set(k, set); }
+      set.add(giverOf(issuer));
+      noteGroup(giverOf(issuer), "giver", issuer);
+    };
+    for (const [first] of facts.byId.values()) {
+      const { row, identity } = first!;
+      if (row.invalidated_at) continue;
+      if (SCOPED_FACT_KINDS.has(row.kind) && identity.employer) noteScoped(row.kind, row.name, identity.employer);
+      if (row.kind === "certification") {
+        const issuer = parseAttr(row.attributes).issuer;
+        if (typeof issuer === "string" && issuer.trim()) noteCertIssuer(row.name, issuer.trim());
+      }
+    }
+    for (const fact of liveFacts) {
+      if (SCOPED_FACT_KINDS.has(fact.kind) && fact.employer) {
+        const empGroup = groupOf(fact.employer);
+        noteScoped(fact.kind, fact.item.name, empGroup);
+        noteGroup(empGroup, "employer", fact.employer);
+      }
+      if (fact.kind === "certification" && fact.item.cert?.issuer) {
+        noteCertIssuer(fact.item.name, fact.item.cert.issuer);
+      }
+    }
+
+    const clientEmployers = liveClientEmployers(db, facts, shows, states);
+    const addClientEmployer = (clientName: string, empGroup: string, empSpelling?: string): void => {
+      const k = keyOf("client")(clientName);
+      const list = clientEmployers.get(k);
+      if (!list) clientEmployers.set(k, [empGroup]);
+      else if (!list.includes(empGroup)) list.push(empGroup);
+      noteGroup(empGroup, "employer", empSpelling);
+    };
+    for (const fact of liveFacts) {
+      if (fact.kind === "client" && fact.employer) addClientEmployer(fact.item.name, groupOf(fact.employer), fact.employer);
+    }
+    for (const tieItem of liveTies) {
+      const { tie } = tieItem;
+      if (tie.kind === "client" && tie.to.kind === "employer") {
+        addClientEmployer(tie.name, groupOf(tie.to.name), tie.to.name);
+      } else if (tie.kind === "project" && tie.to.kind === "client") {
+        if (tie.employer) {
+          addClientEmployer(tie.to.name, groupOf(tie.employer), tie.employer);
+        } else {
+          const emps = scopedEmployers.get(`project|${keyOf("project")(tie.name)}`);
+          if (emps?.size === 1) addClientEmployer(tie.to.name, [...emps][0]!);
+        }
+      } else if (tie.to.kind === "client" && tie.to.employer) {
+        addClientEmployer(tie.to.name, groupOf(tie.to.employer), tie.to.employer);
+      } else if (tie.to.kind === "certification" && tie.to.issuer) {
+        noteCertIssuer(tie.to.name, tie.to.issuer);
+      }
+    }
+
+    const uniqueScoped = (kind: CareerNodeKind, name: string): string | null => {
+      const emps = scopedEmployers.get(`${kind}|${keyOf(kind)(name)}`);
+      return emps?.size === 1 ? [...emps][0]! : null;
+    };
+    const uniqueIssuer = (name: string): string | null => {
+      const issuers = certIssuers.get(certificateNameKey(name));
+      return issuers?.size === 1 ? [...issuers][0]! : null;
+    };
+
+    // Place waiting facts into their card group.
+    for (const fact of liveFacts) {
+      let group: string;
+      if (fact.kind === "employer") {
+        group = groupOf(fact.item.name);
+        noteGroup(group, "employer", fact.item.name);
+      } else if (fact.kind === "certification") {
+        const issuer = fact.item.cert?.issuer;
+        if (issuer) {
+          group = giverOf(issuer);
+          noteGroup(group, "giver", issuer);
+        } else {
+          group = uniqueIssuer(fact.item.name) ?? NONE_GROUP;
+          noteGroup(group, group === NONE_GROUP ? "none" : "giver");
+        }
+      } else if (fact.kind === "client") {
+        const emps = clientEmployers.get(keyOf("client")(fact.item.name));
+        if (fact.employer) {
+          group = groupOf(fact.employer);
+          noteGroup(group, "employer", fact.employer);
+        } else if (emps?.length) {
+          group = emps[0]!;
+          noteGroup(group, "employer");
+        } else {
+          group = NONE_GROUP;
+          noteGroup(NONE_GROUP, "none");
+        }
+      } else if (fact.employer) {
+        group = groupOf(fact.employer);
+        noteGroup(group, "employer", fact.employer);
+      } else {
+        group = NONE_GROUP;
+        noteGroup(NONE_GROUP, "none");
+      }
+      const line = `${fact.kind}|${nameKey(fact.kind, fact.item.name, group)}`;
+      if (!items.has(group)) items.set(group, new Map());
+      push(items.get(group)!, line, fact.item);
+      if (groupOfType.get(group) === "employer") {
+        if (!claims.has(line)) claims.set(line, new Set());
+        claims.get(line)!.add(group);
+      }
+    }
+
+    // Place waiting ties into their card group.
+    const liveTieNearKeys = new Set<string>();
+    for (const tieItem of liveTies) {
+      const { tie } = tieItem;
+      if (isNearKind(tie.kind)) liveTieNearKeys.add(nearFactKey(tie.kind, tie.name));
+      let group: string;
+      if (tie.to.kind === "employer") {
+        group = groupOf(tie.to.name);
+        noteGroup(group, "employer", tie.to.name);
+      } else if (tie.to.kind === "certification") {
+        if (tie.to.issuer) {
+          group = giverOf(tie.to.issuer);
+          noteGroup(group, "giver", tie.to.issuer);
+        } else {
+          group = uniqueIssuer(tie.to.name) ?? NONE_GROUP;
+          noteGroup(group, group === NONE_GROUP ? "none" : "giver");
+        }
+      } else if (tie.to.kind === "client") {
+        if (tie.kind === "project" && tie.employer) {
+          group = groupOf(tie.employer);
+          noteGroup(group, "employer", tie.employer);
+        } else if (tie.to.employer) {
+          group = groupOf(tie.to.employer);
+          noteGroup(group, "employer", tie.to.employer);
+        } else {
+          const fromProject = tie.kind === "project" ? uniqueScoped("project", tie.name) : null;
+          const fromClient = clientEmployers.get(keyOf("client")(tie.to.name))?.[0] ?? null;
+          group = fromProject ?? fromClient ?? NONE_GROUP;
+          noteGroup(group, group === NONE_GROUP ? "none" : "employer");
+        }
+      } else if (tie.to.employer) {
+        group = groupOf(tie.to.employer);
+        noteGroup(group, "employer", tie.to.employer);
+      } else {
+        const inferred = uniqueScoped(tie.to.kind, tie.to.name);
+        group = inferred ?? NONE_GROUP;
+        noteGroup(group, group === NONE_GROUP ? "none" : "employer");
+      }
+      push(activeTies, group, tieItem);
+    }
+
+    for (const near of waiting.nearFacts) {
+      if (gone.has(near.id) || !liveTieNearKeys.has(near.key)) continue;
+      push(activeNearFacts, near.key, near.id);
+    }
+  }
+
+  function arrange(): void {
+    const filed = filedFacts(db, facts, sourceKey, evidenceHolds(db, holds));
+    const onFile = new Map<string, Map<string, Filed[]>>();
+    const put = (group: string, line: string, fact: Filed): void => {
+      if (!onFile.has(group)) onFile.set(group, new Map());
+      push(onFile.get(group)!, line, fact);
+    };
+
+    // Which confirmed facts on file are needed as tie parents or tie ends on each card.
+    const tieTargets = new Map<string, Set<string>>();
+    const needTarget = (group: string, line: string): void => {
+      let set = tieTargets.get(group);
+      if (!set) { set = new Set(); tieTargets.set(group, set); }
+      set.add(line);
+    };
+    for (const [group, ties] of activeTies) {
+      for (const { tie } of ties) {
+        needTarget(group, `${tie.to.kind}|${nameKey(tie.to.kind, tie.to.name, group)}`);
+        if (isFactKind(tie.kind)) needTarget(group, `${tie.kind}|${nameKey(tie.kind, tie.name, group)}`);
+      }
+    }
+
+    const clientEmployers = liveClientEmployers(db, facts, shows, states);
+    for (const [group, ties] of activeTies) {
+      if (groupOfType.get(group) !== "employer") continue;
+      for (const { tie } of ties) {
+        if (tie.to.kind === "client") {
+          const k = keyOf("client")(tie.to.name);
+          const list = clientEmployers.get(k);
+          if (!list) clientEmployers.set(k, [group]);
+          else if (!list.includes(group)) list.push(group);
+        }
+      }
+    }
+
+    const openFact = (row: FactRow): boolean => row.confirmation_state !== "owner_confirmed" && states({ nodeId: row.id }).state !== "taken_in";
+    for (const [first] of facts.byId.values()) {
+      const { row, identity } = first!;
+      if (row.invalidated_at || !isFactKind(row.kind)) continue;
+      if (row.kind === "employer") {
+        const group = `node:${row.id}`;
+        const line = `employer|${group}`;
+        if (openFact(row) || items.get(group)?.has(line) || tieTargets.get(group)?.has(line)) {
+          if (!groupOfType.has(group)) groupOfType.set(group, "employer");
+          put(group, line, filed(row));
+        }
+        continue;
+      }
+      if (row.kind === "certification") {
+        const attr = parseAttr(row.attributes);
+        const issuer = typeof attr.issuer === "string" && attr.issuer.trim() ? attr.issuer.trim() : null;
+        const line = `certification|${certificateNameKey(row.name)}`;
+        if (issuer) {
+          const group = giverOf(issuer);
+          if (openFact(row) || items.get(group)?.has(line) || tieTargets.get(group)?.has(line)) {
+            if (!groupOfType.has(group)) groupOfType.set(group, "giver");
+            push(groupSpellings, group, issuer);
+            put(group, line, filed(row));
+          }
+        } else {
+          // An issuer-less certificate on file can match ties on giver cards via sameCertificate.
+          const matchedGroups: string[] = [];
+          for (const group of new Set([...items.keys(), ...tieTargets.keys()])) {
+            if (group !== NONE_GROUP && !group.startsWith("giver:")) continue;
+            if (items.get(group)?.has(line) || tieTargets.get(group)?.has(line)) matchedGroups.push(group);
+          }
+          if (!openFact(row)) {
+            if (matchedGroups.length) {
+              const filedRow = filed(row);
+              for (const group of matchedGroups) {
+                if (!groupOfType.has(group)) groupOfType.set(group, group === NONE_GROUP ? "none" : "giver");
+                put(group, line, filedRow);
+              }
+            }
+          } else {
+            const target = matchedGroups.length === 1 ? matchedGroups[0]! : NONE_GROUP;
+            if (!groupOfType.has(target)) groupOfType.set(target, target === NONE_GROUP ? "none" : "giver");
+            put(target, line, filed(row));
+          }
+        }
+        continue;
+      }
+      if (row.kind === "client") {
+        const k = keyOf("client")(row.name);
+        const line = `client|${k}`;
+        const empGroups = clientEmployers.get(k) ?? [];
+        const targets = empGroups.length ? empGroups : [NONE_GROUP];
+        for (const group of targets) {
+          const needed = items.get(group)?.has(line) || tieTargets.get(group)?.has(line);
+          if (needed || (openFact(row) && group === targets[0])) {
+            if (!groupOfType.has(group)) groupOfType.set(group, group === NONE_GROUP ? "none" : "employer");
+            put(group, line, filed(row));
+          }
+        }
+        continue;
+      }
+      const group = identity.employer;
+      if (group) {
+        const line = `${row.kind}|${nameKey(row.kind, row.name, group)}`;
+        if (openFact(row) || items.get(group)?.has(line) || tieTargets.get(group)?.has(line)) {
+          if (!groupOfType.has(group)) groupOfType.set(group, "employer");
+          put(group, line, filed(row));
+        }
+        continue;
+      }
+      // No employer on file: if claimed by a single employer, place there; else if unconfirmed or referenced on NONE_GROUP, place on NONE_GROUP.
+      const line = `${row.kind}|${identity.key}`, claimed = claims.get(line);
+      if (claimed?.size === 1) {
+        const [only] = claimed as Set<string> & Iterable<string>;
+        if (items.get(only!)!.get(line)!.some((item) => factMatches(item.change, facts).sure.some((sure) => sure.id === row.id))) {
+          put(only!, line, filed(row));
+          continue;
+        }
+      }
+      if (openFact(row) || items.get(NONE_GROUP)?.has(line) || tieTargets.get(NONE_GROUP)?.has(line)) {
+        if (!groupOfType.has(NONE_GROUP)) groupOfType.set(NONE_GROUP, "none");
+        put(NONE_GROUP, line, filed(row));
+      }
+    }
+
+    groups = [];
+    let cachedRefusals: ReturnType<typeof refusalIndex> | undefined;
+    const getRefusals = (): ReturnType<typeof refusalIndex> => (cachedRefusals ??= refusalIndex(db, facts));
+    const canReuseGroups = activeTies.size === 0;
+    const clusterSig = qCtx.spellingClusters.length
+      ? qCtx.spellingClusters.map((c) => `${c.question}:${c.answered?.state ?? ""}:${c.suggestionIds.join(",")}`).join(";")
+      : "";
+    const denialSig = qCtx.waitingDenials.length ? qCtx.waitingDenials.map((d) => d.id).join(",") : "";
+    const allGroupKeys = new Set([...items.keys(), ...onFile.keys(), ...activeTies.keys()]);
+    for (const key of allGroupKeys) {
+      const of: CardOf = key === NONE_GROUP ? "none" : key.startsWith("giver:") ? "giver" : groupOfType.get(key) ?? "employer";
+      const said = items.get(key) ?? new Map<string, Item[]>();
+      const known = onFile.get(key) ?? new Map<string, Filed[]>();
+      const ties = activeTies.get(key) ?? NONE;
+      const node = of === "employer" && key.startsWith("node:") ? facts.byId.get(Number(key.slice(5)))?.[0]?.row : undefined;
+      let groupSig = "";
+      if (canReuseGroups) {
+        const knownSig = known.size
+          ? [...known.entries()]
+              .map(([k, fs]) => `${k}:${fs.map((f) => `${f.row.id},${f.row.name},${f.from ?? ""},${f.to ?? ""},${f.confirmed ? 1 : 0},${f.said.length},${f.denied.length}`).join(";")}`)
+              .join("|")
+          : "";
+        const nodeSig = node && !node.invalidated_at ? `${node.id}:${node.name}:${node.confirmation_state}:${node.attributes}` : "";
+        const fold = foldedEmployers.get(key);
+        groupSig = `${of}|${itemsRev.get(key) ?? 0}|${knownSig}|${nodeSig}|${fold?.target ?? ""}:${fold?.preferredName ?? ""}|${clusterSig}|${denialSig}`;
+        const cached = builtGroups.get(key);
+        if (cached && cached.sig === groupSig) {
+          groups.push(cached.group);
+          continue;
+        }
+      }
+
+      let employer: string;
+      let spellings: string[];
+      let seen: string[];
+      if (of === "none") {
+        employer = NO_EMPLOYER_NAME;
+        spellings = [NO_EMPLOYER_NAME];
+        seen = [NONE_GROUP];
+      } else if (of === "giver") {
+        const spelled = [
+          ...[...said.values()].flat().flatMap((item) => item.said.map((one) => one.issuer).filter((s): s is string => !!s)),
+          ...ties.map((t) => t.tie.to.issuer).filter((s): s is string => !!s),
+          ...(groupSpellings.get(key) ?? []),
+        ];
+        employer = commonest(spelled);
+        spellings = [...new Set([employer, ...spelled])];
+        seen = [...new Set(spellings.map((spelling) => giverOf(spelling)))];
+      } else {
+        const spelled = [
+          ...[...said.values()].flat().flatMap((item) =>
+            item.said.map((one) => (item.change.kind === "employer" ? one.name : one.employer ?? item.employer)).filter((s): s is string => !!s),
+          ),
+          ...ties.flatMap((t) => [t.tie.to.kind === "employer" ? t.tie.to.name : t.tie.to.employer, t.tie.employer].filter((s): s is string => !!s)),
+          ...(groupSpellings.get(key) ?? []),
+        ];
+        const storedAs = [...known.values()].flat().map((fact) => fact.employer).filter((name): name is string => name !== null);
+        const foldedPref = foldedEmployers.get(key)?.preferredName;
+        employer = node && !node.invalidated_at ? node.name : foldedPref ?? commonest(spelled.length ? spelled : [...storedAs, ...(node ? [node.name] : [])]);
+        const aliases = node && !node.invalidated_at ? (JSON.parse(node.attributes) as { aliases?: unknown }).aliases : [];
+        spellings = [...new Set([employer, ...spelled, ...(Array.isArray(aliases) ? aliases.filter((alias): alias is string => typeof alias === "string") : [])])];
+        seen = [...new Set(spellings.map((spelling) => careerNodeKey("employer", spelling)))];
+      }
+
+      const cardStableKey = of === "employer" ? careerNodeKey("employer", employer) : key;
+      const rawFactLines: Line[] = [];
+      const confirmedContext = new Map<string, Line[]>();
+      for (const name of new Set([...said.keys(), ...known.keys()])) {
+        const built = linesOf(`${key} ${name}`, name, employer, said.get(name) ?? NONE, known.get(name) ?? NONE, tieTargets.get(key)?.has(name) ?? false);
+        for (const line of built) {
+          if ((line.fact?.confirmed || (line.fact && states({ nodeId: line.fact.row.id }).state === "taken_in")) && line.items.length === 0) push(confirmedContext, name, line);
+          else rawFactLines.push(line);
+        }
+      }
+
+      // Group role titles of one stay on this employer card using titleRelation (D84), respecting answered "two".
+      const empScopeKey = of === "employer" ? canonicalEmployerScopeKey(employer, qCtx) : "";
+      const mergedFactLines = of === "employer" ? mergeRoleStays(rawFactLines, empScopeKey, employer, qCtx.answers) : rawFactLines;
+      const factLines = mergedFactLines.map((line) => finalizeLineWithQuestions(db, line, empScopeKey, qCtx));
+
+      const { extraEnds: rawExtraEnds, tieLines: rawTieLines, usedContextKeys } = ties.length
+        ? buildTiesForCard(db, of, key, cardStableKey, employer, node && !node.invalidated_at ? node : undefined, factLines, confirmedContext, ties, denials, keyOf, getRefusals, qCtx)
+        : { extraEnds: NONE as readonly Line[], tieLines: NONE as readonly Line[], usedContextKeys: new Set<string>() };
+
+      const extraEnds = rawExtraEnds.map((line) => finalizeLineWithQuestions(db, line, empScopeKey, qCtx));
+      const tieLines = rawTieLines.map((line) => finalizeLineWithQuestions(db, line, empScopeKey, qCtx));
+      const keptContext = [...confirmedContext.values()].flat().filter((line) => usedContextKeys.has(line.key));
+      const lines = [...factLines, ...keptContext, ...extraEnds, ...tieLines];
+      if (!lines.length) continue;
+      lines.sort(
+        (a, b) =>
+          KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) ||
+          b.sources.size - a.sources.size ||
+          (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : 1),
+      );
+      const builtGroup: Group = { of, key, employer, spellings, seen, lines, sources: new Set(lines.flatMap((line) => [...line.sources])) };
+      if (canReuseGroups) builtGroups.set(key, { sig: groupSig, group: builtGroup });
+      groups.push(builtGroup);
+    }
+
+    // Attach each waiting skill/concept/methodology fact suggestion to one deterministic tie line naming it.
+    // Register every tieItem's spelling so punctuation/hyphen variants grouped into one tie line never drop a waiting skill.
+    if (activeNearFacts.size && activeTies.size) {
+      const firstTieByNear = new Map<string, { tieId: number; line: Line }>();
+      for (const group of groups) {
+        for (const line of group.lines) {
+          if (line.kind !== "tie" || !line.tieNearKind || !isNearKind(line.tieNearKind) || !line.tieItems?.length) continue;
+          const tieId = line.tieItems[0]!.id;
+          for (const tieItem of line.tieItems) {
+            const k = nearFactKey(line.tieNearKind, tieItem.tie.name);
+            if (!activeNearFacts.has(k)) continue;
+            const cur = firstTieByNear.get(k);
+            if (!cur || tieId < cur.tieId) firstTieByNear.set(k, { tieId, line });
+          }
+        }
+      }
+      for (const [k, ids] of activeNearFacts) {
+        const owner = firstTieByNear.get(k);
+        if (!owner) continue;
+        const existing = owner.line.ownedSkillIds;
+        if (!existing) owner.line.ownedSkillIds = [...ids];
+        else {
+          for (const id of ids) if (!existing.includes(id)) existing.push(id);
+        }
+      }
+    }
+
+    groups.sort(
+      (a, b) =>
+        b.sources.size - a.sources.size ||
+        Number(a.of === "none") - Number(b.of === "none") ||
+        (a.key < b.key ? -1 : 1),
+    );
+  }
+
+  /** The lines of one name on one card: those made before when nothing they are made from is different. */
+  function linesOf(at: string, name: string, employer: string, said: readonly Item[], known: readonly Filed[], keepConfirmed: boolean): Line[] {
+    const denied = denials.get(name) ?? NONE, print = JSON.stringify([employer, known, keepConfirmed]), before = made.get(at);
+    if (before && before.items === said && before.denied === denied && before.print === print) return before.lines;
+    const kind = name.slice(0, name.indexOf("|")) as CardFactKind;
+    const lines = slotsOf(kind, said, known)
+      .filter((slot) => slot.items.length || (slot.fact && ((!slot.fact.confirmed && states({ nodeId: slot.fact.row.id }).state !== "taken_in") || keepConfirmed)))
+      .map((slot) => lineOf(slot, employer, denied));
+    made.set(at, { items: said, denied, print, lines });
+    return lines;
+  }
+
+  sort(answered);
+  arrange();
+  return {
+    get facts() { return facts; },
+    get groups() { return groups; },
+    /** After the answer to one or more lines of `group` was stored: their suggestions wait no more, and the facts are read again. */
+    settle(group: string, ids: readonly number[]): void {
+      for (const id of ids) {
+        answered.add(id);
+        qCtx.liveById.delete(id);
+        qCtx.liveSuggestionCache.delete(id);
+      }
+      const beforeFacts = facts;
+      const before = facts.employerKeys;
+      states = statesFor(db, holds);
+      shows = edgesShown(db, "owner", undefined, states);
+      facts = factIdentities(db, shows);
+      const employerKeysChanged = before.size !== facts.employerKeys.size || [...before].some(([key, node]) => facts.employerKeys.get(key) !== node);
+      const clusterNodeChanged =
+        qCtx.spellingClusters.length > 0 &&
+        qCtx.spellingClusters.some((c) =>
+          c.options.some((o) => {
+            if (o.nodeId === null) return false;
+            const prev = beforeFacts.byId.get(o.nodeId)?.[0]?.row;
+            const curr = facts.byId.get(o.nodeId)?.[0]?.row;
+            return (
+              prev?.confirmation_state !== curr?.confirmation_state ||
+              prev?.name !== curr?.name ||
+              prev?.invalidated_at !== curr?.invalidated_at
+            );
+          }),
+        );
+      qCtx.states = states;
+      qCtx.shows = shows;
+      qCtx.facts = facts;
+      if (qCtx.waitingDenials.length) {
+        qCtx.waitingDenials = qCtx.waitingDenials
+          .filter((d) => !answered.has(d.id))
+          .map((d) =>
+            employerKeysChanged && d.kind === "employer"
+              ? { ...d, employerGroup: facts.employerKeys.get(d.nameKey) ?? d.nameKey }
+              : d,
+          );
+      }
+      const clusterTouched =
+        employerKeysChanged ||
+        clusterNodeChanged ||
+        (qCtx.spellingClusters.length > 0 && ids.length > 0 && qCtx.spellingClusters.some((c) => c.suggestionIds.some((id) => ids.includes(id))));
+      if (clusterTouched) {
+        qCtx.spellingClusters = findEmployerSpellingClusters(db, holds, qCtx.evHolds, qCtx.aside, qCtx.nameOf, facts, qCtx.answers, qCtx.liveById, qCtx.evidenceStmt);
+      }
+      refreshFolded();
+      const hasTies = waiting.ties.length > 0;
+      // An employer was made, renamed or let go, or ties are present: re-sort from the in-memory waiting set.
+      if (hasTies || employerKeysChanged || clusterNodeChanged) {
+        builtGroups.clear();
+        sort(answered);
+      } else if (ids.length) {
+        const lines = items.get(group);
+        if (lines) {
+          for (const [line, all] of lines) {
+            const left = all.filter((item) => !answered.has(item.id));
+            if (left.length === all.length) continue;
+            if (left.length) { lines.set(line, left); continue; }
+            lines.delete(line);
+            claims.get(line)?.delete(group);
+          }
+          // In the order a new reading finds them: by the oldest suggestion of each.
+          if (lines.size) items.set(group, new Map([...lines].sort(([, a], [, b]) => a[0]!.id - b[0]!.id)));
+          else items.delete(group);
+          itemsRev.set(group, (itemsRev.get(group) ?? 0) + 1);
+          builtGroups.delete(group);
+        }
+      }
+      arrange();
+    },
+  };
+}
+type Grouped = ReturnType<typeof groupLines>;
+
+/**
+ * Places waiting ties on a card: groups by stay (D82), synthesizes missing ends as lines of their own (D38),
+ * computes `under` and ends-first `needs`, and builds stable tie line keys.
+ */
+function buildTiesForCard(
+  db: DatabaseSync,
+  of: CardOf,
+  groupKey: string,
+  cardStableKey: string,
+  employer: string,
+  employerNode: FactRow | undefined,
+  factLines: readonly Line[],
+  confirmedContext: ReadonlyMap<string, Line[]>,
+  ties: readonly TieItem[],
+  denials: ReadonlyMap<string, Words[]>,
+  keyOf: (kind: CareerNodeKind) => (name: string) => string,
+  getRefusals: () => ReturnType<typeof refusalIndex>,
+  qCtx: QuestionContext,
+): { extraEnds: Line[]; tieLines: Line[]; usedContextKeys: Set<string> } {
+  const usedContextKeys = new Set<string>();
+  const allFactLines = [...factLines, ...[...confirmedContext.values()].flat()];
+
+  // Track synthesized missing ends so multiple ties needing the same missing end share ONE synthesized line.
+  interface SynthEnd {
+    kind: CardFactKind;
+    name: string;
+    from: string | null;
+    cert?: CertDetails;
+    words: Words[];
+    line?: Line;
+  }
+  const synthEnds: SynthEnd[] = [];
+
+  const certOfLine = (line: Line): CertDetails => line.cert ?? { name: line.name, ...(line.from ? { from: line.from } : {}), ...(line.to ? { to: line.to } : {}) };
+  const roleMatchesStart = (line: Line, start: string): boolean => {
+    const starts = [line.fact?.from, line.from, ...line.items.map((item) => item.from)].filter((d): d is string => !!d);
+    if (starts.length) return starts.some((d) => startsMeet(d, start));
+    return false;
+  };
+
+  type TargetRef = { kind: "line"; line: Line; chosenStayId?: number } | { kind: "synth"; synth: SynthEnd } | { kind: "unplaced" };
+
+  // Find or synthesize the employer line if this is an employer card and the employer is not on file yet.
+  let empLine: Line | undefined = allFactLines.find((line) => line.kind === "employer");
+  let synthEmp: SynthEnd | undefined;
+  const ensureEmployerEnd = (words: Words[]): Line | SynthEnd | undefined => {
+    if (of !== "employer" || employerNode) return empLine;
+    if (empLine) return empLine;
+    if (!synthEmp) {
+      synthEmp = { kind: "employer", name: employer, from: null, words: [] };
+      synthEnds.push(synthEmp);
+    }
+    synthEmp.words.push(...words);
+    return synthEmp;
+  };
+
+  const candidatesFor = (farKind: CardFactKind, farName: string, farCert?: CertDetails): Array<Line | SynthEnd> => {
+    const wantKey = keyOf(farKind)(farName);
+    const matchesLine = (line: Line): boolean => {
+      if (line.kind !== farKind || line.unplaced) return false;
+      if (farKind === "employer") return true;
+      if (farKind === "certification") return farCert ? sameCertificate(certOfLine(line), farCert) : certificateNameKey(line.name) === wantKey;
+      return keyOf(farKind)(line.name) === wantKey;
+    };
+    const matchesSynth = (s: SynthEnd): boolean => {
+      if (s.kind !== farKind) return false;
+      if (farKind === "employer") return true;
+      if (farKind === "certification") return farCert && s.cert ? sameCertificate(s.cert, farCert) : certificateNameKey(s.name) === wantKey;
+      return keyOf(farKind)(s.name) === wantKey;
+    };
+    return [...allFactLines.filter(matchesLine), ...synthEnds.filter(matchesSynth)];
+  };
+
+  // Pass 1 (D82): place dated ties first so every stay named by any tie exists before placing undated ties.
+  const placedTarget = new Map<number, TargetRef>();
+  const nearSynth = new Map<number, Line | SynthEnd>();
+  const needsEmployer = new Set<number>();
+
+  const datedTies = ties
+    .filter((t) => Boolean(t.tie.to.from))
+    .sort((a, b) => b.tie.to.from!.length - a.tie.to.from!.length || a.id - b.id);
+  const undatedTies = ties.filter((t) => !t.tie.to.from);
+
+  // Under D82, an undated role line may absorb dated ties only when all dated ties for that role belong to one stay.
+  const datedStartsByRole = new Map<string, string[]>();
+  for (const tieItem of datedTies) {
+    if (tieItem.tie.to.kind !== "role" || !tieItem.tie.to.from) continue;
+    push(datedStartsByRole, keyOf("role")(tieItem.tie.to.name), tieItem.tie.to.from);
+  }
+  const hasMultipleDatedStays = (roleKey: string): boolean => {
+    const starts = datedStartsByRole.get(roleKey);
+    if (!starts || starts.length < 2) return false;
+    for (let a = 0; a < starts.length; a++) {
+      for (let b = a + 1; b < starts.length; b++) {
+        if (!startsMeet(starts[a]!, starts[b]!)) return true;
+      }
+    }
+    return false;
+  };
+
+  const ensureNearFactEnd = (tieItem: TieItem): void => {
+    const { tie } = tieItem;
+    if (!isFactKind(tie.kind)) return;
+    const cands = candidatesFor(tie.kind, tie.name);
+    if (cands.length >= 1) {
+      nearSynth.set(tieItem.id, cands[0]!);
+      return;
+    }
+    const created: SynthEnd = { kind: tie.kind, name: tie.name, from: null, words: [...tieItem.said] };
+    synthEnds.push(created);
+    nearSynth.set(tieItem.id, created);
+  };
+
+  const assignTarget = (tieItem: TieItem, dated: boolean): void => {
+    const { tie } = tieItem;
+    const farKind = tie.to.kind as CardFactKind;
+    const farCert: CertDetails | undefined =
+      farKind === "certification"
+        ? {
+            name: tie.to.name,
+            ...(tie.to.issuer ? { issuer: tie.to.issuer } : {}),
+            ...(tie.to.credentialId ? { credentialId: tie.to.credentialId } : {}),
+            ...(tie.to.from ? { from: tie.to.from } : {}),
+          }
+        : undefined;
+
+    if (farKind === "employer") {
+      const target = ensureEmployerEnd(tieItem.said);
+      if (target) {
+        placedTarget.set(tieItem.id, "key" in target ? { kind: "line", line: target } : { kind: "synth", synth: target });
+      } else {
+        placedTarget.set(tieItem.id, { kind: "unplaced" });
+      }
+      ensureNearFactEnd(tieItem);
+      return;
+    }
+
+    const cands = candidatesFor(farKind, tie.to.name, farCert);
+    if (dated && farKind === "role") {
+      const start = tie.to.from!;
+      const fit = cands.filter((c) => ("key" in c ? roleMatchesStart(c, start) : c.from !== null && startsMeet(c.from, start)));
+      if (fit.length === 1) {
+        const chosen = fit[0]!;
+        if (!("key" in chosen)) {
+          chosen.words.push(...tieItem.said);
+          if (!chosen.from || start.length > chosen.from.length) chosen.from = start;
+        }
+        placedTarget.set(tieItem.id, "key" in chosen ? { kind: "line", line: chosen } : { kind: "synth", synth: chosen });
+      } else if (fit.length > 1) {
+        placedTarget.set(tieItem.id, { kind: "unplaced" });
+      } else if (
+        !hasMultipleDatedStays(keyOf("role")(tie.to.name)) &&
+        cands.length === 1 &&
+        ("key" in cands[0]! ? cands[0]!.from === null && !cands[0]!.fact?.from : cands[0]!.from === null)
+      ) {
+        // Single undated stay fits this dated tie (and no other dated tie names a distinct stay).
+        const only = cands[0]!;
+        if (!("key" in only)) {
+          only.words.push(...tieItem.said);
+          only.from = start;
+        }
+        placedTarget.set(tieItem.id, "key" in only ? { kind: "line", line: only } : { kind: "synth", synth: only });
+      } else {
+        const created: SynthEnd = { kind: "role", name: tie.to.name, from: start, words: [...tieItem.said] };
+        synthEnds.push(created);
+        placedTarget.set(tieItem.id, { kind: "synth", synth: created });
+      }
+    } else if (cands.length === 1) {
+      const only = cands[0]!;
+      if (!("key" in only)) {
+        only.words.push(...tieItem.said);
+        if (farCert && only.cert) only.cert = mergeCert(only.cert, farCert);
+      }
+      placedTarget.set(tieItem.id, "key" in only ? { kind: "line", line: only } : { kind: "synth", synth: only });
+    } else if (cands.length > 1) {
+      // Check if an answered which_stay question already picked one of the candidate stays on file.
+      const filedCands = cands.filter((c): c is Line => "key" in c && c.fact !== null);
+      let resolved: Line | undefined;
+      let chosenStayId: number | undefined;
+      if (filedCands.length >= 2) {
+        const stayIds = filedCands.map((c) => c.fact!.row.id).sort((a, b) => a - b);
+        const qPrint = whichStayPrint(
+          tie.kind,
+          keyOf(tie.kind)(tie.name),
+          farKind,
+          keyOf(farKind)(tie.to.name),
+          groupKey,
+          stayIds,
+        );
+        const ans = qCtx.answers.get(qPrint);
+        if (ans?.state === "answered" && ans.answer?.startsWith("node:")) {
+          const pickedId = Number(ans.answer.slice(5));
+          const match = filedCands.find((c) => c.fact!.row.id === pickedId);
+          if (match) {
+            resolved = match;
+            chosenStayId = pickedId;
+          }
+        }
+      }
+      if (resolved) {
+        placedTarget.set(tieItem.id, { kind: "line", line: resolved, ...(chosenStayId !== undefined ? { chosenStayId } : {}) });
+      } else {
+        // D82: fits more than one stay -> line of its own ("years not said").
+        placedTarget.set(tieItem.id, { kind: "unplaced" });
+      }
+    } else {
+      const created: SynthEnd = {
+        kind: farKind,
+        name: tie.to.name,
+        from: tie.to.from ?? null,
+        ...(farCert ? { cert: farCert } : {}),
+        words: [...tieItem.said],
+      };
+      synthEnds.push(created);
+      placedTarget.set(tieItem.id, { kind: "synth", synth: created });
+    }
+
+    // If this tie is on an employer card and its far end (or near end) is not on file yet, bring the employer along too.
+    if (of === "employer" && !employerNode) {
+      const ref = placedTarget.get(tieItem.id);
+      if (ref && ref.kind !== "unplaced") {
+        ensureEmployerEnd(tieItem.said);
+        needsEmployer.add(tieItem.id);
+      }
+    }
+    ensureNearFactEnd(tieItem);
+  };
+
+  for (const tieItem of datedTies) assignTarget(tieItem, true);
+  for (const tieItem of undatedTies) assignTarget(tieItem, false);
+
+  // Materialize synthesized ends into Lines.
+  const extraEnds: Line[] = [];
+  for (const s of synthEnds) {
+    const denied = s.kind === "employer" ? denials.get(`employer|${groupKey}`) ?? NONE : denials.get(`${s.kind}|${keyOf(s.kind)(s.name)}`) ?? NONE;
+    const synthChange: FactChange = {
+      do: "fact",
+      kind: s.kind,
+      name: s.name,
+      ...(of === "employer" && SCOPED_FACT_KINDS.has(s.kind) ? { employer } : {}),
+      ...(s.from ? { from: s.from } : {}),
+      ...(s.cert?.issuer ? { issuer: s.cert.issuer } : {}),
+      ...(s.cert?.credentialId ? { credentialId: s.cert.credentialId } : {}),
+    };
+    const refused = refusedAcross(db, synthChange, getRefusals());
+    const slot: Slot = {
+      kind: s.kind,
+      fact: null,
+      items: [],
+      unplaced: false,
+      from: s.from,
+      to: null,
+      ...(s.cert ? { cert: s.cert } : {}),
+      brought: s.words.map((w) => ({ ...w, from: s.from, to: null })),
+      broughtName: s.name,
+      ...(refused ? { refused: true } : {}),
+    };
+    const built = lineOf(slot, employer, denied);
+    s.line = built;
+    extraEnds.push(built);
+    if (s === synthEmp) empLine = built;
+  }
+
+  // Group ties by (nearKind, nearNameKey, targetSlot).
+  interface TieBucket {
+    nearKind: CareerNodeKind;
+    items: TieItem[];
+    targetLine: Line | null;
+    chosenStayId?: number;
+    farKind: CardFactKind;
+    farNameKey: string;
+    nearLines: Line[];
+    needsEmp: boolean;
+  }
+  const buckets = new Map<string, TieBucket>();
+  for (const tieItem of ties) {
+    const ref = placedTarget.get(tieItem.id)!;
+    const targetLine = ref.kind === "line" ? ref.line : ref.kind === "synth" ? ref.synth.line! : null;
+    const chosenStayId = ref.kind === "line" ? ref.chosenStayId : undefined;
+    if (targetLine?.fact?.confirmed && targetLine.items.length === 0) usedContextKeys.add(targetLine.key);
+    const farKind = tieItem.tie.to.kind as CardFactKind;
+    const farNameKey = keyOf(farKind)(tieItem.tie.to.name);
+    const targetSlot = targetLine ? `line:${targetLine.key}` : `unplaced:${farKind}:${farNameKey}`;
+    const bucketKey = `${tieItem.tie.kind}|${keyOf(tieItem.tie.kind)(tieItem.tie.name)}|${targetSlot}`;
+    let bucket = buckets.get(bucketKey);
+    if (!bucket) {
+      bucket = { nearKind: tieItem.tie.kind, items: [], targetLine, ...(chosenStayId !== undefined ? { chosenStayId } : {}), farKind, farNameKey, nearLines: [], needsEmp: false };
+      buckets.set(bucketKey, bucket);
+    }
+    bucket.items.push(tieItem);
+    if (needsEmployer.has(tieItem.id)) bucket.needsEmp = true;
+    const nearEnd = nearSynth.get(tieItem.id);
+    if (nearEnd) {
+      const nLine = "key" in nearEnd ? nearEnd : nearEnd.line!;
+      if (!bucket.nearLines.includes(nLine)) bucket.nearLines.push(nLine);
+    }
+  }
+
+  const tieLines: Line[] = [];
+  for (const bucket of buckets.values()) {
+    const sortedItems = [...bucket.items].sort((a, b) => a.id - b.id);
+    const name = commonest(sortedItems.map((item) => item.tie.name));
+    const nearDenied = denials.get(`${bucket.nearKind}|${keyOf(bucket.nearKind)(name)}`) ?? NONE;
+    const targetLine = bucket.targetLine;
+    const unplaced = targetLine === null;
+    const said = sortedItems.flatMap((item) => item.said);
+    const sources = new Set(said.map((one) => one.identity));
+
+    // Stable target identity: does NOT change when employer/role/cert/client is saved (or its `from` chosen) in an earlier step or request (AC 9).
+    const targetStable = targetLine && targetLine.kind !== "tie"
+      ? [targetLine.kind, keyOf(targetLine.kind)(targetLine.name), cardStableKey]
+      : ["unplaced", bucket.farKind, bucket.farNameKey, cardStableKey];
+
+    const key = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "tie",
+          unplaced,
+          sources.size,
+          sortedItems.map((item) => [item.id, item.print, item.said.map((one) => one.source)]),
+          targetStable,
+          nearDenied.map((one) => [one.link, one.passage]),
+        ]),
+      )
+      .digest("hex")
+      .slice(0, 32);
+
+    const needsList: string[] = [];
+    const addNeed = (line: Line | undefined): void => {
+      if (line && line.fact === null && !needsList.includes(line.key)) needsList.push(line.key);
+    };
+    if (bucket.needsEmp || (of === "employer" && !employerNode && targetLine && targetLine.fact === null)) {
+      addNeed(empLine);
+    }
+    for (const nLine of bucket.nearLines) addNeed(nLine);
+    if (targetLine) addNeed(targetLine);
+
+    tieLines.push({
+      key,
+      kind: "tie",
+      name,
+      fact: null,
+      items: [],
+      tieItems: sortedItems,
+      tieNearKind: bucket.nearKind,
+      unplaced,
+      from: null,
+      to: null,
+      sources,
+      denied: [...nearDenied],
+      employer,
+      ...(targetLine ? { under: targetLine.key } : {}),
+      ...(needsList.length ? { needs: needsList } : {}),
+      ...(bucket.chosenStayId !== undefined ? { chosenStayId: bucket.chosenStayId } : {}),
+      stableTarget: JSON.stringify(targetStable),
+    });
+  }
+
+  return { extraEnds, tieLines, usedContextKeys };
 }
 
 /** Facts on file with their dates and what stands behind them. Held evidence, and evidence set aside, counts for nothing. */
-function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader, holds: EvidenceHolds): (row: FactRow) => Filed {
-  const aside = new Set(hasTable(db, "evidence_set_aside") ? (db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id) : []);
+function filedFacts(db: DatabaseSync, facts: FactIdentities, sourceKey: SourceKey, holds: EvidenceHolds): (row: FactRow) => Filed {
+  const aside = evidenceSetAside(db);
   const evidence = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
   return (row) => {
-    const { from, to } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: JSON.parse(row.attributes) });
-    const fact: Filed = { row, from, to, confirmed: row.confirmation_state === "owner_confirmed", employer: employerOf(row.id, facts), said: [], denied: [] };
+    const attr = parseAttr(row.attributes);
+    const { from, to } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr });
+    const cert: CertDetails | undefined =
+      row.kind === "certification"
+        ? {
+            name: row.name,
+            ...(typeof attr.issuer === "string" && attr.issuer.trim() ? { issuer: attr.issuer.trim() } : {}),
+            ...(typeof attr.credentialId === "string" && attr.credentialId.trim() ? { credentialId: attr.credentialId.trim() } : {}),
+            ...(from ? { from } : {}),
+            ...(to ? { to } : {}),
+          }
+        : undefined;
+    const fact: Filed = { row, from, to, confirmed: row.confirmation_state === "owner_confirmed", employer: employerOf(row.id, facts), said: [], denied: [], ...(cert ? { cert } : {}) };
     for (const piece of evidence.all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>) {
       // The owner's own yes is not a source that says it.
       if (aside.has(piece.id) || /^sosia:(?:suggestion|fact)\//.test(piece.source) || holds(piece) !== null) continue;
-      const identity = piece.source_kind === "linkedin" ? "linkedin" : read.identityOf(db, piece.source);
+      const identity = sourceKey(piece.source, piece.source_kind);
       (piece.stance === "denies" ? fact.denied : fact.said).push({ source: piece.source, identity, passage: piece.passage, link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`, from, to });
     }
     return fact;
@@ -238,10 +1393,25 @@ function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader, holds
  * A range that has days in common with two stays that have none in common with each other joins neither: it is a line
  * of its own, for the owner to place. What is left meets all of its stay or none of it, so the order never matters.
  */
-function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]): Slot[] {
+function slotsOf(kind: CardFactKind, items: readonly Item[], filed: readonly Filed[]): Slot[] {
   const slots: Slot[] = [...filed].sort((a, b) => Number(b.confirmed) - Number(a.confirmed) || a.row.id - b.row.id)
-    .map((fact) => ({ kind, fact, items: [], unplaced: false, ...(ordered(fact) ? { from: fact.from, to: fact.to } : { from: null, to: null }) }));
-  const open = (item: Item, unplaced = false): void => { slots.push({ kind, fact: null, items: [item], from: item.from, to: item.to, unplaced }); };
+    .map((fact) => ({ kind, fact, items: [], unplaced: false, ...(fact.cert ? { cert: fact.cert } : {}), ...(ordered(fact) ? { from: fact.from, to: fact.to } : { from: null, to: null }) }));
+  const open = (item: Item, unplaced = false): void => { slots.push({ kind, fact: null, items: [item], from: item.from, to: item.to, unplaced, ...(item.cert ? { cert: item.cert } : {}) }); };
+  if (kind === "certification") {
+    for (const item of items) {
+      const itemCert = item.cert ?? { name: item.name, ...(item.from ? { from: item.from } : {}), ...(item.to ? { to: item.to } : {}) };
+      const match = slots.find((slot) => sameCertificate(slot.cert ?? { name: slot.fact?.row.name ?? item.name }, itemCert));
+      if (match) {
+        match.items.push(item);
+        match.cert = mergeCert(match.cert ?? itemCert, itemCert);
+        match.from = match.cert.from ?? match.from;
+        match.to = match.cert.to ?? match.to;
+      } else {
+        open(item);
+      }
+    }
+    return slots;
+  }
   if (kind !== "role") {
     for (const item of items) if (slots[0]) slots[0].items.push(item); else open(item);
     return slots;
@@ -340,75 +1510,127 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
   return slots;
 }
 
-function lineOf(slot: Slot, employer: string, waitingNo: readonly Said[]): Line {
+function lineOf(slot: Slot, employer: string, waitingNo: readonly Words[]): Line {
   const denied = [...waitingNo, ...(slot.fact?.denied ?? [])];
-  const said = [...slot.items.flatMap((item) => item.said), ...(slot.fact?.said ?? [])];
+  const said = [...slot.items.flatMap((item) => item.said), ...(slot.fact?.said ?? []), ...(slot.brought ?? [])];
+  const sources = new Set(said.map((one) => one.identity));
   const { fact } = slot;
   const items = [...slot.items].sort((a, b) => a.id - b.id);
+  const name = fact?.row.name ?? (slot.items.length ? commonest(slot.items.flatMap((item) => item.said.map((one) => one.name))) : slot.broughtName ?? slot.cert?.name ?? employer);
+  const broughtPrint = slot.brought?.length
+    ? [name, slot.from, slot.to, slot.cert ?? null, !!slot.refused, slot.brought.map((one) => [one.source, one.passage])]
+    : null;
   const key = createHash("sha256").update(JSON.stringify([
-    slot.kind, slot.unplaced, items.map((item) => [item.id, item.print, item.said.map((one) => one.source)]),
+    slot.kind, slot.unplaced, sources.size, items.map((item) => [item.id, item.print, item.said.map((one) => one.source)]),
     fact && [fact.row.id, fact.row.name, fact.from, fact.to, fact.confirmed, fact.said.map((one) => one.link)],
+    ...(broughtPrint ? [broughtPrint] : []),
     denied.map((one) => [one.link, one.passage]),
   ])).digest("hex").slice(0, 32);
-  return { ...slot, items, key, employer, denied, name: fact?.row.name ?? commonest(slot.items.flatMap((item) => item.said.map((one) => one.name))), sources: new Set(said.map((one) => one.identity)) };
+  return { ...slot, items, key, employer, denied, name, sources };
 }
 
-/** Each date with its distinct sources, the most first. `2019` agrees with `2019-03`: the exact date counts for both. */
+/** Each date with its distinct sources, the most first. `2019` agrees with `2019-03` (-> `2019-03`); `2019-03` and `2019-05` -> `2019` (D30). */
 function countDates(line: Line, end: "from" | "to"): DateCount[] {
+  if (line.kind === "tie") return [];
+  if (line.resolvedDates?.[end] !== undefined) return line.resolvedDates[end]!;
   const by = new Map<string, Set<string>>();
   const filed = line.fact?.[end];
   if (filed) by.set(filed, new Set());
-  for (const one of [...line.items.flatMap((item) => item.said), ...(line.fact?.said ?? [])]) {
+  for (const one of [...line.items.flatMap((item) => item.said), ...(line.fact?.said ?? []), ...(line.brought ?? [])]) {
     const at = one[end];
     if (at) by.set(at, (by.get(at) ?? new Set()).add(one.identity));
   }
-  const exact = (at: string): boolean => ![...by.keys()].some((other) => other.startsWith(`${at}-`));
+  const keys = [...by.keys()];
+  if (keys.length > 1 && !datesDisagree(keys)) {
+    const common = sharedDate(keys);
+    if (common) {
+      const all = new Set<string>();
+      for (const sources of by.values()) for (const s of sources) all.add(s);
+      return [{ at: common, sources: all.size }];
+    }
+  }
+  const exact = (at: string): boolean => !keys.some((other) => other.startsWith(`${at}-`));
   const counts = new Map([...by].filter(([at]) => exact(at)).map(([at, sources]) => [at, new Set(sources)]));
   for (const [at, sources] of by) if (!exact(at)) for (const [other, all] of counts) if (other.startsWith(`${at}-`)) for (const source of sources) all.add(source);
   return [...counts].map(([at, sources]) => ({ at, sources: sources.size })).sort((a, b) => b.sources - a.sources || (a.at < b.at ? -1 : 1));
 }
 
-function shown(db: DatabaseSync, line: Line): CareerLine {
+function shown(nameOf: ReturnType<typeof sourceNames>, line: Line): CareerLine {
   const places = new Map<string, Place>();
-  const add = (one: Said, against: boolean): void => {
+  const add = (one: Words, against: boolean): void => {
     const key = JSON.stringify([one.source, one.passage, against]);
-    if (!places.has(key)) places.set(key, { link: one.link, name: sourceNameOf(db, one.source), passage: one.passage, ...(against ? { against: true } : {}) });
+    if (!places.has(key)) places.set(key, { link: one.link, name: nameOf(one.source), passage: one.passage, ...(against ? { against: true } : {}) });
   };
   for (const one of line.items.flatMap((item) => item.said)) add(one, false);
+  for (const one of line.tieItems?.flatMap((item) => item.said) ?? []) add(one, false);
   for (const one of line.fact?.said ?? []) add(one, false);
+  for (const one of line.brought ?? []) add(one, false);
   for (const one of line.denied) add(one, true);
-  const { fact } = line, against = line.denied.length > 0;
+  const { fact } = line, against = line.denied.length > 0 || !!line.refused;
+  const ids =
+    line.kind === "tie"
+      ? [...(line.tieItems?.map((item) => item.id) ?? []), ...(line.ownedSkillIds ?? [])]
+      : line.items.map((item) => item.id);
   return {
-    key: line.key, kind: line.kind, name: line.name, ids: line.items.map((item) => item.id),
+    key: line.key,
+    kind: line.kind,
+    name: line.name,
+    ids,
     fact: fact && { id: fact.row.id, link: `sosia:fact/${fact.row.id}`, name: fact.row.name, confirmed: fact.confirmed, from: fact.from, to: fact.to },
-    sources: line.sources.size, ticked: line.sources.size >= 2 && !against && !line.unplaced, against, unplaced: line.unplaced,
-    from: countDates(line, "from"), to: countDates(line, "to"), places: [...places.values()],
+    sources: line.sources.size,
+    ticked: !against && !line.unplaced && !line.question,
+    against,
+    unplaced: line.unplaced,
+    from: countDates(line, "from"),
+    to: countDates(line, "to"),
+    places: [...places.values()],
+    ...(line.under ? { under: line.under } : {}),
+    ...(line.needs?.length ? { needs: line.needs } : {}),
+    ...(line.question ? { question: line.question } : {}),
+    ...(line.questions?.length ? { questions: line.questions } : {}),
   };
 }
 
-/** A line that waits, as a pass reads it: what it says and who says it. A line of another kind can have the same shape. */
+/** A line that waits on an employer card, as an automatic pass reads it (rt-27b; ties and other kinds are rt-66). */
 export interface WaitingLine {
-  kind: LineKind;
+  kind: Exclude<CardFactKind, "certification">;
   name: string;
   employer: string;
-  /** Its suggestions, each as it was read. */
-  items: Array<{ id: number; change: Change; read: string; said: Said[] }>;
+  /** Its waiting suggestions, each as it was read. */
+  items: Array<{ id: number; change: Change; read: string; said: LineWords[] }>;
   /** The fact on file it is about, and the sources behind that. */
-  fact: { row: FactRow; said: Said[] } | null;
+  fact: { row: FactRow; said: LineWords[] } | null;
   against: boolean;
   unplaced: boolean;
+  /** True when a non-date conflict question (such as two titles for one stay) waits on this line. */
+  titleConflict: boolean;
 }
 /** What a suggestion holds, to see later whether it is still the same. */
 export const readOf = (row: Pick<SuggestionRow, "what" | "sources">): string => `${row.what}\n${row.sources ?? ""}`;
 
-/** Every line with something that waits, in small steps. Reads only. */
+const AUTO_KINDS = new Set<string>(["employer", "role", "project", "outcome", "client"]);
+
+/** Every employer-card fact line with waiting suggestions, yielded group by group. Reads only. */
 export function* waitingLines(db: DatabaseSync): Generator<void, WaitingLine[]> {
-  const groups = yield* groupSteps(db, reader(), factIdentities(db));
-  return groups.flatMap((group) => group.lines).filter((line) => line.items.length).map((line) => ({
-    kind: line.kind, name: line.name, employer: line.employer, against: line.denied.length > 0, unplaced: line.unplaced,
-    items: line.items.map((item) => ({ id: item.id, change: item.change, read: item.read, said: item.said })),
-    fact: line.fact && { row: line.fact.row, said: line.fact.said },
-  }));
+  const out: WaitingLine[] = [];
+  for (const group of groupLines(db).groups) {
+    yield;
+    if (group.of !== "employer") continue;
+    for (const line of group.lines) {
+      if (!line.items.length || !AUTO_KINDS.has(line.kind)) continue;
+      out.push({
+        kind: line.kind as WaitingLine["kind"],
+        name: line.name,
+        employer: line.employer,
+        against: line.denied.length > 0,
+        unplaced: line.unplaced,
+        titleConflict: Boolean(line.questions?.some((q) => q.kind === "one_or_two" || q.kind === "source_no")),
+        items: line.items.map((item) => ({ id: item.id, change: item.change, read: item.read, said: item.said })),
+        fact: line.fact && { row: line.fact.row, said: line.fact.said },
+      });
+    }
+  }
+  return out;
 }
 
 /** A date the owner typed that the record can store (same reader as `normalizedDates`). */
@@ -421,16 +1643,82 @@ export function careerDate(text: string): string | null {
 
 export const MAX_SEEN = 300;
 
-/** The next few cards, employers with the most distinct sources first. Reads only. `seen`: employer name keys already shown. */
+function toCareerCard(nameOf: ReturnType<typeof sourceNames>, group: Group): CareerCard {
+  return {
+    of: group.of,
+    employer: group.employer,
+    spellings: group.spellings,
+    seen: group.seen,
+    sources: group.sources.size,
+    lines: group.lines.map((line) => shown(nameOf, line)),
+  };
+}
+
+/** Counts active, non-held, non-denied facts on file backed by exactly one distinct free source. */
+export function countOneSourceFacts(db: DatabaseSync): number {
+  const holds = sourceHolds(db);
+  const states = statesFor(db, holds);
+  const sourceKey = sourceKeyOf(db);
+  const evHolds = evidenceHolds(db, holds);
+  const aside = evidenceSetAside(db);
+  const activeNodes = db
+    .prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL")
+    .all() as Array<{ id: number }>;
+  if (!activeNodes.length) return 0;
+  const eligible = new Set<number>();
+  for (const row of activeNodes) {
+    const st = states({ nodeId: Number(row.id) }).state;
+    if (st !== "held" && st !== "denied") eligible.add(Number(row.id));
+  }
+  if (!eligible.size) return 0;
+  const sourcesByNode = new Map<number, Set<string>>();
+  const rows = db
+    .prepare("SELECT id, target, source, source_kind, stance FROM career_evidence WHERE target LIKE 'node:%'")
+    .all() as Array<{ id: number; target: string; source: string; source_kind: string; stance: string | null }>;
+  for (const row of rows) {
+    const nodeId = Number(row.target.slice(5));
+    if (!eligible.has(nodeId)) continue;
+    if (aside.has(Number(row.id)) || row.stance === "denies" || /^sosia:(?:suggestion|fact)\//.test(row.source) || evHolds(row) !== null) continue;
+    const identity = sourceKey(row.source, row.source_kind);
+    let set = sourcesByNode.get(nodeId);
+    if (!set) {
+      set = new Set();
+      sourcesByNode.set(nodeId, set);
+    }
+    set.add(identity);
+  }
+  let count = 0;
+  for (const set of sourcesByNode.values()) {
+    if (set.size === 1) count += 1;
+  }
+  return count;
+}
+
+/** The next few cards, those with the most distinct sources first. Reads only. `seen`: card keys already shown. */
 export function careerCards(db: DatabaseSync, { limit = 3, seen = [] }: { limit?: number; seen?: readonly string[] } = {}): CareerCards {
   if (seen.length > MAX_SEEN) throw new Error(`At most ${MAX_SEEN} seen employer keys may be sent`);
   const shownKeys = new Set(seen);
-  const left = groupLines(db, reader()).filter((group) => !group.seen.some((key) => shownKeys.has(key)));
-  const page = left.slice(0, limit);
+  const left = groupLines(db).groups.filter((group) => !group.seen.some((key) => shownKeys.has(key)));
+  const page = left.slice(0, limit), nameOf = sourceNames(db);
   return {
-    cards: page.map((group) => ({ employer: group.employer, spellings: group.spellings, seen: group.seen, sources: group.sources.size, lines: group.lines.map((line) => shown(db, line)) })),
+    cards: page.map((group) => toCareerCard(nameOf, group)),
     more: left.length > page.length,
   };
+}
+
+/** The single card holding a waiting suggestion (even when not among the first three), or null. */
+export function careerCardForSuggestion(db: DatabaseSync, suggestionId: number): CareerCard | null {
+  if (!Number.isSafeInteger(suggestionId) || suggestionId <= 0) return null;
+  const nameOf = sourceNames(db);
+  for (const group of groupLines(db).groups) {
+    const has = group.lines.some((line) =>
+      line.kind === "tie"
+        ? (line.tieItems?.some((item) => item.id === suggestionId) ?? false) || (line.ownedSkillIds?.includes(suggestionId) ?? false)
+        : line.items.some((item) => item.id === suggestionId),
+    );
+    if (has) return toCareerCard(nameOf, group);
+  }
+  return null;
 }
 
 /** The owner's answer to one line. A date is one of the line's, one the owner typed, or null for "not known". */
@@ -447,41 +1735,228 @@ export interface LineResult {
 }
 
 /**
- * The owner's answers to lines of a card. Each line is a transaction of its own, so a stop keeps
+ * The owner's answers to lines of a card. A tie and the lines in its `needs` run in ONE write(), ends first;
+ * if any fails, none of them is stored. Independent lines run in transactions of their own so a stop keeps
  * what was answered. A line that is not named stays waiting: not ticked is not a no.
  */
 export function answerCard(home: string, input: { lines: readonly LineAnswer[] }, opts: { now?: string } = {}): { lines: LineResult[] } {
-  if (new Set(input.lines.map((line) => line.key)).size !== input.lines.length) throw new DecisionError("decided", "One line was answered twice");
-  const read = reader();
-  return {
-    lines: input.lines.map((answer): LineResult => {
-      try {
-        return write(home, (db) => answerIn(db, read, answer, opts.now ?? new Date().toISOString()));
-      } catch (error) {
-        if (error instanceof DecisionError) return { key: answer.key, state: "conflict", message: error.message };
-        throw error;
-      }
-    }),
+  // Single pass over input.lines reading ONLY `key` so lazy/throwing getters on `yes` run only when that line is answered.
+  const indexOfKey = new Map<string, number>();
+  const keys: string[] = [];
+  for (let i = 0; i < input.lines.length; i++) {
+    const key = input.lines[i]!.key;
+    if (indexOfKey.has(key)) throw new DecisionError("decided", "One line was answered twice");
+    indexOfKey.set(key, i);
+    keys.push(key);
+  }
+
+  const twin = writer(home);
+  let grouped: Grouped | undefined;
+  /** Suggestions settled since the groups were last right. */
+  let stored: { group: string; ids: number[] } | null = null;
+  const results: Array<LineResult | undefined> = Array.from({ length: input.lines.length });
+  const deferredErrors = new Map<number, string>();
+  const now = opts.now ?? new Date().toISOString();
+
+  const findLine = (g: Grouped, key: string): { group: Group; line: Line } | undefined => {
+    for (const group of g.groups) for (const line of group.lines) if (line.key === key) return { group, line };
+    return undefined;
   };
+  const hasAnyTies = (g: Grouped): boolean => g.groups.some((group) => group.lines.some((line) => line.kind === "tie"));
+
+  const yesCache = new Map<number, boolean>();
+  const yesOf = (idx: number, ans: LineAnswer): boolean => {
+    let v = yesCache.get(idx);
+    if (v === undefined) {
+      v = ans.yes;
+      yesCache.set(idx, v);
+    }
+    return v;
+  };
+
+  /** Collects a `yes: true` tie and all its unsaved `yes: true` `needs` in ends-first order. */
+  const bundleFor = (
+    g: Grouped,
+    key: string,
+    currentAnswer: LineAnswer,
+    currentIdx: number,
+  ): Array<{ key: string; index: number; answer: LineAnswer; yes: boolean; found: { group: Group; line: Line } }> | null => {
+    if (!hasAnyTies(g) || !yesOf(currentIdx, currentAnswer)) return null;
+    const target = findLine(g, key);
+    if (!target) return null;
+
+    const readPendingYes = (k: string): { index: number; answer: LineAnswer } | null => {
+      const idx = indexOfKey.get(k);
+      if (idx === undefined || results[idx] !== undefined) return null;
+      const ans = idx === currentIdx ? currentAnswer : input.lines[idx]!;
+      return yesOf(idx, ans) ? { index: idx, answer: ans } : null;
+    };
+
+    // Choose the tie to bundle: either this line itself (if it's a tie) or the first pending `yes: true` tie that needs this line.
+    let tieEntry: { group: Group; line: Line; index: number; answer: LineAnswer } | undefined;
+    if (target.line.kind === "tie") {
+      tieEntry = { ...target, index: currentIdx, answer: currentAnswer };
+    } else {
+      for (const group of g.groups) {
+        for (const line of group.lines) {
+          if (line.kind !== "tie" || !line.needs?.includes(key)) continue;
+          const pending = readPendingYes(line.key);
+          if (!pending) continue;
+          if (!tieEntry || pending.index < tieEntry.index) tieEntry = { group, line, ...pending };
+        }
+      }
+    }
+    if (!tieEntry) return null;
+
+    // Only bundle when the tie actually has unsaved `needs` that are answered `yes: true` in this request.
+    const ordered: Array<{ key: string; index: number; answer: LineAnswer; yes: boolean; found: { group: Group; line: Line } }> = [];
+    for (const needKey of tieEntry.line.needs ?? []) {
+      const pending = readPendingYes(needKey);
+      if (!pending) continue;
+      const needFound = findLine(g, needKey);
+      if (needFound) ordered.push({ key: needKey, index: pending.index, answer: pending.answer, yes: true, found: needFound });
+    }
+    if (!ordered.length) return null;
+    ordered.push({ key: tieEntry.line.key, index: tieEntry.index, answer: tieEntry.answer, yes: true, found: { group: tieEntry.group, line: tieEntry.line } });
+    return ordered;
+  };
+
+  try {
+    for (let i = 0; i < input.lines.length; i++) {
+      if (results[i] !== undefined) continue;
+      const answer = input.lines[i]!;
+      let bundleMeta: Array<{ key: string; index: number; answer: LineAnswer; yes: boolean; found: { group: Group; line: Line } }> | null = null;
+      let singleFound: { group: Group; line: Line } | undefined;
+      try {
+        const outcome = twin.write((db, untouched) => {
+          if (!grouped || !untouched) grouped = groupLines(db);
+          else if (stored) grouped.settle(stored.group, stored.ids);
+          stored = null;
+
+          bundleMeta = bundleFor(grouped, answer.key, answer, i);
+          if (bundleMeta) {
+            const out: Array<{ index: number; result: LineResult; settledIds: number[]; groupKey: string }> = [];
+            const bundleKeys = new Set(bundleMeta.map((b) => b.key));
+            for (const step of bundleMeta) {
+              const stepFacts = factIdentities(db);
+              const res = answerIn(db, stepFacts, step.found, step.answer, step.yes, now, bundleKeys);
+              if (res.state !== "saved") throw new DecisionError("decided", res.message ?? "Line could not be saved");
+              out.push({ index: step.index, result: res, settledIds: settledIdsOf(step.found.line, step.yes), groupKey: step.found.group.key });
+            }
+            return { bundled: true as const, out };
+          }
+
+          singleFound = findLine(grouped, answer.key);
+          const yes = singleFound ? yesOf(i, answer) : false;
+          const res = answerIn(db, grouped.facts, singleFound, answer, yes, now);
+          return { bundled: false as const, res, yes };
+        });
+
+        if (outcome.bundled) {
+          const allIds: number[] = [];
+          let groupKey = "";
+          for (const item of outcome.out) {
+            results[item.index] = item.result;
+            allIds.push(...item.settledIds);
+            groupKey = item.groupKey;
+          }
+          stored = { group: groupKey, ids: allIds };
+        } else {
+          results[i] = outcome.res;
+          if (singleFound && outcome.res.state === "saved") {
+            stored = { group: singleFound.group.key, ids: settledIdsOf(singleFound.line, outcome.yes) };
+          }
+        }
+      } catch (error) {
+        if (error instanceof DecisionError) {
+          if (bundleMeta) {
+            const failed = bundleMeta as Array<{ key: string; index: number; answer: LineAnswer; yes: boolean; found: { group: Group; line: Line } }>;
+            const tieStep = failed[failed.length - 1]!;
+            results[tieStep.index] = { key: tieStep.key, state: "conflict", message: error.message };
+            // Mark each end in this bundle as conflict unless another pending `yes: true` tie in this request still needs it.
+            for (const step of failed.slice(0, -1)) {
+              const stillNeeded = grouped
+                ? keys.some((k, idx) => {
+                    if (idx === tieStep.index || results[idx] !== undefined) return false;
+                    const cand = findLine(grouped!, k);
+                    return cand?.line.kind === "tie" && cand.line.needs?.includes(step.key) && yesOf(idx, input.lines[idx]!) === true;
+                  })
+                : false;
+              if (!stillNeeded) results[step.index] = { key: step.key, state: "conflict", message: error.message };
+              else deferredErrors.set(step.index, error.message);
+            }
+          } else {
+            results[i] = { key: answer.key, state: "conflict", message: error.message };
+          }
+        } else {
+          throw error;
+        }
+      }
+    }
+    for (let i = 0; i < results.length; i++) {
+      if (results[i] === undefined) {
+        results[i] = {
+          key: keys[i]!,
+          state: "conflict",
+          message: deferredErrors.get(i) ?? "Line could not be saved",
+        };
+      }
+    }
+    return { lines: results as LineResult[] };
+  } finally {
+    twin.close();
+  }
 }
 
-function answerIn(db: DatabaseSync, read: Reader, answer: LineAnswer, now: string): LineResult {
-  const facts = factIdentities(db), groups = groupLines(db, read, facts);
-  const line = groups.flatMap((group) => group.lines).find((one) => one.key === answer.key);
-  if (!line) return { key: answer.key, state: "changed", message: "This line changed since it was shown. Look at it again" };
-  const { fact } = line, employer = line.kind === "employer" ? {} : { employer: line.employer };
-  if (!answer.yes) {
+function settledIdsOf(line: Line, yes: boolean): number[] {
+  if (line.kind !== "tie") return line.items.map((item) => item.id);
+  const tieIds = line.tieItems?.map((item) => item.id) ?? [];
+  return yes ? [...tieIds, ...(line.ownedSkillIds ?? [])] : tieIds;
+}
+
+function answerIn(
+  db: DatabaseSync,
+  facts: FactIdentities,
+  found: { group: Group; line: Line } | undefined,
+  answer: LineAnswer,
+  yes: boolean,
+  now: string,
+  bundledKeys?: ReadonlySet<string>,
+): LineResult {
+  if (!found) return { key: answer.key, state: "changed", message: "This line changed since it was shown. Look at it again" };
+  const { group, line } = found;
+
+  if (line.kind === "tie") {
+    return answerTieIn(db, line, yes, now, bundledKeys);
+  }
+
+  const { fact } = line;
+  const employer = group.of === "employer" && SCOPED_FACT_KINDS.has(line.kind) ? { employer: line.employer } : {};
+  const certFields =
+    line.kind === "certification"
+      ? {
+          ...(line.cert?.issuer ? { issuer: line.cert.issuer } : {}),
+          ...(line.cert?.credentialId ? { credentialId: line.cert.credentialId } : {}),
+          ...(line.cert?.skills?.length ? { skills: line.cert.skills } : {}),
+        }
+      : {};
+
+  if (!yes) {
     refuseLineIn(db, {
       ids: line.items.map((item) => item.id),
       // A fact that says no employer may be about another one: only the suggestions are refused.
-      fact: fact && !fact.confirmed && (line.kind === "employer" || fact.employer) ? fact.row.id : null,
+      fact: fact && !fact.confirmed && (line.kind === "employer" || line.kind === "certification" || line.kind === "client" || fact.employer || group.of === "none") ? fact.row.id : null,
       about: fact?.row.id ?? null,
-      change: { do: "fact", kind: line.kind, name: line.name, ...employer, ...(line.from ? { from: line.from } : {}), ...(line.to ? { to: line.to } : {}) },
+      change: { do: "fact", kind: line.kind, name: line.name, ...employer, ...certFields, ...(line.from ? { from: line.from } : {}), ...(line.to ? { to: line.to } : {}) },
     }, now);
     return { key: line.key, state: "saved" };
   }
 
   if (line.unplaced && answer.from === undefined) throw new DecisionError("decided", "This could be more than one stay. Say when it started, or that you do not know");
+  // Confirmed context line with no waiting suggestions and no date edits is already on file.
+  if (fact?.confirmed && line.items.length === 0 && answer.from === undefined && answer.to === undefined) {
+    return { key: line.key, state: "saved", fact: fact.row.id, takeBack: [] };
+  }
   const from = chosen(line, "from", answer.from), to = chosen(line, "to", answer.to);
   if (!ordered({ from, to })) throw new DecisionError("decided", "Start must not be after end");
   // The first one gives a new fact its details: the one with the chosen dates, then one that says more.
@@ -489,17 +1964,108 @@ function answerIn(db: DatabaseSync, read: Reader, answer: LineAnswer, now: strin
   const lead = [...line.items].sort((a, b) => fit(b) - fit(a) || a.id - b.id);
   const ids = lead.map((item) => item.id), dates = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
   if (fact) {
-    const kept = { do: "fact", kind: line.kind, name: fact.row.name, ...(fact.row.summary ? { summary: fact.row.summary } : {}), ...(fact.employer ? {} : employer), ...dates } as FactChange;
+    const kept = { do: "fact", kind: line.kind, name: fact.row.name, ...(fact.row.summary ? { summary: fact.row.summary } : {}), ...(fact.employer ? {} : employer), ...certFields, ...dates } as FactChange;
     const result = acceptLineIn(db, { ids, fact: fact.row.id, change: kept, edit: from !== fact.from || to !== fact.to }, now);
     return { key: line.key, state: "saved", ...result };
   }
-  const first = lead[0]!.change, summary = first.do === "fact" ? first.summary : undefined;
-  const change: FactChange = { do: "fact", kind: line.kind, name: line.name, ...employer, ...(summary ? { summary } : {}), ...dates };
-  const same = factMatches(change, facts), group = groups.find((one) => one.lines.includes(line))!.key;
-  if (same.sure.some((row) => row.kind === "employer" || facts.byId.get(row.id)?.some((entry) => entry.identity.employer === group))) throw new DecisionError("decided", "A fact on file already says this, with these dates. Change the dates, or look at that fact first");
+  const first = lead[0]?.change, summary = first?.do === "fact" ? first.summary : undefined;
+  const change: FactChange = { do: "fact", kind: line.kind, name: line.name, ...employer, ...certFields, ...(summary ? { summary } : {}), ...dates };
+  const same = factMatches(change, facts);
+  if (
+    same.sure.some(
+      (row) =>
+        row.kind === "employer" ||
+        row.kind === "certification" ||
+        row.kind === "client" ||
+        group.of === "none" ||
+        facts.byId.get(row.id)?.some((entry) => entry.identity.employer === group.key),
+    )
+  ) {
+    throw new DecisionError("decided", "A fact on file already says this, with these dates. Change the dates, or look at that fact first");
+  }
   // A line with fact: null always makes a new fact and never silently resurrects a withdrawn or employer-less one.
   const result = acceptLineIn(db, { ids, fact: null, apart: true, change, edit: true }, now);
   return { key: line.key, state: "saved", ...result };
+}
+
+function answerTieIn(
+  db: DatabaseSync,
+  line: Line,
+  yes: boolean,
+  now: string,
+  bundledKeys?: ReadonlySet<string>,
+): LineResult {
+  const tieIds = line.tieItems?.map((item) => item.id) ?? [];
+  if (!yes) {
+    refuseTiesIn(db, tieIds, now);
+    return { key: line.key, state: "saved" };
+  }
+
+  if (line.unplaced) {
+    throw new DecisionError("decided", "This could be more than one stay. Say when it started, or that you do not know");
+  }
+  for (const needKey of line.needs ?? []) {
+    if (!bundledKeys?.has(needKey)) {
+      throw new DecisionError("decided", "Take this tie together with the ends it needs");
+    }
+  }
+
+  const holds = sourceHolds(db);
+  const rows = tieIds.map((id) => {
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
+    if (row.state !== "waiting") throw new DecisionError("decided", `Suggestion ${id} was already decided`);
+    const free = saidFreely(row, holds);
+    if (!free || free.change.do !== "tie") throw new DecisionError("decided", `Suggestion ${id} comes from a held source. Let it in first`);
+    return { row, tie: free.change };
+  });
+
+  // Ensure a near skill/concept/methodology end is on file (and accept any waiting fact suggestions owned by this tie).
+  let skillTakeBack: number[] = [];
+  if (line.tieNearKind && isNearKind(line.tieNearKind)) {
+    const currentFacts = factIdentities(db);
+    const nearRow = endOnFile({ kind: line.tieNearKind, name: line.name }, currentFacts);
+    if (nearRow === "several") throw new DecisionError("decided", `${line.name}: which stay?`);
+    const waitingSkillIds = (line.ownedSkillIds ?? []).filter((id) => {
+      const r = db.prepare("SELECT state FROM suggestions WHERE id = ?").get(id) as { state: string } | undefined;
+      return r?.state === "waiting";
+    });
+    if (waitingSkillIds.length > 0) {
+      const nearId = nearRow === "none" ? null : nearRow.id;
+      const res = acceptLineIn(
+        db,
+        {
+          ids: waitingSkillIds,
+          fact: nearId,
+          ...(nearId === null ? { apart: true } : {}),
+          change: { do: "fact", kind: line.tieNearKind, name: line.name },
+          edit: nearId === null,
+        },
+        now,
+      );
+      skillTakeBack = res.takeBack;
+    } else if (nearRow === "none") {
+      const res = acceptLineIn(
+        db,
+        {
+          ids: [],
+          fact: null,
+          apart: true,
+          change: { do: "fact", kind: line.tieNearKind, name: line.name },
+          edit: true,
+        },
+        now,
+      );
+      skillTakeBack = res.takeBack;
+    }
+  }
+
+  const acceptedTieIds: number[] = [];
+  for (const { row, tie } of rows) {
+    acceptTie(db, row, tie, now, "owner", { holds, ...(line.chosenStayId !== undefined ? { farId: line.chosenStayId } : {}) });
+    acceptedTieIds.push(row.id);
+  }
+  return { key: line.key, state: "saved", takeBack: [...acceptedTieIds.reverse(), ...skillTakeBack] };
 }
 
 /** The date to keep. One the owner did not choose stays as it is on file; for a new fact it has to be clear. */
@@ -514,4 +2080,321 @@ function chosen(line: Line, end: "from" | "to", said: string | null | undefined)
   const dates = countDates(line, end);
   if (dates.length > 1) throw new DecisionError("decided", `The sources give more than one ${end === "from" ? "start" : "end"}. Choose one`);
   return dates[0]?.at ?? null;
+}
+
+const yearsApart = (a: Dates, b: Dates): boolean => {
+  const af = a.from?.slice(0, 4), at = a.to?.slice(0, 4);
+  const bf = b.from?.slice(0, 4), bt = b.to?.slice(0, 4);
+  if ((af && at && at < af) || (bf && bt && bt < bf)) return false;
+  return (!!at && !!bf && at < bf) || (!!bt && !!af && bt < af);
+};
+
+function claimTuplesOfRoleLine(line: Line): TitleClaimTuple[] {
+  const map = new Map<string, TitleClaimTuple>();
+  if (line.fact) {
+    const src = line.fact.said[0]?.identity ?? `node:${line.fact.row.id}`;
+    addTitleClaimTuple(map, line.fact.row.name, src, line.fact.from, line.fact.to);
+  }
+  for (const item of line.items) {
+    for (const s of item.said) addTitleClaimTuple(map, s.name, s.identity, s.from, s.to);
+  }
+  return [...map.values()];
+}
+
+/** Chooses the offered title for a merged one-stay line: most distinct sources, else longest, else alphabetical. */
+function pickStayTitle(lines: readonly Line[]): string {
+  const filed = lines.find((l) => l.fact !== null);
+  if (filed?.fact) return filed.fact.row.name;
+  const byTitle = new Map<string, Set<string>>();
+  for (const l of lines) {
+    for (const item of l.items) {
+      for (const s of item.said) {
+        let set = byTitle.get(s.name);
+        if (!set) { set = new Set(); byTitle.set(s.name, set); }
+        set.add(s.identity);
+      }
+    }
+  }
+  if (!byTitle.size) return lines[0]!.name;
+  return [...byTitle]
+    .sort((a, b) => b[1].size - a[1].size || b[0].length - a[0].length || (a[0] < b[0] ? -1 : 1))[0]![0];
+}
+
+/**
+ * Merges role lines of one stay on an employer card using `titleRelation` (D84).
+ * - Pairwise `"one_name"` -> one line, offering the title most distinct sources name (else longer), keeping all places.
+ * - Any pair `"one_or_two"` -> one line asking `one_or_two`, unless the owner already answered `"two"` (then kept split).
+ * - Promotions (same source or differing years) and non-touching stays remain separate lines.
+ */
+function mergeRoleStays(
+  lines: readonly Line[],
+  empGroupKey: string,
+  employer: string,
+  answers: ReadonlyMap<string, QuestionAnswerRow>,
+): Line[] {
+  const eligibleIdx: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (l.kind === "role" && !l.unplaced && (l.from !== null || l.to !== null) && ordered(l)) {
+      eligibleIdx.push(i);
+    }
+  }
+  if (eligibleIdx.length < 2) return [...lines];
+
+  const n = eligibleIdx.length;
+  const roleLines = eligibleIdx.map((idx) => lines[idx]!);
+  const claims = roleLines.map(claimTuplesOfRoleLine);
+  const titleKeys = roleLines.map((l) => careerNodeKey("role", l.name));
+
+  // Fast exit if every eligible role line already shares the exact same title key.
+  if (new Set(titleKeys).size < 2) return [...lines];
+
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x]!)));
+  const unite = (a: number, b: number): void => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  for (let i = 0; i < n; i++) {
+    const a = roleLines[i]!;
+    for (let j = i + 1; j < n; j++) {
+      const b = roleLines[j]!;
+      if (titleKeys[i] === titleKeys[j]) continue;
+      if (a.fact && b.fact && a.fact.row.id !== b.fact.row.id) continue;
+      if (yearsApart(a, b)) continue;
+      let promotion = false;
+      for (const ca of claims[i]!) {
+        for (const cb of claims[j]!) {
+          if (pairHasTitleRelation(ca, cb, "promotion")) {
+            promotion = true;
+            break;
+          }
+        }
+        if (promotion) break;
+      }
+      if (!promotion) unite(i, j);
+    }
+  }
+
+  const components = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    const list = components.get(r);
+    if (list) list.push(i);
+    else components.set(r, [i]);
+  }
+
+  const consumed = new Set<number>();
+  const mergedLines: Line[] = [];
+
+  for (const comp of components.values()) {
+    if (comp.length < 2) continue;
+    const compLines = comp.map((k) => roleLines[k]!);
+    const compTupleMap = new Map<string, TitleClaimTuple>();
+    for (const k of comp) {
+      for (const t of claims[k]!) {
+        for (const s of t.sources) addTitleClaimTuple(compTupleMap, t.title, s, t.from, t.to);
+      }
+    }
+    const compTuples = [...compTupleMap.values()];
+
+    let hasOneOrTwo = false;
+    for (let a = 0; a < compTuples.length && !hasOneOrTwo; a++) {
+      for (let b = a + 1; b < compTuples.length; b++) {
+        if (pairHasTitleRelation(compTuples[a]!, compTuples[b]!, "one_or_two")) {
+          hasOneOrTwo = true;
+          break;
+        }
+      }
+    }
+
+    if (hasOneOrTwo) {
+      const allTitleKeys = [...new Set(compTuples.map((c) => careerNodeKey("role", c.title)))];
+      const allFromYears = [...new Set(compTuples.map((c) => c.from?.slice(0, 4)).filter((y): y is string => !!y))];
+      const allToYears = [...new Set(compTuples.map((c) => c.to?.slice(0, 4)).filter((y): y is string => !!y))];
+      const qPrint = oneOrTwoPrint(empGroupKey, allTitleKeys, allFromYears, allToYears);
+      const ans = answers.get(qPrint);
+      if (ans?.state === "answered" && ans.answer === "two") {
+        // Owner already said these are two jobs: leave them as separate lines.
+        continue;
+      }
+    }
+
+    for (const k of comp) consumed.add(eligibleIdx[k]!);
+
+    const itemMap = new Map<number, Item>();
+    for (const l of compLines) for (const item of l.items) itemMap.set(item.id, item);
+    const mergedItems = [...itemMap.values()].sort((a, b) => a.id - b.id);
+    const fact = compLines.find((l) => l.fact !== null)?.fact ?? null;
+
+    const deniedMap = new Map<string, Words>();
+    for (const l of compLines) for (const d of l.denied) deniedMap.set(`${d.link}|${d.passage}`, d);
+    const mergedDenied = [...deniedMap.values()];
+
+    const froms = compLines.map((l) => l.from).filter((d): d is string => d !== null).sort((a, b) => (firstDay(a) < firstDay(b) ? -1 : 1));
+    const tos = compLines.map((l) => l.to).filter((d): d is string => d !== null).sort((a, b) => (lastDay(a) < lastDay(b) ? -1 : 1));
+    const name = pickStayTitle(compLines);
+    const said = [...mergedItems.flatMap((item) => item.said), ...(fact?.said ?? [])];
+    const sources = new Set(said.map((one) => one.identity));
+
+    const key = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "role",
+          false,
+          sources.size,
+          mergedItems.map((item) => [item.id, item.print, item.said.map((one) => one.source)]),
+          fact && [fact.row.id, fact.row.name, fact.from, fact.to, fact.confirmed, fact.said.map((one) => one.link)],
+          mergedDenied.map((one) => [one.link, one.passage]),
+        ]),
+      )
+      .digest("hex")
+      .slice(0, 32);
+
+    mergedLines.push({
+      key,
+      kind: "role",
+      name,
+      fact,
+      items: mergedItems,
+      unplaced: false,
+      from: froms[0] ?? null,
+      to: tos.at(-1) ?? null,
+      sources,
+      denied: mergedDenied,
+      employer,
+    });
+  }
+
+  if (!mergedLines.length) return [...lines];
+  const out: Line[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!consumed.has(i)) out.push(lines[i]!);
+  }
+  out.push(...mergedLines);
+  return out;
+}
+
+/** Applies any answered card questions (dates, version) and attaches the open question print to a line without mutating cached slots. */
+function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: string, qCtx: QuestionContext): Line {
+  let next: Line = { ...line };
+  let appliedAnswer: string | null = null;
+
+  if (next.kind !== "tie") {
+    const allFrom: string[] = [];
+    const allTo: string[] = [];
+    const titleKeys = new Set<string>();
+    if (next.fact) {
+      if (next.fact.from) allFrom.push(next.fact.from);
+      if (next.fact.to) allTo.push(next.fact.to);
+      titleKeys.add(next.kind === "certification" ? certificateNameKey(next.fact.row.name) : careerNodeKey(next.kind, next.fact.row.name));
+    }
+    for (const item of next.items) {
+      for (const s of item.said) {
+        if (s.from) allFrom.push(s.from);
+        if (s.to) allTo.push(s.to);
+        titleKeys.add(next.kind === "certification" ? certificateNameKey(s.name) : careerNodeKey(next.kind, s.name));
+      }
+    }
+    if (!titleKeys.size) {
+      titleKeys.add(next.kind === "certification" ? certificateNameKey(next.name) : careerNodeKey(next.kind, next.name));
+    }
+
+    const fromDisagrees = datesDisagree(allFrom);
+    const toDisagrees = datesDisagree(allTo);
+    if (fromDisagrees || toDisagrees) {
+      const fromYears = [...new Set(allFrom.map((d) => d.slice(0, 4)))].sort();
+      const toYears = [...new Set(allTo.map((d) => d.slice(0, 4)))].sort();
+      const scopeKey = next.fact ? `node:${next.fact.row.id}` : JSON.stringify([next.kind, empGroupKey, [...titleKeys].sort()]);
+      const qPrint = datesPrint(scopeKey, fromYears, toYears);
+      const ans = qCtx.answers.get(qPrint);
+      if (ans?.state === "answered" && ans.answer) {
+        appliedAnswer = `dates:${ans.answer}`;
+        if (ans.answer === "unknown") {
+          next.resolvedDates = {
+            ...(fromDisagrees ? { from: [] } : {}),
+            ...(toDisagrees ? { to: [] } : {}),
+          };
+          if (fromDisagrees) next.from = null;
+          if (toDisagrees) next.to = null;
+        } else if (ans.answer.startsWith("s") || ans.answer.startsWith("node:")) {
+          let chosenFrom: string | null = null;
+          let chosenTo: string | null = null;
+          if (ans.answer.startsWith("s")) {
+            const id = Number(ans.answer.slice(1));
+            const item = next.items.find((it) => it.id === id);
+            if (item) {
+              chosenFrom = item.from;
+              chosenTo = item.to;
+            } else {
+              const pre = qCtx.liveById.get(id);
+              const free = pre?.said ?? (() => {
+                const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+                return row ? saidFreely(row, qCtx.holds) : null;
+              })();
+              if (free?.change.do === "fact") {
+                const norm = normalizedDates(free.change);
+                if (norm.do === "fact") {
+                  chosenFrom = norm.from ?? null;
+                  chosenTo = norm.to ?? null;
+                }
+              }
+            }
+          } else if (next.fact && ans.answer === `node:${next.fact.row.id}`) {
+            chosenFrom = next.fact.from;
+            chosenTo = next.fact.to;
+          }
+          const countFor = (end: "from" | "to", target: string | null): DateCount[] => {
+            if (!target) return [];
+            const yr = target.slice(0, 4);
+            const sources = new Set<string>();
+            for (const one of [...next.items.flatMap((it) => it.said), ...(next.fact?.said ?? [])]) {
+              if (one[end]?.slice(0, 4) === yr) sources.add(one.identity);
+            }
+            return [{ at: target, sources: Math.max(sources.size, 1) }];
+          };
+          next.resolvedDates = {
+            ...(fromDisagrees ? { from: countFor("from", chosenFrom) } : {}),
+            ...(toDisagrees ? { to: countFor("to", chosenTo) } : {}),
+          };
+          if (fromDisagrees) next.from = chosenFrom;
+          if (toDisagrees) next.to = chosenTo;
+        }
+      }
+    }
+
+    // Apply answered version on waiting certificate lines.
+    if (next.kind === "certification" && !next.fact && titleKeys.size >= 2) {
+      const issuerKey = certificateNameKey(next.cert?.issuer ?? "");
+      const scopeKey = JSON.stringify(["certification", issuerKey]);
+      const qPrint = versionPrint(scopeKey, [...titleKeys]);
+      const ans = qCtx.answers.get(qPrint);
+      if (ans?.state === "answered" && ans.answer?.startsWith("s")) {
+        const id = Number(ans.answer.slice(1));
+        const item = next.items.find((it) => it.id === id);
+        if (item) {
+          next.name = item.name;
+          if (next.cert) next.cert = { ...next.cert, name: item.name };
+          appliedAnswer = `version:${ans.answer}`;
+        }
+      }
+    }
+  }
+
+  const openQs = conflictsOf(db, shown(qCtx.nameOf, next), qCtx);
+  if (openQs.length) {
+    next.question = openQs[0]!.question;
+  }
+
+  if (next.question || appliedAnswer) {
+    next.key = createHash("sha256")
+      .update(JSON.stringify([next.key, next.question ?? null, appliedAnswer]))
+      .digest("hex")
+      .slice(0, 32);
+  }
+  if (openQs.length) {
+    next.questions = openQs.map((q) => ({ ...q, print: next.key }));
+  }
+  return next;
 }
