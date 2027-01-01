@@ -524,6 +524,28 @@ moments:
     less_motion: "The same, 120 ms"
     why: "Opened many times while browsing Record. Animating column width would break never_change and move text under the pointer; an immediate 280 px list with a quick fade keeps scanning calm and predictable."
     build: "Only the opened page body fades; the heading that takes focus and Close stay outside what fades so focus rings appear at full strength. Escape closes the paper, an unfolded source, a followed page, or the piece itself in order, returning focus to the row button. Switching to another row swaps the opened page in place with mo-appear (career-record)."
+  - id: voice-file-check
+    name: "Checking a voice file, fetching its base, or building search"
+    trigger: "Each verification check on a chosen voice file; bytes received while fetching the base model; or pieces indexed while Search by meaning is being built"
+    moves: "Verification lines fade in one by one with their tick or cross as each check finishes (no spinner). Progress bars step forward only on real bytes or indexed pieces and stand still in between. A refusal or stopped state fades in where status stood"
+    class: [mo-appear, mo-progress]
+    properties: [opacity, clip-path]
+    duration: quick
+    easing: "linear for progress bars, fade for status lines"
+    less_motion: "Progress bars step at once; status lines fade in 120 ms"
+    why: "Shows real checks and real progress without spinners or fake timers, and never animates a refusal playfully."
+    build: "Check lists live inside role=status; refusals use role=alert following error. Action buttons (Choose a file, Stop, Go on, Try again) stay outside what fades so focus rings appear at full strength (career-forms)."
+  - id: judge-reasons
+    name: "Reasons after Wrong while judging what was taken in"
+    trigger: "Wrong on a judging card (key Left, throw left, or Wrong button), or the end of a judging hand"
+    moves: "The card leaves by card-throw; the Taken out (or Kept as you changed it) bar with Undo and optional reason chips fades into reserved space below without pushing buttons. The end-of-hand tally (18 of 20 right) fades in quietly with mo-appear and never plays round-end or a settle bounce"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    easing: fade
+    less_motion: "The same, 120 ms; card-throw and card-later follow their own less-motion forms"
+    why: "Judging checks how well automatic passes did, not the owner; reasons and the final tally stay calm and matter-of-fact."
+    build: "Focus moves to the status heading or first reason control outside what fades; arrow keys inside the reason group move between reasons only and never throw the next card (career-forms)."
 
 never_moves:
   - "Text somebody is reading"
