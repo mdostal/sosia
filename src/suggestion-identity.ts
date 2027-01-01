@@ -298,9 +298,15 @@ export function sameFactExceptSummary(a: Extract<Change, { do: 'fact' }>, b: Ext
     const x = normalizedDates(a) as Extract<Change, { do: 'fact' }>;
     const y = normalizedDates(b) as Extract<Change, { do: 'fact' }>;
     const idX = suggestionIdentity(x, facts), idY = suggestionIdentity(y, facts);
-    return idX.kind === idY.kind
-        && idX.key === idY.key
-        && idX.employer === idY.employer
+    let sameIdentity = idX.kind === idY.kind && idX.key === idY.key && idX.employer === idY.employer;
+    if (!sameIdentity && idX.kind === 'role' && idY.kind === 'role') {
+        const gx = gluedRoleIdentity(x, facts);
+        const gy = gluedRoleIdentity(y, facts);
+        sameIdentity =
+            (!!gx && !!idY.employer && gx.key === idY.key && gx.employer === idY.employer)
+            || (!!gy && !!idX.employer && gy.key === idX.key && gy.employer === idX.employer);
+    }
+    return sameIdentity
         && (x.from ?? null) === (y.from ?? null)
         && (x.to ?? null) === (y.to ?? null)
         && (x.issuer ?? null) === (y.issuer ?? null)
@@ -353,21 +359,22 @@ export function oneMeant<T>(
     });
     if (onFile.length > 0)
         return null;
-    const matches: WaitingFactCandidate<T>[] = [];
+    const matches: Array<{ candidate: WaitingFactCandidate<T>; gluedMatch: boolean }> = [];
     for (const candidate of waiting) {
         if (candidate.change.do !== 'fact' || candidate.change.kind !== incoming.kind)
             continue;
         const id = suggestionIdentity(candidate.change, facts);
-        if (id.key !== wanted.key)
-            continue;
-        if (id.employer !== null && id.employer !== wanted.employer)
+        const directMatch = id.key === wanted.key && (id.employer === null || id.employer === wanted.employer);
+        const glued = !directMatch && candidate.change.kind === 'role' ? gluedRoleIdentity(candidate.change, facts) : null;
+        const gluedMatch = !!glued && glued.key === wanted.key && glued.employer === wanted.employer;
+        if (!directMatch && !gluedMatch)
             continue;
         if (datesExclude(incoming.kind, incoming, candidate.change))
             continue;
-        matches.push(candidate);
+        matches.push({ candidate, gluedMatch });
     }
     if (matches.length !== 1)
         return null;
     const only = matches[0]!;
-    return only.change.do === 'fact' && !only.change.employer ? only : null;
+    return !only.gluedMatch && only.candidate.change.do === 'fact' && !only.candidate.change.employer ? only.candidate : null;
 }

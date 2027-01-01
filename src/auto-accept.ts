@@ -66,10 +66,12 @@ import {
   factIdentities,
   factMatches,
   firstDay,
+  gluedRoleIdentity,
   lastDay,
   namedKey,
   saysTheSame,
   SCOPED,
+  splitGluedRole,
   startsMeet,
   type FactIdentities,
   type FactRow,
@@ -280,8 +282,16 @@ function rulesNow(db: DatabaseSync) {
   for (const no of refusals.found) {
     const about = no.target ? facts.byId.get(Number(no.target.slice(5)))?.[0]?.row : undefined;
     const keys = new Set<string>([keyOf(no.change.kind, no.change.name)]);
+    if (no.change.kind === "role") {
+      const glued = gluedRoleIdentity(no.change, facts);
+      if (glued) keys.add(`role|${glued.key}`);
+    }
     if (about) {
       keys.add(keyOf(about.kind, about.name));
+      if (about.kind === "role") {
+        const glued = gluedRoleIdentity({ do: "fact", kind: "role", name: about.name }, facts);
+        if (glued) keys.add(`role|${glued.key}`);
+      }
       for (const alias of employerAliasesOf(about)) keys.add(keyOf("employer", alias));
     }
     if (no.change.kind === "employer") {
@@ -349,6 +359,10 @@ function rulesNow(db: DatabaseSync) {
         for (const alias of employerAliasesOf(mappedRow)) keys.add(`employer:${careerNodeKey("employer", alias)}`);
       }
     }
+    if (change.do !== "tie" && change.kind === "role") {
+      const glued = gluedRoleIdentity(change, facts);
+      if (glued) keys.add(`role:${glued.key}`);
+    }
     if (change.do === "fact" && change.kind === "certification" && change.credentialId) {
       const credKey = normCred(change.credentialId);
       const list = undoneCertByCred.get(credKey);
@@ -375,6 +389,13 @@ function rulesNow(db: DatabaseSync) {
     if (change.do !== "tie" && change.kind === "employer") {
       const raw = undoneByName.get(`employer:${careerNodeKey("employer", change.name)}`);
       if (raw?.some((prev) => saysTheSame(prev, change, facts))) return true;
+    }
+    if (change.do !== "tie" && change.kind === "role") {
+      const glued = gluedRoleIdentity(change, facts);
+      if (glued) {
+        const gluedBucket = undoneByName.get(`role:${glued.key}`);
+        if (gluedBucket?.some((prev) => saysTheSame(prev, change, facts))) return true;
+      }
     }
     if (change.do === "fact" && change.kind === "certification" && change.credentialId) {
       const byCred = undoneCertByCred.get(normCred(change.credentialId));
@@ -406,6 +427,22 @@ function rulesNow(db: DatabaseSync) {
       if (change.to.kind === "employer") addEmployerLookupKeys(foundKeys, change.to.name);
       if (change.employer) addEmployerLookupKeys(foundKeys, change.employer);
       if (change.to.employer) addEmployerLookupKeys(foundKeys, change.to.employer);
+      if (change.kind === "role" && !change.employer) {
+        const parts = splitGluedRole(change.name);
+        if (parts) {
+          const glued = gluedRoleIdentity({ do: "fact", kind: "role", name: change.name }, facts);
+          if (glued) foundKeys.add(`role|${glued.key}`);
+          addEmployerLookupKeys(foundKeys, parts.employer);
+        }
+      }
+      if (change.to.kind === "role" && !change.to.employer) {
+        const parts = splitGluedRole(change.to.name);
+        if (parts) {
+          const glued = gluedRoleIdentity({ do: "fact", kind: "role", name: change.to.name }, facts);
+          if (glued) foundKeys.add(`role|${glued.key}`);
+          addEmployerLookupKeys(foundKeys, parts.employer);
+        }
+      }
       const relevantSet = new Set<(typeof refusals.found)[number]>();
       for (const k of foundKeys) {
         const list = byName.get(k);
@@ -423,6 +460,12 @@ function rulesNow(db: DatabaseSync) {
       return true;
     }
     const foundSet = new Set<(typeof refusals.found)[number]>(byName.get(keyOf(change.kind, change.name)) ?? []);
+    if (change.kind === "role") {
+      const glued = gluedRoleIdentity(change, facts);
+      if (glued) {
+        for (const no of byName.get(`role|${glued.key}`) ?? []) foundSet.add(no);
+      }
+    }
     if (change.kind === "certification" && change.do === "fact" && change.credentialId) {
       for (const entry of byCertCred.get(normCred(change.credentialId)) ?? []) foundSet.add(entry.no);
     }
@@ -813,12 +856,13 @@ function resolveEnd(
     if (st === "denied") return { state: "denied" };
     return { state: "filed", row };
   }
-  const found = endOnFile(end, rules.facts);
+  const visible = (nodeId: number): boolean => {
+    const st = rules.states({ nodeId }).state;
+    return st !== "held" && st !== "denied";
+  };
+  const found = endOnFile(end, rules.facts, { visible });
   if (found === "several") return { state: "several" };
   if (found !== "none") {
-    const st = rules.states({ nodeId: found.id }).state;
-    if (st === "held") return { state: "held" };
-    if (st === "denied") return { state: "denied" };
     return { state: "filed", row: found };
   }
   if (!planned?.length) return { state: "none" };
@@ -959,13 +1003,17 @@ function classifyFactCandidate(
     ...(ends.to.at ? { to: ends.to.at } : {}),
   };
 
-  if (
-    !filed &&
-    factMatches(change, rules.facts).sure.some(
-      (row) => !NEEDS_EMPLOYER_KINDS.has(line.kind) || rules.facts.byId.get(row.id)!.some((entry) => entry.identity.employer),
-    )
-  ) {
-    return "on_file";
+  if (!filed) {
+    const hasEmployerOnFile = (row: FactRow): boolean =>
+      (rules.facts.byId.get(row.id)?.some((entry) => entry.identity.employer) ?? false) ||
+      (row.kind === "role" && Boolean(gluedRoleIdentity({ do: "fact", kind: "role", name: row.name }, rules.facts)));
+    const matchingOnFile = factMatches(change, rules.facts).sure.filter(
+      (row) =>
+        rules.states({ nodeId: row.id }).state !== "denied" &&
+        (!NEEDS_EMPLOYER_KINDS.has(line.kind) || hasEmployerOnFile(row)),
+    );
+    if (matchingOnFile.some((row) => rules.states({ nodeId: row.id }).state !== "held")) return "on_file";
+    if (matchingOnFile.length > 0) return "held";
   }
 
   return { kind: "fact", change, sources, openDates: (["from", "to"] as const).filter((end) => ends[end].open) };
@@ -1241,6 +1289,26 @@ function computeStaySupport(
         attributes: parseNodeAttrs(row.attributes),
       });
       out.set(`node:${row.id}`, { from: d.from, to: d.to });
+    }
+    if (rules.facts.gluedByKey) {
+      for (const entries of rules.facts.gluedByKey.values()) {
+        for (const entry of entries) {
+          const row = entry.row;
+          if (row.invalidated_at || row.kind !== "role") continue;
+          if (!entry.identity.employer || !empKeys.has(entry.identity.employer)) continue;
+          const nodeKey = `node:${row.id}`;
+          if (out.has(nodeKey)) continue;
+          const st = rules.states({ nodeId: row.id }).state;
+          if (st === "held" || st === "denied") continue;
+          const d = datesOf({
+            kind: "role",
+            validFrom: row.valid_from,
+            validTo: row.valid_to,
+            attributes: parseNodeAttrs(row.attributes),
+          });
+          out.set(nodeKey, { from: d.from, to: d.to });
+        }
+      }
     }
     for (const p of planned) {
       if (p.kind === "role" && p.groupKey === groupKey) {

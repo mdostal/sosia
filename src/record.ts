@@ -41,7 +41,7 @@ import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 import { followHolds } from "./writing-holds.ts";
 
-import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates, type FactRow } from "./suggestion-identity.ts";
+import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionIdentity, suggestionKey, gluedRoleIdentity, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates, type FactRow } from "./suggestion-identity.ts";
 
 import { type LineRefusal, refusalIndex, refusedAcross, refusedTie, recordRefusal } from "./suggestion-refusals.ts";
 export { changeKey } from "./suggestion-identity.ts";
@@ -763,16 +763,22 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     if (opts.batch) {
       if (!opts.batch.waitingScoped) {
         const map = new Map<string, SuggestionRow[]>();
+        const addScopedRow = (k: string, row: SuggestionRow): void => {
+          const list = map.get(k) ?? [];
+          if (!list.includes(row)) list.push(row);
+          map.set(k, list);
+        };
         const allWaiting = db
           .prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'fact' AND json_extract(what, '$.kind') IN ('role', 'project', 'outcome') ORDER BY id")
           .all() as unknown as SuggestionRow[];
         for (const row of allWaiting) {
           const parsed = KeptChangeSchema.parse(JSON.parse(row.what));
           if (parsed.do !== "fact") continue;
-          const k = `${parsed.kind}:${careerNodeKey(parsed.kind, parsed.name)}`;
-          const list = map.get(k) ?? [];
-          list.push(row);
-          map.set(k, list);
+          addScopedRow(`${parsed.kind}:${careerNodeKey(parsed.kind, parsed.name)}`, row);
+          if (parsed.kind === "role") {
+            const glued = gluedRoleIdentity(parsed, refusals.facts);
+            if (glued) addScopedRow(`role:${glued.key}`, row);
+          }
         }
         opts.batch.waitingScoped = map;
       }
@@ -856,9 +862,7 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
       db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(storedSources, id);
     }
     if (opts.batch?.waitingScoped && change.do === "fact" && SCOPED.has(change.kind)) {
-      const k = `${change.kind}:${careerNodeKey(change.kind, change.name)}`;
-      const list = opts.batch.waitingScoped.get(k) ?? [];
-      list.push({
+      const inserted: SuggestionRow = {
         id,
         from_source: s.source.trim(),
         what: serializedWhat,
@@ -870,8 +874,17 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
         made_at: now,
         decided_at: null,
         sources: storedSources,
-      });
-      opts.batch.waitingScoped.set(k, list);
+      };
+      const addScoped = (k: string): void => {
+        const list = opts.batch!.waitingScoped!.get(k) ?? [];
+        if (!list.includes(inserted)) list.push(inserted);
+        opts.batch!.waitingScoped!.set(k, list);
+      };
+      addScoped(`${change.kind}:${careerNodeKey(change.kind, change.name)}`);
+      if (change.kind === "role") {
+        const glued = gluedRoleIdentity(change, refusals.facts);
+        if (glued) addScoped(`role:${glued.key}`);
+      }
     }
   }
   return Number(added.changes) ? "added" : "seen";
@@ -2340,6 +2353,13 @@ export function takeInIn(
       facts.employerKeys.set(empKey, empRef);
       for (const entry of facts.entries) {
         if (entry.identity.employer === empKey) entry.identity.employer = empRef;
+      }
+      if (facts.gluedByKey) {
+        for (const list of facts.gluedByKey.values()) {
+          for (const entry of list) {
+            if (entry.identity.employer === empKey) entry.identity.employer = empRef;
+          }
+        }
       }
     }
     const row = db.prepare("SELECT n.*, NULL AS said_at FROM career_nodes n WHERE n.id = ?").get(fact) as FactRow | undefined;

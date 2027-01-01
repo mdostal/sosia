@@ -28,6 +28,8 @@ import {
   refuse,
   sourcesOf,
   suggest,
+  suggestIn,
+  suggestionBatch,
   write,
   type Change,
   type Suggestion,
@@ -1631,5 +1633,180 @@ describe("acceptance criteria and edge cases", () => {
     const waitingJson = JSON.stringify(read((db) => listWaiting(db)));
     expect(cardsJson).not.toContain(SECRET_EMPLOYER);
     expect(waitingJson).not.toContain(SECRET_EMPLOYER);
+  });
+});
+
+describe("cross-PR integration regressions (rt-59 × rt-68, train/7)", () => {
+  it("Finding 2: sameFactExceptSummary matches glued ↔ split roles when an owner-confirmed role is on file (whole: false)", () => {
+    // Owner-confirmed role already on file -> refusing a suggestion stores whole: false
+    addOwnFact(home, { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" }, { now: NOW_1 });
+
+    const doc = paper(
+      "linkedin-export.txt",
+      "Systems developer at Gullwing Ferries (2020) — old wording.\nSystems developer, Gullwing Ferries (2020) — reworded summary.",
+    );
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc.link}#line=1`,
+          change: {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer at Gullwing Ferries",
+            from: "2020",
+            summary: "Old glued wording.",
+          },
+          passage: "Systems developer at Gullwing Ferries (2020) — old wording.",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+
+    const refusedId = waitingRows()[0]!.id;
+    refuse(home, [refusedId], { now: NOW_2 });
+
+    // Re-reading the same document as a split role (same or reworded summary) returns "seen" instead of "added".
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc.link}#line=2`,
+          change: {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            from: "2020",
+            summary: "Reworded split summary.",
+          },
+          passage: "Systems developer, Gullwing Ferries (2020) — reworded summary.",
+        },
+        { now: NOW_3 },
+      ),
+    ).toBe("seen");
+    expect(waitingRows()).toEqual([]);
+
+    // Exact date comparison is still preserved: a more precise date is not swallowed by a year-only refusal.
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc.link}#line=2`,
+          change: {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            from: "2020-04",
+            summary: "Reworded split summary.",
+          },
+          passage: "Systems developer, Gullwing Ferries (2020) — reworded summary.",
+        },
+        { now: NOW_3 },
+      ),
+    ).toBe("added");
+
+    // Reverse direction: refuse split role from doc2 -> re-reading doc2 as glued role returns "seen".
+    const doc2 = paper(
+      "profile-v2.txt",
+      "Gullwing Ferries — Systems developer (2020).\nSystems developer at Gullwing Ferries (2020).",
+    );
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc2.link}#line=1`,
+          change: {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer",
+            employer: "Gullwing Ferries",
+            from: "2020",
+            summary: "Split summary.",
+          },
+          passage: "Gullwing Ferries — Systems developer (2020).",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+    const splitRefusedId = waitingRows().find((r) => r.source === `${doc2.link}#line=1`)!.id;
+    refuse(home, [splitRefusedId], { now: NOW_2 });
+
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc2.link}#line=2`,
+          change: {
+            do: "fact",
+            kind: "role",
+            name: "Systems developer at Gullwing Ferries",
+            from: "2020",
+            summary: "Different glued summary.",
+          },
+          passage: "Systems developer at Gullwing Ferries (2020).",
+        },
+        { now: NOW_3 },
+      ),
+    ).toBe("seen");
+  });
+
+  it("Finding 5: oneMeant and opts.batch.waitingScoped recognize waiting glued roles and bail out on ambiguity", () => {
+    // Unit test on oneMeant directly
+    const facts = read((db) => factIdentities(db));
+    const bareRole = { row: "bare", change: { do: "fact" as const, kind: "role" as const, name: "Systems developer", from: "2020" } };
+    const gluedSameEmp = { row: "glued-same", change: { do: "fact" as const, kind: "role" as const, name: "Systems developer at Gullwing Ferries", from: "2020" } };
+    const gluedOtherEmp = { row: "glued-other", change: { do: "fact" as const, kind: "role" as const, name: "Systems developer at Moorhen Press", from: "2020" } };
+    const incomingSplit: Change = { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" };
+
+    // Employer-less + matching waiting glued role -> ambiguous -> null
+    expect(oneMeant(incomingSplit, [bareRole, gluedSameEmp], facts)).toBeNull();
+    // Only a matching waiting glued role -> never mutate the glued row -> null
+    expect(oneMeant(incomingSplit, [gluedSameEmp], facts)).toBeNull();
+    // Employer-less + glued role at a DIFFERENT employer -> unambiguous -> picks bareRole
+    expect(oneMeant(incomingSplit, [bareRole, gluedOtherEmp], facts)?.row).toBe("bare");
+
+    // End-to-end suggestIn with opts.batch (waitingScoped cache)
+    const doc1 = paper("cv-bare.txt", "Systems developer (2020).");
+    const doc2 = paper("li-glued.txt", "Systems developer at Gullwing Ferries (2020).");
+    const doc3 = paper("cv-split.txt", "Gullwing Ferries — Systems developer (2020).");
+    expect(
+      suggest(
+        home,
+        { source: `${doc1.link}#line=1`, change: { do: "fact", kind: "role", name: "Systems developer", from: "2020" }, passage: "Systems developer (2020)." },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc2.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2020" },
+          passage: "Systems developer at Gullwing Ferries (2020).",
+        },
+        { now: NOW_1 },
+      ),
+    ).toBe("added");
+    const bareBefore = waitingRows().find((r) => r.source === `${doc1.link}#line=1`)!;
+
+    const batchResult = write(home, (db) => {
+      const batch = suggestionBatch(db);
+      return suggestIn(
+        db,
+        {
+          source: `${doc3.link}#line=1`,
+          change: incomingSplit,
+          passage: "Gullwing Ferries — Systems developer (2020).",
+        },
+        { now: NOW_2, batch },
+      );
+    });
+    expect(batchResult).toBe("added");
+    const bareAfter = waitingRows().find((r) => r.id === bareBefore.id)!;
+    // Employer-less row MUST remain untouched without merging Gullwing Ferries into it
+    expect(bareAfter.change).toEqual({ do: "fact", kind: "role", name: "Systems developer", from: "2020" });
+    expect(waitingRows()).toHaveLength(3);
   });
 });

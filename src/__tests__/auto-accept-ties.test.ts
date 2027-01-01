@@ -1636,3 +1636,285 @@ describe("PR #274 adversarial review regression tests", () => {
     expect(JSON.stringify(log())).not.toContain("SecretCorp");
   });
 });
+
+describe("cross-PR integration regressions (rt-68 × rt-66, train/7)", () => {
+  it("Finding 1a: refusing a glued role blocks waiting split role suggestions and ties targeting that split role", async () => {
+    write(home, (db) => {
+      upsertCareerNode({ kind: "skill", name: "Rust", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+    });
+
+    const oldDoc = addPaper("LinkedIn export: Systems developer at Gullwing Ferries (2020).", "li-v2.txt");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${oldDoc.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2020" },
+          passage: "LinkedIn export: Systems developer at Gullwing Ferries (2020).",
+        },
+        AT,
+      ),
+    ).toBe("added");
+    const gluedId = read((db) => Number((db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number }).id));
+    refuse(home, [gluedId], AT);
+
+    // Waiting split role + ties targeting the split role (inserted directly as if they arrived before refusal)
+    const doc1 = addPaper("Gullwing Ferries — Systems developer (2020). Used Rust on ferry telemetry.", "cv-1.txt");
+    const doc2 = addPaper("Reference for Gullwing Ferries: Systems developer (2020), built services in Rust.", "cv-2.txt");
+    write(home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      const roleWhat = JSON.stringify({ do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" });
+      const tieWhat = JSON.stringify({ do: "tie", kind: "skill", name: "Rust", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" } });
+      ins.run(`${doc1.link}#line=1`, roleWhat, "Gullwing Ferries — Systems developer (2020). Used Rust on ferry telemetry.", "split-role-1", NOW);
+      ins.run(`${doc2.link}#line=1`, roleWhat, "Reference for Gullwing Ferries: Systems developer (2020), built services in Rust.", "split-role-2", NOW);
+      ins.run(`${doc1.link}#line=1`, tieWhat, "Gullwing Ferries — Systems developer (2020). Used Rust on ferry telemetry.", "split-tie-1", NOW);
+      ins.run(`${doc2.link}#line=1`, tieWhat, "Reference for Gullwing Ferries: Systems developer (2020), built services in Rust.", "split-tie-2", NOW);
+    });
+
+    expect(await lookAuto(home, "careful", OPEN)).toMatchObject({ counts: { take: 0 } });
+    expect(await lookAuto(home, "wide", OPEN)).toMatchObject({ counts: { take: 0 } });
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(await run("wide")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveFacts().filter((f) => f.kind === "role")).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+  });
+
+  it("Finding 1b: refusing a split role blocks waiting glued roles, and withdrawing a glued role blocks split roles + ties", async () => {
+    // Direction 1: refused split role blocks waiting glued role
+    const splitDoc = addPaper("Gullwing Ferries — Systems developer (2020).", "split-refuse.txt");
+    suggest(
+      home,
+      {
+        source: `${splitDoc.link}#line=1`,
+        change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" },
+        passage: "Gullwing Ferries — Systems developer (2020).",
+      },
+      AT,
+    );
+    const splitId = read((db) => Number((db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number }).id));
+    refuse(home, [splitId], AT);
+
+    const g1 = addPaper("Systems developer at Gullwing Ferries (2020).", "glued-1.txt");
+    const g2 = addPaper("Profile: Systems developer at Gullwing Ferries (2020).", "glued-2.txt");
+    write(home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      const gluedWhat = JSON.stringify({ do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2020" });
+      ins.run(`${g1.link}#line=1`, gluedWhat, "Systems developer at Gullwing Ferries (2020).", "waiting-glued-1", NOW);
+      ins.run(`${g2.link}#line=1`, gluedWhat, "Profile: Systems developer at Gullwing Ferries (2020).", "waiting-glued-2", NOW);
+    });
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(await run("wide")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveFacts().filter((f) => f.kind === "role")).toEqual([]);
+
+    // Direction 2: withdrawn glued role on file blocks waiting split role + tie
+    const withdrawnGluedId = write(home, (db) => {
+      upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const r = upsertCareerNode({ kind: "role", name: "Deck Officer at Moorhen Press", validFrom: "2019", confirmationState: "proposed" }, { db, now: NOW });
+      indexFacts(db);
+      return r.id;
+    });
+    sayNoToFact(home, withdrawnGluedId, AT);
+
+    const m1 = addPaper("Moorhen Press — Deck Officer (2019), used Ledgerline.", "m1.txt");
+    const m2 = addPaper("Reference at Moorhen Press: Deck Officer (2019), used Ledgerline.", "m2.txt");
+    write(home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      const roleWhat = JSON.stringify({ do: "fact", kind: "role", name: "Deck Officer", employer: "Moorhen Press", from: "2019" });
+      const tieWhat = JSON.stringify({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Deck Officer", employer: "Moorhen Press", from: "2019" } });
+      ins.run(`${m1.link}#line=1`, roleWhat, "Moorhen Press — Deck Officer (2019), used Ledgerline.", "m-role-1", NOW);
+      ins.run(`${m2.link}#line=1`, roleWhat, "Reference at Moorhen Press: Deck Officer (2019), used Ledgerline.", "m-role-2", NOW);
+      ins.run(`${m1.link}#line=1`, tieWhat, "Moorhen Press — Deck Officer (2019), used Ledgerline.", "m-tie-1", NOW);
+      ins.run(`${m2.link}#line=1`, tieWhat, "Reference at Moorhen Press: Deck Officer (2019), used Ledgerline.", "m-tie-2", NOW);
+    });
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(await run("wide")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveFacts().filter((f) => f.kind === "role")).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+  });
+
+  it("Finding 1c: undoing a pass on a glued role blocks fresh split role suggestions (and vice versa)", async () => {
+    const old1 = addPaper("Systems developer at Gullwing Ferries (2020).", "u-glued-1.txt");
+    write(home, (db) => {
+      const sugId = Number(
+        db
+          .prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)")
+          .run(
+            `${old1.link}#line=1`,
+            JSON.stringify({ do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2020" }),
+            "Systems developer at Gullwing Ferries (2020).",
+            "u-glued-fp",
+            NOW,
+          ).lastInsertRowid,
+      );
+      const passId = Number(
+        db
+          .prepare("INSERT INTO auto_passes (started_at, finished_at, level, rule_version, status, accepted_count, pid) VALUES (?, ?, 'careful', '2', 'done', 0, ?)")
+          .run(NOW, NOW, process.pid).lastInsertRowid,
+      );
+      const acceptId = Number(
+        db
+          .prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind, state) VALUES ('node:999', 1, '[]', '[]', 2, ?, ?, 'role', 'undone')")
+          .run(NOW, passId).lastInsertRowid,
+      );
+      db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(acceptId, sugId);
+    });
+
+    addFactPaper({ do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" }, "Gullwing Ferries — Systems developer (2020).");
+    addFactPaper({ do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" }, "Bio: Systems developer at Gullwing Ferries (2020).");
+
+    expect(await lookAuto(home, "careful", OPEN)).toMatchObject({ counts: { take: 0, undone: 1 } });
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(await run("wide")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveFacts().filter((f) => f.kind === "role")).toEqual([]);
+  });
+
+  it("Finding 3: resolveEnd hides held glued roles so an unheld planned role + tie succeed without touching the held node, while same-stay held glued roles stay left out", async () => {
+    // Subcase A: held glued role on file (earlier stay 2018) + unheld 2-source split role (2020) + tie Rust -> Systems developer
+    const talk = addTranscript(
+      home,
+      { name: "private-glued.txt", text: "Marlo Quill: I was Systems developer at Gullwing Ferries in 2018.", date: "2026-01-02" },
+      AT,
+    ) as { id: number; link: string };
+    const heldGluedId = write(home, (db) => {
+      upsertCareerNode({ kind: "skill", name: "Rust", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const role = upsertCareerNode(
+        { kind: "role", name: "Systems developer at Gullwing Ferries", validFrom: "2018", confirmationState: "proposed" },
+        { db, now: NOW },
+      );
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "answer", source: `${talk.link}#turn=0`, passage: "I was Systems developer at Gullwing Ferries in 2018." }, { db, now: NOW });
+      indexFacts(db);
+      return role.id;
+    });
+    holdRecording(home, talk.id);
+    expect(read((db) => stateOf(db, { nodeId: heldGluedId }).state)).toBe("held");
+
+    const d1 = addPaper("Gullwing Ferries — Systems developer (2020). Built services with Rust.", "unheld-1.txt");
+    const d2 = addPaper("Reference at Gullwing Ferries: Systems developer (2020), wrote Rust.", "unheld-2.txt");
+    const roleChange: Change = { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2020" };
+    const tieChange: Tie = { do: "tie", kind: "skill", name: "Rust", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" } };
+    expect(suggest(home, { source: `${d1.link}#line=1`, change: roleChange, passage: "Gullwing Ferries — Systems developer (2020). Built services with Rust." }, AT)).toBe("added");
+    expect(suggest(home, { source: `${d2.link}#line=1`, change: roleChange, passage: "Reference at Gullwing Ferries: Systems developer (2020), wrote Rust." }, AT)).toBe("added");
+    expect(suggest(home, { source: `${d1.link}#line=1`, change: tieChange, passage: "Gullwing Ferries — Systems developer (2020). Built services with Rust." }, AT)).toBe("added");
+    expect(suggest(home, { source: `${d2.link}#line=1`, change: tieChange, passage: "Reference at Gullwing Ferries: Systems developer (2020), wrote Rust." }, AT)).toBe("added");
+
+    expect(await lookAuto(home, "careful", OPEN)).toMatchObject({ counts: { take: 2, other: 0 } });
+    expect(await run("careful")).toMatchObject({ taken: 2, stopped: false });
+
+    const unheldRole = liveFacts().find((f) => f.kind === "role" && f.id !== heldGluedId);
+    expect(unheldRole).toMatchObject({ name: "Systems developer" });
+    const edges = liveEdges();
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ from_id: unheldRole!.id, relation: "uses_skill" });
+    // Held glued role remains untouched and unlinked
+    expect(read((db) => stateOf(db, { nodeId: heldGluedId }).state)).toBe("held");
+    expect(edges.some((e) => e.from_id === heldGluedId || e.to_id === heldGluedId)).toBe(false);
+
+    // Subcase B: when ONLY a held glued role exists for the exact same stay (2018-2019), neither duplicates nor attaches to the held node
+    const homeB = path.join(root, "twin-held-same-stay");
+    const dbB = createTwin(twinDbPath(homeB), "own");
+    try {
+      setMeta(dbB, "owner_names", JSON.stringify([OWNER]));
+    } finally {
+      dbB.close();
+    }
+    const talkB = addTranscript(
+      homeB,
+      { name: "private-glued-b.txt", text: "Marlo Quill: I was Systems developer at Gullwing Ferries from 2018 to 2019.", date: "2026-01-02" },
+      AT,
+    ) as { id: number; link: string };
+    const heldGluedIdB = write(homeB, (db) => {
+      const role = upsertCareerNode(
+        { kind: "role", name: "Systems developer at Gullwing Ferries", validFrom: "2018", validTo: "2019", confirmationState: "proposed" },
+        { db, now: NOW },
+      );
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "answer", source: `${talkB.link}#turn=0`, passage: "I was Systems developer at Gullwing Ferries from 2018 to 2019." }, { db, now: NOW });
+      indexFacts(db);
+      return role.id;
+    });
+    holdRecording(homeB, talkB.id);
+    const p1 = addDocument(homeB, { name: "same-stay-1.txt", text: "Gullwing Ferries — Systems developer (2018–2019)." }, AT);
+    const p2 = addDocument(homeB, { name: "same-stay-2.txt", text: "Bio: Systems developer at Gullwing Ferries (2018–2019)." }, AT);
+    const sameStay: Change = { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2018", to: "2019" };
+    expect(suggest(homeB, { source: `${p1.link}#line=1`, change: sameStay, passage: "Gullwing Ferries — Systems developer (2018–2019)." }, AT)).toBe("added");
+    expect(suggest(homeB, { source: `${p2.link}#line=1`, change: sameStay, passage: "Bio: Systems developer at Gullwing Ferries (2018–2019)." }, AT)).toBe("added");
+    expect(await lookAuto(homeB, "careful", OPEN)).toMatchObject({ counts: { take: 0, other: 1 } });
+    expect(await runAuto(homeB, { level: "careful", ...AT, ...OPEN })).toMatchObject({ taken: 0, stopped: false });
+    const dbBCheck = openTwin(homeB);
+    try {
+      expect(stateOf(dbBCheck, { nodeId: heldGluedIdB }).state).toBe("held");
+      expect(dbBCheck.prepare("SELECT id FROM career_nodes WHERE kind = 'role' AND invalidated_at IS NULL").all()).toHaveLength(1);
+    } finally {
+      dbBCheck.close();
+    }
+  });
+
+  it("Finding 4: computeStaySupport counts confirmed glued roles at an employer so an undated project tie does not leak across stays", async () => {
+    const stay2Id = write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      upsertCareerNode({ kind: "skill", name: "Rust", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      // Confirmed glued Stay 1 (no role_at edge)
+      upsertCareerNode(
+        { kind: "role", name: "Systems developer at Gullwing Ferries", validFrom: "2018", validTo: "2020", confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      // Confirmed split Stay 2 (with role_at edge)
+      const stay2 = upsertCareerNode(
+        { kind: "role", name: "Lead Engineer", validFrom: "2022", validTo: "2024", confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      linkCareerNodes({ fromId: stay2.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+      return stay2.id;
+    });
+
+    // Source 1: undated project tie Rust -> Project Harbor at Gullwing Ferries
+    const d1 = addPaper("Gullwing Ferries: Project Harbor was built in Rust.", "proj-undated.txt");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${d1.link}#line=1`,
+          change: { do: "tie", kind: "skill", name: "Rust", to: { kind: "project", name: "Project Harbor", employer: "Gullwing Ferries" } },
+          passage: "Gullwing Ferries: Project Harbor was built in Rust.",
+        },
+        AT,
+      ),
+    ).toBe("added");
+
+    // Source 2: role tie Rust -> Lead Engineer at Gullwing Ferries
+    const d2 = addPaper("Gullwing Ferries (2022–2024): Lead Engineer — built services in Rust.", "role-stay2.txt");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${d2.link}#line=1`,
+          change: { do: "tie", kind: "skill", name: "Rust", to: { kind: "role", name: "Lead Engineer", employer: "Gullwing Ferries", from: "2022" } },
+          passage: "Gullwing Ferries (2022–2024): Lead Engineer — built services in Rust.",
+        },
+        AT,
+      ),
+    ).toBe("added");
+
+    // Because confirmed glued Stay 1 (2018-2020) is also at Gullwing Ferries, the undated project tie is ambiguous across stays and MUST NOT support Lead Engineer.
+    expect(await lookAuto(home, "careful", OPEN)).toMatchObject({ counts: { take: 0 } });
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveEdges().filter((e) => e.relation === "uses_skill")).toEqual([]);
+
+    // Adding a dated project tie (2023, disjoint from Stay 1 2018-2020) DOES unambiguously support Lead Engineer (2022-2024).
+    const d3 = addPaper("Gullwing Ferries (2023): Project Beacon used Rust.", "proj-2023.txt");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${d3.link}#line=1`,
+          change: { do: "tie", kind: "skill", name: "Rust", to: { kind: "project", name: "Project Beacon", employer: "Gullwing Ferries", from: "2023" } },
+          passage: "Gullwing Ferries (2023): Project Beacon used Rust.",
+        },
+        AT,
+      ),
+    ).toBe("added");
+    expect(await run("careful")).toMatchObject({ taken: 1, stopped: false });
+    expect(liveEdges().filter((e) => e.relation === "uses_skill" && e.from_id === stay2Id)).toHaveLength(1);
+  });
+});
