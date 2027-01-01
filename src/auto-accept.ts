@@ -10,8 +10,10 @@ import type {
   AutoAgain,
   AutoLevel,
   AutoLog,
+  AutoLogJob,
   AutoLogLine,
   AutoLogPass,
+  AutoLogSource,
   AutoLook,
   AutoPass,
   AutoSettings,
@@ -35,7 +37,7 @@ import {
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
-import { sourceKeyOf } from "./distinct-sources.ts";
+import { onOneSource, sourceKeyOf } from "./distinct-sources.ts";
 import { datesOf } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdgeRelation } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -88,7 +90,7 @@ import { headingAbove } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, type Tie, type TieEnd } from "./ties.ts";
 
 export { PASSES_OPEN };
-export type { AutoAgain, AutoLevel, AutoLog, AutoLogLine, AutoLogPass, AutoLook, AutoPass, AutoSettings, AutoUndo, AutoWhich, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
+export type { AutoAgain, AutoLevel, AutoLog, AutoLogJob, AutoLogLine, AutoLogPass, AutoLogSource, AutoLook, AutoPass, AutoSettings, AutoUndo, AutoWhich, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
 
 export const AUTO_LEVELS = ["careful", "wide"] as const;
 /** Goes up when the rules below change, so the log says by which ones a line came in. */
@@ -121,10 +123,13 @@ export const autoSettings = (db: DatabaseSync, opts: { open?: boolean } = {}): A
     ? { enabled: false, level: "careful" }
     : { enabled: getMeta(db, "auto_enabled") !== "0", level: getMeta(db, "auto_level") === "wide" ? "wide" : "careful" };
 
-export function setAuto(home: string, input: Partial<AutoSettings>, opts: { open?: boolean } = {}): AutoSettings {
+export function setAuto(home: string, input: Partial<AutoSettings>, opts: { open?: boolean; now?: string } = {}): AutoSettings {
   mustBeOpen(opts.open);
   return write(home, (db) => {
-    if (input.enabled !== undefined) setMeta(db, "auto_enabled", input.enabled ? "1" : "0");
+    if (input.enabled !== undefined) {
+      setMeta(db, "auto_enabled", input.enabled ? "1" : "0");
+      setMeta(db, "auto_off_since", input.enabled ? "" : (opts.now ?? new Date().toISOString()));
+    }
     if (input.level !== undefined) setMeta(db, "auto_level", input.level);
     return autoSettings(db, opts);
   });
@@ -1611,6 +1616,7 @@ async function inSlices<T, C>(
     stop?: (() => boolean) | undefined;
     batchLines?: number;
     stepMs?: number;
+    maxItems?: number;
     open: (db: DatabaseSync, untouched: boolean) => C;
     each: (db: DatabaseSync, c: C, item: T) => void;
     close: (db: DatabaseSync, c: C) => void;
@@ -1620,9 +1626,10 @@ async function inSlices<T, C>(
   if (!items.length) return false;
   const maxLines = slice.batchLines ?? BATCH_LINES;
   const maxMs = slice.stepMs ?? STEP_MS;
+  const limitAt = slice.maxItems !== undefined ? Math.min(items.length, Math.max(0, slice.maxItems)) : items.length;
   const twin = writer(home);
   try {
-    for (let at = 0; at < items.length;) {
+    for (let at = 0; at < limitAt;) {
       if (slice.stop?.()) return true;
       const done = await writeOnWhenFree(twin, (db, untouched) => {
         const c = slice.open(db, untouched), begun = performance.now();
@@ -1630,7 +1637,7 @@ async function inSlices<T, C>(
         do {
           slice.each(db, c, items[next++]!);
           count++;
-        } while (next < items.length && count < maxLines && performance.now() - begun < maxMs);
+        } while (next < limitAt && count < maxLines && performance.now() - begun < maxMs);
         slice.close(db, c);
         return { c, next };
       });
@@ -1638,7 +1645,7 @@ async function inSlices<T, C>(
       slice.saved(done.c, at);
       await breathe();
     }
-    return false;
+    return limitAt < items.length;
   } finally {
     twin.close();
   }
@@ -1651,12 +1658,16 @@ function summarizeLook(
   level: AutoLevel,
   open: boolean,
   lines: readonly JudgedLine[],
+  wideWouldAdd: number,
 ): AutoLook {
+  const countsByKind: Record<string, number> = {};
   const look: AutoLook = {
     ...settings,
     level,
     open,
     counts: { take: 0, conflicts: 0, oneSource: 0, undone: 0, other: 0, openDates: 0 },
+    countsByKind,
+    wideWouldAdd,
     examples: [],
   };
   for (const { line, said } of lines) {
@@ -1665,6 +1676,8 @@ function summarizeLook(
       continue;
     }
     look.counts.take++;
+    const kindKey = line.candidate === "tie" ? "tie" : line.kind;
+    countsByKind[kindKey] = (countsByKind[kindKey] ?? 0) + 1;
     if (said.kind === "fact" && said.openDates.length) look.counts.openDates++;
     if (look.examples.length < 3) {
       if (line.candidate === "tie") {
@@ -1691,6 +1704,8 @@ function summarizeLook(
   return look;
 }
 
+const countTakes = (lines: readonly JudgedLine[]): number => lines.filter(({ said }) => typeof said !== "string").length;
+
 /** What a pass would do. Stores nothing. Accepts an open DatabaseSync (synchronous) or a twin folder path (async, yielding in steps). */
 export function lookAuto(db: DatabaseSync, level?: AutoLevel, opts?: { open?: boolean }): AutoLook;
 export function lookAuto(home: string, level?: AutoLevel, opts?: { open?: boolean }): Promise<AutoLook>;
@@ -1698,9 +1713,32 @@ export function lookAuto(target: string | DatabaseSync, level?: AutoLevel, opts:
   if (typeof target !== "string") {
     const settings = autoSettings(target, opts), at = level ?? settings.level;
     const waiting = runAll(waitingForAuto(target)), rules = rulesNow(target);
-    return summarizeLook(settings, at, isOpen(opts.open), runAll(classifyAllSteps(waiting, at, rules)));
+    const chosenLines = runAll(classifyAllSteps(waiting, at, rules));
+    const otherLevel: AutoLevel = at === "careful" ? "wide" : "careful";
+    const otherLines = runAll(classifyAllSteps(waiting, otherLevel, rules));
+    const carefulTake = at === "careful" ? countTakes(chosenLines) : countTakes(otherLines);
+    const wideTake = at === "wide" ? countTakes(chosenLines) : countTakes(otherLines);
+    return summarizeLook(settings, at, isOpen(opts.open), chosenLines, Math.max(0, wideTake - carefulTake));
   }
-  return judged(target, level, opts).then((read) => summarizeLook(read.settings, read.level, isOpen(opts.open), read.lines));
+  return (async () => {
+    const db = openTwin(target);
+    try {
+      const settings = autoSettings(db, opts), at = level ?? settings.level;
+      const waiting = await inSteps(waitingForAuto(db));
+      await breathe();
+      const rules = rulesNow(db);
+      await breathe();
+      const chosenLines = await inSteps(classifyAllSteps(waiting, at, rules));
+      await breathe();
+      const otherLevel: AutoLevel = at === "careful" ? "wide" : "careful";
+      const otherLines = await inSteps(classifyAllSteps(waiting, otherLevel, rules));
+      const carefulTake = at === "careful" ? countTakes(chosenLines) : countTakes(otherLines);
+      const wideTake = at === "wide" ? countTakes(chosenLines) : countTakes(otherLines);
+      return summarizeLook(settings, at, isOpen(opts.open), chosenLines, Math.max(0, wideTake - carefulTake));
+    } finally {
+      db.close();
+    }
+  })();
 }
 
 // ---- a pass ----
@@ -1966,7 +2004,7 @@ export function closeStoppedPasses(home: string, opts: { now?: string } = {}): n
  */
 export async function runAuto(
   home: string,
-  opts: { level?: AutoLevel; now?: string; stop?: () => boolean; open?: boolean } = {},
+  opts: { level?: AutoLevel; limit?: number; now?: string; stop?: () => boolean; open?: boolean } = {},
 ): Promise<AutoPass> {
   mustBeOpen(opts.open);
   const twin = resolveTwin(home), now = opts.now ?? new Date().toISOString();
@@ -1986,12 +2024,15 @@ export async function runAuto(
         pass: Number(db.prepare("INSERT INTO auto_passes (started_at, level, rule_version, pid) VALUES (?, ?, ?, ?)").run(now, at, RULE_VERSION, process.pid).lastInsertRowid),
       };
     });
-    const todo: Todo[] = (await judged(home, level, { open: opts.open })).lines.flatMap(({ line, said, staySupport }) =>
+    const allTodo: Todo[] = (await judged(home, level, { open: opts.open })).lines.flatMap(({ line, said, staySupport }) =>
       typeof said === "string" ? [] : [{ line, level, ...(staySupport ? { staySupport } : {}) }],
     );
+    const capped = opts.limit !== undefined && allTodo.length > opts.limit;
+    const todo = capped ? allTodo.slice(0, opts.limit) : allTodo;
     const { taken, stopped } = await takeAll(home, todo, { pass, stop: opts.stop, now, open: opts.open });
-    await writeWhenFree(home, (db) => db.prepare("UPDATE auto_passes SET status = ?, finished_at = ? WHERE id = ?").run(stopped ? "stopped" : "done", opts.now ?? new Date().toISOString(), pass));
-    return { pass, level, taken, stopped };
+    const finalStopped = stopped || capped;
+    await writeWhenFree(home, (db) => db.prepare("UPDATE auto_passes SET status = ?, finished_at = ? WHERE id = ?").run(finalStopped ? "stopped" : "done", opts.now ?? new Date().toISOString(), pass));
+    return { pass, level, taken, stopped: finalStopped };
   } finally {
     running.delete(twin);
   }
@@ -2106,7 +2147,10 @@ function employerIdsOfTarget(db: DatabaseSync, target: string, facts: FactIdenti
 function chosen(db: DatabaseSync, which: AutoWhich, state: "active" | "undone"): Logged[] {
   if ("job" in which) {
     const job = which.job;
-    const all = db.prepare(`${LOGGED} WHERE state = ? ORDER BY id DESC`).all(state) as unknown as Logged[];
+    const all =
+      which.pass !== undefined
+        ? (db.prepare(`${LOGGED} WHERE state = ? AND pass_id = ? ORDER BY id DESC`).all(state, which.pass) as unknown as Logged[])
+        : (db.prepare(`${LOGGED} WHERE state = ? ORDER BY id DESC`).all(state) as unknown as Logged[]);
     if (!all.length) return [];
     const facts = factIdentities(db);
     return all.filter((row) => {
@@ -2153,6 +2197,7 @@ export async function undoAuto(
     stop?: () => boolean;
     signal?: AbortSignal;
     press?: string;
+    limit?: number;
     now?: string;
     onProgress?: (progress: Readonly<UndoProgress>) => void;
     open?: boolean;
@@ -2266,6 +2311,7 @@ export async function undoAuto(
     const stopped = await inSlices(home, plan.ids, {
       batchLines: UNDO_BATCH_LINES,
       stepMs: UNDO_STEP_MS,
+      ...(opts.limit !== undefined ? { maxItems: opts.limit } : {}),
       stop: () => Boolean(opts.stop?.() || opts.signal?.aborted),
       open: (db) => {
         let nameCtx: { holds: Holds; states: ReturnType<typeof statesFor> } | undefined;
@@ -2747,23 +2793,442 @@ function employerOfAccept(
   return raw ? resolveVisibleEmployer(raw, states, facts) : null;
 }
 
-/** The switch and the log, newest first, a page of lines at a time. */
-export function autoLog(db: DatabaseSync, opts: { before?: number; limit?: number; open?: boolean } = {}): AutoLog {
-  const limit = opts.limit ?? 50, holds = sourceHolds(db), states = statesFor(db, holds), facts = factIdentities(db);
-  const rows = db
-    .prepare("SELECT id, pass_id, line_kind, state, target, sources_count, open_dates, accepted_at FROM auto_accepts WHERE id < ? ORDER BY id DESC LIMIT ?")
-    .all(opts.before ?? Number.MAX_SAFE_INTEGER, limit + 1) as Array<{
-    id: number;
-    pass_id: number;
-    line_kind: string;
-    state: "active" | "undone";
-    target: string;
-    sources_count: number;
-    open_dates: string;
-    accepted_at: string;
-  }>;
-  const lines = rows.slice(0, limit).map((row): AutoLogLine => {
-    const name = nameOfAccept(db, row, { holds, states });
+const NO_EMPLOYER = "No employer named";
+const DOC_LINK = /^sosia:document\/(\d+)(?:#line=(\d+))?$/;
+const REC_LINK = /^sosia:recording\/(\d+)(?:#turn=(\d+))?$/;
+const EP_LINK = /^episode:([^:]+):(.+)$/;
+
+function formatDateSpan(from: string | null | undefined, to: string | null | undefined): string | null {
+  if (from && to) return `${from} to ${to}`;
+  if (from) return `from ${from}`;
+  if (to) return `until ${to}`;
+  return null;
+}
+
+function whenOfAccept(
+  db: DatabaseSync,
+  row: { id: number; target: string; state: "active" | "undone" },
+  holds: Holds,
+): string | null {
+  if (row.state !== "undone") {
+    if (!row.target.startsWith("node:")) return null;
+    const nodeId = Number(row.target.slice(5));
+    if (!Number.isSafeInteger(nodeId)) return null;
+    const node = db
+      .prepare("SELECT kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
+      .get(nodeId) as { kind: FactRow["kind"]; valid_from: string | null; valid_to: string | null; attributes: string | null } | undefined;
+    if (!node) return null;
+    const d = datesOf({
+      kind: node.kind,
+      validFrom: node.valid_from,
+      validTo: node.valid_to,
+      attributes: parseNodeAttrs(node.attributes ?? "{}"),
+    });
+    return formatDateSpan(d.from, d.to);
+  }
+  const first = unheldUndoneChange(db, holds, row.id);
+  if (!first || first.do !== "fact") return null;
+  return formatDateSpan(first.from ?? null, first.to ?? null);
+}
+
+interface ResolvedJob {
+  jobId: number | null;
+  jobName: string;
+  jobKey: string;
+}
+
+function jobOfAccept(
+  db: DatabaseSync,
+  row: { id: number; pass_id: number; line_kind: string; target: string; state: "active" | "undone" },
+  name: string | null,
+  employer: string | null,
+  states: ReturnType<typeof statesFor>,
+  facts: FactIdentities,
+): ResolvedJob {
+  if (name === null) {
+    return { jobId: null, jobName: NO_EMPLOYER, jobKey: `p${row.pass_id}:none` };
+  }
+  const visibleEmpId = (id: number): boolean => {
+    const st = states({ nodeId: id }).state;
+    return st !== "held" && st !== "denied";
+  };
+  if (row.line_kind === "employer") {
+    let jobId: number | null = null;
+    let jobName = name;
+    if (row.state !== "undone" && row.target.startsWith("node:")) {
+      const id = Number(row.target.slice(5));
+      if (Number.isSafeInteger(id) && visibleEmpId(id)) jobId = id;
+    } else {
+      const mapped = facts.employerKeys.get(careerNodeKey("employer", name));
+      if (mapped?.startsWith("node:")) {
+        const id = Number(mapped.slice(5));
+        if (Number.isSafeInteger(id) && visibleEmpId(id)) {
+          jobId = id;
+          jobName = facts.byId.get(id)?.[0]?.row.name ?? name;
+        }
+      }
+    }
+    return {
+      jobId,
+      jobName,
+      jobKey: jobId !== null ? `p${row.pass_id}:job:${jobId}` : `p${row.pass_id}:name:${careerNodeKey("employer", jobName)}`,
+    };
+  }
+  if (!employer) {
+    return { jobId: null, jobName: NO_EMPLOYER, jobKey: `p${row.pass_id}:none` };
+  }
+  let jobId: number | null = null;
+  const wantKey = careerNodeKey("employer", employer);
+  if (row.state !== "undone") {
+    const empIds = employerIdsOfTarget(db, row.target, facts);
+    for (const id of empIds) {
+      if (!visibleEmpId(id)) continue;
+      const empName = facts.byId.get(id)?.[0]?.row.name;
+      if (empName && careerNodeKey("employer", empName) === wantKey) {
+        jobId = id;
+        break;
+      }
+      if (jobId === null) jobId = id;
+    }
+  }
+  if (jobId === null) {
+    const mapped = facts.employerKeys.get(wantKey);
+    if (mapped?.startsWith("node:")) {
+      const id = Number(mapped.slice(5));
+      if (Number.isSafeInteger(id) && visibleEmpId(id)) jobId = id;
+    }
+  }
+  return {
+    jobId,
+    jobName: employer,
+    jobKey: jobId !== null ? `p${row.pass_id}:job:${jobId}` : `p${row.pass_id}:name:${wantKey}`,
+  };
+}
+
+function sourcesOfAccept(
+  db: DatabaseSync,
+  row: { id: number; target: string; state: "active" | "undone" },
+  holds: Holds,
+  docNames: Map<number, string>,
+  epCache: { byId: Map<number, string>; byExt: Map<string, { id: number; title: string }> },
+): AutoLogSource[] {
+  const raw: Array<{ source: string; passage: string; place: string | null; evId?: number }> = [];
+  if (row.state !== "undone" && hasTable(db, "career_evidence")) {
+    const evRows = db
+      .prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id")
+      .all(row.target) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
+    for (const ev of evRows) {
+      if (ev.stance === "denies") continue;
+      if (holds(ev.source) !== null) continue;
+      raw.push({ source: ev.source, passage: ev.passage, place: null, evId: Number(ev.id) });
+    }
+  }
+  if (!raw.length) {
+    const sugRows = db
+      .prepare("SELECT s.from_source, s.passage, s.place, s.sources FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ? ORDER BY s.id")
+      .all(row.id) as Array<{ from_source: string; passage: string; place: string | null; sources: string | null }>;
+    for (const sug of sugRows) {
+      const listed = JSON.parse(sug.sources ?? "[]") as Array<{ source: string; passage?: string; place?: string | null }>;
+      if (listed.length) {
+        for (const item of listed) {
+          if (holds(item.source) !== null) continue;
+          raw.push({ source: item.source, passage: item.passage ?? sug.passage, place: item.place ?? sug.place });
+        }
+      } else if (holds(sug.from_source) === null) {
+        raw.push({ source: sug.from_source, passage: sug.passage, place: sug.place });
+      }
+    }
+  }
+  const seen = new Set<string>();
+  const out: AutoLogSource[] = [];
+  for (const item of raw) {
+    const key = `${item.source}|${item.passage}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let link = item.source;
+    let title = item.source;
+    let place = item.place;
+    const docMatch = DOC_LINK.exec(item.source);
+    const recMatch = REC_LINK.exec(item.source);
+    const epMatch = EP_LINK.exec(item.source);
+    if (docMatch) {
+      const docId = Number(docMatch[1]!);
+      let name = docNames.get(docId);
+      if (name === undefined) {
+        const found = db.prepare("SELECT name FROM documents WHERE id = ?").get(docId) as { name: string } | undefined;
+        name = found?.name ?? "Document";
+        docNames.set(docId, name);
+      }
+      title = name;
+      if (docMatch[2]) place = `line ${docMatch[2]}`;
+    } else if (recMatch) {
+      const epId = Number(recMatch[1]!);
+      let epTitle = epCache.byId.get(epId);
+      if (epTitle === undefined) {
+        const found = db.prepare("SELECT title FROM episodes WHERE id = ?").get(epId) as { title: string | null } | undefined;
+        epTitle = found?.title?.trim() || "Recording";
+        epCache.byId.set(epId, epTitle);
+      }
+      title = epTitle;
+      if (recMatch[2]) place = `turn ${recMatch[2]}`;
+    } else if (epMatch) {
+      const cacheKey = `${epMatch[1]}:${epMatch[2]}`;
+      let ep = epCache.byExt.get(cacheKey);
+      if (!ep) {
+        const found = db
+          .prepare("SELECT id, title FROM episodes WHERE source = ? AND external_id = ?")
+          .get(epMatch[1]!, epMatch[2]!) as { id: number; title: string | null } | undefined;
+        ep = found ? { id: Number(found.id), title: found.title?.trim() || "Recording" } : { id: 0, title: "Recording" };
+        epCache.byExt.set(cacheKey, ep);
+      }
+      if (ep.id > 0) link = `sosia:recording/${ep.id}`;
+      else if (item.evId) link = `sosia:evidence/${item.evId}`;
+      title = ep.title;
+    } else if (item.evId && !/^sosia:(fact|evidence|recording|document)\/\d+/.test(item.source)) {
+      link = `sosia:evidence/${item.evId}`;
+    }
+    out.push({ link, title, place, passage: item.passage });
+  }
+  return out;
+}
+
+function countDisputedWaiting(db: DatabaseSync, holds: Holds): number {
+  if (!hasTable(db, "suggestions")) return 0;
+  const anyWaiting = db.prepare("SELECT 1 FROM suggestions WHERE state = 'waiting' LIMIT 1").get();
+  if (!anyWaiting) return 0;
+  const waiting = runAll(waitingForAuto(db));
+  let count = 0;
+  for (const line of waiting) {
+    if (line.candidate === "tie") {
+      if (line.tieItems.some((it) => it.said.some((one) => holds(one.source) !== null))) continue;
+      if (line.against || line.farAgainst || hasBlockingQuestion(line.openQuestions) || hasBlockingQuestion(line.farOpenQuestions)) {
+        count++;
+      }
+    } else {
+      if (line.items.some((it) => it.said.some((one) => holds(one.source) !== null))) continue;
+      if (line.against || hasBlockingQuestion(line.openQuestions)) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
+export interface AutoOverviewOptions {
+  before?: number;
+  limit?: number;
+  pass?: number;
+  job?: string;
+  kind?: string;
+  passesLimit?: number;
+  open?: boolean;
+}
+
+interface RawAcceptRow {
+  id: number;
+  pass_id: number;
+  line_kind: string;
+  state: "active" | "undone";
+  target: string;
+  sources_count: number;
+  open_dates: string;
+  accepted_at: string;
+}
+
+/** The switch and the log, grouped by pass and job, newest first, a page of 50 lines at a time. */
+export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): AutoLog {
+  const limit = Math.min(50, Math.max(1, opts.limit ?? 50));
+  const passesLimit = Math.min(200, Math.max(1, opts.passesLimit ?? 50));
+  const settings = autoSettings(db, opts);
+  const open = isOpen(opts.open);
+  const holds = sourceHolds(db);
+  const disputedCount = countDisputedWaiting(db, holds);
+  const rawOffSince = open && !settings.enabled ? getMeta(db, "auto_off_since") : null;
+  const offSince = rawOffSince && rawOffSince.trim() ? rawOffSince.trim() : null;
+
+  if (!hasTable(db, "auto_passes") || !hasTable(db, "auto_accepts")) {
+    return {
+      ...settings,
+      open,
+      passes: [],
+      lines: [],
+      next: null,
+      disputedCount,
+      totalLines: 0,
+      totalInUse: 0,
+      totalPasses: 0,
+      offSince,
+    };
+  }
+
+  const totals = db
+    .prepare(
+      `SELECT
+         (SELECT count(*) FROM auto_accepts) AS totalLines,
+         (SELECT count(*) FROM auto_accepts WHERE state = 'active') AS totalInUse,
+         (SELECT count(*) FROM auto_passes) AS totalPasses`,
+    )
+    .get() as { totalLines: number; totalInUse: number; totalPasses: number };
+
+  const rawPasses = db
+    .prepare(
+      `SELECT id, started_at AS startedAt, finished_at AS finishedAt, level, rule_version AS ruleVersion, accepted_count AS accepted, status,
+      (SELECT count(*) FROM auto_accepts a WHERE a.pass_id = p.id AND a.state = 'active') AS inUse
+      FROM auto_passes p ORDER BY id DESC LIMIT ?`,
+    )
+    .all(passesLimit) as Array<Omit<AutoLogPass, "jobs">>;
+
+  if (!rawPasses.length) {
+    return {
+      ...settings,
+      open,
+      passes: [],
+      lines: [],
+      next: null,
+      disputedCount,
+      totalLines: Number(totals.totalLines),
+      totalInUse: Number(totals.totalInUse),
+      totalPasses: Number(totals.totalPasses),
+      offSince,
+    };
+  }
+
+  const states = statesFor(db, holds);
+  const facts = factIdentities(db);
+
+  // Build per-pass job summaries from lightweight rows (no passages or evidence bodies loaded).
+  const passIds = rawPasses.map((p) => Number(p.id));
+  const passAccepts = db
+    .prepare(
+      `SELECT id, pass_id, line_kind, state, target, sources_count
+       FROM auto_accepts
+       WHERE pass_id IN (SELECT value FROM json_each(?))
+       ORDER BY id DESC`,
+    )
+    .all(JSON.stringify(passIds)) as Array<Pick<RawAcceptRow, "id" | "pass_id" | "line_kind" | "state" | "target" | "sources_count">>;
+
+  const jobsByPass = new Map<number, Map<string, AutoLogJob>>();
+  const resolvedCache = new Map<number, { name: string | null; employer: string | null; job: ResolvedJob }>();
+  const resolveRow = (row: Pick<RawAcceptRow, "id" | "pass_id" | "line_kind" | "state" | "target">) => {
+    let cached = resolvedCache.get(row.id);
+    if (!cached) {
+      const name = nameOfAccept(db, row, { holds, states });
+      const employer = name === null ? null : employerOfAccept(db, row, holds, states, facts);
+      const job = jobOfAccept(db, row, name, employer, states, facts);
+      cached = { name, employer, job };
+      resolvedCache.set(row.id, cached);
+    }
+    return cached;
+  };
+
+  for (const row of passAccepts) {
+    const passId = Number(row.pass_id);
+    const { job } = resolveRow(row);
+    let jobMap = jobsByPass.get(passId);
+    if (!jobMap) jobsByPass.set(passId, (jobMap = new Map()));
+    const existing = jobMap.get(job.jobKey);
+    const srcCount = Math.max(1, Number(row.sources_count) || 1);
+    if (existing) {
+      existing.count += 1;
+      if (row.state === "active") existing.inUse += 1;
+      if (srcCount < existing.minSources) existing.minSources = srcCount;
+    } else {
+      jobMap.set(job.jobKey, {
+        key: job.jobKey,
+        pass: passId,
+        jobId: job.jobId,
+        name: job.jobName,
+        count: 1,
+        inUse: row.state === "active" ? 1 : 0,
+        minSources: srcCount,
+      });
+    }
+  }
+
+  const passes: AutoLogPass[] = rawPasses.map((p) => {
+    const passId = Number(p.id);
+    const jobs = [...(jobsByPass.get(passId)?.values() ?? [])].sort((a, b) => {
+      if (a.name === NO_EMPLOYER && b.name !== NO_EMPLOYER) return 1;
+      if (b.name === NO_EMPLOYER && a.name !== NO_EMPLOYER) return -1;
+      return b.count - a.count || a.name.localeCompare(b.name);
+    });
+    return {
+      ...p,
+      id: passId,
+      accepted: Number(p.accepted),
+      inUse: Number(p.inUse),
+      jobs,
+    };
+  });
+
+  // Paginated line selection (at most 50 lines per page).
+  const clauses = ["id < ?"];
+  const args: Array<string | number> = [opts.before ?? Number.MAX_SAFE_INTEGER];
+  if (opts.pass !== undefined) {
+    clauses.push("pass_id = ?");
+    args.push(opts.pass);
+  }
+  if (opts.kind !== undefined && opts.kind !== "all") {
+    clauses.push("line_kind = ?");
+    args.push(opts.kind);
+  }
+
+  let pageRows: RawAcceptRow[];
+  let hasMore = false;
+  if (opts.job !== undefined) {
+    const stmt = db.prepare(
+      `SELECT id, pass_id, line_kind, state, target, sources_count, open_dates, accepted_at
+       FROM auto_accepts WHERE ${clauses.join(" AND ")} ORDER BY id DESC`,
+    );
+    const collected: RawAcceptRow[] = [];
+    for (const raw of stmt.iterate(...args) as IterableIterator<RawAcceptRow>) {
+      const { job } = resolveRow(raw);
+      if (job.jobKey !== opts.job) continue;
+      if (collected.length < limit) {
+        collected.push(raw);
+      } else {
+        hasMore = true;
+        break;
+      }
+    }
+    pageRows = collected;
+  } else {
+    const rows = db
+      .prepare(
+        `SELECT id, pass_id, line_kind, state, target, sources_count, open_dates, accepted_at
+         FROM auto_accepts WHERE ${clauses.join(" AND ")} ORDER BY id DESC LIMIT ?`,
+      )
+      .all(...args, limit + 1) as unknown as RawAcceptRow[];
+    hasMore = rows.length > limit;
+    pageRows = rows.slice(0, limit);
+  }
+
+  // Enrich only the <= 50 lines on this page with press, oneSourceNow, dates, and unheld sources.
+  const undoneIds = pageRows.filter((r) => r.state === "undone").map((r) => Number(r.id));
+  const pressByAccept = new Map<number, string>();
+  if (undoneIds.length && hasTable(db, "undone")) {
+    const pressRows = db
+      .prepare(
+        `SELECT l.accept_id AS id, u.press
+         FROM auto_accept_suggestions l
+         JOIN undone u ON u.suggestion_id = l.suggestion_id
+         WHERE l.accept_id IN (SELECT value FROM json_each(?))
+         ORDER BY u.undone_at DESC`,
+      )
+      .all(JSON.stringify(undoneIds)) as Array<{ id: number; press: string }>;
+    for (const pr of pressRows) {
+      const id = Number(pr.id);
+      if (!pressByAccept.has(id) && pr.press) pressByAccept.set(id, pr.press);
+    }
+  }
+
+  const hasActiveOnPage = pageRows.some((r) => r.state === "active");
+  const oneSourceIds = hasActiveOnPage ? new Set<number>(onOneSource(db)) : new Set<number>();
+  const docNames = new Map<number, string>();
+  const epCache = { byId: new Map<number, string>(), byExt: new Map<string, { id: number; title: string }>() };
+
+  const lines: AutoLogLine[] = pageRows.map((row) => {
+    const { name, employer, job } = resolveRow(row);
     const link =
       row.state !== "active"
         ? null
@@ -2772,30 +3237,43 @@ export function autoLog(db: DatabaseSync, opts: { before?: number; limit?: numbe
           : row.target.startsWith("edge:")
             ? `sosia:edge/${edgeOf(row)}`
             : null;
+    const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, docNames, epCache);
+    const when = name === null ? null : whenOfAccept(db, row, holds);
     return {
-      id: row.id,
-      pass: row.pass_id,
+      id: Number(row.id),
+      pass: Number(row.pass_id),
       kind: row.line_kind,
       state: row.state,
       link,
       name,
-      employer: name === null ? null : employerOfAccept(db, row, holds, states, facts),
-      sources: row.sources_count,
+      employer,
+      sources: Number(row.sources_count),
       openDates: JSON.parse(row.open_dates) as string[],
       at: row.accepted_at,
+      press: row.state === "undone" ? (pressByAccept.get(Number(row.id)) ?? null) : null,
+      oneSourceNow: row.state === "active" && oneSourceIds.has(Number(row.id)),
+      when,
+      jobId: job.jobId,
+      jobKey: job.jobKey,
+      sourcesList,
     };
   });
-  const passes = db
-    .prepare(
-      `SELECT id, started_at AS startedAt, finished_at AS finishedAt, level, rule_version AS ruleVersion, accepted_count AS accepted, status,
-      (SELECT count(*) FROM auto_accepts a WHERE a.pass_id = p.id AND a.state = 'active') AS inUse FROM auto_passes p ORDER BY id DESC LIMIT 50`,
-    )
-    .all() as unknown as AutoLogPass[];
+
   return {
-    ...autoSettings(db, opts),
-    open: isOpen(opts.open),
-    passes: passes.map((pass) => ({ ...pass })),
+    ...settings,
+    open,
+    passes,
     lines,
-    next: rows.length > limit ? lines.at(-1)!.id : null,
+    next: hasMore && lines.length ? lines.at(-1)!.id : null,
+    disputedCount,
+    totalLines: Number(totals.totalLines),
+    totalInUse: Number(totals.totalInUse),
+    totalPasses: Number(totals.totalPasses),
+    offSince,
   };
+}
+
+/** The switch and the log, newest first, a page of lines at a time. */
+export function autoLog(db: DatabaseSync, opts: AutoOverviewOptions = {}): AutoLog {
+  return autoOverview(db, opts);
 }

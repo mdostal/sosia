@@ -255,3 +255,70 @@ export const holdSaid = (name: string, hold: Hold, now: "held" | "free" | "faile
       : now === "free"
         ? `Let go: ${name}. ${HOLD_BACK}`
         : "";
+
+// ---- Taken in automatically: the log and undo in Waiting (rt-28a, .pHive/design/career-automatic/brief.md).
+// Always says "pass" / "passes", never "round". No ratings here (rt-86).
+
+export const AUTO_LOG_WORDS = {
+  lead: "A quiet record of what Sosia took in because your sources agree. Nothing here asks for your yes, and nothing here counts as your yes.",
+  settingsLink: "Settings",
+  settingsFullLink: "Automatic acceptance in Settings",
+  emptyHeading: "Nothing has been taken in automatically",
+  emptyBody:
+    "When automatic acceptance is on and your papers agree, lines Sosia took in show up here, pass by pass. Everything stays undoable, one line, one job, one pass, or all of them.",
+  emptySub: "Until you turn it on, everything waits for your yes under For you.",
+  offNote: "No new passes run while it is off. Everything already taken in stays here, and stays undoable.",
+  turnOn: "Turn it back on",
+  disputed: (n: number): string =>
+    n === 1
+      ? "1 line was left for you, because sources disagree."
+      : `${n.toLocaleString("en")} lines were left for you, because sources disagree.`,
+  lookInForYou: "Look in For you",
+  undo: "Undo",
+  takeInAgain: "Take it in again",
+  undoJob: "Undo this job",
+  takeJobAgain: "Take this job in again",
+  undoPass: "Undo this pass",
+  takePassAgain: "Take this pass in again",
+  undoAll: "Undo all",
+  takeAllAgain: "Take all in again",
+  undoAllHeading: (n: number): string =>
+    `Undo all ${n.toLocaleString("en")} ${n === 1 ? "line" : "lines"} taken in automatically?`,
+  undoAllBody:
+    "They go back to waiting for your yes, and later passes will not take them in again unless you say so. Lines you confirmed or changed stay as you left them.",
+  undoAllConfirm: (n: number): string => `Yes, undo all ${n.toLocaleString("en")}`,
+  cancel: "Cancel",
+  stop: "Stop",
+  goOn: (left: number): string => `Go on (${left.toLocaleString("en")} left)`,
+  takeAgainCount: (n: number): string => `Take the ${n.toLocaleString("en")} in again`,
+  undoRunningHeading: (done: number, total: number): string =>
+    `Undoing: ${done.toLocaleString("en")} of ${total.toLocaleString("en")}`,
+  undoRunningLead: "Running in steps of 50. You can stop at any time; what is already undone stays undone.",
+  undoStoppedHeading: (done: number, total: number): string =>
+    `Stopped at ${done.toLocaleString("en")} of ${total.toLocaleString("en")}`,
+  undoStoppedLead: (done: number, left: number): string =>
+    `${done.toLocaleString("en")} undone, ${left.toLocaleString("en")} as before.`,
+  keptHeading: (undone: number, kept: number): string =>
+    `${undone.toLocaleString("en")} undone. ${kept.toLocaleString("en")} stayed, because you worked on ${kept === 1 ? "it" : "them"}.`,
+  keptBody: "What you confirmed or changed stays as you left it.",
+  keptByYou: "Kept — you worked on it",
+  againHeading: (taken: number, leftOut: number): string =>
+    `${taken.toLocaleString("en")} taken in again. ${leftOut.toLocaleString("en")} left out.`,
+  againBody: "These were left out because something changed since the pass:",
+  undone: "Undone",
+  oneSourceNow: "rests on one source now",
+  heldLine: "A line from a held source",
+  heldUndoneNote: "Undone — from a held source",
+  undoFailedTitle: "Could not undo that line.",
+  undoFailedBody: "Nothing was changed. The line stays as it was.",
+  againFailedTitle: "Could not take that line in again.",
+  againFailedBody: "Nothing was changed. The line stays undone.",
+  loadFailed: "Sosia could not read the automatic log just now.",
+  tryAgain: "Try again",
+  showMoreLines: "Show more",
+  earlierPasses: (n: number): string => `Earlier passes (${n.toLocaleString("en")} more)`,
+  jobSub: (count: number, minSources: number): string =>
+    `${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"} · ${minSources >= 2 ? `from ${minSources} or more sources` : "from 1 or more sources"}`,
+  jobClosedLabel: (name: string, count: number, minSources: number): string =>
+    `${name}, ${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}, ${minSources >= 2 ? `${minSources} or more sources` : "1 or more sources"}`,
+};

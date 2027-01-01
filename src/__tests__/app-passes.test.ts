@@ -1,5 +1,8 @@
-// Routes for automatic acceptance (story rt-27b, PANT-4792): "Not yet" on every write door while shut,
-// GET /api/auto and POST /api/auto/look reading off and writing nothing, plus the five route cases for look.
+// Routes for automatic acceptance (stories rt-27b & rt-28a):
+// - "Not yet" on every write door while shut (PASSES_OPEN stays false)
+// - All 5 security/route cases on every route (401 no key, paired device, 401 removed device, 409 mirror / 200 GET mirror, 413 body > 4096)
+// - Full grouped overview, pagination of 50, press on undone lines, oneSourceNow, held hiding, look wideWouldAdd & countsByKind,
+//   stepped undo (line / job / pass / all / limit / press) and again with leftOut.
 // Every person, firm and paper here is made up; every test makes its own twin.
 import fs from "node:fs";
 import http from "node:http";
@@ -11,9 +14,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
+import { PASSES_OPEN } from "../auto-accept.ts";
 import { makeDemo } from "../demo.ts";
-import { twinDbPath } from "../home.ts";
-import { addDocument, suggest } from "../record.ts";
+import { openTwin, twinDbPath } from "../home.ts";
+import { holdPaper } from "../paper-hold.ts";
+import { addDocument, refuse, sayYesToFact, suggest } from "../record.ts";
 
 const HOST = "example-passes.example.test";
 
@@ -46,10 +51,12 @@ interface Sent {
   body?: unknown;
 }
 
-async function started(mode: "own" | "mirror" = "own") {
+async function started(opts: { mode?: "own" | "mirror"; passesOpen?: boolean; seed?: boolean } = {}) {
+  const mode = opts.mode ?? "own";
+  const seed = opts.seed ?? true;
   const home = path.join(dir, "twin");
   makeDemo({ home, mode });
-  if (mode === "own") {
+  if (mode === "own" && seed) {
     for (const name of ["first", "second"]) {
       const passage = `Ferries Lead at Gullwing Ferries, says ${name}.`;
       const { link } = addDocument(home, { name: `${name}.txt`, text: passage });
@@ -57,7 +64,13 @@ async function started(mode: "own" | "mirror" = "own") {
     }
   }
   const session = new Session();
-  server = await startServer({ home, demoHome: path.join(dir, "demo"), session, tailscale: fakeTailscale() });
+  server = await startServer({
+    home,
+    demoHome: path.join(dir, "demo"),
+    session,
+    tailscale: fakeTailscale(),
+    ...(opts.passesOpen ? { passesOpen: true } : {}),
+  });
   const port = server.port;
   const asker = (host: string, scheme: string) => (method: string, route: string, sent: Sent = {}) =>
     new Promise<{ status: number; json: any }>((resolve, reject) => {
@@ -82,7 +95,8 @@ async function started(mode: "own" | "mirror" = "own") {
 }
 
 describe("automatic acceptance routes while shut", () => {
-  it("answers Not yet on set, run, undo and again and changes no table", async () => {
+  it("keeps PASSES_OPEN false, answers Not yet on set, run, undo and again, and changes no table", async () => {
+    expect(PASSES_OPEN).toBe(false);
     const app = await started();
     const before = fs.readFileSync(twinDbPath(app.home));
     for (const [route, body] of [
@@ -105,7 +119,19 @@ describe("automatic acceptance routes while shut", () => {
     const before = fs.readFileSync(twinDbPath(app.home));
     const res = await app.here("GET", "/api/auto", { key: app.key });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ enabled: false, level: "careful", open: false, passes: [], lines: [], next: null });
+    expect(res.json).toEqual({
+      enabled: false,
+      level: "careful",
+      open: false,
+      passes: [],
+      lines: [],
+      next: null,
+      disputedCount: 0,
+      totalLines: 0,
+      totalInUse: 0,
+      totalPasses: 0,
+      offSince: null,
+    });
     expect(JSON.stringify(res.json).toLowerCase()).not.toContain("round");
     expect(fs.readFileSync(twinDbPath(app.home)).equals(before)).toBe(true);
   });
@@ -117,46 +143,280 @@ describe("automatic acceptance routes while shut", () => {
   });
 });
 
-describe("POST /api/auto/look: the five route cases", () => {
-  it("is 401 with no key", async () => {
-    const app = await started();
-    expect((await app.here("POST", "/api/auto/look", { body: {} })).status).toBe(401);
+describe("all six automatic acceptance routes: the five route cases", () => {
+  const ALL_ROUTES = [
+    ["GET", "/api/auto", undefined],
+    ["POST", "/api/auto/look", {}],
+    ["POST", "/api/auto/set", { enabled: true }],
+    ["POST", "/api/auto/run", {}],
+    ["POST", "/api/auto/undo", { all: true }],
+    ["POST", "/api/auto/again", { pass: 1 }],
+  ] as const;
+
+  it("returns 401 with no key on every route", async () => {
+    const app = await started({ passesOpen: true });
+    for (const [method, route, body] of ALL_ROUTES) {
+      expect((await app.here(method, route, body === undefined ? {} : { body })).status, `${method} ${route}`).toBe(401);
+    }
   });
 
-  it("answers a paired device, and 401 once that device is removed", async () => {
-    const app = await started();
+  it("answers a paired device on every route, and 401 once that device is removed", async () => {
+    const app = await started({ passesOpen: true });
     const { key } = app;
     expect((await app.here("POST", "/api/devices/enable", { key })).status).toBe(200);
     const { code } = (await app.here("POST", "/api/devices/code", { key })).json;
     const paired = (await app.there("POST", "/api/devices/pair", { body: { code, name: "Phone" } })).json;
 
-    const before = fs.readFileSync(twinDbPath(app.home));
-    const answered = await app.there("POST", "/api/auto/look", { key: paired.key, body: {} });
-    expect(answered.status).toBe(200);
-    expect(answered.json).toMatchObject({ enabled: false, level: "careful", open: false, counts: { take: 1 } });
-    expect(fs.readFileSync(twinDbPath(app.home)).equals(before)).toBe(true);
+    for (const [method, route, body] of ALL_ROUTES) {
+      const answered = await app.there(method, route, { key: paired.key, ...(body === undefined ? {} : { body }) });
+      expect(answered.status, `${method} ${route}`).toBe(200);
+    }
 
     expect((await app.here("DELETE", `/api/devices/${paired.device.id}`, { key })).status).toBe(200);
-    expect((await app.there("POST", "/api/auto/look", { key: paired.key, body: {} })).status).toBe(401);
+    for (const [method, route, body] of ALL_ROUTES) {
+      const denied = await app.there(method, route, { key: paired.key, ...(body === undefined ? {} : { body }) });
+      expect(denied.status, `${method} ${route}`).toBe(401);
+    }
   });
 
-  it("answers 409 mirror on a copy of GigRadar", async () => {
-    const app = await started("mirror");
-    const res = await app.here("POST", "/api/auto/look", { key: app.key, body: {} });
-    expect(res.status).toBe(409);
-    expect(res.json.error.code).toBe("mirror");
+  it("opens GET /api/auto read-only on a copy of GigRadar and returns 409 mirror on all write/look POST routes", async () => {
+    const app = await started({ mode: "mirror" });
+    const readRes = await app.here("GET", "/api/auto", { key: app.key });
+    expect(readRes.status).toBe(200);
+    expect(readRes.json.passes).toEqual([]);
+
+    for (const [, route, body] of ALL_ROUTES.filter(([m]) => m === "POST")) {
+      const res = await app.here("POST", route, { key: app.key, body });
+      expect(res.status, route).toBe(409);
+      expect(res.json.error.code, route).toBe("mirror");
+    }
   });
 
-  it("is 413 for a body over 4096 bytes", async () => {
-    const app = await started();
-    const res = await app.here("POST", "/api/auto/look", { key: app.key, body: { level: "a".repeat(4096) } });
-    expect(res.status).toBe(413);
+  it("returns 413 for a body over 4096 bytes on every POST route", async () => {
+    const app = await started({ passesOpen: true });
+    const big = { extra: "a".repeat(4096) };
+    for (const [, route] of ALL_ROUTES.filter(([m]) => m === "POST")) {
+      expect((await app.here("POST", route, { key: app.key, body: big })).status, route).toBe(413);
+    }
   });
 
   it("takes only the body it names", async () => {
-    const app = await started();
+    const app = await started({ passesOpen: true });
     const res = await app.here("POST", "/api/auto/look", { key: app.key, body: { round: 1 } });
     expect(res.status).toBe(400);
     expect(res.json.error.code).toBe("bad_request");
+  });
+});
+
+describe("complete automatic acceptance routes (open in tests while PASSES_OPEN stays false)", () => {
+  it("POST /api/auto/look returns countsByKind, wideWouldAdd, and up to 3 non-held examples", async () => {
+    const app = await started({ passesOpen: true });
+    // One single-source line naming both employer and role -> wide adds 1 over careful.
+    const onePassage = "Deck Master at Gullwing Ferries from 2021 to 2023.";
+    const { link: oneLink } = addDocument(app.home, { name: "single.txt", text: onePassage });
+    suggest(app.home, {
+      source: oneLink,
+      change: { do: "fact", kind: "role", name: "Deck Master", employer: "Gullwing Ferries", from: "2021", to: "2023" },
+      passage: onePassage,
+    });
+    // One held paper line -> excluded from examples and counts.take.
+    const heldPassage = "Secret Pilot at Gullwing Ferries from 2022 to 2024.";
+    const heldDoc = addDocument(app.home, { name: "private-note.txt", text: heldPassage });
+    suggest(app.home, {
+      source: heldDoc.link,
+      change: { do: "fact", kind: "role", name: "Secret Pilot", employer: "Gullwing Ferries" },
+      passage: heldPassage,
+    });
+    holdPaper(app.home, heldDoc.id);
+
+    const look = await app.here("POST", "/api/auto/look", { key: app.key, body: { level: "careful" } });
+    expect(look.status).toBe(200);
+    expect(look.json.counts.take).toBe(1);
+    expect(look.json.countsByKind).toEqual({ role: 1 });
+    expect(look.json.wideWouldAdd).toBe(1);
+    expect(look.json.examples).toHaveLength(1);
+    expect(JSON.stringify(look.json)).not.toContain("Secret Pilot");
+  });
+
+  it("groups GET /api/auto by pass and job, paginates 50 lines, carries press on undone, flags oneSourceNow, and hides held names", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const larkspurA = Array.from({ length: 55 }, (_, i) => `Map Layer ${String(i + 1).padStart(2, "0")} at Larkspur Maps.`).join("\n");
+    const larkspurB = Array.from({ length: 55 }, (_, i) => `Map Layer ${String(i + 1).padStart(2, "0")} built at Larkspur Maps.`).join("\n");
+    const corriganA = "Press Tool 1 at Corrigan Print.\nPress Tool 2 at Corrigan Print.\nLead Cartographer at Larkspur Maps.";
+    const corriganC = "Press Tool 1 used at Corrigan Print.\nPress Tool 2 used at Corrigan Print.";
+    const d1 = addDocument(app.home, { name: "cv-a.txt", text: `${larkspurA}\n${corriganA}` });
+    const d2 = addDocument(app.home, { name: "cv-b.txt", text: `${larkspurB}\nNot Lead Cartographer.` });
+    const d3 = addDocument(app.home, { name: "cv-c.txt", text: corriganC });
+
+    // Create 55 two-source lines at Larkspur Maps + 2 at Corrigan Print so pagination (>50) is exercised.
+    for (let i = 1; i <= 55; i++) {
+      const name = `Map Layer ${String(i).padStart(2, "0")}`;
+      const change = { do: "fact" as const, kind: "project" as const, name, employer: "Larkspur Maps", from: "2020", to: "2022" };
+      expect(suggest(app.home, { source: `${d1.link}#line=${i}`, change, passage: `${name} at Larkspur Maps.` })).toBe("added");
+      expect(suggest(app.home, { source: `${d2.link}#line=${i}`, change, passage: `${name} built at Larkspur Maps.` })).toBe("added");
+    }
+    for (let i = 1; i <= 2; i++) {
+      const name = `Press Tool ${i}`;
+      const change = { do: "fact" as const, kind: "project" as const, name, employer: "Corrigan Print" };
+      expect(suggest(app.home, { source: `${d1.link}#line=${55 + i}`, change, passage: `${name} at Corrigan Print.` })).toBe("added");
+      expect(suggest(app.home, { source: `${d3.link}#line=${i}`, change, passage: `${name} used at Corrigan Print.` })).toBe("added");
+    }
+    // Also add one disputed waiting pair (sources disagree) -> disputedCount >= 1.
+    expect(
+      suggest(app.home, {
+        source: `${d1.link}#line=58`,
+        change: { do: "fact", kind: "role", name: "Lead Cartographer", employer: "Larkspur Maps", from: "2018" },
+        passage: "Lead Cartographer at Larkspur Maps.",
+      }),
+    ).toBe("added");
+    expect(
+      suggest(app.home, {
+        source: `${d2.link}#line=56`,
+        change: { do: "evidence", kind: "role", name: "Lead Cartographer", stance: "denies" },
+        passage: "Not Lead Cartographer.",
+      }),
+    ).toBe("added");
+
+    // Run pass 1 with limit: 57
+    const ran = await app.here("POST", "/api/auto/run", { key: app.key, body: { level: "careful", limit: 60 } });
+    expect(ran.status).toBe(200);
+    expect(ran.json.taken).toBe(57);
+
+    // Page 1 of GET /api/auto has 50 lines + next cursor, grouped jobs on pass 1, disputedCount >= 1, and sourcesList
+    const page1 = await app.here("GET", "/api/auto", { key: app.key });
+    expect(page1.status).toBe(200);
+    expect(page1.json.passes).toHaveLength(1);
+    expect(page1.json.passes[0].jobs.map((j: any) => [j.name, j.count])).toEqual([
+      ["Larkspur Maps", 55],
+      ["Corrigan Print", 2],
+    ]);
+    expect(page1.json.lines).toHaveLength(50);
+    expect(page1.json.next).toBeTypeOf("number");
+    expect(page1.json.disputedCount).toBeGreaterThanOrEqual(1);
+    expect(page1.json.lines[0].sourcesList.length).toBeGreaterThanOrEqual(1);
+    expect(page1.json.lines[0].sourcesList[0].link).toMatch(/^sosia:document\/\d+/);
+
+    // Page 2 fetches remaining 7 lines
+    const page2 = await app.here("GET", `/api/auto?before=${page1.json.next}`, { key: app.key });
+    expect(page2.status).toBe(200);
+    expect(page2.json.lines).toHaveLength(7);
+    expect(page2.json.next).toBeNull();
+
+    // Hold d3 -> Corrigan Print active lines now rest on one source (d1 only) -> oneSourceNow = true!
+    holdPaper(app.home, d3.id);
+    const corriganJob = page1.json.passes[0].jobs.find((j: any) => j.name === "Corrigan Print");
+    const afterHold = await app.here("GET", `/api/auto?pass=1&job=${encodeURIComponent(corriganJob.key)}`, { key: app.key });
+    expect(afterHold.status).toBe(200);
+    expect(afterHold.json.lines).toHaveLength(2);
+    expect(afterHold.json.lines.every((l: any) => l.oneSourceNow === true)).toBe(true);
+
+    // Undo one Corrigan Print line (while d3 is held) -> undone line has press, and its name & sources are hidden (null / [])!
+    const lineToUndo = afterHold.json.lines[0];
+    const undoneOne = await app.here("POST", "/api/auto/undo", { key: app.key, body: { line: lineToUndo.id } });
+    expect(undoneOne.status).toBe(200);
+    expect(undoneOne.json.undone).toEqual([lineToUndo.id]);
+    expect(undoneOne.json.press).toMatch(/^p_/);
+
+    const afterUndoHeld = await app.here("GET", "/api/auto?pass=1&job=p1:none", { key: app.key });
+    const hiddenLine = afterUndoHeld.json.lines.find((l: any) => l.id === lineToUndo.id);
+    expect(hiddenLine).toMatchObject({
+      id: lineToUndo.id,
+      state: "undone",
+      name: null,
+      employer: null,
+      when: null,
+      sourcesList: [],
+      press: undoneOne.json.press,
+    });
+    expect(JSON.stringify(hiddenLine)).not.toContain("Press Tool");
+    expect(JSON.stringify(hiddenLine)).not.toContain("cv-c.txt");
+  });
+
+  it("supports stepped undo with limit & press, job undo with kept-yes, and again with leftOut reasons", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const names = ["Deck Lead", "Berth Planner", "Tide Watcher", "Signal Keeper", "Harbour Guide"];
+    const d1 = addDocument(app.home, {
+      name: "notes-1.txt",
+      text: names.map((n) => `${n} at Gullwing Ferries.`).join("\n"),
+    });
+    const d2 = addDocument(app.home, {
+      name: "notes-2.txt",
+      text: names.map((n) => `${n} at Gullwing Ferries (2).`).join("\n"),
+    });
+    const dHeld = addDocument(app.home, {
+      name: "notes-held.txt",
+      text: "Signal Keeper at Gullwing Ferries (2).",
+    });
+
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i]!;
+      const from = String(2016 + i);
+      const to = String(2017 + i);
+      const change = { do: "fact" as const, kind: "role" as const, name, employer: "Gullwing Ferries", from, to };
+      expect(suggest(app.home, { source: `${d1.link}#line=${i + 1}`, change, passage: `${name} at Gullwing Ferries.` })).toBe("added");
+      const secondDoc = name === "Signal Keeper" ? dHeld : d2;
+      const secondLine = name === "Signal Keeper" ? 1 : i + 1;
+      expect(suggest(app.home, { source: `${secondDoc.link}#line=${secondLine}`, change, passage: `${name} at Gullwing Ferries (2).` })).toBe("added");
+    }
+
+    const ran = await app.here("POST", "/api/auto/run", { key: app.key, body: { level: "careful" } });
+    expect(ran.status).toBe(200);
+    expect(ran.json.taken).toBe(5);
+
+    // Owner says yes to "Deck Lead" -> undo must keep it and report why.
+    const log1 = await app.here("GET", "/api/auto", { key: app.key });
+    const deckLine = log1.json.lines.find((l: any) => l.name === "Deck Lead");
+    const deckFactId = Number(deckLine.link.slice("sosia:fact/".length));
+    sayYesToFact(app.home, deckFactId);
+
+    // Stepped undo: first 2 lines with limit: 2 -> stopped: true, left > 0
+    const step1 = await app.here("POST", "/api/auto/undo", { key: app.key, body: { all: true, limit: 2 } });
+    expect(step1.status).toBe(200);
+    expect(step1.json.stopped).toBe(true);
+    expect(step1.json.left).toBe(3);
+
+    // Resume stepped undo with same press and limit: 5 -> finishes rest, keeps Deck Lead
+    const step2 = await app.here("POST", "/api/auto/undo", { key: app.key, body: { all: true, limit: 5, press: step1.json.press } });
+    expect(step2.status).toBe(200);
+    expect(step2.json.stopped).toBe(false);
+    expect(step2.json.left).toBe(0);
+    expect(step2.json.kept).toEqual([expect.objectContaining({ id: deckLine.id, name: "Deck Lead" })]);
+
+    // Hold dHeld (used by Signal Keeper) and refuse one suggestion of Tide Watcher
+    holdPaper(app.home, dHeld.id);
+    const db = openTwin(app.home);
+    const tideSugId = (
+      db.prepare("SELECT id FROM suggestions WHERE state = 'waiting' AND what LIKE '%Tide Watcher%' LIMIT 1").get() as { id: number }
+    ).id;
+    db.close();
+    refuse(app.home, [tideSugId]);
+
+    // Take in again by the shared press -> 2 come back (Harbour Guide, Berth Planner), 2 left out (held + refused)
+    const again = await app.here("POST", "/api/auto/again", { key: app.key, body: { press: step2.json.press } });
+    expect(again.status).toBe(200);
+    expect(again.json.taken).toBe(2);
+    expect(again.json.leftOut).toEqual(
+      expect.arrayContaining([
+        { name: null, why: "held" },
+        { name: "Tide Watcher", why: "refused" },
+      ]),
+    );
+    expect(JSON.stringify(again.json)).not.toContain("Signal Keeper");
+  });
+
+  it("sets offSince when automatic acceptance is turned off and clears it when turned back on", async () => {
+    const app = await started({ passesOpen: true });
+    const offRes = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: false } });
+    expect(offRes.status).toBe(200);
+    expect(offRes.json.enabled).toBe(false);
+    const logOff = await app.here("GET", "/api/auto", { key: app.key });
+    expect(logOff.json.enabled).toBe(false);
+    expect(logOff.json.offSince).toBeTruthy();
+
+    const onRes = await app.here("POST", "/api/auto/set", { key: app.key, body: { enabled: true } });
+    expect(onRes.status).toBe(200);
+    expect(onRes.json.enabled).toBe(true);
+    const logOn = await app.here("GET", "/api/auto", { key: app.key });
+    expect(logOn.json.offSince).toBeNull();
   });
 });

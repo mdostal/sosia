@@ -2294,6 +2294,8 @@ export interface ServerOptions {
   tailnetNode?: TailnetNode;
   /** Override the pairing manager (tests). */
   pairing?: PairingManager;
+  /** Test-only: lets automatic-acceptance routes run while PASSES_OPEN stays false. Never set in production. */
+  passesOpen?: boolean;
 }
 
 export interface AppServer {
