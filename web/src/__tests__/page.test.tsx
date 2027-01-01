@@ -2,7 +2,15 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { Page, type PageGroup, type PageLine, type PageSource } from "../parts/Page.tsx";
+import {
+  Page,
+  type Opened,
+  type OpenedLine,
+  type OpenedSource,
+  type PageGroup,
+  type PageLine,
+  type PageSource,
+} from "../parts/Page.tsx";
 
 const makeSources = (n: number): PageSource[] =>
   Array.from({ length: n }, (_, i) => ({
@@ -11,6 +19,111 @@ const makeSources = (n: number): PageSource[] =>
     name: `paper-${i + 1}.txt, line 1`,
     passage: `Made-up passage from paper ${i + 1}.`,
   }));
+
+const makeOpenedSources = (n: number, againstIndices: number[] = []): OpenedSource[] =>
+  Array.from({ length: n }, (_, i) => ({
+    n: i + 1,
+    link: `sosia:document/${i + 1}#line=${(i + 1) * 10}`,
+    name: `cv-draft-${i + 1}.txt, line ${(i + 1) * 10}`,
+    passage: `Made-up source passage ${i + 1} for Larkspur Maps.`,
+    ...(againstIndices.includes(i + 1) ? { against: true as const } : {}),
+    also: i === 0 ? [{ link: "sosia:document/99#line=4", name: "cv-copy.txt", passage: "Close copy." }] : [],
+  }));
+
+function makeLarkspurOpened(): Opened {
+  const projects: OpenedLine[] = Array.from({ length: 14 }, (_, i) => ({
+    name: i === 0 ? "Orderbase" : `Atlas module ${i + 1}`,
+    link: `sosia:fact/${100 + i}`,
+    state: i < 5 ? "yes" : "taken_in",
+    takenIn: i >= 5,
+    from: "2020",
+    to: "2023",
+    sources: i === 0 ? [1, 2, 3, 4, 5, 6, 7] : [((i % 11) + 1)],
+    under:
+      i === 0
+        ? [
+            {
+              kind: "technologies",
+              lines: [
+                {
+                  name: "SQL",
+                  link: "sosia:fact/301",
+                  state: "taken_in",
+                  takenIn: true,
+                  from: "2020",
+                  to: "2023",
+                  sources: [1, 2],
+                },
+              ],
+            },
+            {
+              kind: "clients",
+              lines: [
+                {
+                  name: "Tansy & Rook",
+                  link: "sosia:fact/302",
+                  state: "yes",
+                  takenIn: false,
+                  from: "2021",
+                  to: "2022",
+                  sources: [2],
+                },
+              ],
+            },
+            {
+              kind: "results",
+              lines: [
+                {
+                  name: "Cut route lookup time in half",
+                  link: "sosia:fact/303",
+                  state: "waits",
+                  takenIn: false,
+                  from: null,
+                  to: null,
+                  sources: [3],
+                  suggestion: "s41",
+                },
+              ],
+            },
+          ]
+        : undefined,
+  }));
+
+  return {
+    fact: {
+      id: 1,
+      link: "sosia:fact/1",
+      kind: "employer",
+      name: "Larkspur Maps",
+      from: "2019",
+      to: "2024",
+      state: "yes",
+      takenIn: false,
+    },
+    groups: [
+      {
+        kind: "roles",
+        lines: [
+          {
+            name: "Senior software developer",
+            link: "sosia:fact/10",
+            state: "yes",
+            takenIn: false,
+            from: "2019",
+            to: "2024",
+            sources: [1, 2],
+          },
+        ],
+      },
+      {
+        kind: "projects",
+        lines: projects,
+      },
+    ],
+    numbered: makeOpenedSources(11, [2]),
+    held: 1,
+  };
+}
 
 describe("Page reusable page-with-margin (Brief E)", () => {
   it("renders claims left, numbered sources right, unfolds quotes on click, and opens the paper", async () => {
@@ -169,5 +282,658 @@ describe("Page reusable page-with-margin (Brief E)", () => {
     const saysNo = container.querySelector(".pg-src-no");
     expect(saysNo?.textContent).toContain("Says no");
     expect(saysNo?.querySelector("svg")).toBeTruthy();
+  });
+});
+
+describe("Page widened opened mode (rt-79)", () => {
+  it("renders head in exact order (name, when, how sure via explainWords), 5+All 14 projects, 5+All 11 sources, nested under groups, and moves focus on expansion", async () => {
+    const user = userEvent.setup();
+    const opened = makeLarkspurOpened();
+    const { container } = render(
+      <Page opened={opened} state="ready" onOpen={vi.fn()} onBack={null} onClose={vi.fn()} />,
+    );
+
+    const header = container.querySelector("header.pg-head") as HTMLElement;
+    const title = within(header).getByRole("heading", { level: 2, name: "Larkspur Maps" });
+    const when = header.querySelector(".pg-when")!;
+    const sure = header.querySelector(".pg-sure")!;
+    expect(title.compareDocumentPosition(when) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(when.compareDocumentPosition(sure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(when.textContent).toContain("2019 to 2024");
+    expect(when.textContent).toContain("14 projects");
+    expect(sure.textContent).toContain("taken in automatically");
+    expect(sure.textContent).toContain("1 held source, not shown");
+
+    // Direct URL (onBack = null) does not offer Back.
+    expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
+
+    // Left: 5 projects initially + "All 14"; Orderbase has nested technologies, clients, results.
+    const projectsHeading = screen.getByRole("heading", { level: 3, name: /^Projects\s+14$/ });
+    const projectsSection = projectsHeading.closest("section")!;
+    expect(within(projectsSection).getByText("Orderbase")).toBeTruthy();
+    expect(within(projectsSection).getByText("Atlas module 5")).toBeTruthy();
+    expect(within(projectsSection).queryByText("Atlas module 6")).toBeNull();
+    expect(within(projectsSection).getByText("SQL")).toBeTruthy();
+    expect(within(projectsSection).getByText("Tansy & Rook")).toBeTruthy();
+    expect(within(projectsSection).getByText("Cut route lookup time in half")).toBeTruthy();
+
+    // Pressing "All 14" expands in place and moves focus to the 6th project (first newly revealed).
+    await user.click(within(projectsSection).getByRole("button", { name: "All 14" }));
+    const sixthProject = within(projectsSection).getByRole("link", { name: "Atlas module 6" });
+    expect(sixthProject).toBeTruthy();
+    expect(document.activeElement).toBe(sixthProject);
+    expect(within(projectsSection).getByRole("link", { name: "Atlas module 14" })).toBeTruthy();
+
+    // Right: "Where it is written" with 5 sources + "All 11" + held count outside <ol>.
+    const margin = screen.getByRole("region", { name: "Where it is written (11) — Larkspur Maps" });
+    expect(within(margin).getAllByRole("listitem")).toHaveLength(5);
+    const heldLine = margin.querySelector(".pg-held")!;
+    expect(heldLine.textContent).toContain("1 held source, not shown.");
+    expect(heldLine.closest("ol")).toBeNull();
+    expect(within(heldLine as HTMLElement).queryByRole("button")).toBeNull();
+
+    // Pressing "All 11" expands in place and moves focus to source 6.
+    await user.click(within(margin).getByRole("button", { name: "All 11" }));
+    expect(within(margin).getAllByRole("listitem")).toHaveLength(11);
+    const src6Btn = within(margin).getByRole("button", { name: /6\s*cv-draft-6\.txt/ });
+    expect(document.activeElement).toBe(src6Btn);
+  });
+
+  it("shows 3 refs + '+4' on a 7-source line, reveals the rest and moves focus to the 4th number", async () => {
+    const user = userEvent.setup();
+    render(<Page opened={makeLarkspurOpened()} state="ready" onOpen={vi.fn()} />);
+
+    const orderbaseRow = screen.getByRole("link", { name: "Orderbase" }).closest(".pg-row") as HTMLElement;
+    const moreBtn = within(orderbaseRow).getByRole("button", { name: "+4 more sources" });
+    expect(moreBtn.textContent).toBe("+4");
+    expect(within(orderbaseRow).queryByRole("button", { name: /Source 4,/ })).toBeNull();
+
+    // Denying source #2 carries a cross icon and ", says no" in aria-label.
+    const ref2 = within(orderbaseRow).getByRole("button", { name: /Source 2, .*, says no/ });
+    expect(ref2.querySelector("svg.pg-ref-x")).toBeTruthy();
+
+    await user.click(moreBtn);
+    const ref4 = within(orderbaseRow).getByRole("button", { name: /Source 4,/ });
+    expect(ref4).toBeTruthy();
+    expect(document.activeElement).toBe(ref4);
+    expect(within(orderbaseRow).getByRole("button", { name: /Source 7,/ })).toBeTruthy();
+  });
+
+  it("unfolds source 2 in margin on wide layout, opens paper at exact line, and layers Escape (panel -> words -> Back -> Close)", async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn();
+    const onBack = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <Page
+        opened={makeLarkspurOpened()}
+        state="ready"
+        onOpen={vi.fn()}
+        onBack={onBack}
+        onClose={onClose}
+        onOpenSource={onOpenSource}
+      />,
+    );
+
+    const orderbaseRow = screen.getByRole("link", { name: "Orderbase" }).closest(".pg-row") as HTMLElement;
+    const ref2 = within(orderbaseRow).getByRole("button", { name: /Source 2,/ });
+    await user.click(ref2);
+
+    const margin = screen.getByRole("region", { name: "Where it is written (11) — Larkspur Maps" });
+    expect(within(margin).getByText("Made-up source passage 2 for Larkspur Maps.")).toBeTruthy();
+
+    const openPaperBtn = within(margin).getByRole("button", { name: "Open the paper" });
+    await user.click(openPaperBtn);
+    expect(onOpenSource).toHaveBeenCalledWith("sosia:document/2#line=20", openPaperBtn);
+
+    // While SourcePanel (.source) is present, Page ignores Escape so SourcePanel handles it first.
+    const fakePanel = document.createElement("aside");
+    fakePanel.className = "source";
+    document.body.appendChild(fakePanel);
+    await user.keyboard("{Escape}");
+    expect(within(margin).getByText("Made-up source passage 2 for Larkspur Maps.")).toBeTruthy();
+    fakePanel.remove();
+
+    // Next Escape closes unfolded words and returns focus to ref2.
+    await user.keyboard("{Escape}");
+    expect(within(margin).queryByText("Made-up source passage 2 for Larkspur Maps.")).toBeNull();
+    expect(document.activeElement).toBe(ref2);
+
+    // Next Escape invokes onBack.
+    await user.keyboard("{Escape}");
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("in narrow mode (320px piece or < 1100px), pressing number 2 unfolds directly under the line and NOT in the margin at the end", async () => {
+    const user = userEvent.setup();
+    render(
+      <Page opened={makeLarkspurOpened()} state="ready" narrow onOpen={vi.fn()} onOpenSource={vi.fn()} />,
+    );
+
+    const orderbaseLi = screen.getByRole("link", { name: "Orderbase" }).closest("li.pg-line") as HTMLElement;
+    const orderbaseRow = orderbaseLi.querySelector(":scope > .pg-row") as HTMLElement;
+    const ref2 = within(orderbaseRow).getByRole("button", { name: /Source 2,/ });
+    await user.click(ref2);
+
+    // Passage unfolds directly under the line inside .pg-inline-src, NOT in .pg-margin.
+    const inlineBox = orderbaseLi.querySelector(":scope > .pg-inline-src")!;
+    expect(inlineBox).toBeTruthy();
+    expect(inlineBox.textContent).toContain("Made-up source passage 2 for Larkspur Maps.");
+    expect(document.activeElement).toBe(ref2);
+
+    const margin = screen.getByRole("region", { name: "Where it is written (11) — Larkspur Maps" });
+    expect(within(margin).queryByText("Made-up source passage 2 for Larkspur Maps.")).toBeNull();
+  });
+
+  it("follows linked pieces (not waiting suggestions), restores focus and expanded lists on Back", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const onBack = vi.fn();
+    const larkspur = makeLarkspurOpened();
+    const orderbase: Opened = {
+      fact: {
+        id: 100,
+        link: "sosia:fact/100",
+        kind: "project",
+        name: "Orderbase",
+        from: "2020",
+        to: "2023",
+        state: "yes",
+        takenIn: false,
+      },
+      groups: [
+        {
+          kind: "employers",
+          lines: [
+            {
+              name: "Larkspur Maps",
+              link: "sosia:fact/1",
+              state: "yes",
+              takenIn: false,
+              from: "2019",
+              to: "2024",
+              sources: [1],
+            },
+          ],
+        },
+      ],
+      numbered: makeOpenedSources(1),
+      held: 0,
+    };
+
+    const { rerender } = render(
+      <Page opened={larkspur} state="ready" onOpen={onOpen} onBack={null} />,
+    );
+
+    // Waiting tie with suggestion id is NOT clickable as a link.
+    expect(screen.queryByRole("link", { name: "Cut route lookup time in half" })).toBeNull();
+    expect(screen.getByText("Cut route lookup time in half")).toBeTruthy();
+
+    // Expand "All 14" before navigating away.
+    await user.click(screen.getByRole("button", { name: "All 14" }));
+    expect(screen.getByRole("link", { name: "Atlas module 14" })).toBeTruthy();
+
+    // Click Orderbase -> calls onOpen with its link and element; href uses #/timeline?open=...
+    const orderbaseLink = screen.getByRole("link", { name: "Orderbase" });
+    expect(orderbaseLink.getAttribute("href")).toBe("#/timeline?open=sosia%3Afact%2F100");
+    await user.click(orderbaseLink);
+    expect(onOpen).toHaveBeenCalledWith("sosia:fact/100", orderbaseLink);
+
+    // Switch to Orderbase with Back button.
+    rerender(
+      <Page opened={orderbase} state="ready" onOpen={onOpen} onBack={onBack} backLabel="Back to Larkspur Maps" />,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Orderbase" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Back to Larkspur Maps" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    // Return to Larkspur Maps with focusLink="sosia:fact/100" -> focus lands on Orderbase and "All 14" stayed open!
+    rerender(
+      <Page opened={larkspur} state="ready" onOpen={onOpen} onBack={null} focusLink="sosia:fact/100" />,
+    );
+    const restoredLink = screen.getByRole("link", { name: "Orderbase" });
+    expect(document.activeElement).toBe(restoredLink);
+    expect(screen.getByRole("link", { name: "Atlas module 14" })).toBeTruthy();
+  });
+
+  it("restores expansion state synchronously on Back to a project beyond #5 (Atlas module 8) so focus lands directly on it", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const larkspur = makeLarkspurOpened();
+    const atlas8: Opened = {
+      fact: {
+        id: 107,
+        link: "sosia:fact/107",
+        kind: "project",
+        name: "Atlas module 8",
+        from: "2020",
+        to: "2023",
+        state: "taken_in",
+        takenIn: true,
+      },
+      groups: [
+        {
+          kind: "employers",
+          lines: [
+            {
+              name: "Larkspur Maps",
+              link: "sosia:fact/1",
+              state: "yes",
+              takenIn: false,
+              from: "2019",
+              to: "2024",
+              sources: [1],
+            },
+          ],
+        },
+      ],
+      numbered: makeOpenedSources(1),
+      held: 0,
+    };
+
+    const { rerender } = render(<Page opened={larkspur} state="ready" onOpen={onOpen} onBack={null} />);
+
+    // Expand "All 14", click Atlas module 8 (project #8, sosia:fact/107), and navigate into it.
+    await user.click(screen.getByRole("button", { name: "All 14" }));
+    const atlasLink = screen.getByRole("link", { name: "Atlas module 8" });
+    expect(atlasLink.getAttribute("data-link")).toBe("sosia:fact/107");
+    await user.click(atlasLink);
+    expect(onOpen).toHaveBeenCalledWith("sosia:fact/107", atlasLink);
+
+    rerender(
+      <Page opened={atlas8} state="ready" onOpen={onOpen} onBack={vi.fn()} backLabel="Back to Larkspur Maps" />,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Atlas module 8" })).toBeTruthy();
+
+    // Return to Larkspur Maps with focusLink="sosia:fact/107": projects 6..14 must be expanded on the first commit
+    // so focus lands on Atlas module 8 instead of falling back to h2.pg-title.
+    rerender(
+      <Page opened={larkspur} state="ready" onOpen={onOpen} onBack={null} focusLink="sosia:fact/107" />,
+    );
+    const restoredAtlas = screen.getByRole("link", { name: "Atlas module 8" });
+    expect(document.activeElement).toBe(restoredAtlas);
+    expect(screen.getByRole("link", { name: "Atlas module 14" })).toBeTruthy();
+  });
+
+  it("renders conflict headers cleanly across dates (start, end, full-range), employer_spelling, version, which_stay, one_or_two, and unknown kinds without 'undefined' or '0 sources say so'", () => {
+    const baseSources = makeOpenedSources(2);
+    const src1 = { link: "sosia:document/1#line=3", name: "cv-2021.txt", passage: "Bramblewick Cycles, 2016–2019." };
+    const src2 = { link: "sosia:document/2#line=8", name: "bio-2022.txt", passage: "Joined Bramblewick in 2017." };
+
+    // 1. dates start-date range conflict ("2016 to 2019" vs "2017 to 2019")
+    const datesStartOpened: Opened = {
+      fact: {
+        id: 20,
+        link: "sosia:fact/20",
+        kind: "employer",
+        name: "Bramblewick Cycles",
+        from: "2016",
+        to: "2019",
+        state: "waits",
+        takenIn: false,
+        conflict: {
+          print: "p-dates-20",
+          kind: "dates",
+          question: "q-dates-20",
+          choices: [
+            { choice: "a", label: "2016 to 2019", sources: [src1] },
+            { choice: "b", label: "2017 to 2019", sources: [src2] },
+          ],
+        },
+      },
+      groups: [],
+      numbered: baseSources,
+      held: 0,
+    };
+
+    const { container, rerender } = render(<Page opened={datesStartOpened} state="ready" onOpenSource={vi.fn()} />);
+    const header = container.querySelector("header.pg-head") as HTMLElement;
+    const conflict = container.querySelector("section.pg-conflict")!;
+    const cols = container.querySelector(".pg-cols")!;
+    expect(header.compareDocumentPosition(conflict) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(conflict.compareDocumentPosition(cols) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(header.querySelector(".pg-when")!.textContent).toBe("2016 or 2017 to 2019");
+    expect(header.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(conflict.textContent!).not.toContain("0 sources say so");
+
+    // 2. dates end-date conflict (range "2016–2019" vs "2016–2020" and bare "2019" vs "2020")
+    for (const choices of [
+      [
+        { choice: "a", label: "2016–2019", sources: [src1] },
+        { choice: "b", label: "2016–2020", sources: [src2] },
+      ],
+      [
+        { choice: "a", label: "2019", sources: [src1] },
+        { choice: "b", label: "2020", sources: [src2] },
+      ],
+    ]) {
+      rerender(
+        <Page
+          opened={{
+            ...datesStartOpened,
+            fact: {
+              ...datesStartOpened.fact,
+              conflict: { print: "p-end", kind: "dates", question: "q-end", choices },
+            },
+          }}
+          state="ready"
+          onOpenSource={vi.fn()}
+        />,
+      );
+      expect(container.querySelector(".pg-when")!.textContent).toBe("2016 to 2019 or 2020");
+      expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+      expect(container.textContent!).not.toContain("0 sources say so");
+    }
+
+    // 3. dates end-date conflict with still going ("2016–2019" vs "2016–present")
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            ...datesStartOpened.fact,
+            conflict: {
+              print: "p-going",
+              kind: "dates",
+              question: "q-going",
+              choices: [
+                { choice: "a", label: "2016–2019", sources: [src1] },
+                { choice: "b", label: "2016–present", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".pg-when")!.textContent).toBe("2016 to 2019, or still going");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+
+    // 4. dates full-range conflict ("2016–2019" vs "2017–2020")
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            ...datesStartOpened.fact,
+            conflict: {
+              print: "p-full",
+              kind: "dates",
+              question: "q-full",
+              choices: [
+                { choice: "a", label: "2016–2019", sources: [src1] },
+                { choice: "b", label: "2017–2020", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".pg-when")!.textContent).toBe("2016 to 2019");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("2016–2019");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("2017–2020");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 5. employer_spelling with choice: "other" (sources: []) -> must NOT render "0 sources say so"
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            ...datesStartOpened.fact,
+            name: "Gullwing Ferries",
+            conflict: {
+              print: "p-spell",
+              kind: "employer_spelling",
+              question: "q-spell",
+              choices: [
+                { choice: "s1", label: "Gullwing Ferries", sources: [src1] },
+                { choice: "s2", label: "Gullwing Ferry Co", sources: [src2] },
+                { choice: "other", label: "Different firms", sources: [] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Gullwing Ferries or Gullwing Ferry Co");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 6. which_stay -> must NOT overwrite page title with joined choice labels
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            id: 21,
+            link: "sosia:fact/21",
+            kind: "skill",
+            name: "SQL",
+            from: "2020",
+            to: "2023",
+            state: "waits",
+            takenIn: false,
+            conflict: {
+              print: "p-stay",
+              kind: "which_stay",
+              question: "q-stay",
+              choices: [
+                { choice: "node:1", label: "Larkspur Maps (2018–2020)", sources: [src1] },
+                { choice: "node:2", label: "Larkspur Maps (2022–2024)", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("SQL");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("fits more than one stay");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 7. one_or_two -> must NOT overwrite page title with joined choice labels
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            id: 22,
+            link: "sosia:fact/22",
+            kind: "role",
+            name: "Workshop manager",
+            from: "2020",
+            to: "2022",
+            state: "waits",
+            takenIn: false,
+            conflict: {
+              print: "p-one-two",
+              kind: "one_or_two",
+              question: "q-one-two",
+              choices: [
+                { choice: "one", label: "One job: Workshop manager / Evening class teacher (2020–2022)", sources: [src1, src2] },
+                { choice: "two", label: "Two jobs: Workshop manager and Evening class teacher (2020–2022)", sources: [src1, src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Workshop manager");
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("one job or two");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+
+    // 8. Any other / custom question kind (e.g. "title") -> preserves page title, zero "undefined" / "0 sources say so"
+    rerender(
+      <Page
+        opened={{
+          ...datesStartOpened,
+          fact: {
+            id: 23,
+            link: "sosia:fact/23",
+            kind: "role",
+            name: "Systems developer",
+            from: "2020",
+            to: "2022",
+            state: "waits",
+            takenIn: false,
+            conflict: {
+              print: "p-title",
+              kind: "title" as unknown as "one_or_two",
+              question: "q-title",
+              choices: [
+                { choice: "a", label: "Systems developer", sources: [src1] },
+                { choice: "b", label: "Senior developer", sources: [src2] },
+              ],
+            },
+          },
+        }}
+        state="ready"
+        onOpenSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Systems developer");
+    expect(container.textContent!.toLowerCase()).not.toContain("undefined");
+    expect(container.textContent!).not.toContain("0 sources say so");
+  });
+
+  it("uses a single underline class (.pg-a without .mo-line) on linked piece names", () => {
+    render(<Page opened={makeLarkspurOpened()} state="ready" onOpen={vi.fn()} />);
+    const orderbaseLink = screen.getByRole("link", { name: "Orderbase" });
+    expect(orderbaseLink.classList.contains("pg-a")).toBe(true);
+    expect(orderbaseLink.classList.contains("mo-line")).toBe(false);
+  });
+
+  it("reconciles open line-source placement and aria-controls when toggling between narrow and wide layout (including source > 5)", async () => {
+    const user = userEvent.setup();
+    const larkspur = makeLarkspurOpened();
+    const { container, rerender } = render(
+      <Page opened={larkspur} state="ready" narrow onOpen={vi.fn()} onOpenSource={vi.fn()} />,
+    );
+
+    // Reveal sources 4..7 on Orderbase in narrow (single-column) mode and open source 7 inline.
+    const orderbaseLi = screen.getByRole("link", { name: "Orderbase" }).closest("li.pg-line") as HTMLElement;
+    const orderbaseRow = orderbaseLi.querySelector(":scope > .pg-row") as HTMLElement;
+    await user.click(within(orderbaseRow).getByRole("button", { name: "+4 more sources" }));
+    const ref7 = within(orderbaseRow).getByRole("button", { name: /Source 7,/ });
+    await user.click(ref7);
+
+    // Inline box is rendered and matches aria-controls; margin does not show source 7 yet.
+    const inlineId = ref7.getAttribute("aria-controls")!;
+    expect(inlineId).toContain("-inline-");
+    const inlineEl = document.getElementById(inlineId);
+    expect(inlineEl).toBeTruthy();
+    expect(inlineEl!.textContent).toContain("Made-up source passage 7");
+    expect(ref7.getAttribute("aria-expanded")).toBe("true");
+
+    // Flip to wide (two-column) mode -> moves source 7 to the margin, auto-expands "All 11", updates aria-controls!
+    rerender(<Page opened={larkspur} state="ready" narrow={false} onOpen={vi.fn()} onOpenSource={vi.fn()} />);
+    expect(orderbaseLi.querySelector(":scope > .pg-inline-src")).toBeNull();
+    const marginId = ref7.getAttribute("aria-controls")!;
+    expect(marginId).toContain("-src-body-7");
+    const marginBody = document.getElementById(marginId)!;
+    expect(marginBody).toBeTruthy();
+    expect(marginBody.hidden).toBe(false);
+    expect(marginBody.textContent).toContain("Made-up source passage 7");
+
+    // Flip back to narrow mode -> moves source 7 back inline under Orderbase and updates aria-controls!
+    rerender(<Page opened={larkspur} state="ready" narrow onOpen={vi.fn()} onOpenSource={vi.fn()} />);
+    expect(marginBody.hidden).toBe(true);
+    const inlineAgainId = ref7.getAttribute("aria-controls")!;
+    expect(inlineAgainId).toContain("-inline-");
+    const inlineAgainEl = document.getElementById(inlineAgainId)!;
+    expect(inlineAgainEl).toBeTruthy();
+    expect(inlineAgainEl.textContent).toContain("Made-up source passage 7");
+    expect(container.querySelectorAll(".pg-inline-src")).toHaveLength(1);
+  });
+
+  it("renders empty job with no papers ('No source names a project here' + 'Only your own word') and omits empty margin", () => {
+    const emptyJob: Opened = {
+      fact: {
+        id: 30,
+        link: "sosia:fact/30",
+        kind: "employer",
+        name: "Moorhen Press",
+        from: "2015",
+        to: "2016",
+        state: "yes",
+        takenIn: false,
+      },
+      groups: [],
+      numbered: [],
+      held: 0,
+    };
+
+    render(<Page opened={emptyJob} state="ready" />);
+    expect(screen.getByText(/No source names a project here/)).toBeTruthy();
+    expect(screen.getByText(/Only your own word\./)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /Where it is written/ })).toBeNull();
+  });
+
+  it("renders loading, error with Try again, mirror copy notice, and all piece kinds cleanly", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+
+    const { rerender } = render(
+      <Page opened={null} state="opening" headTitle="Larkspur Maps" onBack={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("Reading where it is written");
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+
+    rerender(
+      <Page opened={null} state="failed" headTitle="Larkspur Maps" onRetry={onRetry} onClose={vi.fn()} />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Nothing was changed");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    const cert: Opened = {
+      fact: {
+        id: 50,
+        link: "sosia:fact/50",
+        kind: "certification",
+        name: "Harbour Safety Level 2",
+        from: "2021-05",
+        to: null,
+        state: "waits",
+        takenIn: false,
+      },
+      groups: [
+        {
+          kind: "employers",
+          lines: [
+            {
+              name: "Harbour Guild",
+              link: "sosia:fact/51",
+              state: "yes",
+              takenIn: false,
+              from: null,
+              to: null,
+              sources: [1],
+            },
+          ],
+        },
+      ],
+      numbered: makeOpenedSources(1),
+      held: 0,
+    };
+
+    rerender(<Page opened={cert} state="ready" mirror />);
+    expect(screen.getByRole("heading", { level: 2, name: "Harbour Safety Level 2" })).toBeTruthy();
+    expect(screen.getByText(/copy of what GigRadar holds/)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: /^Given by\s+1$/ })).toBeTruthy();
   });
 });

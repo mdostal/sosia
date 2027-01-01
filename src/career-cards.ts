@@ -11,9 +11,11 @@ import {
   canonicalEmployerScopeKey,
   conflictsOf,
   datesPrint,
+  employerCore,
   findEmployerSpellingClusters,
   oneOrTwoPrint,
   pairHasTitleRelation,
+  readQuestionAnswers,
   versionPrint,
   whichStayPrint,
   type PreloadedLiveRow,
@@ -2330,6 +2332,575 @@ export function careerCardForSuggestion(db: DatabaseSync, suggestionId: number):
     if (has) return toCareerCard(nameOf, group);
   }
   return null;
+}
+
+/** Shared single-pass read context passed into `conflictsForEmployerFacts` by `opened()`. */
+export interface ScopedConflictsShared {
+  holds: Holds;
+  evHolds: EvidenceHolds;
+  aside: Set<number>;
+  nameOf: ReturnType<typeof sourceNames>;
+  sourceKey: ReturnType<typeof sourceKeyOf>;
+  states: (piece: Piece) => Stated;
+  shows: (edgeId: number) => boolean;
+}
+
+/**
+ * Evaluates open card questions (via `conflictsOf`) once for the facts visible on an opened job page,
+ * scanning `suggestions` in a single pre-filtered pass so tens of thousands of unrelated waiting suggestions
+ * stay well under budget. Reuses the caller's `statesFor`/`edgesShown`/`sourceKeyOf`/`sourceHolds`,
+ * returning the first open `Question` per `fact.id` with `print` matching the card line key.
+ */
+export function conflictsForEmployerFacts(
+  db: DatabaseSync,
+  employerIds: readonly number[],
+  pageFactIds: ReadonlySet<number>,
+  shared: ScopedConflictsShared,
+): Map<number, Question> {
+  const result = new Map<number, Question>();
+  if (!pageFactIds.size) return result;
+
+  const hasSuggestions = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'suggestions'").get());
+  const pageIdList = [...pageFactIds];
+  const nodeRows = db
+    .prepare("SELECT id, kind, name, attributes FROM career_nodes WHERE id IN (SELECT value FROM json_each(?)) AND invalidated_at IS NULL")
+    .all(JSON.stringify(pageIdList)) as Array<{ id: number; kind: CareerNodeKind; name: string; attributes: string }>;
+  if (!nodeRows.length) return result;
+
+  const keyOf = memo((kind: CareerNodeKind) => memo((name: string) => (kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name))));
+  const certBucketKey = (name: string): string => {
+    const base = certificateVersionBase(name);
+    return base !== null ? `v:${base}` : certificateNameKey(name);
+  };
+  const giverOf = (issuer: string): string => `giver:${certificateNameKey(issuer)}`;
+
+  const targetEmpKeys = new Set<string>();
+  const targetEmpCores = new Set<string>();
+  const targetChildKeys = new Set<string>();
+  const targetCertBuckets = new Set<string>();
+  const targetCertNames = new Set<string>();
+  const targetCertGivers = new Set<string>();
+  const empIdSet = new Set(employerIds);
+
+  const noteEmp = (name: string): void => {
+    targetEmpKeys.add(careerNodeKey("employer", name));
+    const core = employerCore(name);
+    if (core) targetEmpCores.add(core);
+  };
+
+  for (const row of nodeRows) {
+    if (row.kind === "employer") {
+      empIdSet.add(Number(row.id));
+      noteEmp(row.name);
+      const attr = parseAttr(row.attributes);
+      if (Array.isArray(attr.aliases)) {
+        for (const alias of attr.aliases) {
+          if (typeof alias === "string") noteEmp(alias);
+        }
+      }
+    } else if (row.kind === "certification") {
+      targetCertBuckets.add(certBucketKey(row.name));
+      targetCertNames.add(certificateNameKey(row.name));
+      const attr = parseAttr(row.attributes);
+      if (typeof attr.issuer === "string" && attr.issuer.trim()) {
+        targetCertGivers.add(giverOf(attr.issuer.trim()));
+      }
+    } else if (isFactKind(row.kind)) {
+      targetChildKeys.add(`${row.kind}|${careerNodeKey(row.kind, row.name)}`);
+    }
+  }
+  // Ensure employers passed in `employerIds` that weren't in `pageFactIds` are also indexed.
+  const missingEmpIds = [...empIdSet].filter((id) => !pageFactIds.has(id));
+  if (missingEmpIds.length) {
+    const empRows = db
+      .prepare("SELECT id, name, attributes FROM career_nodes WHERE id IN (SELECT value FROM json_each(?)) AND invalidated_at IS NULL")
+      .all(JSON.stringify(missingEmpIds)) as Array<{ id: number; name: string; attributes: string }>;
+    for (const row of empRows) {
+      noteEmp(row.name);
+      const attr = parseAttr(row.attributes);
+      if (Array.isArray(attr.aliases)) {
+        for (const alias of attr.aliases) {
+          if (typeof alias === "string") noteEmp(alias);
+        }
+      }
+    }
+  }
+
+  const hasNodeDenial = Boolean(
+    db
+      .prepare("SELECT 1 FROM career_evidence WHERE stance = 'denies' AND target IN (SELECT 'node:' || value FROM json_each(?)) LIMIT 1")
+      .get(JSON.stringify(pageIdList)),
+  );
+
+  const liveById = new Map<number, PreloadedLiveRow>();
+  const waitingFacts: WaitingFact[] = [];
+  const waitingDenialsRaw: WaitingDenial[] = [];
+  const empMatchCache = new Map<string, boolean>();
+  const matchesEmp = (empName: string): boolean => {
+    let hit = empMatchCache.get(empName);
+    if (hit !== undefined) return hit;
+    const k = keyOf("employer")(empName);
+    if (targetEmpKeys.has(k)) {
+      hit = true;
+    } else {
+      const core = employerCore(empName);
+      hit = !!core && targetEmpCores.has(core);
+    }
+    empMatchCache.set(empName, hit);
+    return hit;
+  };
+  const tieAltSpellingCache = new Map<string, boolean>();
+  const matchesAltEmpSpelling = (empName: string): boolean => {
+    let hit = tieAltSpellingCache.get(empName);
+    if (hit !== undefined) return hit;
+    const k = keyOf("employer")(empName);
+    if (targetEmpKeys.has(k)) {
+      hit = false;
+    } else {
+      const core = employerCore(empName);
+      hit = !!core && targetEmpCores.has(core);
+    }
+    tieAltSpellingCache.set(empName, hit);
+    return hit;
+  };
+
+  if (hasSuggestions) {
+    const stmt = db.prepare(
+      "SELECT id, from_source, what, passage, place, fingerprint, state, undo, made_at, decided_at, sources FROM suggestions WHERE state = 'waiting' ORDER BY id",
+    );
+    stmt.setReturnArrays(true);
+    const rows = stmt.all() as unknown as Array<[number, string, string, string, string | null, string, string, string | null, string, string | null, string]>;
+    for (let i = 0; i < rows.length; i += 1) {
+      const arr = rows[i]!;
+      const whatText = arr[2];
+      let raw: { do?: unknown; kind?: unknown; name?: unknown; employer?: unknown; issuer?: unknown; stance?: unknown; to?: { kind?: unknown; name?: unknown; employer?: unknown } };
+      try {
+        raw = JSON.parse(whatText) as typeof raw;
+      } catch {
+        continue;
+      }
+      const whatDo = raw.do;
+      const whatKind = typeof raw.kind === "string" ? raw.kind : "";
+      let relevant = false;
+      if (whatDo === "fact" && isFactKind(whatKind) && typeof raw.name === "string") {
+        if (whatKind === "employer") {
+          relevant = matchesEmp(raw.name);
+        } else if (whatKind === "certification") {
+          relevant =
+            targetCertBuckets.size > 0 &&
+            (targetCertBuckets.has(certBucketKey(raw.name)) ||
+              (typeof raw.issuer === "string" && targetCertGivers.has(giverOf(raw.issuer))));
+        } else if (typeof raw.employer === "string") {
+          relevant = matchesEmp(raw.employer);
+        } else if (whatKind === "role") {
+          const glued = splitGluedRole(raw.name);
+          relevant =
+            (glued !== null && matchesEmp(glued.employer)) ||
+            targetChildKeys.has(`role|${careerNodeKey("role", raw.name)}`);
+        } else {
+          relevant = targetChildKeys.has(`${whatKind}|${careerNodeKey(whatKind, raw.name)}`);
+        }
+      } else if (whatDo === "evidence" && raw.stance === "denies" && isFactKind(whatKind) && typeof raw.name === "string") {
+        if (whatKind === "employer") relevant = matchesEmp(raw.name);
+        else if (whatKind === "certification") relevant = targetCertNames.has(certificateNameKey(raw.name)) || targetCertBuckets.has(certBucketKey(raw.name));
+        else relevant = targetChildKeys.has(`${whatKind}|${careerNodeKey(whatKind, raw.name)}`);
+      } else if (whatDo === "tie" && targetEmpCores.size > 0) {
+        // Only ties introducing an alternate employer spelling with the same employerCore can affect employer_spelling clusters.
+        const to = raw.to;
+        const empName =
+          to && typeof to === "object"
+            ? to.kind === "employer" && typeof to.name === "string"
+              ? to.name
+              : typeof to.employer === "string"
+                ? to.employer
+                : typeof raw.employer === "string"
+                  ? raw.employer
+                  : null
+            : null;
+        if (empName && matchesAltEmpSpelling(empName)) relevant = true;
+      }
+      if (!relevant) continue;
+
+      const row: SuggestionRow = {
+        id: Number(arr[0]),
+        from_source: arr[1],
+        what: whatText,
+        passage: arr[3],
+        place: arr[4],
+        fingerprint: arr[5],
+        state: arr[6] as SuggestionRow["state"],
+        undo: arr[7],
+        made_at: arr[8],
+        decided_at: arr[9],
+        sources: arr[10],
+      };
+      const free = saidFreely(row, shared.holds);
+      if (!free) continue;
+      liveById.set(row.id, { row, said: free });
+      const change = free.change;
+      if (change.do === "evidence" && change.stance === "denies") {
+        const item = itemOf(shared.sourceKey, row, free, null);
+        waitingDenialsRaw.push({ kind: change.kind, name: change.name, said: item.said });
+      } else if (change.do === "fact" && isFactKind(change.kind)) {
+        const employer = change.kind === "employer" ? change.name : change.employer ?? null;
+        waitingFacts.push({ kind: change.kind, employer, item: itemOf(shared.sourceKey, row, free, employer) });
+      }
+    }
+  }
+
+  if (!liveById.size && !hasNodeDenial) return result;
+
+  const facts = factIdentities(db, shared.shows);
+  const answers = readQuestionAnswers(db);
+  const evidenceStmt = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
+  const spellingClusters = findEmployerSpellingClusters(
+    db,
+    shared.holds,
+    shared.evHolds,
+    shared.aside,
+    shared.nameOf,
+    facts,
+    answers,
+    liveById,
+    evidenceStmt,
+  );
+  const waitingDenials = [...liveById.values()]
+    .filter(({ said }) => said.change.do === "evidence" && said.change.stance === "denies")
+    .map(({ row, said }) => {
+      const { change, sources } = said;
+      const nk = change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name);
+      const employerGroup = change.kind === "employer" ? facts.employerKeys.get(nk) ?? nk : null;
+      const places: Place[] = sources.map((s) => ({
+        link: /^(?:sosia:|https?:)/.test(s.source) ? s.source : `sosia:suggestion/${row.id}`,
+        name: shared.nameOf(s.source),
+        passage: s.passage,
+        against: true,
+      }));
+      return { id: row.id, kind: change.kind, nameKey: nk, employerGroup, places };
+    });
+
+  const qCtx: QuestionContext = {
+    holds: shared.holds,
+    evHolds: shared.evHolds,
+    aside: shared.aside,
+    nameOf: shared.nameOf,
+    sourceKey: shared.sourceKey,
+    states: shared.states,
+    shows: shared.shows,
+    facts,
+    answers,
+    spellingClusters,
+    waitingDenials,
+    liveById,
+    liveSuggestionCache: new Map(),
+    evidenceStmt,
+  };
+
+  const foldedEmployers = new Map<string, { target: string; preferredName?: string }>();
+  for (const cluster of spellingClusters) {
+    const primary = answeredClusterPrimary(cluster);
+    if (!primary) continue;
+    const ans = cluster.answered!;
+    const chosenOpt = ans.answer!.startsWith("s")
+      ? cluster.options.find((o) => o.suggestionIds.includes(Number(ans.answer!.slice(1))))
+      : ans.answer!.startsWith("node:")
+        ? cluster.options.find((o) => o.nodeId === Number(ans.answer!.slice(5)))
+        : undefined;
+    const target = primary.nodeId !== null ? `node:${primary.nodeId}` : primary.key;
+    const preferredName = chosenOpt?.label;
+    for (const opt of cluster.options) {
+      const gKey = opt.nodeId !== null ? `node:${opt.nodeId}` : opt.key;
+      if (gKey !== target || preferredName) {
+        foldedEmployers.set(gKey, { target, ...(preferredName ? { preferredName } : {}) });
+      }
+    }
+  }
+  const groupOf = (name: string): string => {
+    const k = keyOf("employer")(name);
+    const resolved = facts.employerKeys.get(k) ?? k;
+    return foldedEmployers.get(resolved)?.target ?? resolved;
+  };
+  const nameKey = (kind: CareerNodeKind, name: string, group: string): string =>
+    kind === "employer" ? group : kind === "certification" ? certBucketKey(name) : keyOf(kind)(name);
+
+  const denials = new Map<string, Words[]>();
+  for (const denial of waitingDenialsRaw) {
+    if (denial.kind === "employer") push(denials, `employer|${groupOf(denial.name)}`, ...denial.said);
+    else push(denials, `${denial.kind}|${keyOf(denial.kind)(denial.name)}`, ...denial.said);
+  }
+
+  const targetGroupKeys = new Set<string>();
+  for (const empId of empIdSet) {
+    const g = `node:${empId}`;
+    targetGroupKeys.add(foldedEmployers.get(g)?.target ?? g);
+  }
+  for (const g of targetCertGivers) targetGroupKeys.add(g);
+  if (targetCertBuckets.size > 0 || empIdSet.size === 0) targetGroupKeys.add(NONE_GROUP);
+
+  const scopedEmployers = new Map<string, Set<string>>();
+  const noteScoped = (kind: CareerNodeKind, name: string, empGroup: string): void => {
+    const k = `${kind}|${keyOf(kind)(name)}`;
+    let set = scopedEmployers.get(k);
+    if (!set) { set = new Set(); scopedEmployers.set(k, set); }
+    set.add(empGroup);
+  };
+  const certIssuers = new Map<string, Set<string>>();
+  const certBaseIssuers = new Map<string, Set<string>>();
+  const noteCertIssuer = (name: string, issuer: string): void => {
+    const k = certificateNameKey(name);
+    let set = certIssuers.get(k);
+    if (!set) { set = new Set(); certIssuers.set(k, set); }
+    set.add(giverOf(issuer));
+    const base = certificateVersionBase(name);
+    if (base !== null) {
+      let baseSet = certBaseIssuers.get(base);
+      if (!baseSet) { baseSet = new Set(); certBaseIssuers.set(base, baseSet); }
+      baseSet.add(giverOf(issuer));
+    }
+  };
+  for (const [first] of facts.byId.values()) {
+    const { row, identity } = first!;
+    if (row.invalidated_at) continue;
+    if (shared.states({ nodeId: row.id }).state === "held") continue;
+    if (SCOPED_FACT_KINDS.has(row.kind) && identity.employer) {
+      const empGroup = foldedEmployers.get(identity.employer)?.target ?? identity.employer;
+      if (!empGroup.startsWith("node:") || shared.states({ nodeId: Number(empGroup.slice(5)) }).state !== "held") {
+        noteScoped(row.kind, row.name, empGroup);
+      }
+    }
+    if (row.kind === "certification") {
+      const issuer = parseAttr(row.attributes).issuer;
+      if (typeof issuer === "string" && issuer.trim()) noteCertIssuer(row.name, issuer.trim());
+    }
+  }
+  for (const fact of waitingFacts) {
+    if (SCOPED_FACT_KINDS.has(fact.kind) && fact.employer) noteScoped(fact.kind, fact.item.name, groupOf(fact.employer));
+    if (fact.kind === "certification" && fact.item.cert?.issuer) noteCertIssuer(fact.item.name, fact.item.cert.issuer);
+  }
+  const clientEmployers = liveClientEmployers(db, facts, shared.shows, shared.states);
+  for (const fact of waitingFacts) {
+    if (fact.kind === "client" && fact.employer) {
+      const k = keyOf("client")(fact.item.name);
+      const list = clientEmployers.get(k);
+      const g = groupOf(fact.employer);
+      if (!list) clientEmployers.set(k, [g]);
+      else if (!list.includes(g)) list.push(g);
+    }
+  }
+  if (!targetGroupKeys.has(NONE_GROUP)) {
+    for (const id of pageFactIds) {
+      const first = facts.byId.get(id)?.[0];
+      if (!first || first.row.invalidated_at || !isFactKind(first.row.kind)) continue;
+      if (first.row.kind === "employer") continue;
+      if (first.row.kind === "client") {
+        if ((clientEmployers.get(keyOf("client")(first.row.name))?.length ?? 0) === 0) {
+          targetGroupKeys.add(NONE_GROUP);
+          break;
+        }
+      } else if (first.row.kind !== "certification" && !first.identity.employer) {
+        targetGroupKeys.add(NONE_GROUP);
+        break;
+      }
+    }
+  }
+  const uniqueIssuer = (name: string): string | null => {
+    const issuers = certIssuers.get(certificateNameKey(name));
+    if (issuers?.size === 1) return [...issuers][0]!;
+    const base = certificateVersionBase(name);
+    if (base !== null) {
+      const baseIssuers = certBaseIssuers.get(base);
+      if (baseIssuers?.size === 1) return [...baseIssuers][0]!;
+    }
+    return null;
+  };
+
+  const items = new Map<string, Map<string, Item[]>>();
+  const claims = new Map<string, Set<string>>();
+  for (const fact of waitingFacts) {
+    let group: string;
+    let lineName = fact.item.name;
+    if (fact.kind === "employer") {
+      group = groupOf(fact.item.name);
+    } else if (fact.kind === "certification") {
+      const issuer = fact.item.cert?.issuer;
+      group = issuer ? giverOf(issuer) : uniqueIssuer(fact.item.name) ?? NONE_GROUP;
+    } else if (fact.kind === "client") {
+      const emps = clientEmployers.get(keyOf("client")(fact.item.name));
+      group = fact.employer ? groupOf(fact.employer) : emps?.[0] ?? NONE_GROUP;
+    } else if (fact.employer) {
+      group = groupOf(fact.employer);
+    } else if (fact.kind === "role") {
+      const glued = splitGluedRole(fact.item.name);
+      const gluedGroup = glued ? groupOf(glued.employer) : null;
+      const gluedLine = glued ? `role|${keyOf("role")(glued.title)}` : null;
+      if (glued && gluedGroup && gluedLine && scopedEmployers.get(gluedLine)?.has(gluedGroup)) {
+        group = gluedGroup;
+        lineName = glued.title;
+      } else {
+        group = NONE_GROUP;
+      }
+    } else {
+      group = NONE_GROUP;
+    }
+    if (!targetGroupKeys.has(group)) continue;
+    const line = `${fact.kind}|${nameKey(fact.kind, lineName, group)}`;
+    if (!items.has(group)) items.set(group, new Map());
+    push(items.get(group)!, line, fact.item);
+    if (group !== NONE_GROUP && !group.startsWith("giver:")) {
+      if (!claims.has(line)) claims.set(line, new Set());
+      claims.get(line)!.add(group);
+    }
+  }
+
+  const filed = filedFacts(db, facts, shared.sourceKey, shared.evHolds);
+  const onFile = new Map<string, Map<string, Filed[]>>();
+  const put = (group: string, line: string, fact: Filed): void => {
+    if (!targetGroupKeys.has(group)) return;
+    if (!onFile.has(group)) onFile.set(group, new Map());
+    push(onFile.get(group)!, line, fact);
+  };
+  const openFact = (row: FactRow): boolean => row.confirmation_state !== "owner_confirmed" && shared.states({ nodeId: row.id }).state !== "taken_in";
+
+  for (const [first] of facts.byId.values()) {
+    const { row, identity } = first!;
+    if (row.invalidated_at || !isFactKind(row.kind)) continue;
+    if (shared.states({ nodeId: row.id }).state === "held") continue;
+    if (row.kind === "employer") {
+      const g = foldedEmployers.get(`node:${row.id}`)?.target ?? `node:${row.id}`;
+      if (!targetGroupKeys.has(g)) continue;
+      const line = `employer|${g}`;
+      if (openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
+      continue;
+    }
+    if (row.kind === "certification") {
+      if (!pageFactIds.has(row.id) && !targetCertBuckets.has(certBucketKey(row.name))) continue;
+      const issuer = parseAttr(row.attributes).issuer;
+      const g = typeof issuer === "string" && issuer.trim() ? giverOf(issuer.trim()) : NONE_GROUP;
+      const line = `certification|${certBucketKey(row.name)}`;
+      if (openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
+      continue;
+    }
+    if (row.kind === "client") {
+      const k = keyOf("client")(row.name);
+      const line = `client|${k}`;
+      const emps = clientEmployers.get(k) ?? [];
+      const targets = emps.length ? emps : [NONE_GROUP];
+      for (const g of targets) {
+        if (!targetGroupKeys.has(g)) continue;
+        if (items.get(g)?.has(line) || (openFact(row) && g === targets[0])) put(g, line, filed(row));
+      }
+      continue;
+    }
+    const g = identity.employer ? foldedEmployers.get(identity.employer)?.target ?? identity.employer : null;
+    if (row.kind === "role") {
+      const glued = splitGluedRole(row.name);
+      if (glued) {
+        const gluedGroup = groupOf(glued.employer);
+        const gluedLine = `role|${keyOf("role")(glued.title)}`;
+        if (
+          targetGroupKeys.has(gluedGroup) &&
+          (!g || g === gluedGroup) &&
+          items.get(gluedGroup)?.get(gluedLine)?.some((it) => factMatches(it.change, facts).maybe.some((m) => m.id === row.id))
+        ) {
+          put(gluedGroup, gluedLine, filed(row));
+          continue;
+        }
+      }
+    }
+    if (g && targetGroupKeys.has(g)) {
+      const line = `${row.kind}|${nameKey(row.kind, row.name, g)}`;
+      if (openFact(row) || items.get(g)?.has(line)) put(g, line, filed(row));
+      continue;
+    }
+    if (g) continue;
+    const line = `${row.kind}|${identity.key}`;
+    const claimed = claims.get(line);
+    if (claimed?.size === 1) {
+      const [only] = claimed as Set<string> & Iterable<string>;
+      if (targetGroupKeys.has(only!) && items.get(only!)?.get(line)?.some((it) => factMatches(it.change, facts).sure.some((s) => s.id === row.id))) {
+        put(only!, line, filed(row));
+        continue;
+      }
+    }
+    if (targetGroupKeys.has(NONE_GROUP) && (openFact(row) || items.get(NONE_GROUP)?.has(line))) {
+      put(NONE_GROUP, line, filed(row));
+    }
+  }
+
+  for (const groupKey of targetGroupKeys) {
+    const said = items.get(groupKey) ?? new Map<string, Item[]>();
+    const known = onFile.get(groupKey) ?? new Map<string, Filed[]>();
+    if (!said.size && !known.size) continue;
+    const of: CardOf = groupKey === NONE_GROUP ? "none" : groupKey.startsWith("giver:") ? "giver" : "employer";
+    let employer: string;
+    if (of === "none") {
+      employer = NO_EMPLOYER_NAME;
+    } else if (of === "giver") {
+      const spelled = [...said.values()].flat().flatMap((it) => it.said.map((s) => s.issuer).filter((x): x is string => !!x));
+      const filedIssuers = [...known.values()].flat().map((f) => f.cert?.issuer).filter((x): x is string => !!x);
+      const all = spelled.length ? spelled : filedIssuers;
+      employer = all.length ? commonest(all) : groupKey;
+    } else {
+      const node = groupKey.startsWith("node:") ? facts.byId.get(Number(groupKey.slice(5)))?.[0]?.row : undefined;
+      const visibleNode =
+        node && !node.invalidated_at && shared.states({ nodeId: node.id }).state !== "held" && shared.states({ nodeId: node.id }).state !== "denied"
+          ? node
+          : undefined;
+      employer = visibleNode ? visibleNode.name : foldedEmployers.get(groupKey)?.preferredName ?? groupKey;
+    }
+
+    const rawFactLines: Line[] = [];
+    for (const lineKey of new Set([...said.keys(), ...known.keys()])) {
+      const kind = lineKey.slice(0, lineKey.indexOf("|")) as CardFactKind;
+      const lineItems = said.get(lineKey) ?? NONE;
+      const lineFiled = known.get(lineKey) ?? NONE;
+      const deniedFor = (slot: Slot): readonly Words[] => {
+        if (kind !== "certification") return denials.get(lineKey) ?? NONE;
+        const keys = new Set<string>();
+        if (slot.fact) keys.add(certificateNameKey(slot.fact.row.name));
+        if (slot.cert) keys.add(certificateNameKey(slot.cert.name));
+        for (const it of slot.items) {
+          keys.add(certificateNameKey(it.name));
+          for (const s of it.said) keys.add(certificateNameKey(s.name));
+        }
+        const out: Words[] = [];
+        for (const k of keys) out.push(...(denials.get(`certification|${k}`) ?? NONE));
+        return out;
+      };
+      for (const slot of slotsOf(kind, lineItems, lineFiled)) {
+        if (
+          slot.items.length === 0 &&
+          (!slot.fact || slot.fact.confirmed || shared.states({ nodeId: slot.fact.row.id }).state === "taken_in")
+        ) {
+          continue;
+        }
+        const line = lineOf(
+          slot,
+          employer,
+          deniedFor(slot),
+          kind === "role" && employer !== NO_EMPLOYER_NAME
+            ? (rawName: string) => {
+                const glued = splitGluedRole(rawName);
+                return glued && groupOf(glued.employer) === groupOf(employer) ? glued.title : rawName;
+              }
+            : undefined,
+        );
+        rawFactLines.push(line);
+      }
+    }
+
+    const empScopeKey = of === "employer" ? canonicalEmployerScopeKey(employer, qCtx) : "";
+    const mergedFactLines = of === "employer" ? mergeRoleStays(rawFactLines, empScopeKey, employer, answers, qCtx) : rawFactLines;
+    for (const line of mergedFactLines) {
+      if (!line.fact || !pageFactIds.has(line.fact.row.id)) continue;
+      const finalized = finalizeLineWithQuestions(db, line, empScopeKey, qCtx);
+      if (finalized.questions?.length) {
+        result.set(line.fact.row.id, finalized.questions[0]!);
+      }
+    }
+  }
+
+  return result;
 }
 
 /** The owner's answer to one line. A date is one of the line's, one the owner typed, or null for "not known". */

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const stripped = hash.replace(/^#/, "");
@@ -37,7 +37,7 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/seen") return { screen: "seen" };
   if (path === "/public") return { screen: "public" };
   if (path === "/neighbours") return { screen: "neighbours" };
-  if (path === "/timeline") return { screen: "timeline", at: params.get("at") };
+  if (path === "/timeline") return { screen: "timeline", at: params.get("at"), open: params.get("open") };
   const recording = /^\/recording\/(\d+)$/.exec(path);
   if (recording) {
     const turn = params.get("turn");
@@ -69,6 +69,8 @@ export const askHref = (question: string): string => `#/talk?ask=${encodeURIComp
 
 /** The address of a moment on the timeline: a chat claim links here. */
 export const timelineHref = (link: string): string => `#/timeline?at=${encodeURIComponent(link)}`;
+/** The address of an opened piece on the timeline (rt-79): #/timeline?open=<link>. */
+export const openOnTimelineHref = (link: string): string => `#/timeline?open=${encodeURIComponent(link)}`;
 
 /** The address that opens Waiting directly on the job card holding a waiting suggestion (rt-18). */
 export const waitingCardHref = (suggestionId: number): string => `#/waiting?card=s${suggestionId}`;
