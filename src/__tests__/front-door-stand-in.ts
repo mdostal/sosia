@@ -16,8 +16,8 @@ export interface FrontDoorStandIn {
   key: string;
   /** What startServer needs to register in this folder. */
   options: { localName: "sosia"; localNamesDir: string };
-  /** The headers the front door adds for this person, signed for Sosia's running entry. */
-  vouch: (login?: string, name?: string) => Record<string, string>;
+  /** The headers the front door adds for this person, signed for the app's running entry (Sosia's unless named). */
+  vouch: (who?: { login?: string; name?: string; app?: string }) => Record<string, string>;
   /** Answers the front door's `tailnet` command on its private socket, as a running front door does. */
   answer: (apps: unknown[]) => Promise<void>;
   close: () => Promise<void>;
@@ -32,9 +32,9 @@ export function frontDoorStandIn(dir: string): FrontDoorStandIn {
     dir,
     key,
     options: { localName: "sosia", localNamesDir: dir },
-    vouch(login = TAILNET_LOGIN, name = "Made-up Owner") {
-      const entry = readEntry("sosia", { dir });
-      if (!entry) throw new Error("Sosia is not on the made-up list");
+    vouch({ login = TAILNET_LOGIN, name = "Made-up Owner", app = "sosia" } = {}) {
+      const entry = readEntry(app, { dir });
+      if (!entry) throw new Error(`${app} is not on the made-up list`);
       return {
         "tailscale-user-login": login,
         "tailscale-user-name": name,

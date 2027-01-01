@@ -9,7 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { addDevice, setTailnetConfig } from "../app/devices.ts";
+import { addDevice, setDevicesEnabled } from "../app/devices.ts";
+import { frontDoorStandIn, type FrontDoorStandIn } from "./front-door-stand-in.ts";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import { makeBackup, restoreBackup } from "../backup.ts";
@@ -270,11 +271,11 @@ describe("a key from Portunus", () => {
 });
 
 describe("the routes", () => {
-  let server: AppServer, key: string;
+  let server: AppServer, key: string, door: FrontDoorStandIn;
   const call = (method: string, route: string, body?: unknown, as: { host?: string; key?: string } = {}) =>
     new Promise<{ status: number; text: string }>((resolve, reject) => {
       const host = as.host ?? `127.0.0.1:${server.port}`;
-      const req = http.request({ host: "127.0.0.1", port: server.port, method, path: route, headers: { host, origin: `${as.host ? "https" : "http"}://${host}`, authorization: `Bearer ${as.key ?? key}`, "content-type": "application/json" } }, (res) => {
+      const req = http.request({ host: "127.0.0.1", port: server.port, method, path: route, headers: { host, origin: `${as.host ? "https" : "http"}://${host}`, ...(as.host ? door.vouch() : {}), authorization: `Bearer ${as.key ?? key}`, "content-type": "application/json" } }, (res) => {
         let text = "";
         res.on("data", (part) => (text += part)).on("end", () => resolve({ status: res.statusCode!, text }));
       });
@@ -284,7 +285,8 @@ describe("the routes", () => {
     makeDemo({ home, mode: "own" });
     const session = new Session();
     key = session.key;
-    server = await startServer({ home, session, claude: { file: path.join(dir, "no-claude"), args: [] }, fetch: model().fetch });
+    door = frontDoorStandIn(path.join(dir, "local-names"));
+    server = await startServer({ home, session, ...door.options, claude: { file: path.join(dir, "no-claude"), args: [] }, fetch: model().fetch });
   });
   afterEach(() => server.close());
 
@@ -307,8 +309,8 @@ describe("the routes", () => {
   });
 
   it("a paired device neither looks through Portunus nor names a key, so a lost phone cannot send one to itself", async () => {
-    setTailnetConfig(home, { enabled: true, hostname: "sosia-host.example.test" });
-    const phone = { host: "sosia-host.example.test", key: addDevice(home, "Phone").key };
+    setDevicesEnabled(home, true);
+    const phone = { host: "sosia.example-tailnet.example.test", key: addDevice(home, "Phone").key };
     expect(JSON.parse((await call("GET", "/api/model", undefined, phone)).text).here.portunus).toBe(false);
     expect((await call("GET", "/api/model/keys?words=openai", undefined, phone)).status).toBe(403);
     expect((await call("PUT", "/api/model", { provider: "address", address: "https://elsewhere.example.test/v1", model: "m", keyFrom: NAME }, phone)).status).toBe(403);
