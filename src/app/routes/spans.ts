@@ -39,7 +39,7 @@ export function spansRoute(req: IncomingMessage, res: ServerResponse, opts: { ho
   if (pathname === "/api/spans") {
     const { value, importedAt } = withTwin(opts.home, (db) => {
       const all = allSpans(db);
-      return { rows: rowsOf(all), held: all.held, undrawn: undrawnOf(all).length, trays: trays(db) } satisfies SpansAnswer;
+      return { rows: rowsOf(all), held: all.held, undrawn: undrawnOf(all).length, trays: trays(db, all) } satisfies SpansAnswer;
     });
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }

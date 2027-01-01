@@ -65,6 +65,7 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
   const [queries, setQueries] = useState<Partial<Record<TrayId, string>>>({});
   const [freshTray, setFreshTray] = useState<TrayId | null>(null);
   const [freshFrom, setFreshFrom] = useState<{ id: TrayId; n: number } | null>(null);
+  const [openedRow, setOpenedRow] = useState<{ key: string; link: string } | null>(null);
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const retryBtnRef = useRef<HTMLButtonElement>(null);
@@ -80,6 +81,12 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
   const retryTimer = useRef<number>(0);
 
   useEffect(() => () => window.clearTimeout(retryTimer.current), []);
+
+  useEffect(() => {
+    if (openLink === null) setOpenedRow(null);
+  }, [openLink]);
+
+  const openRowKey = openLink !== null && openedRow?.link === openLink ? openedRow.key : null;
 
   useEffect(() => {
     if (!focusRowKey.current) return;
@@ -211,12 +218,17 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
     setQueries((prev) => ({ ...prev, [id]: nextValue }));
   };
 
-  const onTrayBodyKeyDown = (event: React.KeyboardEvent, id: TrayId) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+  const onTrayKeyDown = (event: React.KeyboardEvent, id: TrayId, isOpen: boolean) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !isOpen || openLink !== null) return;
     event.preventDefault();
     event.stopPropagation();
     closeTray(id);
     toggleRefs.current[id]?.focus();
+  };
+
+  const openRow = (rowKey: string, link: string, from: HTMLElement) => {
+    setOpenedRow({ key: rowKey, link });
+    onOpen(link, from);
   };
 
   return (
@@ -235,9 +247,10 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
           const count = tray.rows.length;
           const rawQuery = queries[tray.id] ?? "";
           const q = rawQuery.trim().toLowerCase();
+          const keyedRows = tray.rows.map((row, origIdx) => ({ row, rowKey: `${tray.id}:${origIdx}:${row.link}` }));
           const filtered = q
-            ? tray.rows.filter((row) => `${row.name} ${row.who ?? ""} ${row.why} ${row.dates ?? ""}`.toLowerCase().includes(q))
-            : tray.rows;
+            ? keyedRows.filter(({ row }) => `${row.name} ${row.who ?? ""} ${row.why} ${row.dates ?? ""}`.toLowerCase().includes(q))
+            : keyedRows;
           const isFull = fullTrays.has(tray.id) || Boolean(q);
           const seen = isFull ? filtered : filtered.slice(0, TEN);
           const left = (q ? filtered.length : count) - seen.length;
@@ -245,7 +258,7 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
           const isFreshRow = (index: number) => freshFrom?.id === tray.id && index >= freshFrom.n;
 
           return (
-            <div key={tray.id}>
+            <div key={tray.id} onKeyDown={(e) => onTrayKeyDown(e, tray.id, isOpen)}>
               <h3>
                 <button
                   type="button"
@@ -262,11 +275,11 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
                   <span className="soft d">{tray.about}</span>
                 </button>
               </h3>
-              <div id={`tray-${tray.id}`} hidden={!isOpen} onKeyDown={(e) => onTrayBodyKeyDown(e, tray.id)}>
+              <div id={`tray-${tray.id}`} hidden={!isOpen}>
                 {isOpen && (
                   <div className={freshTray === tray.id ? "mo-appear" : undefined}>
                     <p className="about1 soft">{tray.about}</p>
-                    {count >= SEARCH && (
+                    {(count >= SEARCH || Boolean(rawQuery)) && (
                       <div className="find1">
                         <label htmlFor={`q-${tray.id}`}>Search in “{tray.name}”</label>
                         <input
@@ -276,7 +289,7 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
                           autoComplete="off"
                           onChange={(e) => updateQuery(tray.id, e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Escape" && rawQuery) {
+                            if (e.key === "Escape" && rawQuery && openLink === null) {
                               e.preventDefault();
                               e.stopPropagation();
                               updateQuery(tray.id, "");
@@ -296,17 +309,17 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
                     >
                       {tray.isRepos ? (
                         <ul className="repos">
-                          {seen.map((row, idx) => {
+                          {seen.map(({ row, rowKey }, idx) => {
                             const freshCls = isFreshRow(idx) ? "mo-appear" : undefined;
                             return (
-                              <li key={`${row.link}:${idx}`}>
+                              <li key={rowKey}>
                                 <button
                                   type="button"
                                   ref={(el) => {
                                     rowBtnRefs.current[`${tray.id}:${idx}`] = el;
                                   }}
-                                  aria-expanded={openLink === row.link}
-                                  onClick={(e) => onOpen(row.link, e.currentTarget)}
+                                  aria-expanded={openRowKey === rowKey}
+                                  onClick={(e) => openRow(rowKey, row.link, e.currentTarget)}
                                 >
                                   <span className={freshCls}>{row.name}</span>
                                   <small className={freshCls}>{row.dates ?? "no date"}</small>
@@ -317,16 +330,16 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
                         </ul>
                       ) : (
                         <ul className="pieces">
-                          {seen.map((row, idx) => {
+                          {seen.map(({ row, rowKey }, idx) => {
                             const freshCls = isFreshRow(idx) ? "mo-appear" : undefined;
                             const sub = tray.id === "untied" ? kindLabel(row.kind) : row.who;
                             return (
-                              <li key={`${row.link}:${idx}`}>
+                              <li key={rowKey}>
                                 <div className="p1">
                                   <div className={freshCls}>
                                     {row.waiting && (
                                       <>
-                                        <SureMark state="waiting" alone quiet />{" "}
+                                        <SureMark state="waiting" alone />{" "}
                                       </>
                                     )}
                                     <b>{row.name}</b>
@@ -341,8 +354,8 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
                                       }}
                                       className="lk src"
                                       aria-label={`Open ${row.name}`}
-                                      aria-expanded={openLink === row.link}
-                                      onClick={(e) => onOpen(row.link, e.currentTarget)}
+                                      aria-expanded={openRowKey === rowKey}
+                                      onClick={(e) => openRow(rowKey, row.link, e.currentTarget)}
                                     >
                                       <span className={freshCls}>Open</span>
                                     </button>

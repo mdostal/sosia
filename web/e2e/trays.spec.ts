@@ -47,8 +47,15 @@ test("full at 1440: repo-only project stays off chart, two-employer/undrawn/cert
   await expect(repoBtn.locator(".n")).toHaveText("1");
   await expect(untiedBtn.locator(".n")).toHaveText("20");
 
-  // Open Work without dates by keyboard (Enter): 10 shown first, two-employer + undrawn-tie notes, Show all focuses 11th.
+  // Open Work without dates by keyboard (Enter), then Escape while focus is still on the toggle button closes it cleanly.
   await workBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(workBtn).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(workBtn).toHaveAttribute("aria-expanded", "false");
+  await expect(workBtn).toBeFocused();
+
+  // Re-open by keyboard (Enter): 10 shown first, two-employer + undrawn-tie notes, Show all focuses 11th.
   await page.keyboard.press("Enter");
   await expect(workBtn).toHaveAttribute("aria-expanded", "true");
   const workBody = page.locator("#tray-work");
@@ -62,12 +69,15 @@ test("full at 1440: repo-only project stays off chart, two-employer/undrawn/cert
   await expect(workBody.locator("ul.pieces li")).toHaveCount(11);
   await expect(workBody.locator("ul.pieces li").nth(10).locator("button")).toBeFocused();
 
-  // Open source from a tray row with Enter, close SourcePanel with Escape (focus returns to row button), Escape again closes tray (focus returns to tray header).
+  // Open source from a tray row with Enter; even if focus moves onto the tray header while SourcePanel is open,
+  // Escape closes SourcePanel first (keeping the tray open and returning focus to the row button), and a second Escape closes the tray.
   await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary", { name: "Source" });
   await expect(panel).toBeVisible();
+  await workBtn.focus();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+  await expect(workBtn).toHaveAttribute("aria-expanded", "true");
   await expect(workBody.locator("ul.pieces li").nth(10).locator("button")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(workBtn).toHaveAttribute("aria-expanded", "false");
@@ -158,7 +168,7 @@ for (const [label, viewport, scheme, reduced] of [
   ["390 dark reduced-motion", { width: 390, height: 844 }, "dark", true],
   ["320 light", { width: 320, height: 700 }, "light", false],
 ] as const) {
-  test(`no horizontal overflow and zero serious axe violations at ${label}`, async ({ page, serve }) => {
+  test(`no horizontal overflow and zero axe violations at ${label}`, async ({ page, serve }) => {
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: reduced ? "reduce" : "no-preference" });
     await openTimeline(page, await serve("trays-full"));
@@ -172,8 +182,7 @@ for (const [label, viewport, scheme, reduced] of [
     await expect(page.locator("#tray-untied > div")).toHaveCSS("opacity", "1");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const { violations } = await new AxeBuilder({ page }).include("section.off").analyze();
-    const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+    expect(violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 }
 

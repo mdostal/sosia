@@ -7,7 +7,7 @@ import { themes } from "./connections.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { careerNodeKey, datesOfRow, severalEmployers, type CareerNodeKind } from "./graph/index.ts";
 import { allSpans, type AllSpans, type Span } from "./spans.ts";
-import { careerStateSnapshot, counted, type PieceState } from "./state.ts";
+import { careerStateSnapshot, counted } from "./state.ts";
 
 export interface TrayRow {
   link: string;
@@ -155,14 +155,12 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
     .all() as unknown as NodeRow[];
 
   const byId = new Map<number, NodeRow>();
-  const stateCache = new Map<number, PieceState>();
   const visibleNodes: NodeRow[] = [];
   const visibleIds = new Set<number>();
 
   for (const node of allNodes) {
     byId.set(node.id, node);
-    const state: PieceState = node.invalidated_at !== null ? "denied" : snapshot.nodeStates({ nodeId: node.id }).state;
-    stateCache.set(node.id, state);
+    const state = node.invalidated_at !== null ? "denied" : snapshot.nodeStates({ nodeId: node.id }).state;
     if (state !== "denied" && state !== "held") {
       visibleNodes.push(node);
       visibleIds.add(node.id);
@@ -608,9 +606,11 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
     };
   });
 
-  // Undated moments from `themes(db)` (already filters held recordings/papers/evidence).
+  // Undated moments from `themes(db)` (already filters held recordings/papers/evidence);
+  // filter against `visibleIds` so held or denied themes never leak their names here.
   const undatedMomentMap = new Map<string, { source: string; themes: string[] }>();
   for (const theme of themeList) {
+    if (!theme.link.startsWith("sosia:fact/") || !visibleIds.has(Number(theme.link.slice(11)))) continue;
     for (const moment of theme.moments) {
       if (moment.date !== null) continue;
       const entry = undatedMomentMap.get(moment.link) ?? { source: moment.source, themes: [] };
@@ -713,8 +713,8 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
  * - `untied`: facts with no tie and no employer edge (certificates/projects drawn in years carry `alsoInYears: true`).
  * - `projectsFromRepositories`: projects whose only sources are repositories (not drawn in the chart).
  */
-export function trays(db: DatabaseSync): Trays {
-  return computeTrays(db).trays;
+export function trays(db: DatabaseSync, spans?: AllSpans): Trays {
+  return computeTrays(db, spans).trays;
 }
 
 /**

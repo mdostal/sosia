@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SpansAnswer, TrayRow, TraysAnswer } from "../api/spans.ts";
+import { sureSpoken } from "../parts/states.ts";
+import { Trays } from "../parts/Trays.tsx";
 import { Timeline } from "../screens/Timeline.tsx";
 import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
 
@@ -159,11 +161,22 @@ describe("Trays (rt-05)", () => {
     workBtn.focus();
     await user.keyboard("{Enter}");
     expect(workBtn.getAttribute("aria-expanded")).toBe("true");
+    // Pressing Escape directly while focus is still on the open tray toggle button closes it cleanly.
+    await user.keyboard("{Escape}");
+    expect(workBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(workBtn);
+
+    // Re-open with Enter to inspect contents and SourcePanel Escape precedence.
+    await user.keyboard("{Enter}");
+    expect(workBtn.getAttribute("aria-expanded")).toBe("true");
     const workBody = document.getElementById("tray-work")!;
     expect(workBody.textContent).toContain("Systems developer");
     expect(workBody.textContent).toContain("it belongs to two employers, so its dates may come from two jobs");
     expect(workBody.textContent).toContain("Ledgerline");
     expect(workBody.textContent).toContain("used at Gullwing Ferries, years not on file");
+    // Waiting mark in tray rows exposes its accessible label to screen readers.
+    const waitingMark = within(workBody).getByRole("img", { name: sureSpoken("waiting") });
+    expect(waitingMark).toBeTruthy();
 
     const openSys = within(workBody).getByRole("button", { name: "Open Systems developer" });
     await user.click(openSys);
@@ -171,9 +184,12 @@ describe("Trays (rt-05)", () => {
     expect(await within(panel).findByText("Source words for sosia:fact/202")).toBeTruthy();
     expect(server.calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:fact/202")).toBe(true);
 
-    // Escape closes SourcePanel first, returning focus to Open button inside tray.
+    // Even if focus moves back onto a button inside the tray while SourcePanel is open,
+    // Escape closes ONLY SourcePanel first (not the tray underneath), returning focus to the opener.
+    workBtn.focus();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+    expect(workBtn.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(openSys);
 
     // Next Escape closes the tray and returns focus to its toggle button.
@@ -301,5 +317,93 @@ describe("Trays (rt-05)", () => {
     fail = false;
     await user.click(retry);
     expect(await within(section).findByRole("button", { name: /Not tied to any work\s*1/ })).toBeTruthy();
+  });
+
+  it("sets aria-expanded only on the opened row when sibling rows share a source link", async () => {
+    const user = userEvent.setup();
+    fakeServer(
+      routesFor(
+        makeSpans({
+          undated: [
+            {
+              link: "sosia:document/1#line=4",
+              kind: "tie",
+              name: "Ledgerline",
+              why: "used at Gullwing Ferries, years not on file",
+            },
+            {
+              link: "sosia:document/1#line=4",
+              kind: "tie",
+              name: "Brazing",
+              why: "used at Gullwing Ferries, years not on file",
+            },
+          ],
+        }),
+      ),
+    );
+    render(<Timeline at={null} onSessionEnded={() => {}} />);
+
+    const workBtn = await screen.findByRole("button", { name: /Work without dates\s*2/ });
+    await user.click(workBtn);
+    const workBody = document.getElementById("tray-work")!;
+    const openLedger = within(workBody).getByRole("button", { name: "Open Ledgerline" });
+    const openBrazing = within(workBody).getByRole("button", { name: "Open Brazing" });
+
+    expect(openLedger.getAttribute("aria-expanded")).toBe("false");
+    expect(openBrazing.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(openLedger);
+    await screen.findByRole("complementary", { name: "Source" });
+    expect(openLedger.getAttribute("aria-expanded")).toBe("true");
+    expect(openBrazing.getAttribute("aria-expanded")).toBe("false");
+
+    await user.keyboard("{Escape}");
+    expect(openLedger.getAttribute("aria-expanded")).toBe("false");
+    expect(openBrazing.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps the search field visible mid-search if a live refresh drops the tray count below 20", async () => {
+    const user = userEvent.setup();
+    const makeRows = (n: number): TrayRow[] =>
+      Array.from({ length: n }, (_, i) => ({
+        link: `sosia:fact/${700 + i}`,
+        kind: "skill",
+        name: i === 0 ? "Copper brazing" : `Trade ${String(i + 1).padStart(2, "0")}`,
+        why: "no source ties it to any work",
+      }));
+
+    const { rerender } = render(
+      <Trays
+        loaded={{ state: "ready", data: makeSpans({ untied: makeRows(20) }), hasPaper: true }}
+        mirror={false}
+        openLink={null}
+        onOpen={() => {}}
+        onRetry={async () => true}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /Not tied to any work\s*20/ });
+    await user.click(btn);
+    const search = screen.getByRole("searchbox", { name: /Search in “Not tied to any work”/ });
+    await user.type(search, "Copper");
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+
+    // Live refresh reduces count from 20 to 19 while a query is active: search field remains visible so the user can clear it.
+    rerender(
+      <Trays
+        loaded={{ state: "ready", data: makeSpans({ untied: makeRows(19) }), hasPaper: true }}
+        mirror={false}
+        openLink={null}
+        onOpen={() => {}}
+        onRetry={async () => true}
+      />,
+    );
+    const searchAfter = screen.getByRole("searchbox", { name: /Search in “Not tied to any work”/ });
+    expect((searchAfter as HTMLInputElement).value).toBe("Copper");
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+
+    // Clearing the query when count < 20 restores the full list and hides the search field.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("searchbox", { name: /Search in “Not tied to any work”/ })).toBeNull();
   });
 });

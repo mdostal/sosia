@@ -21,6 +21,7 @@ import { holdEvidence } from "../held.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { addDocument, addTranscript, holdRecording, write } from "../record.ts";
+import { allSpans } from "../spans.ts";
 import { accountedPieces, trays, type TrayRow } from "../untied.ts";
 import { putTie } from "./tie-rows.ts";
 
@@ -351,5 +352,63 @@ describe("trays (src/untied.ts)", () => {
     expect(text).not.toContain("Withdrawn role");
     expect(text).not.toContain("Secret craft");
     expect(text).not.toContain("private-notes.txt");
+  });
+
+  it("never leaks held or denied theme names mentioned in an unheld undated passage into Moments without a date", () => {
+    const home = freshTwin("undated-moment-leak");
+    const secretPaper = addDocument(home, { name: "held-paper.txt", text: "Used Alchemy privately." }, AT);
+    const publicPaper = addDocument(
+      home,
+      {
+        name: "open-notes.txt",
+        text: "Talked about Alchemy and Deniedcraft in passing.\nAlso used Welding beside Alchemy and Deniedcraft.",
+      },
+      AT,
+    );
+
+    write(home, (db) => {
+      const on = { db, ...AT };
+      const yes = { confirmationState: "owner_confirmed" as const };
+
+      // Held theme: only backed by held paper.
+      const heldTheme = upsertCareerNode({ kind: "skill", name: "Alchemy" }, on);
+      addCareerEvidence({ nodeId: heldTheme.id }, { sourceKind: "document", source: `${secretPaper.link}#line=1`, passage: "Used Alchemy privately." }, on);
+
+      // Denied theme: denied by owner.
+      const deniedTheme = upsertCareerNode({ kind: "skill", name: "Deniedcraft" }, on);
+      addCareerEvidence({ nodeId: deniedTheme.id }, { sourceKind: "answer", source: "interview:2", passage: "Never did Deniedcraft.", stance: "denies" }, on);
+
+      // Visible theme with an unheld undated passage that ALSO mentions the held and denied themes by name.
+      const visibleTheme = upsertCareerNode({ kind: "skill", name: "Welding", ...yes }, on);
+      addCareerEvidence(
+        { nodeId: visibleTheme.id },
+        { sourceKind: "document", source: `${publicPaper.link}#line=2`, passage: "Also used Welding beside Alchemy and Deniedcraft." },
+        on,
+      );
+
+      // Another unheld undated passage on an employer (not a theme) that mentions ONLY the held and denied themes.
+      const employer = upsertCareerNode({ kind: "employer", name: "Larkspur Dockyard", ...yes }, on);
+      addCareerEvidence(
+        { nodeId: employer.id },
+        { sourceKind: "document", source: `${publicPaper.link}#line=1`, passage: "Talked about Alchemy and Deniedcraft in passing." },
+        on,
+      );
+    });
+
+    holdPaper(home, secretPaper.id);
+    write(home, (db) => holdEvidence(db));
+
+    const { plain, precomputed } = readDb(home, (db) => ({
+      plain: trays(db),
+      precomputed: trays(db, allSpans(db)),
+    }));
+    expect(precomputed).toEqual(plain);
+
+    const moments = plain.undated.filter((row) => row.kind === "moment");
+    expect(moments).toHaveLength(1);
+    expect(moments[0]!.why).toContain("Welding");
+    const serialized = JSON.stringify(plain);
+    expect(serialized).not.toContain("Alchemy");
+    expect(serialized).not.toContain("Deniedcraft");
   });
 });
