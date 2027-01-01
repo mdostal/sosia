@@ -5,15 +5,14 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
+import { sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
-import { LINKEDIN_TEXT } from "./hardly-shown.ts";
-import { type EvidenceHolds, evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
-import { documentTextIdentity } from "./material/text-identity.ts";
+import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
 import { sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
-import { acceptLineIn, type Change, DecisionError, DOCUMENT, refuseLineIn, type Said, saidFreely, type SuggestionRow, writer } from "./record.ts";
+import { acceptLineIn, type Change, DecisionError, refuseLineIn, type Said, saidFreely, type SuggestionRow, writer } from "./record.ts";
 import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, startsMeet } from "./suggestion-identity.ts";
 
 const KINDS = ["employer", "role", "project", "outcome"] as const;
@@ -55,7 +54,6 @@ interface Slot extends Dates { kind: LineKind; fact: Filed | null; items: Item[]
 interface Line extends Slot { key: string; name: string; sources: Set<string>; denied: Words[]; employer: string }
 interface Group { key: string; employer: string; spellings: string[]; seen: string[]; sources: Set<string>; lines: Line[] }
 
-const hasTable = (db: DatabaseSync, table: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
 const isLineKind = (kind: string): kind is LineKind => (KINDS as readonly string[]).includes(kind);
 const memo = <K, V>(make: (key: K) => V): ((key: K) => V) => {
   const known = new Map<K, V>();
@@ -78,93 +76,18 @@ const commonest = (words: Iterable<string>): string => {
 /** Dates the wrong way round say nothing about which stay is meant. */
 const ordered = ({ from, to }: Dates): boolean => !from || !to || firstDay(from) <= lastDay(to);
 
-/**
- * Looks up sources. What it read stays good between the lines of one answer: a document's words
- * never change. Whether a recording is held can, so that is never kept here: groupLines asks it.
- */
-export function reader() {
-  type Doc = { hash: string; text: string };
-  interface DbCache {
-    identities: Map<string, string>;
-    metaLoaded: boolean;
-    byId?: ReturnType<DatabaseSync["prepare"]>;
-    byHash?: ReturnType<DatabaseSync["prepare"]>;
-    copies?: Map<string, string>;
-    pageUrls?: Map<string, string>;
-  }
-  const caches = new WeakMap<DatabaseSync, DbCache>();
+type SourceKey = ReturnType<typeof sourceKeyOf>;
 
-  function cacheOf(db: DatabaseSync): DbCache {
-    let cache = caches.get(db);
-    if (!cache) {
-      cache = { identities: new Map(), metaLoaded: false };
-      caches.set(db, cache);
-    }
-    return cache;
-  }
-
-  function loadMeta(db: DatabaseSync, cache: DbCache): void {
-    if (cache.metaLoaded) return;
-    cache.metaLoaded = true;
-    cache.byId = db.prepare("SELECT hash, text FROM documents WHERE id = ?");
-    cache.byHash = db.prepare("SELECT hash, text FROM documents WHERE hash = ?");
-    const copies = new Map<string, string>();
-    const pageUrls = new Map<string, string>();
-    if (hasTable(db, "twin_meta")) {
-      for (const row of db.prepare("SELECT key, value FROM twin_meta WHERE (key >= 'gigradar-copy:' AND key < 'gigradar-copy;') OR (key >= 'page-url:' AND key < 'page-url;')").all() as Array<{ key: string; value: string }>) {
-        if (row.key.startsWith("gigradar-copy:")) copies.set(row.key.slice(14), row.value);
-        else if (row.key.startsWith("page-url:")) pageUrls.set(row.key.slice(9), row.value);
-      }
-    }
-    cache.copies = copies;
-    cache.pageUrls = pageUrls;
-  }
-
-  /** What tells one source from another: contents, not files (rt-25, rule 3). */
-  function identityOf(db: DatabaseSync, source: string): string {
-    const cache = cacheOf(db);
-    const cut = source.indexOf("#");
-    const plain = cut < 0 ? source : source.slice(0, cut);
-    let identity = cache.identities.get(plain);
-    if (identity === undefined) cache.identities.set(plain, identity = contentOf(db, cache, plain));
-    return identity;
-  }
-  function contentOf(db: DatabaseSync, cache: DbCache, source: string): string {
-    if (source === "linkedin" || source.startsWith("linkedin:")) return "linkedin";
-    const document = DOCUMENT.exec(source);
-    if (!document) {
-      const origin = originOf(db, { source, sourceKind: "document" });
-      return origin.from === "recording" ? (origin as { link: string }).link : source;
-    }
-    loadMeta(db, cache);
-    let row = cache.byId!.get(Number(document[1])) as Doc | undefined;
-    if (!row) return source;
-    for (const seen = new Set<string>(); !seen.has(row.hash);) {
-      seen.add(row.hash);
-      const original = cache.copies!.get(row.hash);
-      if (!original) break;
-      const file = cache.byHash!.get(original) as Doc | undefined;
-      if (!file) return `document:${original}`;
-      row = file;
-    }
-    if (LINKEDIN_TEXT.test(row.text)) return "linkedin";
-    const pageUrl = cache.pageUrls!.get(row.hash);
-    return (pageUrl ? `page:${pageUrl}` : null) ?? documentTextIdentity(row.text) ?? `document:${row.hash}`;
-  }
-
-  /** A waiting suggestion as a card reads it: what its free sources say. */
-  function itemOf(db: DatabaseSync, row: SuggestionRow, { change, sources }: Said, employer: string): Item {
-    const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
-    const dates = (said: Change): Dates => { const read = normalizedDates(said); return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null }; };
-    const said = sources.map((source) => {
-      const own = source.change ?? change;
-      return { source: source.source, identity: identityOf(db, source.source), passage: source.passage, link: /^(?:sosia:|https?:)/.test(source.source) ? source.source : `sosia:suggestion/${row.id}`, name: own.name, employer: own.do === "fact" && own.kind !== "employer" ? own.employer ?? null : null, ...dates(own) };
-    });
-    return { id: row.id, change, employer, name: change.name, print, said, ...dates(change) };
-  }
-  return { identityOf, itemOf };
+/** A waiting suggestion as a card reads it: what its free sources say. */
+function itemOf(sourceKey: SourceKey, row: SuggestionRow, { change, sources }: Said, employer: string): Item {
+  const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
+  const dates = (said: Change): Dates => { const read = normalizedDates(said); return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null }; };
+  const said = sources.map((source) => {
+    const own = source.change ?? change;
+    return { source: source.source, identity: sourceKey(source.source), passage: source.passage, link: /^(?:sosia:|https?:)/.test(source.source) ? source.source : `sosia:suggestion/${row.id}`, name: own.name, employer: own.do === "fact" && own.kind !== "employer" ? own.employer ?? null : null, ...dates(own) };
+  });
+  return { id: row.id, change, employer, name: change.name, print, said, ...dates(change) };
 }
-type Reader = ReturnType<typeof reader>;
 
 /** One waiting suggestion, and the line it is about: an item of a card, or a no (`denies`). */
 interface Waiting { denies: boolean; kind: LineKind; employer: string; item: Item }
@@ -173,7 +96,7 @@ interface Made { items: readonly Item[]; denied: readonly Words[]; print: string
 const NONE: readonly never[] = [];
 
 /** The waiting suggestions a card can hold. One from a held recording is left out, words and count, as on Waiting. */
-function readWaiting(db: DatabaseSync, read: Reader, holds: Holds): Waiting[] {
+function readWaiting(db: DatabaseSync, sourceKey: SourceKey, holds: Holds): Waiting[] {
   const found: Waiting[] = [];
   for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]) {
     const free = saidFreely(row, holds), change = free?.change;
@@ -181,7 +104,7 @@ function readWaiting(db: DatabaseSync, read: Reader, holds: Holds): Waiting[] {
     const denies = change.do === "evidence" && change.stance === "denies";
     const employer = denies || change.kind === "employer" ? change.name : change.do === "fact" ? change.employer : undefined;
     if (!employer) continue;
-    found.push({ denies, kind: change.kind, employer, item: read.itemOf(db, row, free!, employer) });
+    found.push({ denies, kind: change.kind, employer, item: itemOf(sourceKey, row, free!, employer) });
   }
   return found;
 }
@@ -192,8 +115,8 @@ function readWaiting(db: DatabaseSync, read: Reader, holds: Holds): Waiting[] {
  * record.ts tells): what others wrote, and whether a recording is held, is read here and not again.
  */
 export function groupLines(db: DatabaseSync) {
-  const read = reader();
-  const holds = sourceHolds(db), waiting = readWaiting(db, read, holds);
+  const sourceKey = sourceKeyOf(db);
+  const holds = sourceHolds(db), waiting = readWaiting(db, sourceKey, holds);
   const keyOf = memo((kind: LineKind) => memo((name: string) => careerNodeKey(kind, name)));
   const made = new Map<string, Made>();
   let facts = factIdentities(db), groups: Group[] = [];
@@ -218,7 +141,7 @@ export function groupLines(db: DatabaseSync) {
 
   function arrange(): void {
     // What is on file: every fact that waits for a yes, and the ones a suggestion could be about.
-    const filed = filedFacts(db, facts, read, evidenceHolds(db, holds));
+    const filed = filedFacts(db, facts, sourceKey, evidenceHolds(db, holds));
     const onFile = new Map<string, Map<string, Filed[]>>();
     const put = (group: string, line: string, fact: Filed): void => {
       if (!onFile.has(group)) onFile.set(group, new Map());
@@ -302,7 +225,7 @@ export function groupLines(db: DatabaseSync) {
 type Grouped = ReturnType<typeof groupLines>;
 
 /** Facts on file with their dates and what stands behind them. Held evidence, and evidence set aside, counts for nothing. */
-function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader, holds: EvidenceHolds): (row: FactRow) => Filed {
+function filedFacts(db: DatabaseSync, facts: FactIdentities, sourceKey: SourceKey, holds: EvidenceHolds): (row: FactRow) => Filed {
   const aside = evidenceSetAside(db);
   const evidence = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
   return (row) => {
@@ -311,7 +234,7 @@ function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader, holds
     for (const piece of evidence.all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>) {
       // The owner's own yes is not a source that says it.
       if (aside.has(piece.id) || /^sosia:(?:suggestion|fact)\//.test(piece.source) || holds(piece) !== null) continue;
-      const identity = piece.source_kind === "linkedin" ? "linkedin" : read.identityOf(db, piece.source);
+      const identity = sourceKey(piece.source, piece.source_kind);
       (piece.stance === "denies" ? fact.denied : fact.said).push({ source: piece.source, identity, passage: piece.passage, link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`, from, to });
     }
     return fact;
@@ -428,14 +351,15 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
 function lineOf(slot: Slot, employer: string, waitingNo: readonly Words[]): Line {
   const denied = [...waitingNo, ...(slot.fact?.denied ?? [])];
   const said = [...slot.items.flatMap((item) => item.said), ...(slot.fact?.said ?? [])];
+  const sources = new Set(said.map((one) => one.identity));
   const { fact } = slot;
   const items = [...slot.items].sort((a, b) => a.id - b.id);
   const key = createHash("sha256").update(JSON.stringify([
-    slot.kind, slot.unplaced, items.map((item) => [item.id, item.print, item.said.map((one) => one.source)]),
+    slot.kind, slot.unplaced, sources.size, items.map((item) => [item.id, item.print, item.said.map((one) => one.source)]),
     fact && [fact.row.id, fact.row.name, fact.from, fact.to, fact.confirmed, fact.said.map((one) => one.link)],
     denied.map((one) => [one.link, one.passage]),
   ])).digest("hex").slice(0, 32);
-  return { ...slot, items, key, employer, denied, name: fact?.row.name ?? commonest(slot.items.flatMap((item) => item.said.map((one) => one.name))), sources: new Set(said.map((one) => one.identity)) };
+  return { ...slot, items, key, employer, denied, name: fact?.row.name ?? commonest(slot.items.flatMap((item) => item.said.map((one) => one.name))), sources };
 }
 
 /** Each date with its distinct sources, the most first. `2019` agrees with `2019-03`: the exact date counts for both. */

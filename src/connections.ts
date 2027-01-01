@@ -7,7 +7,8 @@
 // held, naming a fact by its whole name. A mention found by name is a
 // mention, never proof: proof stays what the evidence says (src/twin.ts).
 import type { DatabaseSync } from "node:sqlite";
-import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
+
+import { sourceKeyOf } from "./distinct-sources.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -153,19 +154,10 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   const mentions: Mention[] = [];
   /** How many mentions each (theme, source) holds. */
   const counts = new Map<string, number>();
-  const documents = new Map<string, string>();
-  const copies = new Set<string>();
-  if (hasTable(db, "documents")) {
-    for (const row of db.prepare("SELECT id, hash, text FROM documents").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
-      if (documentCopyOf(db, row.hash)) copies.add(`sosia:document/${row.id}`);
-      const identity = documentSourceIdentity(db, row.hash, row.text);
-      if (identity) documents.set(`sosia:document/${row.id}`, identity);
-    }
-  }
-  const add = (mention: Mention, times = 1) => {
-    if (copies.has(mention.source)) return;
+  const sourceKey = sourceKeyOf(db);
+  const add = (mention: Mention, times = 1, sourceKind?: string) => {
     if (opts.visible && !opts.visible(mention.link)) return;
-    mention.identity = documents.get(mention.source) ?? mention.source;
+    mention.identity = sourceKey(mention.source, sourceKind);
     mentions.push(mention);
     const key = `${mention.theme}\u0000${mention.identity}`;
     counts.set(key, (counts.get(key) ?? 0) + times);
@@ -213,11 +205,11 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     const owner = row.target.startsWith("node:") ? Number(row.target.slice(5)) : row.skill_id;
     // The owner said no: it did not come up as theirs.
     const onFact = owner !== null && nodes.has(owner) && row.stance !== "denies";
-    if (onFact) add({ theme: owner!, source, link, date, onFact: true, place: { evidence: row.id } });
+    if (onFact) add({ theme: owner!, source, link, date, onFact: true, place: { evidence: row.id } }, 1, row.source_kind);
     if (row.stance === "denies") continue;
     for (const [theme, times] of matcher.find(row.passage)) {
       if (onFact && theme === owner) continue;
-      add({ theme, source, link, date, onFact: false, place: { evidence: row.id } }, times);
+      add({ theme, source, link, date, onFact: false, place: { evidence: row.id } }, times, row.source_kind);
     }
   }
 

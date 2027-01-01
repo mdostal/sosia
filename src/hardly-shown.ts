@@ -13,12 +13,13 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { themes, type Moment } from "./connections.ts";
+import { sourceKeyOf } from "./distinct-sources.ts";
 import { evidenceHolds } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { isSlideMark, slideNumbers } from "./material/slides.ts";
 import { LINKEDIN_TEXT } from "./material/linkedin.ts";
-import { documentCopyOf, documentPageUrl, documentSourceIdentity, ownDocumentText } from "./material/text-identity.ts";
+import { documentCopyOf, documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import { documentHolds } from "./paper-held.ts";
 import { sourceHolds } from "./recording-hold.ts";
@@ -363,8 +364,22 @@ interface WordSource {
   text: string;
 }
 
-/** The owner's own sources: their turns in recordings that are not held, and documents that are not held (not commits). */
-function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }): Generator<WordSource> {
+const BYLINE_HEAD = /^(?:#+\s*)?(?:written\s+by|by|author\s*:)\s+(.+)$/i;
+
+/** Whether the top lines carry an explicit byline naming somebody other than the owner. */
+function bylinedBySomeoneElse(text: string, ownerWords: ReadonlySet<string>): boolean {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 6);
+  for (const line of lines) {
+    const match = BYLINE_HEAD.exec(line);
+    if (!match) continue;
+    const words = keyTokens(foldText(match[1]!));
+    if (words.length >= 2 && !words.some((w) => ownerWords.has(w))) return true;
+  }
+  return false;
+}
+
+/** The owner's own sources: their turns in recordings that are not held, and their own documents that are not held (not commits). */
+function* ownSources(db: DatabaseSync, choices: HardlyShownChoices, opts: { seen?: SeenLimit; side?: SideOf }): Generator<WordSource> {
   const ok = (link: string) => (!opts.seen || opts.seen(link) === "public") && (!opts.side || inSight(opts.side(link)));
   if (hasTable(db, "passages")) {
     const holds = sourceHolds(db);
@@ -376,11 +391,25 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
   // A document is never a piece another may see: it counts for the owner only.
   if (!opts.seen && hasTable(db, "documents")) {
     const held = documentHolds(db);
+    const pages = pageVersions(db);
+    const sourceKey = sourceKeyOf(db);
+    const ownerWords = new Set<string>();
+    try {
+      for (const name of JSON.parse(getMeta(db, "owner_names") ?? "[]") as string[]) {
+        for (const token of keyTokens(foldText(name))) ownerWords.add(token);
+      }
+    } catch {
+      // No owner names recorded.
+    }
     for (const row of db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; name: string; hash: string; text: string }>) {
-      if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash) || held(row.id) !== null) continue;
-      const key = documentSourceIdentity(db, row.hash, row.text);
-      if (!key) continue;
-      const lines = ownDocumentText(row.text).split("\n");
+      if (row.hash.startsWith("commit:") || held(row.id) !== null) continue;
+      // A fetched web page written by somebody else (not marked by the owner as their site/resume, or bylined by another) never counts as the owner's own word.
+      const versions = pages.get(row.id);
+      if (versions && !markOf(choices, row.id, versions)) continue;
+      const ownText = ownDocumentText(row.text);
+      if (!ownText.trim() || bylinedBySomeoneElse(ownText, ownerWords)) continue;
+      const key = sourceKey(`sosia:document/${row.id}`);
+      const lines = ownText.split("\n");
       // "Slide 2" and "Speaker notes:" are Sosia's words, not the owner's.
       const slides = slideNumbers(row.name, lines);
       for (let i = 0; i < lines.length; i += 1) {
@@ -433,7 +462,7 @@ export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opt
     if (before === undefined || rank[s.state] > rank[before]) said.set(key, s.state);
   }
   const counts = new Map<string, { sources: Set<string>; first: { link: string; passage: string } }>();
-  for (const source of ownSources(db, opts)) {
+  for (const source of ownSources(db, choices, opts)) {
     for (const token of new Set(keyTokens(foldText(source.text)))) {
       if (token.length < WORD_LENGTH_MIN || COMMON.has(token) || skip.has(token) || !/\p{L}/u.test(token)) continue;
       let entry = counts.get(token);
