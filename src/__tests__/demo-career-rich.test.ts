@@ -379,7 +379,7 @@ describe("the rich made-up career (rt-39b)", () => {
         }
       }
       const kinds = [...uniqueQuestions.values()].sort();
-      expect(kinds).toEqual(["dates", "employer_spelling", "one_or_two", "source_no"]);
+      expect(kinds).toEqual(["dates", "employer_spelling", "one_or_two", "source_no", "version"]);
       expect(kinds).toHaveLength(RICH_CAREER_TABLE.questionsExpected);
       expect(kinds.length).toBeLessThan(10);
 

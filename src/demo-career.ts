@@ -47,11 +47,10 @@ export const RICH_CAREER_TABLE = {
    * 1 employer_spelling (Tansy & Rook / Tansy & Rook Partners),
    * 1 one_or_two (Team lead / Team assistant at Tansy & Rook, D84),
    * 1 dates (Platform engineer stay 1 end year 2021 vs 2020 at Larkspur Maps),
-   * 1 source_no (Paper Stock Ledger denied by one source).
-   * Once rt-71a groups two certificate versions onto one line, Distributed Systems
-   * Practitioner 2 / 3 adds 1 version question (5 total, still well under 10).
+   * 1 source_no (Paper Stock Ledger denied by one source),
+   * 1 version (Distributed Systems Practitioner 2 / 3 grouped by rt-71a).
    */
-  questionsExpected: 4,
+  questionsExpected: 5,
   questionsExpectedWithCertVersion: 5,
 } as const;
 
