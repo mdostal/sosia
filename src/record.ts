@@ -34,6 +34,7 @@ import { placeOf, slideNumbers } from "./material/slides.ts";
 import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
 import { checkPaperIn } from "./paper-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
+import { statesFor } from "./state.ts";
 import { endsNamed } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
 import { statesFor } from "./state.ts";
@@ -1209,19 +1210,24 @@ export function acceptTie(
   if (!sources.length) throw new DecisionError("decided", `Suggestion ${row.id} comes from a held source. Let it in first`);
 
   const facts = factIdentities(db);
-  const near = endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts);
+  const states = statesFor(db, holds);
+  const visible = (nodeId: number): boolean => {
+    const st = states({ nodeId }).state;
+    return st !== "held" && st !== "denied";
+  };
+  const near = endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts, { visible });
   if (near === "none") throw new DecisionError("not_found", `${tie.name} is not on file yet`);
   if (near === "several") throw new DecisionError("decided", `${tie.name}: which stay?`);
   let far: ReturnType<typeof endOnFile>;
   if (opts.farId !== undefined) {
     const picked = facts.byId.get(opts.farId)?.[0]?.row;
-    if (picked && !picked.invalidated_at && picked.kind === tie.to.kind) {
+    if (picked && !picked.invalidated_at && picked.kind === tie.to.kind && visible(picked.id)) {
       far = tie.to.kind === "certification" ? (certRowMatchesTieEnd(picked, tie.to, { versions: true }) ? picked : "none") : picked;
     } else {
       far = "none";
     }
   } else {
-    far = endOnFile(tie.to, facts);
+    far = endOnFile(tie.to, facts, { visible });
   }
   if (far === "none") throw new DecisionError("not_found", `${tie.to.name} is not on file yet`);
   if (far === "several") throw new DecisionError("decided", `${tie.to.name}: which stay?`);

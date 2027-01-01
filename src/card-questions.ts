@@ -29,7 +29,7 @@ import {
   write,
 } from "./record.ts";
 import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
-import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, startsMeet } from "./suggestion-identity.ts";
+import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import type { Tie } from "./ties.ts";
 
 export type QuestionKind = "dates" | "one_or_two" | "employer_spelling" | "source_no" | "version" | "which_stay";
@@ -859,6 +859,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
       const farEmpKey = firstTie.to.employer
         ? ctx.facts.employerKeys.get(careerNodeKey("employer", firstTie.to.employer)) ?? careerNodeKey("employer", firstTie.to.employer)
         : empKey;
+      const farEmpScopeKey = farKind === "role" ? canonicalEmployerScopeKey(firstTie.to.employer ?? (empNameKey || null), ctx) : "";
 
       const candidates: FactRow[] = [];
       for (const entries of ctx.facts.byId.values()) {
@@ -869,8 +870,29 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         const st = ctx.states({ nodeId: row.id }).state;
         if (st === "held" || st === "denied") continue;
         const rowKey = row.kind === "certification" ? certificateNameKey(row.name) : careerNodeKey(row.kind, row.name);
-        if (rowKey !== farKey) continue;
-        if (farEmpKey && SCOPED_FACT_KINDS.has(farKind) && !entries.some((e) => e.identity.employer === farEmpKey)) continue;
+        let directMatch = rowKey === farKey;
+        if (directMatch && farEmpKey && SCOPED_FACT_KINDS.has(farKind)) {
+          directMatch = entries.some((e) => e.identity.employer === farEmpKey);
+        }
+        let gluedMatch = false;
+        if (!directMatch && farKind === "role" && (farEmpKey || farEmpScopeKey)) {
+          const glued = splitGluedRole(row.name);
+          if (glued && careerNodeKey("role", glued.title) === farKey) {
+            const gluedRawEmp = careerNodeKey("employer", glued.employer);
+            const gluedEmpKey = ctx.facts.employerKeys.get(gluedRawEmp) ?? gluedRawEmp;
+            const empMatches =
+              (farEmpKey !== "" && gluedEmpKey === farEmpKey) ||
+              (farEmpScopeKey !== "" && canonicalEmployerScopeKey(glued.employer, ctx) === farEmpScopeKey);
+            const scopeMatches = entries.every(
+              (e) =>
+                e.identity.employer === null ||
+                e.identity.employer === gluedEmpKey ||
+                (farEmpKey !== "" && e.identity.employer === farEmpKey),
+            );
+            gluedMatch = empMatches && scopeMatches;
+          }
+        }
+        if (!directMatch && !gluedMatch) continue;
         if (firstTie.to.from) {
           const { from } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
           if (from && !startsMeet(from, firstTie.to.from)) continue;
@@ -919,16 +941,23 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
   const titleKeys = new Set<string>();
   const allAffirmPlaces: Place[] = [];
 
+  const unwrapRoleTitle = (rawTitle: string): string => {
+    if (line.kind !== "role" || !empNameKey) return rawTitle;
+    const glued = splitGluedRole(rawTitle);
+    return glued && canonicalEmployerScopeKey(glued.employer, ctx) === empNameKey ? glued.title : rawTitle;
+  };
+
   if (liveFact) {
     if (liveFact.from) allFromDates.push(liveFact.from);
     if (liveFact.to) allToDates.push(liveFact.to);
     allAffirmPlaces.push(...liveFact.affirmPlaces);
-    const fk = liveFact.row.kind === "certification" ? certificateNameKey(liveFact.row.name) : careerNodeKey(liveFact.row.kind, liveFact.row.name);
+    const factTitle = unwrapRoleTitle(liveFact.row.name);
+    const fk = liveFact.row.kind === "certification" ? certificateNameKey(factTitle) : careerNodeKey(liveFact.row.kind, factTitle);
     titleKeys.add(fk);
     if (line.kind === "role") {
       const srcId = liveFact.affirmPlaces[0]?.link ?? `node:${liveFact.row.id}`;
       titleClaims.push({
-        title: liveFact.row.name,
+        title: factTitle,
         source: ctx.sourceKey(srcId),
         ...(liveFact.from ? { from: liveFact.from } : {}),
         ...(liveFact.to ? { to: liveFact.to } : {}),
@@ -945,11 +974,12 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
       if (s.to) allToDates.push(s.to);
       const place: Place = { link: s.link, name: ctx.nameOf(s.source), passage: s.passage };
       allAffirmPlaces.push(place);
-      const nk = line.kind === "certification" ? certificateNameKey(s.name) : careerNodeKey(line.kind, s.name);
+      const claimedTitle = unwrapRoleTitle(s.name);
+      const nk = line.kind === "certification" ? certificateNameKey(claimedTitle) : careerNodeKey(line.kind, claimedTitle);
       titleKeys.add(nk);
       if (line.kind === "role") {
         titleClaims.push({
-          title: s.name,
+          title: claimedTitle,
           source: s.identity,
           ...(s.from ? { from: s.from } : {}),
           ...(s.to ? { to: s.to } : {}),

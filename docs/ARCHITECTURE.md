@@ -898,3 +898,7 @@ When a paper is read a second time (`src/record.ts` `suggestIn`, `src/suggestion
 | a summary reworded after a no | still no; no row |
 | a tie that waits, or has a yes, met again | seen |
 | a refused tie met again, in the same or another paper | still no; no row |
+
+### LinkedIn: a title and an employer
+
+`src/material/linkedin.ts` now reads `Positions.csv` and `Volunteering.csv` as separate `name` (title/role) and `employer` (company or organization, omitted when empty rather than invented), adds `Projects.csv` to `LINKEDIN_PARTS` in `src/material/text-identity.ts` (before the other-people parts) as `project` facts with their dates and no employer, and raises `LINKEDIN_READER` to `3` so previously read exports are re-read at the next sync without duplicating already-decided roles. To meet older exports without renaming any fact on file, `splitGluedRole` in `src/suggestion-identity.ts` splits an employer-less role name on the last whole-word `"at"` surrounded by whitespace, matching a split role with that title and employer in `factMatches`, `sameSuggestionIdentity`, and job cards (`src/career-cards.ts`, `src/card-questions.ts`, `src/ties.ts`) only when such a role and employer are on file or wait, and never guessing an employer for names such as `"Developer at large"`.
