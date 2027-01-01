@@ -35,9 +35,10 @@ Only the person who signed Sosia's device in gets through Vulcan, and then each 
 Earlier versions of Sosia could start a separate Tailscale device named `sosia`, or serve itself through this computer's Tailscale. Neither is started any more. If you used one, Settings shows **Sosia's old tailnet setup** until you remove it:
 
 - **Its own device:** open the Tailscale admin console, go to **Machines**, and remove the device named `sosia` (it shows as offline). Do this before turning on Vulcan's name, so the name `sosia` is free. Then choose **Remove the old setup → Remove its settings** in Sosia: it deletes the old node's private state (`tailnet-node` beside the twin).
+- **A `tailscaled` still running:** if the old node's `tailscaled` is still running (Sosia was stopped hard at some point), stop that process or restart the computer.
 - **This computer's address:** run the command Settings shows, `tailscale serve --https=<port> off`, so the old entry stops forwarding to a port another program may now use. Then choose **Remove the old setup → Remove the note**.
 
-Then follow the steps above and pair your devices again: a browser keeps its key per address, and the address is new. Remove the old entries under **Paired devices** once the new ones work.
+The old **On** does not carry over: choose **Let paired devices in** again. Then follow the steps above and pair your devices again: a browser keeps its key per address, and the address is new. Remove the old entries under **Paired devices** once the new ones work.
 
 ## Linux
 

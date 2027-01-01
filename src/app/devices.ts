@@ -51,6 +51,12 @@ export interface DevicesConfig {
 /** The folder where Sosia's own Tailscale node kept its identity, before PANT-4811. Never backed up. */
 export const OLD_NODE_DIR = "tailnet-node";
 
+/**
+ * Written beside `enabled` once the owner said yes to Vulcan's tailnet name. A yes given to
+ * Sosia's own node or serve entry (a file without it) does not carry over to the new name.
+ */
+const YES_FOR = "vulcan-front-door";
+
 const emptyConfig = (): DevicesConfig => ({ enabled: false, devices: [], old: null });
 
 export const devicesPath = (home: string): string => path.join(home, DEVICES_FILE);
@@ -87,7 +93,7 @@ export function readDevices(home: string): DevicesConfig {
   }
   if (!raw || typeof raw !== "object") return emptyConfig();
   const rec = raw as Record<string, unknown>;
-  const enabled = rec.enabled === true;
+  const enabled = rec.enabled === true && rec.yesFor === YES_FOR;
   const servePort = typeof rec.servePort === "number" && Number.isInteger(rec.servePort) && rec.servePort > 0 && rec.servePort < 65536 ? rec.servePort : null;
   const hostname = typeof rec.hostname === "string" && rec.hostname.trim() ? rec.hostname.trim().toLowerCase().replace(/\.$/, "") : null;
   const old: OldTailnet | null =
@@ -115,8 +121,9 @@ export function writeDevices(home: string, config: DevicesConfig): void {
   const file = devicesPath(home);
   const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
   const { old, ...rest } = config;
+  const yes = { ...rest, yesFor: YES_FOR };
   // What the old setup left stays written until the owner says it is taken down.
-  const body = old ? { ...rest, mode: old.mode, hostname: old.hostname, servePort: old.servePort } : rest;
+  const body = old ? { ...yes, mode: old.mode, hostname: old.hostname, servePort: old.servePort } : yes;
   fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   fs.renameSync(tmp, file);
 }

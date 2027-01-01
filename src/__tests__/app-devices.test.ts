@@ -176,7 +176,7 @@ describe("PANT-4811: Sosia's tailnet name comes from Vulcan's front door", () =>
     expect((await app.here("GET", "/api/devices")).json).toMatchObject({ enabled: false, address: null });
   });
 
-  it("tells whoever used Sosia's own node how to take it down, and forgets it only when asked", async () => {
+  it("tells whoever used Sosia's own node how to take it down, forgets it only when asked, and asks for a new yes", async () => {
     const home = tmpDir();
     makeOwnTwin(home, "Alex Example");
     fs.writeFileSync(path.join(home, DEVICES_FILE), JSON.stringify({ enabled: true, mode: "node", hostname: "sosia.example-tailnet.example.test", servePort: 443, devices: [] }));
@@ -186,12 +186,15 @@ describe("PANT-4811: Sosia's tailnet name comes from Vulcan's front door", () =>
     const elsewhere = tmpDir();
     fs.writeFileSync(path.join(elsewhere, "keep.txt"), "kept");
     const app = await started({ home });
-    expect((await app.here("GET", "/api/devices")).json).toMatchObject({ enabled: true, old: { mode: "node", commandOff: null } });
+    // A yes given to the old node is not a yes to Vulcan's tailnet name.
+    expect((await app.here("GET", "/api/devices")).json).toMatchObject({ enabled: false, old: { mode: "node", commandOff: null } });
     expect(fs.existsSync(path.join(home, OLD_NODE_DIR, "tailscaled.state"))).toBe(true);
-    expect((await app.there("DELETE", "/api/devices/old")).status).toBe(401);
-    expect((await app.here("DELETE", "/api/devices/old")).json).toMatchObject({ enabled: true, old: null });
+    expect((await app.there("DELETE", "/api/devices/old")).status).toBe(403);
+    expect((await app.here("DELETE", "/api/devices/old")).json).toMatchObject({ enabled: false, old: null });
     expect(fs.existsSync(path.join(home, OLD_NODE_DIR))).toBe(false);
     expect(JSON.parse(fs.readFileSync(path.join(home, DEVICES_FILE), "utf8"))).not.toHaveProperty("mode");
+    expect((await app.here("POST", "/api/devices/enable")).json).toMatchObject({ enabled: true });
+    expect(readDevices(home).enabled).toBe(true);
 
     fs.symlinkSync(elsewhere, path.join(home, OLD_NODE_DIR));
     expect((await app.here("GET", "/api/devices")).json).toMatchObject({ old: { mode: "node" } });

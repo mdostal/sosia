@@ -392,7 +392,7 @@ export function tailnetView(name: string, opts: { dir?: string; timeoutMs?: numb
   return new Promise((resolve) => {
     let reply = "";
     const socket = net.connect(file, () => socket.write("tailnet"));
-    socket.setTimeout(opts.timeoutMs ?? 3000, () => socket.destroy());
+    socket.setTimeout(opts.timeoutMs ?? 1000, () => socket.destroy());
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {
       reply += chunk;

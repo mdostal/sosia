@@ -24,7 +24,7 @@ Sosia runs on its owner's own computer and has no accounts and no server. A repo
 
 ## Other devices (Tailscale)
 
-"On my other devices" is off by default. Sosia runs no Tailscale of its own and never runs `tailscale` or `tailscaled`. The tailnet name comes from Vulcan's local-names front door, which Sosia opts into as `own-sign-in`: being let through by the front door is never enough, and every request from the tailnet still needs a paired device's key.
+"On my other devices" is off by default. Sosia runs no Tailscale of its own and never runs `tailscale` or `tailscaled`. The tailnet name comes from Vulcan's local-names front door, which Sosia opts into as `own-sign-in`: being let through by the front door is never enough. Every window request from the tailnet still needs a paired device's key; `/mcp` needs a neighbour's token and `/connect` an invitation code or a neighbour's token, as on this computer. While the owner's setting is off, every tailnet request is refused, and a yes given to the old node does not carry over.
 
 Sosia still listens only on `127.0.0.1`. It takes a request at another Host only when the front door signed it for Sosia's own entry (`X-Local-Names-Proof`, HMAC-SHA256 with the key in the list folder's `.tailnet-proof`, which must be the user's own `0600` file; 60 seconds either way, compared in constant time). Without that proof, every `Tailscale-*` and `X-Local-Names-*` header, also written with `_`, is removed before a handler sees it, so no program on the computer can pose as a tailnet user. A paired device gets its key from a short, single-use, expiring code; the key is stored only as a SHA-256 hash in `devices.json` beside the twin (never in a backup) and can be revoked at once in Settings.
 

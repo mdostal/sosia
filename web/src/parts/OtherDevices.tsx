@@ -158,7 +158,7 @@ export function OtherDevices() {
           <h3>Sosia’s old tailnet setup</h3>
           {view.old.mode === "node" ? (
             <p>
-              An earlier Sosia added its own device named <strong>sosia</strong> to your Tailscale network. Sosia no longer starts it. Remove that device in the Tailscale admin console, under Machines, then remove its leftover settings here.
+              An earlier Sosia added its own device named <strong>sosia</strong> to your Tailscale network. Sosia no longer starts it. Remove that device in the Tailscale admin console, under Machines, then remove its leftover settings here. If its tailscaled program still runs, stop it or restart the computer.
             </p>
           ) : (
             <>
