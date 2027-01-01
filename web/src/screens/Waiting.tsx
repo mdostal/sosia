@@ -4,9 +4,26 @@
 // Shown as cards or as rows, and each button has a key that works while the focus is in the list (PANT-4398).
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import { ApiError, get, send, type Accepted, type AgainstRow, type Change, type FactRow, type Level, type Page, type Status, type WaitingRow } from "../api.ts";
+import {
+  ApiError,
+  get,
+  send,
+  type Accepted,
+  type AgainstRow,
+  type CareerCard,
+  type CareerCardOne,
+  type CareerCards,
+  type Change,
+  type FactRow,
+  type Level,
+  type Page,
+  type Status,
+  type WaitingRow,
+} from "../api.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
+import { CARD_WORDS } from "../parts/card-words.ts";
 import { openHref } from "../route.ts";
+import { JobCard } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -17,7 +34,7 @@ import { day, heldSays } from "../parts/Turns.tsx";
 type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
 /** What the owner decided here, by suggestion id. A yes keeps the fact it wrote, for the record's link. */
 type Decided = { state: "yes"; fact: string } | { state: "no"; kept?: boolean };
-type Opener = (link: string, button: HTMLButtonElement) => void;
+type Opener = (link: string, button: HTMLElement) => void;
 
 const LIMIT = 100;
 const LEVELS: Level[] = ["entry", "intermediate", "advanced", "expert"];
@@ -86,9 +103,10 @@ function onKeys(event: KeyboardEvent<HTMLUListElement>) {
   }
 }
 
-function title(loaded: Loaded, left: number): string {
+function title(loaded: Loaded, left: number, careerCount = 0): string {
   if (loaded.state !== "ready") return "Waiting for your yes";
   const more = loaded.facts.next !== null || loaded.suggestions.next !== null;
+  if (left === 0 && careerCount > 0) return "Waiting for your yes";
   if (left === 0 && more) return "More things wait for your yes";
   if (left === 0) return "Nothing waits for your yes";
   if (more) return `More than ${left.toLocaleString("en")} things wait for your yes`;
@@ -143,7 +161,7 @@ export function failure(error: unknown): string {
   return "Sosia could not save that. Nothing was changed.";
 }
 
-export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
+export function Waiting({ card = null, onSessionEnded }: { card?: number | null; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [open, setOpen] = useState<string | null>(null);
   const [decided, setDecided] = useState<Record<number, Decided>>({});
@@ -160,16 +178,83 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState("");
   const [news, setNews] = useState("");
-  const opener = useRef<HTMLButtonElement | null>(null);
+  // Career job cards (rt-18): at most three shown at a time above the legacy waiting list.
+  const [careerCards, setCareerCards] = useState<CareerCard[]>([]);
+  const [careerMore, setCareerMore] = useState(false);
+  const [seenKeys, setSeenKeys] = useState<string[]>([]);
+  const [careerError, setCareerError] = useState("");
+  const [loadingNextCards, setLoadingNextCards] = useState(false);
+  const [stoppedForNow, setStoppedForNow] = useState(false);
+  const [fromTimelineCard, setFromTimelineCard] = useState(false);
+  const [answeredMeanwhile, setAnsweredMeanwhile] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
+  const firstCardHeading = useRef<HTMLHeadingElement | null>(null);
+  const answeredBanner = useRef<HTMLParagraphElement>(null);
+  const pendingCardFocus = useRef<"first" | "answered" | null>(null);
 
   useEffect(() => {
     let live = true;
     (async () => {
       const { twin } = await getStatus();
       if (!twin) return live && setLoaded({ state: "none" });
-      const [facts, suggestions] = await Promise.all([get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT }), get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT })]);
-      if (live) setLoaded({ state: "ready", twin, facts, suggestions });
+      const fetchInitialCards = async (): Promise<CareerCards> => {
+        if (twin.mode !== "own") return { cards: [], more: false };
+        try {
+          return await get<CareerCards>("/api/career-cards");
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "session_ended") throw error;
+          if (error instanceof ApiError && (error.status === 404 || error.code === "mirror")) {
+            return { cards: [], more: false };
+          }
+          if (live) setCareerError("Sosia could not read your job cards just now.");
+          return { cards: [], more: false };
+        }
+      };
+      const fetchSingleCard = async (): Promise<{ card: CareerCard | null; missing: boolean }> => {
+        if (twin.mode !== "own" || card == null || card <= 0) return { card: null, missing: false };
+        try {
+          const one = await get<CareerCardOne>("/api/career-cards", { suggestion: card });
+          return { card: one.card, missing: false };
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "session_ended") throw error;
+          if (error instanceof ApiError && error.status === 404) return { card: null, missing: true };
+          return { card: null, missing: false };
+        }
+      };
+
+      const [facts, suggestions, initialCards, linked] = await Promise.all([
+        get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT }),
+        get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT }),
+        fetchInitialCards(),
+        fetchSingleCard(),
+      ]);
+      if (!live) return;
+
+      let shownCards = initialCards.cards.slice(0, 3);
+      let hasMore = initialCards.more || initialCards.cards.length > 3;
+      let isFromTimeline = false;
+      let isMissing = false;
+
+      if (linked.card) {
+        const linkedSeen = new Set(linked.card.seen);
+        const rest = initialCards.cards.filter((c) => !c.seen.some((k) => linkedSeen.has(k)));
+        shownCards = [linked.card, ...rest].slice(0, 3);
+        hasMore = initialCards.more || rest.length > 2;
+        isFromTimeline = true;
+        pendingCardFocus.current = "first";
+      } else if (linked.missing) {
+        isMissing = true;
+        pendingCardFocus.current = "answered";
+      }
+
+      setCareerCards(shownCards);
+      setCareerMore(hasMore);
+      setSeenKeys(shownCards.flatMap((c) => c.seen));
+      setFromTimelineCard(isFromTimeline);
+      setAnsweredMeanwhile(isMissing);
+      setStoppedForNow(false);
+      setLoaded({ state: "ready", twin, facts, suggestions });
     })().catch((error: unknown) => {
       if (!live) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -180,7 +265,37 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     return () => {
       live = false;
     };
-  }, [onSessionEnded]);
+  }, [card, onSessionEnded]);
+
+  useEffect(() => {
+    if (loaded.state !== "ready" || !pendingCardFocus.current) return;
+    const target = pendingCardFocus.current;
+    pendingCardFocus.current = null;
+    if (target === "answered") answeredBanner.current?.focus();
+    else if (target === "first") firstCardHeading.current?.focus();
+  }, [loaded.state, careerCards, answeredMeanwhile]);
+
+  const loadNextThree = async () => {
+    if (loadingNextCards || loaded.state !== "ready" || loaded.twin.mode !== "own") return;
+    setLoadingNextCards(true);
+    setCareerError("");
+    try {
+      const next = await send<CareerCards>("POST", "/api/career-cards/next", { seen: seenKeys });
+      const batch = next.cards.slice(0, 3);
+      setCareerCards(batch);
+      setCareerMore(next.more || next.cards.length > 3);
+      setSeenKeys((prev) => [...new Set([...prev, ...batch.flatMap((c) => c.seen)])]);
+      setFromTimelineCard(false);
+      setAnsweredMeanwhile(false);
+      setStoppedForNow(false);
+      pendingCardFocus.current = "first";
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      else setCareerError("Sosia could not load the next three cards just now.");
+    } finally {
+      setLoadingNextCards(false);
+    }
+  };
 
   const showMore = async () => {
     if (loaded.state !== "ready" || loadingMore) return;
@@ -321,11 +436,13 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   }
   const left = waitingCount(decided, factDecided);
   const busy = working !== null || factWorking !== null;
+  const hasJobCardsSection = careerCards.length > 0 || answeredMeanwhile || Boolean(careerError);
+  const nothingToAsk = loaded.state === "ready" && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
 
   return (
     <>
       <h1 ref={top} tabIndex={-1}>
-        {title(loaded, left)}
+        {title(loaded, left, careerCards.length)}
       </h1>
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "none" && <State kind="no_twin" />}
@@ -341,6 +458,58 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
           <p role="status" className="visually-hidden">
             {news}
           </p>
+          {hasJobCardsSection && (
+            <section className="wait-cards" aria-label="Job cards">
+              {answeredMeanwhile && (
+                <p ref={answeredBanner} tabIndex={-1} role="status" className="jc-quiet mo-appear wait-notice">
+                  {CARD_WORDS.alreadyAnswered}
+                </p>
+              )}
+              {careerError && (
+                <p role="alert" className="mo-appear">
+                  {careerError}
+                </p>
+              )}
+              {stoppedForNow ? (
+                <div className="jc-quiet mo-appear wait-paused" role="status">
+                  <p>Paused here. Everything left stays waiting until you come back.</p>
+                  <button type="button" className="lk mo-press" onClick={() => setStoppedForNow(false)}>
+                    Show cards again
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {careerCards.map((c, idx) => (
+                    <JobCard
+                      key={`${c.of}:${c.seen[0] ?? c.employer}:${idx}`}
+                      card={c}
+                      headingLevel={2}
+                      headingRef={idx === 0 ? firstCardHeading : undefined}
+                      fromTimeline={idx === 0 && fromTimelineCard}
+                      mirror={mirror}
+                      onOpenSource={onOpen}
+                      onSessionEnded={onSessionEnded}
+                    />
+                  ))}
+                  {careerCards.length > 0 && !mirror && (
+                    <div className="wait-ctrl">
+                      <button type="button" className="btn mo-press" onClick={() => setStoppedForNow(true)}>
+                        {CARD_WORDS.enoughForNow}
+                      </button>
+                      {careerMore && (
+                        <button type="button" className="btn mo-press" disabled={loadingNextCards} onClick={() => void loadNextThree()}>
+                          {loadingNextCards ? "Loading…" : CARD_WORDS.nextThree}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+          {nothingToAsk && (
+            <p className="soft wait-none">{CARD_WORDS.nothingAsks}</p>
+          )}
           <Tabs label="Show as" tabs={VIEWS} on={view} onPick={show} />
           {!mirror && (
             <p className="soft keys">

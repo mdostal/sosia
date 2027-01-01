@@ -182,6 +182,7 @@ interface OpenSource {
   id: string | null;
   about?: Piece;
   fromBar: boolean;
+  suggestion?: number | null;
 }
 
 export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionEnded: () => void }) {
@@ -357,7 +358,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     opener.current = req.opener;
     openerId.current = req.id;
     openerFallback.current = null;
-    setOpen({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar });
+    setOpen({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar, suggestion: req.suggestion });
   };
 
   const refreshTimeline = useCallback(async () => {
@@ -443,8 +444,9 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
         <SourcePanel
           link={open.link}
           about={open.about}
-          canAnswer={open.about ? false : undefined}
+          canAnswer={open.about ? !mirror : undefined}
           fromBar={open.fromBar}
+          suggestion={open.suggestion}
           mirror={mirror}
           onChanged={() => void refreshTimeline()}
           onForgotten={() => void refreshTimeline()}

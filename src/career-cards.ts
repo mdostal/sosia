@@ -11,11 +11,13 @@ import {
   canonicalEmployerScopeKey,
   conflictsOf,
   datesPrint,
+  findEmployerSpellingClusters,
   oneOrTwoPrint,
   pairHasTitleRelation,
   versionPrint,
   whichStayPrint,
   type PreloadedLiveRow,
+  type Question,
   type QuestionAnswerRow,
   type QuestionContext,
   type TitleClaimTuple,
@@ -76,6 +78,8 @@ export interface CareerLine {
   needs?: string[];
   /** Print of an open question (filled by rt-64b). */
   question?: string;
+  /** Open questions for this line, with `print` matching `key` (rt-18). */
+  questions?: Question[];
 }
 export interface CareerCard {
   of: CardOf;
@@ -149,6 +153,7 @@ interface Line {
   under?: string;
   needs?: string[];
   question?: string;
+  questions?: Question[];
   /** Dates resolved by an answered `dates` question (never mutates cached slots). */
   resolvedDates?: { from?: DateCount[]; to?: DateCount[] };
   /** Stay node id chosen by an answered `which_stay` question for this tie. */
@@ -407,6 +412,8 @@ export function groupLines(db: DatabaseSync) {
   const holds = sourceHolds(db), waiting = readWaiting(db, sourceKey, holds);
   const keyOf = memo((kind: CareerNodeKind) => memo((name: string) => (kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name))));
   const made = new Map<string, Made>();
+  const builtGroups = new Map<string, { sig: string; group: Group }>();
+  const itemsRev = new Map<string, number>();
   const answered = new Set<number>();
   let qCtx: QuestionContext = buildQuestionContext(db, { holds, sourceKey, liveById: waiting.liveById, gone: answered });
   let states = qCtx.states, shows = qCtx.shows;
@@ -765,6 +772,11 @@ export function groupLines(db: DatabaseSync) {
     groups = [];
     let cachedRefusals: ReturnType<typeof refusalIndex> | undefined;
     const getRefusals = (): ReturnType<typeof refusalIndex> => (cachedRefusals ??= refusalIndex(db, facts));
+    const canReuseGroups = activeNearFacts.size === 0 && activeTies.size === 0;
+    const clusterSig = qCtx.spellingClusters.length
+      ? qCtx.spellingClusters.map((c) => `${c.question}:${c.answered?.state ?? ""}:${c.suggestionIds.join(",")}`).join(";")
+      : "";
+    const denialSig = qCtx.waitingDenials.length ? qCtx.waitingDenials.map((d) => d.id).join(",") : "";
     const allGroupKeys = new Set([...items.keys(), ...onFile.keys(), ...activeTies.keys()]);
     for (const key of allGroupKeys) {
       const of: CardOf = key === NONE_GROUP ? "none" : key.startsWith("giver:") ? "giver" : groupOfType.get(key) ?? "employer";
@@ -772,6 +784,22 @@ export function groupLines(db: DatabaseSync) {
       const known = onFile.get(key) ?? new Map<string, Filed[]>();
       const ties = activeTies.get(key) ?? NONE;
       const node = of === "employer" && key.startsWith("node:") ? facts.byId.get(Number(key.slice(5)))?.[0]?.row : undefined;
+      let groupSig = "";
+      if (canReuseGroups) {
+        const knownSig = known.size
+          ? [...known.entries()]
+              .map(([k, fs]) => `${k}:${fs.map((f) => `${f.row.id},${f.row.name},${f.from ?? ""},${f.to ?? ""},${f.confirmed ? 1 : 0},${f.said.length},${f.denied.length}`).join(";")}`)
+              .join("|")
+          : "";
+        const nodeSig = node && !node.invalidated_at ? `${node.id}:${node.name}:${node.attributes}` : "";
+        const fold = foldedEmployers.get(key);
+        groupSig = `${of}|${itemsRev.get(key) ?? 0}|${knownSig}|${nodeSig}|${fold?.target ?? ""}:${fold?.preferredName ?? ""}|${clusterSig}|${denialSig}`;
+        const cached = builtGroups.get(key);
+        if (cached && cached.sig === groupSig) {
+          groups.push(cached.group);
+          continue;
+        }
+      }
 
       let employer: string;
       let spellings: string[];
@@ -836,7 +864,9 @@ export function groupLines(db: DatabaseSync) {
           b.sources.size - a.sources.size ||
           (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : 1),
       );
-      groups.push({ of, key, employer, spellings, seen, lines, sources: new Set(lines.flatMap((line) => [...line.sources])) });
+      const builtGroup: Group = { of, key, employer, spellings, seen, lines, sources: new Set(lines.flatMap((line) => [...line.sources])) };
+      if (canReuseGroups) builtGroups.set(key, { sig: groupSig, group: builtGroup });
+      groups.push(builtGroup);
     }
 
     // Attach each waiting skill/concept/methodology fact suggestion to one deterministic tie line naming it.
@@ -893,16 +923,30 @@ export function groupLines(db: DatabaseSync) {
     get groups() { return groups; },
     /** After the answer to one or more lines of `group` was stored: their suggestions wait no more, and the facts are read again. */
     settle(group: string, ids: readonly number[]): void {
-      for (const id of ids) answered.add(id);
+      for (const id of ids) {
+        answered.add(id);
+        qCtx.liveById.delete(id);
+        qCtx.liveSuggestionCache.delete(id);
+      }
       const before = facts.employerKeys;
-      qCtx = buildQuestionContext(db, { holds, sourceKey, liveById: waiting.liveById, gone: answered });
-      states = qCtx.states;
-      shows = qCtx.shows;
-      facts = qCtx.facts;
+      states = statesFor(db, holds);
+      shows = edgesShown(db, "owner", undefined, states);
+      facts = factIdentities(db, shows);
+      const employerKeysChanged = before.size !== facts.employerKeys.size || [...before].some(([key, node]) => facts.employerKeys.get(key) !== node);
+      qCtx.states = states;
+      qCtx.shows = shows;
+      qCtx.facts = facts;
+      if (qCtx.waitingDenials.length) {
+        qCtx.waitingDenials = qCtx.waitingDenials.filter((d) => !answered.has(d.id));
+      }
+      if (qCtx.spellingClusters.length || employerKeysChanged) {
+        qCtx.spellingClusters = findEmployerSpellingClusters(db, holds, qCtx.evHolds, qCtx.aside, qCtx.nameOf, facts, qCtx.answers, qCtx.liveById, qCtx.evidenceStmt);
+      }
       refreshFolded();
       const hasTies = waiting.ties.length > 0;
       // An employer was made, renamed or let go, or ties are present: re-sort from the in-memory waiting set.
-      if (hasTies || before.size !== facts.employerKeys.size || [...before].some(([key, node]) => facts.employerKeys.get(key) !== node)) {
+      if (hasTies || employerKeysChanged) {
+        builtGroups.clear();
         sort(answered);
       } else if (ids.length) {
         const lines = items.get(group);
@@ -917,6 +961,8 @@ export function groupLines(db: DatabaseSync) {
           // In the order a new reading finds them: by the oldest suggestion of each.
           if (lines.size) items.set(group, new Map([...lines].sort(([, a], [, b]) => a[0]!.id - b[0]!.id)));
           else items.delete(group);
+          itemsRev.set(group, (itemsRev.get(group) ?? 0) + 1);
+          builtGroups.delete(group);
         }
       }
       arrange();
@@ -1513,6 +1559,7 @@ function shown(nameOf: ReturnType<typeof sourceNames>, line: Line): CareerLine {
     ...(line.under ? { under: line.under } : {}),
     ...(line.needs?.length ? { needs: line.needs } : {}),
     ...(line.question ? { question: line.question } : {}),
+    ...(line.questions?.length ? { questions: line.questions } : {}),
   };
 }
 
@@ -1526,6 +1573,17 @@ export function careerDate(text: string): string | null {
 
 export const MAX_SEEN = 300;
 
+function toCareerCard(nameOf: ReturnType<typeof sourceNames>, group: Group): CareerCard {
+  return {
+    of: group.of,
+    employer: group.employer,
+    spellings: group.spellings,
+    seen: group.seen,
+    sources: group.sources.size,
+    lines: group.lines.map((line) => shown(nameOf, line)),
+  };
+}
+
 /** The next few cards, those with the most distinct sources first. Reads only. `seen`: card keys already shown. */
 export function careerCards(db: DatabaseSync, { limit = 3, seen = [] }: { limit?: number; seen?: readonly string[] } = {}): CareerCards {
   if (seen.length > MAX_SEEN) throw new Error(`At most ${MAX_SEEN} seen employer keys may be sent`);
@@ -1533,16 +1591,24 @@ export function careerCards(db: DatabaseSync, { limit = 3, seen = [] }: { limit?
   const left = groupLines(db).groups.filter((group) => !group.seen.some((key) => shownKeys.has(key)));
   const page = left.slice(0, limit), nameOf = sourceNames(db);
   return {
-    cards: page.map((group) => ({
-      of: group.of,
-      employer: group.employer,
-      spellings: group.spellings,
-      seen: group.seen,
-      sources: group.sources.size,
-      lines: group.lines.map((line) => shown(nameOf, line)),
-    })),
+    cards: page.map((group) => toCareerCard(nameOf, group)),
     more: left.length > page.length,
   };
+}
+
+/** The single card holding a waiting suggestion (even when not among the first three), or null. */
+export function careerCardForSuggestion(db: DatabaseSync, suggestionId: number): CareerCard | null {
+  if (!Number.isSafeInteger(suggestionId) || suggestionId <= 0) return null;
+  const nameOf = sourceNames(db);
+  for (const group of groupLines(db).groups) {
+    const has = group.lines.some((line) =>
+      line.kind === "tie"
+        ? (line.tieItems?.some((item) => item.id === suggestionId) ?? false) || (line.ownedSkillIds?.includes(suggestionId) ?? false)
+        : line.items.some((item) => item.id === suggestionId),
+    );
+    if (has) return toCareerCard(nameOf, group);
+  }
+  return null;
 }
 
 /** The owner's answer to one line. A date is one of the line's, one the owner typed, or null for "not known". */
@@ -2216,6 +2282,9 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
       .update(JSON.stringify([next.key, next.question ?? null, appliedAnswer]))
       .digest("hex")
       .slice(0, 32);
+  }
+  if (openQs.length) {
+    next.questions = openQs.map((q) => ({ ...q, print: next.key }));
   }
   return next;
 }

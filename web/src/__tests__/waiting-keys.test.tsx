@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Waiting } from "../screens/Waiting.tsx";
+import { readRoute, waitingCardHref } from "../route.ts";
 import { fact, fakeServer, STATUS, type Routes } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
@@ -275,5 +276,141 @@ describe("a test whose words changed since they were shown", () => {
     if (ends) return vi.waitFor(() => expect(ended).toHaveBeenCalled());
     expect((await screen.findByRole("alert")).textContent).toContain(message);
     expect(ended).not.toHaveBeenCalled();
+  });
+});
+
+describe("job cards on Waiting, keyboard order, focus & timeline deep-links (rt-18)", () => {
+  const mkCard = (n: number, employer: string, sugId = n * 10) => ({
+    of: "employer" as const,
+    employer,
+    spellings: [employer],
+    seen: [employer.toLowerCase()],
+    sources: 2,
+    lines: [
+      {
+        key: n.toString(16).padStart(32, "0"),
+        kind: "role" as const,
+        name: `Role at ${employer}`,
+        ids: [sugId],
+        fact: null,
+        sources: 2,
+        ticked: true,
+        against: false,
+        unplaced: false,
+        from: [{ at: "2019", sources: 2 }],
+        to: [{ at: "2022", sources: 2 }],
+        places: [{ link: `sosia:document/${n}#line=1`, name: `paper-${n}.txt, line 1`, passage: `Worked at ${employer}.` }],
+      },
+    ],
+  });
+
+  it("parses #/waiting?card=s41 and builds waitingCardHref(41)", () => {
+    expect(waitingCardHref(41)).toBe("#/waiting?card=s41");
+    expect(readRoute("#/waiting?card=s41")).toEqual({ screen: "waiting", card: 41 });
+    expect(readRoute("#/waiting?card=bad")).toEqual({ screen: "waiting" });
+    expect(readRoute("#/waiting")).toEqual({ screen: "waiting" });
+  });
+
+  it("shows at most 3 job cards, supports Next three, That is enough for now, SourcePanel Escape focus return, and Yes focus to receipt", async () => {
+    const user = userEvent.setup();
+    const { calls } = serve({
+      "/api/waiting": page([]),
+      "/api/career-cards": {
+        body: {
+          cards: [mkCard(1, "Alder Rail"), mkCard(2, "Birch Works"), mkCard(3, "Cedar Dock"), mkCard(4, "Overflow Co")],
+          more: true,
+        },
+      },
+      "/api/career-cards/next": {
+        body: { cards: [mkCard(4, "Dune Forge")], more: false },
+      },
+      "/api/open": {
+        body: {
+          link: "sosia:document/1#line=1",
+          name: "paper-1.txt",
+          date: "2026-06-01T09:00:00Z",
+          lineCount: 3,
+          lines: [{ line: 1, text: "Worked at Alder Rail.", here: true }],
+        },
+      },
+    });
+
+    render(<Waiting onSessionEnded={() => {}} />);
+    // At most 3 job cards rendered even if server returned 4
+    expect(await screen.findByRole("heading", { level: 2, name: "Alder Rail" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Birch Works" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Cedar Dock" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2, name: "Overflow Co" })).toBeNull();
+
+    // Open source from card 1 -> Open the paper -> SourcePanel -> Escape returns focus to opener
+    await user.click(screen.getByRole("button", { name: "Source 1: paper-1.txt, line 1" }));
+    const openPaper = screen.getByRole("button", { name: "Open the paper" });
+    openPaper.focus();
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("complementary", { name: "Source" });
+    expect(await within(panel).findByText("Worked at Alder Rail.")).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+    expect(document.activeElement).toBe(openPaper);
+
+    // Next three sends seen keys and focuses first new card heading
+    await user.click(screen.getByRole("button", { name: "Next three" }));
+    const duneHeading = await screen.findByRole("heading", { level: 2, name: "Dune Forge" });
+    expect(document.activeElement).toBe(duneHeading);
+    const nextCall = calls.find((c) => c.url.pathname === "/api/career-cards/next")!;
+    expect(JSON.parse(String(nextCall.init.body))).toEqual({ seen: ["alder rail", "birch works", "cedar dock"] });
+
+    // That is enough for now pauses cleanly
+    await user.click(screen.getByRole("button", { name: "That is enough for now" }));
+    expect(screen.getByText(/Paused here/)).toBeTruthy();
+  });
+
+  it("deep-link card=41 places the linked card first with timeline lead and focuses its heading", async () => {
+    serve({
+      "/api/waiting": page([]),
+      "/api/career-cards": (url) => {
+        if (url.searchParams.get("suggestion") === "41") {
+          return { body: { card: mkCard(5, "Elm Glass", 41) } };
+        }
+        return { body: { cards: [mkCard(1, "Alder Rail"), mkCard(2, "Birch Works"), mkCard(3, "Cedar Dock")], more: true } };
+      },
+    });
+
+    render(<Waiting card={41} onSessionEnded={() => {}} />);
+    const elmHeading = await screen.findByRole("heading", { level: 2, name: "Elm Glass" });
+    expect(document.activeElement).toBe(elmHeading);
+    expect(screen.getByText("Opened from your timeline")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to timeline" }).getAttribute("href")).toBe("#/timeline");
+    // Total cards still capped at 3: Elm Glass, Alder Rail, Birch Works
+    const jobSection = screen.getByRole("region", { name: "Job cards" });
+    const h2s = within(jobSection).getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(h2s).toEqual(["Elm Glass", "Alder Rail", "Birch Works"]);
+  });
+
+  it("shows answered-meanwhile status banner focused when card=41 returns 404, followed by normal cards", async () => {
+    serve({
+      "/api/waiting": page([]),
+      "/api/career-cards": (url) => {
+        if (url.searchParams.get("suggestion") === "41") {
+          return { status: 404, body: { error: { code: "not_found", message: "Gone." } } };
+        }
+        return { body: { cards: [mkCard(1, "Alder Rail")], more: false } };
+      },
+    });
+
+    render(<Waiting card={41} onSessionEnded={() => {}} />);
+    const banner = await screen.findByText("This was already answered. Here are the cards still waiting.");
+    expect(document.activeElement).toBe(banner);
+    expect(screen.getByRole("heading", { level: 2, name: "Alder Rail" })).toBeTruthy();
+  });
+
+  it("never calls /api/career-cards and shows no write controls on a mirror", async () => {
+    const { calls } = serve({ "/api/waiting": page([]) }, "mirror");
+    render(<Waiting onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 1 });
+    expect(calls.some((c) => c.url.pathname === "/api/career-cards")).toBe(false);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Yes/ })).toBeNull();
   });
 });

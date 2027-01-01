@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
 import type { Hold, PaperHoldAnswer, ShownPaper } from "../api/papers.ts";
-import { openHref, recordingHref } from "../route.ts";
+import { openHref, recordingHref, waitingCardHref } from "../route.ts";
 import { usePhone } from "./Frame.tsx";
 import type { Piece } from "./explain-words.ts";
 import { ExplainHead } from "./Explain.tsx";
@@ -23,7 +23,7 @@ type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state:
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
 /** about: the piece that was pressed. Then the title and the lines under it are the words of its explanation box, and not only "Source". */
-export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = false, onClose, onSessionEnded, onForgotten, onChanged, onHoldChanged }: { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; onForgotten?: () => void; onChanged?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestion = null, mirror = false, onClose, onSessionEnded, onForgotten, onChanged, onHoldChanged }: { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; suggestion?: number | null; onForgotten?: () => void; onChanged?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [reloadCount, setReloadCount] = useState(0);
   const panel = useRef<HTMLElement | null>(null);
@@ -161,9 +161,12 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
         </button>
       </div>
       {mirror && <State kind="mirror" />}
-      {fromBar && (
-        <p className="soft">
-          {mirror ? "You cannot answer here: this twin is a copy." : "This version cannot take your answer yet."}
+      {fromBar && mirror && <p className="soft">You cannot answer here: this twin is a copy.</p>}
+      {fromBar && !mirror && suggestion != null && suggestion > 0 && (
+        <p className="source-answer">
+          <a className="btn mo-press" href={waitingCardHref(suggestion)} onClick={() => restoreInert.current?.()}>
+            Answer on the card
+          </a>
         </p>
       )}
       {loaded.state === "loading" && <p role="status">Opening…</p>}

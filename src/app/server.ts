@@ -42,7 +42,7 @@ import { twinUpgradeHeld } from "../upgrade.ts";
 import { UpgradeHeldError } from "../upgrade-held.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
+import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
@@ -910,7 +910,26 @@ async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts:
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   try {
     if (req.method === "GET") {
-      if ([...searchParams.keys()].length > 0) return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
+      const keys = [...searchParams.keys()];
+      if (keys.length > 0) {
+        if (keys.length !== 1 || keys[0] !== "suggestion") {
+          return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
+        }
+        const raw = searchParams.get("suggestion") ?? "";
+        const id = /^[1-9]\d*$/.test(raw) ? Number(raw) : NaN;
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
+        }
+        const db = openForRequest(opts.home);
+        try {
+          if (getMeta(db, "mode") !== "own") throw new MirrorError();
+          const card = careerCardForSuggestion(db, id);
+          if (!card) return fail(res, 404, "not_found", "That suggestion is no longer waiting on a career card.");
+          return json(res, 200, { card });
+        } finally {
+          db.close();
+        }
+      }
       const db = openForRequest(opts.home);
       try {
         if (getMeta(db, "mode") !== "own") throw new MirrorError();

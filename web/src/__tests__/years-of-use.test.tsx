@@ -155,9 +155,10 @@ describe("What you worked with (rt-50)", () => {
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
     const group = heading.closest("section")!;
-    // Exact release (b) words under the heading (D79).
+    // Release (c) words under the heading: waiting for your yes, with no release-(b) "cannot take your answer yet" notice.
     expect(group.textContent).toContain("Sosia found these in your papers.");
-    expect(group.textContent).toContain("means: not yet, you have not said yes. This version cannot take your answer yet.");
+    expect(group.textContent).toContain("means: waiting for your yes. Press a bar to see where it is written and answer on its card.");
+    expect(group.textContent).not.toContain("cannot take your answer yet");
 
     const row = within(group).getByRole("heading", { level: 3, name: "Ledgerline" }).closest("li")!;
     const bars = Array.from(row.querySelectorAll<HTMLButtonElement>("button.it.use"));
@@ -393,7 +394,9 @@ describe("What you worked with (rt-50)", () => {
     const panel = await screen.findByRole("complementary", { name: "Source" });
     expect(await within(panel).findByText("Built the timetable service on Ledgerline.")).toBeTruthy();
     expect(within(panel).getByText("Is this wrong? Hold the paper, and what was found in it goes from here.")).toBeTruthy();
-    expect(within(panel).getByText("This version cannot take your answer yet.")).toBeTruthy();
+    const answerLink = within(panel).getByRole("link", { name: "Answer on the card" });
+    expect(answerLink.getAttribute("href")).toBe("#/waiting?card=s501");
+    expect(panel.textContent).not.toContain("cannot take your answer yet");
     expect(server.calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:document/1#line=4")).toBe(true);
 
     await user.keyboard("{Escape}");
