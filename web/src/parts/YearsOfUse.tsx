@@ -412,9 +412,13 @@ interface YearsOfUseProps {
   onCloseOpen?: (returnFocus?: HTMLElement | null) => void;
   onRetry: () => Promise<boolean>;
   onSessionEnded: () => void;
+  /** When true, the parent Timeline owns the single <Explain> box across all rows. */
+  explainHandled?: boolean;
+  /** Reports current data-explain id -> Piece & work metadata map to the parent Timeline's unified <Explain> and years-from line. */
+  onPiecesChange?: (map: ReadonlyMap<string, { piece: Piece; via?: string; work?: number; viaName?: string }>) => void;
 }
 
-export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry }: YearsOfUseProps) {
+export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry, explainHandled = false, onPiecesChange }: YearsOfUseProps) {
   const groupRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const allBtnRef = useRef<HTMLButtonElement>(null);
@@ -498,7 +502,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [mode, loaded.state]);
+  }, [mode, loaded.state, loaded.state === "ready" ? loaded.data.rows.length : 0]);
 
   const rows = loaded.state === "ready" ? loaded.data.rows : [];
   const held = loaded.state === "ready" ? loaded.data.held : 0;
@@ -538,15 +542,24 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
 
   // Map data-explain id -> Piece & metadata for <Explain>.
   const pieceMap = useMemo(() => {
-    const map = new Map<string, { piece: Piece; via?: string; rowElId?: string }>();
+    const map = new Map<string, { piece: Piece; via?: string; work?: number; viaName?: string; rowElId?: string }>();
     for (const row of visibleRows) {
       map.set(skillKey(row), { piece: rowToPiece(row, workKinds) });
       row.spans.forEach((span, index) => {
-        map.set(spanKey(span, index), { piece: spanToPiece(row.name, span, workKinds), via: span.via });
+        map.set(spanKey(span, index), {
+          piece: spanToPiece(row.name, span, workKinds),
+          via: span.via,
+          work: span.work,
+          viaName: span.viaName,
+        });
       });
     }
     return map;
   }, [visibleRows, workKinds]);
+
+  useEffect(() => {
+    onPiecesChange?.(pieceMap);
+  }, [onPiecesChange, pieceMap]);
 
   const pieceById = useCallback((id: string) => pieceMap.get(id)?.piece ?? null, [pieceMap]);
   const outlineFor = useCallback(
@@ -1011,7 +1024,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
           )}
         </div>
       )}
-      <Explain within={groupRef} piece={pieceById} outline={outlineFor} avoid={avoidFor} openId={openId} top={explainTop} canAnswer={!mirror} />
+      {!explainHandled && <Explain within={groupRef} piece={pieceById} outline={outlineFor} avoid={avoidFor} openId={openId} top={explainTop} canAnswer={!mirror} />}
     </section>
   );
 }

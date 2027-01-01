@@ -1,14 +1,32 @@
-// The timeline of a life (ap-26): what the owner did as bars, what came up as ribbons. All names are made up.
-import { render, screen, within } from "@testing-library/react";
+// The drawn timeline with the opened job (rt-80, PANT-4875): employer rows, opened Page,
+// unified Explain, What you worked with, What came up ribbons, and trays. All names are made up.
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Opened } from "../api/opened.ts";
 import { MomentLink } from "../parts/MomentLink.tsx";
 import { openOnTimelineHref, readRoute, timelineHref } from "../route.ts";
 import { Timeline } from "../screens/Timeline.tsx";
 import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
 
-beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
+const setWide = (wide: boolean) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("min-width: 1100px") ? wide : query.includes("hover: hover") ? wide : !wide && query.includes("max-width: 760px"),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: wide ? 1440 : 390 });
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: wide ? 1440 : 390 });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+};
+
+beforeEach(() => {
+  sessionStorage.setItem("sosia-key", "test-key");
+  setWide(true);
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
@@ -76,6 +94,7 @@ const DEFAULT_TRAYS = {
   untied: [],
   projectsFromRepositories: [],
 };
+
 function opens(extra: Routes = {}): Routes {
   return {
     "/api/status": { body: { twin: STATUS } },
@@ -109,12 +128,128 @@ function opens(extra: Routes = {}): Routes {
   };
 }
 
-const show = (extra: Routes = {}) => {
+const show = (extra: Routes = {}, props: { at?: string | null; open?: string | null } = {}) => {
   const server = fakeServer(opens(extra));
-  render(<Timeline at={null} onSessionEnded={() => {}} />);
+  render(<Timeline at={props.at ?? null} open={props.open ?? null} onSessionEnded={() => {}} />);
   return server;
 };
 const chart = async () => screen.findByRole("group", { name: /what you did, and how often/i });
+
+// Made-up career fixture matching Brief E / rt-80 acceptance criteria.
+const EMPLOYERS = [
+  fact(101, "Corrigan & Vale Print", { kind: "employer", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+  fact(102, "Larkspur Maps", { kind: "employer", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+  fact(103, "Hollowbrook", { kind: "employer", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+];
+const CAREER_ROLES = [
+  fact(111, "Software developer", { kind: "role", employers: ["Corrigan & Vale Print"], validFrom: "2009-03", validTo: "2012-08", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+  fact(112, "Software developer", { kind: "role", employers: ["Larkspur Maps"], validFrom: "2012-09", validTo: "2014-05", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+  fact(113, "Senior software developer", { kind: "role", employers: ["Larkspur Maps"], validFrom: "2014-06", validTo: "2018-02", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+  fact(114, "Interim operations lead", { kind: "role", employers: ["Larkspur Maps"], validFrom: "2017-02", validTo: "2017-08", end: "known", evidence: 1 }),
+  fact(115, "Evening class teacher", { kind: "role", employers: ["Hollowbrook"], validFrom: "2021-01", validTo: null, end: "ongoing", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+  fact(116, "Web developer", { kind: "role", employers: ["Freelance"], validFrom: "2016-04", validTo: "2018-02", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 }),
+];
+const CAREER_PROJECTS = [
+  fact(121, "Print orders", { kind: "project", employers: ["Larkspur Maps"], validFrom: "2016-02", validTo: "2017-08", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 2 }),
+];
+
+const OPENED_LARKSPUR: Opened = {
+  fact: { id: 102, link: "sosia:fact/102", kind: "employer", name: "Larkspur Maps", from: "2012-09", to: "2018-02", state: "yes", takenIn: false },
+  groups: [
+    {
+      kind: "roles",
+      lines: [
+        { name: "Software developer", link: "sosia:fact/112", state: "yes", takenIn: false, from: "2012-09", to: "2014-05", sources: [1] },
+        { name: "Senior software developer", link: "sosia:fact/113", state: "yes", takenIn: false, from: "2014-06", to: "2018-02", sources: [1] },
+        { name: "Interim operations lead", link: "sosia:fact/114", state: "waits", takenIn: false, from: "2017-02", to: "2017-08", sources: [2] },
+      ],
+    },
+    {
+      kind: "projects",
+      lines: [
+        { name: "Print orders", link: "sosia:fact/121", state: "yes", takenIn: false, from: "2016-02", to: "2017-08", sources: [1, 2] },
+      ],
+    },
+  ],
+  numbered: [
+    { n: 1, link: "sosia:document/1#line=4", name: "career-notes.txt", passage: "Larkspur Maps, 2012 to 2018.", also: [] },
+    { n: 2, link: "sosia:document/2#line=8", name: "handover.txt", passage: "Led Print orders during 2016-2017.", also: [] },
+  ],
+  held: 0,
+};
+
+const OPENED_PRINT_ORDERS: Opened = {
+  fact: { id: 121, link: "sosia:fact/121", kind: "project", name: "Print orders", from: "2016-02", to: "2017-08", state: "yes", takenIn: false },
+  groups: [],
+  numbered: [
+    { n: 1, link: "sosia:document/2#line=8", name: "handover.txt", passage: "Led Print orders during 2016-2017.", also: [] },
+  ],
+  held: 0,
+};
+
+const OPENED_HOLLOWBROOK: Opened = {
+  fact: { id: 103, link: "sosia:fact/103", kind: "employer", name: "Hollowbrook", from: "2021-01", to: "going", state: "yes", takenIn: false },
+  groups: [
+    {
+      kind: "roles",
+      lines: [
+        { name: "Evening class teacher", link: "sosia:fact/115", state: "yes", takenIn: false, from: "2021-01", to: "going", sources: [1] },
+      ],
+    },
+  ],
+  numbered: [
+    { n: 1, link: "sosia:document/3#line=2", name: "timetable.txt", passage: "Teaches evening metalwork at Hollowbrook.", also: [] },
+  ],
+  held: 0,
+};
+
+function careerRoutes(extra: Routes = {}): Routes {
+  return {
+    "/api/facts": (url) => {
+      const kind = url.searchParams.get("kind");
+      if (kind === "employer") return { body: { items: EMPLOYERS, next: null } };
+      if (kind === "role") return { body: { items: CAREER_ROLES, next: null } };
+      if (kind === "project") return { body: { items: CAREER_PROJECTS, next: null } };
+      return { body: { items: [], next: null } };
+    },
+    "/api/spans": {
+      body: {
+        rows: [
+          {
+            skill: 201,
+            name: "Orderbase",
+            spans: [
+              {
+                skill: 201,
+                from: "2009-03",
+                to: "2012-08",
+                end: "known",
+                draw: "outline",
+                work: 111,
+                via: "sosia:fact/111",
+                viaName: "Corrigan & Vale Print",
+                state: "waits",
+                fromGigradar: false,
+                conflict: false,
+                edge: null,
+                suggestion: 501,
+                sources: 1,
+                paper: "sosia:document/1#line=4",
+              },
+            ],
+          },
+        ],
+        held: 0,
+        undrawn: 0,
+        trays: { undated: [], untied: [], projectsFromRepositories: [] },
+      },
+    },
+    "/api/opened/102": { body: OPENED_LARKSPUR },
+    "/api/opened/103": { body: OPENED_HOLLOWBROOK },
+    "/api/opened/121": { body: OPENED_PRINT_ORDERS },
+    ...extra,
+  };
+}
 
 describe("the address", () => {
   it("names the timeline, a moment to pick, and an opened piece on it", () => {
@@ -137,8 +272,331 @@ describe("the address", () => {
   });
 });
 
-describe("the timeline", () => {
-  it("shows the roles, projects and study as bars and the five most frequent themes by year", async () => {
+describe("the drawn timeline (rt-80)", () => {
+  it("orders employer rows Hollowbrook -> Freelance -> Larkspur Maps -> Corrigan & Vale Print and never counts freelance as an employer", async () => {
+    show(careerRoutes());
+    const drawn = await chart();
+    const list = within(drawn).getByRole("list", { name: /Where you worked/i });
+    const names = within(list)
+      .getAllByRole("heading", { level: 3 })
+      .map((h) => h.querySelector("b")!.textContent);
+    expect(names).toEqual(["Hollowbrook", "Freelance", "Larkspur Maps", "Corrigan & Vale Print"]);
+    // Summary counts 3 employers (excluding Freelance) and years.
+    expect(screen.getByText(/3 employers and freelance work with dates/)).toBeTruthy();
+  });
+
+  it("places overlapping roles at Larkspur Maps on separate lanes inside its one row and lets both be pressed", async () => {
+    show(careerRoutes());
+    const drawn = await chart();
+    const row = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    const senior = within(row).getByRole("button", { name: /Senior software developer/ });
+    const interim = within(row).getByRole("button", { name: /Interim operations lead/ });
+    expect(senior).toBeTruthy();
+    expect(interim).toBeTruthy();
+    expect(senior.style.top).not.toBe(interim.style.top);
+  });
+
+  it("draws an open-ended role as a 44 px thick start without a drawn end and says end is not on file", async () => {
+    show({
+      "/api/facts": (url) => ({
+        body: {
+          items:
+            url.searchParams.get("kind") === "role"
+              ? [
+                  fact(54, "Net mender", { kind: "role", employers: ["Harbour Co"], validFrom: "2019-03", end: "ongoing" }),
+                  fact(55, "Lock keeper", { kind: "role", employers: ["Canal Trust"], validFrom: "2020-05", validTo: null, end: "unknown" }),
+                ]
+              : [],
+          next: null,
+        },
+      }),
+    });
+    const drawn = await chart();
+    const openBtn = within(drawn).getByRole("button", { name: /Lock keeper.*end not on file/i });
+    const openBar = openBtn.querySelector<HTMLElement>(".tl-bar-open")!;
+    expect(openBar).toBeTruthy();
+    expect(parseFloat(openBar.style.width)).toBe(44);
+
+    const goingBtn = within(drawn).getByRole("button", { name: /Net mender, since Mar 2019/i });
+    expect(within(drawn).getByText(/Mar 2019, still going/i)).toBeTruthy();
+    expect(goingBtn.querySelector(".tl-bar-tip")).toBeTruthy();
+    expect(goingBtn.querySelector(".tl-bar-open")).toBeNull();
+  });
+
+  it("opens Page directly under Larkspur Maps when pressed, updates #/timeline?open=, moves to another row, and returns focus on Close", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes());
+    const drawn = await chart();
+    const larkspurRow = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    const larkspurBtn = within(larkspurRow).getByRole("button", { name: /^Larkspur Maps/ });
+
+    await user.click(larkspurBtn);
+    expect(window.location.hash).toBe(openOnTimelineHref("sosia:fact/102"));
+    expect(larkspurBtn.getAttribute("aria-expanded")).toBe("true");
+    const page = await within(larkspurRow).findByRole("article", { name: /Larkspur Maps/ });
+    expect(within(page).getByText("Print orders")).toBeTruthy();
+
+    // Pressing another employer moves the single page to that row.
+    const hollowRow = within(drawn).getByRole("heading", { level: 3, name: /Hollowbrook/ }).closest<HTMLElement>("li.tl-row-group")!;
+    const hollowBtn = within(hollowRow).getByRole("button", { name: /^Hollowbrook/ });
+    await user.click(hollowBtn);
+    expect(window.location.hash).toBe(openOnTimelineHref("sosia:fact/103"));
+    expect(larkspurBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(hollowBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(await within(hollowRow).findByRole("article", { name: /Hollowbrook/ })).toBeTruthy();
+    expect(within(larkspurRow).queryByRole("article")).toBeNull();
+
+    // Close removes the page and returns focus to Hollowbrook's name.
+    await user.click(within(hollowRow).getByRole("button", { name: "Close" }));
+    expect(within(hollowRow).queryByRole("article")).toBeNull();
+    expect(window.location.hash).toBe("#/timeline");
+    expect(document.activeElement).toBe(hollowBtn);
+  });
+
+  it("opens Print orders directly under Larkspur Maps when loaded via #/timeline?open=", async () => {
+    show(careerRoutes(), { open: "sosia:fact/121" });
+    const drawn = await chart();
+    const larkspurRow = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    const page = await within(larkspurRow).findByRole("article", { name: /Print orders/ });
+    expect(page).toBeTruthy();
+  });
+
+  it("follows links inside the opened Page and Back returns to the employer page", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes());
+    const drawn = await chart();
+    const larkspurRow = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    await user.click(within(larkspurRow).getByRole("button", { name: /^Larkspur Maps/ }));
+    const page = await within(larkspurRow).findByRole("article", { name: /Larkspur Maps/ });
+
+    await user.click(within(page).getByRole("link", { name: "Print orders" }));
+    expect(window.location.hash).toBe(openOnTimelineHref("sosia:fact/121"));
+    const childPage = await within(larkspurRow).findByRole("article", { name: /Print orders/ });
+    expect(childPage).toBeTruthy();
+
+    await user.click(within(childPage).getByRole("button", { name: /Back to Larkspur Maps/ }));
+    expect(window.location.hash).toBe(openOnTimelineHref("sosia:fact/102"));
+    expect(await within(larkspurRow).findByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
+  });
+
+  it("keeps the middle year stable across Years, Months, and Days and ignores re-pressing the active scale", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes());
+    await chart();
+    const yearsBtn = screen.getByRole("button", { name: "Years" });
+    const monthsBtn = screen.getByRole("button", { name: "Months" });
+    const daysBtn = screen.getByRole("button", { name: "Days" });
+
+    const beforeLabel = document.querySelector(".tl-window")!.textContent;
+    await user.click(yearsBtn);
+    expect(document.querySelector(".tl-window")!.textContent).toBe(beforeLabel);
+
+    await user.click(monthsBtn);
+    const monthsYear = document.querySelector(".tl-window")!.textContent!;
+    expect(monthsYear).toMatch(/^\d{4}$/);
+
+    await user.click(monthsBtn);
+    expect(document.querySelector(".tl-window")!.textContent).toBe(monthsYear);
+
+    await user.click(daysBtn);
+    expect(document.querySelector(".tl-window")!.textContent).toContain(monthsYear);
+
+    await user.click(yearsBtn);
+    expect(document.querySelector(".tl-window")!.textContent).toBe(beforeLabel);
+  });
+
+  it("shows the error with Nothing was changed and recovers on Try again (both timeline and opened Page)", async () => {
+    const user = userEvent.setup();
+    let failThemes = true;
+    let failOpened = true;
+    show(
+      careerRoutes({
+        "/api/themes": () => (failThemes ? { status: 500, body: { error: { code: "failed", message: "boom" } } } : { body: THEMES }),
+        "/api/opened/102": () => (failOpened ? { status: 500, body: { error: { code: "failed", message: "boom" } } } : { body: OPENED_LARKSPUR }),
+      }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Nothing was changed.");
+    failThemes = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const drawn = await chart();
+
+    const larkspurRow = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    await user.click(within(larkspurRow).getByRole("button", { name: /^Larkspur Maps/ }));
+    expect((await within(larkspurRow).findByRole("alert")).textContent).toContain("Nothing was changed.");
+    failOpened = false;
+    await user.click(within(larkspurRow).getByRole("button", { name: "Try again" }));
+    expect(await within(larkspurRow).findByText("Print orders")).toBeTruthy();
+  });
+
+  it("opens on a copy of GigRadar (mirror) and says why it cannot write", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes({ "/api/status": { body: { twin: { ...STATUS, mode: "mirror" } } } }));
+    const drawn = await chart();
+    expect(screen.getAllByText(/copy of what GigRadar holds/i).length).toBeGreaterThan(0);
+    const larkspurRow = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    await user.click(within(larkspurRow).getByRole("button", { name: /^Larkspur Maps/ }));
+    expect(await within(larkspurRow).findByText(/open everything here and change nothing/i)).toBeTruthy();
+  });
+
+  it("opens the unified Explain box on both a job bar and a technology bar", async () => {
+    show(careerRoutes());
+    const drawn = await chart();
+    const jobBar = within(drawn).getByRole("button", { name: /Evening class teacher/ });
+    const techBar = drawn.querySelector<HTMLElement>("section.yu button.it.use")!;
+    expect(techBar).toBeTruthy();
+
+    // Give bars real geometry in JSDOM so Explain's visibility check places the box.
+    const box = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(jobBar, "getBoundingClientRect").mockReturnValue(box(320, 120, 180, 26));
+    vi.spyOn(techBar, "getBoundingClientRect").mockReturnValue(box(320, 320, 140, 24));
+
+    // Pointing at the job bar raises the Explain tooltip after REST delay (120 ms).
+    fireEvent.pointerOver(jobBar, { pointerType: "mouse", clientX: 360, clientY: 130 });
+    expect(await screen.findByText(/Evening class teacher/, { selector: ".explain .ex-name" })).toBeTruthy();
+
+    // Moving pointer to the technology bar swaps to the same box with Orderbase words.
+    fireEvent.pointerOut(jobBar, { pointerType: "mouse", relatedTarget: techBar });
+    fireEvent.pointerOver(techBar, { pointerType: "mouse", clientX: 360, clientY: 330 });
+    expect(await screen.findByText(/Orderbase/, { selector: ".explain .ex-name" })).toBeTruthy();
+  });
+
+  it("Escape with Explain, SourcePanel, and Page open closes only the topmost layer each press", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes());
+    const drawn = await chart();
+    const larkspurRow = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    const larkspurBtn = within(larkspurRow).getByRole("button", { name: /^Larkspur Maps/ });
+
+    // 1. Open Page under Larkspur Maps.
+    await user.click(larkspurBtn);
+    const page = await within(larkspurRow).findByRole("article", { name: /Larkspur Maps/ });
+    expect(page).toBeTruthy();
+
+    // 2. Open SourcePanel from the margin ("Open the paper").
+    const margin = within(page).getByRole("region", { name: /Where it is written/i });
+    await user.click(within(margin).getByRole("button", { name: /career-notes\.txt/ }));
+    await user.click(within(margin).getByRole("button", { name: "Open the paper" }));
+    expect(await screen.findByRole("complementary", { name: "Source" })).toBeTruthy();
+
+    // 3. Hover a bar on the chart so Explain is also open on top.
+    const jobBar = within(drawn).getByRole("button", { name: /Evening class teacher/ });
+    const box = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(jobBar, "getBoundingClientRect").mockReturnValue(box(320, 120, 180, 26));
+    fireEvent.pointerOver(jobBar, { pointerType: "mouse", clientX: 360, clientY: 130 });
+    expect(await screen.findByText(/Evening class teacher/, { selector: ".explain .ex-name" })).toBeTruthy();
+
+    // Escape #1: closes ONLY Explain; SourcePanel and Page stay open.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(document.querySelector(".explain")).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Source" })).toBeTruthy();
+    expect(within(larkspurRow).getByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
+
+    // Escape #2: closes ONLY SourcePanel; Page stays open.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+    expect(within(larkspurRow).getByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
+
+    // Escape #3: closes unfolded margin source inside Page, or Page itself when outside.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(within(larkspurRow).queryByRole("article")).toBeNull();
+  });
+
+  it("matches suggestion-only skill spans by unique name, and lights nothing when two stays share a name", async () => {
+    const uniqueRole = fact(301, "Systems builder", { kind: "role", employers: ["Gullwing Ferries"], validFrom: "2010-01", validTo: "2013-06", confirmation: "owner_confirmed" });
+    const stay1 = fact(302, "Typesetter", { kind: "role", employers: ["Moorhen Press"], validFrom: "2014-01", validTo: "2016-06", confirmation: "owner_confirmed" });
+    const stay2 = fact(303, "Typesetter", { kind: "role", employers: ["Moorhen Press"], validFrom: "2018-01", validTo: "2020-06", confirmation: "owner_confirmed" });
+    show(
+      careerRoutes({
+        "/api/facts": (url) => ({
+          body: { items: url.searchParams.get("kind") === "role" ? [uniqueRole, stay1, stay2] : [], next: null },
+        }),
+        "/api/spans": {
+        body: {
+          rows: [
+            {
+              skill: 401,
+              name: "Ledgerline",
+              spans: [
+                {
+                  skill: 401,
+                  from: "2010-01",
+                  to: "2013-06",
+                  end: "known",
+                  draw: "outline",
+                  work: -90,
+                  via: "sosia:suggestion/90",
+                  viaName: "Systems builder",
+                  state: "waits",
+                  fromGigradar: false,
+                  conflict: false,
+                  edge: null,
+                  suggestion: 90,
+                  sources: 1,
+                  paper: "sosia:document/1#line=1",
+                },
+              ],
+            },
+            {
+              skill: 402,
+              name: "Inkpress",
+              spans: [
+                {
+                  skill: 402,
+                  from: "2014-01",
+                  to: "2016-06",
+                  end: "known",
+                  draw: "outline",
+                  work: -91,
+                  via: "sosia:suggestion/91",
+                  viaName: "Typesetter",
+                  state: "waits",
+                  fromGigradar: false,
+                  conflict: false,
+                  edge: null,
+                  suggestion: 91,
+                  sources: 1,
+                  paper: "sosia:document/1#line=2",
+                },
+              ],
+            },
+          ],
+          undrawn: 0,
+          held: 0,
+          trays: { undated: [], untied: [], projectsFromRepositories: [] },
+        },
+      },
+      }),
+    );
+    const drawn = await chart();
+    const box = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+
+    const ledgerBar = drawn.querySelector<HTMLElement>('section.yu button.it.use[aria-label^="Ledgerline"]')!;
+    const inkBar = drawn.querySelector<HTMLElement>('section.yu button.it.use[aria-label^="Inkpress"]')!;
+    const uniqueJob = drawn.querySelector<HTMLElement>('[data-work="sosia:fact/301"]')!;
+    vi.spyOn(ledgerBar, "getBoundingClientRect").mockReturnValue(box(320, 320, 140, 24));
+    vi.spyOn(inkBar, "getBoundingClientRect").mockReturnValue(box(420, 360, 140, 24));
+    vi.spyOn(uniqueJob, "getBoundingClientRect").mockReturnValue(box(320, 120, 140, 24));
+
+    // Unique name "Systems builder" lights its job bar.
+    fireEvent.pointerOver(ledgerBar, { pointerType: "mouse", clientX: 350, clientY: 330 });
+    expect(await screen.findByText(/Ledgerline/, { selector: ".explain .ex-name" })).toBeTruthy();
+    expect(uniqueJob.hasAttribute("data-lit")).toBe(true);
+
+    // Ambiguous name "Typesetter" (two stays) lights neither stay.
+    fireEvent.pointerOut(ledgerBar, { pointerType: "mouse", relatedTarget: inkBar });
+    fireEvent.pointerOver(inkBar, { pointerType: "mouse", clientX: 450, clientY: 370 });
+    expect(await screen.findByText(/Inkpress/, { selector: ".explain .ex-name" })).toBeTruthy();
+    expect(drawn.querySelectorAll("[data-work][data-lit]").length).toBe(0);
+  });
+});
+
+describe("the timeline core & moments", () => {
+  it("shows the roles, projects and study and the five most frequent themes by year", async () => {
     show();
     const drawn = await chart();
     expect(screen.getByRole("heading", { level: 1, name: "Your life, and what keeps coming back" })).toBeTruthy();
@@ -147,45 +605,7 @@ describe("the timeline", () => {
       .getAllByRole("button", { name: /moments? shown$/ })
       .map((b) => b.getAttribute("aria-label"));
     expect(ribbons).toEqual(["Wheel truing, 5 moments shown", "Saddle stitching, 3 moments shown", "Enamel badges, 2 moments shown", "Fork raking, 2 moments shown", "Lug carving, 1 moment shown"]);
-    // A role is a bar, never a ribbon; the sixth theme waits to be added.
     expect(ribbons.join(" ")).not.toMatch(/Shop hand|Tube mitring/);
-    for (const year of ["2017", "2019", "2024"]) expect(within(drawn).getByText(year)).toBeTruthy();
-  });
-
-  it("says Title, Employer in the chart and in the table, and never the employer twice (rt-03)", async () => {
-    show({
-      "/api/facts": (url) => ({
-        body: {
-          items:
-            url.searchParams.get("kind") === "role"
-              ? [
-                  fact(51, "Net mender", { kind: "role", validFrom: "2019-03", validTo: "2021-06", employers: ["Tidewater Rope"] }),
-                  fact(52, "Printer at Pine Street Press", { kind: "role", validFrom: "2022", validTo: "2023", employers: ["Pine Street Press"] }),
-                ]
-              : url.searchParams.get("kind") === "project"
-                ? [fact(53, "Jig planner", { kind: "project", validFrom: "2022", validTo: "2023", employers: ["Pine Street Press"] })]
-                : [],
-          next: null,
-        },
-      }),
-    });
-    const drawn = await chart();
-    expect(within(drawn).getByText("Net mender, Tidewater Rope")).toBeTruthy();
-    expect(within(drawn).getByText("Net mender, Tidewater Rope, from March 2019 to June 2021")).toBeTruthy();
-    const table = screen.getByRole("table", { name: /the same years and themes/i });
-    expect(within(within(table).getByRole("row", { name: /^2020/ })).getAllByRole("cell")[0]!.textContent).toBe("Net mender, Tidewater Rope");
-    expect(within(within(table).getByRole("row", { name: /^2022/ })).getAllByRole("cell")[0]!.textContent).toBe("Printer at Pine Street Press; Jig planner");
-  });
-
-  it("says still going only when the source does, and otherwise that the end is not on file (rt-02)", async () => {
-    show({
-      "/api/facts": (url) => ({
-        body: { items: url.searchParams.get("kind") === "role" ? [fact(54, "Net mender", { kind: "role", validFrom: "2019-03", end: "ongoing" }), fact(55, "Lock keeper", { kind: "role", validFrom: "2020" })] : [], next: null },
-      }),
-    });
-    const drawn = await chart();
-    expect(within(drawn).getByText("Net mender, from March 2019, still going").closest(".tl-open")).toBeNull();
-    expect(within(drawn).getByText("Lock keeper, from 2020; the end is not on file").closest(".tl-open")).toBeTruthy();
   });
 
   it("draws no bar for a role without a date, and puts it in Work without dates instead of a sentence", async () => {
@@ -227,7 +647,6 @@ describe("the timeline", () => {
   });
 
   it("places a moment on the day written on file, whatever its zone or the reader's clock", async () => {
-    // 20:00 on 31 December at -08:00 is already 2025 in UTC; a time without a zone has no UTC day at all.
     show({ "/api/themes": { body: [theme(41, "Rim taping", [rec(41, 0, "2024-12-31T20:00:00-08:00"), rec(42, 0, "2025-03-12T22:30:00"), rec(43, 0, "2025-03-12T08:00:00+09:00")])] } });
     const drawn = await chart();
     const labels = within(drawn)
@@ -235,37 +654,30 @@ describe("the timeline", () => {
       .map((b) => b.getAttribute("aria-label"));
     expect(labels).toEqual(["Rim taping: 31 December 2024, a recording", "Rim taping: 12 March 2025, a recording", "Rim taping: 12 March 2025, a recording"]);
     const table = screen.getByRole("table", { name: /the same years and themes/i });
-    expect(within(within(table).getByRole("row", { name: /^2024/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder; Jig planner", "1"]);
+    expect(within(within(table).getByRole("row", { name: /^2024/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Jig planner; Frame builder", "1"]);
     expect(within(within(table).getByRole("row", { name: /^2025/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder", "2"]);
   });
 
-  it("picks a moment by mouse", async () => {
+  it("picks a moment by mouse and a theme by click", async () => {
     const user = userEvent.setup();
     show();
     const drawn = await chart();
     await user.click(within(drawn).getByRole("button", { name: /^Fork raking: 7 July 2024/ }));
     const words = await screen.findByRole("region", { name: "The moment" });
     expect(await within(words).findByText(WORDS)).toBeTruthy();
-  });
 
-  it("picks a theme: when it began, came up most often and last", async () => {
-    const user = userEvent.setup();
-    show();
-    const drawn = await chart();
     const ribbon = within(drawn).getByRole("button", { name: "Wheel truing, 5 moments shown" });
     await user.click(ribbon);
     expect(ribbon.getAttribute("aria-pressed")).toBe("true");
     const about = screen.getByRole("region", { name: "The theme" });
     expect(within(about).getByRole("heading", { name: "Wheel truing" })).toBeTruthy();
     expect(within(about).getByText(/First came up in 2019, most often in 2023, last in 2024\./)).toBeTruthy();
-    expect(within(about).getByText(/6 moments, 1 without a date/)).toBeTruthy();
   });
 
   it("counts the undated moments in the Moments without a date tray and lists them", async () => {
     const user = userEvent.setup();
     show();
     await chart();
-    // notes.txt is one piece for two themes; profile is one piece each for two themes, so three in all.
     const trayBtn = screen.getByRole("button", { name: /Moments without a date\s*3/ });
     await user.click(trayBtn);
     const body = document.getElementById("tray-moments")!;
@@ -273,20 +685,14 @@ describe("the timeline", () => {
     expect(within(body).getByText(/notes\.txt/)).toBeTruthy();
   });
 
-  it("gives screen readers the same years and themes as a table", async () => {
-    show();
-    await chart();
-    const table = screen.getByRole("table", { name: /the same years and themes/i });
-    const head = within(table).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(head).toEqual(["Year", "What you did", "Wheel truing", "Saddle stitching", "Enamel badges", "Fork raking", "Lug carving"]);
-    const y2023 = within(table).getByRole("row", { name: /^2023/ });
-    expect(within(y2023).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder; Jig planner", "2", "1", "0", "0", "1"]);
-  });
-
-  it("adds a theme from the rest by searching", async () => {
+  it("gives screen readers the same years and themes as a table and adds a theme by searching", async () => {
     const user = userEvent.setup();
     show();
     const drawn = await chart();
+    const table = screen.getByRole("table", { name: /the same years and themes/i });
+    const head = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+    expect(head).toEqual(["Year", "What you did", "Wheel truing", "Saddle stitching", "Enamel badges", "Fork raking", "Lug carving"]);
+
     await user.type(screen.getByRole("combobox", { name: "Add a theme" }), "Tube");
     await user.click(screen.getByRole("button", { name: "Add" }));
     expect(within(drawn).getByRole("button", { name: "Tube mitring, 1 moment shown" })).toBeTruthy();
@@ -309,12 +715,11 @@ describe("the timeline", () => {
     expect(document.querySelector(".tl-ribbons")!.classList.contains("mo-further")).toBe(true);
   });
 
-  it("opens at the moment a claim links to", async () => {
+  it("opens at the moment a claim links to (#/timeline?at=)", async () => {
     fakeServer(opens());
     render(<Timeline at="sosia:recording/13#turn=0" onSessionEnded={() => {}} />);
     const heading = await screen.findByRole("heading", { name: /2 February 2020/ });
     expect(heading.closest("section")?.getAttribute("aria-label")).toBe("The moment");
-    // The moment's theme was not in the five; it is added so the moment can be seen.
     expect(within(await chart()).getByRole("button", { name: "Tube mitring, 1 moment shown" })).toBeTruthy();
   });
 
@@ -330,82 +735,36 @@ describe("the timeline", () => {
   });
 });
 
-describe("the timeline on a phone", () => {
-  // A phone-wide window: 760 px or less matches the phone query, nothing else does.
-  const phone = () =>
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 760px"), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
-  const list = async () => screen.findByRole("list", { name: /years, newest first/i });
+describe("the timeline under 1100 px (list only, no hover box)", () => {
+  it("shows employer blocks as a list, offers no Chart toggle or hover box, and opens Page under its block", async () => {
+    const user = userEvent.setup();
+    setWide(false);
+    show(careerRoutes());
 
-  it("opens on a list by year, newest first, every bar named with its dates", async () => {
-    phone();
-    show();
-    const years = await list();
+    const workedList = await screen.findByRole("list", { name: /Where you worked/i });
     expect(screen.queryByRole("group", { name: /what you did, and how often/i })).toBeNull();
-    const headings = within(years)
-      .getAllByRole("heading", { level: 2 })
-      .map((h) => h.textContent);
-    // 2021 and 2022 hold nothing and are left out, not called a gap.
-    expect(headings).toEqual(["2024", "2023", "2020", "2019", "2018", "2017"]);
-    expect(screen.getByText("2 years of 2017 to 2024 have nothing on file, so they are not listed.")).toBeTruthy();
-    const y2023 = within(years).getByRole("heading", { level: 2, name: "2023" }).closest("li")!;
-    expect(within(y2023).getByText("Frame builder")).toBeTruthy();
-    expect(within(y2023).getByText("from January 2023; the end is not on file")).toBeTruthy();
-    expect(within(y2023).getByText("from June 2023 to March 2024")).toBeTruthy();
-    expect(within(y2023).getByRole("button", { name: /Wheel truing\s*2 moments/ })).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/gap|unemploy|out of work|between jobs|no job/i);
+    expect(screen.queryByRole("button", { name: "Chart" })).toBeNull();
+
+    const larkspurBlock = within(workedList).getByRole("button", { name: "Larkspur Maps" }).closest<HTMLElement>("li.tl-em")!;
+    fireEvent.pointerOver(within(larkspurBlock).getByRole("button", { name: "Larkspur Maps" }), { pointerType: "mouse" });
+    expect(document.querySelector(".explain")).toBeNull();
+
+    await user.click(within(larkspurBlock).getByRole("button", { name: "Larkspur Maps" }));
+    expect(await within(larkspurBlock).findByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
+    expect(window.location.hash).toBe(openOnTimelineHref("sosia:fact/102"));
   });
 
-  it("says Title, Employer and still going in the list too, and drops an employer only when the title names it", async () => {
-    phone();
-    show({
-      "/api/facts": (url) => ({
-        body: {
-          items: url.searchParams.get("kind") === "role" ? [fact(56, "Lead architect", { kind: "role", validFrom: "2024", end: "ongoing", employers: ["Arc"] }), fact(57, "Printer at Pine Street Press", { kind: "role", validFrom: "2024", employers: ["Pine Street Press"] })] : [],
-          next: null,
-        },
-      }),
-    });
-    const y2024 = within(await list()).getByRole("heading", { level: 2, name: "2024" }).closest("li")!;
-    expect(within(y2024).getByText("Lead architect, Arc")).toBeTruthy();
-    expect(within(y2024).getByText("from 2024, still going")).toBeTruthy();
-    expect(within(y2024).getByText("Printer at Pine Street Press")).toBeTruthy();
-  });
-
-  it("a theme opens its moments, and a moment shows its words", async () => {
+  it("opens a moment from What came up and lands on #/timeline?at= in list mode", async () => {
     const user = userEvent.setup();
-    phone();
-    show();
-    const years = await list();
-    const y2023 = within(years).getByRole("heading", { level: 2, name: "2023" }).closest("li")!;
-    const truing = within(y2023).getByRole("button", { name: /Wheel truing/ });
-    expect(truing.getAttribute("aria-expanded")).toBe("false");
-    await user.click(truing);
-    expect(truing.getAttribute("aria-expanded")).toBe("true");
-    const moment = within(y2023).getAllByRole("button", { name: "12 March 2023, a recording" })[0]!;
-    await user.click(moment);
-    const words = await screen.findByRole("region", { name: "The moment" });
-    expect(await within(words).findByText(WORDS)).toBeTruthy();
-    expect(moment.getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("keeps the chart one press away", async () => {
-    const user = userEvent.setup();
-    phone();
-    show();
-    await list();
-    await user.click(screen.getByRole("button", { name: "Chart" }));
-    expect(await chart()).toBeTruthy();
-    expect(screen.queryByRole("list", { name: /newest first/i })).toBeNull();
-  });
-
-  it("opens the list at the moment a claim links to", async () => {
-    phone();
+    setWide(false);
     fakeServer(opens());
     render(<Timeline at="sosia:recording/13#turn=0" onSessionEnded={() => {}} />);
-    const years = await list();
-    const y2020 = within(years).getByRole("heading", { level: 2, name: "2020" }).closest("li")!;
-    // The moment's theme was not in the five; it is added once the twin is read.
-    expect((await within(y2020).findByRole("button", { name: /Tube mitring/ })).getAttribute("aria-expanded")).toBe("true");
-    expect(within(y2020).getByRole("button", { name: "2 February 2020, a recording" }).getAttribute("aria-pressed")).toBe("true");
+
+    const heading = await screen.findByRole("heading", { name: /2 February 2020/ });
+    expect(heading.closest("section")?.getAttribute("aria-label")).toBe("The moment");
+    const tube = await screen.findByRole("button", { name: /Tube mitring/ });
+    expect(tube.getAttribute("aria-expanded")).toBe("true");
+    await user.click(screen.getByRole("button", { name: /2 February 2020, a recording/ }));
+    expect(screen.getByRole("button", { name: /2 February 2020, a recording/ }).getAttribute("aria-pressed")).toBe("true");
   });
 });

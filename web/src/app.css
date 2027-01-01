@@ -8130,3 +8130,583 @@ html:has(.yu-axis) {
     background: Highlight;
   }
 }
+
+/* ---------- the drawn timeline with the opened job (rt-80, Brief E & Brief A) ---------- */
+.tl-say {
+  margin: var(--space-2) 0 var(--space-3);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  max-width: 72ch;
+}
+
+.tl-error {
+  max-width: 660px;
+  padding: 16px 20px;
+  border: 1.5px dashed var(--edge);
+  border-radius: var(--radius-large);
+  background: var(--paper);
+  margin: var(--space-3) 0;
+}
+
+.tl-error p {
+  margin: 0;
+}
+
+.tl-error p + p {
+  margin-top: 12px;
+}
+
+.tl-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.tl-controls .tabs {
+  margin-bottom: 0;
+}
+
+.tl-controls .tl-tools {
+  margin-bottom: 0;
+}
+
+.tl-surface {
+  --names: 264px;
+  --gut: 56px;
+  position: relative;
+  isolation: isolate;
+}
+
+.timeline .yu {
+  --names: 264px;
+  --gut: 56px;
+}
+
+.tl-surface > .years-line {
+  z-index: 2;
+}
+
+.tl-jobs-wrap {
+  position: relative;
+}
+
+.tl-grid-bg {
+  position: absolute;
+  inset: 30px var(--gut) 0 var(--names);
+  z-index: 0;
+  pointer-events: none;
+}
+
+.tl-grid-bg i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
+.tl-grid-bg i.is-now {
+  width: 2px;
+  background: var(--edge);
+}
+
+html:has(.tl-axis) {
+  scroll-padding-top: 38px;
+}
+
+.tl-axis {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: var(--names) minmax(0, 1fr) var(--gut);
+  height: 30px;
+  background: var(--paper);
+  border-bottom: 1.5px solid var(--edge);
+  pointer-events: none;
+}
+
+.timeline .yu .yu-grid {
+  z-index: 0;
+}
+
+.timeline .yu .yu-axis {
+  z-index: 5;
+}
+
+.timeline .yu .yu-rows {
+  z-index: auto;
+}
+
+.timeline .yu .it.use {
+  z-index: 3;
+}
+
+.tl-axis-plot {
+  position: relative;
+  min-width: 0;
+}
+
+.tl-axis b {
+  position: absolute;
+  bottom: 3px;
+  padding-left: 4px;
+  font: 400 var(--text-xs) / 1.3 var(--font-body);
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.tl-axis b.is-now {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+.tl-rows {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tl-rows-learned {
+  border-top: 1.5px solid var(--edge);
+}
+
+.tl-row-group {
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-row-group.is-open {
+  border-bottom-color: var(--edge);
+}
+
+.tl-row {
+  display: grid;
+  grid-template-columns: var(--names) minmax(0, 1fr) var(--gut);
+  align-items: start;
+  padding: 6px 0;
+}
+
+.tl-nm {
+  margin: 0;
+  padding-right: 14px;
+  min-width: 0;
+  font-weight: var(--weight-regular);
+}
+
+.tl-emp,
+.tl-fix {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  scroll-margin-top: 38px;
+}
+
+.tl-emp {
+  cursor: pointer;
+}
+
+.tl-emp b,
+.tl-fix b {
+  display: block;
+  font: 700 1.0625rem / 1.25 var(--font-heading);
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.tl-emp b {
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.tl-emp[aria-expanded="true"] b {
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 3px;
+}
+
+.tl-emp small {
+  display: block;
+  margin-top: 2px;
+  font: 400 var(--text-xs) / 1.3 var(--font-body);
+  color: var(--soft);
+  overflow-wrap: break-word;
+}
+
+.tl-plot {
+  position: relative;
+  min-width: 0;
+}
+
+.tl-lanes {
+  position: relative;
+  width: 100%;
+}
+
+.tl-it {
+  position: absolute;
+  z-index: 3;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  scroll-margin-top: 38px;
+}
+
+.tl-bar-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+}
+
+.tl-bar-s {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  display: block;
+}
+
+.tl-bar-solid {
+  background: var(--lift);
+  border: 1.5px solid var(--edge);
+  border-radius: 4px;
+}
+
+.tl-bar-fuzzy {
+  border: 1.5px dashed var(--edge);
+  border-radius: 4px;
+  background: var(--paper);
+}
+
+.tl-bar-open {
+  border: 1.5px dashed var(--edge);
+  border-left: 4px solid var(--edge);
+  border-right: 0;
+  background: var(--paper);
+}
+
+.tl-bar-solid.cut-l {
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.tl-bar-solid.cut-r {
+  border-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.tl-bar-tip {
+  position: absolute;
+  top: 0;
+  overflow: visible;
+  fill: var(--lift);
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+
+.tl-pt {
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  transform: rotate(45deg);
+  border: 2px solid var(--ink);
+  background: var(--ink);
+}
+
+.tl-pt.is-school {
+  transform: none;
+}
+
+.tl-pt.is-past {
+  background: var(--paper);
+}
+
+.tl-bar-label {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 var(--text-xs) / 1.25 var(--font-heading);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.tl-bar-label.is-in {
+  left: 8px;
+  top: 3px;
+  max-width: calc(100% - 14px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tl-bar-label.is-below {
+  left: 0;
+  top: 26px;
+  padding: 0 4px 0 0;
+  background: var(--paper);
+  border-radius: 3px;
+}
+
+.tl-bar-label.is-below.is-right {
+  left: auto;
+  right: 0;
+}
+
+.tl-it[aria-expanded="true"] .tl-bar-solid,
+.tl-it[aria-expanded="true"] .tl-bar-open,
+.tl-it[aria-expanded="true"] .tl-bar-fuzzy {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.tl-it[aria-expanded="true"] .tl-bar-tip {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+
+.tl-it[aria-expanded="true"] .tl-bar-label {
+  text-decoration: underline;
+  text-decoration-thickness: 2.5px;
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .tl-emp:hover b {
+    text-decoration-color: var(--ink);
+    text-decoration-thickness: 3px;
+  }
+  .tl-it:hover .tl-bar-solid,
+  .tl-it:hover .tl-bar-open,
+  .tl-it:hover .tl-bar-fuzzy {
+    border-color: var(--ink);
+  }
+  .tl-it:hover .tl-bar-tip {
+    stroke: var(--ink);
+  }
+  .tl-it:hover .tl-bar-label {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.tl-off-note {
+  position: relative;
+  z-index: 3;
+  margin: 4px 0 0;
+  font-size: var(--text-xs);
+  color: var(--soft);
+}
+
+.tl-off-note span {
+  background: var(--paper);
+  padding: 0 4px;
+}
+
+.tl-row-page,
+.tl-page-solo {
+  position: relative;
+  z-index: 3;
+  padding: 8px 0 14px;
+}
+
+.tl-row-page .opened.pg,
+.tl-page-solo .opened.pg,
+.tl-em-page .opened.pg {
+  margin: 0;
+}
+
+.tl-row-page .opened.pg :is(button, a, h2, h3, h4, h5) {
+  scroll-margin-top: 38px;
+}
+
+/* 200 % text size: stack employer names above their plots while keeping the year columns aligned with What you worked with. */
+.tl-names-above .tl-row {
+  display: block;
+}
+
+.tl-names-above .tl-nm {
+  position: relative;
+  z-index: 3;
+  padding-right: 0;
+  margin-bottom: 4px;
+}
+
+.tl-names-above .tl-plot {
+  margin-left: var(--names);
+  margin-right: var(--gut);
+}
+
+/* ---- List view (under 1100 px and when List is picked on wide windows) ---- */
+.tl-list-wrap {
+  margin-bottom: var(--space-4);
+}
+
+.tl-sect-h {
+  margin: var(--space-4) 0 var(--space-2);
+  font: 700 var(--text-base) / 1.3 var(--font-heading);
+}
+
+.tl-list-scale {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: var(--text-xs);
+  color: var(--soft);
+  border-bottom: 1.5px solid var(--edge);
+}
+
+.tl-em-list,
+.tl-em-roles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tl-em {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-emh {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.tl-emh h3 {
+  margin: 0;
+  font: 700 1.125rem / 1.25 var(--font-heading);
+}
+
+.tl-emp-btn {
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.tl-emp-btn[aria-expanded="true"] {
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 3px;
+}
+
+.tl-strip {
+  position: relative;
+  height: 12px;
+  margin: 4px 0 6px;
+  background: linear-gradient(var(--line), var(--line)) 0 5px / 100% 1px no-repeat;
+}
+
+.tl-strip i {
+  position: absolute;
+  top: 2px;
+  height: 8px;
+  min-width: 5px;
+  box-sizing: border-box;
+}
+
+.tl-strip i.is-bar {
+  background: var(--edge);
+  border-radius: 2px;
+}
+
+.tl-strip i.is-open-end {
+  width: 34px;
+  border: 1.5px dashed var(--edge);
+  border-left: 4px solid var(--edge);
+  border-right: 0;
+  background: var(--paper);
+}
+
+.tl-role-btn {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tl-role-btn b {
+  display: block;
+  font: 500 var(--text-sm) / 1.35 var(--font-body);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.tl-role-btn small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--soft);
+}
+
+.tl-role-btn[aria-expanded="true"] b {
+  font-weight: var(--weight-bold);
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 3px;
+}
+
+.tl-em-page {
+  margin: 6px 0 10px;
+}
+
+@media (max-width: 1099px) {
+  .tl-below {
+    grid-template-columns: 1fr;
+    gap: var(--space-4);
+  }
+}
+
+@media (forced-colors: active) {
+  .tl-grid-bg i.is-now,
+  .tl-strip i.is-bar,
+  .tl-pt:not(.is-past) {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+  .tl-bar-solid,
+  .tl-bar-fuzzy,
+  .tl-bar-open,
+  .tl-strip i.is-open-end {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+  .tl-bar-tip {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+}

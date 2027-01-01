@@ -1,88 +1,200 @@
-// The timeline of a life (ap-26), as drawn in .pHive/design/app-look/3-timeline.html.
-// On top what the owner did (roles, projects, study) as bars; below what came up, one ribbon per theme,
-// as thick as its moments in each period and nothing else. A date that is not on file is never guessed:
-// undated pieces are counted and listed, and stand in no year. A year with nothing in it is left empty.
+// The drawn timeline with the opened job (rt-80, PANT-4875, Brief E & Brief A).
+// Employer rows on top (still-going first, newest start first, unknown start last),
+// "What you worked with" (rt-50) in the same measures, "What came up" ribbons below,
+// and undated / untied trays (rt-05) at the bottom.
+// Pressing an employer name or a bar opens its Page (rt-79) directly under its row.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, get, type FactRow, type Moment, type Opened, type Page, type Status, type Theme } from "../api.ts";
+import { ApiError, get, type FactRow, type Moment, type Opened as SourceOpened, type Page as ApiPage, type Status, type Theme } from "../api.ts";
+import { getOpened, type Opened as FactOpened } from "../api/opened.ts";
 import type { SpansAnswer } from "../api/spans.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
-import type { Piece } from "../parts/explain-words.ts";
-import { focusQuietly } from "../parts/Explain.tsx";
-import { usePhone } from "../parts/Frame.tsx";
+import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts";
+import { drawn, explainWords, type Piece } from "../parts/explain-words.ts";
+import { Explain, Explained, YearsLines, focusQuietly } from "../parts/Explain.tsx";
+import { SureMark } from "../parts/Marks.tsx";
+import { Page } from "../parts/Page.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { SURE, type SureState } from "../parts/states.ts";
 import { Tabs } from "../parts/Tabs.tsx";
+import {
+  BAR_HEIGHT_PX,
+  OPEN_END_PX,
+  centerFocusForYears,
+  employerRows,
+  findRowForOpenLink,
+  focusForScale,
+  layoutRowBars,
+  parseEnd,
+  parseWhen,
+  timelineSummary,
+  type EmployerRow,
+  type EmployerRowsResult,
+  type LaidBar,
+  type TimelineScale,
+} from "../parts/timeline-rows.ts";
 import { Trays } from "../parts/Trays.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 import { YearsOfUse, type OpenBarRequest, type SpansLoaded } from "../parts/YearsOfUse.tsx";
+import { readRoute } from "../route.ts";
 
-type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; themes: Theme[]; did: FactRow[] };
-type Scale = "years" | "months" | "days";
-const SCALES: Array<{ id: Scale; label: string }> = [
+type Loaded =
+  | { state: "loading" }
+  | { state: "none" }
+  | { state: "newer" }
+  | { state: "failed"; why: string }
+  | { state: "ready"; twin: Status; themes: Theme[]; did: FactRow[] };
+
+const SCALES: Array<{ id: TimelineScale; label: string }> = [
   { id: "years", label: "Years" },
   { id: "months", label: "Months" },
   { id: "days", label: "Days" },
 ];
-const DEPTH: Record<Scale, number> = { years: 0, months: 1, days: 2 };
+const DEPTH: Record<TimelineScale, number> = { years: 0, months: 1, days: 2 };
 const SHOWN = 5;
-const DID = ["role", "project", "education", "certification"] as const;
+const DID_KINDS = ["employer", "role", "project", "education", "certification"] as const;
 
-// The drawing's measures (viewBox 988 wide; names to the left of x = 150).
+// SVG ribbon measures for "What came up" aligned with the 264 px names column and 56 px right gutter.
 const W = 988;
-const LEFT = 150;
-const RIGHT = 968;
-const LANE = 36;
-const BAR = 30;
-const ROW = 60;
-const THICK = 24;
+const LEFT = 264;
+const RIGHT = 932;
+const CAME_ROW = 40;
+const CAME_THICK = 18;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** A date as written on file, with how much of it is known. Never filled in. */
-interface When {
-  t: number;
-  /** 1: only the year, 2: the month, 3: the day. */
-  known: 1 | 2 | 3;
-}
-// Placed on the day as written: "2024-12-31T20:00:00-08:00" stays on 31 December 2024, whatever the zone or
-// the reader's clock. The written time only orders moments within that day.
-function when(iso: string | null | undefined): When | null {
-  const m = iso ? /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(iso) : null;
-  if (!m) return null;
-  const day = Date.UTC(Number(m[1]), m[2] ? Number(m[2]) - 1 : 0, m[3] ? Number(m[3]) : 1);
-  const clock = m[3] && m[4] ? ((Number(m[4]) * 60 + Number(m[5])) * 60 + Number(m[6] ?? 0)) * 1000 : 0;
-  return { t: day + Math.min(clock, 86_399_000), known: m[3] ? 3 : m[2] ? 2 : 1 };
-}
-/** The first moment after a period written on file: the end of "2020-11" is the start of December 2020. */
-function endOf(iso: string): number | null {
-  const w = when(iso);
-  if (!w) return null;
-  const d = new Date(w.t);
-  const y = d.getUTCFullYear();
-  if (w.known === 1) return Date.UTC(y + 1, 0, 1);
-  if (w.known === 2) return Date.UTC(y, d.getUTCMonth() + 1, 1);
-  return Date.UTC(y, d.getUTCMonth(), d.getUTCDate() + 1);
-}
 const yearOf = (iso: string) => iso.slice(0, 4);
-const longDay = (iso: string) => {
-  const w = when(iso)!;
+
+const shortDate = (iso: string): string => {
+  const w = parseWhen(iso);
+  if (!w) return iso;
+  const d = new Date(w.t);
+  if (w.known === 1) return String(d.getUTCFullYear());
+  if (w.known === 2) return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return `${d.getUTCDate()} ${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+};
+
+const longDay = (iso: string): string => {
+  const w = parseWhen(iso);
+  if (!w) return iso;
   const d = new Date(w.t);
   if (w.known === 1) return String(d.getUTCFullYear());
   if (w.known === 2) return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 };
-const rangeOf = (fact: FactRow) => fact.kind === "certification" ? `earned ${longDay(fact.validFrom!)}; expiry ${fact.validTo ? longDay(fact.validTo) : "not on file"}` : `from ${longDay(fact.validFrom!)}${fact.validTo ? ` to ${longDay(fact.validTo)}` : fact.end === "ongoing" ? ", still going" : "; the end is not on file"}`;
-/** "Title, Employer", as drawn. The title alone when no employer is on file, or when it names the employer itself. */
-function nameOf(fact: FactRow): string {
-  // Whole words only: "Architect" does not name the employer Arc.
-  const words = (text: string) => ` ${text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? ""} `;
-  const said = words(fact.name);
-  const at = fact.kind === "role" ? fact.employers.filter((name) => !said.includes(words(name))) : [];
-  return [fact.name, ...at].join(", ");
-}
+
+const spanLabel = (from: string | null, to: string | null, end?: string | null): string => {
+  if (!from) return "Dates not on file";
+  if (end === "ongoing" || to === "going") return `${shortDate(from)}, still going`;
+  if (!to) return `${shortDate(from)}, end not on file`;
+  if (to === from) return shortDate(from);
+  return `${shortDate(from)} to ${shortDate(to)}`;
+};
+
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const sourceSays = (m: Moment) => (m.source.startsWith("sosia:recording/") ? "a recording" : m.source);
+const ribbonFor = (theme: Theme) => theme.kind !== "role" && theme.kind !== "project" && theme.factKind !== "education" && theme.factKind !== "certification";
+
+function factIdFromLink(link: string): number | null {
+  const m = /^sosia:fact\/(\d+)$/.exec(link.trim());
+  return m ? Number(m[1]) : null;
+}
+
+function factSureState(fact: FactRow | null | undefined): SureState {
+  if (!fact) return "waiting";
+  if (fact.confirmation === "denied") return "youno";
+  if (fact.confirmed || fact.confirmation === "owner_confirmed") return "yes";
+  return "waiting";
+}
+
+function rowToPiece(row: EmployerRow<FactRow>): Piece {
+  const basis = row.employerFact ?? row.datedItems[0] ?? row.roles[0] ?? row.projects[0];
+  return {
+    kind: "job",
+    name: row.name,
+    freelance: row.free,
+    from: row.fromIso,
+    to: row.toIso,
+    roles: row.roles.length,
+    projects: row.projects.length,
+    state: factSureState(basis),
+    sources: Math.max(row.employerFact?.evidence ?? 0, ...row.roles.map((r) => r.evidence), ...row.projects.map((p) => p.evidence), 0),
+    held: Math.max(row.employerFact?.held ?? 0, ...row.roles.map((r) => r.held), 0),
+    lines: row.roles.map((r) => ({
+      state: factSureState(r),
+      sources: r.evidence,
+      held: r.held,
+    })),
+  };
+}
+
+function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
+  const state = factSureState(fact);
+  if (fact.kind === "certification") {
+    return {
+      kind: "certificate",
+      name: fact.name,
+      who: fact.certificate?.issuer ?? fact.employers[0] ?? null,
+      at: fact.validFrom,
+      past: fact.validTo,
+      state,
+      sources: fact.evidence,
+      held: fact.held,
+    };
+  }
+  if (fact.kind === "education") {
+    return {
+      kind: "school",
+      name: fact.name,
+      who: fact.employers[0] ?? null,
+      from: fact.validFrom,
+      to: fact.validTo,
+      at: !fact.validTo ? fact.validFrom : null,
+      state,
+      sources: fact.evidence,
+      held: fact.held,
+    };
+  }
+  if (fact.kind === "project") {
+    return {
+      kind: "project",
+      name: fact.name,
+      job: row?.name ?? fact.employers[0] ?? null,
+      from: fact.validFrom,
+      to: fact.end === "ongoing" ? "going" : fact.validTo ?? null,
+      state,
+      sources: fact.evidence,
+      held: fact.held,
+    };
+  }
+  return {
+    kind: "role",
+    name: fact.name,
+    who: row ? (row.free ? null : row.name) : fact.employers[0] ?? null,
+    freelance: row?.free ?? false,
+    from: fact.validFrom,
+    to: fact.end === "ongoing" ? "going" : fact.validTo ?? null,
+    state,
+    sources: fact.evidence,
+    held: fact.held,
+  };
+}
+
+function setPx(el: HTMLElement | SVGSVGElement | null, box: { left?: number; top?: number; width?: number; height?: number }): void {
+  if (!el) return;
+  if (box.left !== undefined) el.style.left = `${box.left.toFixed(1)}px`;
+  if (box.top !== undefined) el.style.top = `${box.top.toFixed(1)}px`;
+  if (box.width !== undefined) el.style.width = `${box.width.toFixed(1)}px`;
+  if (box.height !== undefined) el.style.height = `${box.height.toFixed(1)}px`;
+}
+
+function setPct(el: HTMLElement | null, leftPct: number, widthPct?: number): void {
+  if (!el) return;
+  el.style.left = `${leftPct.toFixed(2)}%`;
+  if (widthPct !== undefined) el.style.width = `${Math.max(0.6, widthPct).toFixed(2)}%`;
+}
 
 interface Period {
   label: string;
@@ -94,11 +206,10 @@ interface Window {
   periods: Period[];
   start: number;
   end: number;
-  /** A moment must be known at least this well to stand in one of its periods. */
   needs: 1 | 2 | 3;
 }
 
-function windowOf(scale: Scale, focus: number, first: number, last: number): Window {
+function windowOf(scale: TimelineScale, focus: number, first: number, last: number): Window {
   const f = new Date(focus);
   if (scale === "years") {
     const periods: Period[] = [];
@@ -116,47 +227,21 @@ function windowOf(scale: Scale, focus: number, first: number, last: number): Win
   return { label: `${MONTHS[mo]} ${y}`, periods, start: periods[0]!.start, end: periods.at(-1)!.end, needs: 3 };
 }
 
-/** A period's full name: "2023", "March 2023", "12 March 2023". */
-const periodName = (scale: Scale, win: Window, i: number) =>
+const periodName = (scale: TimelineScale, win: Window, i: number) =>
   scale === "years" ? win.periods[i]!.label : scale === "months" ? `${MONTHS[i]} ${win.label}` : `${win.periods[i]!.label} ${win.label}`;
 
-/** Moves the window one step earlier or later. */
-function step(scale: Scale, focus: number, by: number): number {
+function stepFocus(scale: TimelineScale, focus: number, by: number): number {
   const f = new Date(focus);
-  return scale === "months" ? Date.UTC(f.getUTCFullYear() + by, 0, 1) : Date.UTC(f.getUTCFullYear(), f.getUTCMonth() + by, 1);
+  return scale === "months" ? Date.UTC(f.getUTCFullYear() + by, f.getUTCMonth(), 1) : Date.UTC(f.getUTCFullYear(), f.getUTCMonth() + by, 1);
 }
 
-interface Bar {
-  fact: FactRow;
-  start: number;
-  /** Null when it still goes on, or when the end is not on file: the bar runs to the edge and says which. */
-  end: number | null;
-  lane: number;
+function buildTimelineHash(at: string | null, open: string | null): string {
+  const params = new URLSearchParams();
+  if (at) params.set("at", at);
+  if (open) params.set("open", open);
+  const qs = params.toString();
+  return qs ? `#/timeline?${qs}` : "#/timeline";
 }
-
-/** No end on file. A bar the source calls current has a plain edge instead. */
-const openEnd = (bar: Bar) => bar.end === null && bar.fact.end !== "ongoing";
-
-function barsOf(did: FactRow[]): { bars: Bar[]; undated: FactRow[] } {
-  const undated: FactRow[] = [];
-  const dated: Array<Omit<Bar, "lane">> = [];
-  for (const fact of did) {
-    const start = when(fact.validFrom);
-    if (!start) undated.push(fact);
-    else dated.push({ fact, start: start.t, end: fact.kind === "certification" ? start.t + 1 : fact.validTo ? endOf(fact.validTo) : null });
-  }
-  dated.sort((a, b) => a.start - b.start);
-  const lanes: number[] = [];
-  const bars = dated.map((bar) => {
-    let lane = lanes.findIndex((free) => free <= bar.start);
-    if (lane === -1) lane = lanes.length;
-    lanes[lane] = bar.fact.kind === "certification" ? Infinity : bar.end ?? Infinity;
-    return { ...bar, lane };
-  });
-  return { bars, undated };
-}
-
-const ribbonFor = (theme: Theme) => theme.kind !== "role" && theme.kind !== "project" && theme.factKind !== "education" && theme.factKind !== "certification";
 
 function useWide(): boolean {
   const query = "(min-width: 1100px)";
@@ -185,16 +270,44 @@ interface OpenSource {
   suggestion?: number | null;
 }
 
-export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionEnded: () => void }) {
+interface StackEntry {
+  link: string;
+  title?: string;
+}
+
+interface OpenedPageState {
+  link: string;
+  state: "opening" | "ready" | "failed";
+  data?: FactOpened;
+  error?: string;
+}
+
+interface PageAnchor {
+  rowKey: string | null;
+  triggerId: string | null;
+  opener: HTMLElement | null;
+}
+
+export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: string | null; open?: string | null; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [spansLoaded, setSpansLoaded] = useState<SpansLoaded>({ state: "loading" });
   const [shown, setShown] = useState<string[]>([]);
-  const [scale, setScale] = useState<Scale>("years");
+  const [scale, setScale] = useState<TimelineScale>("years");
   const [zoom, setZoom] = useState<"" | "mo-closer" | "mo-further">("");
   const [focus, setFocus] = useState<number | null>(null);
   const [theme, setTheme] = useState<string | null>(null);
   const [picked, setPicked] = useState<Pick | null>(null);
-  const [open, setOpen] = useState<OpenSource | null>(null);
+  const [openSourceState, setOpenSourceState] = useState<OpenSource | null>(null);
+
+  // Opened job/piece Page state (one Page at a time, directly under its employer row).
+  const [pageStack, setPageStack] = useState<StackEntry[]>([]);
+  const [pageAnchor, setPageAnchor] = useState<PageAnchor | null>(null);
+  const [pageState, setPageState] = useState<OpenedPageState | null>(null);
+  const [pageFocusLink, setPageFocusLink] = useState<string | null>(null);
+  const openedCache = useRef<Map<string, FactOpened>>(new Map());
+  const pageReqSeq = useRef(0);
+  const lastHashWritten = useRef<string | null>(null);
+
   const opener = useRef<HTMLElement | null>(null);
   const openerId = useRef<string | null>(null);
   const openerFallback = useRef<HTMLElement | null>(null);
@@ -206,6 +319,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     return () => {
       mounted.current = false;
       loadSeq.current += 1;
+      pageReqSeq.current += 1;
     };
   }, []);
 
@@ -215,7 +329,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
       let hasPaper = false;
       if (data.rows.length === 0 && data.undrawn === 0 && data.held === 0) {
         try {
-          const added = await get<Page<{ kind: string }>>("/api/added", { limit: 20 });
+          const added = await get<ApiPage<{ kind: string }>>("/api/added", { limit: 20 });
           hasPaper = added.items.some((item) => item.kind === "document");
         } catch {
           hasPaper = false;
@@ -243,9 +357,9 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     return (t: Theme) => links.has(t.link) || names.has(t.name.toLowerCase());
   }, []);
 
-  useEffect(() => {
+  const loadAll = useCallback(async () => {
     const seq = ++loadSeq.current;
-    (async () => {
+    try {
       const { twin } = await getStatus();
       if (!mounted.current || loadSeq.current !== seq) return;
       if (!twin) return setLoaded({ state: "none" });
@@ -253,29 +367,41 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
         const items: FactRow[] = [];
         let after: string | undefined;
         do {
-          const page: Page<FactRow> = await get<Page<FactRow>>("/api/facts", { kind, limit: 200, after });
+          const page: ApiPage<FactRow> = await get<ApiPage<FactRow>>("/api/facts", { kind, limit: 200, after });
           items.push(...page.items);
           after = page.next ?? undefined;
         } while (after);
         return items;
       };
-      const [themes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID.map(all)]);
+      const [themes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID_KINDS.map(all)]);
       if (!mounted.current || loadSeq.current !== seq) return;
       const isTied = tiedCheck(spansRes);
       setSpansLoaded(spansRes);
-      setShown(themes.filter((t) => ribbonFor(t) && !isTied(t)).slice(0, SHOWN).map((t) => t.link));
+      setShown((current) => {
+        const kept = current.filter((link) => {
+          const found = themes.find((t) => t.link === link);
+          return found ? ribbonFor(found) && !isTied(found) : false;
+        });
+        if (kept.length >= SHOWN) return kept;
+        const more = themes
+          .filter((t) => ribbonFor(t) && !isTied(t) && !kept.includes(t.link))
+          .slice(0, SHOWN - kept.length)
+          .map((t) => t.link);
+        return [...kept, ...more];
+      });
       setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !f.withdrawn) });
-    })().catch((error: unknown) => {
+    } catch (error: unknown) {
       if (!mounted.current || loadSeq.current !== seq) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
       if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none" });
       setLoaded({ state: "failed", why: whyNotOpen(error) });
-    });
-    return () => {
-      if (loadSeq.current === seq) loadSeq.current += 1;
-    };
+    }
   }, [fetchSpans, onSessionEnded, tiedCheck]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
 
   const retrySpans = useCallback(async (): Promise<boolean> => {
     const seq = ++loadSeq.current;
@@ -290,7 +416,10 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
           return found ? !isTied(found) : false;
         });
         if (kept.length >= SHOWN) return kept;
-        const more = loaded.themes.filter((t) => ribbonFor(t) && !isTied(t) && !kept.includes(t.link)).slice(0, SHOWN - kept.length).map((t) => t.link);
+        const more = loaded.themes
+          .filter((t) => ribbonFor(t) && !isTied(t) && !kept.includes(t.link))
+          .slice(0, SHOWN - kept.length)
+          .map((t) => t.link);
         return [...kept, ...more];
       });
     }
@@ -300,7 +429,171 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
   const themes = loaded.state === "ready" ? loaded.themes : [];
   const isTied = useMemo(() => tiedCheck(spansLoaded), [spansLoaded, tiedCheck]);
 
-  // A claim's link: pick its moment, and show its theme if it was not among the five.
+  const writeHash = useCallback(
+    (nextOpen: string | null) => {
+      const next = buildTimelineHash(at, nextOpen);
+      if (window.location.hash !== next) {
+        lastHashWritten.current = next;
+        window.location.hash = next;
+      }
+    },
+    [at],
+  );
+
+  const loadOpenedPage = useCallback(
+    async (link: string, force = false) => {
+      const seq = ++pageReqSeq.current;
+      if (!force) {
+        const cached = openedCache.current.get(link);
+        if (cached) {
+          setPageState({ link, state: "ready", data: cached });
+          return;
+        }
+      }
+      const factId = factIdFromLink(link);
+      if (factId === null) {
+        setPageState({ link, state: "failed", error: "Sosia could not find this piece on file. Nothing was changed." });
+        return;
+      }
+      setPageState({ link, state: "opening" });
+      try {
+        const data = await getOpened(factId);
+        if (!mounted.current || pageReqSeq.current !== seq) return;
+        openedCache.current.set(link, data);
+        setPageState({ link, state: "ready", data });
+      } catch (error: unknown) {
+        if (!mounted.current || pageReqSeq.current !== seq) return;
+        if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+        const msg =
+          error instanceof ApiError && error.status === 404
+            ? "Sosia could not find this piece on file. Nothing was changed."
+            : "Sosia could not open this page just now. Nothing was changed.";
+        setPageState({ link, state: "failed", error: msg });
+      }
+    },
+    [onSessionEnded],
+  );
+
+  // Sync from URL prop (`openProp` from App.tsx) and browser Back/Forward (`hashchange`).
+  const syncFromOpenLink = useCallback(
+    (targetLink: string | null) => {
+      if (!targetLink) {
+        setPageStack([]);
+        setPageAnchor(null);
+        setPageState(null);
+        setPageFocusLink(null);
+        return;
+      }
+      setPageStack((prev) => {
+        const idx = prev.findIndex((e) => e.link === targetLink);
+        if (idx >= 0) {
+          const popped = prev[idx + 1];
+          setPageFocusLink(popped?.link ?? null);
+          return prev.slice(0, idx + 1);
+        }
+        setPageFocusLink(null);
+        return [{ link: targetLink }];
+      });
+      void loadOpenedPage(targetLink);
+    },
+    [loadOpenedPage],
+  );
+
+  // Initial / prop-driven #/timeline?open=<link>
+  useEffect(() => {
+    const initial = openProp ?? (readRoute(window.location.hash).screen === "timeline" ? (readRoute(window.location.hash) as { open?: string | null }).open ?? null : null);
+    if (!initial) return;
+    if (pageStack.at(-1)?.link === initial) return;
+    syncFromOpenLink(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openProp]);
+
+  // Browser Back / Forward while on Timeline.
+  useEffect(() => {
+    const onHash = () => {
+      if (lastHashWritten.current === window.location.hash) {
+        lastHashWritten.current = null;
+        return;
+      }
+      const route = readRoute(window.location.hash);
+      if (route.screen !== "timeline") return;
+      syncFromOpenLink(route.open);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [syncFromOpenLink]);
+
+  const openJobPage = useCallback(
+    (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => {
+      const currentTop = pageStack.at(-1)?.link;
+      if (currentTop === req.link && pageAnchor?.rowKey === req.rowKey) {
+        // Pressing the already-open row/bar toggles it closed and restores focus.
+        setPageStack([]);
+        setPageAnchor(null);
+        setPageState(null);
+        setPageFocusLink(null);
+        writeHash(null);
+        if (req.opener?.isConnected) focusQuietly(req.opener);
+        return;
+      }
+      setPageFocusLink(null);
+      setPageAnchor({ rowKey: req.rowKey, triggerId: req.triggerId, opener: req.opener });
+      setPageStack([{ link: req.link, title: req.title }]);
+      writeHash(req.link);
+      void loadOpenedPage(req.link);
+    },
+    [loadOpenedPage, pageAnchor?.rowKey, pageStack, writeHash],
+  );
+
+  const followPageLink = useCallback(
+    (nextLink: string) => {
+      setPageFocusLink(null);
+      setPageStack((prev) => {
+        const top = prev.at(-1);
+        const topTitle = pageState?.state === "ready" && pageState.data ? pageState.data.fact.name ?? undefined : top?.title;
+        const updated = prev.length > 0 ? [...prev.slice(0, -1), { ...top!, title: topTitle }] : [];
+        return [...updated, { link: nextLink }];
+      });
+      writeHash(nextLink);
+      void loadOpenedPage(nextLink);
+    },
+    [loadOpenedPage, pageState, writeHash],
+  );
+
+  const backPage = useCallback(() => {
+    setPageStack((prev) => {
+      if (prev.length <= 1) return prev;
+      const popped = prev.at(-1)!;
+      const next = prev.slice(0, -1);
+      const target = next.at(-1)!;
+      setPageFocusLink(popped.link);
+      writeHash(target.link);
+      void loadOpenedPage(target.link);
+      return next;
+    });
+  }, [loadOpenedPage, writeHash]);
+
+  const closePage = useCallback(() => {
+    const returnEl =
+      pageAnchor?.opener?.isConnected
+        ? pageAnchor.opener
+        : pageAnchor?.triggerId
+          ? document.querySelector<HTMLElement>(`[data-explain="${CSS.escape(pageAnchor.triggerId)}"]`)
+          : null;
+    setPageStack([]);
+    setPageAnchor(null);
+    setPageState(null);
+    setPageFocusLink(null);
+    writeHash(null);
+    if (returnEl) focusQuietly(returnEl);
+  }, [pageAnchor, writeHash]);
+
+  const retryPage = useCallback(() => {
+    const top = pageStack.at(-1)?.link;
+    if (top) void loadOpenedPage(top, true);
+  }, [loadOpenedPage, pageStack]);
+
+  // A claim's link (?at=<link>): pick its moment, and show its theme if it was not among the five.
   useEffect(() => {
     if (!at || loaded.state !== "ready") return;
     const owner = loaded.themes.find((t) => t.moments.some((m) => m.link === at));
@@ -309,23 +602,34 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     setTheme(owner.link);
     setPicked({ theme: owner.link, link: at });
     const date = owner.moments.find((m) => m.link === at)?.date;
-    if (date) setFocus(when(date)!.t);
+    if (date) {
+      const parsed = parseWhen(date);
+      if (parsed) setFocus(parsed.t);
+    }
   }, [at, loaded]);
 
   const pick = useCallback((p: Pick, date: string | null) => {
     setPicked(p);
     setTheme(p.theme);
-    if (date) setFocus(when(date)!.t);
+    if (date) {
+      const parsed = parseWhen(date);
+      if (parsed) setFocus(parsed.t);
+    }
   }, []);
 
-  const rescale = (next: Scale) => {
-    if (next === scale) return;
-    setZoom(DEPTH[next] > DEPTH[scale] ? "mo-closer" : "mo-further");
-    setScale(next);
-  };
+  const rescale = useCallback(
+    (next: TimelineScale, currentFocus: number) => {
+      const nextFocus = focusForScale(scale, next, currentFocus);
+      if (nextFocus === null) return; // Re-pressing the active scale changes nothing.
+      setFocus(nextFocus);
+      setZoom(DEPTH[next] > DEPTH[scale] ? "mo-closer" : "mo-further");
+      setScale(next);
+    },
+    [scale],
+  );
 
-  const close = useCallback(() => {
-    setOpen(null);
+  const closeSource = useCallback(() => {
+    setOpenSourceState(null);
     const el = opener.current?.isConnected
       ? opener.current
       : openerId.current
@@ -340,65 +644,34 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     openerId.current = null;
     openerFallback.current = null;
   }, []);
+
   const closeBar = useCallback((returnTo?: HTMLElement | null) => {
-    setOpen(null);
+    setOpenSourceState(null);
     opener.current = null;
     openerId.current = null;
     openerFallback.current = null;
     if (returnTo?.isConnected) returnTo.focus();
   }, []);
-  const openSource = (link: string, from: HTMLElement) => {
+
+  const openSource = useCallback((link: string, from: HTMLElement) => {
     opener.current = from;
     openerId.current = null;
     const trayPanel = from.closest<HTMLElement>("[id^='tray-']");
-    openerFallback.current = trayPanel?.previousElementSibling?.querySelector<HTMLElement>("button") ?? (from.closest(".off") ? document.getElementById("off-h") : null);
-    setOpen({ link, id: null, fromBar: false });
-  };
-  const openBar = (req: OpenBarRequest) => {
+    openerFallback.current =
+      trayPanel?.previousElementSibling?.querySelector<HTMLElement>("button") ??
+      (from.closest(".off") ? document.getElementById("off-h") : null);
+    setOpenSourceState({ link, id: null, fromBar: false });
+  }, []);
+
+  const openBar = useCallback((req: OpenBarRequest) => {
     opener.current = req.opener;
     openerId.current = req.id;
     openerFallback.current = null;
-    setOpen({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar, suggestion: req.suggestion });
-  };
-
-  const refreshTimeline = useCallback(async () => {
-    const seq = ++loadSeq.current;
-    try {
-      const { twin } = await getStatus();
-      if (!mounted.current || loadSeq.current !== seq) return;
-      if (!twin) return setLoaded({ state: "none" });
-      const all = async (kind: string) => {
-        const items: FactRow[] = [];
-        let after: string | undefined;
-        do {
-          const page: Page<FactRow> = await get<Page<FactRow>>("/api/facts", { kind, limit: 200, after });
-          items.push(...page.items);
-          after = page.next ?? undefined;
-        } while (after);
-        return items;
-      };
-      const [themes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID.map(all)]);
-      if (!mounted.current || loadSeq.current !== seq) return;
-      const isTied = tiedCheck(spansRes);
-      setSpansLoaded(spansRes);
-      setShown((current) => {
-        const kept = current.filter((link) => {
-          const found = themes.find((t) => t.link === link);
-          return found ? ribbonFor(found) && !isTied(found) : false;
-        });
-        if (kept.length >= SHOWN) return kept;
-        const more = themes.filter((t) => ribbonFor(t) && !isTied(t) && !kept.includes(t.link)).slice(0, SHOWN - kept.length).map((t) => t.link);
-        return [...kept, ...more];
-      });
-      setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !f.withdrawn) });
-    } catch (error: unknown) {
-      if (!mounted.current || loadSeq.current !== seq) return;
-      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-      setSpansLoaded({ state: "error" });
-    }
-  }, [fetchSpans, onSessionEnded, tiedCheck]);
+    setOpenSourceState({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar, suggestion: req.suggestion });
+  }, []);
 
   const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
+
   return (
     <>
       <h1>Your life, and what keeps coming back</h1>
@@ -406,9 +679,15 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
       {loaded.state === "none" && <State kind="no_twin" />}
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "failed" && (
-        <p role="alert" className="mo-appear">
-          {loaded.why}
-        </p>
+        <div className="tl-error mo-appear" role="alert">
+          <p>{loaded.why}</p>
+          {!/nothing was changed/i.test(loaded.why) && <p>Nothing was changed.</p>}
+          <p>
+            <button type="button" className="btn mo-press" onClick={() => void loadAll()}>
+              Try again
+            </button>
+          </p>
+        </div>
       )}
       {loaded.state === "ready" && (
         <div className="timeline mo-appear">
@@ -419,8 +698,17 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
             spansLoaded={spansLoaded}
             isTied={isTied}
             mirror={mirror}
-            openId={open?.id ?? null}
-            openLink={open?.link ?? null}
+            openId={openSourceState?.id ?? null}
+            openLink={openSourceState?.link ?? null}
+            pageStack={pageStack}
+            pageAnchor={pageAnchor}
+            pageState={pageState}
+            pageFocusLink={pageFocusLink}
+            onOpenJobPage={openJobPage}
+            onFollowPage={followPageLink}
+            onBackPage={backPage}
+            onClosePage={closePage}
+            onRetryPage={retryPage}
             shown={shown}
             scale={scale}
             zoom={zoom}
@@ -440,17 +728,17 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
           />
         </div>
       )}
-      {open && (
+      {openSourceState && (
         <SourcePanel
-          link={open.link}
-          about={open.about}
-          canAnswer={open.about ? !mirror : undefined}
-          fromBar={open.fromBar}
-          suggestion={open.suggestion}
+          link={openSourceState.link}
+          about={openSourceState.about}
+          canAnswer={openSourceState.about ? !mirror : undefined}
+          fromBar={openSourceState.fromBar}
+          suggestion={openSourceState.suggestion}
           mirror={mirror}
-          onChanged={() => void refreshTimeline()}
-          onForgotten={() => void refreshTimeline()}
-          onClose={close}
+          onChanged={() => void loadAll()}
+          onForgotten={() => void loadAll()}
+          onClose={closeSource}
           onSessionEnded={onSessionEnded}
         />
       )}
@@ -466,13 +754,22 @@ interface DrawnProps {
   mirror: boolean;
   openId: string | null;
   openLink: string | null;
+  pageStack: StackEntry[];
+  pageAnchor: PageAnchor | null;
+  pageState: OpenedPageState | null;
+  pageFocusLink: string | null;
+  onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
+  onFollowPage: (link: string) => void;
+  onBackPage: () => void;
+  onClosePage: () => void;
+  onRetryPage: () => void;
   shown: string[];
-  scale: Scale;
+  scale: TimelineScale;
   zoom: "" | "mo-closer" | "mo-further";
   focus: number | null;
   theme: string | null;
   picked: Pick | null;
-  onScale: (scale: Scale) => void;
+  onScale: (scale: TimelineScale, currentFocus: number) => void;
   onFocus: (t: number) => void;
   onTheme: (link: string) => void;
   onPick: (p: Pick, date: string | null) => void;
@@ -485,57 +782,169 @@ interface DrawnProps {
 }
 
 function Drawn(props: DrawnProps) {
-  const { themes, did, spansLoaded, isTied, mirror, openId, openLink, shown, scale, zoom, focus, theme, picked, onScale, onFocus, onTheme, onPick, onShow, onOpen, onOpenBar, onCloseBar, onRetrySpans, onSessionEnded } = props;
+  const {
+    themes,
+    did,
+    spansLoaded,
+    isTied,
+    mirror,
+    openId,
+    openLink,
+    pageStack,
+    pageAnchor,
+    pageState,
+    pageFocusLink,
+    onOpenJobPage,
+    onFollowPage,
+    onBackPage,
+    onClosePage,
+    onRetryPage,
+    shown,
+    scale,
+    zoom,
+    focus,
+    theme,
+    picked,
+    onScale,
+    onFocus,
+    onTheme,
+    onPick,
+    onShow,
+    onOpen,
+    onOpenBar,
+    onCloseBar,
+    onRetrySpans,
+    onSessionEnded,
+  } = props;
+
   const ribbons = useMemo(() => shown.map((link) => themes.find((t) => t.link === link)).filter((t): t is Theme => t !== undefined), [shown, themes]);
   const repoLinks = useMemo(
-    () => new Set(spansLoaded.state === "ready" ? spansLoaded.data.trays.projectsFromRepositories.map((r) => r.link) : []),
+    () => new Set(spansLoaded.state === "ready" ? (spansLoaded.data.trays?.projectsFromRepositories ?? []).map((r) => r.link) : []),
     [spansLoaded],
   );
-  const { bars } = useMemo(() => barsOf(did.filter((f) => !repoLinks.has(f.link))), [did, repoLinks]);
 
-  // The years run from the first dated thing to the last one on file. A bar whose end is not on file adds no year.
+  const grouped: EmployerRowsResult<FactRow> = useMemo(() => employerRows(did, { excludeLinks: repoLinks }), [did, repoLinks]);
+  const datedRows = useMemo(() => grouped.rows.filter((r) => r.datedItems.length > 0), [grouped.rows]);
+
+  // Years span from the earliest dated thing to the latest (plus today if anything is ongoing).
+  const nowMs = useMemo(() => Date.now(), []);
+  const nowYear = useMemo(() => new Date(nowMs).getUTCFullYear(), [nowMs]);
+
   const span = useMemo(() => {
     const years: number[] = [];
-    for (const bar of bars) {
-      years.push(new Date(bar.start).getUTCFullYear());
-      if (bar.end !== null) years.push(new Date(bar.end - 1).getUTCFullYear());
+    for (const row of datedRows) {
+      for (const item of row.datedItems) {
+        const s = parseWhen(item.validFrom);
+        if (s) years.push(new Date(s.t).getUTCFullYear());
+        if (item.end === "ongoing") years.push(nowYear);
+        else if (item.validTo) {
+          const e = parseEnd(item.validTo);
+          if (e) years.push(new Date(e - 1).getUTCFullYear());
+        }
+      }
+    }
+    for (const item of grouped.learned) {
+      const s = parseWhen(item.validFrom);
+      if (s) years.push(new Date(s.t).getUTCFullYear());
+      if (item.kind === "education" && item.validTo) {
+        const e = parseEnd(item.validTo);
+        if (e) years.push(new Date(e - 1).getUTCFullYear());
+      }
     }
     for (const t of themes) for (const m of t.moments) if (m.date) years.push(Number(yearOf(m.date)));
     if (spansLoaded.state === "ready") {
       for (const row of spansLoaded.data.rows) {
         for (const s of row.spans) {
           if (s.from) years.push(Number(yearOf(s.from)));
-          if (s.to && s.end === "known") years.push(Number(yearOf(s.to)));
+          if (s.end === "ongoing") years.push(nowYear);
+          else if (s.to && s.end === "known") years.push(Number(yearOf(s.to)));
         }
       }
     }
     return years.length ? { first: Math.min(...years), last: Math.max(...years) } : null;
-  }, [bars, themes, spansLoaded]);
+  }, [datedRows, grouped.learned, themes, spansLoaded, nowYear]);
 
-  const latest = useMemo(() => {
-    const dates = ribbons.flatMap((t) => t.moments.flatMap((m) => (m.date ? [when(m.date)!.t] : [])));
-    return dates.length ? Math.max(...dates) : span ? Date.UTC(span.last, 0, 1) : 0;
-  }, [ribbons, span]);
-
+  const defaultFocus = useMemo(() => (span ? centerFocusForYears(span.first, span.last) : 0), [span]);
+  const effectiveFocus = focus ?? defaultFocus;
   const workKinds = useMemo(() => new Map(did.map((f) => [f.link, f.kind])), [did]);
+
+  // Resolve which row hosts the opened Page (for both clicks and direct #/timeline?open=<link> loads).
+  const activePageLink = pageStack.at(-1)?.link ?? null;
+  const anchorLink = pageStack[0]?.link ?? null;
+  const resolvedPageRowKey = useMemo(() => {
+    if (!anchorLink) return null;
+    if (pageAnchor?.rowKey) return pageAnchor.rowKey;
+    return findRowForOpenLink(grouped, anchorLink, pageState?.data?.groups);
+  }, [anchorLink, grouped, pageAnchor?.rowKey, pageState?.data?.groups]);
+
+  const summary = useMemo(() => timelineSummary(grouped, span), [grouped, span]);
+
+  const backEntry = pageStack.length > 1 ? pageStack.at(-2) : undefined;
+  const backLabel = backEntry?.title ? `Back to ${backEntry.title}` : "Back";
+
+  // Escape closes one layer at a time even when focus is outside Page:
+  // Explain (window capture) -> SourcePanel (.source) -> Page (unfolded source / Back / Close).
+  useEffect(() => {
+    if (!activePageLink) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (openId !== null || document.querySelector(".source")) return;
+      if (e.target instanceof Element && e.target.closest("section.off")) return;
+      e.preventDefault();
+      if (pageStack.length > 1) onBackPage();
+      else onClosePage();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [activePageLink, openId, pageStack.length, onBackPage, onClosePage]);
+
+  const renderOpenedPage = (narrow: boolean) => {
+    if (!activePageLink || !pageState) return null;
+    return (
+      <Page
+        id="tl-opened-page"
+        opened={pageState.data ?? null}
+        state={pageState.state}
+        errorMessage={pageState.error}
+        headTitle={pageStack.at(-1)?.title}
+        narrow={narrow}
+        mirror={mirror}
+        canAnswer={!mirror}
+        focusLink={pageFocusLink}
+        backLabel={backLabel}
+        onBack={pageStack.length > 1 ? onBackPage : undefined}
+        onClose={onClosePage}
+        onOpen={onFollowPage}
+        onRetry={onRetryPage}
+        onOpenSource={onOpen}
+      />
+    );
+  };
 
   return (
     <>
+      <p className="tl-say">{summary}</p>
       {span ? (
         <Chart
+          grouped={grouped}
+          datedRows={datedRows}
           ribbons={ribbons}
-          bars={bars}
           workKinds={workKinds}
           spansLoaded={spansLoaded}
           mirror={mirror}
           openId={openId}
-          win={windowOf(scale, focus ?? latest, span.first, span.last)}
+          activePageLink={activePageLink}
+          resolvedPageRowKey={resolvedPageRowKey}
+          renderOpenedPage={renderOpenedPage}
+          onOpenJobPage={onOpenJobPage}
+          win={windowOf(scale, effectiveFocus, span.first, span.last)}
           scale={scale}
           zoom={zoom}
+          nowMs={nowMs}
           theme={theme}
           picked={picked}
-          onScale={onScale}
-          onStep={(by) => onFocus(step(scale, focus ?? latest, by))}
+          onScale={(next) => onScale(next, effectiveFocus)}
+          onStep={(by) => onFocus(stepFocus(scale, effectiveFocus, by))}
           onTheme={onTheme}
           onPick={onPick}
           onOpenBar={onOpenBar}
@@ -545,6 +954,7 @@ function Drawn(props: DrawnProps) {
         />
       ) : (
         <>
+          {activePageLink && pageState && <div className="tl-page-solo">{renderOpenedPage(false)}</div>}
           <YearsOfUse
             loaded={spansLoaded}
             workKinds={workKinds}
@@ -557,7 +967,6 @@ function Drawn(props: DrawnProps) {
             onRetry={onRetrySpans}
             onSessionEnded={onSessionEnded}
           />
-          <p>Nothing on file has a date yet, so there are no years to show. That does not mean nothing happened.</p>
         </>
       )}
       <div className="tl-below">
@@ -571,18 +980,24 @@ function Drawn(props: DrawnProps) {
 }
 
 interface ChartProps {
+  grouped: EmployerRowsResult<FactRow>;
+  datedRows: EmployerRow<FactRow>[];
   ribbons: Theme[];
-  bars: Bar[];
   workKinds: ReadonlyMap<string, FactRow["kind"]>;
   spansLoaded: SpansLoaded;
   mirror: boolean;
   openId: string | null;
+  activePageLink: string | null;
+  resolvedPageRowKey: string | null;
+  renderOpenedPage: (narrow: boolean) => React.ReactNode;
+  onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
   win: Window;
-  scale: Scale;
+  scale: TimelineScale;
   zoom: "" | "mo-closer" | "mo-further";
+  nowMs: number;
   theme: string | null;
   picked: Pick | null;
-  onScale: (scale: Scale) => void;
+  onScale: (scale: TimelineScale) => void;
   onStep: (by: number) => void;
   onTheme: (link: string) => void;
   onPick: (p: Pick, date: string | null) => void;
@@ -592,58 +1007,384 @@ interface ChartProps {
   onSessionEnded: () => void;
 }
 
-function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, scale, zoom, theme, picked, onScale, onStep, onTheme, onPick, onOpenBar, onCloseBar, onRetrySpans, onSessionEnded }: ChartProps) {
+function BarOngoingTip({ from, to, offset }: { from: number; to: number; offset: number }) {
+  const w = Math.max(18, to - from);
+  const p = (w - 11).toFixed(1);
+  const q = (w - 1).toFixed(1);
+  return (
+    <svg
+      className="tl-bar-tip"
+      width={w.toFixed(1)}
+      height={BAR_HEIGHT_PX}
+      viewBox={`0 0 ${w.toFixed(1)} ${BAR_HEIGHT_PX}`}
+      aria-hidden="true"
+      focusable="false"
+      ref={(el) => setPx(el, { left: from - offset })}
+    >
+      <path d={`M4 .75H${p}L${q} 12L${p} 23.25H4Q.75 23.25 .75 20V4Q.75 .75 4 .75Z`} />
+    </svg>
+  );
+}
+
+function Chart(props: ChartProps) {
+  const {
+    grouped,
+    datedRows,
+    ribbons,
+    workKinds,
+    spansLoaded,
+    mirror,
+    openId,
+    activePageLink,
+    resolvedPageRowKey,
+    renderOpenedPage,
+    onOpenJobPage,
+    win,
+    scale,
+    zoom,
+    nowMs,
+    theme,
+    picked,
+    onScale,
+    onStep,
+    onTheme,
+    onPick,
+    onOpenBar,
+    onCloseBar,
+    onRetrySpans,
+    onSessionEnded,
+  } = props;
+
+  const wide = useWide();
+  const [chosen, setChosen] = useState<"chart" | "list">("chart");
+  // Under 1100 px, list is what there is — no chart toggle and no hover box.
+  const view: "chart" | "list" = wide ? chosen : "list";
+
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const axisRef = useRef<HTMLDivElement>(null);
+  const plotSampleRef = useRef<HTMLDivElement>(null);
   const stretch = useRef<SVGGElement>(null);
   const svg = useRef<SVGSVGElement>(null);
-  // A phone gets the same years as a list, newest first, as the map does; the chart is one press away.
-  const phone = usePhone();
-  const wide = useWide();
-  const [chosen, setChosen] = useState<"chart" | "list" | null>(null);
-  const view = chosen ?? (phone ? "list" : "chart");
-  const x = (t: number) => LEFT + ((Math.min(Math.max(t, win.start), win.end) - win.start) / (win.end - win.start)) * (RIGHT - LEFT);
+
+  const [plotWidth, setPlotWidth] = useState(820);
+  const [rem, setRem] = useState(16);
+  const yuPiecesRef = useRef<ReadonlyMap<string, { piece: Piece; via?: string; work?: number; viaName?: string }>>(new Map());
+  const handleYuPiecesChange = useCallback(
+    (map: ReadonlyMap<string, { piece: Piece; via?: string; work?: number; viaName?: string }>) => {
+      yuPiecesRef.current = map;
+    },
+    [],
+  );
+
+  // Measure plot width & root font size for exact bar alignment and 200% text stacking.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const fs = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setRem(fs);
+      const sample = plotSampleRef.current ?? surfaceRef.current?.querySelector<HTMLElement>(".tl-plot-measure");
+      if (sample && sample.clientWidth > 0) {
+        setPlotWidth(sample.clientWidth);
+      } else if (surfaceRef.current && surfaceRef.current.clientWidth > 0) {
+        setPlotWidth(Math.max(240, surfaceRef.current.clientWidth - 264 - 56));
+      }
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (ro && surfaceRef.current) ro.observe(surfaceRef.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [view, datedRows.length, grouped.learned.length]);
+
+  const spanMs = Math.max(1, win.end - win.start);
+  const xSvg = (t: number) => LEFT + ((Math.min(Math.max(t, win.start), win.end) - win.start) / spanMs) * (RIGHT - LEFT);
   const inWin = (t: number) => t >= win.start && t < win.end;
 
-  const seen = bars.filter((b) => b.start < win.end && (b.end === null || b.end > win.start) && (b.fact.kind !== "certification" || when(b.fact.validFrom)!.known >= win.needs));
-  const lanes = seen.length ? Math.max(...seen.map((b) => b.lane)) + 1 : 0;
-  const barsTop = 60;
-  const splitChart = wide && view === "chart";
-  const cameRow = splitChart ? 40 : ROW;
-  const cameThick = splitChart ? 18 : THICK;
-  const topHeight = barsTop + Math.max(lanes, 1) * LANE + 6;
-  const cameTop = splitChart ? 18 : barsTop + Math.max(lanes, 1) * LANE + 20;
-  const ribbonsTop = splitChart ? cameTop + 10 : cameTop + 16;
-  const bottomHeight = ribbonsTop + Math.max(ribbons.length, 1) * cameRow + 8;
-  const height = bottomHeight;
+  // Compute row bar layouts (pure functions from timeline-rows.ts).
+  const rowLayouts = useMemo(
+    () =>
+      datedRows.map((row) => ({
+        row,
+        layout: layoutRowBars(row.datedItems, win, plotWidth, nowMs),
+      })),
+    [datedRows, win, plotWidth, nowMs],
+  );
 
-  // Moments per period, the only thing a ribbon's thickness says.
-  const counts = ribbons.map((t) =>
-    win.periods.map((p) => t.moments.filter((m) => m.date !== null && when(m.date)!.known >= win.needs && when(m.date)!.t >= p.start && when(m.date)!.t < p.end).length),
+  const learnedLayout = useMemo(() => layoutRowBars(grouped.learned, win, plotWidth, nowMs), [grouped.learned, win, plotWidth, nowMs]);
+
+  // Moments per period for "What came up" ribbons.
+  const counts = useMemo(
+    () =>
+      ribbons.map((t) =>
+        win.periods.map(
+          (p) =>
+            t.moments.filter((m) => m.date !== null && (parseWhen(m.date)?.known ?? 0) >= win.needs && parseWhen(m.date)!.t >= p.start && parseWhen(m.date)!.t < p.end).length,
+        ),
+      ),
+    [ribbons, win],
   );
   const most = Math.max(1, ...counts.flat());
+  const cameTop = 18;
+  const ribbonsTop = cameTop + 10;
+  const bottomHeight = ribbonsTop + Math.max(ribbons.length, 1) * CAME_ROW + 8;
 
-  const dots = ribbons.map((t, row) => {
-    const placed: number[] = [];
-    return t.moments
-      .filter((m) => m.date !== null && when(m.date)!.known >= win.needs && inWin(when(m.date)!.t))
-      .map((m) => {
-        let cx = x(when(m.date!)!.t);
-        while (placed.some((p) => Math.abs(p - cx) < 6)) cx += 6;
-        placed.push(cx);
-        return { theme: t, moment: m, cx, cy: ribbonsTop + row * cameRow + cameRow / 2, key: `${t.link}|${m.link}` };
-      });
-  });
+  const dots = useMemo(
+    () =>
+      ribbons.map((t, row) => {
+        const placed: number[] = [];
+        return t.moments
+          .filter((m) => m.date !== null && (parseWhen(m.date)?.known ?? 0) >= win.needs && inWin(parseWhen(m.date)!.t))
+          .map((m) => {
+            let cx = xSvg(parseWhen(m.date!)!.t);
+            while (placed.some((p) => Math.abs(p - cx) < 6)) cx += 6;
+            placed.push(cx);
+            return { theme: t, moment: m, cx, cy: ribbonsTop + row * CAME_ROW + CAME_ROW / 2, key: `${t.link}|${m.link}` };
+          });
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ribbons, win, ribbonsTop],
+  );
   const pin = picked ? dots.flat().find((d) => d.theme.link === picked.theme && d.moment.link === picked.link) : undefined;
-
-  // On a narrow window the chart is wider than the page: open it on the newest end, where the latest life is.
-  const scroller = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const box = scroller.current;
-    if (box && box.scrollWidth > box.clientWidth) box.scrollLeft = box.scrollWidth;
-  }, [scale, win.label]);
 
   useLayoutEffect(() => {
     stretch.current?.style.setProperty("--mo-x", `${pin?.cx ?? (LEFT + RIGHT) / 2}px`);
   });
+
+  // Unified Piece registry for the single <Explain> box across ALL rows (employer names, job/role/cert bars,
+  // YearsOfUse technology bars & names, and What came up ribbons/moments).
+  const chartPieces = useMemo(() => {
+    const map = new Map<string, { piece: Piece; via?: string }>();
+    for (const row of datedRows) {
+      map.set(`emp:${row.key}`, { piece: rowToPiece(row) });
+      for (const item of row.datedItems) {
+        map.set(`work:${item.link}`, { piece: factToPiece(item, row) });
+      }
+    }
+    for (const item of grouped.learned) {
+      map.set(`work:${item.link}`, { piece: factToPiece(item) });
+    }
+    ribbons.forEach((t, rowIdx) => {
+      const total = t.moments.length;
+      map.set(`theme:${t.link}`, {
+        piece: { kind: "talk", name: t.name, at: t.last?.slice(0, 7) ?? null, of: total, tied: false },
+      });
+      dots[rowIdx]?.forEach((d, idx) => {
+        map.set(`moment:${d.key}`, {
+          piece: { kind: "talk", name: t.name, at: d.moment.date?.slice(0, 7) ?? null, nth: idx + 1, of: total, tied: false },
+        });
+      });
+    });
+    return map;
+  }, [datedRows, grouped.learned, ribbons, dots]);
+
+  const pieceById = useCallback((id: string) => chartPieces.get(id)?.piece ?? yuPiecesRef.current.get(id)?.piece ?? null, [chartPieces]);
+
+  const findJobBarEls = useCallback(
+    (entry: { via?: string; work?: number; viaName?: string } | undefined): HTMLElement[] => {
+      const root = surfaceRef.current;
+      if (!root || !entry) return [];
+      const links = new Set<string>();
+      if (entry.work && entry.work > 0) links.add(`sosia:fact/${entry.work}`);
+      if (entry.via) links.add(entry.via);
+      for (const link of links) {
+        const direct = Array.from(root.querySelectorAll<HTMLElement>(`[data-work="${CSS.escape(link)}"]`));
+        if (direct.length > 0) return direct;
+        const byRow = Array.from(root.querySelectorAll<HTMLElement>(`[data-works~="${CSS.escape(link)}"] .tl-it`));
+        if (byRow.length > 0) return byRow;
+        const byEmployer = Array.from(root.querySelectorAll<HTMLElement>(`[data-employer="${CSS.escape(link)}"] .tl-it`));
+        if (byEmployer.length > 0) return byEmployer;
+      }
+      // Fallback for suggestion spans without a fact id yet: match by name ONLY when one work or one employer row fits.
+      const key = entry.viaName?.trim().toLowerCase();
+      if (!key) return [];
+      const matchingItems = [...datedRows.flatMap((r) => r.datedItems), ...grouped.learned].filter(
+        (item) => item.name.trim().toLowerCase() === key,
+      );
+      if (matchingItems.length === 1) {
+        return Array.from(root.querySelectorAll<HTMLElement>(`[data-work="${CSS.escape(matchingItems[0]!.link)}"]`));
+      }
+      const matchingRows = datedRows.filter((r) => r.name.trim().toLowerCase() === key);
+      if (matchingRows.length === 1) {
+        return Array.from(root.querySelectorAll<HTMLElement>(`[data-employer="${CSS.escape(matchingRows[0]!.openLink)}"] .tl-it`));
+      }
+      return [];
+    },
+    [datedRows, grouped.learned],
+  );
+
+  const outlineFor = useCallback(
+    (id: string) => {
+      const entry = chartPieces.get(id) ?? yuPiecesRef.current.get(id);
+      return findJobBarEls(entry);
+    },
+    [chartPieces, findJobBarEls],
+  );
+
+  const avoidFor = useCallback((id: string) => {
+    const root = surfaceRef.current;
+    if (!root) return [];
+    const bar = root.querySelector(`[data-explain="${CSS.escape(id)}"]`);
+    const rowEl = bar?.closest(".row, .tl-row");
+    if (!rowEl) return [];
+    return Array.from(rowEl.querySelectorAll(".skill, .it.use, .tl-emp, .tl-it")).filter((el) => el !== bar);
+  }, []);
+
+  const explainTop = useCallback(() => {
+    const stuckBottom = (el: Element | null | undefined) => {
+      if (!el) return 0;
+      const r = el.getBoundingClientRect();
+      return r.top <= 4 && r.bottom > 0 ? r.bottom : 0;
+    };
+    const tlAxis = stuckBottom(axisRef.current);
+    const yuAxis = stuckBottom(surfaceRef.current?.querySelector(".yu-axis"));
+    return Math.max(0, tlAxis, yuAxis);
+  }, []);
+
+  // ---- years-from ink line (Brief A / rt-80):
+  // When a technology's bar is pointed at or focused (on >= 1100 px chart), draw a thin ink line
+  // from it to the job its years come from (mo-pin). No line when the job is out of view.
+  const [activeTechBarId, setActiveTechBarId] = useState<string | null>(null);
+  const [yearsFromLines, setYearsFromLines] = useState<YearsLine[]>([]);
+  const [yearsFromPlay, setYearsFromPlay] = useState(false);
+  const prevTechBarId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!wide || view !== "chart") {
+      setActiveTechBarId(null);
+      return;
+    }
+    const root = surfaceRef.current;
+    if (!root) return;
+
+    const techIdAt = (target: EventTarget | null): string | null => {
+      if (!(target instanceof Element)) return null;
+      const el = target.closest<HTMLElement>('[data-explain^="use:"]');
+      return el && root.contains(el) ? el.getAttribute("data-explain") : null;
+    };
+
+    let hovered: string | null = null;
+    let focused: string | null = null;
+    const sync = () => setActiveTechBarId(focused ?? hovered ?? null);
+
+    const onOver = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      const id = techIdAt(e.target);
+      if (id !== hovered) {
+        hovered = id;
+        sync();
+      }
+    };
+    const onOut = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      const id = techIdAt(e.target);
+      if (id && id === hovered && techIdAt(e.relatedTarget) !== id) {
+        hovered = null;
+        sync();
+      }
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      focused = techIdAt(e.target);
+      sync();
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      if (techIdAt(e.target)) {
+        focused = techIdAt(e.relatedTarget);
+        sync();
+      }
+    };
+
+    root.addEventListener("pointerover", onOver);
+    root.addEventListener("pointerout", onOut);
+    root.addEventListener("focusin", onFocusIn);
+    root.addEventListener("focusout", onFocusOut);
+    return () => {
+      root.removeEventListener("pointerover", onOver);
+      root.removeEventListener("pointerout", onOut);
+      root.removeEventListener("focusin", onFocusIn);
+      root.removeEventListener("focusout", onFocusOut);
+    };
+  }, [wide, view]);
+
+  const effectiveTechId = wide && view === "chart" ? (activeTechBarId ?? (openId?.startsWith("use:") ? openId : null)) : null;
+
+  const computeYearsLines = useCallback(
+    (animate: boolean) => {
+      const updateLines = (next: YearsLine[]) => {
+        setYearsFromLines((prev) => {
+          if (
+            prev.length === next.length &&
+            prev.every((p, i) => p.left === next[i]!.left && p.top === next[i]!.top && p.height === next[i]!.height)
+          ) {
+            return prev;
+          }
+          return next;
+        });
+      };
+      const root = surfaceRef.current;
+      if (!root || !effectiveTechId || !wide || view !== "chart") {
+        updateLines([]);
+        return;
+      }
+      const entry = yuPiecesRef.current.get(effectiveTechId);
+      if (!entry) {
+        updateLines([]);
+        return;
+      }
+      const techBtn = root.querySelector<HTMLElement>(`[data-explain="${CSS.escape(effectiveTechId)}"]`);
+      const jobBtns = findJobBarEls(entry);
+      if (!techBtn || jobBtns.length === 0) {
+        updateLines([]);
+        return;
+      }
+
+      const surf = root.getBoundingClientRect();
+      const rel = (r: DOMRect): Rect => ({
+        left: r.left - surf.left,
+        right: r.right - surf.left,
+        top: r.top - surf.top,
+        bottom: r.bottom - surf.top,
+      });
+
+      const techShape = techBtn.querySelector<HTMLElement>(".s, .tip") ?? techBtn;
+      const techRect = rel(techShape.getBoundingClientRect());
+      const jobRects = jobBtns.map((btn) => {
+        const shape = btn.querySelector<HTMLElement>("[data-work-bar]") ?? btn;
+        return rel(shape.getBoundingClientRect());
+      });
+
+      const axisBottom = Math.max(0, axisRef.current?.getBoundingClientRect().bottom ?? 0);
+      const viewRect: Rect = {
+        left: -surf.left,
+        right: document.documentElement.clientWidth - surf.left,
+        top: axisBottom - surf.top,
+        bottom: window.innerHeight - surf.top,
+      };
+
+      const next = yearsLines(jobRects, techRect, viewRect);
+      setYearsFromPlay(animate);
+      updateLines(next);
+    },
+    [effectiveTechId, findJobBarEls, view, wide],
+  );
+
+  useLayoutEffect(() => {
+    const fresh = effectiveTechId !== null && effectiveTechId !== prevTechBarId.current;
+    prevTechBarId.current = effectiveTechId;
+    computeYearsLines(fresh);
+  }, [computeYearsLines, effectiveTechId, plotWidth, scale, win.start, activePageLink]);
+
+  useEffect(() => {
+    if (!effectiveTechId) return;
+    const onScrollOrResize = () => computeYearsLines(false);
+    window.addEventListener("scroll", onScrollOrResize, { passive: true, capture: true });
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [computeYearsLines, effectiveTechId]);
 
   const keyOnDot = (event: React.KeyboardEvent, row: number, i: number) => {
     const list = dots[row]!;
@@ -660,90 +1401,222 @@ function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, sca
     svg.current?.querySelector<SVGGElement>(`[data-dot="${CSS.escape(next.key)}"]`)?.focus();
   };
 
-  const units = scale === "years" ? plural(win.periods.length, "year", "years") : scale === "months" ? `${win.periods.length} months of ${win.label}` : `${win.periods.length} days of ${win.label}`;
+  const units =
+    scale === "years"
+      ? plural(win.periods.length, "year", "years")
+      : scale === "months"
+        ? `${win.periods.length} months of ${win.label}`
+        : `${win.periods.length} days of ${win.label}`;
   const label = `${units}: what you did, and how often ${plural(ribbons.length, "theme", "themes")} came up`;
   const yearsWin = useMemo(() => ({ label: win.label, periods: win.periods, start: win.start, end: win.end, scale }), [win, scale]);
+  const namesAbove = rem >= 24;
+  const labelStep = [1, 2, 5].find((s) => (plotWidth / Math.max(1, win.periods.length)) * s >= rem * 2.5) ?? 10;
+  const showToday = nowMs >= win.start && nowMs <= win.end;
+  const todayPct = ((Math.min(Math.max(nowMs, win.start), win.end) - win.start) / spanMs) * 100;
 
-  const didBars = seen.map((bar) => {
-    const x1 = x(bar.start);
-    const x2 = bar.end === null ? RIGHT : x(bar.end);
-    const y = barsTop + bar.lane * LANE;
-    const id = `tl-bar-${bar.fact.link.replace(/\W/g, "-")}`;
-    const range = rangeOf(bar.fact);
+  // Determine which explain id currently has an open Page/SourcePanel.
+  const activeExplainOpenId = useMemo(() => {
+    if (openId) return openId;
+    if (!activePageLink) return null;
+    for (const row of datedRows) {
+      if (row.openLink === activePageLink) return `emp:${row.key}`;
+      if (row.datedItems.some((item) => item.link === activePageLink)) return `work:${activePageLink}`;
+    }
+    if (grouped.learned.some((l) => l.link === activePageLink)) return `work:${activePageLink}`;
+    return null;
+  }, [activePageLink, datedRows, grouped.learned, openId]);
+
+  const renderBarButton = (bar: LaidBar<FactRow>, rowKey: string, row?: EmployerRow<FactRow>, laneTops?: number[]) => {
+    const id = `work:${bar.item.link}`;
+    const piece = factToPiece(bar.item, row);
+    const barState = drawn(piece, "chart") ?? "waiting";
+    const hasMark = Boolean(SURE[barState].shape);
+    const isOpen = activePageLink === bar.item.link;
+    const visualWidth = bar.bPx - bar.aPx;
+    const isSoloDup = Boolean(row && row.key.startsWith("solo:") && row.name === bar.item.name);
+    const barLabel = isSoloDup ? (bar.isOpenEnd ? "End not on file" : "") : bar.isOpenEnd ? `${bar.item.name} — end not on file` : bar.item.name;
+    const estTextWidth = barLabel.length * (rem * 0.52) + (hasMark ? 22 : 0) + 18;
+    const labelInside = !bar.isPoint && !bar.isOpenEnd && (barLabel === "" || visualWidth >= estTextWidth);
+    const topPx = laneTops ? laneTops[bar.lane]! : bar.lane * 50;
+    const heightPx = labelInside ? BAR_HEIGHT_PX + 2 : BAR_HEIGHT_PX + 22;
+    const nearRight = !labelInside && bar.left + Math.min(240, estTextWidth) > plotWidth + 32;
+
     return (
-      <g key={bar.fact.link} data-work={bar.fact.link} className={openEnd(bar) ? "tl-bar tl-open" : "tl-bar"}>
-        <title>{`${nameOf(bar.fact)}, ${range}`}</title>
-        <clipPath id={id}>
-          <rect x={x1} y={y} width={bar.fact.kind === "certification" ? Math.max(RIGHT - x1, 1) : Math.max(x2 - x1, 1)} height={BAR} />
-        </clipPath>
-        {bar.fact.kind === "certification" ? <circle className="job" cx={x1} cy={y + BAR / 2} r={6} /> : <rect className="job" x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} rx="4" />}
-        <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={`url(#${id})`}>
-          {nameOf(bar.fact)}
-        </text>
-      </g>
+      <Explained
+        key={bar.item.link}
+        id={id}
+        piece={piece}
+        open={isOpen}
+        controls={isOpen ? "tl-opened-page" : undefined}
+        canAnswer={!mirror}
+        className={`tl-it mo-press${bar.isOpenEnd ? " is-open-end" : ""}${bar.isOngoing ? " is-going" : ""}${bar.cutLeft ? " cut-l" : ""}${bar.cutRight ? " cut-r" : ""}`}
+        ref={(el) => {
+          if (el) {
+            el.setAttribute("data-work", bar.item.link);
+            setPx(el, { left: bar.left, top: topPx, width: Math.max(bar.width, labelInside ? bar.width : Math.min(visualWidth, plotWidth - bar.left)), height: heightPx });
+          }
+        }}
+        onPress={() => {
+          const openerEl = surfaceRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(id)}"]`) ?? null;
+          onOpenJobPage({ link: bar.item.link, rowKey, triggerId: id, opener: openerEl, title: bar.item.name });
+        }}
+      >
+        <span
+          className="tl-bar-track"
+          data-work-bar=""
+          ref={(el) => setPx(el, { left: 0, width: Math.max(bar.isOpenEnd ? OPEN_END_PX : 12, visualWidth), height: BAR_HEIGHT_PX })}
+        >
+          {bar.isPoint ? (
+            <>
+              {bar.isYearOnlySpan && (
+                <span className="tl-bar-s tl-bar-fuzzy" ref={(el) => setPx(el, { left: 0, width: Math.max(12, visualWidth), height: BAR_HEIGHT_PX })} />
+              )}
+              <span
+                className={`tl-pt${bar.item.kind === "education" ? " is-school" : ""}${bar.item.validTo ? " is-past" : ""}`}
+                aria-hidden="true"
+              />
+            </>
+          ) : bar.isOpenEnd ? (
+            <span className="tl-bar-s tl-bar-open" ref={(el) => setPx(el, { left: 0, width: OPEN_END_PX, height: BAR_HEIGHT_PX })} />
+          ) : (
+            <>
+              {bar.firmPx > bar.aPx && (
+                <span className="tl-bar-s tl-bar-fuzzy" ref={(el) => setPx(el, { left: 0, width: Math.max(4, bar.firmPx - bar.aPx), height: BAR_HEIGHT_PX })} />
+              )}
+              {bar.isOngoing && !bar.cutRight ? (
+                <BarOngoingTip from={bar.firmPx} to={bar.bPx} offset={bar.aPx} />
+              ) : (
+                bar.hardPx > bar.firmPx && (
+                  <span
+                    className={`tl-bar-s tl-bar-solid${bar.cutLeft ? " cut-l" : ""}${bar.cutRight ? " cut-r" : ""}`}
+                    ref={(el) => setPx(el, { left: bar.firmPx - bar.aPx, width: Math.max(6, bar.hardPx - bar.firmPx), height: BAR_HEIGHT_PX })}
+                  />
+                )
+              )}
+              {bar.bPx > bar.hardPx && (
+                <span
+                  className="tl-bar-s tl-bar-fuzzy"
+                  ref={(el) => setPx(el, { left: bar.hardPx - bar.aPx, width: Math.max(4, bar.bPx - bar.hardPx), height: BAR_HEIGHT_PX })}
+                />
+              )}
+            </>
+          )}
+        </span>
+        {(hasMark || barLabel) && (
+          <span className={`tl-bar-label${labelInside ? " is-in" : " is-below"}${nearRight ? " is-right" : ""}`}>
+            {hasMark && <SureMark state={barState} alone quiet />}
+            {barLabel && <span>{barLabel}</span>}
+          </span>
+        )}
+      </Explained>
     );
-  });
+  };
 
-  const cameUpBody = (
-    <>
-      <text className="lab" x="0" y={cameTop}>
-        What came up
-      </text>
-      <g ref={stretch} key={`${scale}|${win.start}`} className={`tl-ribbons ${zoom}`.trim()} aria-hidden="true">
-        {ribbons.map((t, row) => (
-          <path key={t.link} className={t.link === theme ? "tl-ribbon is-picked" : "tl-ribbon"} d={ribbonPath(win, x, counts[row]!, most, ribbonsTop + row * cameRow + cameRow / 2, cameThick)} />
+  const computeLaneMetrics = (bars: LaidBar<FactRow>[], lanes: number) => {
+    const laneHeights = Array.from({ length: lanes }, () => BAR_HEIGHT_PX + 8);
+    for (const bar of bars) {
+      const piece = factToPiece(bar.item);
+      const barState = drawn(piece, "chart") ?? "waiting";
+      const hasMark = Boolean(SURE[barState].shape);
+      const visualWidth = bar.bPx - bar.aPx;
+      const estTextWidth = bar.item.name.length * (rem * 0.52) + (hasMark ? 22 : 0) + 18;
+      const labelInside = !bar.isPoint && !bar.isOpenEnd && visualWidth >= estTextWidth;
+      if (!labelInside) {
+        laneHeights[bar.lane] = Math.max(laneHeights[bar.lane]!, BAR_HEIGHT_PX + 28);
+      }
+    }
+    const laneTops: number[] = [];
+    let total = 0;
+    for (const h of laneHeights) {
+      laneTops.push(total);
+      total += h;
+    }
+    return { laneTops, totalHeight: Math.max(BAR_HEIGHT_PX + 8, total) };
+  };
+
+  const renderCameUpSvg = () => {
+    if (ribbons.length === 0) return null;
+    return (
+      <svg ref={svg} id="tl-came-up" tabIndex={-1} className="tl-chart tl-chart-bottom" viewBox={`0 0 ${W} ${bottomHeight}`}>
+        <defs>
+          <clipPath id="tl-names">
+            <rect x="0" y="0" width={LEFT - 8} height={bottomHeight} />
+          </clipPath>
+        </defs>
+        {win.periods.map((p) => (
+          <line key={p.start} className="tl-grid" x1={xSvg(p.start)} x2={xSvg(p.start)} y1={0} y2={bottomHeight} />
         ))}
-      </g>
-      {ribbons.map((t, row) => {
-        const n = counts[row]!.reduce((a, b) => a + b, 0);
-        const cy = ribbonsTop + row * cameRow + cameRow / 2;
-        return (
-          <g
-            key={t.link}
-            className="tl-theme"
-            role="button"
-            tabIndex={0}
-            aria-label={`${t.name}, ${plural(n, "moment", "moments")} shown`}
-            aria-pressed={t.link === theme}
-            onClick={() => onTheme(t.link)}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" && e.key !== " ") return;
-              e.preventDefault();
-              onTheme(t.link);
-            }}
-          >
-            <rect className="hit" x="0" y={cy - cameRow / 2} width={W} height={cameRow} />
-            <line className="tl-base" x1={LEFT} x2={RIGHT} y1={cy} y2={cy} />
-            <text className={t.link === theme ? "tl-name is-picked" : "tl-name"} x="0" y={cy + 5} clipPath="url(#tl-names)">
-              {t.name}
-            </text>
-          </g>
-        );
-      })}
-      {pin && <line key={pin.key} className="tl-pin mo-pin" x1={pin.cx} x2={pin.cx} y1={pin.cy} y2={bottomHeight} />}
-      {dots.map((list, row) =>
-        list.map((d, i) => {
-          const on = picked?.link === d.moment.link;
+        <text className="lab" x="0" y={cameTop}>
+          What came up
+        </text>
+        <g ref={stretch} key={`${scale}|${win.start}`} className={`tl-ribbons ${zoom}`.trim()} aria-hidden="true">
+          {ribbons.map((t, row) => (
+            <path
+              key={t.link}
+              className={t.link === theme ? "tl-ribbon is-picked" : "tl-ribbon"}
+              d={ribbonPath(win, xSvg, counts[row]!, most, ribbonsTop + row * CAME_ROW + CAME_ROW / 2, CAME_THICK)}
+            />
+          ))}
+        </g>
+        {ribbons.map((t, row) => {
+          const n = counts[row]!.reduce((a, b) => a + b, 0);
+          const cy = ribbonsTop + row * CAME_ROW + CAME_ROW / 2;
           return (
             <g
-              key={d.key}
-              data-dot={d.key}
-              className="tl-moment"
+              key={t.link}
+              data-explain={`theme:${t.link}`}
+              className="tl-theme"
               role="button"
               tabIndex={0}
-              aria-label={`${d.theme.name}: ${longDay(d.moment.date!)}, ${sourceSays(d.moment)}`}
-              aria-pressed={on}
-              onClick={() => onPick({ theme: d.theme.link, link: d.moment.link }, d.moment.date)}
-              onKeyDown={(e) => keyOnDot(e, row, i)}
+              aria-label={`${t.name}, ${plural(n, "moment", "moments")} shown`}
+              aria-pressed={t.link === theme}
+              onClick={() => onTheme(t.link)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                onTheme(t.link);
+              }}
             >
-              <circle className="tl-hit" cx={d.cx} cy={d.cy} r="9" />
-              <circle key={on ? "on" : "off"} className={on ? "tl-dot is-picked mo-pop" : "tl-dot"} cx={d.cx} cy={d.cy} r={on ? 4 : 2.5} />
+              <rect className="hit" x="0" y={cy - CAME_ROW / 2} width={W} height={CAME_ROW} />
+              <line className="tl-base" x1={LEFT} x2={RIGHT} y1={cy} y2={cy} />
+              <text className={t.link === theme ? "tl-name is-picked" : "tl-name"} x="0" y={cy + 5} clipPath="url(#tl-names)">
+                {t.name}
+              </text>
             </g>
           );
-        }),
-      )}
-    </>
-  );
+        })}
+        {pin && <line key={pin.key} className="tl-pin mo-pin" x1={pin.cx} x2={pin.cx} y1={pin.cy} y2={bottomHeight} />}
+        {dots.map((list, row) =>
+          list.map((d, i) => {
+            const on = picked?.link === d.moment.link;
+            return (
+              <g
+                key={d.key}
+                data-dot={d.key}
+                data-explain={`moment:${d.key}`}
+                className="tl-moment"
+                role="button"
+                tabIndex={0}
+                aria-label={`${d.theme.name}: ${longDay(d.moment.date!)}, ${sourceSays(d.moment)}`}
+                aria-pressed={on}
+                onClick={() => onPick({ theme: d.theme.link, link: d.moment.link }, d.moment.date)}
+                onKeyDown={(e) => keyOnDot(e, row, i)}
+              >
+                <circle className="tl-hit" cx={d.cx} cy={d.cy} r="9" />
+                <circle key={on ? "on" : "off"} className={on ? "tl-dot is-picked mo-pop" : "tl-dot"} cx={d.cx} cy={d.cy} r={on ? 4 : 2.5} />
+              </g>
+            );
+          }),
+        )}
+      </svg>
+    );
+  };
+
+  // Unmatched opened page (e.g. direct #/timeline?open=<link> for an undated piece not in any dated row)
+  const pageInUnmatchedSlot =
+    activePageLink !== null &&
+    resolvedPageRowKey !== "learned" &&
+    !datedRows.some((r) => r.key === resolvedPageRowKey);
 
   return (
     <>
@@ -777,70 +1650,61 @@ function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, sca
           />
         </>
       )}
-      <div id="tl-years-view" tabIndex={-1}>
-        <Tabs
-          label="Show"
-          tabs={[
-            { id: "chart", label: "Chart" },
-            { id: "list", label: "List" },
-          ]}
-          on={view}
-          onPick={setChosen}
-        />
-      </div>
-      <div className="tl-tools">
-        <Tabs label="How close" tabs={SCALES} on={scale} onPick={onScale} />
-        <p className="tl-window">{win.label}</p>
-        {scale !== "years" && (
-          <div className="tl-steps">
-            <button type="button" className="btn mo-press" onClick={() => onStep(-1)}>
-              Earlier
-            </button>
-            <button type="button" className="btn mo-press" onClick={() => onStep(1)}>
-              Later
-            </button>
-          </div>
+
+      <div id="tl-years-view" tabIndex={-1} className="tl-controls">
+        {wide && (
+          <Tabs
+            label="Show"
+            tabs={[
+              { id: "chart", label: "Chart" },
+              { id: "list", label: "List" },
+            ]}
+            on={view}
+            onPick={setChosen}
+          />
         )}
+        <div className="tl-tools">
+          <Tabs label="How close" tabs={SCALES} on={scale} onPick={onScale} />
+          <p className="tl-window">{win.label}</p>
+          {scale !== "years" && (
+            <div className="tl-steps">
+              <button type="button" className="btn mo-press" onClick={() => onStep(-1)}>
+                Earlier
+              </button>
+              <button type="button" className="btn mo-press" onClick={() => onStep(1)}>
+                Later
+              </button>
+            </div>
+          )}
+        </div>
       </div>
-      {wide && view === "list" && (
-        <YearsOfUse
-          loaded={spansLoaded}
-          workKinds={workKinds}
-          mode="list"
-          win={yearsWin}
-          mirror={mirror}
-          openId={openId}
-          onOpen={onOpenBar}
-          onCloseOpen={onCloseBar}
-          onRetry={onRetrySpans}
-          onSessionEnded={onSessionEnded}
-        />
-      )}
+
+      {pageInUnmatchedSlot && <div className="tl-page-solo">{renderOpenedPage(!wide)}</div>}
+
       {view === "list" ? (
-        <PeriodList ribbons={ribbons} bars={bars} win={win} scale={scale} units={units} theme={theme} picked={picked} onTheme={onTheme} onPick={onPick} />
-      ) : splitChart ? (
-        <div className="tl-scroll tl-scroll-split" ref={scroller}>
-          <div className="tl-chart-wrap" role="group" aria-label={label}>
-            <svg className="tl-chart tl-chart-top" viewBox={`0 0 ${W} ${topHeight}`}>
-              {win.periods.map((p, i) => (
-                <g key={p.start}>
-                  <line className="tl-grid" x1={x(p.start)} x2={x(p.start)} y1={26} y2={topHeight} />
-                  {(scale !== "days" || i % 2 === 0 || win.periods.length < 20) && (
-                    <text className="yr" x={x(p.start) + 4} y={18}>
-                      {p.label}
-                    </text>
-                  )}
-                </g>
-              ))}
-              <text className="lab" x="0" y={barsTop + 20}>
-                What you did
-              </text>
-              {didBars}
-            </svg>
+        <>
+          <EmployerList
+            datedRows={datedRows}
+            learned={grouped.learned}
+            ribbons={ribbons}
+            win={win}
+            scale={scale}
+            nowMs={nowMs}
+            mirror={mirror}
+            activePageLink={activePageLink}
+            resolvedPageRowKey={resolvedPageRowKey}
+            renderOpenedPage={() => renderOpenedPage(!wide)}
+            onOpenJobPage={onOpenJobPage}
+            theme={theme}
+            picked={picked}
+            onTheme={onTheme}
+            onPick={onPick}
+          />
+          {wide && (
             <YearsOfUse
               loaded={spansLoaded}
               workKinds={workKinds}
-              mode="chart"
+              mode="list"
               win={yearsWin}
               mirror={mirror}
               openId={openId}
@@ -849,206 +1713,425 @@ function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, sca
               onRetry={onRetrySpans}
               onSessionEnded={onSessionEnded}
             />
-            <svg ref={svg} id="tl-came-up" tabIndex={-1} className="tl-chart tl-chart-bottom" viewBox={`0 0 ${W} ${bottomHeight}`}>
-              <defs>
-                <clipPath id="tl-names">
-                  <rect x="0" y="0" width={LEFT - 8} height={bottomHeight} />
-                </clipPath>
-              </defs>
-              {win.periods.map((p) => (
-                <line key={p.start} className="tl-grid" x1={x(p.start)} x2={x(p.start)} y1={0} y2={bottomHeight} />
-              ))}
-              {cameUpBody}
-            </svg>
-          </div>
-        </div>
+          )}
+        </>
       ) : (
-      <>
-      <p className="tl-slide soft">Slide the chart sideways to see every year. It opens on the newest.</p>
-      <div className="tl-scroll" ref={scroller}>
-        <svg ref={svg} className="tl-chart" viewBox={`0 0 ${W} ${height}`} role="group" aria-label={label}>
-          <defs>
-            <clipPath id="tl-names">
-              <rect x="0" y="0" width={LEFT - 8} height={height} />
-            </clipPath>
-          </defs>
-          {win.periods.map((p, i) => (
-            <g key={p.start}>
-              <line className="tl-grid" x1={x(p.start)} x2={x(p.start)} y1={26} y2={height} />
-              {(scale !== "days" || i % 2 === 0 || win.periods.length < 20) && (
-                <text className="yr" x={x(p.start) + 4} y={18}>
-                  {p.label}
-                </text>
-              )}
-            </g>
-          ))}
-          <text className="lab" x="0" y={barsTop + 20}>
-            What you did
-          </text>
-          {didBars}
-          {cameUpBody}
-        </svg>
-        {/* On a narrow window the names stay at the left edge while the years slide under them. */}
-        <svg className="tl-pinned" viewBox={`0 0 ${LEFT} ${height}`} aria-hidden="true">
-          <rect className="tl-pinned-bg" x="0" y="0" width={LEFT} height={height} />
-          <text className="lab" x="0" y={barsTop + 20}>
-            What you did
-          </text>
-          <text className="lab" x="0" y={cameTop}>
-            What came up
-          </text>
-          {ribbons.map((t, row) => (
-            <text key={t.link} className={t.link === theme ? "tl-name is-picked" : "tl-name"} x="0" y={ribbonsTop + row * ROW + ROW / 2 + 5} clipPath="url(#tl-names)">
-              {t.name}
-            </text>
-          ))}
-        </svg>
-      </div>
-      </>
+        <div ref={surfaceRef} className={`tl-surface${namesAbove ? " tl-names-above" : ""}`} role="group" aria-label={label}>
+          <YearsLines lines={yearsFromLines} play={yearsFromPlay} />
+          <div className="tl-jobs-wrap">
+            <div className="tl-grid-bg" aria-hidden="true">
+              {win.periods.map((p) => {
+                const leftPct = ((p.start - win.start) / spanMs) * 100;
+                return <i key={p.start} ref={(el) => setPct(el, leftPct)} />;
+              })}
+              {showToday && <i className="is-now" ref={(el) => setPct(el, todayPct)} />}
+            </div>
+            <div className="tl-axis" ref={axisRef} aria-hidden="true">
+              <span className="tl-axis-names" />
+              <div className="tl-axis-plot">
+                {win.periods.map((p, i) => {
+                  const showLabel = i % labelStep === 0 && (scale !== "days" || i % 2 === 0 || win.periods.length < 20);
+                  const leftPct = ((p.start - win.start) / spanMs) * 100;
+                  return (
+                    <b key={p.start} ref={(el) => setPct(el, leftPct)}>
+                      {showLabel ? p.label : ""}
+                    </b>
+                  );
+                })}
+                {showToday && (
+                  <b className="is-now" ref={(el) => setPct(el, todayPct)}>
+                    today
+                  </b>
+                )}
+              </div>
+            </div>
+
+            {datedRows.length > 0 && (
+              <>
+                <h2 className="visually-hidden">Where you worked</h2>
+                <ul className="tl-rows" aria-label="Where you worked: still going first, then the newest start">
+                  {rowLayouts.map(({ row, layout }, rowIdx) => {
+                    const isRowPageOpen = resolvedPageRowKey === row.key && activePageLink !== null;
+                    const isEmpOpen = activePageLink === row.openLink;
+                    const empId = `emp:${row.key}`;
+                    const empPiece = rowToPiece(row);
+                    const { laneTops, totalHeight } = computeLaneMetrics(layout.bars, layout.lanes);
+                    const subParts = [
+                      spanLabel(row.fromIso, row.toIso, row.ongoing ? "ongoing" : null),
+                      row.projects.length > 0 ? plural(row.projects.length, "project", "projects") : "",
+                    ].filter(Boolean);
+                    const hasVisibleBars = layout.bars.length > 0 || layout.offWindowOpen.length > 0;
+                    if (!hasVisibleBars && !isRowPageOpen) return null;
+
+                    return (
+                      <li
+                        key={row.key}
+                        className={`tl-row-group${isRowPageOpen ? " is-open" : ""}`}
+                        data-employer={row.openLink}
+                        data-works={row.allLinks.join(" ")}
+                      >
+                        <div className="tl-row">
+                          <h3 className="tl-nm">
+                            <Explained
+                              id={empId}
+                              piece={empPiece}
+                              open={isEmpOpen}
+                              controls={isEmpOpen ? "tl-opened-page" : undefined}
+                              canAnswer={!mirror}
+                              className="tl-emp mo-press"
+                              onPress={() => {
+                                const openerEl = surfaceRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(empId)}"]`) ?? null;
+                                onOpenJobPage({ link: row.openLink, rowKey: row.key, triggerId: empId, opener: openerEl, title: row.name });
+                              }}
+                            >
+                              <b>{row.name}</b>
+                              <small>{subParts.join(" · ")}</small>
+                            </Explained>
+                          </h3>
+                          <div className="tl-plot tl-plot-measure" ref={rowIdx === 0 ? plotSampleRef : undefined}>
+                            {layout.bars.length > 0 && (
+                              <div className="tl-lanes" ref={(el) => setPx(el, { height: totalHeight })}>
+                                {layout.bars.map((bar) => renderBarButton(bar, row.key, row, laneTops))}
+                              </div>
+                            )}
+                            {layout.offWindowOpen.map((item) => (
+                              <p key={item.link} className="tl-off-note">
+                                <span>
+                                  {item.name} began in {shortDate(item.validFrom!)}. Whether it was still going in {win.label} is not on file.
+                                </span>
+                              </p>
+                            ))}
+                          </div>
+                        </div>
+                        {isRowPageOpen && <div className="tl-row-page">{renderOpenedPage(false)}</div>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+
+            {grouped.learned.length > 0 && (learnedLayout.bars.length > 0 || resolvedPageRowKey === "learned") && (() => {
+              const { laneTops, totalHeight } = computeLaneMetrics(learnedLayout.bars, learnedLayout.lanes);
+              const isLearnedPageOpen = resolvedPageRowKey === "learned" && activePageLink !== null;
+              return (
+                <ul className="tl-rows tl-rows-learned" aria-label="School and certificates">
+                  <li className={`tl-row-group${isLearnedPageOpen ? " is-open" : ""}`}>
+                    <div className="tl-row">
+                      <h2 className="tl-nm">
+                        <span className="tl-fix">
+                          <b>School and certificates</b>
+                        </span>
+                      </h2>
+                      <div className="tl-plot tl-plot-measure" ref={datedRows.length === 0 ? plotSampleRef : undefined}>
+                        <div className="tl-lanes" ref={(el) => setPx(el, { height: totalHeight })}>
+                          {learnedLayout.bars.map((bar) => renderBarButton(bar, "learned", undefined, laneTops))}
+                        </div>
+                      </div>
+                    </div>
+                    {isLearnedPageOpen && <div className="tl-row-page">{renderOpenedPage(false)}</div>}
+                  </li>
+                </ul>
+              );
+            })()}
+          </div>
+
+          <YearsOfUse
+            loaded={spansLoaded}
+            workKinds={workKinds}
+            mode="chart"
+            win={yearsWin}
+            mirror={mirror}
+            openId={openId}
+            onOpen={onOpenBar}
+            onCloseOpen={onCloseBar}
+            onRetry={onRetrySpans}
+            onSessionEnded={onSessionEnded}
+            explainHandled
+            onPiecesChange={handleYuPiecesChange}
+          />
+
+          {renderCameUpSvg()}
+
+          <Explain
+            within={surfaceRef}
+            piece={pieceById}
+            outline={outlineFor}
+            avoid={avoidFor}
+            openId={activeExplainOpenId}
+            top={explainTop}
+            canAnswer={!mirror}
+          />
+        </div>
       )}
+
       {view === "chart" && (
-      <div className="tl-table">
-        <table>
-          <caption>The same years and themes, as a table: moments in each period</caption>
-          <thead>
-            <tr>
-              <th scope="col">{scale === "years" ? "Year" : scale === "months" ? "Month" : "Day"}</th>
-              <th scope="col">What you did</th>
-              {ribbons.map((t) => (
-                <th key={t.link} scope="col">
-                  {t.name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {win.periods.map((p, i) => (
-              <tr key={p.start}>
-                <th scope="row">{periodName(scale, win, i)}</th>
-                <td>
-                  {bars
-                    .filter((b) => b.start < p.end && (b.end === null || b.end > p.start) && (b.fact.kind !== "certification" || when(b.fact.validFrom)!.known >= win.needs))
-                    .map((b) => nameOf(b.fact))
-                    .join("; ")}
-                </td>
-                {counts.map((c, row) => (
-                  <td key={ribbons[row]!.link}>{c[i]}</td>
+        <div className="tl-table">
+          <table>
+            <caption>The same years and themes, as a table: moments in each period</caption>
+            <thead>
+              <tr>
+                <th scope="col">{scale === "years" ? "Year" : scale === "months" ? "Month" : "Day"}</th>
+                <th scope="col">What you did</th>
+                {ribbons.map((t) => (
+                  <th key={t.link} scope="col">
+                    {t.name}
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {win.periods.map((p, i) => {
+                const itemsInPeriod = [
+                  ...datedRows.flatMap((r) => r.datedItems),
+                  ...grouped.learned,
+                ].filter((item) => {
+                  const s = parseWhen(item.validFrom);
+                  if (!s) return false;
+                  if (item.kind === "certification" && s.known < win.needs) return false;
+                  const e = item.kind === "certification" ? s.t + 1 : item.end === "ongoing" ? nowMs : item.validTo ? parseEnd(item.validTo) : null;
+                  return s.t < p.end && (e === null || e > p.start);
+                });
+                return (
+                  <tr key={p.start}>
+                    <th scope="row">{periodName(scale, win, i)}</th>
+                    <td>{itemsInPeriod.map((item) => item.name).join("; ")}</td>
+                    {counts.map((c, row) => (
+                      <td key={ribbons[row]!.link}>{c[i]}</td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   );
 }
 
-interface PeriodListProps {
+interface EmployerListProps {
+  datedRows: EmployerRow<FactRow>[];
+  learned: FactRow[];
   ribbons: Theme[];
-  bars: Bar[];
   win: Window;
-  scale: Scale;
-  units: string;
+  scale: TimelineScale;
+  nowMs: number;
+  mirror: boolean;
+  activePageLink: string | null;
+  resolvedPageRowKey: string | null;
+  renderOpenedPage: () => React.ReactNode;
+  onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
   theme: string | null;
   picked: Pick | null;
   onTheme: (link: string) => void;
   onPick: (p: Pick, date: string | null) => void;
 }
 
-/** The chart's periods as a list, newest first: what the owner did, then what came up and its moments. */
-function PeriodList({ ribbons, bars, win, scale, units, theme, picked, onTheme, onPick }: PeriodListProps) {
-  const [open, setOpen] = useState<string | null>(null);
-  const periods = win.periods.map((p, i) => {
-    const did = bars.filter((b) => b.start < p.end && (b.end === null || b.end > p.start) && (b.fact.kind !== "certification" || when(b.fact.validFrom)!.known >= win.needs));
-    const came = ribbons
-      .map((t) => ({ theme: t, moments: t.moments.filter((m) => m.date !== null && when(m.date)!.known >= win.needs && when(m.date)!.t >= p.start && when(m.date)!.t < p.end) }))
-      .filter((c) => c.moments.length > 0);
-    return { period: p, name: periodName(scale, win, i), did, came };
+/** List view (used under 1100 px and when List is chosen on wide screens). Pressing opens the Page under its block. */
+function EmployerList({
+  datedRows,
+  learned,
+  ribbons,
+  win,
+  scale,
+  nowMs,
+  mirror,
+  activePageLink,
+  resolvedPageRowKey,
+  renderOpenedPage,
+  onOpenJobPage,
+  theme,
+  picked,
+  onTheme,
+  onPick,
+}: EmployerListProps) {
+  const [openTheme, setOpenTheme] = useState<string | null>(null);
+  const spanMs = Math.max(1, win.end - win.start);
+  const pct = (ms: number) => Math.min(100, Math.max(0, ((ms - win.start) / spanMs) * 100));
+  const visibleLearned = learned.filter((item) => {
+    const w = parseWhen(item.validFrom);
+    return Boolean(w && w.known >= win.needs);
   });
-  const filled = periods.filter((p) => p.did.length > 0 || p.came.length > 0).reverse();
-  const empty = periods.length - filled.length;
-  const unit = scale === "years" ? ["year", "years"] : scale === "months" ? ["month", "months"] : ["day", "days"];
 
   return (
-    <>
-      {filled.length === 0 ? (
-        <p>Nothing on file has a date in {win.label}.</p>
-      ) : (
-        <ol className="tl-list" aria-label={`${units}, newest first`}>
-          {filled.map(({ period, name, did, came }) => (
-            <li key={period.start}>
-              <h2 className="tl-list-when">{name}</h2>
-              {did.length > 0 && (
-                <>
-                  <h3 className="tl-list-lab">What you did</h3>
-                  <ul className="tl-list-did">
-                    {did.map((b) => (
-                      <li key={b.fact.link} className={openEnd(b) ? "tl-open" : undefined}>
-                        <span className="fact-name">{nameOf(b.fact)}</span> <span className="soft">{rangeOf(b.fact)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              {came.length > 0 && (
-                <>
-                  <h3 className="tl-list-lab">What came up</h3>
-                  <ul className="tl-list-came">
-                    {came.map(({ theme: t, moments }) => {
-                      const key = `${period.start}|${t.link}`;
-                      const expanded = open === key || (open === null && picked !== null && picked.theme === t.link && moments.some((m) => m.link === picked.link));
+    <div className="tl-list-wrap">
+      {datedRows.length > 0 && (
+        <section aria-labelledby="tl-worked-h">
+          <h2 id="tl-worked-h" className="tl-sect-h">
+            Where you worked
+          </h2>
+          <div className="tl-list-scale" aria-hidden="true">
+            <span>{win.periods[0]?.label}</span>
+            <span>{scale === "years" && nowMs <= win.end ? "today" : win.periods.at(-1)?.label}</span>
+          </div>
+          <ol className="tl-em-list" aria-label="Where you worked: still going first, then the newest start">
+            {datedRows.map((row) => {
+              const isRowPageOpen = resolvedPageRowKey === row.key && activePageLink !== null;
+              const isEmpOpen = activePageLink === row.openLink;
+              const empId = `emp:${row.key}`;
+              return (
+                <li key={row.key} className="tl-em">
+                  <div className="tl-emh">
+                    <h3>
+                      <button
+                        type="button"
+                        className="tl-emp-btn mo-press"
+                        data-explain={empId}
+                        aria-expanded={isEmpOpen}
+                        aria-controls={isEmpOpen ? "tl-opened-page" : undefined}
+                        onClick={(e) =>
+                          onOpenJobPage({ link: row.openLink, rowKey: row.key, triggerId: empId, opener: e.currentTarget, title: row.name })
+                        }
+                      >
+                        {row.name}
+                      </button>
+                    </h3>
+                    <span className="soft">{spanLabel(row.fromIso, row.toIso, row.ongoing ? "ongoing" : null)}</span>
+                  </div>
+                  <div className="tl-strip" aria-hidden="true">
+                    {row.datedItems.map((item) => {
+                      const s = parseWhen(item.validFrom);
+                      if (!s) return null;
+                      const isOpenEnd = item.end !== "ongoing" && !item.validTo;
+                      const e = item.end === "ongoing" ? nowMs : item.validTo ? parseEnd(item.validTo)! : s.t;
                       return (
-                        <li key={t.link}>
+                        <i
+                          key={item.link}
+                          className={isOpenEnd ? "is-open-end" : "is-bar"}
+                          ref={(el) => setPct(el, pct(s.t), isOpenEnd ? undefined : pct(e) - pct(s.t))}
+                        />
+                      );
+                    })}
+                  </div>
+                  <ul className="tl-em-roles">
+                    {row.datedItems.map((item) => {
+                      const id = `work:${item.link}`;
+                      const piece = factToPiece(item, row);
+                      const words = explainWords(piece, { on: "page", canAnswer: !mirror });
+                      const st = drawn(piece, "page") ?? "waiting";
+                      const isOpen = activePageLink === item.link;
+                      return (
+                        <li key={item.link}>
                           <button
                             type="button"
-                            className={t.link === theme ? "row-button mo-press is-picked" : "row-button mo-press"}
-                            aria-expanded={expanded}
-                            onClick={() => {
-                              setOpen(expanded ? "" : key);
-                              onTheme(t.link);
-                            }}
+                            className="tl-role-btn mo-press"
+                            data-explain={id}
+                            aria-expanded={isOpen}
+                            aria-controls={isOpen ? "tl-opened-page" : undefined}
+                            onClick={(e) =>
+                              onOpenJobPage({ link: item.link, rowKey: row.key, triggerId: id, opener: e.currentTarget, title: item.name })
+                            }
                           >
-                            <span className="fact-name">{t.name}</span>
-                            <span>{plural(moments.length, "moment", "moments")}</span>
+                            <b>{item.name}</b>
+                            <small>
+                              {words.when}
+                              {SURE[st].shape ? (
+                                <>
+                                  {" · "}
+                                  <SureMark state={st} alone quiet /> {SURE[st].word}
+                                </>
+                              ) : null}
+                            </small>
                           </button>
-                          {expanded && (
-                            <ul className="tl-list-moments">
-                              {moments.map((m) => (
-                                <li key={m.link}>
-                                  <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-pressed={picked?.theme === t.link && picked.link === m.link}
-                                    onClick={() => onPick({ theme: t.link, link: m.link }, m.date)}
-                                  >
-                                    {`${longDay(m.date!)}, ${sourceSays(m)}`}
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
                         </li>
                       );
                     })}
                   </ul>
-                </>
-              )}
-            </li>
-          ))}
-        </ol>
+                  {isRowPageOpen && <div className="tl-em-page">{renderOpenedPage()}</div>}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
       )}
-      {filled.length > 0 && empty > 0 && (
-        <p className="soft">
-          {plural(empty, unit[0]!, unit[1]!)} of {win.label} {empty === 1 ? "has" : "have"} nothing on file, so {empty === 1 ? "it is" : "they are"} not listed.
-        </p>
+
+      {visibleLearned.length > 0 && (
+        <section aria-labelledby="tl-learned-h">
+          <h2 id="tl-learned-h" className="tl-sect-h">
+            School and certificates
+          </h2>
+          <ul className="tl-em-roles">
+            {visibleLearned.map((item) => {
+              const id = `work:${item.link}`;
+              const piece = factToPiece(item);
+              const words = explainWords(piece, { on: "page", canAnswer: !mirror });
+              const isOpen = activePageLink === item.link;
+              return (
+                <li key={item.link}>
+                  <button
+                    type="button"
+                    className="tl-role-btn mo-press"
+                    data-explain={id}
+                    aria-expanded={isOpen}
+                    aria-controls={isOpen ? "tl-opened-page" : undefined}
+                    onClick={(e) =>
+                      onOpenJobPage({ link: item.link, rowKey: "learned", triggerId: id, opener: e.currentTarget, title: item.name })
+                    }
+                  >
+                    <b>{item.name}</b>
+                    <small>{words.when}</small>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {resolvedPageRowKey === "learned" && activePageLink !== null && <div className="tl-em-page">{renderOpenedPage()}</div>}
+        </section>
       )}
-    </>
+
+      {ribbons.length > 0 && (
+        <section id="tl-came-up" tabIndex={-1} aria-labelledby="tl-came-h">
+          <h2 id="tl-came-h" className="tl-sect-h">
+            What came up
+          </h2>
+          <ul className="tl-list-came">
+            {ribbons.map((t) => {
+              const moments = t.moments.filter((m) => m.date !== null && (parseWhen(m.date)?.known ?? 0) >= win.needs && parseWhen(m.date)!.t >= win.start && parseWhen(m.date)!.t < win.end);
+              if (moments.length === 0) return null;
+              const expanded = openTheme === t.link || (openTheme === null && picked?.theme === t.link);
+              return (
+                <li key={t.link}>
+                  <button
+                    type="button"
+                    className={t.link === theme ? "row-button mo-press is-picked" : "row-button mo-press"}
+                    aria-expanded={expanded}
+                    onClick={() => {
+                      setOpenTheme(expanded ? "" : t.link);
+                      onTheme(t.link);
+                    }}
+                  >
+                    <span className="fact-name">{t.name}</span>
+                    <span>{plural(moments.length, "moment", "moments")}</span>
+                  </button>
+                  {expanded && (
+                    <ul className="tl-list-moments">
+                      {moments.map((m) => (
+                        <li key={m.link}>
+                          <button
+                            type="button"
+                            className="text-button"
+                            aria-pressed={picked?.theme === t.link && picked.link === m.link}
+                            onClick={() => onPick({ theme: t.link, link: m.link }, m.date)}
+                          >
+                            {`${longDay(m.date!)}, ${sourceSays(m)}`}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }
 
 /** A smooth band around its middle line, half as thick above as below, from the moments in each period. */
-function ribbonPath(win: Window, x: (t: number) => number, counts: number[], most: number, y: number, thick = THICK): string {
+function ribbonPath(win: Window, x: (t: number) => number, counts: number[], most: number, y: number, thick = CAME_THICK): string {
   const pts = [{ x: LEFT, h: 0 }, ...win.periods.map((p, i) => ({ x: (x(p.start) + x(p.end)) / 2, h: (counts[i]! / most) * (thick / 2) })), { x: RIGHT, h: 0 }];
   const r = (n: number) => Math.round(n * 10) / 10;
   const edge = (list: typeof pts, sign: 1 | -1) =>
@@ -1065,14 +2148,14 @@ function ribbonPath(win: Window, x: (t: number) => number, counts: number[], mos
 }
 
 function MomentWords({ themes, picked, onOpen, onSessionEnded }: { themes: Theme[]; picked: Pick | null; onOpen: (link: string, from: HTMLElement) => void; onSessionEnded: () => void }) {
-  const [found, setFound] = useState<{ link: string; opened: Opened | null; failed: boolean } | null>(null);
+  const [found, setFound] = useState<{ link: string; opened: SourceOpened | null; failed: boolean } | null>(null);
   const link = picked?.link ?? null;
 
   useEffect(() => {
     if (!link) return;
     let live = true;
     setFound({ link, opened: null, failed: false });
-    get<Opened>("/api/open", { link })
+    get<SourceOpened>("/api/open", { link })
       .then((opened) => live && setFound({ link, opened, failed: false }))
       .catch((error: unknown) => {
         if (!live) return;
@@ -1132,7 +2215,7 @@ function ThemeAbout({ theme }: { theme: Theme | null }) {
           <p>Came up only in {yearOf(theme.first)}.</p>
         ) : (
           <p>
-            First came up in {yearOf(theme.first)}, most often in {theme.peak?.year}, last in {yearOf(theme.last)}.
+            First came up in {yearOf(theme.first)}, most often in {theme.peak?.year}, last in {theme.last ? yearOf(theme.last) : ""}.
           </p>
         )
       ) : (
