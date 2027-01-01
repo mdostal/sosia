@@ -1,7 +1,7 @@
 id: rt-04-one-drawing
 epic: real-twin
 title: 'One drawing: timeline, tray and the work and friends switches'
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

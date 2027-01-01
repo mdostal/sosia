@@ -1,0 +1,8 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - docs/ARCHITECTURE.md
+notes: |-
+  Stands on train/2 (9f913b3). Typecheck, the test files the story names, career-speed, first-loaded and those of the modules touched pass; check-public
+  passes. The full gate is not run here.

@@ -1,0 +1,9 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/format-10.test.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  Rebased on train/2 at 3077862. Typecheck, check-public and 14 test files (565 tests) pass. Ten more files with older twins passed before the
+  rebase (certificates, documents, interview, switch and others). The full gate and the independent review come after this step.

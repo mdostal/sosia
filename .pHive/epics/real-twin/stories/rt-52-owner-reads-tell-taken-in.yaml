@@ -1,0 +1,126 @@
+id: rt-52-owner-reads-tell-taken-in
+epic: real-twin
+title: The owner's reads tell taken in from yes
+status: pending
+tracker_id: PANT-4844
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-51-one-state-held-edges-silent
+- rt-62-distinct-sources
+- rt-46b-tie-suggest-yes-take-back
+description: |-
+  The owner's own screens show a relation in every state, but they must not add up what nobody said yes to. This story does for the owner's reads what rt-53 does for the doors: years, map, employer lookup and review.
+
+  | Read | Where | Rule |
+  | --- | --- | --- |
+  | years of a skill | the `pieceDates` queries of `listFacts` in src/owner.ts | a tie to a dated project counts when its state is yes or from GigRadar; taken in and waiting are left out |
+  | employer of a piece | `employersOf` in src/owner.ts | returns `{ name, state }[]` in place of names |
+  | map | the edge reasons in src/connections.ts | only when `edgeShown(db, id, "owner")`; each reason carries `state`, a waiting one with its `?` |
+  | review | src/review.ts | ties are skipped; a held edge asks nothing |
+
+  Do:
+  - ask `statesFor(db)` once per read
+  - keep the shape of `/api/facts` for today's screens: `employers` stays a list of names; the state goes in a field beside it, `employerStates`
+  - show the state in the map's reason with the words of the one words module (rt-49)
+
+  Do not change:
+  - the years, level or proof of any skill that has no tie
+  - the order or number of rows of the list
+  - src/twin.ts, src/skills.ts, src/for-others.ts and src/model/: they are rt-53
+  - the drawing of the map
+
+  Run:
+  - npx vitest run src/__tests__/owner-reads-by-state.test.ts src/__tests__/owner.test.ts src/__tests__/connections.test.ts src/__tests__/app-connections.test.ts src/__tests__/review.test.ts
+  - npm test -w web -- map.test.tsx record.test.tsx timeline.test.tsx
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/state.ts (rt-51).
+
+  Side by side: src/owner.ts and src/review.ts are also changed by rt-63: the two take turns, whoever is ready first. src/connections.ts comes after rt-51 and rt-62. rt-53 runs beside it in other files. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given Ledgerline is tied to the project "Ticket desk" (2011 to 2012) and the tie was taken in, when Record lists Ledgerline, then its years are as they were without the tie.
+- Given the owner says yes to that tie, then the years 2011 and 2012 count, as they do today for such a relation.
+- Given that tie is from GigRadar and a pass agrees with it, then the years are as before the pass.
+- Given a job whose employer Gullwing Ferries was taken in, when the facts are listed, then `employers` is ["Gullwing Ferries"] and `employerStates` is ["taken_in"].
+- Given a waiting tie on file between two themes, when the map is asked, then the reason is there with state "waits" and the window shows it with `?`.
+- Given a held or denied tie, then the map has no reason from it.
+- Given ties that wait, when the review asks its next question, then none asks how good somebody is at a tie, and a held edge asks nothing.
+- Given 5,000 edges, when the map is asked, then it answers in 1 s.
+steps:
+- id: research
+  description: Read `listFacts`, `employersOf` and their callers in src/owner.ts, the edge reasons in src/connections.ts, `waitingGroups` in src/review.ts, and src/state.ts.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/owner-reads-by-state.test.ts from the criteria: one made-up twin with the same tie in each of the six states.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Change the four reads. Keep the answers of the routes additive.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Compare the answers of /api/facts and /api/connections on the plain demo before and after: only the new fields differ. Measure the map at 5,000 edges.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/owner.ts
+    purpose: '`pieceDates` in `listFacts`, and `employersOf`'
+  - path: src/connections.ts
+    purpose: the edge reasons near the end of the file
+  - path: src/review.ts
+    purpose: '`waitingGroups`, which asks a level for each waiting thing'
+  - path: web/src/screens/Timeline.tsx
+    purpose: reads `employers` for "Title, Employer"
+files_to_modify:
+- file: src/owner.ts
+  change: the two queries and `employersOf`
+- file: src/connections.ts
+  change: reasons with state
+- file: src/review.ts
+  change: ties and held edges skipped
+- file: web/src/api.ts
+  change: the two added fields
+- file: web/src/screens/Map.tsx
+  change: a reason from a relation says its state
+- file: src/__tests__/owner-reads-by-state.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "What the owner's own reads count"; no other paragraph changed
+code_examples:
+- from: src/owner.ts
+  snippet: '        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = ''uses_skill'' AND o.kind = ''project'' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`'
+- from: src/connections.ts
+  snippet: |2-
+          confirmation: edge.confirmation_state,
+          link: `sosia:fact/${edge.from_id}`,
+design_decisions:
+- An automatic tie never changes a skill's years; a tie with the owner's yes to a dated project counts as it does today (D25).
+- The owner always sees stored waiting edges, with `?` (D81).
+- GigRadar's record never loses by a pass (D68).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "What the owner's own reads count" with the table.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A screen that reads the employers as text may break when the shape changes; that is why the names stay a plain list.
+- 'src/owner.ts is read on every screen: one read of the states per request, not one per row.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-52, the table: "uses_skill and practiced_in to a dated project count when state is yes or gigradar; taken-in and waiting are left out (D25)".'
+- path: .pHive/epics/real-twin/docs/career-design-discussion.md
+  relevant_excerpt: 'Readers of the new edges: "map (connections.ts): carry the state; time it at 5,000 edges".'

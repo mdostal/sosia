@@ -1,0 +1,9 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T20:43:18Z"
+findings:
+  - "An interview is itself a recording (source interview), and each typed answer is a piece in writing.db under source sosia-interview, id <interview>/<turn>. There is no interview about some other recording; the recording an interview is about is its own."
+  - "Every hold of a recording changes in reindexRecording (add, hold, let go, a private answer, taking one back). Release reaches the app only through releaseRecording followed by catchUp."
+  - "training/voice.py reads pieces with state 'own' straight from writing.db, so the hold has to be written there, not worked out on asking."
+  - "The screen has no count of writing. The counts are sosia writing status and list."
+plan: "Write a hold into writing.db before the twin commits it, and a release only after, so that a stop between the two leaves a piece held."

@@ -1,0 +1,5 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31"
+persona: developer
+result: Draft pull request to dev. The independent review and the gate block come after it.

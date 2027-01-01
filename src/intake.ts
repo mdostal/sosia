@@ -317,7 +317,7 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
         const writing = openWriting(home);
         let state: WritingState;
         try {
-          state = addWriting(writing, { source: MAIL_SOURCE, id, kind: "email", writtenAt: mail.date, title: mail.subject || null, text: mail.text, thread: mail.thread ?? id });
+          state = addWriting(writing, { source: MAIL_SOURCE, id, kind: "email", writtenAt: mail.date, title: mail.subject || null, text: mail.text, thread: mail.thread ?? id, readers: mail.readers });
         } finally {
           writing.close();
         }

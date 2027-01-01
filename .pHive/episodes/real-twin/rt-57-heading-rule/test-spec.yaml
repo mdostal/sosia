@@ -1,0 +1,8 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T18:38:20Z"
+artifacts:
+  - src/__tests__/tie-heading.test.ts
+red: "The file failed before src/tie-heading.ts existed: its import could not be resolved."
+notes:
+  - "The papers of rt-39a are copied into the test: pull request 215 is not on dev yet."

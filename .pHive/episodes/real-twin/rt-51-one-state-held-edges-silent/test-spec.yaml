@@ -1,0 +1,11 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/state.test.ts
+  - src/__tests__/edge-doors.ts
+  - src/__tests__/marker-everywhere.test.ts
+notes: |-
+  One list of doors (EDGE_DOORS) for the marker test and the test of the states. The answers of every door in a mirror and after the switch were
+  written by the old code in a copy outside the repo, and are the same in the new one. On the old code the tests of hold and release, of what waits,
+  of the employer in a question and of the switched twin with a held source fail.

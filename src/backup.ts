@@ -29,9 +29,13 @@ import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
 import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
-import { cleanupBackupLeftovers, pinned, unlinked } from "./backup-leftovers.ts";
+import { UPGRADE_HELD_FILE, upgradeHeld, UpgradeHeldError } from "./upgrade-held.ts";
+import { twinFormat } from "./upgrade.ts";
+import { cleanupBackupLeftovers, pinned, RESTORE_NOT_FINISHED, unlinked } from "./backup-leftovers.ts";
 import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
 import { stopSpeechSetup } from "./material/speech-setup.ts";
+
+export { RESTORE_NOT_FINISHED, unfinishedRestores } from "./backup-leftovers.ts";
 
 export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
 export const BACKUP_FORMAT = 1;
@@ -45,6 +49,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "keys from other apps", why: "they belong to this install and stay on this computer" },
   { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
   { what: "automatic-backup.json", why: "the backup folder, schedule and retention history belong to this computer; a restore keeps them here" },
+  { what: UPGRADE_HELD_FILE, why: "it says the owner took an upgrade back on this computer; a twin that is restored is upgraded as any other" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
@@ -65,10 +70,7 @@ export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
 
 const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 
-/** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
-export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
-
-const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR, UPGRADE_HELD_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
@@ -200,11 +202,18 @@ type BackupInput = {
   alreadyLocked?: boolean;
 };
 
+function assertNotUpgradeHeld(home: string): void {
+  if (fs.existsSync(path.join(home, UPGRADE_HELD_FILE)) && fs.existsSync(twinDbPath(home)) && upgradeHeld(home, twinFormat(home))) {
+    throw new UpgradeHeldError();
+  }
+}
+
 export async function makeBackup(input: BackupInput): Promise<BackupReport> {
   if (input.alreadyLocked) {
     if (lockHolder(path.resolve(input.home))?.pid !== process.pid) throw new Error("The backup needs the folder lock");
     return busyAsBusyErrorAsync(input.home, () => makeBackupLocked(input));
   }
+  assertNotUpgradeHeld(path.resolve(input.home));
   const release = takeLock(path.resolve(input.home), "backup", input.now);
   try {
     // What a killed backup left is readable: never leave it for a later start of the app.
@@ -223,6 +232,7 @@ async function makeBackupLocked(input: BackupInput, verify?: (report: BackupRepo
   const home = path.resolve(input.home);
   const now = input.now ?? new Date();
   if (!fs.existsSync(twinDbPath(home))) throw new Error("There is no twin here to back up");
+  assertNotUpgradeHeld(home);
   const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${stamp(now)}${BACKUP_SUFFIX}`));
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   checkParent?.();
@@ -594,35 +604,6 @@ const notFinishedNote = (home: string, aside: string): string =>
   `This folder holds the twin that was there before, whole. Nothing in it was deleted.\n` +
   `To go back to it, move its files back into ${home}. To finish, restore the backup again.\n` +
   `Sosia takes this file away when a restore finishes; it never deletes this folder.\n`;
-
-/**
- * Restores that were stopped in the swap (the process killed, the computer
- * off): folders beside the twin's that still hold RESTORE_NOT_FINISHED. Read
- * when Sosia starts, so the owner is told where the old twin is. Reads only;
- * deletes nothing. While a restore runs, its own note is not one of them.
- */
-export function unfinishedRestores(home: string): Array<{ folder: string; say: string }> {
-  const resolved = path.resolve(home);
-  if (lockHolder(resolved)?.what === "restore") return [];
-  const parent = path.dirname(resolved);
-  const prefix = `${path.basename(resolved)}.before-restore-`;
-  let names: string[];
-  try {
-    names = fs.readdirSync(parent);
-  } catch {
-    return [];
-  }
-  return names
-    .filter((name) => name.startsWith(prefix) && fs.existsSync(path.join(parent, name, RESTORE_NOT_FINISHED)))
-    .sort()
-    .map((name) => {
-      const folder = path.join(parent, name);
-      return {
-        folder,
-        say: `A restore was stopped before it was done. The twin that was here before is safe, whole, in ${folder}. Nothing was deleted. The twin here may hold only part of the backup: restore the backup again, or move the old twin's files back from that folder.`,
-      };
-    });
-}
 
 /** Logical database contents, independent of SQLite's backup page layout. */
 function databasePrint(file: string): string {

@@ -1,0 +1,8 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T18:22:19Z"
+findings:
+  - "The nine parts of the key, the pairs and the direction of each edge agree between the story, the design paper and the comment above CAREER_EDGE_RELATIONS."
+  - "The schemas of record.ts are copied, since record.ts will import ties.ts."
+  - "sameCertificate already compares giver, credential number and start the way the rest of Sosia does; reused for the far end."
+artifacts: []

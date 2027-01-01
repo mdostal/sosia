@@ -1,0 +1,163 @@
+id: rt-74-read-my-papers
+epic: real-twin
+title: Read my papers, on Add and Home
+status: pending
+tracker_id: PANT-4869
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-73-reading-all-in-server
+- rt-33-brief-c-read-my-papers
+- rt-55-held-papers-on-add
+description: |-
+  One press reads all papers. On Add the owner sees which sources are in and which are not, what would go to their Claude and what is held, starts, sees progress, stops, and gets one receipt. Home has one line while it runs. The server does the reading (rt-73).
+
+  src/app/routes/reading.ts (new), owner:
+  - `GET /api/reading`: the ReadingState, and the list: sources by kind (resumes, LinkedIn export, website, certificates, notes, what was said) with how many are in, read, not read; how many would be sent; how many are held; the close versions; certificates whose paper is not on file.
+  - `POST /api/reading/start`: needs a saved model; 409 `no_model` without one.
+  - `POST /api/reading/stop`.
+
+  web/src/parts/ReadPapers.tsx (new) on Add; one line in web/src/screens/Add.tsx and in web/src/screens/Home.tsx.
+
+  States it must name: before; running; stopped; goes on by itself after a restart; the plan's limit; no model chosen; Claude not signed in or offline; some could not be read; finished with its receipt; held papers with "Hold this paper" and "Let it go" from the list; nothing to read; a copy of GigRadar; kinds not added yet.
+
+  Words: "142 papers have not been read for where things belong. Read my papers"; "Paper 38 of 142"; "Stopped after 38. What was found is kept. Go on"; "offered, not read" at close versions; "Your website: 4 pages in. Add another page by its address."; "The certificate itself is not on file. Add the paper."; the receipt "214 lines taken in automatically · 5 questions · 180 with one source so far", each a link.
+
+  Do:
+  - say before the start how many papers go to the owner's Claude, and let the list be opened first, with the parts and routes of rt-55 (`GET /api/papers/held`, `POST /api/papers/hold` and `/release`, web/src/parts/PaperHold.tsx)
+  - add what GET /api/reading gives out to PLACES in src/__tests__/marker-everywhere.test.ts
+  - show the time left only when `msPerPaper` is a number
+  - move the bar only when a paper is done
+  - offer to read one close version by itself
+  - while passes are shut leave the first part of the receipt out, never "0 lines"
+
+  Do not change:
+  - "Read it for me" on one paper
+  - the box for files and what stands under "Added lately"
+  - no button for a page list before rt-70, and no "type it in" for a certificate before rt-103
+  - nothing starts without the press
+
+  Run:
+  - npx vitest run src/__tests__/app-reading.test.ts src/__tests__/reading.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm test -w web -- read-papers.test.tsx add.test.tsx home.test.tsx
+  - npm run e2e -w web -- add.spec.ts read-papers.spec.ts
+  - npm run typecheck && npm run typecheck -w web && npm test && npm test -w web
+
+  The rule of every screen story (D79): Drawn by brief C (and I for the list of held papers); compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/marker-everywhere.test.ts (rt-45), src/__tests__/reading.test.ts (rt-73), src/app/routes/hardly-shown.ts (rt-101), src/material/reading.ts (rt-73), web/src/parts/PaperHold.tsx (rt-55), .pHive/design/career-hold/ (rt-32), .pHive/design/career-reading/ (rt-33).
+
+  Side by side: web/src/screens/Add.tsx after rt-55 and before rt-70. web/src/screens/Home.tsx is also changed by rt-28b: rt-28b first, then this one. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given the rich made-up career, when Add opens, then it says how many papers are not read, how many are held, and which kinds are not added yet.
+- Given the list before the start, when "Hold this paper" is pressed on one, then one paper less will be sent, and the count says so at once.
+- Given the press, then "Paper 1 of N" stands there; when the window is closed and opened, then the count has gone on.
+- Given Stop at 38, then "Stopped after 38. What was found is kept." with Go on.
+- Given a restart while it ran, then the page says that it went on by itself.
+- Given no saved model, then POST /api/reading/start is 409 and the page leads to the choice in Settings.
+- Given the plan's limit, then the page says so in words, what is kept, and when it tries again.
+- Given three papers could not be read, then the end says so and opens the list with the reason of each.
+- Given it is finished, then the receipt has its links, and each link opens the right list.
+- Given "Harbour safety" has no paper on file, then the list says "The certificate itself is not on file. Add the paper."; given its paper is held, then "held, not shown".
+- Given a copy of GigRadar, then the list of sources is there, and why reading waits.
+- Given fewer than five papers read, then no time is said.
+- Given each route with no key, then 401; from a paired device, then answered; from a removed one, then 401; on a mirror, start and stop are 409; with a body that is too long, 413.
+- Given 390 px, then the reading comes first and Stop stays above the bottom bar; given keys only, then Stop is reached at once after the start, and the focus is on Go on afterwards.
+- Given the built screens, when /plugin-hive:visual-qa compares them with brief C, then they match.
+steps:
+- id: ui-design
+  description: Brief C is the story rt-33-brief-c-read-my-papers; the list of held papers is brief I (rt-32). Read .pHive/design/career-reading/ and .pHive/design/career-hold/ and check that every state above is drawn.
+  agent: ui-designer
+  delegates_to: design
+- id: research
+  description: Read web/src/screens/Add.tsx and Home.tsx, src/material/reading.ts, the list of held papers and its routes (rt-55), and `paperOf` (rt-71a).
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write src/__tests__/app-reading.test.ts, web/src/__tests__/read-papers.test.tsx per state and web/e2e/read-papers.spec.ts. The model is the scripted one.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the route, then ReadPapers.tsx, then the line on Add, then the one on Home.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Run /plugin-hive:visual-qa against career-reading and Ariadne for light, dark and motion. Leave the page while it reads, come back on a phone, stop there. Read the texts aloud: does any state look like the end that is not?'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Add.tsx
+    purpose: where it stands
+  - path: web/src/screens/Home.tsx
+    purpose: one line
+  - path: src/material/reading.ts
+    purpose: (new in rt-73)
+  - path: src/certificates.ts
+    purpose: '`paperOf` (rt-71a)'
+  - path: src/app/routes/hardly-shown.ts
+    purpose: (new in rt-101) how a route file looks
+files_to_modify:
+- file: src/app/routes/reading.ts
+  change: new
+- file: src/app/server.ts
+  change: one dispatch line
+- file: web/src/api/reading.ts
+  change: 'new: the types'
+- file: web/src/parts/ReadPapers.tsx
+  change: new
+- file: web/src/screens/Add.tsx
+  change: one line
+- file: web/src/screens/Home.tsx
+  change: one line while it runs, and the receipt
+- file: web/src/app.css
+  change: from tokens
+- file: src/__tests__/app-reading.test.ts
+  change: new
+- file: web/src/__tests__/read-papers.test.tsx
+  change: new
+- file: web/e2e/read-papers.spec.ts
+  change: new
+- file: README.md
+  change: how papers are read
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Read my papers"; no other paragraph changed
+- file: src/__tests__/marker-everywhere.test.ts
+  change: your places in PLACES
+code_examples:
+- from: web/src/screens/Add.tsx
+  snippet: '              {reading.busy ? "Reading…" : "Read it for me"}'
+- from: web/src/screens/Add.tsx
+  snippet: '          <h2>Drop files here</h2>'
+design_decisions:
+- One press reads all; time is measured on five papers and shown, never promised (D27).
+- Before anything is read, the list shows what goes to the owner's Claude and what does not (D48).
+- Reading stands on Add, not in Settings (brief C).
+- What is missing at (d) is said once, in words, without a dead button (part 4 of the UI plan review).
+cross_cutting:
+- concern: documentation
+  action: README.md, .pHive/CONTEXT.md and docs/ARCHITECTURE.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- '"Your Claude" is wrong for somebody who chose another model; the words name the chosen one.'
+- 'A count that only grows while a paper takes ten minutes looks stuck: the page says which paper it is at.'
+- Kinds of papers are guessed from name and form; a wrong kind must not say that a source is missing which is there.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-74: "`GET /api/reading` → the state plus the reading list; `POST /api/reading/start` (needs a saved model; 409 without), `POST /api/reading/stop`."'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: Part 3, rt-74, and part 4, release (d).

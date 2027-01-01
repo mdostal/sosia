@@ -110,7 +110,7 @@ A press opens today's source panel. It lies over the timeline and the chart keep
 1. The name, when and from what, how sure: the words of the box.
 2. From release (c), what can be done: "Say yes or no, with the rest of Larkspur Maps"; for a dispute "Choose, with ..."; for what was taken in "Undo it, in the list of what was taken in" (brief D's list).
 3. Two sources, then Show all 4. Each has its words, with the exact ones marked, its place, and Hold this paper ("Hold this source" for what is no paper). A dispute has one part for each value.
-4. Once, at the end: "Is this wrong? Hold the paper, and what was found in it goes from here." Brief I draws what holding does.
+4. Once, at the end: "Is this wrong? Hold the paper, and what was found in it goes from here." For anything that is not a paper (a recording, a repository, a LinkedIn profile, a web page) it says "Hold the source". Brief I draws what holding does.
 
 - **A technology's name** opens "Where you used it". Each line opens that use; "Back to all of TypeScript" leads back to the line.
 - **Open in a tray** opens the same panel with the reason and the source. What can be done with the piece is drawn by briefs E and F.
@@ -222,6 +222,7 @@ For the builder of rt-50:
 | the same job in the list of years and months | in every later one | only where it began, and over the list: "Workshop manager began in May 2012. Whether it was still going after that is not on file." |
 | dots of talks | 21 to 23 px, some on each other | 24 px or more on the screen, near ones joined |
 | words and shapes in the SVG | keep the app's colours in a contrast theme | `CanvasText`, `Canvas` |
+| the bars of use, also pressed or pointed at | would keep the app's ink and paper in a contrast theme | every line `CanvasText`, every open bar `Canvas`, no shadow, the pressed one with an outline in `Highlight` |
 | `.tl-chart` up to 760 px | asks for 800 px, but a later rule of 720 px wins, so the fixed names do not stand beside their rows | 800 px |
 | `.frame-phone .source` | ends over the bar at the bottom | covers it, as a dialog |
 | ribbons | .5 | .65; the picked one with an ink line |

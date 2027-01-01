@@ -1,0 +1,75 @@
+id: rt-106-held-interview-not-in-training
+epic: real-twin
+title: A held interview's answers stay out of the voice training
+status: pending
+tracker_id: PANT-4903
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-45-marker-word
+parallel_allowed: false
+description: 'What the owner typed to Sosia''s questions is stored as writing (source sosia-interview). When the interview, or the recording it is about, is held, its answers must not be trained on (D91). They come back when it is let go.
+
+
+  - One function says whether a piece rests on something held; the training script''s input and every count of "may be used" ask it.
+
+  - training/voice.py reads writing.db itself: what is held must not be there as `own` for it, so the state is written when the hold changes, and again when it is let go. What the owner decided about a piece stays.
+
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own. scripts/check-public passes.'
+acceptance_criteria:
+- Given an interview about a recording that is held, when the training script reads the writing, then none of its answers is there.
+- Given it is let go, then they are there again, with the state they had.
+- Given an answer the owner had left out, when the interview is held and let go, then it is still left out.
+- Given a store from before with an interview held already, when Sosia opens it, then its answers are out.
+- Given the counts of writing on the screen and by command, then a held answer is counted as held and not as usable.
+steps:
+- id: research
+  description: Read the files named below and the decision in docs/career-request.md.
+  agent: researcher
+- id: test-spec
+  description: Write a failing test for each criterion.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make them pass with the smallest change.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: An independent reviewer looks for a way the private part gets out.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Run npx vitest run src/__tests__/writing*.test.ts src/__tests__/marker-everywhere.test.ts and npm run typecheck; open the draft pull request.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/writing.ts
+    purpose: the store and its states
+  - path: src/interview/session.ts
+    purpose: stores the answers
+  - path: src/recording-hold.ts
+    purpose: where a hold changes
+  - path: src/__tests__/writing-held-interview.test.ts
+    purpose: new tests
+  - path: docs/ARCHITECTURE.md
+    purpose: the writing store
+files_to_modify:
+- file: src/writing.ts
+  change: the state while something is held
+- file: src/recording-hold.ts
+  change: tells the writing store
+- file: src/__tests__/writing-held-interview.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph
+metric:
+  applies: false
+  justification: What is kept or left out on the owner's computer has no number that moves; the tests prove it.

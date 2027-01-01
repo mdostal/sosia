@@ -128,8 +128,8 @@ function life() {
   const project = upsertCareerNode({ kind: "project", name: "Zirconwing", summary: "zephyr build", ...yes }, { db, now: NOW });
   const both = upsertCareerNode({ kind: "skill", name: "Soldering", fluencyTier: "proficient", ...yes }, { db, now: NOW });
   const work = upsertCareerNode({ kind: "skill", name: "Carpentry", fluencyTier: "proficient", ...yes }, { db, now: NOW });
-  const uses = linkCareerNodes({ fromId: project.id, toId: skill.id, relation: "uses_skill" }, { db, now: NOW });
-  const usesBoth = linkCareerNodes({ fromId: project.id, toId: both.id, relation: "uses_skill" }, { db, now: NOW });
+  const uses = linkCareerNodes({ fromId: project.id, toId: skill.id, relation: "uses_skill", ...yes }, { db, now: NOW });
+  const usesBoth = linkCareerNodes({ fromId: project.id, toId: both.id, relation: "uses_skill", ...yes }, { db, now: NOW });
   linkCareerNodes({ fromId: skill.id, toId: work.id, relation: "transfers_to", rationale: "zephyr hands", ...yes }, { db, now: NOW });
   linkCareerNodes({ fromId: work.id, toId: skill.id, relation: "transfers_to", rationale: "zephyr frames", ...yes }, { db, now: NOW });
   const version = upsertSkillVersion({ skillId: skill.id, version: "2" }, { db, now: NOW });

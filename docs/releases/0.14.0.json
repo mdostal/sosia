@@ -1,0 +1,12 @@
+{
+  "summary": "Reading your papers now finds where you used each technology and draws it on Timeline, private papers are held automatically, and Settings gives you a way back after an update.",
+  "changes": [
+    "Reading a paper now also finds where you used each technology and draws \"What you worked with\" on Timeline, marked with ?. A tie cannot be answered yet, not even with a no; hold its paper if it is wrong.",
+    "Sosia checks papers on your computer for health, legal, tax, confidential or someone else's words and holds them automatically. On Add and on any opened paper you can hold a paper, let it go, or press \"Show it to me\" locally.",
+    "Held papers, held copies and held edges stay silent everywhere, including search, Timeline, neighbours, public copies and voice training.",
+    "Upgrading checks free disk space and every old row before replacing your twin, gives every job on file its employer edge, and keeps the older file so Settings and `sosia upgrade back` can take you back."
+  ],
+  "breaks": [
+    "Your twin's format changes on first start, so an older running copy of Sosia or an older `sosia mcp` stops answering until you update it, or go back in Settings or with `sosia upgrade back`."
+  ]
+}

@@ -1,0 +1,15 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/recording-hold.ts
+  - src/held.ts
+  - src/material/read-all.ts
+  - src/material/suggest.ts
+notes: |-
+  Everything that shows evidence or a suggestion asks sourceHolds, so a paper that answers there is hidden in all of those at once.
+  A paper's own words and its name are read in more places, and none of them asks: open and the whole-document read (twin.ts), the name beside
+  a held row on Waiting (owner.ts), Lately added, hardly shown (three lists), the Sides screen, and what forgetting says.
+  Only suggest.ts sends a paper's text to a model (search for "reader.ask"); the public web page fetch sends none.
+  A copy can be told today in two ways: the same words apart from spaces, and the import's mark "gigradar-copy". piece_copy is empty until rt-42.
+  recording-hold.ts must not import record.ts (a ring), so the question about papers needs a file of its own beside paper-hold.ts.

@@ -1,0 +1,177 @@
+id: rt-64b-question-and-answer
+epic: real-twin
+title: The question, and its answer
+status: pending
+tracker_id: PANT-4858
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-64a-what-is-a-conflict
+- rt-63-ties-on-job-card
+- rt-101-routes-and-api-folders
+description: |-
+  When sources disagree about something that changes what is seen, the job card asks one question, and the answer is kept. rt-64a decided what is a conflict; this story finds the conflicts of a card line, asks, saves the answer with undo, and keeps "later". No screen: rt-18 shows it.
+
+  src/card-questions.ts (new):
+
+      interface Question { print: string; kind: "dates" | "one_or_two" | "employer_spelling" | "source_no" | "version" | "which_stay";
+        question: string; choices: Array<{ choice: string; label: string; sources: Place[] }> }
+      conflictsOf(db: DatabaseSync, line: CareerLine): Question[]
+      answerQuestion(home: string, input: { print: string; question: string; choice: string }): { print: string; state: "answered" | "later" }
+      takeBackAnswer(home: string, print: string, question: string): void
+
+  - `question` is the print of the question: it does not change when another paper says the same. `print` is the key of the card line as it was shown; an answer to an older showing is refused.
+  - `choice` is `s41` (the suggestion whose dates, spelling or version is meant), `node:12` (which stay), or one of the fixed words `one`, `two`, `same`, `other`, `stays`, `goes`. Beside these: `unknown` ("I don't know") and `later`.
+  - `question_answers.answer` keeps that choice and never a word of a paper. `label` is read live from the suggestion, through the hold check.
+
+  src/app/routes/card-questions.ts (new): `POST /api/career-cards/answer-question` with `{ print, question, choice }`, or `{ print, question, takeBack: true }`. Owner; one line in src/app/server.ts. (`/api/questions/*` is the career interview; do not use it.)
+
+  | Sources say | Asked |
+  | --- | --- |
+  | 2019 and March 2019 | nothing |
+  | March and May 2019 | nothing; shown "2019" |
+  | 2018 and 2019 | dates |
+  | two titles in one source | nothing: a promotion |
+  | two titles of the same years whose words are the same, or all of one in the other ("Developer", "Senior software developer") | nothing: one line |
+  | two other titles of the same years ("Software engineer", "Mechanical engineer") | one job or two |
+  | two different ranks ("Junior", "Senior"), or a rank that makes it another job (intern, trainee, apprentice, assistant, deputy, vice) | one job or two |
+  | two titles whose years do not touch | nothing: two lines |
+  | two spellings of an employer | same firm; asked first |
+  | a source says no to something drawn | says no |
+  | two versions of a certificate, nothing else to tell | which version |
+  | a tie that fits two stays | which stay |
+
+  Do:
+  - add the questions and their labels to PLACES in src/__tests__/marker-everywhere.test.ts
+  - ask `titleRelation` (src/conflicts.ts) about two titles, and nothing of your own: it follows D84, where one shared word is not enough
+  - put the titles of one stay in one line when each pair is one name; offer the title most distinct sources name, else the longer one, and keep every wording under the sources. When any pair of the stay must be asked, the line has the question; "Engineer" fits both "Software engineer" and "Mechanical engineer" and settles nothing between them
+  - give each disputed line its `question` (rt-63 left the field), so that it is not ticked
+  - keep one question for each stay, with start, end and title in it together
+  - write the answer and what it changes in one write(), with an undo that takes both back
+  - rename the certificate when the version is answered; there is no version field
+  - keep "I don't know": what the sources share stands, and it is not asked again until a new source speaks
+
+  Do not change:
+  - src/conflicts.ts, except its starting values, with a test row for each change
+  - the tables: `question_answers` is frozen in format 10
+  - the interview's routes and tables
+  - a preselected answer: the number of sources is said and is no argument
+
+  Run:
+  - npx vitest run src/__tests__/card-questions.test.ts src/__tests__/app-card-questions.test.ts src/__tests__/conflicts.test.ts src/__tests__/career-cards.test.ts src/__tests__/career-cards-ties.test.ts src/__tests__/forget.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/career-cards-ties.test.ts (rt-63), src/__tests__/conflicts.test.ts (rt-64a), src/__tests__/marker-everywhere.test.ts (rt-45), src/app/routes/hardly-shown.ts (rt-101), src/conflicts.ts (rt-64a).
+
+  Side by side: src/career-cards.ts comes after rt-63 and before rt-66. src/app/server.ts gets one line; a merge there is two added lines. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+
+  Since the plan: found by rt-40b: the undo of a renamed certificate names the suggestion the old name came from, never the name.
+acceptance_criteria:
+- Given two sources that start "Systems developer" at Gullwing Ferries in 2008 and in 2009, when the card is asked, then the line has one question "dates" with two choices, each with its places, and no tick.
+- Given the choice of the 2009 suggestion (`s41`), when it is answered, then the line starts 2009, `question_answers.answer` is "s41", and no column holds a word of either paper.
+- Given "Workshop manager" and "Evening class teacher" for one stay in two sources, then the question is one job or two; given `two`, then the card has two lines.
+- Given "Developer" and "Senior software developer" for the same years in two sources, then one line and no question.
+- Given "Software engineer" and "Mechanical engineer", "Team lead" and "Team assistant", or "Junior developer" and "Senior developer", each pair for the same years, then each is asked; given "Engineer" from a third source beside the first pair, then it is still asked, once.
+- Given one source ends "Developer" in 2011 and another starts "Senior developer" in 2012, then two lines and no question.
+- Given "Gullwing Ferries" and "Gullwing Ferry Co", then that question comes before every other of the card.
+- Given a certificate line whose suggestions carry "Harbour safety 4" and "Harbour safety 5", when 5 is chosen, then the certificate is named "Harbour safety 5"; when it is taken back, then the line asks again.
+- Given a tie that fits two stays at one employer, then `which_stay` offers `node:12` and `node:19`, and the tie goes to the one chosen.
+- Given an answer "later", then the question is kept, not counted as answered, and there again at the next start.
+- Given an answer, when a third paper says one of the two again, then the question is not asked again; when a paper brings a third year, then it is.
+- Given both sources of a question are held, then the question is not shown; when one is forgotten, then its answer loses that suggestion, and the row goes when none is left.
+- Given one job with 1,000 overlapping date ranges, then its questions are found in 1 s.
+- Given POST /api/career-cards/answer-question with no key, then 401; from a paired device, then it is answered; from a removed one, then 401; on a copy of GigRadar, then 409 with code mirror; with a body that is too long, then 413.
+steps:
+- id: research
+  description: Read src/conflicts.ts, src/career-cards.ts after rt-63, `acceptLineIn` and `takeBack` in src/record.ts, and the row of `question_answers` in src/home.ts. Check on paper that each criterion fits its columns; say so at once if one does not, since the table is frozen.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/card-questions.test.ts as the table above, one row each way, then undo, later, held and forgotten. Write src/__tests__/app-card-questions.test.ts with the five route cases.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/card-questions.ts, then the route, then the field on the line.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Answer twice, answer an old print, take back an answer after a later yes to the same line, and choose a suggestion that belongs to another question. Look for a paper's word in every table and in the route's errors.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/conflicts.ts
+    purpose: (new in rt-64a) `datesDisagree`, `sharedDate`, `titleRelation`
+  - path: src/career-cards.ts
+    purpose: lines, their keys, `slotsOf`
+  - path: src/record.ts
+    purpose: '`acceptLineIn`, `takeBack`'
+  - path: src/home.ts
+    purpose: '`question_answers` (format 10, rt-40b)'
+  - path: src/certificates.ts
+    purpose: a certificate's version is part of its name
+  - path: src/app/routes/hardly-shown.ts
+    purpose: (new in rt-101) how a route file looks
+files_to_modify:
+- file: src/card-questions.ts
+  change: new
+- file: src/app/routes/card-questions.ts
+  change: new
+- file: src/app/server.ts
+  change: one dispatch line
+- file: src/career-cards.ts
+  change: '`question` on a line'
+- file: src/forget-twin.ts
+  change: a forgotten thing leaves `question_answers`
+- file: web/src/api/card-questions.ts
+  change: 'new: the types'
+- file: src/__tests__/card-questions.test.ts
+  change: new
+- file: src/__tests__/app-card-questions.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "A question, and its answer"; no other paragraph changed
+- file: src/__tests__/marker-everywhere.test.ts
+  change: your places in PLACES
+code_examples:
+- from: src/certificates.ts
+  snippet: |-
+    // A certificate's qualifiers stay in its name: level, version and exam number
+    // cannot disappear when two files are compared.
+- from: src/career-cards.ts
+  snippet: '  if (!line) return { key: answer.key, state: "changed", message: "This line changed since it was shown. Look at it again" };'
+design_decisions:
+- Only what changes what is seen is a conflict (D30).
+- Two titles of the same years are one name only when their words are the same or one's are all in the other's; else the owner is asked. Two different ranks are asked. A needless question is better than a contradiction the owner never sees (D84).
+- An answer keeps which suggestion was chosen, never its words (D81).
+- '"Which version?" renames the certificate; there is no version field (D71).'
+- '`later` is a state of its own (D71).'
+- The route is POST /api/career-cards/answer-question, because /api/questions is taken (D78).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "A question, and its answer" with the table, the choices and what forget and hold do.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The print must not change when a paper is added, or the owner is asked twice; and must change when a new value comes, or they are never asked. Both are criteria.
+- That two versions of a certificate come together in one line is rt-71a's work. Here the test builds such a line itself.
+- If `titleRelation` on dev still calls two titles one because they share a word, it is older than D84. Say so and wait for its fix; do not work around it here.
+- 'Too many questions tire the owner: rt-75 counts them on the rich career, under 10.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-64b: "`question_answers.answer` stores that `choice` and never a word of a paper (D81); `label` is read live from the suggestion through the hold check."'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 'Part 4: "Every answer is saved at once and has Undo. … I don''t know keeps what they share and is not asked again until a new source speaks."'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'S2: test one job with 1,000 overlapping ranges, under 1 s.'

@@ -310,6 +310,28 @@ const READ_WORDS: Record<Read, string> = {
   skills: "load skills",
 };
 
+/**
+ * What neighbours.db looks like from outside, to tell without opening it whether it may have changed. In WAL mode a
+ * change lands in the -wal file and the main one does not move, so both count. An empty -wal holds no change, and
+ * reading may leave one behind: it counts as none.
+ */
+export function neighboursPrint(home: string): string {
+  return [neighboursPath(home), `${neighboursPath(home)}-wal`]
+    .map((file) => fs.statSync(file, { bigint: true, throwIfNoEntry: false }))
+    .map((stat) => (stat?.size ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(" ") : "none"))
+    .join("|");
+}
+
+/** Whether a caller that is not known now could be later: it gives a token, and a name a neighbour can have. */
+export function mayBecomeKnown(name: string, token: string | undefined): boolean {
+  if (!token) return false;
+  try {
+    return cleanName(name) === name.normalize("NFC").trim();
+  } catch {
+    return false;
+  }
+}
+
 /** Checks a name and its token. A wrong token answers as an unknown name: it does not tell that the name is there. */
 export function whoAsks(home: string, name: string, token: string | undefined, appId?: string): Caller {
   const unknown = { ok: false as const, why: "unknown" as const, say: UNKNOWN_NEIGHBOUR };

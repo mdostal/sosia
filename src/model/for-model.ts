@@ -127,18 +127,20 @@ interface EvidenceLike {
 }
 const fromEvidence = (item: EvidenceLike): Passage => ({ link: `sosia:evidence/${item.id}`, text: item.passage, date: null, who: OWNER_KINDS.has(item.sourceKind) ? "owner" : "document", ...fromOf(item.sourceKind) });
 
-function openPassages(result: OpenResult): Passage[] {
+function openPassages(result: OpenResult, limit?: SideOf): Passage[] {
   if (!result) return [];
   if ("fact" in result && result.fact) {
     // A withdrawn fact backs nothing, so there is nothing in it to quote.
     if (result.withdrawn) return [];
-    const { node, evidence, versions, edges } = result.fact;
+    const { node, evidence, versions } = result.fact;
+    // `edgeShown` for the model, on what open() gave: a held or denied edge is not in it, and one that waits or leads to a withdrawn fact goes no further.
+    const edges = result.fact.edges.filter((edge) => edge.state !== "waits" && !edge.other.withdrawn);
     const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner"), date: null, ...ENTRY }];
-    const items = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
+    const items = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.filter((edge) => !limit || limit(`sosia:fact/${edge.other.id}`) === "here").flatMap((edge) => edge.evidence)];
     const seen = new Set<number>();
     for (const item of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item));
     // The facts it is linked to, each under its own link, so a side leaves out what is not in it.
-    const linked = new Map(edges.filter((edge) => !edge.other.withdrawn).map((edge) => [edge.other.id, edge]));
+    const linked = new Map(edges.map((edge) => [edge.other.id, edge]));
     for (const edge of [...linked.values()].slice(0, LINKED_AT_MOST)) {
       const [this_, other] = [`the ${node.kind} ${node.name}`, `the ${edge.other.kind} ${edge.other.name}`];
       const [from, to] = edge.fromId === node.id ? [this_, other] : [other, this_];
@@ -147,6 +149,7 @@ function openPassages(result: OpenResult): Passage[] {
     return passages;
   }
   if (result.held) return [];
+  if ("ownerOnly" in result && result.ownerOnly) return [];
   // A document is not true until the owner says yes to something in it; only that evidence is given.
   if ("lines" in result) return [];
   if ("evidence" in result) {
@@ -203,7 +206,7 @@ const STATUS_KEYS = ["skills", "skillsWithLevel", "facts", "factsConfirmed", "fa
 
 /** What a model may see of one door answer; with a side, only what belongs to it or the owner let cross. */
 export function forModel(call: DoorCall, limit?: SideOf): ForModel {
-  const all = everything(call);
+  const all = everything(call, limit);
   if (!limit || call.tool === "status") return all;
   const left = { elsewhere: 0, waiting: 0 };
   const keep = (link: string): boolean => {
@@ -235,12 +238,12 @@ export function forModel(call: DoorCall, limit?: SideOf): ForModel {
   return { ...all, passages: all.passages.filter((passage) => (named || !passage.link.startsWith("sosia:fact/")) && once(passage.link)), left };
 }
 
-function everything(call: DoorCall): ForModel {
+function everything(call: DoorCall, limit?: SideOf): ForModel {
   switch (call.tool) {
     case "find":
-      return { passages: call.result.map(fromHit) };
+      return { passages: call.result.filter((hit) => !hit.ownerOnly).map(fromHit) };
     case "open":
-      return { passages: openPassages(call.result) };
+      return { passages: openPassages(call.result, limit) };
     case "prove":
       return provePart(call.result);
     case "status":

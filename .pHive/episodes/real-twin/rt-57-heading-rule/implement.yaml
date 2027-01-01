@@ -1,0 +1,18 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31T18:44:24Z"
+artifacts:
+  - src/tie-heading.ts
+  - src/material/suggest.ts
+  - docs/ARCHITECTURE.md
+validation:
+  - "tie-heading, material, app-read-document, suggest-from-documents, read-all and ties tests pass; npm run typecheck and scripts/check-public pass."
+  - "Every acceptance criterion was checked against its test by the implementer; the independent review is still to come."
+decisions:
+  - "Added to the four ends: a line with the form of a job, a ruler or fence, and a line of its own after bullets. Each errs towards no tie."
+  - "partsOf takes the carry as a function; headingInto finds the heading by form, since no name is known before the first question. A part may be up to 301 characters longer than max."
+  - "Two test papers were changed after the bullet rule came in: their passage stood without a bullet after a list of bullets, which is now an end. The criteria they test did not change."
+limitations:
+  - "No tie: several titles under one employer line, a town on its own line (except LinkedIn), web tables, a page header with a name, a label under the last job only."
+  - "Wrong yes still possible: a paragraph below a job that speaks of another place in small letters, and columns joined into one line without a gap."
+  - "The full suite was not run here; the integration host runs the gate."

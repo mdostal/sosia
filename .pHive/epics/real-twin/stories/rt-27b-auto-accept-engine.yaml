@@ -1,0 +1,161 @@
+id: rt-27b-auto-accept-engine
+epic: real-twin
+title: 'Automatic acceptance: the engine, shut (PANT-4792)'
+status: pending
+tracker_id: PANT-4792
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-27a-auto-accept-tables
+- rt-56-group-once-one-page
+- rt-64a-what-is-a-conflict
+- rt-101-routes-and-api-folders
+- rt-45-marker-word
+description: |-
+  The engine that takes in what the sources agree on, built and shut. The work exists on the branch of pull request 212 (`src/auto-accept.ts`, routes, command, MCP tool). It was written before the decisions of 31 December. This story brings it onto dev and changes what those decisions changed. No pass can run in a release until rt-28b opens them.
+
+  src/auto-accept.ts (new on dev, from 212):
+
+      export const PASSES_OPEN = false
+      setAuto(home, input, opts?: { open?: boolean })
+      runAuto(home, input, opts?: { open?: boolean })
+      undoAuto(home, target, opts?: { open?: boolean })
+      lookAuto(db, level?)
+      nameOfAccept(db, row): string | null
+
+  - `setAuto`, `runAuto` and `undoAuto` throw `DecisionError("decided", "Not yet")` unless PASSES_OPEN or `opts.open === true`. Only tests pass `open`; no route, command, setting or environment name does.
+  - `lookAuto`, `GET /api/auto` and the MCP tool `twin_auto_look` may answer. They write nothing.
+  - `nameOfAccept` reads a name live: from the target while it is there; for an undone line from its suggestions, and only while none of their sources is held; else null.
+
+  Look at AUTO_TABLES in src/home.ts on dev before you start: the columns are not settled in the plans. The outline and the story rt-27a name `job`, `line_key`, `suggestion_ids`, `take_back_ids`, `level` and the states owner_yes and owner_no in `auto_accepts`. Pull request 214 (open on 31 December) builds without them: `auto_accepts` (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state active or undone), a table `auto_accept_suggestions` (accept_id, suggestion_id), and `pid` in `auto_passes`. Use what is merged and add no column. Where there is no `job`, read it from the target; where there is no owner_yes, read a later yes from `accepted_by` and the table `owner_yes`. The criteria hold with either.
+
+  Do:
+  - add what `lookAuto` and the log give out, the three examples too, to PLACES in src/__tests__/marker-everywhere.test.ts
+  - say "pass" where 212 says "round": types, texts, routes, and `--pass` for `--round` on the command
+  - keep `src/recording-hold.ts` of pull request 210; drop 212's
+  - read settings as off while passes are shut (212 has them on)
+  - never take in a summary: a fact comes in with name, kind, employer and dates, and its summary keeps waiting
+  - take dates by src/conflicts.ts (rt-64a): what all sources share comes in, the rest is left out; an employer and title all agree on come in even when the years are disputed
+  - remember a refused line by what it says, not by the card key, which changes when a paper is added
+  - put the routes in src/app/routes/passes.ts from the start, one line in src/app/server.ts
+
+  Do not change:
+  - rating and lessons: `rateAuto`, `autoLessons`, `readLessons`, their route and command, and the lessons file go to rt-86 and are not brought over
+  - the tables of rt-27a
+  - which kinds a pass takes: today's career-card lines only; ties and the other kinds are rt-66
+  - src/career-cards.ts beyond the export 212 needs
+
+  Run:
+  - npx vitest run src/__tests__/auto-accept.test.ts src/__tests__/app-passes.test.ts src/__tests__/auto-tables.test.ts src/__tests__/career-cards.test.ts src/__tests__/mcp-http.test.ts src/__tests__/cli-help.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/auto-tables.test.ts (rt-27a), src/conflicts.ts (rt-64a).
+  This story does not wait for these, so look whether they are on dev: src/__tests__/marker-everywhere.test.ts (rt-45). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: src/record.ts, src/career-cards.ts and src/app/server.ts are in use by the stories of release (c). Take turns: this one is built while release (b) is checked and may wait for rt-63 and rt-64b, but comes before rt-66. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+
+  Since the plan: the rules of a pass ask saysTheSame (src/suggestion-identity.ts, rt-40b), as forgetting does: it compares whole ties and knows the other spelling of an employer.
+acceptance_criteria:
+- Given a release build, when `sosia auto run`, `sosia auto on`, `sosia auto undo --all` and POST /api/auto/set, /run and /undo are called, then each answers "Not yet" and no table changed.
+- Given `sosia auto look`, GET /api/auto and `twin_auto_look`, then they answer and write nothing; the setting reads off.
+- 'Given a test with `open: true` and Marlo Quill''s job at Gullwing Ferries in two distinct papers, when a pass runs at careful, then the job is on file as taken in, not as the owner''s yes, and the log has one line with its target.'
+- Given that pass, when every table and file of the twin folder is searched, then no made-up name stands in an auto table and no lessons file exists.
+- Given one paper says 2019 and one March 2019, then 2019-03 comes in; given 2018 and 2019, then the job comes in without a start, and the date still waits.
+- Given a line with a summary, then the fact has no summary after the pass.
+- Given a line the owner refused, when a third paper says it and a pass runs, then it stays out.
+- Given an undone line whose paper is then held, then nameOfAccept is null; when the paper is let go, then the name is back.
+- Given the word "round", when the source, the help and the answers of the routes are searched, then it does not stand for a pass.
+- Given POST /api/auto/look with no key, then 401; from a paired device, answered; from a removed one, 401; on a copy of GigRadar, 409 mirror; with a body that is too long, 413.
+steps:
+- id: research
+  description: Read pull request 212 whole, the merged tables of rt-27a, src/conflicts.ts, src/recording-hold.ts of 210, and the shapes src/career-cards.ts has after rt-56. List each place where 212 writes `node_id`, `round_id`, `line_name` or `employer`.
+  agent: researcher
+- id: test-spec
+  description: 'Bring 212''s src/__tests__/auto-accept.test.ts over and change it to the new words, tables and rules first. Write src/__tests__/app-passes.test.ts: "Not yet" for each door, and the five route cases for look.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: 'Bring the engine over in small commits: tables and names, then the word, then the shut doors, then dates and summary, then routes, command and MCP.'
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Look for a way to run a pass without `open`: route, command, MCP, setting, environment, an old setting left on in a twin that ran 212. Compare with 212 line by line: what was dropped, was dropped on purpose.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/auto-accept.ts
+    purpose: (pull request 212) the engine
+  - path: src/recording-hold.ts
+    purpose: (pull request 210) what is held
+  - path: src/career-cards.ts
+    purpose: lines and their keys
+  - path: src/record.ts
+    purpose: '`acceptLineIn`, `takeBack`'
+  - path: src/cli.ts
+    purpose: the command `auto` (pull request 212)
+  - path: src/mcp.ts
+    purpose: the tool `twin_auto_look` (pull request 212)
+  - path: src/home.ts
+    purpose: the auto tables (rt-27a)
+files_to_modify:
+- file: src/auto-accept.ts
+  change: new on dev, from 212, changed as above
+- file: src/app/routes/passes.ts
+  change: 'new: GET /api/auto, POST look, set, run, undo'
+- file: src/app/server.ts
+  change: one dispatch line
+- file: src/career-cards.ts
+  change: what 212 needs for lines, without its summary
+- file: src/record.ts
+  change: 212's accept and take back of a line, with `accepted_by = auto`
+- file: src/cli.ts
+  change: '`sosia auto look|on|off|run|undo`, `--pass`'
+- file: src/mcp.ts
+  change: '`twin_auto_look`'
+- file: web/src/api/passes.ts
+  change: 'new: the types'
+- file: src/__tests__/auto-accept.test.ts
+  change: from 212, changed
+- file: src/__tests__/app-passes.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: 'one short paragraph under a new heading "Automatic acceptance: the engine, shut"; no other paragraph changed'
+- file: src/__tests__/marker-everywhere.test.ts
+  change: your places in PLACES
+code_examples:
+- from: src/auto-accept.ts
+  snippet: 'export function undoAuto(home: string, target: { line: number } | { round: number } | { all: true }): AutoUndoResult {'
+- from: src/auto-accept.ts
+  snippet: '    throw new DecisionError("decided", "An automatic acceptance round is already running");'
+design_decisions:
+- 'No pass before its screen: run, set and undo answer "not yet", look may answer (D57).'
+- A log names a target and keeps ids only; names are read live (D51, D81).
+- A summary never comes in by a pass (D54).
+- A pass takes what all sources share and leaves the rest (D30).
+- Rating and lessons go to rt-86 (D72).
+cross_cutting:
+- concern: documentation
+  action: 'A paragraph "Automatic acceptance: the engine, shut", and the command in README.md with the words "not yet".'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 212 was built on tables that no longer exist; a merge that looks clean may still write a column by its old name.
+- A twin of the builder that ran 212 may hold the setting "on". The setting is not read while passes are shut.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-27b: "`setAuto`, `runAuto`, `undoAuto` throw DecisionError(decided, Not yet) unless opts.open === true; only tests pass it."'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'Item 5: "the log stores ids and reads names live through item 4''s function."'

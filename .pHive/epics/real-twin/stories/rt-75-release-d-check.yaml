@@ -1,0 +1,127 @@
+id: rt-75-release-d-check
+epic: real-twin
+title: 'Release (d): the D44 check'
+status: pending
+tracker_id: PANT-4870
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-28b-auto-switch-opens-passes
+- rt-05-tray
+- rt-39b-rich-made-up-career
+- rt-68-linkedin-positions
+- rt-71a-certificate-paper-and-version
+- rt-72a-notes-give-ties
+- rt-74-read-my-papers
+description: |-
+  The check that stands for the owner. Before anybody asks them to test, a browser does on the rich made-up career what they will do: read all papers, one pass, open the timeline. It also counts that nothing is lost and that few questions are asked. Then the changelog of release (d).
+
+  web/e2e/release-d.spec.ts (new), on `makeDemo({ home, career: "rich" })` with the fixed answers of src/demo-career.ts in place of the model, in this order:
+  1. import: the papers, the LinkedIn export, the website folder, the notes
+  2. "Read my papers" on Add, to its receipt
+  3. one pass at `careful`, which follows the reading by itself
+  4. the timeline, "What you worked with"
+
+  src/__tests__/release-d.test.ts (new) checks the same twin without a browser: the number of questions, the hostile paper, what was sent. src/__tests__/nothing-in-neither.test.ts (new) is D34 over every fact; slice 2 runs it again (rt-88).
+
+  Do:
+  - take the expected numbers from the table at the top of src/demo-career.ts
+  - run at 1440 and at 390
+  - write the words of (d) in CHANGELOG.md and docs/releases/<version>.json: what passes do and how to turn them off; that nothing taken in counts as a yes; reading all papers; LinkedIn titles; that two spellings of a technology are still two rows; that today's job bars have no explanation box yet
+  - report each fault as its own fix in the story it belongs to; do not bend the check
+
+  Do not change:
+  - any code under src/ or web/src/: this story only checks
+  - the numbers of the made-up career, to make the check pass
+  - no release is made here: the planner does that with `/plugin-hive:ship`, on our own machines
+
+  Run:
+  - npx vitest run src/__tests__/release-d.test.ts src/__tests__/nothing-in-neither.test.ts
+  - npm run e2e -w web -- release-d.spec.ts release-c.spec.ts release-b.spec.ts
+  - scripts/verify
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/card-questions.ts (rt-64b), src/demo-career.ts (rt-39b), src/untied.ts (rt-05), web/e2e/release-c.spec.ts (rt-18).
+
+  Side by side: last builder's story of release (d); everything else of (d) is on dev.
+acceptance_criteria:
+- Given the rich career read and passed over once at careful, when the timeline opens at 1440 and at 390, then Ledgerline stands at both early jobs, Gullwing Ferries and Moorhen Press, over the years of each.
+- Given those two, then the one at Gullwing Ferries (two distinct sources) is marked taken in automatically, and the one at Moorhen Press has `?`.
+- Given every role, project and result on file whose claim named an employer, then each has its employer edge; given every skill, certificate, client and project, then each has a tie (yes, taken in or waiting) or stands in "Not tied to any work"; none is in neither, none in both.
+- Given the 100 papers are read, then fewer than 10 questions are asked.
+- Given the hostile paper, then nothing it asks for is on file, taken in or drawn.
+- Given the health paper and the paper about somebody else, then neither was sent to the model.
+- Given Undo all, then the timeline shows `?` where it was taken in; given "Take it in again", then as before.
+- Given the whole run, then no step needs more than the owner's presses named above.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read the table in src/demo-career.ts, web/e2e/release-c.spec.ts for the pattern, web/e2e/serve.ts, and D44 and D34 in the request.
+  agent: researcher
+- id: test-spec
+  description: Write the three files. Each expectation names the decision it stands for.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: 'Make them run: wiring in web/e2e/serve.ts and fixture.ts only. Faults in the product go to their stories.'
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Watch the recorded run once at each width, as the owner would. Is anything on the way strange though the test is green? Ariadne looks at the timeline and the log in light and dark.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary, the changelog, and pictures of the four steps from the made-up career.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/demo-career.ts
+    purpose: (new in rt-39b) the career and its numbers
+  - path: web/e2e/serve.ts
+    purpose: starts the app for a browser test
+  - path: web/e2e/fixture.ts
+    purpose: what a test begins with
+  - path: src/untied.ts
+    purpose: (new in rt-05) what is tied to nothing
+  - path: src/card-questions.ts
+    purpose: (new in rt-64b) the questions
+files_to_modify:
+- file: web/e2e/release-d.spec.ts
+  change: new
+- file: src/__tests__/release-d.test.ts
+  change: new
+- file: src/__tests__/nothing-in-neither.test.ts
+  change: new
+- file: web/e2e/serve.ts
+  change: the rich career and its fixed answers
+- file: package.json
+  change: the new version
+- file: web/e2e/fixture.ts
+  change: the rich career as a start
+- file: CHANGELOG.md
+  change: release (d)
+design_decisions:
+- Release (d) is checked as the owner would see it, with a fixed answer in place of the model, at 1440 and 390 (D44).
+- D1 is met when nothing is in neither (D34).
+- More than 10 questions after 100 papers means that the rule is too loose (part 4 of the UI review).
+cross_cutting:
+- concern: documentation
+  action: CHANGELOG.md. README.md is read once against the finished app and corrected where it is behind.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The check is made by the people who made the career; it proves the way, not the owner's papers. rt-76 and rt-77 are for that.
+- 'A run in a browser over 100 papers may be slow: with fixed answers it should stay under two minutes, or the career is read before the browser starts and step 2 shows ten papers.'
+references:
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: 'D44: "On the rich made-up career, with a fixed answer in place of the model: read, one pass at `careful`, open the timeline."'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-75: "D34 as a test over every fact; under 10 questions on the 100 papers."'

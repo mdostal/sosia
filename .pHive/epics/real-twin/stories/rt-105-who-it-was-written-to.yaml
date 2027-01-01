@@ -1,0 +1,79 @@
+id: rt-105-who-it-was-written-to
+epic: real-twin
+title: Keep who a piece was written to
+status: pending
+tracker_id: PANT-4919
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-96-script-writes-gguf
+parallel_allowed: false
+description: 'writing.db keeps each piece with its source and id, but not who it was written to. Keep the reader where the source names one, for the owner alone (D92).
+
+
+  - src/writing.ts: WritingInput gets `readers?: string[] | null`; the store gets a column `readers` (JSON, null when unknown), added to an older store when it is opened. addWriting fills it also on a piece that is there already; state, reason and what the owner said do not change by it.
+
+  - src/intake.ts: the recipients of a mail the owner sent (To and Cc, not Bcc).
+
+  - Left out, forgotten and taken back pieces keep no reader.
+
+  - Nothing reads the column yet but the owner''s own command for writing; it goes to no model, no door, no public copy and not into the training script''s output.
+
+  - Not in this story: tone levels (PANT-4918, held for the owner), and any change in what may be trained.
+
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own. scripts/check-public passes.'
+acceptance_criteria:
+- Given a made-up sent mail to two people, when it is taken in, then its piece has both as readers.
+- Given a source that names nobody, then readers is null, and nothing says "nobody".
+- Given a store from before with a piece the owner said yes to, when the same mail is read again, then its readers are there and the state and the yes are as before.
+- Given a piece that is left out, taken back or forgotten, then no reader of it is left in the file, also not in its free pages.
+- Given the marker word as a reader, when every door, the model's text, a public copy and the training script's output are searched, then it is nowhere.
+steps:
+- id: research
+  description: Read the files named below and the decision in docs/career-request.md.
+  agent: researcher
+- id: test-spec
+  description: Write a failing test for each criterion.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make them pass with the smallest change.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: An independent reviewer looks for a way the private part gets out.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Run npx vitest run src/__tests__/writing*.test.ts src/__tests__/intake*.test.ts and npm run typecheck; open the draft pull request.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/writing.ts
+    purpose: the store of the owner's own writing
+  - path: src/intake.ts
+    purpose: takes in sent mail
+  - path: src/__tests__/writing-readers.test.ts
+    purpose: new tests
+  - path: docs/ARCHITECTURE.md
+    purpose: the writing store
+files_to_modify:
+- file: src/writing.ts
+  change: the column, filled and cleared
+- file: src/intake.ts
+  change: passes the recipients
+- file: src/__tests__/writing-readers.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph
+metric:
+  applies: false
+  justification: What is kept or left out on the owner's computer has no number that moves; the tests prove it.

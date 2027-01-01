@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { createTwin, twinDbPath } from "../home.ts";
 import { installed, mcpCommand } from "../app/installed.ts";
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
+import { writeUpgradeHeld } from "../upgrade-held.ts";
 
 const roots: string[] = [];
 afterEach(() => { for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -44,6 +46,21 @@ it("opens the chosen twin now and on restart without changing its files or reusi
     expect(fs.readFileSync(twinDbPath(other)).equals(bytes)).toBe(true);
   }
   expect(installed({ ...env, SOSIA_HOME: home }, "linux").resolve(home, "demo")).toBe(home);
+});
+
+it("keeps a chosen custom twin folder when that twin went back to an older format", () => {
+  const { home, other, env, root } = fixture();
+  createTwin(twinDbPath(other), "own").close();
+  const db = new DatabaseSync(twinDbPath(other));
+  try {
+    db.exec("DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;");
+  } finally {
+    db.close();
+  }
+  writeUpgradeHeld(other, { format: 7, at: "2026-07-02T10:00:00.000Z", installVersion: "0.8.0" });
+  fs.mkdirSync(env.SOSIA_CONFIG, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(env.SOSIA_CONFIG, "folder"), other, { mode: 0o600 });
+  expect(installed(env, "linux").resolve(home, path.join(root, "demo"))).toBe(other);
 });
 
 it("asks for the folder through the AppImage itself, or the installed program where there is none", async () => {

@@ -1,0 +1,10 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T20:32:26Z"
+artifacts:
+  - src/__tests__/app-upgrade-back.test.ts
+  - src/__tests__/upgrade-back.test.ts
+  - web/src/__tests__/way-back.test.tsx
+  - web/e2e/way-back.spec.ts
+notes: |-
+  One test or more for each criterion; every drawn state at 1440 and 390, light and dark, and at 320, 1100 and text of 200 %.

@@ -10,12 +10,11 @@
 // recording can be checked again at any time and comes out the same.
 import type { DatabaseSync } from "node:sqlite";
 
-import { holdEvidence } from "./held.ts";
+import { holdEvidence, indexEvidence } from "./held.ts";
 import { INTERVIEW, takenBackIn } from "./interview/kept.ts";
-import { holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
+import { CHECKED_SOURCES, holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
+import { holdAnswers } from "./writing-holds.ts";
 
-/** The sources whose recordings are checked here and have their turns stored. */
-export const CHECKED_SOURCES = ["circleback", "transcript", INTERVIEW] as const;
 export const CHECKED_SQL = `source IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`;
 
 /** Held because the owner said so. */
@@ -117,24 +116,16 @@ export function indexRecordings(db: DatabaseSync, ownerNames: readonly string[])
  * mind about it, and then which evidence it holds back. Runs inside a write.
  */
 export function reindexRecording(db: DatabaseSync, id: number, ownerNames: readonly string[]): { held: string | null; searchable: number } {
-  const recording = db.prepare(`SELECT id, source, title, body, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as RecordingRow | undefined;
+  const recording = db.prepare(`SELECT id, source, external_id, title, body, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as (RecordingRow & { external_id: string }) | undefined;
   if (!recording) throw new Error(`No recording ${id}`);
   db.prepare("DELETE FROM passages WHERE recording_id = ?").run(id);
   db.prepare("DELETE FROM held_recordings WHERE recording_id = ?").run(id);
   db.prepare("DELETE FROM find_index WHERE link LIKE ?").run(`sosia:recording/${id}#%`);
   const result = indexOne(db, { ...recording, id: Number(recording.id) }, ownerNames);
   // Evidence that quotes this recording is held, or let go, with it.
-  const before = new Set((db.prepare("SELECT evidence_id FROM held_evidence").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
   db.exec("DELETE FROM held_evidence");
   holdEvidence(db);
-  const after = new Set((db.prepare("SELECT evidence_id FROM held_evidence").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
-  const drop = db.prepare("DELETE FROM find_index WHERE link = ?");
-  const put = db.prepare(
-    `INSERT INTO find_index (text, link, kind)
-       SELECT e.passage, 'sosia:evidence/' || e.id, 'evidence' FROM career_evidence e
-       WHERE e.id = ? AND NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL)`,
-  );
-  for (const evidenceId of before) if (!after.has(evidenceId)) put.run(evidenceId);
-  for (const evidenceId of after) if (!before.has(evidenceId)) drop.run(`sosia:evidence/${evidenceId}`);
+  indexEvidence(db);
+  if (recording.source === INTERVIEW && result.held) holdAnswers(db, recording.external_id);
   return { held: result.held, searchable: result.own };
 }

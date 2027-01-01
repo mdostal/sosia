@@ -1,0 +1,16 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31T20:32:26Z"
+artifacts:
+  - src/app/routes/upgrade.ts
+  - src/upgrade-back.ts
+  - src/twin-problem.ts
+  - web/src/api/upgrade.ts
+  - web/src/parts/WayBack.tsx
+  - web/src/App.tsx
+  - web/src/screens/Settings.tsx
+  - web/src/app.css
+  - docs/ARCHITECTURE.md
+notes: |-
+  A yes or a no said straight to a fact is counted now too; rt-43 missed it.
+  A recording held after the update counts as held only when the older file has it without the hold.

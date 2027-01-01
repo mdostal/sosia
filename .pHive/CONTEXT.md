@@ -22,6 +22,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Recording** — a transcribed conversation, or a career interview typed in Sosia. Only the owner's own words in it are searchable.
 - **Turn / passage** — one piece of a recording, spoken, or typed in an interview. "Turn" in links, `passages` in the database.
 - **Held** — kept out of search or training until the owner decides.
+- **How sure** — the words for the state of a piece on every screen, kept in one module (`SURE` in `web/src/parts/states.ts`): **Yes** (the owner said it), **Taken in automatically** (the sources agree; the owner has not said yes; a pill reads "Taken in"), **Not yet** (it waits for the owner), **Which one?** (sources give different values), **Sources disagree** (one says yes, one says no), **Says no** (one source), **You said no** (the owner), **Held**, and **One source so far** (soft words, no task). Where nobody can answer, a waiting line says "not yet, you have not said yes".
 - **Suggest** — a program, a model or an answer in an interview offers something for the record, and it waits for the owner's yes or no.
 - **Facet** — one side of a thing on the record, in the owner's words: its outcomes, its scale, the owner's role in it.
 - **Writing states** — `own`, `ask`, `held`, `left out`: whether a piece of the owner's writing may train the voice model.

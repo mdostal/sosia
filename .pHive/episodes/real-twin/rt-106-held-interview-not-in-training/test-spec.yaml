@@ -1,0 +1,5 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T20:43:18Z"
+tests: src/__tests__/writing-held-interview.test.ts
+notes: "One test or more for each criterion, plus the order of the two files: held in the store but not in the twin, released in the twin but not in the store, and a folder that is being changed. What the training script reads is asked of training/voice.py itself."

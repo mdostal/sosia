@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { addWriting, dropBoilerplate, dropWriting, SOSIA_CHAT, isHeldBack, mask, openWriting, ownerSays, recheck, typedPart, writingStatus, type WritingInput } from "../writing.ts";
+import { addWriting, dropBoilerplate, dropWriting, leaveOut, SOSIA_CHAT, isHeldBack, mask, openWriting, ownerSays, recheck, typedPart, writingStatus, type WritingInput } from "../writing.ts";
 
 let home: string;
 let db: DatabaseSync;
@@ -82,7 +82,14 @@ describe("what may be learned from", () => {
     addWriting(db, piece({ writtenAt: "2024-01-01" }));
     db.exec("UPDATE pieces SET state = 'own', reason = NULL, owner_said = 1");
     addWriting(db, piece({ writtenAt: "2024-01-01" }));
-    expect(row()).toMatchObject({ state: "own" });
+    expect(row()).toMatchObject({ state: "own", text: LONG });
+    // Re-adding an owner-approved piece whose new judge state is left out keeps its words.
+    addWriting(db, piece({ title: "Fwd: Kiln", writtenAt: "2024-01-01" }));
+    expect(row()).toMatchObject({ state: "own", text: LONG, words: 14 });
+    // Re-adding a piece taken back with leaveOut never writes its words or readers back.
+    expect(leaveOut(db, "mail", "1")).toBe(true);
+    expect(addWriting(db, piece({ readers: ["Ada Orr <ada@example.com>"] }))).toBe("left out");
+    expect(row()).toMatchObject({ state: "left out", reason: "taken back", text: "", words: 0, title: null, readers: null });
   });
   it("lets the owner decide about letters to a partner and pasted text", () => {
     addWriting(db, piece({ id: "letter", text: `${LONG} I love you.` }));

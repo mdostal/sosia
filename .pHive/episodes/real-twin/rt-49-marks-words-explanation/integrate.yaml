@@ -1,0 +1,7 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31T20:17:27Z"
+result: "Draft pull request to dev. It stands on pull request 232."
+limitations:
+  - "The computer had a load of about 100. With the usual waits of 5 s even an older timeline test failed on opening the twin; the browser tests passed with one worker and longer waits."
+  - "The full suite was not run here."

@@ -1,0 +1,10 @@
+{
+  "summary": "The rest of your LinkedIn comes in, and what is held back stays held back everywhere.",
+  "changes": [
+    "A LinkedIn export now also brings in your honors, courses, volunteering, languages, headline and summary. Each line waits for your yes, and an export you loaded before is read once more by `sosia load`.",
+    "A passed test never lowers the level you have on file. A higher one raises it on your yes, and Waiting says beforehand what your yes will do.",
+    "When a held recording and another source say the same, only the other source speaks. Nothing the recording says is shown, used or stored until you let it in.",
+    "A program you connected is told only of the tools you let it use."
+  ],
+  "breaks": []
+}
