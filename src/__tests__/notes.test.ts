@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
+import { careerCards } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { openTwin } from "../home.ts";
@@ -144,12 +145,15 @@ describe("notes adapter (rt-20)", () => {
     expect(outcome.seen).toBe(0);
 
     const docLink = outcome.read[0]!.link;
-    const waiting = read(home, (db) => listWaiting(db).items.filter((row) => row.from?.startsWith(docLink)));
-    expect(waiting).toHaveLength(3);
+    const allWaiting = read(home, (db) => listSuggestions(db, "waiting").filter((row) => row.source.startsWith(docLink)));
+    expect(allWaiting).toHaveLength(3);
+    // rt-63: role stands on careerCards; skill and milestone stay in listWaiting.
+    expect(read(home, (db) => listWaiting(db).items.filter((row) => row.from?.startsWith(docLink)))).toHaveLength(2);
+    expect(read(home, (db) => careerCards(db).cards.find((c) => c.employer === "Cedar Kilns")?.lines.some((l) => l.kind === "role" && l.name === "Lead Potter"))).toBe(true);
 
-    for (const row of waiting) {
-      expect(row.from).toMatch(new RegExp(`^${docLink}#line=\\d+$`));
-      const opened = read(home, (db) => open(db, row.from!));
+    for (const row of allWaiting) {
+      expect(row.source).toMatch(new RegExp(`^${docLink}#line=\\d+$`));
+      const opened = read(home, (db) => open(db, row.source));
       expect(opened && "lines" in opened ? opened.lines.find((line) => line.here)?.text : null).toBe(row.passage);
       const origin = read(home, (db) => db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined);
       expect(origin).toEqual({ program: "atelier-notes" });
@@ -190,7 +194,7 @@ describe("notes adapter (rt-20)", () => {
     expect(outcome.skipped.some((s) => s.reason.includes("Could not tell which piece"))).toBe(true);
 
     const waiting = read(home, (db) => listWaiting(db).items);
-    for (const name of ["Lead Potter", "Switched studio to electric kilns", "Terraform"]) {
+    for (const name of ["Switched studio to electric kilns", "Terraform"]) {
       const pair = waiting.filter((row) => row.change?.name === name);
       expect(pair, name).toHaveLength(2);
       const original = pair.find((row) => row.change?.do === "fact")!;
@@ -198,6 +202,11 @@ describe("notes adapter (rt-20)", () => {
       expect(correction.against).toContainEqual(expect.objectContaining({ link: original.link, suggestion: original.id, stance: "affirms" }));
       expect(original.against).toContainEqual(expect.objectContaining({ link: correction.link, suggestion: correction.id, stance: "denies" }));
     }
+    // rt-63: Lead Potter (role) stands on careerCards with against: true while its denial stays in listWaiting pointing back to it.
+    const roleOrig = read(home, (db) => listSuggestions(db, "waiting").find((row) => row.change.do === "fact" && row.change.name === "Lead Potter"))!;
+    const roleCorr = waiting.find((row) => row.change?.do === "evidence" && row.change.stance === "denies" && row.change.name === "Lead Potter")!;
+    expect(roleCorr.against).toContainEqual(expect.objectContaining({ link: `sosia:suggestion/${roleOrig.id}`, suggestion: roleOrig.id, stance: "affirms" }));
+    expect(read(home, (db) => careerCards(db).cards.find((c) => c.employer === "Cedar Kilns")?.lines.find((l) => l.name === "Lead Potter"))).toMatchObject({ against: true, ticked: false });
     // Unknown untyped correction never fell back to skill.
     expect(waiting.some((row) => row.change?.name === "Completely Unknown Thing")).toBe(false);
   });
@@ -332,7 +341,7 @@ describe("notes adapter (rt-20)", () => {
     const id = listNotesFolder(home, folder).notes[0]!.id;
     const outcome = readTickedNotes(home, { folder, notes: [id], program: "mnemosyne" }, { now: NOW });
     expect(outcome.suggested).toBe(1);
-    const waiting = read(home, (db) => listWaiting(db).items.find((w) => w.change?.kind === "certification")!);
+    const waiting = read(home, (db) => listSuggestions(db, "waiting").find((w) => w.change.kind === "certification")!);
     const origin = read(home, (db) => db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${waiting.id}`) as { program: string } | undefined);
     expect(origin).toEqual({ program: "mnemosyne" });
 
@@ -440,12 +449,12 @@ describe("notes adapter (rt-20)", () => {
     expect(outcome.suggested).toBe(6);
 
     const waiting = read(home, (db) => listWaiting(db).items);
-    const certFact = waiting.find((w) => w.change?.kind === "certification" && w.change.do === "fact")!;
+    const certFact = read(home, (db) => listSuggestions(db, "waiting").find((w) => w.change.kind === "certification" && w.change.do === "fact"))!;
     const certDeny = waiting.find((w) => w.change?.kind === "certification" && w.change.do === "evidence" && w.change.stance === "denies")!;
     expect(certFact).toBeDefined();
     expect(certDeny).toBeDefined();
-    expect(certDeny.against).toContainEqual(expect.objectContaining({ link: certFact.link, suggestion: certFact.id, stance: "affirms" }));
-    expect(certFact.against).toContainEqual(expect.objectContaining({ link: certDeny.link, suggestion: certDeny.id, stance: "denies" }));
+    expect(certDeny.against).toContainEqual(expect.objectContaining({ link: `sosia:suggestion/${certFact.id}`, suggestion: certFact.id, stance: "affirms" }));
+    expect(read(home, (db) => careerCards(db).cards.flatMap((c) => c.lines).find((l) => l.kind === "certification"))).toMatchObject({ against: true, ticked: false });
 
     for (const [origName, corrName] of [["Café latte art", "Cafe latte art"], ["Glaze, high-fire", "Glaze high fire"]]) {
       const orig = waiting.find((w) => w.change?.do === "fact" && w.change.name === origName)!;
@@ -466,13 +475,14 @@ describe("notes adapter (rt-20)", () => {
     // Another employer than the one on the note: Sosia does not guess.
     expect(read1.skipped.map((s) => s.reason)).toEqual(["Could not tell which piece a correction refers to."]);
     const rows = () => read(home, (db) => listWaiting(db).items);
+    const allWaiting = () => read(home, (db) => listSuggestions(db, "waiting"));
     for (const name of ["Senior Kiln Tech", "Head Glazer", "Studio Hand"]) {
-      const fact = rows().find((w) => w.change?.do === "fact" && w.change.name === name)!;
+      const fact = allWaiting().find((w) => w.change.do === "fact" && w.change.name === name)!;
       const deny = rows().find((w) => w.change?.do === "evidence" && w.change.name === name)!;
       expect(deny.against, name).toContainEqual(expect.objectContaining({ suggestion: fact.id }));
     }
     // The same once the roles are on file.
-    accept(home, rows().filter((w) => w.change?.do === "fact").map((w) => w.id));
+    accept(home, allWaiting().filter((w) => w.change.do === "fact").map((w) => w.id));
     put(path.join(folder, "later.md"), "# Later\n\nCorrects: Senior Kiln Tech at Cedar Kilns — still wrong\nCorrects: Head Glazer at Cedar Kilns — still another place\n");
     const later = listNotesFolder(home, folder).notes.find((n) => n.title === "Later")!;
     const read2 = readTickedNotes(home, { folder, notes: [later.id] }, { now: NOW });
@@ -487,12 +497,12 @@ describe("notes adapter (rt-20)", () => {
       put(path.join(folder, "c2.md"), "# Corr\n\nCorrects: Certificate: Kiln Safety Certified — expired\n");
       readTickedNotes(home, { folder, notes: listNotesFolder(home, folder).notes.map((n) => n.id) }, { now: NOW });
       const waiting = read(home, (db) => listWaiting(db).items);
-      const fact = waiting.find((w) => w.change?.do === "fact")!;
+      const fact = read(home, (db) => listSuggestions(db, "waiting").find((w) => w.change.do === "fact"))!;
       const deny = waiting.find((w) => w.change?.do === "evidence")!;
       if (no) refuse(home, [fact.id]);
       accept(home, [deny.id]);
       expect(read(home, (db) => db.prepare("SELECT stance FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id WHERE n.kind = 'certification' AND e.source LIKE 'sosia:document/%'").all())).toEqual([{ stance: "denies" }]);
-      expect(read(home, (db) => listWaiting(db).items.filter((w) => w.type === "suggestion").map((w) => w.id))).toEqual(no ? [] : [fact.id]);
+      expect(read(home, (db) => listSuggestions(db, "waiting").map((w) => w.id))).toEqual(no ? [] : [fact.id]);
     });
   }
 

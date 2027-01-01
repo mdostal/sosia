@@ -82,8 +82,8 @@ export function readingPrompt(name: string, text: string, part: { at: number; of
     `"kind" is one of: ${CAREER_NODE_KINDS.join(", ")}.`,
     '"do" is "fact" (the owner has or did it; "summary" may say it in a few words), "level" (with "level": entry, intermediate, advanced or expert) or "evidence" (with "stance": affirms or denies).',
     'For a role, a project or an outcome, "name" is only its title or what it is called, and "employer" is the company it was at, as the document writes it, also when that stands in a heading above. For a role or an employer add "from" and "to" as the document writes them. Leave out what is not written; never guess.',
-    'Certificates use kind "certification", with "issuer", "credentialId", "from" (earned), "to" (expired), and "skills" (names it backs), only when written. Preserve date precision; omit every unknown field. A certificate never sets skill dates or levels.',
-    `Also list at most ${MAX_TIES_PER_PART} "ties" showing where a thing was used or what it belongs to: {"do":"tie","kind":"skill","name":"...","to":{"kind":"role","name":"...","employer":"...","from":"..."},"passage":"..."}. Only suggest a tie when the passage itself names the thing and stands under that job's heading or names both ends; omit optional fields ("employer", "from", "issuer", "credentialId") when not written.`,
+    'Certificates use kind "certification", with "issuer", "credentialId", "from" (earned), and "to" (expired), only when written. Preserve date precision; omit every unknown field. A certificate never sets skill dates or levels; emit each skill a certificate backs as a tie from that skill to the certification instead.',
+    `Also list at most ${MAX_TIES_PER_PART} "ties" showing where a thing was used or what it belongs to (including a skill backed by a certification): {"do":"tie","kind":"skill","name":"...","to":{"kind":"role","name":"...","employer":"...","from":"..."},"passage":"..."}. Only suggest a tie when the passage itself names the thing and stands under that job's heading or names both ends; omit optional fields ("employer", "from", "issuer", "credentialId") when not written.`,
     'Answer with JSON only, nothing else: {"suggestions":[{"do":"fact","kind":"skill","name":"...","passage":"..."}],"ties":[]}. If it shows nothing, answer {"suggestions":[],"ties":[]}.',
   ]
     .filter(Boolean)
@@ -249,6 +249,7 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
   if (!list.success) return null;
   const items: Array<{ change: Change; passage: string }> = [];
   const ties: Array<{ change: Tie; passage: string }> = [];
+  const certSkillTies: Array<{ change: Tie; passage: string }> = [];
   let dropped = 0;
   for (const raw of list.data.suggestions ?? []) {
     const item = Item.safeParse(raw);
@@ -303,6 +304,23 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
         delete kept.from;
         delete kept.to;
       }
+      // Reader emits skill -> certification ties instead of filling certificate skills (D37).
+      if (kept.skills?.length) {
+        const certSkills = kept.skills;
+        delete kept.skills;
+        const to: Tie["to"] = {
+          kind: "certification",
+          name: kept.name,
+          ...(kept.issuer ? { issuer: kept.issuer } : {}),
+          ...(kept.credentialId ? { credentialId: kept.credentialId } : {}),
+          ...(kept.from ? { from: kept.from } : {}),
+        };
+        for (const skillName of new Set(certSkills)) {
+          const parsed = TieSchema.safeParse({ do: "tie", kind: "skill", name: skillName, to });
+          if (parsed.success) certSkillTies.push({ change: parsed.data, passage });
+          else dropped++;
+        }
+      }
     }
     items.push({ change: kept, passage });
   }
@@ -327,6 +345,17 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
       continue;
     }
     ties.push({ change: parsed.data, passage });
+  }
+  const seenTies = new Set(ties.map((entry) => JSON.stringify([entry.change, entry.passage])));
+  for (const entry of certSkillTies) {
+    const sig = JSON.stringify([entry.change, entry.passage]);
+    if (seenTies.has(sig)) continue;
+    if (ties.length >= MAX_TIES_PER_PART) {
+      dropped++;
+      continue;
+    }
+    seenTies.add(sig);
+    ties.push(entry);
   }
   return { items, ties, dropped };
 }

@@ -6,6 +6,7 @@ import { makeDemo } from '../demo.ts';
 import { openTwin } from '../home.ts';
 import { accept, addOwnFact, listSuggestions, refuse, sayNoToFact, suggest, write, type Change } from '../record.ts';
 import { upsertCareerNode, linkCareerNodes, addCareerEvidence } from '../graph/index.ts';
+import { careerCards } from '../career-cards.ts';
 import { listWaiting, openSource } from '../owner.ts';
 import { nextTalk } from '../review.ts';
 import { forget } from '../forget.ts';
@@ -24,7 +25,8 @@ async function feed(item: Omit<FeedItem,'in'|'passage'>, file='notes.txt', passa
 it('A: matches existing roles and unscoped projects without changing names; preserves titles containing at', async()=>{
   const role=write(home,db=>upsertCareerNode({kind:'role',name:'Potter at Northwind',validFrom:'2019',validTo:'2022',confirmationState:'owner_confirmed'},{db}));
   await feed({kind:'role',name:'Potter at Northwind',employer:'Northwind',from:'2019',to:'2022'});
-  expect(read(db=>listWaiting(db)).items[0]!.existing?.name).toBe(role.name);
+  expect(read(db=>careerCards(db).cards.find(c=>c.employer==='Northwind')?.lines.find(l=>l.kind==='role')?.fact)).toMatchObject({id:role.id,confirmed:true,name:role.name});
+  expect(read(db=>listWaiting(db).items.filter(x=>x.kind==='role'))).toEqual([]);
   expect(accept(home,[waiting()[0]!.id])[0]!.link).toBe(`sosia:fact/${role.id}`);
   const project=write(home,db=>upsertCareerNode({kind:'project',name:'Kiln',confirmationState:'owner_confirmed'},{db}));
   await feed({kind:'project',name:'Kiln',employer:'Northwind'});
@@ -64,7 +66,8 @@ it('C: later accepted-fact sources return once, retain alias/range, and group in
   await feed({kind:'employer',name:'Northwind Co',from:'2018',to:'2020'},'a.txt','First fictional work.'); accept(home,[waiting()[0]!.id]);
   await feed({kind:'employer',name:'Northwind GmbH',from:'2021',to:'2023'},'b.txt','Later fictional work.');
   expect(waiting()).toHaveLength(1);
-  expect(read(db=>listWaiting(db)).items[0]!.label).toContain('Another source for');
+  expect(read(db=>careerCards(db).cards.find(c=>c.employer==='Northwind Co')?.lines.find(l=>l.kind==='employer')?.fact)).toMatchObject({confirmed:true});
+  expect(read(db=>listWaiting(db).items.filter(x=>x.kind==='employer'))).toEqual([]);
   await feed({kind:'employer',name:'Northwind GmbH',from:'2021',to:'2023'},'b.txt','Later fictional work.'); expect(waiting()).toHaveLength(1);
   await feed({kind:'employer',name:'Northwind GmbH',from:'2021',to:'2023'},'c.txt','Third fictional work.'); expect(waiting()).toHaveLength(1);
   expect(waiting()[0]!.sources).toHaveLength(2);
@@ -88,9 +91,14 @@ it('small: surviving source context remains after one grouped original is forgot
 it('small: inferred facts are shown as unconfirmed; withdrawn facts are not current values', () => {
   const node=write(home,db=>upsertCareerNode({kind:'project',name:'Unconfirmed kiln',summary:'Inferred words'},{db}));
   offer({do:'fact',kind:'project',name:'Unconfirmed kiln'});
-  expect(read(db=>listWaiting(db)).items[0]!.existing).toMatchObject({confirmed:false,summary:'Inferred words'});
+  expect(read(db=>careerCards(db).cards.flatMap(c=>c.lines).find(l=>l.name==='Unconfirmed kiln')?.fact)).toMatchObject({id:node.id,confirmed:false});
   sayNoToFact(home,node.id);
-  expect(read(db=>listWaiting(db)).items[0]!.existing).toBeUndefined();
+  expect(read(db=>careerCards(db).cards.flatMap(c=>c.lines).find(l=>l.name==='Unconfirmed kiln')?.fact)).toBeNull();
+  const skill=write(home,db=>upsertCareerNode({kind:'skill',name:'Unconfirmed glaze',summary:'Inferred words'},{db}));
+  offer({do:'fact',kind:'skill',name:'Unconfirmed glaze'});
+  expect(read(db=>listWaiting(db).items.find(x=>x.change?.name==='Unconfirmed glaze')?.existing)).toMatchObject({confirmed:false,summary:'Inferred words'});
+  sayNoToFact(home,skill.id);
+  expect(read(db=>listWaiting(db).items.find(x=>x.change?.name==='Unconfirmed glaze')?.existing)).toBeUndefined();
 });
 it('D: clearing legacy certificate dates does not fall back to imported written dates', () => {
   const n=write(home,db=>upsertCareerNode({kind:'certification',name:'Kiln safety',attributes:{start:'March 2019',end:'March 2021'}},{db}));

@@ -62,17 +62,17 @@ const get = (port: number, key: string, route: string) => call(port, { path: rou
 it('B4 feed HTTP path rejects reversed edits with 400 and plain words', async () => {
     const { port, key, home } = await start();
     const folder = path.join(dir, 'export');
-    writeForSosia(folder, { files: [], roles: [], items: [{ kind: 'project', name: 'Fictional kiln', in: [], passage: 'Made-up work.', from: '2019', to: '2021' }] });
+    writeForSosia(folder, { files: [], roles: [], items: [{ kind: 'skill', name: 'Fictional glazing', in: [], passage: 'Made-up work.', from: '2019', to: '2021' }] });
     await readGigradarFeed(home, folder);
-    const item = (await get(port, key, '/api/waiting')).json().items[0];
-    const bad = await post(port, key, '/api/suggestions/accept', { id: item.id, change: { do: 'fact', kind: 'project', name: 'Fictional kiln', from: '2022', to: '2020' } });
+    const item = (await get(port, key, '/api/waiting')).json().items.find((x: any) => x.type === 'suggestion');
+    const bad = await post(port, key, '/api/suggestions/accept', { id: item.id, change: { do: 'fact', kind: 'skill', name: 'Fictional glazing', from: '2022', to: '2020' } });
     expect(bad.status).toBe(400);
     expect(bad.json().error.message).toMatch(/start.*end/i);
 });
 it('imports then shows, confirms, edits, refuses, opens and forgets through HTTP', async () => {
     const { port, key, home } = await start();
     let seq = 0;
-    const feed = async (name: string, text: string) => { const folder = path.join(dir, 'export-' + ++seq); writeForSosia(folder, { files: [{ name, text, kind: 'original' }], roles: [], items: [{ kind: 'project', name: 'Fictional kiln', summary: 'Feed summary', from: '2019', to: '2021', in: [name], passage: text }] }); await readGigradarFeed(home, folder); };
+    const feed = async (name: string, text: string) => { const folder = path.join(dir, 'export-' + ++seq); writeForSosia(folder, { files: [{ name, text, kind: 'original' }], roles: [], items: [{ kind: 'skill', name: 'Fictional glazing', summary: 'Feed summary', from: '2019', to: '2021', in: [name], passage: text }] }); await readGigradarFeed(home, folder); };
     const waiting = async () => (await get(port, key, '/api/waiting')).json().items.filter((x: any) => x.type === 'suggestion');
     await feed('a.txt', 'First imaginary kiln note.');
     let row = (await waiting())[0];
@@ -82,14 +82,14 @@ it('imports then shows, confirms, edits, refuses, opens and forgets through HTTP
     expect((await get(port, key, '/api/open?link=' + encodeURIComponent(link))).status).toBe(200);
     await feed('b.txt', 'Second imaginary kiln note.');
     row = (await waiting())[0];
-    expect(row.existing.name).toBe('Fictional kiln');
-    const bad = await post(port, key, '/api/suggestions/accept', { id: row.id, change: { do: 'fact', kind: 'project', name: 'Renamed kiln', from: '2022', to: '2020' } });
+    expect(row.existing.name).toBe('Fictional glazing');
+    const bad = await post(port, key, '/api/suggestions/accept', { id: row.id, change: { do: 'fact', kind: 'skill', name: 'Renamed glazing', from: '2022', to: '2020' } });
     expect(bad.status).toBe(400);
-    const edit = await post(port, key, '/api/suggestions/accept', { id: row.id, change: { do: 'fact', kind: 'project', name: 'Renamed kiln', summary: 'Owner words', from: '2018' } });
+    const edit = await post(port, key, '/api/suggestions/accept', { id: row.id, change: { do: 'fact', kind: 'skill', name: 'Renamed glazing', summary: 'Owner words', from: '2018' } });
     expect(edit.status).toBe(200);
     expect(edit.json().fact).toBe(link);
     const opened = (await get(port, key, '/api/open?link=' + encodeURIComponent(link))).json();
-    expect(opened.fact.node).toMatchObject({ name: 'Renamed kiln', summary: 'Owner words', validFrom: '2018', validTo: null });
+    expect(opened.fact.node).toMatchObject({ name: 'Renamed glazing', summary: 'Owner words', validFrom: '2018', validTo: null });
     const source = row.from.split('#')[0];
     expect((await post(port, key, '/api/forget', { link: source })).status).toBe(200);
     await feed('c.txt', 'Third imaginary kiln note.');

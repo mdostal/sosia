@@ -440,6 +440,26 @@ const wording = (change: Change): string =>
           ? (change.stance === "denies" ? `Not ${change.name}` : change.name)
           : change.name;
 
+const CARD_FACT_KINDS = "'employer', 'role', 'project', 'outcome', 'client', 'certification'";
+const TIE_NEAR_KINDS = "'skill', 'concept', 'methodology'";
+
+/**
+ * One shared SQL condition for what Waiting counts and lists (rt-63): leaves out ties,
+ * facts of a kind that career cards take, and a skill, concept or methodology named by
+ * a waiting tie. Plain skills without a tie, levels, tests and evidence stay rows.
+ */
+export const WAITING_FOR_LIST = `${WAITING_NOT_TIED}
+  AND NOT (json_extract(what, '$.do') = 'fact' AND json_extract(what, '$.kind') IN (${CARD_FACT_KINDS}))
+  AND NOT (
+    json_extract(what, '$.do') = 'fact'
+    AND json_extract(what, '$.kind') IN (${TIE_NEAR_KINDS})
+    AND (json_extract(what, '$.kind') || ':' || lower(trim(json_extract(what, '$.name')))) IN (
+      SELECT json_extract(t.what, '$.kind') || ':' || lower(trim(json_extract(t.what, '$.name')))
+      FROM suggestions t
+      WHERE t.state = 'waiting' AND json_extract(t.what, '$.do') = 'tie'
+    )
+  )`;
+
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
  * status(): a suggestion changes no answer before the yes, and status is one of the answers.
@@ -447,7 +467,7 @@ const wording = (change: Change): string =>
 export function countWaiting(db: DatabaseSync): number {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
   return (
-    (hasTable(db, "suggestions") ? count(`SELECT count(*) AS n FROM suggestions WHERE ${WAITING_NOT_TIED}`) : 0) +
+    (hasTable(db, "suggestions") ? count(`SELECT count(*) AS n FROM suggestions WHERE ${WAITING_FOR_LIST}`) : 0) +
     (hasTable(db, "consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0)
   );
 }
@@ -468,7 +488,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
 
   if (inSuggestions && hasTable(db, "suggestions")) {
     const from = after === undefined ? 0 : Number(after.slice(1));
-    const rows = db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} AND id > ? ORDER BY id LIMIT ?`).all(from, limit + 1) as unknown as SuggestionRow[];
+    const rows = db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_FOR_LIST} AND id > ? ORDER BY id LIMIT ?`).all(from, limit + 1) as unknown as SuggestionRow[];
     const facts = factIdentities(db), page = rows.map((row) => waitsAs(row, holds));
     const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {

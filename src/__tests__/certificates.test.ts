@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { careerCards } from "../career-cards.ts";
 import { certificateKey } from "../certificates.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin, twinDbPath } from "../home.ts";
@@ -80,10 +81,14 @@ describe("certificates as earned facts", () => {
     const passage = "Kiln Safety Certificate from Ember Guild, EG-12, earned 2019, expired 2022. Covers Kiln safety.";
     const doc = addText(home, { name: "certificate.txt", text: passage });
     const result = await readDocument(home, doc.id, answer([certificate("Kiln Safety Certificate", "Ember Guild", passage, { credentialId: "EG-12", from: "2019", to: "2022", skills: ["Kiln safety"] })]), { now: NOW });
+    // D37 (rt-63): reader emits the certificate (without skills) plus a skill -> certification tie.
     expect(result.suggestions).toHaveLength(1);
+    expect(result.ties).toBe(1);
     expect(read((db) => listCareerNodes({ kind: "certification" }, { db }))).toEqual([]);
     const edgesBefore = read((db) => db.prepare("SELECT COUNT(*) AS n FROM career_edges WHERE from_id = ? OR to_id = ?").get(skill.id, skill.id));
-    const [accepted] = accept(home, [read((db) => listSuggestions(db, "waiting"))[0]!.id], { now: NOW });
+    const waiting = read((db) => listSuggestions(db, "waiting"));
+    expect(waiting).toHaveLength(2);
+    const [accepted] = accept(home, waiting.map((s) => s.id), { now: NOW });
     const certId = Number(accepted!.link.split("/")[1]);
     expect(read((db) => listCareerNodes({ kind: "certification" }, { db }))[0]).toMatchObject({ validFrom: "2019", validTo: "2022", attributes: { issuer: "Ember Guild", credentialId: "EG-12" } });
     const after = read((db) => listFacts(db, { kind: "skill" }).items.find((fact) => fact.link === before.link)!);
@@ -173,9 +178,10 @@ describe("certificates through evidence and review", () => {
     expect(result.suggestions[0]!.change).toHaveProperty("credentialId", "2024");
   });
 
-  it("keeps separate credentials in detailed waiting review and excludes them from name-only talk groups", () => {
+  it("keeps separate credentials on giver career cards and excludes them from waiting list and talk groups", () => {
     addLinkedIn(home, { name: "certificate.zip", bytes: zip("Safety Certificate,Ember Guild,A1,2019,2022\nSafety Certificate,Copper School,B1,2019,2022") }, { now: NOW });
-    expect(read((db) => listWaiting(db).items.filter((item) => item.kind === "certification"))).toHaveLength(2);
+    expect(read((db) => listWaiting(db).items.filter((item) => item.kind === "certification"))).toEqual([]);
+    expect(read((db) => careerCards(db).cards.filter((card) => card.of === "giver").map((card) => card.employer).sort())).toEqual(["Copper School", "Ember Guild"]);
     expect(read((db) => waitingGroups(db))).toEqual([]);
   });
 });
