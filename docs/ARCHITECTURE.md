@@ -883,3 +883,18 @@ In the window, `web/src/parts/Page.tsx` provides the reusable page-with-margin l
 ### Notes give ties
 
 `parseNote` and `readTickedNotes` in `src/material/notes.ts` emit `TieSchema` suggestions deterministically (no model) from three structured Markdown forms: `Used: <skill> at <employer>`, `Skills at <employer>: <skill>, ...`, and `Skills: <skill>, ...` under a reaching heading (`## ...` or bold heading within `HEADING_REACH` = 60 lines) that names an employer or role declared in the note or active (unheld, non-denied, non-withdrawn) on file. Every tie keeps its underlying skill fact, skips fenced code blocks, tables, and `corrects:` lines, and is validated with `headingAbove` and `endsNamed` (`src/tie-heading.ts`, with an opt-in note flag so paper/resume heading rules remain untouched); `readTickedNotes` writes each note in one `suggestionBatch` (facts, then corrections, then ties), deduplicates ties by `tieKey`, and keeps ties held whenever their source note is held.
+
+### Reading again
+
+When a paper is read a second time (`src/record.ts` `suggestIn`, `src/suggestion-identity.ts` `oneMeant`, `src/suggestion-refusals.ts`, and `src/material/suggest.ts`), no prior decision comes back, existing suggestion fingerprints and owner-edited words stay untouched, and a single matching unheld waiting row gains an employer while keeping every prior passage alongside the new one. The read mark keeps its key `read-by-model:<hash>` so `forget` removes either format; `wasRead` stays true for both a version 1 plain-date mark and a version 2 `{"v":2,"at":…}` mark, `readVersion(db, hash)` returns `1 | 2 | null`, and no paper is re-read automatically.
+
+| Case | Expected |
+| --- | --- |
+| same words again | seen; nothing new |
+| a waiting row gains its employer, one can be meant | same row |
+| a fact with a yes gains its employer | no new fact; the employer waits on its job card |
+| two could be meant | one new row that asks |
+| a name reworded | a second row, "also written as" on the card |
+| a summary reworded after a no | still no; no row |
+| a tie that waits, or has a yes, met again | seen |
+| a refused tie met again, in the same or another paper | still no; no row |

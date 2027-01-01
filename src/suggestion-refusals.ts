@@ -3,7 +3,7 @@ import { evidenceSetAside } from './held.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { careerNodeKey } from './graph/index.ts';
 import type { Change } from './record.ts';
-import { factIdentities, factMatches, firstDay, lastDay, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
+import { factIdentities, factMatches, firstDay, lastDay, matchingFact, normalizedDates, sameFactExceptSummary, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
 import { certificateCovers, type CertificateIdentity } from './certificates.ts';
 import { endOnFile, relationOf, sameTie, type Tie, type TieEnd } from './ties.ts';
 type Refusal = {
@@ -117,6 +117,10 @@ function refusalCovers(no: Refusal, change: Change, index: ReturnType<typeof ref
         return kept.level === change.level;
     if (kept.do === 'test' && change.do === 'test')
         return kept.level === change.level && kept.test === change.test;
+    if (kept.do === 'fact' && change.do === 'fact') {
+        const sameSource = no.source === source || (source !== undefined && /^sosia:document\/\d+(?:#|$)/.test(no.source) && no.source.split('#')[0] === source.split('#')[0]);
+        return sameSource && (kept.kind === 'certification' ? certificateCovers(normalizedDates(kept) as CertificateIdentity, change) : sameFactExceptSummary(kept, change, index.facts));
+    }
     return no.source === source && JSON.stringify(kept) === JSON.stringify(change);
 }
 function refusedIn(change: Change, index: ReturnType<typeof refusalIndex>, source?: string): boolean {

@@ -227,3 +227,82 @@ export function sameSuggestionIdentity(a: Change, b: Change, facts: FactIdentiti
     const x = suggestionIdentity(a, facts), y = suggestionIdentity(b, facts);
     return x.kind === y.kind && x.key === y.key && x.employer === y.employer && (saysStart(a) && saysStart(b) ? sameStart : maybeSameStart)(x.start, y.start);
 }
+
+/** Whether two fact claims agree on everything except their summary wording (D23). */
+export function sameFactExceptSummary(a: Extract<Change, { do: 'fact' }>, b: Extract<Change, { do: 'fact' }>, facts: FactIdentities): boolean {
+    const x = normalizedDates(a) as Extract<Change, { do: 'fact' }>;
+    const y = normalizedDates(b) as Extract<Change, { do: 'fact' }>;
+    const idX = suggestionIdentity(x, facts), idY = suggestionIdentity(y, facts);
+    return idX.kind === idY.kind
+        && idX.key === idY.key
+        && idX.employer === idY.employer
+        && (x.from ?? null) === (y.from ?? null)
+        && (x.to ?? null) === (y.to ?? null)
+        && (x.issuer ?? null) === (y.issuer ?? null)
+        && (x.credentialId ?? null) === (y.credentialId ?? null);
+}
+
+export interface WaitingFactCandidate<T = unknown> {
+    row: T;
+    change: Change;
+}
+
+/** Whether two facts' dates rule each other out: a role's starts disagree, or one ends before the other starts. */
+function datesExclude(kind: Change['kind'], a: Extract<Change, { do: 'fact' }>, b: Extract<Change, { do: 'fact' }>): boolean {
+    const x = normalizedDates(a) as Extract<Change, { do: 'fact' }>;
+    const y = normalizedDates(b) as Extract<Change, { do: 'fact' }>;
+    if (kind === 'role' && x.from && y.from && !startsMeet(x.from, y.from))
+        return true;
+    if (x.to && y.from && lastDay(x.to) < firstDay(y.from))
+        return true;
+    if (y.to && x.from && lastDay(y.to) < firstDay(x.from))
+        return true;
+    return false;
+}
+
+/**
+ * The single waiting row that can be meant when an incoming scoped fact gains an employer,
+ * or null when none or more than one (including another waiting row or an active visible fact
+ * on file) could be meant. Callers pass only visible (unheld) waiting rows.
+ */
+export function oneMeant<T>(
+    incoming: Change,
+    waiting: readonly WaitingFactCandidate<T>[],
+    facts: FactIdentities,
+    opts: { visible?: (nodeId: number) => boolean } = {},
+): WaitingFactCandidate<T> | null {
+    if (incoming.do !== 'fact' || !SCOPED.has(incoming.kind) || !incoming.employer)
+        return null;
+    const wanted = suggestionIdentity(incoming, facts);
+    const onFile = factMatches(incoming, facts).maybe.filter(node => {
+        if (opts.visible && !opts.visible(node.id))
+            return false;
+        const d = datesOf({ kind: node.kind, validFrom: node.valid_from, validTo: node.valid_to, attributes: parseAttr(node.attributes) });
+        return !datesExclude(incoming.kind, incoming, {
+            do: 'fact',
+            kind: node.kind,
+            name: node.name,
+            ...(d.from ? { from: d.from } : {}),
+            ...(d.to ? { to: d.to } : {}),
+        });
+    });
+    if (onFile.length > 0)
+        return null;
+    const matches: WaitingFactCandidate<T>[] = [];
+    for (const candidate of waiting) {
+        if (candidate.change.do !== 'fact' || candidate.change.kind !== incoming.kind)
+            continue;
+        const id = suggestionIdentity(candidate.change, facts);
+        if (id.key !== wanted.key)
+            continue;
+        if (id.employer !== null && id.employer !== wanted.employer)
+            continue;
+        if (datesExclude(incoming.kind, incoming, candidate.change))
+            continue;
+        matches.push(candidate);
+    }
+    if (matches.length !== 1)
+        return null;
+    const only = matches[0]!;
+    return only.change.do === 'fact' && !only.change.employer ? only : null;
+}

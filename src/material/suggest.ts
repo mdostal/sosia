@@ -597,11 +597,26 @@ export function suggestedBefore(home: string, base: string): Set<string> {
 }
 
 function suggestedBeforeIn(db: DatabaseSync, base: string): Set<string> {
-  const rows = db.prepare("SELECT what FROM suggestions WHERE from_source = ? OR from_source LIKE ?").all(base, `${base}#%`) as Array<{ what: string }>;
+  const rows = db
+    .prepare(
+      `SELECT what, sources FROM suggestions
+       WHERE from_source = ? OR from_source LIKE ?
+          OR (sources <> '[]' AND EXISTS (
+            SELECT 1 FROM json_each(sources)
+            WHERE json_extract(value, '$.source') = ? OR json_extract(value, '$.source') LIKE ?
+          ))`,
+    )
+    .all(base, `${base}#%`, base, `${base}#%`) as Array<{ what: string; sources: string | null }>;
   const prints = new Set<string>();
   for (const row of rows) {
     const change = KeptChangeSchema.safeParse(JSON.parse(row.what));
     if (change.success) prints.add(fingerprint({ source: base, change: change.data }));
+    for (const src of JSON.parse(row.sources ?? "[]") as Array<{ source?: string; change?: unknown }>) {
+      if (src.change && (!src.source || src.source === base || src.source.startsWith(`${base}#`))) {
+        const parsed = KeptChangeSchema.safeParse(src.change);
+        if (parsed.success) prints.add(fingerprint({ source: base, change: parsed.data }));
+      }
+    }
   }
   return prints;
 }
@@ -610,6 +625,19 @@ const READ_MARK = "read-by-model:";
 
 /** Whether the owner's model read this document to its end before. */
 export const wasRead = (db: DatabaseSync, hash: string): boolean => getMeta(db, `${READ_MARK}${hash}`) !== null;
+
+/** Reading version recorded on `read-by-model:<hash>`: 1 for a plain date, 2 for `{"v":2,"at":...}`, or null when unread. */
+export function readVersion(db: DatabaseSync, hash: string): 1 | 2 | null {
+  const raw = getMeta(db, `${READ_MARK}${hash}`);
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && (parsed as { v?: unknown }).v === 2) return 2;
+  } catch {
+    // Plain date string from version 1.
+  }
+  return 1;
+}
 
 /**
  * The owner's model reads one document and suggests. Throws a DecisionError

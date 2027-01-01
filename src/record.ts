@@ -36,11 +36,12 @@ import { checkPaperIn } from "./paper-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import { endsNamed } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
+import { statesFor } from "./state.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 import { followHolds } from "./writing-holds.ts";
 
-import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
+import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
 
 import { type LineRefusal, refusalIndex, refusedAcross, refusedTie, recordRefusal } from "./suggestion-refusals.ts";
 export { changeKey } from "./suggestion-identity.ts";
@@ -182,12 +183,23 @@ export function fingerprint(s: Pick<NewSuggestion, "source" | "change" | "progra
 function askedBefore(db: DatabaseSync, s: Pick<NewSuggestion, "source" | "change">, facts: ReturnType<typeof factIdentities>): SuggestionRow | undefined {
   const c = s.change;
   if (c.do === "tie") return undefined;
-  const old = createHash("sha256").update(JSON.stringify([s.source.trim(), c.do, c.kind, careerNodeKey(c.kind, c.name), c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null])).digest("hex");
+  const source = s.source.trim();
+  const matches = (kept: Change): boolean =>
+    kept.do === c.do && sameSuggestionIdentity(kept, c, facts) && (kept.do !== "test" || c.do !== "test" || kept.test === c.test);
+  const old = createHash("sha256").update(JSON.stringify([source, c.do, c.kind, careerNodeKey(c.kind, c.name), c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null])).digest("hex");
   for (const print of new Set([fingerprint(s), old])) {
     const row = db.prepare("SELECT * FROM suggestions WHERE fingerprint = ?").get(print) as SuggestionRow | undefined;
     if (!row) continue;
     const kept = KeptChangeSchema.parse(JSON.parse(row.what));
-    if (kept.do === c.do && sameSuggestionIdentity(kept, c, facts) && (kept.do !== "test" || c.do !== "test" || kept.test === c.test)) return row;
+    if (matches(kept)) return row;
+    if (sourcesOf(row, kept).some((entry) => entry.source === source && entry.change && matches(entry.change))) return row;
+  }
+  const bySource = db
+    .prepare("SELECT * FROM suggestions WHERE sources <> '[]' AND EXISTS (SELECT 1 FROM json_each(sources) WHERE json_extract(value, '$.source') = ?)")
+    .all(source) as unknown as SuggestionRow[];
+  for (const row of bySource) {
+    const kept = KeptChangeSchema.parse(JSON.parse(row.what));
+    if (matches(kept) || sourcesOf(row, kept).some((entry) => entry.source === source && entry.change && matches(entry.change))) return row;
   }
   return undefined;
 }
@@ -222,6 +234,8 @@ export function suggestionBatch(db: DatabaseSync) {
     holds: sourceHolds(db),
     documents: new Map<number, CachedDocument | null>(),
     paperTies: new Map<string, SuggestionRow[]>(),
+    waitingScoped: null as Map<string, SuggestionRow[]> | null,
+    states: null as ReturnType<typeof statesFor> | null,
   };
 }
 
@@ -683,18 +697,113 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     allRows.push(row); batch.waves.set(key,allRows); opts.touched?.add(row.id); return "added";
   }
   const before = askedBefore(db, { source: s.source, change }, refusals.facts);
-  // A no covers its own words. Other words from the same place are a new ask.
-  if (before && (before.state !== "no" || JSON.stringify(JSON.parse(before.what)) === JSON.stringify(change))) return "seen";
+  // A no on a fact covers a reworded summary too (D23); other kinds of change compare their own words.
+  if (before) {
+    if (before.state !== "no") return "seen";
+    const kept = KeptChangeSchema.parse(JSON.parse(before.what));
+    if (JSON.stringify(kept) === JSON.stringify(change)) return "seen";
+    if (kept.do === "fact" && change.do === "fact" && sameFactExceptSummary(kept, change, refusals.facts)) return "seen";
+  }
+  // A waiting scoped row without an employer gains it when only one waiting row can be meant (D23).
+  if (change.do === "fact" && SCOPED.has(change.kind) && change.employer) {
+    const holds = opts.batch?.holds ?? sourceHolds(db);
+    const scopedKey = `${change.kind}:${careerNodeKey(change.kind, change.name)}`;
+    let scopedRows: SuggestionRow[];
+    if (opts.batch) {
+      if (!opts.batch.waitingScoped) {
+        const map = new Map<string, SuggestionRow[]>();
+        const allWaiting = db
+          .prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'fact' AND json_extract(what, '$.kind') IN ('role', 'project', 'outcome') ORDER BY id")
+          .all() as unknown as SuggestionRow[];
+        for (const row of allWaiting) {
+          const parsed = KeptChangeSchema.parse(JSON.parse(row.what));
+          if (parsed.do !== "fact") continue;
+          const k = `${parsed.kind}:${careerNodeKey(parsed.kind, parsed.name)}`;
+          const list = map.get(k) ?? [];
+          list.push(row);
+          map.set(k, list);
+        }
+        opts.batch.waitingScoped = map;
+      }
+      scopedRows = opts.batch.waitingScoped.get(scopedKey) ?? [];
+    } else {
+      scopedRows = (
+        db
+          .prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'fact' AND json_extract(what, '$.kind') = ? ORDER BY id")
+          .all(change.kind) as unknown as SuggestionRow[]
+      );
+    }
+    const candidates = scopedRows
+      .filter((row) => sourcesOf(row).every((src) => holds(src.source) === null))
+      .map((row) => ({ row, change: KeptChangeSchema.parse(JSON.parse(row.what)) }));
+    let localStates: ReturnType<typeof statesFor> | null = opts.batch?.states ?? null;
+    const visible = (nodeId: number): boolean => {
+      localStates ??= statesFor(db, holds);
+      if (opts.batch) opts.batch.states = localStates;
+      const st = localStates({ nodeId }).state;
+      return st !== "held" && st !== "denied";
+    };
+    const meant = oneMeant(change, candidates, refusals.facts, { visible });
+    if (meant) {
+      const row = meant.row;
+      const kept = meant.change as Extract<Change, { do: "fact" }>;
+      // Attach only the employer; never overwrite the row's other words or its fingerprint.
+      const nextChange: Extract<Change, { do: "fact" }> = { ...kept, employer: change.employer };
+      const incomingSource: SuggestionSource = {
+        source: s.source.trim(),
+        passage,
+        place: s.place ?? null,
+        change,
+        ...(s.program ? { program: s.program } : {}),
+      };
+      const existingSources = sourcesOf(row, kept).map((entry) => ({ ...entry }));
+      const samePassage = existingSources.find((entry) => entry.source === incomingSource.source && entry.passage === incomingSource.passage);
+      if (samePassage) {
+        samePassage.place = samePassage.place ?? incomingSource.place;
+      } else {
+        existingSources.push(incomingSource);
+      }
+      const serializedWhat = JSON.stringify(nextChange);
+      const serializedSources = JSON.stringify(existingSources);
+      db.prepare("UPDATE suggestions SET what = ?, sources = ? WHERE id = ?").run(serializedWhat, serializedSources, row.id);
+      row.what = serializedWhat;
+      row.sources = serializedSources;
+      opts.touched?.add(row.id);
+      return "seen";
+    }
+  }
   const print = before ? createHash("sha256").update(JSON.stringify([fingerprint({ source: s.source, change }), change])).digest("hex") : fingerprint({ source: s.source, change });
+  const now = opts.now ?? new Date().toISOString();
+  const serializedWhat = JSON.stringify(change);
   const added = db
     .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
-    .run(s.source.trim(), JSON.stringify(change), passage, s.place ?? null, print, opts.now ?? new Date().toISOString());
+    .run(s.source.trim(), serializedWhat, passage, s.place ?? null, print, now);
   if (Number(added.changes)) {
     const id = Number(added.lastInsertRowid);
     opts.touched?.add(id);
+    let storedSources = "[]";
     if (s.program) {
       noteProgram(db, `sosia:suggestion/${id}`, s.program);
-      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: s.source.trim(), passage, place: s.place ?? null, change, program: s.program }]), id);
+      storedSources = JSON.stringify([{ source: s.source.trim(), passage, place: s.place ?? null, change, program: s.program }]);
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(storedSources, id);
+    }
+    if (opts.batch?.waitingScoped && change.do === "fact" && SCOPED.has(change.kind)) {
+      const k = `${change.kind}:${careerNodeKey(change.kind, change.name)}`;
+      const list = opts.batch.waitingScoped.get(k) ?? [];
+      list.push({
+        id,
+        from_source: s.source.trim(),
+        what: serializedWhat,
+        passage,
+        place: s.place ?? null,
+        fingerprint: print,
+        state: "waiting",
+        undo: null,
+        made_at: now,
+        decided_at: null,
+        sources: storedSources,
+      });
+      opts.batch.waitingScoped.set(k, list);
     }
   }
   return Number(added.changes) ? "added" : "seen";
