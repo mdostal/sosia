@@ -99,6 +99,8 @@ const joinNames = (names: string[]): string | undefined => {
 const compareRows = (a: TrayRow, b: TrayRow): number =>
   a.name.localeCompare(b.name, "en") || a.why.localeCompare(b.why, "en") || (a.link < b.link ? -1 : a.link > b.link ? 1 : 0);
 
+const tieRelKey = (relation: string): string => (relation === "practiced_in" ? "uses_skill" : relation);
+
 /** Visible fact IDs referenced by any schema-valid, non-held waiting tie suggestion (near or far end), excluding ties whose other end is denied/withdrawn on file or whose edge was denied. Held facts are invisible (non-interference). */
 function waitingTiedNodeIds(
   db: DatabaseSync,
@@ -129,7 +131,7 @@ function waitingTiedNodeIds(
   };
   for (const node of unheldNodes) {
     addByKey(endKey(node.kind, node.name), node);
-    if (node.kind === "employer" && node.attributes.includes("aliases")) {
+    if (node.kind === "employer" && visibleIds.has(node.id) && node.attributes.includes("aliases")) {
       const attrs = parseObject(node.attributes);
       if (attrs && Array.isArray(attrs.aliases)) {
         for (const alias of attrs.aliases) {
@@ -233,9 +235,10 @@ function waitingTiedNodeIds(
     const far = matchEnd(tie.to);
     if (near.denied || far.denied) return;
     if (near.visible.length > 0 && far.visible.length > 0) {
+      const relKey = tieRelKey(rel.relation);
       for (const n of near.visible) {
         for (const f of far.visible) {
-          if (deniedTieEdges.has(`${rel.relation}|${n.id}|${f.id}`)) continue;
+          if (deniedTieEdges.has(`${relKey}|${n.id}|${f.id}`)) continue;
           found.add(n.id);
           found.add(f.id);
         }
@@ -369,7 +372,7 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
     const b = byId.get(edge.b);
     if (!a || !b) continue;
     const edgeState = snapshot.edgeStates.get(edge.id)?.state;
-    if (!heldIds.has(edge.a) && !heldIds.has(edge.b) && edgeState !== "held") {
+    if (!heldIds.has(edge.a) && !heldIds.has(edge.b) && edgeState !== "held" && edgeState !== "denied") {
       if (b.kind === "employer" && a.kind !== "employer" && (edge.relation === "role_at" || edge.relation === "part_of")) {
         let set = allUnheldEmployersByNode.get(edge.a);
         if (!set) allUnheldEmployersByNode.set(edge.a, (set = new Set()));
@@ -381,8 +384,9 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
       }
     }
     if (deniedEdge(edge.id)) {
-      deniedTieEdges.add(`${edge.relation}|${edge.a}|${edge.b}`);
-      deniedTieEdges.add(`${edge.relation}|${edge.b}|${edge.a}`);
+      const relKey = tieRelKey(edge.relation);
+      deniedTieEdges.add(`${relKey}|${edge.a}|${edge.b}`);
+      deniedTieEdges.add(`${relKey}|${edge.b}|${edge.a}`);
       if (b.kind === "employer") deniedEmployerPairs.add(`${edge.a}|${edge.b}`);
       if (a.kind === "employer") deniedEmployerPairs.add(`${edge.b}|${edge.a}`);
       continue;

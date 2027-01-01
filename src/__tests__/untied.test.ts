@@ -617,6 +617,62 @@ describe("trays (src/untied.ts)", () => {
     expect(accounted.missing).toEqual([]);
     expect(accounted.doubleCounted).toEqual([]);
     expect(accounted.total).toBe(accounted.visibleFacts.length);
+
+    // Delta findings: (1) denied part_of edge ignored in employer matching, (2) uses_skill/practiced_in equivalence in deniedTieEdges, (3) withdrawn employer alias does NOT suppress waiting tie.
+    const homeDelta = freshTwin("pr284-delta-findings");
+    const pub2 = addDocument(
+      homeDelta,
+      {
+        name: "public2.txt",
+        text: [
+          "Used DeniedEquivSkill for ClientEquiv.",
+          "Used VisProjSkill on VisProj at Employer A.",
+          "ClientAlias worked with WithdrawnAliasName.",
+        ].join("\n"),
+      },
+      AT,
+    );
+    let deniedEquivSkillId = 0;
+    let clientEquivId = 0;
+    let visProjId = 0;
+    let visProjSkillId = 0;
+    let clientAliasId = 0;
+    write(homeDelta, (db) => {
+      const on = { db, ...AT };
+      const yes = { confirmationState: "owner_confirmed" as const };
+
+      // (1) Visible project with a DENIED part_of edge to Employer B must still match a waiting tie scoped to Employer A.
+      const empB2 = upsertCareerNode({ kind: "employer", name: "Employer B", ...yes }, on);
+      visProjId = upsertCareerNode({ kind: "project", name: "VisProj", validFrom: "2023", ...yes }, on).id;
+      const deniedEmpEdge = linkCareerNodes({ fromId: visProjId, toId: empB2.id, relation: "part_of", ...yes }, on);
+      invalidateCareerEdge(deniedEmpEdge.id, on);
+      visProjSkillId = upsertCareerNode({ kind: "skill", name: "VisProjSkill", ...yes }, on).id;
+      putTie(db, `${pub2.link}#line=2`, { kind: "skill", name: "VisProjSkill", to: { kind: "project", name: "VisProj", employer: "Employer A" } });
+
+      // (2) Denied uses_skill between skill and client must suppress waiting practiced_in tie (uses_skill <-> practiced_in equivalence).
+      deniedEquivSkillId = upsertCareerNode({ kind: "skill", name: "DeniedEquivSkill", ...yes }, on).id;
+      clientEquivId = upsertCareerNode({ kind: "client", name: "ClientEquiv", ...yes }, on).id;
+      const deniedCross = linkCareerNodes({ fromId: clientEquivId, toId: deniedEquivSkillId, relation: "uses_skill", ...yes }, on);
+      invalidateCareerEdge(deniedCross.id, on);
+      putTie(db, `${pub2.link}#line=1`, { kind: "skill", name: "DeniedEquivSkill", to: { kind: "client", name: "ClientEquiv" } });
+
+      // (3) Withdrawn employer's alias must NOT suppress an unrelated waiting client -> employer tie to that alias name.
+      const withdrawnEmp = upsertCareerNode({ kind: "employer", name: "OldCo", attributes: { aliases: ["WithdrawnAliasName"] }, ...yes }, on);
+      invalidateCareerNode(withdrawnEmp.id, {}, on);
+      clientAliasId = upsertCareerNode({ kind: "client", name: "ClientAlias", ...yes }, on).id;
+      putTie(db, `${pub2.link}#line=3`, { kind: "client", name: "ClientAlias", to: { kind: "employer", name: "WithdrawnAliasName" } });
+    });
+
+    const deltaRes = readDb(homeDelta, (db) => ({ result: trays(db), accounted: accountedPieces(db) }));
+    const deltaUntied = new Set(deltaRes.result.untied.map((r) => r.link));
+    expect(deltaUntied.has(`sosia:fact/${visProjId}`)).toBe(false);
+    expect(deltaUntied.has(`sosia:fact/${visProjSkillId}`)).toBe(false);
+    expect(deltaUntied.has(`sosia:fact/${deniedEquivSkillId}`)).toBe(true);
+    expect(deltaUntied.has(`sosia:fact/${clientEquivId}`)).toBe(true);
+    expect(deltaUntied.has(`sosia:fact/${clientAliasId}`)).toBe(false);
+    expect(deltaRes.accounted.missing).toEqual([]);
+    expect(deltaRes.accounted.doubleCounted).toEqual([]);
+    expect(deltaRes.accounted.total).toBe(deltaRes.accounted.visibleFacts.length);
   });
 
   it("D34 rich-career probe: every skill, certification, client and project has a tie OR stands in untied (none in neither, none in both) across pass, Undo all, and Take it in again", async () => {
