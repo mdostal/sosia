@@ -690,4 +690,37 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     expect(res.status).toBe(200);
     expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
   });
+
+  it("counts disputedCount past 500 waiting rows for sub-year disjoint stays sharing a year, employer-less filed roles, and owner-confirmed denials on held docs", async () => {
+    // Sub-year disjoint stays (2021-01..2021-05 promotion vs 2021-07..2021-12 one_or_two)
+    const app = await started({ passesOpen: true, seed: false });
+    const d1 = addDocument(app.home, { name: "sy1.txt", text: "Bulk Line.\nPort Planner Jan-May 2021.\nDock Architect Jan-May 2021.\nPort Planner Jul-Dec 2021." });
+    const d2 = addDocument(app.home, { name: "sy2.txt", text: "Dock Architect Jul-Dec 2021." });
+    seedBulkWaiting(app.home, d1.link);
+    expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "fact", kind: "role", name: "Port Planner", employer: "North Pier", from: "2021-01", to: "2021-05" }, passage: "Port Planner Jan-May 2021." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=3`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "North Pier", from: "2021-01", to: "2021-05" }, passage: "Dock Architect Jan-May 2021." })).toBe("added");
+    expect(suggest(app.home, { source: `${d1.link}#line=4`, change: { do: "fact", kind: "role", name: "Port Planner", employer: "North Pier", from: "2021-07", to: "2021-12" }, passage: "Port Planner Jul-Dec 2021." })).toBe("added");
+    expect(suggest(app.home, { source: `${d2.link}#line=1`, change: { do: "fact", kind: "role", name: "Dock Architect", employer: "North Pier", from: "2021-07", to: "2021-12" }, passage: "Dock Architect Jul-Dec 2021." })).toBe("added");
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("counts disputedCount past 500 waiting rows for an owner-confirmed denial whose backing paper is held", async () => {
+    const app = await started({ passesOpen: true, seed: false });
+    const dHeld = addDocument(app.home, { name: "held-deny.txt", text: "Did not work at South Quay." });
+    const d1 = addDocument(app.home, { name: "sq1.txt", text: "Bulk Line.\nRust at South Quay." });
+    seedBulkWaiting(app.home, d1.link);
+    expect(suggest(app.home, { source: `${d1.link}#line=2`, change: { do: "tie", kind: "skill", name: "Rust", to: { kind: "employer", name: "South Quay" } }, passage: "Rust at South Quay." })).toBe("added");
+    write(app.home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "South Quay", confirmationState: "proposed" }, { db, now: "2026-06-01T00:00:00.000Z" });
+      const ev = addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: `${dHeld.link}#line=1`, passage: "Did not work at South Quay.", stance: "denies", ownerConfirmed: true }, { db, now: "2026-06-01T00:00:00.000Z" });
+      expect(ev.id).toBeGreaterThan(0);
+      indexFacts(db);
+    });
+    holdPaper(app.home, dHeld.id);
+    const res = await app.here("GET", "/api/auto", { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json.disputedCount).toBeGreaterThanOrEqual(1);
+  });
 });
