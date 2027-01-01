@@ -772,7 +772,7 @@ export function groupLines(db: DatabaseSync) {
     groups = [];
     let cachedRefusals: ReturnType<typeof refusalIndex> | undefined;
     const getRefusals = (): ReturnType<typeof refusalIndex> => (cachedRefusals ??= refusalIndex(db, facts));
-    const canReuseGroups = activeNearFacts.size === 0 && activeTies.size === 0;
+    const canReuseGroups = activeTies.size === 0;
     const clusterSig = qCtx.spellingClusters.length
       ? qCtx.spellingClusters.map((c) => `${c.question}:${c.answered?.state ?? ""}:${c.suggestionIds.join(",")}`).join(";")
       : "";
@@ -871,7 +871,7 @@ export function groupLines(db: DatabaseSync) {
 
     // Attach each waiting skill/concept/methodology fact suggestion to one deterministic tie line naming it.
     // Register every tieItem's spelling so punctuation/hyphen variants grouped into one tie line never drop a waiting skill.
-    if (activeNearFacts.size) {
+    if (activeNearFacts.size && activeTies.size) {
       const firstTieByNear = new Map<string, { tieId: number; line: Line }>();
       for (const group of groups) {
         for (const line of group.lines) {
@@ -939,7 +939,10 @@ export function groupLines(db: DatabaseSync) {
       if (qCtx.waitingDenials.length) {
         qCtx.waitingDenials = qCtx.waitingDenials.filter((d) => !answered.has(d.id));
       }
-      if (qCtx.spellingClusters.length || employerKeysChanged) {
+      const clusterTouched =
+        employerKeysChanged ||
+        (qCtx.spellingClusters.length > 0 && ids.length > 0 && qCtx.spellingClusters.some((c) => c.suggestionIds.some((id) => ids.includes(id))));
+      if (clusterTouched) {
         qCtx.spellingClusters = findEmployerSpellingClusters(db, holds, qCtx.evHolds, qCtx.aside, qCtx.nameOf, facts, qCtx.answers, qCtx.liveById, qCtx.evidenceStmt);
       }
       refreshFolded();

@@ -19,7 +19,7 @@ test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2
   const group = await openTimeline(page, await serve("career"));
   await expect(group.getByRole("heading", { level: 2, name: "What you worked with" })).toBeVisible();
   await expect(group).toContainText("Sosia found these in your papers.");
-  await expect(group).toContainText("means: not yet, you have not said yes. This version cannot take your answer yet.");
+  await expect(group).toContainText("means: waiting for your yes. Press a bar to see where it is written and answer on its card.");
 
   const row = group.locator("li.row", { has: page.getByRole("heading", { level: 3, name: "Ledgerline" }) });
   const bars = row.locator("button.it.use");
@@ -49,7 +49,8 @@ test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("Built the timetable service on Ledgerline.");
   await expect(panel).toContainText("Is this wrong? Hold the paper, and what was found in it goes from here.");
-  await expect(panel).toContainText("This version cannot take your answer yet.");
+  await expect(panel.getByRole("link", { name: "Answer on the card" })).toBeVisible();
+  await expect(panel).not.toContainText("cannot take your answer yet");
 
   // Escape closes the panel and returns focus to the bar.
   await page.keyboard.press("Escape");

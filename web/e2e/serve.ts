@@ -32,7 +32,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full", "job-cards", "job-cards-130"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -377,6 +377,119 @@ if (scenario === "trays-full") {
   const waitingTie = TieSchema.parse({ do: "tie", kind: "skill", name: "Riveting", to: { kind: "role", name: "Lead developer", employer: "Larkspur Maps", from: "2016-01" } });
   db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, '[]', ?, '2026-07-01T10:00:00.000Z')")
     .run(`${paper.link}#line=2`, JSON.stringify(waitingTie), lines[1]!, `${paper.link}#line=2 ${tieKey(waitingTie)}`);
+  db.close();
+}
+
+// "job-cards": rich made-up career cards for rt-18 E2E (full, one source, disputed, which stay, giver,
+// No employer named, and a 4th/5th card outside the first three for deep-link testing).
+if (scenario === "job-cards") {
+  createTwin(twinDbPath(home), "own").close();
+  const p1Lines = [
+    "Gullwing Ferries — Systems developer (2009-04 to 2012-08): built Harbour timetable on Ledgerline for North Bay Council.",
+    "Gullwing Ferries — Night dispatch lead (2011 to 2012): ran overnight berth scheduling.",
+    "Gullwing Ferries — Cut boarding wait in half during winter sailings.",
+    "Moorhen Press — Typesetter (2013 to 2015) and returned as Typesetter (2018 to 2021). Used Inkpress and ran Evening ledger.",
+    "Harbour Guild — Harbour Safety Level 2 certificate covering Deck signalling and Tide reading.",
+    "Larkspur Maps — Cartographer (2016 to 2018) using Orderbase.",
+    "Open harbour almanac — coastal chart handbook.",
+  ];
+  const p2Lines = [
+    "Gullwing Ferries — Systems developer (2009-04 to 2012-08): maintained Harbour timetable on Ledgerline for North Bay Council.",
+    "Gullwing Ferries — Night dispatch lead (2012 to 2013): coordinated harbour radio.",
+    "Moorhen Press — Evening ledger printing run and Inkpress maintenance.",
+    "Harbour Guild — Harbour Safety Level 2 certificate (Deck signalling, Tide reading).",
+  ];
+  const p3Lines = [
+    "Reference from Gullwing Ferries: Systems developer from 2009-04 to 2012-08, built Harbour timetable with Ledgerline.",
+  ];
+  const p1 = addDocument(home, { name: "harbour-cv.txt", text: p1Lines.join("\n") });
+  const p2 = addDocument(home, { name: "harbour-notes.txt", text: p2Lines.join("\n") });
+  const p3 = addDocument(home, { name: "harbour-ref.txt", text: p3Lines.join("\n") });
+
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+
+  // Moorhen Press has two confirmed stays of Typesetter so an undated Inkpress tie asks which_stay.
+  const moorhen = upsertCareerNode({ kind: "employer", name: "Moorhen Press", confirmationState: "owner_confirmed" }, at);
+  const stay1 = upsertCareerNode({ kind: "role", name: "Typesetter", identityKey: "moorhen-stay-1", validFrom: "2013", validTo: "2015", confirmationState: "owner_confirmed" }, at);
+  const stay2 = upsertCareerNode({ kind: "role", name: "Typesetter", identityKey: "moorhen-stay-2", validFrom: "2018", validTo: "2021", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: stay1.id, toId: moorhen.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: stay2.id, toId: moorhen.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: stay1.id }, { sourceKind: "document", source: `${p1.link}#line=4`, passage: "Typesetter (2013 to 2015)" }, at);
+  addCareerEvidence({ nodeId: stay2.id }, { sourceKind: "document", source: `${p1.link}#line=4`, passage: "Typesetter (2018 to 2021)" }, at);
+  db.close();
+
+  // Card 1: Gullwing Ferries (3 sources -> stands #1): full + one source + disputed dates + tie.
+  for (const [doc, line, passage] of [
+    [p1, 1, p1Lines[0]!],
+    [p2, 1, p2Lines[0]!],
+    [p3, 1, p3Lines[0]!],
+  ] as const) {
+    suggest(home, { source: `${doc.link}#line=${line}`, change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04", to: "2012-08" }, passage, place: `line ${line}` });
+    suggest(home, { source: `${doc.link}#line=${line}`, change: { do: "fact", kind: "project", name: "Harbour timetable", employer: "Gullwing Ferries", from: "2010", to: "2011" }, passage, place: `line ${line}` });
+  }
+  for (const [doc, passage] of [[p1, p1Lines[0]!], [p2, p2Lines[0]!]] as const) {
+    suggest(home, { source: `${doc.link}#line=1`, change: { do: "fact", kind: "client", name: "North Bay Council", employer: "Gullwing Ferries" }, passage, place: "line 1" });
+  }
+  // One source only -> ticked by default (D64), says "one source so far".
+  suggest(home, { source: `${p1.link}#line=3`, change: { do: "fact", kind: "outcome", name: "Cut boarding wait in half", employer: "Gullwing Ferries" }, passage: p1Lines[2]!, place: "line 3" });
+  // Disputed dates -> no tick, inline dates question.
+  suggest(home, { source: `${p1.link}#line=2`, change: { do: "fact", kind: "role", name: "Night dispatch lead", employer: "Gullwing Ferries", from: "2011", to: "2012" }, passage: p1Lines[1]!, place: "line 2" });
+  suggest(home, { source: `${p2.link}#line=2`, change: { do: "fact", kind: "role", name: "Night dispatch lead", employer: "Gullwing Ferries", from: "2012", to: "2013" }, passage: p2Lines[1]!, place: "line 2" });
+
+  // Card 2: Moorhen Press (2 sources -> stands #2): project + which_stay tie.
+  suggest(home, { source: `${p1.link}#line=4`, change: { do: "fact", kind: "project", name: "Evening ledger", employer: "Moorhen Press", from: "2019", to: "2020" }, passage: p1Lines[3]!, place: "line 4" });
+  suggest(home, { source: `${p2.link}#line=3`, change: { do: "fact", kind: "project", name: "Evening ledger", employer: "Moorhen Press", from: "2019", to: "2020" }, passage: p2Lines[2]!, place: "line 3" });
+
+  // Card 3: Harbour Guild (2 sources -> giver card, stands #3).
+  suggest(home, { source: `${p1.link}#line=5`, change: { do: "fact", kind: "certification", name: "Harbour Safety Level 2", issuer: "Harbour Guild", from: "2015", skills: ["Deck signalling", "Tide reading"] }, passage: p1Lines[4]!, place: "line 5" });
+  suggest(home, { source: `${p2.link}#line=4`, change: { do: "fact", kind: "certification", name: "Harbour Safety Level 2", issuer: "Harbour Guild", from: "2015", skills: ["Deck signalling", "Tide reading"] }, passage: p2Lines[3]!, place: "line 4" });
+
+  // Card 4: Larkspur Maps (1 source -> outside the first 3, for #/waiting?card=s<id>).
+  suggest(home, { source: `${p1.link}#line=6`, change: { do: "fact", kind: "role", name: "Cartographer", employer: "Larkspur Maps", from: "2016", to: "2018" }, passage: p1Lines[5]!, place: "line 6" });
+
+  // Card 5: No employer named (1 source -> of: "none").
+  suggest(home, { source: `${p1.link}#line=7`, change: { do: "fact", kind: "project", name: "Open harbour almanac", from: "2022", to: "2023" }, passage: p1Lines[6]!, place: "line 7" });
+
+  const dbTies = new DatabaseSync(twinDbPath(home));
+  const putTieAgain = (source: string, passage: string, tie: { kind: "skill"; name: string; to: { kind: "role"; name: string; employer: string; from?: string } }) => {
+    const change = TieSchema.parse({ do: "tie", ...tie });
+    dbTies.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, '[]', ?, '2026-07-01T10:00:00.000Z')")
+      .run(source, JSON.stringify(change), passage, `${source} ${tieKey(change)}`);
+  };
+  putTieAgain(`${p1.link}#line=1`, p1Lines[0]!, { kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } });
+  putTieAgain(`${p2.link}#line=1`, p2Lines[0]!, { kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" } });
+  putTieAgain(`${p1.link}#line=4`, p1Lines[3]!, { kind: "skill", name: "Inkpress", to: { kind: "role", name: "Typesetter", employer: "Moorhen Press" } });
+  putTieAgain(`${p2.link}#line=3`, p2Lines[2]!, { kind: "skill", name: "Inkpress", to: { kind: "role", name: "Typesetter", employer: "Moorhen Press" } });
+  dbTies.close();
+}
+
+// "job-cards-130": one employer card with 130 tickable lines (80 projects + 50 ties) for >100 batching E2E.
+if (scenario === "job-cards-130") {
+  createTwin(twinDbPath(home), "own").close();
+  const p1 = addDocument(home, { name: "workshop-log-a.txt", text: "Bramblewick Cycles workshop projects and tools." });
+  const p2 = addDocument(home, { name: "workshop-log-b.txt", text: "Bramblewick Cycles build book and tool list." });
+  const db = new DatabaseSync(twinDbPath(home));
+  // Employer already confirmed so the card has exactly 130 waiting lines (80 projects + 50 ties).
+  upsertCareerNode({ kind: "employer", name: "Bramblewick Cycles", confirmationState: "owner_confirmed" }, { db, now: "2026-06-01T09:00:00.000Z" });
+  const insert = db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, '[]', ?, '2026-07-01T10:00:00.000Z')");
+  for (let i = 1; i <= 80; i++) {
+    const name = `Frame batch ${String(i).padStart(2, "0")}`;
+    const change = JSON.stringify({ do: "fact", kind: "project", name, employer: "Bramblewick Cycles", from: "2020", to: "2021" });
+    insert.run(`${p1.link}#line=1`, change, `${name} in log A.`, `b130-a-p-${i}`);
+    insert.run(`${p2.link}#line=1`, change, `${name} in log B.`, `b130-b-p-${i}`);
+  }
+  for (let i = 1; i <= 50; i++) {
+    const change = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: `Shop tool ${String(i).padStart(2, "0")}`,
+      to: { kind: "project", name: "Frame batch 01", employer: "Bramblewick Cycles" },
+    });
+    const text = JSON.stringify(change);
+    insert.run(`${p1.link}#line=1`, text, `Used Shop tool ${i} on Frame batch 01.`, `b130-a-t-${i}`);
+    insert.run(`${p2.link}#line=1`, text, `Shop tool ${i} listed for Frame batch 01.`, `b130-b-t-${i}`);
+  }
   db.close();
 }
 

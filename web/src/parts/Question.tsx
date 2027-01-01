@@ -199,7 +199,7 @@ export function Question({
         <div className="jc-join mo-still" role="status" aria-live="polite">
           <span className="jc-join-mark mo-meet" aria-hidden="true">
             <svg className="jc-tick mo-tick" viewBox="0 0 20 20" width="20" height="20" focusable="false">
-              <path d="M4 10.5l4 4 8-8.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              <path pathLength={1} d="M4 10.5l4 4 8-8.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
           <div className="jc-join-body">

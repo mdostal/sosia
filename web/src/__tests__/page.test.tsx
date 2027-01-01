@@ -67,7 +67,6 @@ describe("Page reusable page-with-margin (Brief E)", () => {
 
     const lineItems = [...container.querySelectorAll("li.pg-line")];
     expect(lineItems[0]!.classList.contains("is-linked")).toBe(true);
-    expect(lineItems[0]!.classList.contains("mo-tie")).toBe(true);
     expect(lineItems[1]!.classList.contains("is-linked")).toBe(false);
   });
 
@@ -83,7 +82,7 @@ describe("Page reusable page-with-margin (Brief E)", () => {
     ];
 
     render(<Page title="Quill Kilns" groups={groups} sources={sources} />);
-    const margin = screen.getByRole("complementary", { name: "Sources (8)" });
+    const margin = screen.getByRole("region", { name: "Sources (8) — Quill Kilns" });
     expect(within(margin).getAllByRole("listitem")).toHaveLength(5);
     const allBtn = within(margin).getByRole("button", { name: "All 8" });
     expect(allBtn.getAttribute("aria-expanded")).toBe("false");

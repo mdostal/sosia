@@ -161,7 +161,7 @@ export function Page({
       line.under ? "pg-under" : "",
       line.dimmed ? "is-dim" : "",
       line.changed ? "is-changed" : "",
-      linked ? "is-linked mo-tie" : "",
+      linked ? "is-linked" : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -186,7 +186,7 @@ export function Page({
             {line.dates && <span className="pg-dates"> {line.dates}</span>}
             {line.note && <span className="pg-note"> {line.note}</span>}
             {line.refs.length > 0 && (
-              <span className="pg-refs" aria-label="Sources">
+              <span className="pg-refs">
                 {line.refs.map((n) => {
                   const src = sourceByN.get(n);
                   const label = src?.name ? `Source ${n}: ${src.name}` : `Source ${n}`;
@@ -287,7 +287,7 @@ export function Page({
         <div className="pg-cols">
           <div className="pg-claims">
             {groups.map((g) => (
-              <section key={g.id} className="pg-sec" aria-labelledby={`${uid}-sec-${g.id}`}>
+              <section key={g.id} className="pg-sec">
                 <SectionHeading id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sec-h">
                   {g.label}
                 </SectionHeading>
@@ -299,7 +299,7 @@ export function Page({
           {sources.length > 0 && (
             <>
               <div className="pg-edge" aria-hidden="true" />
-              <aside className="pg-margin" aria-labelledby={`${uid}-sources`}>
+              <section className="pg-margin" aria-label={`${CARD_WORDS.sourcesHeading} (${sources.length}) — ${title}`}>
                 <SectionHeading id={`${uid}-sources`} tabIndex={-1} className="pg-margin-h">
                   {CARD_WORDS.sourcesHeading} ({sources.length})
                 </SectionHeading>
@@ -310,7 +310,7 @@ export function Page({
                     return (
                       <li
                         key={src.n}
-                        className={`pg-src${isLinked ? " is-linked mo-tie" : ""}${src.against ? " is-against" : ""}`}
+                        className={`pg-src mo-noted${isLinked ? " is-linked" : ""}${src.against ? " is-against" : ""}`}
                         onMouseEnter={() => setLinkedSource(src.n)}
                         onMouseLeave={() => setLinkedSource((cur) => (cur === src.n ? null : cur))}
                       >
@@ -358,7 +358,7 @@ export function Page({
                     {showAllSources ? CARD_WORDS.showFewer : `All ${sources.length}`}
                   </button>
                 )}
-              </aside>
+              </section>
             </>
           )}
         </div>

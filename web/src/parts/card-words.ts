@@ -114,12 +114,15 @@ function formatDate(iso: string): string {
   return month ? `${month} ${m[1]}` : iso;
 }
 
+function formatDateList(list: DateCount[]): string {
+  return list.map((d) => `${formatDate(d.at)} (${sourceCount(d.sources)})`).join(", ");
+}
+
 export function formatLineDates(from: DateCount[], to: DateCount[]): string | null {
-  if (from.length > 1 || to.length > 1) return null;
-  const f = from[0]?.at ?? null;
-  const t = to[0]?.at ?? null;
-  if (f && t) return f === t ? formatDate(f) : `${formatDate(f)} to ${formatDate(t)}`;
-  if (f) return `from ${formatDate(f)}`;
-  if (t) return `until ${formatDate(t)}`;
+  const f = from.length > 1 ? formatDateList(from) : from[0] ? formatDate(from[0].at) : null;
+  const t = to.length > 1 ? formatDateList(to) : to[0] ? formatDate(to[0].at) : null;
+  if (f && t) return f === t ? f : `${f} to ${t}`;
+  if (f) return `from ${f}`;
+  if (t) return `until ${t}`;
   return null;
 }

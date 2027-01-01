@@ -292,7 +292,8 @@ export function JobCard({
 
     const toPageLine = (line: CareerLine): PageLine => {
       const refs = line.places.map(refFor);
-      const dates = formatLineDates(line.from, line.to);
+      const hasDateQuestion = Boolean(line.questions?.some((q) => q.kind === "dates"));
+      const dates = hasDateQuestion ? null : formatLineDates(line.from, line.to);
       const year = line.from[0]?.at.slice(0, 4) ?? line.to[0]?.at.slice(0, 4) ?? null;
       const disputed = Boolean(line.question || (line.questions && line.questions.length > 0));
       const parentUnticked = Boolean(line.under && isTickable(lineByKey.get(line.under)!) && !ticks[line.under]);
@@ -371,7 +372,7 @@ export function JobCard({
         for (const r of reply.lines) {
           if (r.state === "saved") {
             doneKeys.add(r.key);
-            if (r.takeBack) allTakeBack.push(...r.takeBack);
+            if (r.takeBack?.length) allTakeBack.unshift(...r.takeBack);
           } else if (r.state === "changed") {
             nextChanged[r.key] = CARD_WORDS.lineIsNew;
           } else if (r.state === "conflict") {
@@ -391,7 +392,7 @@ export function JobCard({
           for (const r of body.lines) {
             if (r.state === "saved") {
               doneKeys.add(r.key);
-              if (r.takeBack) allTakeBack.push(...r.takeBack);
+              if (r.takeBack?.length) allTakeBack.unshift(...r.takeBack);
             } else if (r.state === "changed") {
               nextChanged[r.key] = CARD_WORDS.lineIsNew;
             } else if (r.state === "conflict") {
@@ -412,7 +413,7 @@ export function JobCard({
             saved: doneKeys.size,
             total,
             remaining,
-            takeBack: allTakeBack,
+            takeBack: [...new Set(allTakeBack)],
             savedKeys: [...doneKeys],
             message: batchStoppedWords(doneKeys.size, remaining.length, total),
           });
@@ -435,7 +436,7 @@ export function JobCard({
       state: "saved",
       savedCount: doneKeys.size,
       untickedCount: remainingUnticked,
-      takeBack: allTakeBack,
+      takeBack: [...new Set(allTakeBack)],
     });
     onCardChanged?.(card);
   };
@@ -480,7 +481,7 @@ export function JobCard({
         <div className="jc-join mo-still" role="status" aria-live="polite">
           <span className="jc-join-mark mo-meet" aria-hidden="true">
             <svg className="jc-tick mo-tick" viewBox="0 0 20 20" width="20" height="20" focusable="false">
-              <path d="M4 10.5l4 4 8-8.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              <path pathLength={1} d="M4 10.5l4 4 8-8.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
           <div className="jc-join-body">
@@ -537,15 +538,15 @@ export function JobCard({
     <div className="jc-foot">
       {phase.state === "saving" && isMultiBatch && (
         <div className="jc-prog" role="status" aria-live="polite">
-          <p>{batchProgressWords(phase.saved, phase.total)}</p>
-          <progress className="mo-progress" value={phase.saved} max={phase.total} />
+          <p id={`${uid}-prog`}>{batchProgressWords(phase.saved, phase.total)}</p>
+          <progress aria-labelledby={`${uid}-prog`} value={phase.saved} max={phase.total} />
         </div>
       )}
 
       {phase.state === "stopped" && (
         <div className="jc-err" role="alert">
-          <p>{phase.message}</p>
-          <progress className="mo-progress" value={phase.saved} max={phase.total} />
+          <p id={`${uid}-stop`}>{phase.message}</p>
+          <progress aria-labelledby={`${uid}-stop`} value={phase.saved} max={phase.total} />
           <button
             type="button"
             className="btn btn-yes mo-press"

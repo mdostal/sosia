@@ -312,6 +312,50 @@ describe("JobCard (rt-18, all 13 states & invariants)", () => {
     expect(await screen.findByRole("heading", { name: "Saved 1 line for Gullwing Ferries." })).toBeTruthy();
   });
 
+  it("undone: Undo takes back ties before ends across multiple saved lines while preserving within-line order", async () => {
+    const user = userEvent.setup();
+    const role = makeLine(1, { kind: "role", name: "Systems developer" });
+    const tie = makeLine(2, { kind: "tie", name: "Ledgerline", under: role.key, needs: [role.key] });
+    const { calls } = fakeServer({
+      "/api/career-cards": {
+        body: {
+          lines: [
+            { key: role.key, state: "saved", fact: 10, takeBack: [101, 100] },
+            { key: tie.key, state: "saved", takeBack: [201, 202] },
+          ],
+        },
+      },
+      "/api/suggestions/take-back": { body: { id: 201, state: "waiting" } },
+    });
+
+    render(<JobCard card={makeCard([role, tie])} />);
+    await user.click(screen.getByRole("button", { name: "Yes to 2 lines" }));
+    await screen.findByRole("heading", { name: "Saved 2 lines for Gullwing Ferries." });
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Undone. Everything is back as it was.")).toBeTruthy();
+
+    const takeBacks = calls
+      .filter((c) => c.url.pathname === "/api/suggestions/take-back")
+      .map((c) => JSON.parse(String(c.init.body)).id);
+    expect(takeBacks).toEqual([201, 202, 101, 100]);
+  });
+
+  it("compatible date precisions: shows each date with its distinct source count and asks nothing", () => {
+    const role = makeLine(1, {
+      kind: "role",
+      name: "Systems developer",
+      from: [
+        { at: "2009-04", sources: 2 },
+        { at: "2009", sources: 1 },
+      ],
+      to: [],
+    });
+    render(<JobCard card={makeCard([role])} />);
+    expect(screen.getByText(/Apr 2009 \(2 sources\), 2009 \(1 source\)/)).toBeTruthy();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
   it("mirror: renders zero checkboxes and zero Yes button", () => {
     render(<JobCard card={makeCard([makeLine(1, { name: "Systems developer" })])} mirror />);
     expect(screen.getByRole("heading", { name: "Gullwing Ferries" })).toBeTruthy();
