@@ -914,6 +914,11 @@ function waitingFreely(db: DatabaseSync, id: number, holds: Holds): { row: Sugge
 }
 
 /** One no. It covers what the owner could read: what a source that waits says stays open. */
+export function refuseOneIn(db: DatabaseSync, id: number, now: string, holds: Holds, opts: { line?: LineRefusal; facts?: ReturnType<typeof factIdentities> } = {}): void {
+  refuseOne(db, id, now, holds, opts);
+}
+
+/** One no. It covers what the owner could read: what a source that waits says stays open. */
 function refuseOne(db: DatabaseSync, id: number, now: string, holds: Holds, opts: { line?: LineRefusal; facts?: ReturnType<typeof factIdentities> } = {}): void {
   const row = waitingRow(db, id), said = saidFreely(row, holds);
   const part = said && said.sources.length < sourcesOf(row).length ? { change: said.change, sources: said.sources.map(({ source, change }) => ({ source, ...(change ? { change } : {}) })) } : undefined;
@@ -929,6 +934,11 @@ function sourceKindOf(db: DatabaseSync, target: string, source: string): CareerE
   if (interviewTurn(db, source)) return "owner";
   const known = db.prepare("SELECT source_kind FROM career_evidence WHERE target = ? AND source = ? ORDER BY id LIMIT 1").get(target, source) as { source_kind: CareerEvidence["sourceKind"] } | undefined;
   return known?.source_kind ?? "document";
+}
+
+/** Puts one fact and its evidence back in the index by the rules of indexFacts (import-gigradar.ts). */
+export function reindexFact(db: DatabaseSync, nodeId: number, evidenceIds: Iterable<number>): void {
+  reindex(db, nodeId, evidenceIds);
 }
 
 /** Puts one fact and its evidence back in the index by the rules of indexFacts (import-gigradar.ts). */
@@ -1004,7 +1014,7 @@ export function acceptTie(
   tie: Tie,
   now: string,
   by: "owner" | "auto" = "owner",
-  opts: { holds?: Holds; answer?: string } = {},
+  opts: { holds?: Holds; answer?: string; farId?: number } = {},
 ): { id: number; link: string } {
   const rel = relationOf(tie.kind, tie.to.kind);
   if (!rel) throw new DecisionError("decided", "These two kinds have no tie");
@@ -1016,7 +1026,13 @@ export function acceptTie(
   const near = endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts);
   if (near === "none") throw new DecisionError("not_found", `${tie.name} is not on file yet`);
   if (near === "several") throw new DecisionError("decided", `${tie.name}: which stay?`);
-  const far = endOnFile(tie.to, facts);
+  let far: ReturnType<typeof endOnFile>;
+  if (opts.farId !== undefined) {
+    const picked = facts.byId.get(opts.farId)?.[0]?.row;
+    far = picked && !picked.invalidated_at && picked.kind === tie.to.kind ? picked : "none";
+  } else {
+    far = endOnFile(tie.to, facts);
+  }
   if (far === "none") throw new DecisionError("not_found", `${tie.to.name} is not on file yet`);
   if (far === "several") throw new DecisionError("decided", `${tie.to.name}: which stay?`);
 
@@ -1727,6 +1743,12 @@ function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: 
 /** Takes a yes back: every row it changed is as it was before, and the suggestion waits again. */
 export function takeBack(home: string, id: number): void {
   write(home, (db) => {
+    takeBackIn(db, id);
+  });
+}
+
+/** takeBack(), inside a write that is running. */
+export function takeBackIn(db: DatabaseSync, id: number): void {
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
     if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
     if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
@@ -1840,7 +1862,6 @@ export function takeBack(home: string, id: number): void {
     }
     reindex(db, nodeId, now);
     waitAgain(db, row);
-  });
 }
 
 /** A yes taken back waits again, unless it came from an answer the owner took back meanwhile, or was made for the yes: then it goes. */

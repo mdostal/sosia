@@ -90,16 +90,16 @@ describe("the same answers as before", () => {
   }, 60_000);
 
   it("makes the same career cards", () => {
-    // Card line keys include the distinct source count (rt-62), refreshing the key-dependent card digests below.
+    // Card line keys include the distinct source count (rt-62), plus D84 stay merging, D30 shared dates, and line questions (rt-64b), refreshing the card digests below.
     const { cards } = read(few, (db) => careerCards(db, { limit: 100 }));
     expect([cards.length, cards.reduce((n, card) => n + card.lines.length, 0), digest(cards)]).toMatchInlineSnapshot(`
       [
         24,
-        1126,
-        "8cb7fb3bb209b3de",
+        1033,
+        "2566b1f8fa49e014",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"64dead6a34e10e42"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"710ffcd2d1fd48fa"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -139,29 +139,29 @@ describe("the same answers as before", () => {
       [
         [
           "Quarry Firm 18",
-          50,
-          2,
+          44,
           3,
-          "44151c3e3a30056f",
+          5,
+          "6dd36fff4a4e9e49",
         ],
         [
           "Quarry Firm 1",
-          44,
-          2,
+          34,
+          5,
           3,
-          "2209626cdb918472",
+          "568d2152a9a5ad25",
         ],
         [
           "Quarry Firm 7",
-          46,
-          0,
-          5,
-          "2016ecaf7dad06a0",
+          45,
+          1,
+          3,
+          "57b7b386cb619be8",
         ],
-        "f9188d5dc9ff9a64",
+        "328928f3c7b7b899",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"0a04d2530109e500"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"0f05a7dfb822a480"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {

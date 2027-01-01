@@ -1,0 +1,637 @@
+// Card questions and their answers (story rt-64b, PANT-4858).
+// Every person, firm, certificate and paper here is made up; every test makes its own twin.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { answerCard, careerCards, type CareerCard, type CareerLine } from "../career-cards.ts";
+import { answerQuestion, CardQuestionError, conflictsOf, takeBackAnswer, type Question } from "../card-questions.ts";
+import { makeDemo } from "../demo.ts";
+import { forget } from "../forget.ts";
+import { addCareerEvidence, getCareerNode, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
+import { openTwin } from "../home.ts";
+import { holdPaper, releasePaper } from "../paper-hold.ts";
+import { addDocument, suggest, write, type Change } from "../record.ts";
+import { putTie } from "./tie-rows.ts";
+
+const NOW = "2026-07-01T10:00:00.000Z";
+const AT = { now: NOW };
+
+let root: string;
+let home: string;
+let seq = 0;
+
+const fresh = (): string => {
+  const dir = path.join(root, `twin-${++seq}`);
+  makeDemo({ home: dir });
+  write(dir, (db) => {
+    db.exec("DELETE FROM suggestions; DELETE FROM career_evidence; DELETE FROM career_edges; DELETE FROM career_nodes; DELETE FROM find_index;");
+  });
+  return dir;
+};
+
+const read = <T>(work: (db: DatabaseSync) => T): T => {
+  const db = openTwin(home);
+  try {
+    return work(db);
+  } finally {
+    db.close();
+  }
+};
+
+const paper = (text?: string, name?: string): { id: number; link: string } => {
+  const n = ++seq;
+  return addDocument(home, { name: name ?? `paper-${n}.txt`, text: text ?? `Unique paper ${n} about made-up work.` }, AT);
+};
+
+const say = (source: string, change: Extract<Change, { do: "fact" }>, passage?: string): number => {
+  const docId = Number(/document\/(\d+)/.exec(source)?.[1] ?? 0);
+  const docText = docId
+    ? read((db) => (db.prepare("SELECT text FROM documents WHERE id = ?").get(docId) as { text: string } | undefined)?.text)
+    : undefined;
+  const text = passage && (!docText || docText.includes(passage)) ? passage : docText ?? passage ?? `${change.name} (${change.from ?? ""}..${change.to ?? ""})`;
+  const res = suggest(home, { source, change, passage: text }, AT);
+  if (res === "refused") throw new Error(`suggest refused for ${change.name} from ${source}`);
+  return read((db) => (db.prepare("SELECT MAX(id) AS id FROM suggestions").get() as { id: number }).id);
+};
+
+const role = (source: string, name: string, employer: string, from?: string, to?: string, passage?: string): number =>
+  say(source, { do: "fact", kind: "role", name, employer, ...(from ? { from } : {}), ...(to ? { to } : {}) }, passage);
+
+const cards = (): CareerCard[] => read((db) => careerCards(db, { limit: 100 }).cards);
+const card = (employer: string): CareerCard => {
+  const found = cards().find((c) => c.employer === employer);
+  if (!found) throw new Error(`No card for ${employer}; got ${cards().map((c) => c.employer).join(", ")}`);
+  return found;
+};
+const roleLines = (employer: string): CareerLine[] => card(employer).lines.filter((l) => l.kind === "role");
+const line = (employer: string, name: string): CareerLine => {
+  const found = card(employer).lines.find((l) => l.name === name);
+  if (!found) throw new Error(`No line ${name} on ${employer}`);
+  return found;
+};
+const questionsFor = (l: CareerLine): Question[] => read((db) => conflictsOf(db, l));
+
+interface AnswerRow {
+  question: string;
+  kind: string;
+  about: string | null;
+  answer: string | null;
+  suggestion_ids: string;
+  undo: string | null;
+  state: string;
+  answered_at: string;
+}
+const allAnswerRows = (): AnswerRow[] =>
+  read((db) => db.prepare("SELECT * FROM question_answers ORDER BY question").all() as unknown as AnswerRow[]);
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-card-questions-"));
+  home = fresh();
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("dates: conflict table and answering", () => {
+  it("asks nothing for 2019 and March 2019 and shows 2019-03", () => {
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2019", "2021");
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2019-03", "2021");
+    const l = line("Gullwing Ferries", "Systems developer");
+    expect(l.from).toEqual([{ at: "2019-03", sources: 2 }]);
+    expect(l.question).toBeUndefined();
+    expect(l.ticked).toBe(true);
+    expect(questionsFor(l)).toEqual([]);
+  });
+
+  it("asks nothing for March 2019 and May 2019 and shows 2019", () => {
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2019-03", "2021");
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2019-05", "2021");
+    const l = line("Gullwing Ferries", "Systems developer");
+    expect(l.from).toEqual([{ at: "2019", sources: 2 }]);
+    expect(l.question).toBeUndefined();
+    expect(l.ticked).toBe(true);
+    expect(questionsFor(l)).toEqual([]);
+  });
+
+  it("asks one dates question for 2008 vs 2009 with two choices, places, no tick, and saves s<id> with zero paper words", () => {
+    const p1 = paper("First ledger says Systems developer at Gullwing Ferries from 2008.", "ledger-one.txt");
+    const p2 = paper("Second dossier says Systems developer at Gullwing Ferries from 2009.", "dossier-two.txt");
+    const s1 = role(`${p1.link}#line=1`, "Systems developer", "Gullwing Ferries", "2008", "2011", "Started in 2008 at Gullwing");
+    const s2 = role(`${p2.link}#line=1`, "Systems developer", "Gullwing Ferries", "2009", "2011", "Started in 2009 at Gullwing");
+
+    const before = line("Gullwing Ferries", "Systems developer");
+    expect(before.ticked).toBe(false);
+    expect(before.question).toEqual(expect.any(String));
+
+    const qs = questionsFor(before);
+    expect(qs).toHaveLength(1);
+    const q = qs[0]!;
+    expect(q.kind).toBe("dates");
+    expect(q.print).toBe(before.key);
+    expect(q.question).toBe(before.question);
+    expect(q.choices).toHaveLength(2);
+    const c1 = q.choices.find((c) => c.choice === `s${s1}`)!;
+    const c2 = q.choices.find((c) => c.choice === `s${s2}`)!;
+    expect(c1).toBeDefined();
+    expect(c2).toBeDefined();
+    expect(c1.label).toContain("2008");
+    expect(c2.label).toContain("2009");
+    expect(c1.sources.map((p) => p.link)).toEqual([`${p1.link}#line=1`]);
+    expect(c2.sources.map((p) => p.link)).toEqual([`${p2.link}#line=1`]);
+
+    // Answer with the 2009 suggestion (s2).
+    const res = answerQuestion(home, { print: q.print, question: q.question, choice: `s${s2}` }, AT);
+    expect(res.state).toBe("answered");
+
+    const after = line("Gullwing Ferries", "Systems developer");
+    expect(after.from[0]?.at).toBe("2009");
+    expect(after.from).toHaveLength(1);
+    expect(after.question).toBeUndefined();
+    expect(after.ticked).toBe(true);
+    expect(questionsFor(after)).toEqual([]);
+
+    // question_answers.answer is s<id> and NO column holds a word of either paper.
+    const rows = allAnswerRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.answer).toBe(`s${s2}`);
+    expect(rows[0]!.state).toBe("answered");
+    const raw = JSON.stringify(rows);
+    for (const word of ["Gullwing", "Ferries", "Systems", "developer", "ledger", "dossier", "Started"]) {
+      expect(raw).not.toContain(word);
+    }
+
+    // Taking back puts the question and conflicting years back.
+    takeBackAnswer(home, res.print, q.question);
+    const restored = line("Gullwing Ferries", "Systems developer");
+    expect(restored.ticked).toBe(false);
+    expect(restored.question).toBe(q.question);
+    expect(questionsFor(restored)).toHaveLength(1);
+    expect(allAnswerRows()).toEqual([]);
+  });
+
+  it("keeps one question for a stay when both start and end years disagree", () => {
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2012");
+    const l = line("Gullwing Ferries", "Systems developer");
+    const qs = questionsFor(l);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]!.kind).toBe("dates");
+  });
+});
+
+describe("titles: conflict table and D84 containment", () => {
+  it("asks nothing for two titles in one source (a promotion)", () => {
+    const p = paper("Promoted at Gullwing Ferries.");
+    role(`${p.link}#line=1`, "Workshop manager", "Gullwing Ferries", "2018", "2021");
+    role(`${p.link}#line=1`, "Evening class teacher", "Gullwing Ferries", "2018", "2021");
+    const roles = roleLines("Gullwing Ferries");
+    expect(roles).toHaveLength(2);
+    for (const r of roles) {
+      expect(r.question).toBeUndefined();
+      expect(r.ticked).toBe(true);
+      expect(questionsFor(r)).toEqual([]);
+    }
+  });
+
+  it("joins Developer and Senior software developer into one line with no question, offering the longer title and keeping all places", () => {
+    const p1 = paper("Developer 2018-2021 at Gullwing Ferries", "cv-short.txt");
+    const p2 = paper("Senior software developer 2018-2021 at Gullwing Ferries", "cv-long.txt");
+    role(`${p1.link}#line=1`, "Developer", "Gullwing Ferries", "2018", "2021", "Developer 2018-2021");
+    role(`${p2.link}#line=1`, "Senior software developer", "Gullwing Ferries", "2018", "2021", "Senior software developer 2018-2021");
+
+    const roles = roleLines("Gullwing Ferries");
+    expect(roles).toHaveLength(1);
+    expect(roles[0]!.name).toBe("Senior software developer");
+    expect(roles[0]!.sources).toBe(2);
+    expect(roles[0]!.question).toBeUndefined();
+    expect(roles[0]!.ticked).toBe(true);
+    expect(roles[0]!.places.map((p) => p.passage)).toEqual(
+      expect.arrayContaining(["Developer 2018-2021", "Senior software developer 2018-2021"]),
+    );
+    expect(questionsFor(roles[0]!)).toEqual([]);
+  });
+
+  it("offers the title most distinct sources name when joining one_name titles", () => {
+    role(paper().link, "Developer", "Gullwing Ferries", "2018", "2021");
+    role(paper().link, "Developer", "Gullwing Ferries", "2018", "2021");
+    role(paper().link, "Senior software developer", "Gullwing Ferries", "2018", "2021");
+
+    const roles = roleLines("Gullwing Ferries");
+    expect(roles).toHaveLength(1);
+    expect(roles[0]!.name).toBe("Developer");
+    expect(roles[0]!.sources).toBe(3);
+    expect(roles[0]!.question).toBeUndefined();
+  });
+
+  it("asks one_or_two for Workshop manager vs Evening class teacher, splits on two, and merges back on undo", () => {
+    role(paper().link, "Workshop manager", "Gullwing Ferries", "2018", "2021", "Workshop manager");
+    role(paper().link, "Evening class teacher", "Gullwing Ferries", "2018", "2021", "Evening class teacher");
+
+    const before = roleLines("Gullwing Ferries");
+    expect(before).toHaveLength(1);
+    expect(before[0]!.ticked).toBe(false);
+    const qs = questionsFor(before[0]!);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]!.kind).toBe("one_or_two");
+    expect(qs[0]!.choices.map((c) => c.choice)).toEqual(["one", "two"]);
+
+    const res = answerQuestion(home, { print: qs[0]!.print, question: qs[0]!.question, choice: "two" }, AT);
+    expect(res.state).toBe("answered");
+
+    const split = roleLines("Gullwing Ferries");
+    expect(split).toHaveLength(2);
+    expect(split.map((l) => l.name).sort()).toEqual(["Evening class teacher", "Workshop manager"]);
+    expect(split.every((l) => l.ticked && !l.question)).toBe(true);
+
+    // Take back merges them back into one disputed line.
+    takeBackAnswer(home, res.print, qs[0]!.question);
+    const merged = roleLines("Gullwing Ferries");
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.ticked).toBe(false);
+    expect(questionsFor(merged[0]!)).toHaveLength(1);
+  });
+
+  it("asks one_or_two for Software/Mechanical engineer, Team lead/assistant, Junior/Senior developer; and still asks once when Engineer joins the first pair", () => {
+    const pairs: Array<[string, string]> = [
+      ["Software engineer", "Mechanical engineer"],
+      ["Team lead", "Team assistant"],
+      ["Junior developer", "Senior developer"],
+    ];
+    for (const [a, b] of pairs) {
+      home = fresh();
+      role(paper().link, a, "Gullwing Ferries", "2018", "2021");
+      role(paper().link, b, "Gullwing Ferries", "2018", "2021");
+      const roles = roleLines("Gullwing Ferries");
+      expect(roles, `${a} vs ${b}`).toHaveLength(1);
+      expect(roles[0]!.ticked, `${a} vs ${b}`).toBe(false);
+      const qs = questionsFor(roles[0]!);
+      expect(qs, `${a} vs ${b}`).toHaveLength(1);
+      expect(qs[0]!.kind, `${a} vs ${b}`).toBe("one_or_two");
+    }
+
+    // Adding "Engineer" from a third source beside Software engineer + Mechanical engineer still asks once.
+    home = fresh();
+    role(paper().link, "Software engineer", "Gullwing Ferries", "2018", "2021");
+    role(paper().link, "Mechanical engineer", "Gullwing Ferries", "2018", "2021");
+    role(paper().link, "Engineer", "Gullwing Ferries", "2018", "2021");
+    const roles = roleLines("Gullwing Ferries");
+    expect(roles).toHaveLength(1);
+    const qs = questionsFor(roles[0]!);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]!.kind).toBe("one_or_two");
+  });
+
+  it("keeps two separate lines with no question when Developer ends in 2011 and Senior developer starts in 2012", () => {
+    role(paper().link, "Developer", "Gullwing Ferries", "2009", "2011");
+    role(paper().link, "Senior developer", "Gullwing Ferries", "2012", "2015");
+    const roles = roleLines("Gullwing Ferries");
+    expect(roles).toHaveLength(2);
+    for (const r of roles) {
+      expect(r.question).toBeUndefined();
+      expect(r.ticked).toBe(true);
+      expect(questionsFor(r)).toEqual([]);
+    }
+  });
+});
+
+describe("employer spelling, source_no, certificate version, and which_stay", () => {
+  it("asks employer_spelling before every other question of the card for Gullwing Ferries vs Gullwing Ferry Co", () => {
+    // Also add a dates conflict on Gullwing Ferries so we verify employer_spelling comes FIRST.
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2011");
+    role(paper().link, "Systems developer", "Gullwing Ferry Co", "2008", "2011");
+
+    const ferries = card("Gullwing Ferries");
+    const devLine = ferries.lines.find((l) => l.name === "Systems developer")!;
+    const qs = questionsFor(devLine);
+    expect(qs.length).toBeGreaterThanOrEqual(2);
+    expect(qs[0]!.kind).toBe("employer_spelling");
+    expect(qs[1]!.kind).toBe("dates");
+    expect(devLine.question).toBe(qs[0]!.question);
+    expect(devLine.ticked).toBe(false);
+
+    // Answering "same" merges them into one card, then dates is asked next.
+    const res = answerQuestion(home, { print: qs[0]!.print, question: qs[0]!.question, choice: "same" }, AT);
+    expect(res.state).toBe("answered");
+    expect(cards().filter((c) => c.of === "employer")).toHaveLength(1);
+    const mergedLine = line("Gullwing Ferries", "Systems developer");
+    const afterQs = questionsFor(mergedLine);
+    expect(afterQs).toHaveLength(1);
+    expect(afterQs[0]!.kind).toBe("dates");
+
+    // Take back restores both cards and asks employer_spelling first again.
+    takeBackAnswer(home, res.print, qs[0]!.question);
+    expect(cards().filter((c) => c.of === "employer")).toHaveLength(2);
+    expect(questionsFor(line("Gullwing Ferries", "Systems developer"))[0]!.kind).toBe("employer_spelling");
+  });
+
+  it("asks source_no when a source denies a line, supports stays/goes, and undoes cleanly", () => {
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2018", "2021");
+    suggest(
+      home,
+      {
+        source: paper("I was never a Systems developer.").link,
+        change: { do: "evidence", kind: "role", name: "Systems developer", stance: "denies" },
+        passage: "I was never a Systems developer",
+      },
+      AT,
+    );
+
+    const l = line("Gullwing Ferries", "Systems developer");
+    expect(l.against).toBe(true);
+    expect(l.ticked).toBe(false);
+    const qs = questionsFor(l);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]!.kind).toBe("source_no");
+    expect(qs[0]!.choices.map((c) => c.choice)).toEqual(["stays", "goes"]);
+
+    const res = answerQuestion(home, { print: qs[0]!.print, question: qs[0]!.question, choice: "stays" }, AT);
+    expect(res.state).toBe("answered");
+    const kept = line("Gullwing Ferries", "Systems developer");
+    expect(kept.against).toBe(false);
+    expect(kept.ticked).toBe(true);
+    expect(questionsFor(kept)).toEqual([]);
+
+    // Undo brings back the denial and source_no question.
+    takeBackAnswer(home, res.print, qs[0]!.question);
+    const back = line("Gullwing Ferries", "Systems developer");
+    expect(back.against).toBe(true);
+    expect(questionsFor(back)[0]!.kind).toBe("source_no");
+  });
+
+  it("asks version for Harbour safety 4 vs Harbour safety 5, renames the certificate, stores no name in undo, and asks again on undo", () => {
+    const p1 = paper("Certificate Harbour safety 4 issued by Tidewell Institute.");
+    const p2 = paper("Certificate Harbour safety 5 issued by Tidewell Institute.");
+    const certId = write(home, (db) => {
+      const node = upsertCareerNode(
+        { kind: "certification", name: "Harbour safety 4", attributes: { issuer: "Tidewell Institute" }, confirmationState: "proposed" },
+        { db, now: NOW },
+      );
+      addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "Harbour safety 4" }, { db, now: NOW });
+      return node.id;
+    });
+    const s4 = say(`${p1.link}#line=1`, { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: "Tidewell Institute" }, "Harbour safety 4");
+    const s5 = say(`${p2.link}#line=1`, { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: "Tidewell Institute" }, "Harbour safety 5");
+
+    // rt-71a groups two versions into one card line automatically; here we build that line directly.
+    const certLine: CareerLine = {
+      key: "cert-version-line-key-0000000001",
+      kind: "certification",
+      name: "Harbour safety 4",
+      ids: [s4, s5],
+      fact: { id: certId, link: `sosia:fact/${certId}`, name: "Harbour safety 4", confirmed: false, from: null, to: null },
+      sources: 2,
+      ticked: false,
+      against: false,
+      unplaced: false,
+      from: [],
+      to: [],
+      places: [
+        { link: `${p1.link}#line=1`, name: "paper-1.txt, line 1", passage: "Harbour safety 4" },
+        { link: `${p2.link}#line=1`, name: "paper-2.txt, line 1", passage: "Harbour safety 5" },
+      ],
+    };
+
+    const qs = questionsFor(certLine);
+    expect(qs).toHaveLength(1);
+    const q = qs[0]!;
+    expect(q.kind).toBe("version");
+    expect(q.choices.map((c) => c.choice)).toEqual([`s${s4}`, `s${s5}`]);
+    expect(q.choices.map((c) => c.label)).toEqual(["Harbour safety 4", "Harbour safety 5"]);
+
+    const res = answerQuestion(home, { print: q.print, question: q.question, choice: `s${s5}` }, { ...AT, line: certLine });
+    expect(res.state).toBe("answered");
+
+    // Certificate node on file is renamed to "Harbour safety 5" (D71).
+    expect(read((db) => getCareerNode(certId, { db })?.name)).toBe("Harbour safety 5");
+    // No column in question_answers (including undo!) holds the certificate name (rt-40b).
+    const rows = allAnswerRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.answer).toBe(`s${s5}`);
+    expect(JSON.stringify(rows)).not.toContain("Harbour");
+    expect(JSON.stringify(rows)).not.toContain("Tidewell");
+
+    // Take back restores "Harbour safety 4" and the line asks again.
+    takeBackAnswer(home, res.print, q.question);
+    expect(read((db) => getCareerNode(certId, { db })?.name)).toBe("Harbour safety 4");
+    expect(questionsFor(certLine)).toHaveLength(1);
+    expect(questionsFor(certLine)[0]!.kind).toBe("version");
+  });
+
+  it("asks which_stay for a tie that fits two stays at one employer, places the tie on the chosen stay, and undoes cleanly", () => {
+    const p1 = paper("First stay 2010-2012");
+    const p2 = paper("Second stay 2016-2018");
+    const p3 = paper("Used Glazing as Developer at Gullwing Ferries");
+    const { stay1, stay2, skillId } = write(home, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, on);
+      const r1 = upsertCareerNode({ kind: "role", name: "Developer", identityKey: "dev-1", validFrom: "2010", validTo: "2012", confirmationState: "owner_confirmed" }, on);
+      const r2 = upsertCareerNode({ kind: "role", name: "Developer", identityKey: "dev-2", validFrom: "2016", validTo: "2018", confirmationState: "owner_confirmed" }, on);
+      const sk = upsertCareerNode({ kind: "skill", name: "Glazing", confirmationState: "owner_confirmed" }, on);
+      linkCareerNodes({ fromId: r1.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      linkCareerNodes({ fromId: r2.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      addCareerEvidence({ nodeId: r1.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "2010-2012" }, on);
+      addCareerEvidence({ nodeId: r2.id }, { sourceKind: "document", source: `${p2.link}#line=1`, passage: "2016-2018" }, on);
+      putTie(db, `${p3.link}#line=1`, { kind: "skill", name: "Glazing", to: { kind: "role", name: "Developer", employer: "Gullwing Ferries" } });
+      return { stay1: r1.id, stay2: r2.id, skillId: sk.id };
+    });
+
+    const tieLine = card("Gullwing Ferries").lines.find((l) => l.kind === "tie")!;
+    expect(tieLine.unplaced).toBe(true);
+    expect(tieLine.ticked).toBe(false);
+    const qs = questionsFor(tieLine);
+    expect(qs).toHaveLength(1);
+    const q = qs[0]!;
+    expect(q.kind).toBe("which_stay");
+    expect(q.choices.map((c) => c.choice)).toEqual([`node:${stay1}`, `node:${stay2}`]);
+
+    // Choose stay2.
+    const res = answerQuestion(home, { print: q.print, question: q.question, choice: `node:${stay2}` }, AT);
+    expect(res.state).toBe("answered");
+
+    // Edge now connects stay2 -> skillId (and NOT stay1).
+    const edges = read((db) =>
+      db
+        .prepare("SELECT from_id, to_id, relation FROM career_edges WHERE relation = 'uses_skill' AND invalidated_at IS NULL")
+        .all() as Array<{ from_id: number; to_id: number; relation: string }>,
+    );
+    expect(edges).toEqual([{ from_id: stay2, to_id: skillId, relation: "uses_skill" }]);
+    expect(allAnswerRows()[0]!.answer).toBe(`node:${stay2}`);
+    expect(allAnswerRows()[0]!.about).toMatch(/^edge:\d+$/);
+
+    // Take back removes the tie edge and asks which_stay again.
+    takeBackAnswer(home, res.print, q.question);
+    const afterEdges = read((db) =>
+      db.prepare("SELECT id FROM career_edges WHERE relation = 'uses_skill' AND invalidated_at IS NULL").all(),
+    );
+    expect(afterEdges).toEqual([]);
+    const restoredTie = card("Gullwing Ferries").lines.find((l) => l.kind === "tie")!;
+    expect(questionsFor(restoredTie)[0]!.kind).toBe("which_stay");
+  });
+});
+
+describe("later, unknown, print stability, held and forgotten sources", () => {
+  it("keeps later without counting as answered and asks again on the next read", () => {
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2011");
+    const l = line("Gullwing Ferries", "Systems developer");
+    const [q] = questionsFor(l);
+
+    const res = answerQuestion(home, { print: q!.print, question: q!.question, choice: "later" }, AT);
+    expect(res.state).toBe("later");
+
+    // Row is stored with state 'later' and question is STILL open.
+    const rows = allAnswerRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ question: q!.question, answer: "later", state: "later" });
+
+    const next = line("Gullwing Ferries", "Systems developer");
+    expect(next.ticked).toBe(false);
+    expect(next.question).toBe(q!.question);
+    expect(questionsFor(next)).toHaveLength(1);
+  });
+
+  it("keeps unknown ('I don't know'): what sources share stands, not asked again until a new year arrives", () => {
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2011");
+    const [q] = questionsFor(line("Gullwing Ferries", "Systems developer"));
+
+    answerQuestion(home, { print: q!.print, question: q!.question, choice: "unknown" }, AT);
+    const after = line("Gullwing Ferries", "Systems developer");
+    expect(after.from).toEqual([]);
+    expect(after.to).toEqual([{ at: "2011", sources: 2 }]);
+    expect(after.question).toBeUndefined();
+    expect(questionsFor(after)).toEqual([]);
+
+    // Another paper repeats 2009 -> still not asked.
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2011");
+    expect(questionsFor(line("Gullwing Ferries", "Systems developer"))).toEqual([]);
+
+    // A paper brings a third year 2007 -> asked again!
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2007", "2011");
+    const reopened = questionsFor(line("Gullwing Ferries", "Systems developer"));
+    expect(reopened).toHaveLength(1);
+    expect(reopened[0]!.kind).toBe("dates");
+    expect(reopened[0]!.question).not.toBe(q!.question);
+  });
+
+  it("keeps question print stable when a third paper repeats one of the two, and changes it when a third year arrives", () => {
+    const s1 = role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
+    const s2 = role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2011");
+    const [q] = questionsFor(line("Gullwing Ferries", "Systems developer"));
+
+    answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s2}` }, AT);
+
+    // Third paper says 2008 again -> NOT asked again.
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
+    const afterRepeat = line("Gullwing Ferries", "Systems developer");
+    expect(afterRepeat.question).toBeUndefined();
+    expect(questionsFor(afterRepeat)).toEqual([]);
+
+    // Fourth paper brings a third year (2010) -> asked again!
+    role(paper().link, "Systems developer", "Gullwing Ferries", "2010", "2011");
+    const afterNew = line("Gullwing Ferries", "Systems developer");
+    expect(afterNew.ticked).toBe(false);
+    const qs = questionsFor(afterNew);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]!.question).not.toBe(q!.question);
+    expect(qs[0]!.choices).toHaveLength(3);
+    expect(s1).toBeGreaterThan(0);
+  });
+
+  it("hides a question when both sources are held, drops a forgotten suggestion from its answer, and deletes the row when none is left", () => {
+    const p1 = paper("Held secret alpha 2008");
+    const p2 = paper("Held secret beta 2009");
+    const s1 = role(`${p1.link}#line=1`, "Systems developer", "Gullwing Ferries", "2008", "2011", "Secret alpha 2008");
+    const s2 = role(`${p2.link}#line=1`, "Systems developer", "Gullwing Ferries", "2009", "2011", "Secret beta 2009");
+
+    // Hold both sources -> question is not shown and neither paper's words appear.
+    holdPaper(home, p1.id);
+    holdPaper(home, p2.id);
+    expect(cards()).toEqual([]);
+
+    // Release both, answer with s2 (so forgetting p1 doesn't delete via answer=s1).
+    releasePaper(home, p1.id);
+    releasePaper(home, p2.id);
+    const [q] = questionsFor(line("Gullwing Ferries", "Systems developer"));
+    answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s2}` }, AT);
+
+    expect(JSON.parse(allAnswerRows()[0]!.suggestion_ids)).toEqual([s1, s2]);
+
+    // Forget p1 -> answer loses s1 and undo is nulled, row stays with [s2].
+    forget(home, p1.link, AT);
+    const afterOne = allAnswerRows();
+    expect(afterOne).toHaveLength(1);
+    expect(JSON.parse(afterOne[0]!.suggestion_ids)).toEqual([s2]);
+    expect(afterOne[0]!.undo).toBeNull();
+
+    // Forget p2 -> no suggestions left -> row is deleted completely.
+    forget(home, p2.link, AT);
+    expect(allAnswerRows()).toEqual([]);
+  });
+});
+
+describe("review edge cases and S2 performance", () => {
+  it("refuses answering twice, answering an old print, choosing a foreign suggestion, and taking back after a later yes", () => {
+    const s1 = role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
+    const s2 = role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2011");
+    const sOther1 = role(paper().link, "Harbour pilot", "Moorhen Press", "2014", "2017");
+    const sOther2 = role(paper().link, "Harbour pilot", "Moorhen Press", "2015", "2017");
+
+    const l = line("Gullwing Ferries", "Systems developer");
+    const [q] = questionsFor(l);
+
+    // 1. Choosing a suggestion belonging to another question is refused.
+    expect(() => answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${sOther1}` }, AT)).toThrow(CardQuestionError);
+    expect(allAnswerRows()).toEqual([]);
+
+    // 2. Answering an old/stale print is refused.
+    expect(() => answerQuestion(home, { print: "stale-print-00000000000000000000", question: q!.question, choice: `s${s2}` }, AT)).toThrow(CardQuestionError);
+    expect(allAnswerRows()).toEqual([]);
+
+    // 3. Answer cleanly, then answering twice is refused.
+    const res = answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s2}` }, AT);
+    expect(() => answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s1}` }, AT)).toThrow(CardQuestionError);
+    expect(() => answerQuestion(home, { print: res.print, question: q!.question, choice: `s${s1}` }, AT)).toThrow(CardQuestionError);
+
+    // 4. After a later yes to the same line, taking back the question answer is refused cleanly.
+    const settled = line("Gullwing Ferries", "Systems developer");
+    const saved = answerCard(home, { lines: [{ key: settled.key, yes: true }] }, AT);
+    expect(saved.lines[0]!.state).toBe("saved");
+    expect(() => takeBackAnswer(home, res.print, q!.question)).toThrow(CardQuestionError);
+    expect(sOther2).toBeGreaterThan(0);
+  });
+
+  it("finds questions for one job with 1,000 overlapping date ranges in under 1 s (S2)", () => {
+    const day = (year: number, add: number): string => new Date(Date.UTC(year, 0, 1 + add)).toISOString().slice(0, 10);
+    write(home, (db) => {
+      const add = db.prepare(
+        "INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, 'Systems developer at Gullwing Ferries', ?, ?)",
+      );
+      for (let i = 0; i < 1000; i += 1) {
+        const from = day(2010, i);
+        const to = day(2016, i);
+        add.run(
+          `letter-${i}`,
+          JSON.stringify({ do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from, to }),
+          `range-${i}`,
+          NOW,
+        );
+      }
+    });
+
+    const l = line("Gullwing Ferries", "Systems developer");
+    const start = performance.now();
+    const qs = questionsFor(l);
+    const elapsed = performance.now() - start;
+
+    expect(qs).toHaveLength(1);
+    expect(qs[0]!.kind).toBe("dates");
+    expect(elapsed).toBeLessThan(1000);
+  }, 15_000);
+});

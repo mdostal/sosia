@@ -98,6 +98,7 @@ import { AppError, badRequest, decisionError, fail, json, notFound, openForReque
 import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
+import { cardQuestionsRoute } from "./routes/card-questions.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { papersRoute } from "./routes/papers.ts";
 import { spansRoute } from "./routes/spans.ts";
@@ -2150,6 +2151,7 @@ async function handle(
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
   if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
+  if (pathname === "/api/career-cards/answer-question") return cardQuestionsRoute(req, res, opts);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);

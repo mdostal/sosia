@@ -13,6 +13,7 @@ import { listAdded } from "../added.ts";
 import { goOn } from "../app/chats.ts";
 import { makeBackup } from "../backup.ts";
 import { careerCards } from "../career-cards.ts";
+import { conflictsOf } from "../card-questions.ts";
 import { doorAnswer } from "../check.ts";
 import { openChoices } from "../choices.ts";
 import { connections, themes } from "../connections.ts";
@@ -98,6 +99,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("nextTalk", (db) => [0, 1, 2].map((skip) => nextTalk(db, { skip }))),
   place("readBack", (db) => [0, 1, 2].flatMap((skip) => ["all intermediate", "yes to all", "maybe"].map((answer) => readBack(db, answer, { skip })))),
   place("careerCards", (db) => careerCards(db, { limit: 100 })),
+  place("cardQuestions", (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines.flatMap((line) => conflictsOf(db, line)))),
   place("listEvidence", (db) => listEvidence(db, { limit: 200 })),
   place("edge evidence", (db) => [
     ...all(db, "fact").flatMap((link) => {
@@ -256,7 +258,8 @@ function readFrom(home: string, source: string, recording: number | null): void 
 
     const suggest = db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?)");
     const waits = (print: string, what: object, sources: object[] = []) => suggest.run(source, JSON.stringify(what), SAID, JSON.stringify(sources), print, NOW);
-    waits("job", { do: "fact", kind: "role", name: `${MARKER} smith`, employer: "Quill Kilns" });
+    waits("job", { do: "fact", kind: "role", name: `${MARKER} smith`, employer: "Quill Kilns", from: "2018", to: "2021" });
+    suggest.run(`${cv}#line=1`, JSON.stringify({ do: "fact", kind: "role", name: "Loom weaver", employer: "Quill Kilns", from: "2018", to: "2021" }), "Potter at Quill Kilns", "[]", "job-free", NOW);
     waits("skill", { do: "fact", kind: "skill", name: `${MARKER} firing` });
     waits("tie", { do: "tie", kind: "skill", name: `${MARKER} glazing`, to: { kind: "role", name: "Potter", employer: "Quill Kilns" } });
     // One that a free source says too, and one that a free source denies.

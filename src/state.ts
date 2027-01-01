@@ -9,7 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { backsDirectly, type CareerEvidenceStance } from "./graph/schema.ts";
-import { sourceHolds } from "./recording-hold.ts";
+import { type Holds, sourceHolds } from "./recording-hold.ts";
 
 export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 export interface Stated {
@@ -98,8 +98,8 @@ interface SharedContext {
   autoTargets: () => Set<string>;
 }
 
-function sharedContext(db: DatabaseSync): SharedContext {
-  const source = sourceHolds(db), mirror = fromGigradar(db);
+function sharedContext(db: DatabaseSync, holds?: Holds): SharedContext {
+  const source = holds ?? sourceHolds(db), mirror = fromGigradar(db);
   const aside = once(() => evidenceSetAside(db));
   const evHolds = evidenceHolds(db, source);
   const isHeld = (item: Rest): boolean => evHolds(item) !== null;
@@ -197,8 +197,8 @@ const edgeRowsOf = new WeakMap<(piece: Piece) => Stated, (id: number) => EdgeRow
  * The first that fits: held (all it rests on waits or was set aside, and the owner said no yes), denied
  * (withdrawn, or the owner's no), yes, gigradar, taken in, waits.
  */
-export function statesFor(db: DatabaseSync): (piece: Piece) => Stated {
-  return statesForWithContext(db, sharedContext(db));
+export function statesFor(db: DatabaseSync, holds?: Holds): (piece: Piece) => Stated {
+  return statesForWithContext(db, sharedContext(db, holds));
 }
 
 function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Piece) => Stated {

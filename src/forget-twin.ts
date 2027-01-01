@@ -318,16 +318,43 @@ function forgetUndone(db: DatabaseSync, p: Plan): void {
   if (rows.length) db.prepare(`DELETE FROM undone WHERE suggestion_id ${IN}`).run(going);
 }
 
-/** The owner's answers (rt-40b). One goes with what it is about, with what it chose, and with the last suggestion it was asked of. */
+/** The owner's answers (rt-40b, rt-64b). One goes with what it is about, with what it chose, and with the last suggestion it was asked of. */
 function forgetAnswers(db: DatabaseSync, p: Plan): void {
   if (!hasTable(db, "question_answers")) return;
+  const goneNodes = new Set(p.nodesGone.map((node) => node.id));
   const gone = new Set([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`), ...p.suggestions.map((id) => `s${id}`)]);
   const going = new Set(p.suggestions), rewritten = new Set(p.retainedSuggestions.map((row) => row.id));
-  for (const row of db.prepare("SELECT question, about, answer, suggestion_ids FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string }>) {
+  const undoTouched = (raw: string | null): boolean => {
+    if (!raw) return false;
+    try {
+      const undo = JSON.parse(raw) as {
+        factId?: number;
+        invalidatedFactId?: number;
+        stayId?: number;
+        oldNameFrom?: number | null;
+        waitingIds?: number[];
+        refusedIds?: number[];
+        takeBack?: number[];
+        setAsideIds?: number[];
+      };
+      if (undo.factId !== undefined && goneNodes.has(undo.factId)) return true;
+      if (undo.invalidatedFactId !== undefined && goneNodes.has(undo.invalidatedFactId)) return true;
+      if (undo.stayId !== undefined && goneNodes.has(undo.stayId)) return true;
+      if (undo.oldNameFrom !== undefined && undo.oldNameFrom !== null && (going.has(undo.oldNameFrom) || rewritten.has(undo.oldNameFrom))) return true;
+      if (undo.waitingIds?.some((id) => going.has(id) || rewritten.has(id))) return true;
+      if (undo.refusedIds?.some((id) => going.has(id) || rewritten.has(id))) return true;
+      if (undo.takeBack?.some((id) => going.has(id) || rewritten.has(id))) return true;
+      if (undo.setAsideIds?.some((id) => p.evidence.has(id))) return true;
+    } catch {
+      return false;
+    }
+    return false;
+  };
+  for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
     if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
-    else if (left.length < ids.length || ids.some((id) => rewritten.has(id))) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = NULL WHERE question = ?").run(JSON.stringify(left), row.question);
+    else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = NULL WHERE question = ?").run(JSON.stringify(left), row.question);
   }
 }
 
