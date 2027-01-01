@@ -37,15 +37,20 @@ import { indexFacts } from "../import-gigradar.ts";
 import { forModel } from "../model/for-model.ts";
 import { fakeModel } from "../model/fake.ts";
 import { readDocument } from "../material/suggest.ts";
+import { OTHER_PEOPLE_MARKER } from "../material/text-identity.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listFacts } from "../owner.ts";
+import { holdPaper } from "../paper-hold.ts";
 import { planCopy } from "../public-copy.ts";
 import {
   accept,
   addDocument,
   addText,
+  addTranscript,
+  holdRecording,
   noteProgram,
   refuse,
+  releaseRecording,
   sayNoToFact,
   suggest,
   write,
@@ -1116,9 +1121,518 @@ describe("interruption between transactions and S1 speed & server responsiveness
       expect(elapsed).toBeLessThan(60_000);
       expect(latencies.length).toBeGreaterThan(0);
       const worstLatency = Math.max(...latencies);
+      console.log(`S1: ${TAKE} lines on ${ROWS} waiting rows in ${(elapsed / 1000).toFixed(2)}s, worst HTTP latency ${worstLatency.toFixed(1)}ms (${latencies.length} pings)`);
       expect(worstLatency).toBeLessThan(500);
     } finally {
       await server?.close();
     }
   }, 120_000);
+});
+
+describe("PR #274 adversarial review regression tests", () => {
+  it("Finding 1a (wide): does not crash with >40 existing confirmed employers when creating a new end + tie in the same pass", async () => {
+    write(home, (db) => {
+      for (let i = 0; i < 45; i++) {
+        upsertCareerNode({ kind: "employer", name: `Harbour Co ${i}`, confirmationState: "owner_confirmed" }, { db, now: NOW });
+      }
+      indexFacts(db);
+    });
+
+    // Role at an existing employer triggers otherEmployers (>40 states() calls -> full snapshot).
+    addFactPaper(
+      { do: "fact", kind: "role", name: "Deck Officer", employer: "Harbour Co 0" },
+      "Marlo Quill was Deck Officer at Harbour Co 0.",
+    );
+
+    // New employer + new skill + tie in the same wide pass.
+    const doc = addPaper("Marlo Quill worked at NewHarbour using NewSkill.", "newharbour.txt");
+    expect(suggest(home, { source: `${doc.link}#line=1`, change: { do: "fact", kind: "employer", name: "NewHarbour" }, passage: "Marlo Quill worked at NewHarbour using NewSkill." }, AT)).toBe("added");
+    expect(suggest(home, { source: `${doc.link}#line=1`, change: { do: "fact", kind: "skill", name: "NewSkill" }, passage: "Marlo Quill worked at NewHarbour using NewSkill." }, AT)).toBe("added");
+    // Seed a second source for the skill (skills need 2 sources or wide with employer anchor; tie needs both ends).
+    const doc2 = addPaper("Portfolio of Marlo Quill: NewSkill.", "newharbour-2.txt");
+    expect(suggest(home, { source: `${doc2.link}#line=1`, change: { do: "fact", kind: "skill", name: "NewSkill" }, passage: "Portfolio of Marlo Quill: NewSkill." }, AT)).toBe("added");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc.link}#line=1`,
+          change: TieSchema.parse({ do: "tie", kind: "skill", name: "NewSkill", to: { kind: "employer", name: "NewHarbour" } }),
+          passage: "Marlo Quill worked at NewHarbour using NewSkill.",
+        },
+        AT,
+      ),
+    ).toBe("added");
+
+    const pass = await run("wide");
+    expect(pass.stopped).toBe(false);
+    expect(liveFacts().some((f) => f.kind === "employer" && f.name === "NewHarbour")).toBe(true);
+    expect(liveFacts().some((f) => f.kind === "skill" && f.name === "NewSkill")).toBe(true);
+    expect(liveEdges().some((e) => e.relation === "uses_skill" && e.from_name === "NewHarbour" && e.to_name === "NewSkill")).toBe(true);
+  });
+
+  it("Finding 1b (careful): does not crash with >40 existing proposed employers updated before creating a new end + tie in the same pass", async () => {
+    const docA = addPaper("CV A for Marlo Quill.", "careful-a.txt");
+    const docB = addPaper("CV B for Marlo Quill.", "careful-b.txt");
+    write(home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      for (let i = 0; i < 42; i++) {
+        const name = `Proposed Yard ${i}`;
+        upsertCareerNode({ kind: "employer", name, confirmationState: "proposed" }, { db, now: NOW });
+        const what = JSON.stringify({ do: "fact", kind: "employer", name });
+        ins.run(`${docA.link}#line=1`, what, `Marlo Quill at ${name} (A)`, `py-a-${i}`, NOW);
+        ins.run(`${docB.link}#line=1`, what, `Marlo Quill at ${name} (B)`, `py-b-${i}`, NOW);
+      }
+      // New employer + new skill + tie in the same careful pass (after 42 existing proposed employers).
+      for (const [tag, link] of [["a", docA.link], ["b", docB.link]] as const) {
+        ins.run(`${link}#line=1`, JSON.stringify({ do: "fact", kind: "employer", name: "NewSlipway" }), `Marlo Quill at NewSlipway (${tag})`, `ns-emp-${tag}`, NOW);
+        ins.run(`${link}#line=1`, JSON.stringify({ do: "fact", kind: "skill", name: "SlipwayTool" }), `Marlo Quill used SlipwayTool (${tag})`, `ns-sk-${tag}`, NOW);
+        ins.run(
+          `${link}#line=1`,
+          JSON.stringify({ do: "tie", kind: "skill", name: "SlipwayTool", to: { kind: "employer", name: "NewSlipway" } }),
+          `Marlo Quill used SlipwayTool at NewSlipway (${tag})`,
+          `ns-tie-${tag}`,
+          NOW,
+        );
+      }
+      indexFacts(db);
+    });
+
+    const pass = await run("careful");
+    expect(pass).toMatchObject({ taken: 45, stopped: false });
+    expect(liveFacts().some((f) => f.kind === "employer" && f.name === "NewSlipway")).toBe(true);
+    expect(liveFacts().some((f) => f.kind === "skill" && f.name === "SlipwayTool")).toBe(true);
+    expect(liveEdges().some((e) => e.relation === "uses_skill" && e.from_name === "NewSlipway" && e.to_name === "SlipwayTool")).toBe(true);
+  });
+
+  it("Finding 2: excludes bylined third-party pages, LinkedIn other-people sections, and non-owner recording turns at both careful and wide", async () => {
+    const tie = TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "employer", name: "Gullwing Ferries" } });
+
+    // 2a: Two bylined third-party articles mentioning the owner -> taken: 0 at both careful and wide.
+    const art1 = addPaper("Written by Robin Vale\n\nMarlo Quill used Ledgerline at Gullwing Ferries.", "robin-article.txt");
+    const art2 = addPaper("Author: Tamsin Pennoyer\n\nMarlo Quill used Ledgerline at Gullwing Ferries.", "tamsin-article.txt");
+    for (const doc of [art1, art2]) {
+      expect(suggest(home, { source: `${doc.link}#line=3`, change: { do: "fact", kind: "employer", name: "Gullwing Ferries" }, passage: "Marlo Quill used Ledgerline at Gullwing Ferries." }, AT)).toBe("added");
+      expect(suggest(home, { source: `${doc.link}#line=3`, change: { do: "fact", kind: "skill", name: "Ledgerline" }, passage: "Marlo Quill used Ledgerline at Gullwing Ferries." }, AT)).toBe("added");
+      expect(suggest(home, { source: `${doc.link}#line=3`, change: tie, passage: "Marlo Quill used Ledgerline at Gullwing Ferries." }, AT)).toBe("added");
+    }
+    expect(await run("careful")).toMatchObject({ taken: 0 });
+    expect(await run("wide")).toMatchObject({ taken: 0 });
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+
+    // 2c (alone at wide & careful, before adding any owner CV): LinkedIn export with OTHER_PEOPLE_MARKER and "--- Written by other people ---" recommendation -> taken: 0 at careful & wide.
+    const li = addPaper(
+      [
+        "Marlo Quill",
+        "Profile Summary",
+        "",
+        "--- Written by other people ---",
+        "Robin Vale recommended Marlo Quill: Marlo Quill used Quoin at Moorhen Press.",
+        "",
+        OTHER_PEOPLE_MARKER,
+        "Tamsin Pennoyer endorsed Marlo Quill: Marlo Quill used Quoin at Moorhen Press.",
+      ].join("\n"),
+      "linkedin-export.txt",
+    );
+    const moorhenTie = TieSchema.parse({ do: "tie", kind: "skill", name: "Quoin", to: { kind: "employer", name: "Moorhen Press" } });
+    suggest(home, { source: `${li.link}#line=5`, change: { do: "fact", kind: "employer", name: "Moorhen Press" }, passage: "Marlo Quill used Quoin at Moorhen Press." }, AT);
+    suggest(home, { source: `${li.link}#line=5`, change: { do: "fact", kind: "skill", name: "Quoin" }, passage: "Marlo Quill used Quoin at Moorhen Press." }, AT);
+    suggest(home, { source: `${li.link}#line=5`, change: moorhenTie, passage: "Marlo Quill used Quoin at Moorhen Press." }, AT);
+    suggest(home, { source: `${li.link}#line=8`, change: { do: "fact", kind: "employer", name: "Moorhen Press" }, passage: "Marlo Quill used Quoin at Moorhen Press." }, AT);
+    suggest(home, { source: `${li.link}#line=8`, change: { do: "fact", kind: "skill", name: "Quoin" }, passage: "Marlo Quill used Quoin at Moorhen Press." }, AT);
+    suggest(home, { source: `${li.link}#line=8`, change: moorhenTie, passage: "Marlo Quill used Quoin at Moorhen Press." }, AT);
+    expect(await run("careful")).toMatchObject({ taken: 0 });
+    expect(await run("wide")).toMatchObject({ taken: 0 });
+    expect(liveFacts()).toEqual([]);
+
+    // 2d (alone at wide): Non-owner recording turn (passages.own = 0) -> taken: 0 at wide.
+    const talk = addTranscript(
+      home,
+      {
+        name: "panel.txt",
+        text: "Marlo Quill: Good morning everyone.\nRobin Vale: Marlo Quill used Copperplate at Solent Charts.",
+        date: "2026-01-02",
+      },
+      AT,
+    ) as { id: number; link: string };
+    const copperTie = TieSchema.parse({ do: "tie", kind: "skill", name: "Copperplate", to: { kind: "employer", name: "Solent Charts" } });
+    // Ensure recording is free so this specifically tests passages.own !== 1.
+    releaseRecording(home, talk.id);
+    suggest(home, { source: `${talk.link}#turn=1`, change: { do: "fact", kind: "employer", name: "Solent Charts" }, passage: "Marlo Quill used Copperplate at Solent Charts." }, AT);
+    suggest(home, { source: `${talk.link}#turn=1`, change: { do: "fact", kind: "skill", name: "Copperplate" }, passage: "Marlo Quill used Copperplate at Solent Charts." }, AT);
+    suggest(home, { source: `${talk.link}#turn=1`, change: copperTie, passage: "Marlo Quill used Copperplate at Solent Charts." }, AT);
+    expect(await run("wide")).toMatchObject({ taken: 0 });
+    expect(liveFacts()).toEqual([]);
+
+    // 2b + 2c + 2d paired with 1 owner CV each -> still only 1 eligible owner source each -> taken: 0 at careful!
+    const cv = addPaper("Marlo Quill\nExperience: Used Ledgerline at Gullwing Ferries.", "owner-cv.txt");
+    const art3 = addPaper("By Ada Fenwick\n\nMarlo Quill used Ledgerline at Gullwing Ferries.", "ada-article.txt");
+    for (const doc of [cv, art3]) {
+      suggest(home, { source: `${doc.link}#line=2`, change: { do: "fact", kind: "employer", name: "Gullwing Ferries" }, passage: "Used Ledgerline at Gullwing Ferries." }, AT);
+      suggest(home, { source: `${doc.link}#line=2`, change: { do: "fact", kind: "skill", name: "Ledgerline" }, passage: "Used Ledgerline at Gullwing Ferries." }, AT);
+      suggest(home, { source: `${doc.link}#line=2`, change: tie, passage: "Used Ledgerline at Gullwing Ferries." }, AT);
+    }
+    const cv2 = addPaper("Marlo Quill\nTypeset books with Quoin at Moorhen Press.", "owner-cv-2.txt");
+    suggest(home, { source: `${cv2.link}#line=2`, change: { do: "fact", kind: "employer", name: "Moorhen Press" }, passage: "Typeset books with Quoin at Moorhen Press." }, AT);
+    suggest(home, { source: `${cv2.link}#line=2`, change: { do: "fact", kind: "skill", name: "Quoin" }, passage: "Typeset books with Quoin at Moorhen Press." }, AT);
+    suggest(home, { source: `${cv2.link}#line=2`, change: moorhenTie, passage: "Typeset books with Quoin at Moorhen Press." }, AT);
+    const cv3 = addPaper("Marlo Quill\nUsed Copperplate at Solent Charts.", "owner-cv-3.txt");
+    suggest(home, { source: `${cv3.link}#line=2`, change: { do: "fact", kind: "employer", name: "Solent Charts" }, passage: "Used Copperplate at Solent Charts." }, AT);
+    expect(await run("careful")).toMatchObject({ taken: 0 });
+    expect(liveFacts()).toEqual([]);
+    expect(liveEdges()).toEqual([]);
+  });
+
+  it("Finding 3a (D36 no double-counting + idempotency): 1-source project + 1-source role + 1-source employer writes ONLY role -> skill", async () => {
+    write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const role = upsertCareerNode(
+        { kind: "role", name: "Harbour Master", validFrom: "2018", validTo: "2020", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      const proj = upsertCareerNode(
+        { kind: "project", name: "Ticket desk", validFrom: "2019", validTo: "2020", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: proj.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+    });
+
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "project", name: "Ticket desk", employer: "Gullwing Ferries" } }),
+      "Marlo Quill built Ticket desk at Gullwing Ferries with Ledgerline.",
+      1,
+      "Marlo Quill built Ticket desk at Gullwing Ferries with Ledgerline.",
+    );
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Harbour Master", employer: "Gullwing Ferries" } }),
+      "Marlo Quill was Harbour Master at Gullwing Ferries using Ledgerline.",
+      1,
+      "Marlo Quill was Harbour Master at Gullwing Ferries using Ledgerline.",
+    );
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "employer", name: "Gullwing Ferries" } }),
+      "Marlo Quill used Ledgerline at Gullwing Ferries.",
+      1,
+      "Marlo Quill used Ledgerline at Gullwing Ferries.",
+    );
+
+    const pass1 = await run("careful");
+    expect(pass1).toMatchObject({ taken: 1, stopped: false });
+    const useEdges = liveEdges().filter((e) => e.relation === "uses_skill");
+    expect(useEdges).toHaveLength(1);
+    expect(useEdges[0]).toMatchObject({ from_kind: "role", from_name: "Harbour Master", to_name: "Ledgerline" });
+    // Both projectTie and empTie stay waiting; a second pass MUST NOT double-count projectTie onto empTie!
+    expect(rows("SELECT id FROM suggestions WHERE state = 'waiting'")).toHaveLength(2);
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveEdges().filter((e) => e.relation === "uses_skill")).toHaveLength(1);
+  });
+
+  it("Finding 3b (D36 unfiled 1-source project lends stay support): unfiled 1-source project tie supports employer tie", async () => {
+    write(home, (db) => {
+      upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+    });
+
+    // Ticket desk is NOT on file (1-source waiting project suggestion) + 1-source project tie from d1.
+    const d1 = addPaper("Marlo Quill built Ticket desk at Gullwing Ferries with Ledgerline.", "unfiled-proj.txt");
+    expect(suggest(home, { source: `${d1.link}#line=1`, change: { do: "fact", kind: "project", name: "Ticket desk", employer: "Gullwing Ferries" }, passage: "Marlo Quill built Ticket desk at Gullwing Ferries with Ledgerline." }, AT)).toBe("added");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${d1.link}#line=1`,
+          change: TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "project", name: "Ticket desk", employer: "Gullwing Ferries" } }),
+          passage: "Marlo Quill built Ticket desk at Gullwing Ferries with Ledgerline.",
+        },
+        AT,
+      ),
+    ).toBe("added");
+
+    // 1-source employer tie from d2.
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "employer", name: "Gullwing Ferries" } }),
+      "Summary: Marlo Quill used Ledgerline at Gullwing Ferries.",
+      1,
+      "Summary: Marlo Quill used Ledgerline at Gullwing Ferries.",
+    );
+
+    const pass = await run("careful");
+    expect(pass).toMatchObject({ taken: 1, stopped: false });
+    const useEdges = liveEdges().filter((e) => e.relation === "uses_skill");
+    expect(useEdges).toHaveLength(1);
+    expect(useEdges[0]).toMatchObject({ from_kind: "employer", from_name: "Gullwing Ferries", to_name: "Ledgerline" });
+    // Unfiled project fact and project tie stay waiting.
+    expect(liveFacts().some((f) => f.kind === "project" && f.name === "Ticket desk")).toBe(false);
+    expect(rows("SELECT id FROM suggestions WHERE state = 'waiting'")).toHaveLength(2);
+  });
+
+  it("Finding 3c (D36 no cross-stay leak): project from 2009-2010 does NOT lend to role from 2018-2020, while 2019-2020 project DOES", async () => {
+    write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const oldRole = upsertCareerNode(
+        { kind: "role", name: "Deckhand", validFrom: "2009", validTo: "2010", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      const oldProj = upsertCareerNode(
+        { kind: "project", name: "Old Desk", validFrom: "2009", validTo: "2010", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      const newRole = upsertCareerNode(
+        { kind: "role", name: "Captain", validFrom: "2018", validTo: "2020", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      const newProj = upsertCareerNode(
+        { kind: "project", name: "New Desk", validFrom: "2019", validTo: "2020", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      linkCareerNodes({ fromId: oldRole.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: oldProj.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: newRole.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: newProj.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+    });
+
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "project", name: "Old Desk", employer: "Gullwing Ferries" } }),
+      "Marlo Quill ran Old Desk (2009-2010) at Gullwing Ferries with Ledgerline.",
+      1,
+      "Marlo Quill ran Old Desk (2009-2010) at Gullwing Ferries with Ledgerline.",
+    );
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Captain", employer: "Gullwing Ferries" } }),
+      "Marlo Quill was Captain (2018-2020) at Gullwing Ferries using Ledgerline.",
+      1,
+      "Marlo Quill was Captain (2018-2020) at Gullwing Ferries using Ledgerline.",
+    );
+
+    // 2009-2010 Old Desk MUST NOT lend to 2018-2020 Captain!
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveEdges().filter((e) => e.relation === "uses_skill")).toEqual([]);
+
+    // Adding a compatible 2019-2020 New Desk tie DOES lend to 2018-2020 Captain!
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "project", name: "New Desk", employer: "Gullwing Ferries" } }),
+      "Marlo Quill built New Desk (2019-2020) at Gullwing Ferries with Ledgerline.",
+      1,
+      "Marlo Quill built New Desk (2019-2020) at Gullwing Ferries with Ledgerline.",
+    );
+    expect(await run("careful")).toMatchObject({ taken: 1, stopped: false });
+    const useEdges = liveEdges().filter((e) => e.relation === "uses_skill");
+    expect(useEdges).toHaveLength(1);
+    expect(useEdges[0]).toMatchObject({ from_kind: "role", from_name: "Captain", to_name: "Ledgerline" });
+  });
+
+  it("Finding 3d (D36 takeAgain): restores an undone roleTie supported by a waiting projectTie", async () => {
+    write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const role = upsertCareerNode(
+        { kind: "role", name: "Harbour Master", validFrom: "2018", validTo: "2020", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      const proj = upsertCareerNode(
+        { kind: "project", name: "Ticket desk", validFrom: "2019", validTo: "2020", attributes: { suggestionEmployer: "Gullwing Ferries", suggestionEmployerId: emp.id }, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: proj.id, toId: emp.id, relation: "part_of", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+    });
+
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "project", name: "Ticket desk", employer: "Gullwing Ferries" } }),
+      "Marlo Quill built Ticket desk at Gullwing Ferries with Ledgerline.",
+      1,
+      "Marlo Quill built Ticket desk at Gullwing Ferries with Ledgerline.",
+    );
+    addTiePaper(
+      TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "role", name: "Harbour Master", employer: "Gullwing Ferries" } }),
+      "Marlo Quill was Harbour Master at Gullwing Ferries using Ledgerline.",
+      1,
+      "Marlo Quill was Harbour Master at Gullwing Ferries using Ledgerline.",
+    );
+
+    const pass1 = await run("careful");
+    expect(pass1).toMatchObject({ taken: 1, stopped: false });
+    expect(liveEdges().filter((e) => e.relation === "uses_skill")).toHaveLength(1);
+
+    const undone = await undoAuto(home, { pass: pass1.pass }, OPEN);
+    expect(undone.undone).toHaveLength(1);
+    expect(liveEdges().filter((e) => e.relation === "uses_skill")).toEqual([]);
+
+    const again = await takeAgain(home, { pass: pass1.pass }, { now: NOW, ...OPEN });
+    expect(again).toMatchObject({ taken: 1, left: [], stopped: false });
+    const restored = liveEdges().filter((e) => e.relation === "uses_skill");
+    expect(restored).toHaveLength(1);
+    expect(restored[0]).toMatchObject({ from_kind: "role", from_name: "Harbour Master", to_name: "Ledgerline" });
+  });
+
+  it("Finding 4a (wide cross-section leak): an unfiled waiting employer heading breaks reach onto an earlier employer", async () => {
+    write(home, (db) => {
+      upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      upsertCareerNode({ kind: "skill", name: "Quoin", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+    });
+
+    const text = [
+      "Marlo Quill",
+      "Gullwing Ferries",
+      "Ran deck crossings.",
+      "Moorhen Press (the books of the west coast)",
+      "Typeset manuals with Quoin.",
+    ].join("\n");
+    const doc = addPaper(text, "cross-section.txt");
+    // Unfiled waiting employer suggestion for the intervening heading (>6 words so looksLikeHeading alone does not break).
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc.link}#line=4`,
+          change: { do: "fact", kind: "employer", name: "Moorhen Press (the books of the west coast)" },
+          passage: "Moorhen Press (the books of the west coast)",
+        },
+        AT,
+      ),
+    ).toBe("added");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${doc.link}#line=5`,
+          change: TieSchema.parse({ do: "tie", kind: "skill", name: "Quoin", to: { kind: "employer", name: "Gullwing Ferries" } }),
+          passage: "Typeset manuals with Quoin.",
+        },
+        AT,
+      ),
+    ).toBe("added");
+
+    await run("wide");
+    expect(liveEdges().filter((e) => e.relation === "uses_skill" && e.from_name === "Gullwing Ferries" && e.to_name === "Quoin")).toEqual([]);
+  });
+
+  it("Finding 4b (wide whole-word matching): rejects substring matches ('Go' in 'going', 'C' in 'coast'/'C++') while matching 'C++', 'C#', '.NET', 'Node.js'", async () => {
+    write(home, (db) => {
+      upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      for (const name of ["Go", "C", "C++", "C#", ".NET", "Node.js"]) {
+        upsertCareerNode({ kind: "skill", name, confirmationState: "owner_confirmed" }, { db, now: NOW });
+      }
+      indexFacts(db);
+    });
+
+    const badDoc = addPaper(
+      [
+        "Marlo Quill was going to Gullwing Ferries.",
+        "Marlo Quill sailed the coast for Gullwing Ferries.",
+        "Marlo Quill wrote C++ at Gullwing Ferries.",
+      ].join("\n"),
+      "substrings.txt",
+    );
+    // Insert directly as waiting suggestions (e.g. from recording or older row) to exercise auto-accept's own whole-word check.
+    write(home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      ins.run(`${badDoc.link}#line=1`, JSON.stringify({ do: "tie", kind: "skill", name: "Go", to: { kind: "employer", name: "Gullwing Ferries" } }), "Marlo Quill was going to Gullwing Ferries.", "sub-go", NOW);
+      ins.run(`${badDoc.link}#line=2`, JSON.stringify({ do: "tie", kind: "skill", name: "C", to: { kind: "employer", name: "Gullwing Ferries" } }), "Marlo Quill sailed the coast for Gullwing Ferries.", "sub-c-coast", NOW);
+      ins.run(`${badDoc.link}#line=3`, JSON.stringify({ do: "tie", kind: "skill", name: "C", to: { kind: "employer", name: "Gullwing Ferries" } }), "Marlo Quill wrote C++ at Gullwing Ferries.", "sub-c-cpp", NOW);
+    });
+
+    const goodDoc = addPaper(
+      [
+        "Marlo Quill wrote C++ at Gullwing Ferries.",
+        "Marlo Quill built C# services at Gullwing Ferries.",
+        "Marlo Quill maintained .NET apps at Gullwing Ferries.",
+        "Marlo Quill shipped Node.js tools at Gullwing Ferries.",
+      ].join("\n"),
+      "symbols.txt",
+    );
+    addTiePaper(TieSchema.parse({ do: "tie", kind: "skill", name: "C++", to: { kind: "employer", name: "Gullwing Ferries" } }), "Marlo Quill wrote C++ at Gullwing Ferries.", 1, "Marlo Quill wrote C++ at Gullwing Ferries.");
+    expect(suggest(home, { source: `${goodDoc.link}#line=2`, change: TieSchema.parse({ do: "tie", kind: "skill", name: "C#", to: { kind: "employer", name: "Gullwing Ferries" } }), passage: "Marlo Quill built C# services at Gullwing Ferries." }, AT)).toBe("added");
+    expect(suggest(home, { source: `${goodDoc.link}#line=3`, change: TieSchema.parse({ do: "tie", kind: "skill", name: ".NET", to: { kind: "employer", name: "Gullwing Ferries" } }), passage: "Marlo Quill maintained .NET apps at Gullwing Ferries." }, AT)).toBe("added");
+    expect(suggest(home, { source: `${goodDoc.link}#line=4`, change: TieSchema.parse({ do: "tie", kind: "skill", name: "Node.js", to: { kind: "employer", name: "Gullwing Ferries" } }), passage: "Marlo Quill shipped Node.js tools at Gullwing Ferries." }, AT)).toBe("added");
+
+    await run("wide");
+    const takenSkills = liveEdges()
+      .filter((e) => e.relation === "uses_skill" && e.from_name === "Gullwing Ferries")
+      .map((e) => e.to_name)
+      .sort();
+    expect(takenSkills).toEqual([".NET", "C#", "C++", "Node.js"]);
+  });
+
+  it("Finding 5: blocks refused certification by credentialId and withdrawn employer by alias", async () => {
+    // 5a: Refused "Harbour Safety" (issuer: Coast Guard, credentialId: HS-99) blocks "Harbour Safety Certificate" with same issuer & credentialId.
+    const refCert = addFactPaper(
+      { do: "fact", kind: "certification", name: "Harbour Safety", issuer: "Coast Guard", credentialId: "HS-99" },
+      "Marlo Quill earned Harbour Safety from Coast Guard (HS-99).",
+    );
+    refuse(home, [refCert.id], AT);
+
+    const certDoc1 = addPaper("Marlo Quill earned Harbour Safety Certificate from Coast Guard (HS-99).", "cert-1.txt");
+    const certDoc2 = addPaper("Registry: Marlo Quill, Harbour Safety Certificate, Coast Guard, HS-99.", "cert-2.txt");
+    write(home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      const what = JSON.stringify({ do: "fact", kind: "certification", name: "Harbour Safety Certificate", issuer: "Coast Guard", credentialId: "HS-99" });
+      ins.run(`${certDoc1.link}#line=1`, what, "Marlo Quill earned Harbour Safety Certificate from Coast Guard (HS-99).", "cert-id-1", NOW);
+      ins.run(`${certDoc2.link}#line=1`, what, "Registry: Marlo Quill, Harbour Safety Certificate, Coast Guard, HS-99.", "cert-id-2", NOW);
+    });
+
+    // 5b: Withdrawn "Gullwing Ferries" (alias "GWF") blocks waiting suggestions for employer "GWF" and ties naming "GWF".
+    const empId = write(home, (db) => {
+      const emp = upsertCareerNode(
+        { kind: "employer", name: "Gullwing Ferries", attributes: { aliases: ["GWF"] }, confirmationState: "proposed" },
+        { db, now: NOW },
+      );
+      upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      indexFacts(db);
+      return emp.id;
+    });
+    sayNoToFact(home, empId, AT);
+
+    const gwf1 = addPaper("Marlo Quill worked at GWF using Ledgerline.", "gwf-1.txt");
+    const gwf2 = addPaper("Reference: Marlo Quill at GWF using Ledgerline.", "gwf-2.txt");
+    write(home, (db) => {
+      const ins = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, state, made_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+      const empWhat = JSON.stringify({ do: "fact", kind: "employer", name: "GWF" });
+      const tieWhat = JSON.stringify({ do: "tie", kind: "skill", name: "Ledgerline", to: { kind: "employer", name: "GWF" } });
+      ins.run(`${gwf1.link}#line=1`, empWhat, "Marlo Quill worked at GWF using Ledgerline.", "gwf-emp-1", NOW);
+      ins.run(`${gwf2.link}#line=1`, empWhat, "Reference: Marlo Quill at GWF using Ledgerline.", "gwf-emp-2", NOW);
+      ins.run(`${gwf1.link}#line=1`, tieWhat, "Marlo Quill worked at GWF using Ledgerline.", "gwf-tie-1", NOW);
+      ins.run(`${gwf2.link}#line=1`, tieWhat, "Reference: Marlo Quill at GWF using Ledgerline.", "gwf-tie-2", NOW);
+    });
+
+    expect(await run("careful")).toMatchObject({ taken: 0, stopped: false });
+    expect(await run("wide")).toMatchObject({ taken: 0, stopped: false });
+    expect(liveFacts().some((f) => f.kind === "certification")).toBe(false);
+    expect(liveFacts().some((f) => f.kind === "employer")).toBe(false);
+    expect(liveEdges()).toEqual([]);
+  });
+
+  it("Finding 6 (autoLog privacy): hides a held employer's name instead of leaking it via suggestionEmployer", async () => {
+    const empDoc = addPaper("Marlo Quill worked at SecretCorp.", "secret-emp.txt");
+    write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "SecretCorp", confirmationState: "proposed" }, { db, now: NOW });
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: `${empDoc.link}#line=1`, passage: "Marlo Quill worked at SecretCorp." }, { db, now: NOW });
+      indexFacts(db);
+    });
+
+    addFactPaper({ do: "fact", kind: "role", name: "Engineer", employer: "SecretCorp" }, "Marlo Quill was Engineer at SecretCorp.");
+    addFactPaper({ do: "fact", kind: "role", name: "Engineer", employer: "SecretCorp" }, "Summary: Marlo Quill served as Engineer at SecretCorp.");
+
+    expect(await run("careful")).toMatchObject({ taken: 1, stopped: false });
+    expect(log().lines[0]).toMatchObject({ kind: "role", name: "Engineer", employer: "SecretCorp" });
+
+    // Hold SecretCorp's evidence -> employer becomes held -> autoLog MUST NOT leak "SecretCorp"!
+    holdPaper(home, empDoc.id);
+    expect(log().lines[0]).toMatchObject({ kind: "role", name: "Engineer", employer: null });
+    expect(JSON.stringify(log())).not.toContain("SecretCorp");
+
+    // Also verify when SecretCorp's evidence comes from a held recording.
+    const talk = addTranscript(home, { name: "secret-talk.txt", text: "Marlo Quill: I worked at SecretCorp.", date: "2026-01-02" }, AT) as { id: number; link: string };
+    holdRecording(home, talk.id);
+    expect(log().lines[0]).toMatchObject({ kind: "role", name: "Engineer", employer: null });
+    expect(JSON.stringify(log())).not.toContain("SecretCorp");
+  });
 });

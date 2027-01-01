@@ -2131,7 +2131,7 @@ export type TookIn =
 export function takeInIn(
   db: DatabaseSync,
   line: AutoLine,
-  { now, holds, facts, seq }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number },
+  { now, holds, facts, seq, skipSource }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number; skipSource?: (source: string, passage: string) => boolean },
 ): { fact: number; made: boolean; added: number[] } {
   const { change } = line, made = line.fact === null;
   const employer = change.employer ? facts.employerKeys.get(careerNodeKey("employer", change.employer)) : undefined;
@@ -2152,7 +2152,14 @@ export function takeInIn(
   }, { db, now }).id;
   if (made) {
     // Later lines and ties in the same pass see this end immediately without reloading factIdentities.
-    if (change.kind === "employer") facts.employerKeys.set(careerNodeKey("employer", change.name), `node:${fact}`);
+    if (change.kind === "employer") {
+      const empKey = careerNodeKey("employer", change.name);
+      const empRef = `node:${fact}`;
+      facts.employerKeys.set(empKey, empRef);
+      for (const entry of facts.entries) {
+        if (entry.identity.employer === empKey) entry.identity.employer = empRef;
+      }
+    }
     const row = db.prepare("SELECT n.*, NULL AS said_at FROM career_nodes n WHERE n.id = ?").get(fact) as FactRow | undefined;
     if (row) {
       const id = suggestionIdentity(change, facts);
@@ -2175,7 +2182,7 @@ export function takeInIn(
     const origin = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(row.from_source);
     if (made && origin) noteProgram(db, `sosia:fact/${fact}`, origin);
     for (const source of sourcesOf(row)) {
-      if (holds(source.source) !== null || known.get(target, source.source, source.passage.trim())) continue;
+      if (holds(source.source) !== null || skipSource?.(source.source, source.passage) || known.get(target, source.source, source.passage.trim())) continue;
       const evidence = addCareerEvidence({ nodeId: fact }, { sourceKind: sourceKindOf(db, target, source.source), source: source.source, passage: source.passage, stance: said.do === "evidence" ? said.stance : null }, { db, now });
       added.push(evidence.id);
       const program = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : origin);
@@ -2194,7 +2201,7 @@ export function takeInIn(
 export function takeInTieIn(
   db: DatabaseSync,
   line: AutoTieLine,
-  { now, holds, seq }: { now: string; holds: Holds; seq: number },
+  { now, holds, seq, skipSource }: { now: string; holds: Holds; seq: number; skipSource?: (source: string, passage: string) => boolean },
 ): { edge: number; made: boolean; added: number[] } {
   const fromId = line.fromNear ? line.nearId : line.farId;
   const toId = line.fromNear ? line.farId : line.nearId;
@@ -2213,7 +2220,7 @@ export function takeInTieIn(
 
   const addSource = (source: string, passage: string, program: string | null): void => {
     const clean = passage.trim();
-    if (holds(source) !== null || known.get(target, source, clean)) return;
+    if (holds(source) !== null || skipSource?.(source, clean) || known.get(target, source, clean)) return;
     const ev = addCareerEvidence({ edgeId: edge.id }, { sourceKind: sourceKindOf(db, target, source), source, passage: clean, ownerConfirmed: false }, { db, now });
     added.push(ev.id);
     if (linkCopy && rootOf) {
