@@ -548,7 +548,7 @@ designs:
   surface_kind: screen
   status: drawn
   created_at: "2026-12-31T15:20:00-06:00"
-  note: brief E of the career plan. One opened page for a job, project, client, technology and certificate, claims left and numbered sources right, under its row on the drawn timeline, as the 320 px piece beside Record, and with ticks for the job card of brief F. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
+  note: brief E of the career plan. One opened page for a job, project, client, technology and certificate, claims left and numbered sources right, under its row on the drawn timeline, as the 320 px piece beside Record, and with ticks for the job card of brief F. Version 2 is approved by the design review. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
   brief: .pHive/design/career-page/brief.md
   brief_path: .pHive/design/career-page/brief.md
   pieces: .pHive/design/career-page/source/README.md
@@ -556,7 +556,7 @@ designs:
   motion: [claim-link, row-open, source-open, page-change, years-from, error, note-saved, waiting-yes]
   rendition: v2
   selected_rendition: 2
-  review: .pHive/audits/design-review/2026-12-31T143900/report.md
+  review: .pHive/audits/design-review/2026-12-31T192400/report.md
   linked_story: rt-35-brief-e-page-with-margin
   source: standalone
   constraints_bundle_path: .pHive/design/career-page/constraints.md

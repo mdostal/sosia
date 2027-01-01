@@ -1,6 +1,6 @@
 # The page with its margin
 
-Brief E of the career plan (`.pHive/epics/real-twin/docs/career-ui-review.md`, parts 2, 3 and 5; `career-ui-plan-review.md` wins where they differ). One rendition, now `v2`; `v1` went through the design review and is replaced. Status: in the second pass. It stands on brief A (`.pHive/design/career-marks/`, the marks) and brief B (`.pHive/design/career-years/`, the rows). The approved drawing (`.pHive/design/real-twin/`) is unchanged. Everybody and everything in it is made up.
+Brief E of the career plan (`.pHive/epics/real-twin/docs/career-ui-review.md`, parts 2, 3 and 5; `career-ui-plan-review.md` wins where they differ). One rendition, now `v2`; `v1` went through the design review and is replaced. Status: **approved** by the second pass (`.pHive/audits/design-review/2026-12-31T192400/report.md`). It stands on brief A (`.pHive/design/career-marks/`, the marks) and brief B (`.pHive/design/career-years/`, the rows). The approved drawing (`.pHive/design/real-twin/`) is unchanged. Everybody and everything in it is made up.
 
 **The test:** the owner opens a job and sees which projects were there, what was underneath, and where each of it is written. The same from a project and from a technology. The owner's words: "this needs to be able to pull up which projects, what was underneath, what the sources were".
 
@@ -184,7 +184,7 @@ From the page as drawn; every colour is also a token.
 | The maroon edge | 7.93 | 7.51 | 3 |
 | Words of a source | 16.54 | 13.38 | 4.5 |
 | The exact words | 12.57 | 11.96 | 4.5 |
-| Open the paper | 7.93 | 6.71 | 4.5 |
+| Open the paper | 6.03 | 7.51 | 4.5 |
 | Conflict: a side | 16.54 | 13.38 | 4.5 |
 | Conflict: its outline | 16.54 | 13.38 | 3 |
 | Error | 7.52 | 8.55 | 4.5 |
