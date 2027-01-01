@@ -1,4 +1,5 @@
-// Paired devices and tailnet settings for "On my other devices" (PANT-4501).
+// Paired devices for "On my other devices" (PANT-4501). They reach Sosia
+// through the tailnet name Vulcan's front door runs for it (PANT-4811).
 //
 // Keys are stored only as SHA-256 hashes in `devices.json` beside the twin
 // (mode 0600, never included in a backup). Pairing codes live only in memory
@@ -29,22 +30,28 @@ export interface PairedDevice {
   lastSeenAt: string | null;
 }
 
-export interface DevicesConfig {
-  enabled: boolean;
-  mode?: "node" | "host";
-  port: number | null;
-  servePort: number | null;
+/**
+ * What an earlier Sosia set up for the tailnet itself: its own Tailscale node
+ * ("node") or `tailscale serve` on this computer's name ("host"). Sosia no longer
+ * runs either (PANT-4811); it is kept only to tell the owner what to take down.
+ */
+export interface OldTailnet {
+  mode: "node" | "host";
   hostname: string | null;
-  devices: PairedDeviceRecord[];
+  servePort: number | null;
 }
 
-const emptyConfig = (): DevicesConfig => ({
-  enabled: false,
-  port: null,
-  servePort: null,
-  hostname: null,
-  devices: [],
-});
+export interface DevicesConfig {
+  /** The owner's yes to paired devices reaching Sosia over the tailnet. */
+  enabled: boolean;
+  devices: PairedDeviceRecord[];
+  old: OldTailnet | null;
+}
+
+/** The folder where Sosia's own Tailscale node kept its identity, before PANT-4811. Never backed up. */
+export const OLD_NODE_DIR = "tailnet-node";
+
+const emptyConfig = (): DevicesConfig => ({ enabled: false, devices: [], old: null });
 
 export const devicesPath = (home: string): string => path.join(home, DEVICES_FILE);
 
@@ -81,9 +88,10 @@ export function readDevices(home: string): DevicesConfig {
   if (!raw || typeof raw !== "object") return emptyConfig();
   const rec = raw as Record<string, unknown>;
   const enabled = rec.enabled === true;
-  const port = typeof rec.port === "number" && Number.isInteger(rec.port) && rec.port > 0 && rec.port < 65536 ? rec.port : null;
   const servePort = typeof rec.servePort === "number" && Number.isInteger(rec.servePort) && rec.servePort > 0 && rec.servePort < 65536 ? rec.servePort : null;
   const hostname = typeof rec.hostname === "string" && rec.hostname.trim() ? rec.hostname.trim().toLowerCase().replace(/\.$/, "") : null;
+  const old: OldTailnet | null =
+    rec.mode === "node" || hostname || servePort ? { mode: rec.mode === "node" ? "node" : "host", hostname, servePort } : null;
   const devices: PairedDeviceRecord[] = [];
   if (Array.isArray(rec.devices)) {
     for (const item of rec.devices) {
@@ -99,46 +107,44 @@ export function readDevices(home: string): DevicesConfig {
       });
     }
   }
-  return { enabled, mode: rec.mode === "node" ? "node" : "host", port, servePort, hostname, devices };
+  return { enabled, devices, old };
 }
 
 export function writeDevices(home: string, config: DevicesConfig): void {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const file = devicesPath(home);
   const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
-  fs.writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  const { old, ...rest } = config;
+  // What the old setup left stays written until the owner says it is taken down.
+  const body = old ? { ...rest, mode: old.mode, hostname: old.hostname, servePort: old.servePort } : rest;
+  fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   fs.renameSync(tmp, file);
 }
 
-export function setTailnetConfig(
-  home: string,
-  patch: Partial<Pick<DevicesConfig, "enabled" | "port" | "servePort" | "hostname" | "mode">>,
-): DevicesConfig {
-  const current = readDevices(home);
-  const next: DevicesConfig = {
-    ...current,
-    ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
-    ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-    ...(patch.port !== undefined ? { port: patch.port } : {}),
-    ...(patch.servePort !== undefined ? { servePort: patch.servePort } : {}),
-    ...(patch.hostname !== undefined ? { hostname: patch.hostname ? patch.hostname.trim().toLowerCase().replace(/\.$/, "") : null } : {}),
-  };
+/** The owner's yes or no to paired devices over the tailnet. */
+export function setDevicesEnabled(home: string, enabled: boolean): DevicesConfig {
+  const next = { ...readDevices(home), enabled };
   writeDevices(home, next);
   return next;
 }
 
-export function tailnetAddress(config: Pick<DevicesConfig, "enabled" | "hostname" | "servePort">): string | null {
-  if (!config.enabled || !config.hostname) return null;
-  const port = config.servePort ?? 443;
-  return port === 443 ? `https://${config.hostname}` : `https://${config.hostname}:${port}`;
+/**
+ * The owner took the old setup down: its note goes, and the old node's folder with
+ * its Tailscale identity. Only a real folder is removed, never what a link points to.
+ */
+export function forgetOldTailnet(home: string): DevicesConfig {
+  const dir = path.join(home, OLD_NODE_DIR);
+  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (st?.isDirectory()) fs.rmSync(dir, { recursive: true, force: true });
+  else if (st?.isSymbolicLink()) fs.unlinkSync(dir);
+  const next = { ...readDevices(home), old: null };
+  writeDevices(home, next);
+  return next;
 }
 
-export function tailnetHostMatch(config: Pick<DevicesConfig, "enabled" | "hostname" | "servePort">, host: string | undefined): boolean {
-  if (!config.enabled || !config.hostname || typeof host !== "string") return false;
-  const h = host.trim().toLowerCase();
-  const port = config.servePort ?? 443;
-  if (port === 443) return h === config.hostname || h === `${config.hostname}:443`;
-  return h === `${config.hostname}:${port}`;
+/** True when an earlier Sosia's own node left its folder beside the twin. */
+export function oldNodeLeft(home: string): boolean {
+  return fs.lstatSync(path.join(home, OLD_NODE_DIR), { throwIfNoEntry: false }) !== undefined;
 }
 
 export function addDevice(home: string, name?: unknown, now: () => Date = () => new Date()): { key: string; device: PairedDevice } {
