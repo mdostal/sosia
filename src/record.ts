@@ -711,8 +711,8 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
 /** A row of the suggestions table, as src/career-cards.ts reads it too. */
 export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
 export interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
-export function sourcesOf(row: SuggestionRow): SuggestionSource[] {
-  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[], own = (): Change => KeptChangeSchema.parse(JSON.parse(row.what));
+export function sourcesOf(row: SuggestionRow, parsedOwn?: Change): SuggestionSource[] {
+  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[], own = (): Change => parsedOwn ?? KeptChangeSchema.parse(JSON.parse(row.what));
   if (stored.length === 1) return [{ ...stored[0]!, change: stored[0]!.change ?? own() }];
   return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: own() }];
 }
@@ -746,7 +746,7 @@ export interface Said {
  * Null when all wait, and when no free one kept its own words (rows from before that): nothing tells them apart.
  */
 export function saidFreely(row: SuggestionRow, holds: Holds): Said | null {
-  const own = KeptChangeSchema.parse(JSON.parse(row.what)), all = sourcesOf(row), sources = all.filter((source) => holds(source.source) === null);
+  const own = KeptChangeSchema.parse(JSON.parse(row.what)), all = sourcesOf(row, own), sources = all.filter((source) => holds(source.source) === null);
   if (!sources.length) return null;
   if (sources.length === all.length) return { change: own, from: { source: row.from_source, passage: row.passage, place: row.place }, sources };
   const speak = sources.filter((source): source is SuggestionSource & { change: Change } => source.change !== undefined);
@@ -1453,6 +1453,18 @@ export function refuseLineIn(db: DatabaseSync, line: { ids: readonly number[]; f
   const said = { from: line.change.from ?? null, to: line.change.to ?? null, fact: line.about };
   const facts = factIdentities(db), holds = sourceHolds(db);
   for (const row of rows.length ? rows : [cardRow(db, line.change, now)]) refuseOne(db, row.id, now, holds, { line: said, facts });
+}
+
+/**
+ * The owner's no to a tie line of a career card, inside a write that is running.
+ * Refuses only the tie suggestions and touches neither end.
+ */
+export function refuseTiesIn(db: DatabaseSync, ids: readonly number[], now: string): void {
+  const holds = sourceHolds(db);
+  for (const id of ids) {
+    waitingRow(db, id);
+    refuseOne(db, id, now, holds);
+  }
 }
 
 /**

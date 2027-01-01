@@ -88,7 +88,7 @@ function parseAttr(raw: string): Record<string, unknown> {
         return {};
     }
 }
-export function factIdentities(db: DatabaseSync): FactIdentities {
+export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')): FactIdentities {
     const rows = db.prepare('SELECT n.*, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
     const employerKeys = new Map<string, string>();
     for (const row of rows.filter(r => r.kind === 'employer')) {
@@ -98,7 +98,7 @@ export function factIdentities(db: DatabaseSync): FactIdentities {
                 employerKeys.set(careerNodeKey('employer', name), `node:${row.id}`);
     }
     // A held or denied edge names no employer: not on a card, not in a question, and not as the reason one is asked. Whoever decides reads the same.
-    const employers = new Map<number, string[]>(), shows = edgesShown(db, 'owner');
+    const employers = new Map<number, string[]>();
     for (const row of db.prepare("SELECT e.id,e.from_id,e.to_id FROM career_edges e JOIN career_nodes n ON n.id=e.to_id WHERE e.relation IN ('part_of','role_at') AND n.kind='employer' AND e.invalidated_at IS NULL").all() as Array<{
         id: number;
         from_id: number;

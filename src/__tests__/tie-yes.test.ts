@@ -244,7 +244,7 @@ describe("endOnFile and liveEdge in src/ties.ts", () => {
 });
 
 describe("suggesting a tie", () => {
-  it("keeps one waiting row from marlo-resume.txt without changing countWaiting, listWaiting, waitingGroups, or careerCards", () => {
+  it("keeps one waiting row from marlo-resume.txt out of countWaiting, listWaiting, and waitingGroups, and shows it on careerCards", () => {
     makeCareer();
     const doc = addDocument(home, { name: "marlo-resume.txt", text: RESUME_TEXT }, { now: T0 });
     const waitingBefore = read((db) => countWaiting(db));
@@ -263,7 +263,10 @@ describe("suggesting a tie", () => {
       expect(countWaiting(db)).toBe(waitingBefore);
       expect(listWaiting(db).items).toEqual([]);
       expect(waitingGroups(db)).toEqual([]);
-      expect(careerCards(db).cards).toEqual([]);
+      const cards = careerCards(db).cards;
+      expect(cards).toHaveLength(1);
+      expect(cards[0]!.employer).toBe("Gullwing Ferries");
+      expect(cards[0]!.lines.some((line) => line.kind === "tie" && line.name === "Ledgerline")).toBe(true);
     });
   });
 
@@ -674,10 +677,9 @@ describe("review regressions: GigRadar coexistence, D82 fuller-claim updates, no
       expect(sourcesOf(tieRow)).toHaveLength(1);
       expect(sourcesOf(tieRow)[0]!.change).toStrictEqual(TIE_2009);
 
-      expect(countWaiting(db)).toBe(1);
-      const shown = listWaiting(db).items;
-      expect(shown).toHaveLength(1);
-      expect(shown[0]!.change).toStrictEqual(fact);
+      // rt-63: a waiting skill fact named by a waiting tie is left out of countWaiting/listWaiting and shown on careerCards.
+      expect(countWaiting(db)).toBe(0);
+      expect(listWaiting(db).items).toEqual([]);
       expect(waitingGroups(db)).toHaveLength(1);
     });
 
@@ -702,7 +704,7 @@ describe("review regressions: GigRadar coexistence, D82 fuller-claim updates, no
 
     read((db) => {
       expect(listSuggestions(db, "waiting")).toHaveLength(4);
-      expect(countWaiting(db)).toBe(2);
+      expect(countWaiting(db)).toBe(0);
     });
   });
 

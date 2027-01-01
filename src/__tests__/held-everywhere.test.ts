@@ -20,8 +20,8 @@ import { openTwin } from "../home.ts";
 import { answerQuestion, startInterview, viewInterview } from "../interview/session.ts";
 import { forModel } from "../model/for-model.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, openSource } from "../owner.ts";
-import { accept, addDocument, addTranscript, decide, DecisionError, holdRecording, listSuggestions, releaseRecording, refuse, sayYesToFact, suggest, takeBack, write, type Change } from "../record.ts";
-import { sourceHeld } from "../recording-hold.ts";
+import { accept, addDocument, addTranscript, decide, DecisionError, holdRecording, listSuggestions, releaseRecording, refuse, saidFreely, sayYesToFact, suggest, takeBack, write, type Change, type SuggestionRow } from "../record.ts";
+import { sourceHeld, sourceHolds } from "../recording-hold.ts";
 import { CHECKED_SOURCES } from "../recordings.ts";
 import { nextTalk } from "../review.ts";
 import { infoOf, pieces, sidesView } from "../sides.ts";
@@ -87,9 +87,12 @@ const filed = (source: string): number => write(home, (db) => {
   addCareerEvidence({ nodeId: made.id }, { sourceKind: "document", source, passage: WORDS }, { db, now: NOW });
   return made.id;
 });
-/** A waiting suggestion from this source, as an import can leave one whatever its source. */
+/** A waiting role suggestion (shown on career cards) from this source. */
 const waits = (source: string): number => write(home, (db) => Number(db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(
   source, JSON.stringify({ do: "fact", kind: "role", name: `${SECRET} Smith`, employer: "Quill Kilns" }), WORDS, `print-${source}`, NOW).lastInsertRowid));
+/** A waiting skill suggestion (shown in listWaiting) from this source. */
+const waitsSkill = (source: string): number => write(home, (db) => Number(db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(
+  source, JSON.stringify({ do: "fact", kind: "skill", name: `${SECRET} Glaze` }), WORDS, `print-skill-${source}`, NOW).lastInsertRowid));
 
 /** Everything that shows or hands on words, by name. */
 function everywhere(fact: number): Record<string, unknown> {
@@ -115,14 +118,14 @@ describe.each(states)("a source %s", (_what, make) => {
   it("shows its words nowhere, and gives them back once it is let go", () => {
     const { link, why, free } = make();
     expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
-    const fact = filed(link), id = waits(link);
+    const fact = filed(link), _id = waits(link), skillId = waitsSkill(link);
     // A yes to the fact indexes its evidence again: not this one.
     sayYesToFact(home, fact, at);
     write(home, (db) => { db.prepare("UPDATE career_nodes SET confirmation_state = 'proposed' WHERE id = ?").run(fact); });
     const choices = openChoices(home);
     try { read(home, (db) => { const piece = `sosia:evidence/${(db.prepare("SELECT id FROM career_evidence WHERE target = ?").get(`node:${fact}`) as { id: number }).id}`; chooseSeen(db, choices, piece, "public"); }); } finally { choices.close(); }
     for (const [where, seen] of Object.entries(everywhere(fact))) expect(JSON.stringify(seen), where).not.toContain(SECRET);
-    expect(read(home, (db) => listWaiting(db)).items.find((row) => row.id === id)).toMatchObject({ held: why, label: null, passage: null, change: null });
+    expect(read(home, (db) => listWaiting(db)).items.find((row) => row.id === skillId)).toMatchObject({ held: why, label: null, passage: null, change: null });
     expect(read(home, (db) => heldOf(db)).texts).toContain(WORDS);
 
     // Nothing was deleted, so nothing has to be added again.
@@ -171,7 +174,7 @@ describe("letting go and taking back", () => {
   it("takes a yes back while its recording is held, and its words stay hidden", () => {
     const { link, free } = states[0]![1]();
     free();
-    const id = waits(link), [yes] = accept(home, [id], at);
+    const id = waitsSkill(link), [yes] = accept(home, [id], at);
     holdRecording(home, link.split("#")[0]!);
     takeBack(home, id);
     expect(read(home, (db) => open(db, yes!.link))).toBeNull();
@@ -183,14 +186,17 @@ describe("letting go and taking back", () => {
 
   it("holds the other side of a dispute, on file and waiting", () => {
     const denied = "episode:circleback:gone";
-    const fact = filed("letter");
+    const fact = write(home, (db) => {
+      const made = upsertCareerNode({ kind: "skill", name: "Glazing" }, { db, now: NOW });
+      addCareerEvidence({ nodeId: made.id }, { sourceKind: "document", source: "letter", passage: "Glazing at Quill Kilns" }, { db, now: NOW });
+      return made.id;
+    });
     write(home, (db) => {
       addCareerEvidence({ nodeId: fact }, { sourceKind: "document", source: denied, passage: `Never a ${SECRET}`, stance: "denies" }, { db, now: NOW });
-      db.prepare("UPDATE career_evidence SET passage = 'Potter at Quill Kilns' WHERE source = 'letter'").run();
-      db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, 'no-print', ?)").run(denied, JSON.stringify({ do: "evidence", kind: "role", name: "Potter", stance: "denies" }), `Not a ${SECRET}`, NOW);
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, 'no-print', ?)").run(denied, JSON.stringify({ do: "evidence", kind: "skill", name: "Glazing", stance: "denies" }), `Not a ${SECRET}`, NOW);
     });
-    const { link } = addDocument(home, { name: "cv.txt", text: "Potter at Quill Kilns" }, at);
-    suggest(home, { source: `${link}#line=1`, change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, passage: "Potter at Quill Kilns" }, at);
+    const { link } = addDocument(home, { name: "cv.txt", text: "Glazing at Quill Kilns" }, at);
+    suggest(home, { source: `${link}#line=1`, change: { do: "fact", kind: "skill", name: "Glazing" }, passage: "Glazing at Quill Kilns" }, at);
     const page = read(home, (db) => listWaiting(db)), row = page.items.find((item) => item.from === `${link}#line=1`)!;
     expect(row.against).toMatchObject([{ held: "its recording cannot be found", says: null, source: null }, { held: "its recording cannot be found", says: null, source: null }]);
     expect(JSON.stringify(page)).not.toContain(SECRET);
@@ -327,6 +333,14 @@ describe("a suggestion that a held source and free ones say", () => {
     return { id, source: `${link}#turn=0` };
   };
   const rows = () => read(home, (db) => listWaiting(db, { limit: 200 }).items.filter((row) => row.type === "suggestion"));
+  /** What waiting suggestions say freely (for card-kind suggestions excluded from listWaiting by rt-63). */
+  const freeRows = () => read(home, (db) => {
+    const holds = sourceHolds(db);
+    return (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]).map((raw) => {
+      const said = saidFreely(raw, holds);
+      return { id: raw.id, held: said === null, change: said?.change ?? null, from: said?.from.source ?? null, passage: said?.from.passage ?? null, sources: said?.sources ?? [] };
+    });
+  });
   const table = () => read(home, (db) => JSON.stringify(["suggestions", "career_nodes", "career_evidence", "career_edges", "owner_yes", "held_evidence", "evidence_set_aside", "piece_origin"].map((name) => db.prepare(`SELECT * FROM ${name}`).all())));
   const onFile = (name: string, issuer: string): number => write(home, (db) => {
     const id = Number(db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM career_nodes").get()!.id);
@@ -349,8 +363,9 @@ describe("a suggestion that a held source and free ones say", () => {
       db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, ?, 'both', ?)").run(cv, JSON.stringify(cert({ issuer: "Ember Guild", credentialId: SECRET })), "Kiln Safety", JSON.stringify(sources), NOW);
     });
     holdRecording(home, recording);
-    const [row] = rows(), was = node(first), before = table();
+    const [row] = freeRows(), was = node(first), before = table();
     expect(row!.change).toEqual(cert());
+    expect(JSON.stringify(read(home, (db) => [listWaiting(db), careerCards(db)]))).not.toContain(SECRET);
     const [yes] = accept(home, [row!.id], { ...at, change: cert({ issuer: "Copper School" }) });
     expect(yes!.link).toBe(`sosia:fact/${second}`);
     expect(node(first)).toEqual(was);
@@ -371,7 +386,7 @@ describe("a suggestion that a held source and free ones say", () => {
       const cv = paper("cv.txt", "Kiln Safety"), { id: recording, source } = talked(HELD);
       const said = [make(source, HELD, secret), make(cv, "Kiln Safety", {})];
       for (const which of order) suggest(home, said[which]!, at);
-      const open = rows();
+      const open = what === "a certificate" ? freeRows() : rows();
       expect(open).toHaveLength(1);
       const id = open[0]!.id;
       // The feed notes where a suggestion came from, so it can have a side.
@@ -379,15 +394,25 @@ describe("a suggestion that a held source and free ones say", () => {
       const before = table();
       holdRecording(home, recording);
 
-      const [row] = rows();
-      expect(row).toMatchObject({ id, held: null, label: "Kiln Safety", passage: "Kiln Safety", from: cv, fromName: "cv.txt, line 1", change: make(cv, "", {}).change });
-      expect(row!.sources).toMatchObject([{ source: cv, held: null }]);
+      if (what === "a certificate") {
+        const [row] = freeRows();
+        expect(row).toMatchObject({ id, held: false, passage: "Kiln Safety", from: cv, change: make(cv, "", {}).change });
+        expect(row!.sources).toMatchObject([{ source: cv }]);
+        const cards = read(home, (db) => careerCards(db));
+        expect(cards.cards.flatMap((c) => c.lines)).toMatchObject([{ kind: "certification", name: "Kiln Safety", places: [{ link: cv, passage: "Kiln Safety" }] }]);
+        expect(JSON.stringify(cards)).not.toContain(SECRET);
+        expect(JSON.stringify(cards)).not.toContain(source);
+      } else {
+        const [row] = rows();
+        expect(row).toMatchObject({ id, held: null, label: "Kiln Safety", passage: "Kiln Safety", from: cv, fromName: "cv.txt, line 1", change: make(cv, "", {}).change });
+        expect(row!.sources).toMatchObject([{ source: cv, held: null }]);
+      }
       const talk = read(home, (db) => nextTalk(db));
       if (what === "a certificate") expect(talk).toBeNull();
       else expect(talk).toMatchObject({ items: [{ ids: [id], passages: [{ source: cv, passage: "Kiln Safety" }] }] });
       const choices = openChoices(home);
       try {
-        const seen = read(home, (db) => JSON.stringify([listWaiting(db), talk, sidesView(db, choices, { list: 5000 })]));
+        const seen = read(home, (db) => JSON.stringify([listWaiting(db), careerCards(db), talk, sidesView(db, choices, { list: 5000 })]));
         expect(seen).not.toContain(SECRET);
         expect(seen).not.toContain(source);
         if (what !== "a certificate") expect(read(home, (db) => [...pieces(db)])).toContain(`sosia:suggestion/${id}`);
@@ -402,7 +427,7 @@ describe("a suggestion that a held source and free ones say", () => {
         expect(table()).toBe(held);
       }
       releaseRecording(home, recording);
-      expect(rows()).toEqual(open);
+      expect(what === "a certificate" ? freeRows() : rows()).toEqual(open);
       expect(table()).toBe(before);
     });
   });
@@ -413,9 +438,10 @@ describe("a suggestion that a held source and free ones say", () => {
     suggest(home, { source: a.source, change: cert({ credentialId: SECRET }), passage: HELD }, at);
     suggest(home, { source: b.source, change: cert(), passage: HELD }, at);
     holdRecording(home, a.id); holdRecording(home, b.id);
-    const [row] = rows(), before = table();
-    expect(row).toMatchObject({ held: "held by the owner", label: null, passage: null, change: null });
-    expect(JSON.stringify(row)).not.toContain(SECRET);
+    const [row] = freeRows(), before = table();
+    expect(row).toMatchObject({ held: true, passage: null, change: null });
+    expect(read(home, (db) => careerCards(db).cards)).toEqual([]);
+    expect(JSON.stringify(read(home, (db) => [listWaiting(db), careerCards(db)]))).not.toContain(SECRET);
     expect(() => accept(home, [row!.id], at)).toThrow(DecisionError);
     expect(table()).toBe(before);
   });
@@ -427,14 +453,14 @@ describe("a suggestion that a held source and free ones say", () => {
   it.each([["first", true], ["last", false]] as const)("waits as a whole when its sources kept no words of their own and the held one came %s", (_order, heldFirst) => {
     const cv = paper("cv.txt", "Potter at Quill Kilns"), { id: recording, source } = talked("Potter at Quill Kilns");
     const id = older(heldFirst ? source : cv, heldFirst ? cv : source, { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns", summary: `The ${SECRET} one` });
-    const before = [table(), rows(), read(home, (db) => careerCards(db))];
+    const before = [table(), freeRows(), read(home, (db) => careerCards(db))];
     expect(JSON.stringify(before[1])).toContain(SECRET);
     holdRecording(home, recording);
-    expect(rows().find((row) => row.id === id)).toMatchObject({ held: "held by the owner", label: null, passage: null, change: null, sources: [{ passage: null }, { passage: null }] });
+    expect(freeRows().find((row) => row.id === id)).toMatchObject({ held: true, passage: null, change: null });
     expect(read(home, (db) => careerCards(db)).cards).toEqual([]);
     expect(() => accept(home, [id], at)).toThrow(DecisionError);
     releaseRecording(home, recording);
-    expect([table(), rows(), read(home, (db) => careerCards(db))]).toEqual(before);
+    expect([table(), freeRows(), read(home, (db) => careerCards(db))]).toEqual(before);
     // With nothing held it is stored as it always was.
     expect(node(Number(accept(home, [id], at)[0]!.link.split("/")[1])).summary).toContain(SECRET);
   });
@@ -445,11 +471,11 @@ describe("a suggestion that a held source and free ones say", () => {
     // A third source of the same certificate joins the row.
     const letter = paper("letter.txt", "Kiln Safety, Ember Guild");
     suggest(home, { source: letter, change: cert({ issuer: "Ember Guild" }), passage: "Kiln Safety, Ember Guild" }, at);
-    expect(rows()).toHaveLength(1);
-    expect(rows()[0]!.change).toEqual(cert({ issuer: "Ember Guild", credentialId: SECRET }));
+    expect(freeRows()).toHaveLength(1);
+    expect(freeRows()[0]!.change).toEqual(cert({ issuer: "Ember Guild", credentialId: SECRET }));
     holdRecording(home, recording);
-    expect(rows()[0]).toMatchObject({ held: null, from: letter, change: cert({ issuer: "Ember Guild" }) });
-    expect(JSON.stringify(rows())).not.toContain(SECRET);
+    expect(freeRows()[0]).toMatchObject({ held: false, from: letter, change: cert({ issuer: "Ember Guild" }) });
+    expect(JSON.stringify(read(home, (db) => [freeRows(), careerCards(db), listWaiting(db)]))).not.toContain(SECRET);
   });
 
   it("puts together what every free source says of a certificate, as if the held one never came", () => {
@@ -459,16 +485,16 @@ describe("a suggestion that a held source and free ones say", () => {
       suggest(home, { source: linkedin, change: cert({ from: "2024-03", skills: ["Glazing"] }), passage: "Kiln Safety, March 2024" }, at);
     };
     free();
-    const alone = rows()[0]!.change;
+    const alone = freeRows()[0]!.change;
     write(home, (db) => db.exec("DELETE FROM suggestions"));
     const { id: recording, source } = talked(HELD);
     suggest(home, { source, change: cert({ credentialId: SECRET }), passage: HELD }, at);
     free();
     holdRecording(home, recording);
-    const [row] = rows();
+    const [row] = freeRows();
     expect(row!.change).toEqual(alone);
     expect(row!.change).toMatchObject({ issuer: "Ember Guild", from: "2024-03" });
-    expect(row!.sources!.map((one) => one.source).sort()).toEqual([cv, linkedin].sort());
+    expect(row!.sources.map((one) => one.source).sort()).toEqual([cv, linkedin].sort());
     const fact = Number(accept(home, [row!.id], at)[0]!.link.split("/")[1]);
     expect(node(fact)).toMatchObject({ valid_from: "2024-03" });
     expect(JSON.stringify(node(fact))).toContain("Ember Guild");
@@ -481,7 +507,7 @@ describe("a suggestion that a held source and free ones say", () => {
     suggest(home, { source, change: cert({ issuer: "Ember Guild", credentialId: SECRET }), passage: HELD }, at);
     suggest(home, { source: cv, change: cert(), passage: "Kiln Safety" }, at);
     holdRecording(home, recording);
-    refuse(home, [rows()[0]!.id], at);
+    refuse(home, [freeRows()[0]!.id], at);
     expect(read(home, (db) => (db.prepare("SELECT undo FROM suggestions").get() as { undo: string }).undo)).not.toContain(SECRET);
     const again = paper("other.txt", "Kiln Safety again"), more = paper("more.txt", "Kiln Safety, Ember Guild");
     expect(suggest(home, { source: again, change: cert(), passage: "Kiln Safety again" }, at)).toBe("seen");

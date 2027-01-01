@@ -976,3 +976,43 @@ export interface SpeechSetupStatus {
   stage: string | null;
   error: string | null;
 }
+
+/** Career cards (rt-25, rt-63): employers, certificate givers, and "No employer named". */
+export type CardOf = "employer" | "giver" | "none";
+export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
+export interface DateCount { at: string; sources: number }
+export interface Place { link: string; name: string | null; passage: string; against?: true }
+export interface CareerLine {
+  key: string;
+  kind: LineKind;
+  name: string;
+  ids: number[];
+  fact: { id: number; link: string; name: string; confirmed: boolean; from: string | null; to: string | null } | null;
+  sources: number;
+  ticked: boolean;
+  against: boolean;
+  unplaced: boolean;
+  from: DateCount[];
+  to: DateCount[];
+  places: Place[];
+  under?: string;
+  needs?: string[];
+  question?: string;
+}
+export interface CareerCard {
+  of: CardOf;
+  employer: string;
+  spellings: string[];
+  seen: string[];
+  sources: number;
+  lines: CareerLine[];
+}
+export interface CareerCards { cards: CareerCard[]; more: boolean }
+export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
+export interface LineResult {
+  key: string;
+  state: "saved" | "changed" | "conflict";
+  message?: string;
+  fact?: number;
+  takeBack?: number[];
+}

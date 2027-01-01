@@ -41,7 +41,9 @@ it('keeps a LinkedIn number only in owner metadata across program doors, index, 
  const db=new DatabaseSync(path.join(home,'twin.db'));
  const choices=openChoices(home);
  try {
-  expect(JSON.stringify(listWaiting(db))).toContain(SECRET);
+  // Certificates are reviewed on career cards (rt-63), while owner suggestion metadata keeps the credential number.
+  expect(listWaiting(db).items.filter(i=>i.kind==='certification')).toEqual([]);
+  expect(JSON.stringify(listSuggestions(db,'waiting'))).toContain(SECRET);
   accept(home,listSuggestions(db,'waiting').map(s=>s.id));
   const cert=db.prepare("SELECT id FROM career_nodes WHERE kind='certification'").get() as {id:number};
   const skill=db.prepare("SELECT id FROM career_nodes WHERE name='TypeScript'").get() as {id:number};

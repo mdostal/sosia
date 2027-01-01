@@ -38,8 +38,8 @@ export function recordRefusal(db: DatabaseSync, id: number, now: string, opts: {
     const refusal = { ...reached, ...(opts.line ? { line: opts.line } : {}), ...(opts.said ? { said: opts.said } : {}) };
     db.prepare("UPDATE suggestions SET state='no',decided_at=?,undo=? WHERE id=?").run(now, JSON.stringify({ refusal }), id);
 }
-export function refusalIndex(db: DatabaseSync) {
-    const facts = factIdentities(db), found: Refusal[] = [], ties: TieRefusal[] = [];
+export function refusalIndex(db: DatabaseSync, knownFacts?: FactIdentities) {
+    const facts = knownFacts ?? factIdentities(db), found: Refusal[] = [], ties: TieRefusal[] = [];
     for (const row of db.prepare("SELECT what,from_source,sources,decided_at,undo FROM suggestions WHERE state='no'").all() as Array<{
         what: string;
         from_source: string;

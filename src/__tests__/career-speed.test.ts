@@ -66,11 +66,11 @@ describe("the same answers as before", () => {
     const all = pages(few, 50), items = all.flatMap((page) => page.items);
     expect([all.length, items.length, items.filter((item) => item.held).length, items.reduce((n, item) => n + item.against.length, 0), digest(all)]).toMatchInlineSnapshot(`
       [
-        51,
-        2501,
-        33,
-        9866,
-        "edfdada3ca8595ae",
+        10,
+        488,
+        6,
+        5023,
+        "c5b4aeff47d18ad1",
       ]
     `);
     expect(pages(few, 200).flatMap((page) => page.items)).toEqual(items);
@@ -81,10 +81,10 @@ describe("the same answers as before", () => {
     expect([some.map((page) => page.items.reduce((n, item) => n + item.against.length, 0)), digest(some)]).toMatchInlineSnapshot(`
       [
         [
-          3874,
-          1627,
+          12068,
+          8499,
         ],
-        "70373385732d18cb",
+        "cbcc7e4c6b8ada43",
       ]
     `);
   }, 60_000);
@@ -94,12 +94,12 @@ describe("the same answers as before", () => {
     const { cards } = read(few, (db) => careerCards(db, { limit: 100 }));
     expect([cards.length, cards.reduce((n, card) => n + card.lines.length, 0), digest(cards)]).toMatchInlineSnapshot(`
       [
-        21,
-        1061,
-        "abe081bb1e13be89",
+        24,
+        1126,
+        "8cb7fb3bb209b3de",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"3e074b39cb03d12a"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"64dead6a34e10e42"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -142,26 +142,26 @@ describe("the same answers as before", () => {
           50,
           2,
           3,
-          "4b56d24c5d461ceb",
+          "44151c3e3a30056f",
         ],
         [
           "Quarry Firm 1",
           44,
           2,
           3,
-          "0e03546462b1f71a",
+          "2209626cdb918472",
         ],
         [
-          "Quarry Firm 11",
-          51,
-          2,
-          6,
-          "7214c7e01c38c39f",
+          "Quarry Firm 7",
+          46,
+          0,
+          5,
+          "2016ecaf7dad06a0",
         ],
-        "11ea952f8b669454",
+        "f9188d5dc9ff9a64",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"564fa8e05735d409"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"0a04d2530109e500"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {
@@ -325,9 +325,10 @@ describe("the work is done once", () => {
   });
   it("reads for a page of 50 only what can stand against it", () => {
     for (const after of [undefined, "s15000"]) {
-      // Before: 53,454 and 53,458 rows parsed, 36,147 and 31,848 statements.
+      // Before rt-56: 53,454 and 53,458 rows parsed, 36,147 and 31,848 statements.
+      // With rt-63 leaving card-kind facts out of listWaiting, a page of 50 packs ~7 of the 8 role denials in career-load (~12k opposing role rows).
       const { parsed, made } = work((db) => listWaiting(db, { limit: 50, ...(after ? { after } : {}) }));
-      expect(parsed).toBeLessThan(10_000);
+      expect(parsed).toBeLessThan(15_000);
       expect(made).toBeLessThan(10_000);
     }
   }, 60_000);

@@ -531,7 +531,8 @@ describe("consistency across job card, map, hardly shown and spans", () => {
 
     const after = read(home, (db) => careerCards(db).cards.find((c) => c.employer === "Gullwing Ferries")!.lines.find((l) => l.name === "Systems developer")!);
     expect(after.sources).toBe(1);
-    expect(after.ticked).toBe(false);
+    // D64 (rt-63): one clean source is ticked, while the key still changes because sources dropped from 2 to 1.
+    expect(after.ticked).toBe(true);
     expect(after.key).not.toBe(before.key);
 
     // Answering with the old key must be refused as "changed" and leave suggestions waiting.
