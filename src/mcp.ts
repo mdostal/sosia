@@ -29,6 +29,7 @@ import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, mayBecomeKnown, namesOn, neighboursPrint, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
+import { statesFor } from "./state.ts";
 import { open, prove, QuestionError, status, statusWithin } from "./twin.ts";
 import { knownProblem, openTwinOrSay } from "./twin-problem.ts";
 import { ChangeSchema, suggest, type NewSuggestion } from "./record.ts";
@@ -230,7 +231,8 @@ function hardlyShownFor(home: string, gate: Gate): ReturnType<typeof asText> {
       side = sideLimit(db, choices, pass.side);
     }
     const clients = unnamedClients(db, choices);
-    const out = asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
+    const states = statesFor(db);
+    const out = asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices, states), states, ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
     pass.done?.();
     return out;
   } finally {

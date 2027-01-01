@@ -6,7 +6,7 @@
 // stay it names. docs/ARCHITECTURE.md, "Where a skill was used, as spans".
 import type { DatabaseSync } from "node:sqlite";
 
-import { reader } from "./career-cards.ts";
+import { sourceKeyOf } from "./distinct-sources.ts";
 import { type FactDates, readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, datesOfRow, severalEmployers } from "./graph/index.ts";
 import { checkedDate } from "./graph/life.ts";
@@ -248,7 +248,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   const nodeStates = snapshot.nodeStates;
   const holds = snapshot.holds;
   const isHeld = (source: string): boolean => holds(source) !== null;
-  const identityOf = reader().identityOf;
+  const sourceKey = sourceKeyOf(db);
   const several = severalEmployers(db);
   const names = new Map<number, string>();
   const row = (id: number): NodeRow | undefined => byId.get(id);
@@ -809,7 +809,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         }
       }
       const d = drawn(stay, group.far);
-      const t = toldClaims(db, stay.lines, identityOf);
+      const t = toldClaims(stay.lines, sourceKey);
       waiting.push({
         skill,
         from: d.from,
@@ -850,7 +850,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       const said = edges.length === 1
         ? (snapshot.edgeEvidence.get(edges[0]!.id) ?? emptyEvidence)
         : edges.flatMap((edge) => snapshot.edgeEvidence.get(edge.id) ?? emptyEvidence);
-      const t = told(db, said, identityOf);
+      const t = told(said, sourceKey);
       (draw === "none" ? undrawn : spans).push({
         skill: skill.id,
         from: time.from,
@@ -916,7 +916,7 @@ const linkRank = (source: string | null): number => {
 };
 
 /** How many distinct sources say it, and where it is best read: a paper with its line, then any paper, then the rest. */
-function told(db: DatabaseSync, said: readonly StandingEdgeEvidence[], identityOf: (db: DatabaseSync, source: string) => string): Pick<Span, "sources" | "paper"> {
+function told(said: readonly StandingEdgeEvidence[], sourceKey: (source: string, sourceKind?: string) => string): Pick<Span, "sources" | "paper"> {
   if (said.length === 0) return { sources: 0, paper: null };
   if (said.length === 1) {
     const one = said[0]!;
@@ -928,7 +928,7 @@ function told(db: DatabaseSync, said: readonly StandingEdgeEvidence[], identityO
   for (let i = 0; i < said.length; i += 1) {
     const one = said[i]!;
     if (INTERNAL_SOURCE.test(one.source)) continue;
-    identities.add(one.kind === "linkedin" ? "linkedin" : identityOf(db, one.source));
+    identities.add(sourceKey(one.source, one.kind));
     const linkStr = PAPER.test(one.source) ? one.source : `sosia:evidence/${one.id}`;
     const rank = linkRank(linkStr);
     if (rank < bestRank || (rank === bestRank && one.id < bestId)) { bestRank = rank; bestId = one.id; bestLink = linkStr; }
@@ -936,7 +936,7 @@ function told(db: DatabaseSync, said: readonly StandingEdgeEvidence[], identityO
   return { sources: identities.size, paper: bestLink };
 }
 
-function toldClaims(db: DatabaseSync, lines: readonly Claim[], identityOf: (db: DatabaseSync, source: string) => string): Pick<Span, "sources" | "paper"> {
+function toldClaims(lines: readonly Claim[], sourceKey: (source: string, sourceKind?: string) => string): Pick<Span, "sources" | "paper"> {
   if (lines.length === 1 && lines[0]!.sources.length === 1) {
     return { sources: 1, paper: lines[0]!.bestLink };
   }
@@ -951,7 +951,7 @@ function toldClaims(db: DatabaseSync, lines: readonly Claim[], identityOf: (db: 
     }
     const sources = line.sources;
     for (let j = 0; j < sources.length; j += 1) {
-      identities.add(identityOf(db, sources[j]!));
+      identities.add(sourceKey(sources[j]!));
     }
   }
   return { sources: identities.size, paper: bestLink };

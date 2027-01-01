@@ -90,15 +90,16 @@ describe("the same answers as before", () => {
   }, 60_000);
 
   it("makes the same career cards", () => {
+    // Card line keys include the distinct source count (rt-62), refreshing the key-dependent card digests below.
     const { cards } = read(few, (db) => careerCards(db, { limit: 100 }));
     expect([cards.length, cards.reduce((n, card) => n + card.lines.length, 0), digest(cards)]).toMatchInlineSnapshot(`
       [
         21,
         1061,
-        "a82ff43a13a8ca20",
+        "abe081bb1e13be89",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"d690ada4b6dc7422"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"3e074b39cb03d12a"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -138,29 +139,29 @@ describe("the same answers as before", () => {
       [
         [
           "Quarry Firm 18",
-          51,
+          50,
           2,
-          2,
-          "d36a600e26a4f01c",
+          3,
+          "4b56d24c5d461ceb",
         ],
         [
           "Quarry Firm 1",
-          43,
+          44,
+          2,
           3,
-          3,
-          "1f9979c449267671",
+          "0e03546462b1f71a",
         ],
         [
           "Quarry Firm 11",
           51,
           2,
           6,
-          "1ac5005ced1b5e36",
+          "7214c7e01c38c39f",
         ],
-        "ff928cd6eb0445b5",
+        "11ea952f8b669454",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"3dadcc0b69c70950"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"564fa8e05735d409"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {
@@ -235,17 +236,17 @@ describe("the same answers as before", () => {
         [
           "role",
           1,
+          true,
+        ],
+        [
+          "role",
+          1,
+          true,
+        ],
+        [
+          "role",
+          1,
           false,
-        ],
-        [
-          "role",
-          1,
-          true,
-        ],
-        [
-          "role",
-          1,
-          true,
         ],
       ]
     `);
@@ -260,8 +261,8 @@ describe("the same answers as before", () => {
         ],
         [
           "saved",
-          "conflict: A fact on file already says this, with these dates. Change the dates, or look at that fact first",
-          "conflict: A fact on file already says this, with these dates. Change the dates, or look at that fact first",
+          "changed: This line changed since it was shown. Look at it again",
+          "changed: This line changed since it was shown. Look at it again",
           "changed: This line changed since it was shown. Look at it again",
           "changed: This line changed since it was shown. Look at it again",
         ],

@@ -32,7 +32,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "trays-empty", "trays-full"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -292,6 +292,92 @@ if (scenario === "career-disputed") {
     passage: "Systems developer at Gullwing Ferries, 2010 to 2013.",
     place: "line 1",
   });
+}
+
+// "trays-empty": dated role + tied skill only; zero items in any tray (rt-05).
+if (scenario === "trays-empty") {
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const gullwing = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, at);
+  const role = upsertCareerNode({ kind: "role", name: "Systems developer", validFrom: "2014-01", validTo: "2018-06", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: role.id, toId: gullwing.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  const skill = upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, at);
+  const edge = linkCareerNodes({ fromId: role.id, toId: skill.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, at);
+  db.prepare(
+    `INSERT INTO episodes (source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at)
+     VALUES ('circleback', 'trays-empty-talk', '2016-05-10T10:00:00Z', 'Timetable review', '[{"name":"Marlo Quill"}]', 'Built timetable service on Ledgerline.', '{}', 'trays-empty-hash', '2026-06-01T09:00:00.000Z', '2026-06-01T09:00:00.000Z')`,
+  ).run();
+  addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: "episode:circleback:trays-empty-talk", passage: "Built timetable service on Ledgerline." }, at);
+  db.close();
+}
+
+// "trays-full": all 4 trays populated (11 undated work + undrawn ties, 1 repo-only project, undated moment, 20 untied with dated cert) (rt-05).
+if (scenario === "trays-full") {
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Marlo Quill"]));
+  initDb.close();
+  const lines = [
+    "Marlo Quill - Workshop Record",
+    "Lead developer at Larkspur Maps (2016-01 to 2020-06): built mapping tool on Orderbase.",
+    "Systems developer at Gullwing Ferries and Moorhen Press (2009 to 2012).",
+    "Harbour workshop lead at Gullwing Ferries: used Ledgerline and eight harbour tools.",
+    "Harbour safety certificate earned in 2014.",
+    "Workshop craft notes: Brazing and copper work.",
+  ];
+  const paper = addDocument(home, { name: "marlo-workshop.txt", text: lines.join("\n") });
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const larkspur = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", confirmationState: "owner_confirmed" }, at);
+  const gullwing = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, at);
+  const moorhen = upsertCareerNode({ kind: "employer", name: "Moorhen Press", confirmationState: "owner_confirmed" }, at);
+
+  const drawnRole = upsertCareerNode({ kind: "role", name: "Lead developer", validFrom: "2016-01", validTo: "2020-06", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: drawnRole.id, toId: larkspur.id, relation: "role_at" }, at);
+  const orderbase = upsertCareerNode({ kind: "skill", name: "Orderbase", confirmationState: "owner_confirmed" }, at);
+  const eOrder = linkCareerNodes({ fromId: drawnRole.id, toId: orderbase.id, relation: "uses_skill" }, at);
+  addCareerEvidence({ edgeId: eOrder.id }, { sourceKind: "document", source: `${paper.link}#line=2`, passage: lines[1]! }, at);
+  sayYes(db, drawnRole.id, { now: "2026-06-01T10:00:00.000Z" });
+  sayYes(db, orderbase.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  const twoEmpRole = upsertCareerNode({ kind: "role", name: "Systems developer", attributes: { start: "Apr 2009", end: "Feb 2012" }, confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: twoEmpRole.id, toId: gullwing.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: twoEmpRole.id, toId: moorhen.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: twoEmpRole.id }, { sourceKind: "document", source: `${paper.link}#line=3`, passage: lines[2]! }, at);
+
+  const undatedRole = upsertCareerNode({ kind: "role", name: "Harbour workshop lead", validFrom: null, validTo: null }, at);
+  linkCareerNodes({ fromId: undatedRole.id, toId: gullwing.id, relation: "role_at" }, at);
+  addCareerEvidence({ nodeId: undatedRole.id }, { sourceKind: "document", source: `${paper.link}#line=4`, passage: lines[3]! }, at);
+  const ledger = upsertCareerNode({ kind: "skill", name: "Ledgerline" }, at);
+  const eLedger = linkCareerNodes({ fromId: gullwing.id, toId: ledger.id, relation: "uses_skill" }, at);
+  addCareerEvidence({ edgeId: eLedger.id }, { sourceKind: "document", source: `${paper.link}#line=4`, passage: lines[3]! }, at);
+  for (const tool of ["Valve gauge", "Hull sealer", "Dock tally", "Rope splice", "Bilge pump", "Keel brace", "Oar lock", "Rigging pin"]) {
+    const s = upsertCareerNode({ kind: "skill", name: tool }, at);
+    const e = linkCareerNodes({ fromId: undatedRole.id, toId: s.id, relation: "uses_skill" }, at);
+    addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${paper.link}#line=4`, passage: lines[3]! }, at);
+  }
+
+  const repoProj = upsertCareerNode({ kind: "project", name: "Tide table", validFrom: "2021-01", validTo: "2022-06" }, at);
+  addCareerEvidence({ nodeId: repoProj.id }, { sourceKind: "repo", source: "sosia:commit/abc1234", passage: "Commit log for Tide table." }, at);
+
+  const cert = upsertCareerNode({ kind: "certification", name: "Harbour safety", validFrom: "2014", validTo: null }, at);
+  addCareerEvidence({ nodeId: cert.id }, { sourceKind: "document", source: `${paper.link}#line=5`, passage: lines[4]! }, at);
+
+  const UNTIED_SKILLS = [
+    "Brazing", "Copper rivet", "Tin solder", "Oak steaming", "Caulking", "Pitch melting",
+    "Canvas sewing", "Grommet press", "Block carving", "Spar planing", "Varnish coat", "Lead casting",
+    "Brass turning", "Hemp whipping", "Sail lofting", "Compass swing", "Chart plotting", "Signal flags", "Anchor forge",
+  ];
+  for (const name of UNTIED_SKILLS) {
+    const s = upsertCareerNode({ kind: "skill", name }, at);
+    addCareerEvidence({ nodeId: s.id }, { sourceKind: "document", source: `${paper.link}#line=6`, passage: lines[5]! }, at);
+  }
+
+  upsertCareerNode({ kind: "skill", name: "Riveting" }, at);
+  const waitingTie = TieSchema.parse({ do: "tie", kind: "skill", name: "Riveting", to: { kind: "role", name: "Lead developer", employer: "Larkspur Maps", from: "2016-01" } });
+  db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, '[]', ?, '2026-07-01T10:00:00.000Z')")
+    .run(`${paper.link}#line=2`, JSON.stringify(waitingTie), lines[1]!, `${paper.link}#line=2 ${tieKey(waitingTie)}`);
+  db.close();
 }
 
 // "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.

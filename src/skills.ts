@@ -8,7 +8,7 @@ import { proveNode } from "./twin.ts";
 import { evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
 import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
-import { edgesShown } from "./state.ts";
+import { edgesShown, statesFor } from "./state.ts";
 import { openTwinOrSay } from "./twin-problem.ts";
 import { openNeighbours, type Neighbour } from "./neighbours.ts";
 import { lifeOf } from "./graph/life.ts";
@@ -63,14 +63,14 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
   };
   const aside = evidenceSetAside(db);
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
-  const holds = evidenceHolds(db), shows = edgesShown(db, "neighbour", visible);
+  const holds = evidenceHolds(db), states = statesFor(db), shows = edgesShown(db, "neighbour", visible, states);
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
     if (!visible(link)) continue;
     const raw = proveNode(db, node.name, node, { mentions: false });
     // A denied skill is absent, never a claim a learner should keep.
     if (raw.answer === "denied by the owner" || raw.answer === "withdrawn" || raw.answer === "unknown") continue;
-    const proof = proveFor(db, raw, limit).answer!;
+    const proof = proveFor(db, raw, limit, "", states).answer!;
     // Sources disagree: it is said as twin_prove says it, and nobody's yes stands beside it.
     const disputed = proof.answer === "disputed";
     const detail = getCareerNodeDetail(node.id, { db })!;
@@ -78,6 +78,9 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
     const said = [...detail.evidence, ...detail.versions.flatMap(v => v.evidence)];
     for (const edge of detail.edges) {
       if (!shows(edge.id) || !USED.has(edge.relation)) continue;
+      const edgeState = states({ edgeId: edge.id }).state;
+      // Only an edge with the owner's yes or from GigRadar sets how (e.g. "job") or co-use (rt-53).
+      if (edgeState !== "yes" && edgeState !== "gigradar") continue;
       said.push(...edge.evidence);
       const kindHow: Record<string, string> = { role: "job", employer: "job", project: "project", coursework: "course", education: "course", certification: "certificate" };
       if (kindHow[edge.other.kind]) how.add(kindHow[edge.other.kind]!);

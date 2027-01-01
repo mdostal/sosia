@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fewer skills may be marked "Strong" now: close versions of the same resume, a web page and its saved download, and parts of a LinkedIn export now count as one source everywhere (cards, map, timeline spans, and "hardly shown") instead of making one piece of writing look like several sources; nothing already accepted or confirmed is withdrawn.
+
 ## 0.14.0: what you worked with
 
 Breaking: your twin's format changes on first start (with a snapshot of the older file kept beside it), so an older running copy of Sosia or an older `sosia mcp` stops answering until you update it, or go back. Updaters hold this release until you say yes.
