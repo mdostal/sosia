@@ -6,8 +6,10 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { answerQuestion, conflictsOf } from "../card-questions.ts";
 import { answerCard, careerCards } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
+import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
 import { SEEN_FILE } from "../intake.ts";
 import { loadFolders } from "../load.ts";
@@ -21,7 +23,8 @@ import {
 } from "../material/linkedin.ts";
 import { ReadError } from "../material/read.ts";
 import { OTHER_PEOPLE_LINKEDIN_PARTS, ownDocumentText } from "../material/text-identity.ts";
-import { accept, addDocument, listSuggestions, refuse, suggest, type Change } from "../record.ts";
+import { accept, addDocument, addTranscript, holdRecording, listSuggestions, refuse, suggest, write, type Change } from "../record.ts";
+import { statesFor } from "../state.ts";
 import {
   factIdentities,
   factMatches,
@@ -39,8 +42,8 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const NOW = "2026-07-01T10:00:00.000Z";
 
-function twin(): string {
-  const home = path.join(root, "twin");
+function twin(suffix = "twin"): string {
+  const home = path.join(root, suffix);
   makeDemo({ home, mode: "own" });
   return home;
 }
@@ -611,5 +614,503 @@ describe("rt-68: card matching and glued-title rule", () => {
     const report = await loadFolders(home, { folders: [folder], now: NOW });
     expect(report.cameIn).toEqual([]);
     expect(report.leftOut).toEqual([{ name: "Projects.csv", kind: "linkedin", why: LINKEDIN_UNKNOWN_HEADERS }]);
+  });
+});
+
+describe("rt-68 review regressions", () => {
+  it("1. resolves ties targeting confirmed glued roles cleanly via answerCard and offers which_stay for two confirmed glued stays", () => {
+    // 1a: single confirmed glued role WITHOUT role_at edge or employer node on file
+    const home = twin("tie-1a");
+    const oldDoc = addDocument(home, { name: "export-old.zip", text: `LinkedIn export: Positions.csv\n${POSITIONS_CSV}` }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${oldDoc.link}#line=3`,
+        change: { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2009-04", to: "2012-08" },
+        passage: GULLWING_ROW,
+      },
+      { now: NOW },
+    );
+    const [oldSug] = readDb(home, (db) => listSuggestions(db, "waiting"));
+    const [accepted] = accept(home, [oldSug!.id], { now: NOW });
+    const gluedRoleId = Number(accepted!.link.slice("sosia:fact/".length));
+
+    const tieDoc = addDocument(home, { name: "cv.txt", text: "Used TypeScript as Systems developer at Gullwing Ferries." }, { now: NOW });
+    expect(
+      suggest(
+        home,
+        {
+          source: `${tieDoc.link}#line=1`,
+          change: {
+            do: "tie",
+            kind: "skill",
+            name: "TypeScript",
+            to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+          },
+          passage: "Used TypeScript as Systems developer at Gullwing Ferries.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+
+    const { cards } = readDb(home, (db) => careerCards(db, { limit: 20 }));
+    const gullwing = cards.find((c) => c.employer === "Gullwing Ferries");
+    expect(gullwing).toBeDefined();
+    const roleLines = gullwing!.lines.filter((l) => l.kind === "role");
+    expect(roleLines).toHaveLength(1);
+    expect(roleLines[0]!.fact).toMatchObject({ id: gluedRoleId, name: "Systems developer at Gullwing Ferries", confirmed: true });
+
+    const tieLine = gullwing!.lines.find((l) => l.kind === "tie" && l.name === "TypeScript");
+    expect(tieLine).toBeDefined();
+    expect(tieLine!.unplaced).toBe(false);
+    expect(tieLine!.under).toBe(roleLines[0]!.key);
+    expect(tieLine!.needs).toBeUndefined();
+
+    const ans = answerCard(home, { lines: [{ key: tieLine!.key, yes: true }] }, { now: NOW });
+    expect(ans.lines[0]).toMatchObject({ key: tieLine!.key, state: "saved" });
+    const rolesAfter = readDb(
+      home,
+      (db) => db.prepare("SELECT id, name FROM career_nodes WHERE kind = 'role' AND name LIKE '%Systems developer%'").all() as Array<{ id: number; name: string }>,
+    );
+    expect(rolesAfter).toEqual([{ id: gluedRoleId, name: "Systems developer at Gullwing Ferries" }]);
+    const edgesAfter = readDb(
+      home,
+      (db) =>
+        db
+          .prepare(
+            `SELECT e.from_id, e.to_id, e.relation
+             FROM career_edges e
+             JOIN career_nodes s ON s.id = e.to_id
+             WHERE e.from_id = ? AND s.name = 'TypeScript' AND e.invalidated_at IS NULL`,
+          )
+          .all(gluedRoleId) as Array<{ from_id: number; to_id: number; relation: string }>,
+    );
+    expect(edgesAfter).toHaveLength(1);
+
+    // 1b: single confirmed glued role WITH employer node and role_at edge
+    const homeWithEdge = twin("tie-1b");
+    const gluedWithEdgeId = write(homeWithEdge, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, on);
+      const role = upsertCareerNode(
+        { kind: "role", name: "Systems developer at Gullwing Ferries", validFrom: "2009-04", validTo: "2012-08", confirmationState: "owner_confirmed" },
+        on,
+      );
+      linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      return role.id;
+    });
+    const edgeTieDoc = addDocument(homeWithEdge, { name: "cv.txt", text: "Used Ledgerline as Systems developer at Gullwing Ferries." }, { now: NOW });
+    suggest(
+      homeWithEdge,
+      {
+        source: `${edgeTieDoc.link}#line=1`,
+        change: {
+          do: "tie",
+          kind: "skill",
+          name: "Ledgerline",
+          to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+        },
+        passage: "Used Ledgerline as Systems developer at Gullwing Ferries.",
+      },
+      { now: NOW },
+    );
+    const cardWithEdge = readDb(homeWithEdge, (db) => careerCards(db, { limit: 20 })).cards.find((c) => c.employer === "Gullwing Ferries")!;
+    const tieWithEdge = cardWithEdge.lines.find((l) => l.kind === "tie" && l.name === "Ledgerline")!;
+    expect(tieWithEdge.unplaced).toBe(false);
+    expect(tieWithEdge.needs).toBeUndefined();
+    const roleContextLine = cardWithEdge.lines.find((l) => l.key === tieWithEdge.under)!;
+    expect(roleContextLine.fact?.id).toBe(gluedWithEdgeId);
+    expect(answerCard(homeWithEdge, { lines: [{ key: tieWithEdge.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    // 1c: TWO confirmed glued stays on file + undated waiting tie -> unplaced + which_stay question
+    const homeTwo = twin("tie-1c");
+    const [stay1Id, stay2Id] = write(homeTwo, (db) => {
+      const on = { db, now: NOW };
+      const s1 = upsertCareerNode(
+        { kind: "role", identityKey: "glued-stay-1", name: "Systems developer at Gullwing Ferries", validFrom: "2009-04", validTo: "2012-08", confirmationState: "owner_confirmed" },
+        on,
+      );
+      const s2 = upsertCareerNode(
+        { kind: "role", identityKey: "glued-stay-2", name: "Systems developer at Gullwing Ferries", validFrom: "2018-01", validTo: "2020-06", confirmationState: "owner_confirmed" },
+        on,
+      );
+      return [s1.id, s2.id] as const;
+    });
+    expect(stay1Id).not.toBe(stay2Id);
+    const twoDoc = addDocument(homeTwo, { name: "cv.txt", text: "Used TypeScript as Systems developer at Gullwing Ferries." }, { now: NOW });
+    suggest(
+      homeTwo,
+      {
+        source: `${twoDoc.link}#line=1`,
+        change: {
+          do: "tie",
+          kind: "skill",
+          name: "TypeScript",
+          to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+        },
+        passage: "Used TypeScript as Systems developer at Gullwing Ferries.",
+      },
+      { now: NOW },
+    );
+    const twoCard = readDb(homeTwo, (db) => careerCards(db, { limit: 20 })).cards.find((c) => c.employer === "Gullwing Ferries")!;
+    // Must not synthesize a fake missing role line.
+    expect(twoCard.lines.filter((l) => l.kind === "role" && l.fact === null)).toEqual([]);
+    const twoTie = twoCard.lines.find((l) => l.kind === "tie" && l.name === "TypeScript")!;
+    expect(twoTie.unplaced).toBe(true);
+    expect(twoTie.needs).toBeUndefined();
+
+    const qs = readDb(homeTwo, (db) => conflictsOf(db, twoTie));
+    expect(qs).toHaveLength(1);
+    expect(qs[0]!.kind).toBe("which_stay");
+    expect(qs[0]!.choices.map((c) => c.choice)).toEqual([`node:${stay1Id}`, `node:${stay2Id}`]);
+
+    const answered = answerQuestion(homeTwo, { print: qs[0]!.print, question: qs[0]!.question, choice: `node:${stay1Id}` }, { now: NOW });
+    expect(answered.state).toBe("answered");
+    expect(readDb(homeTwo, (db) => listSuggestions(db, "waiting"))).toEqual([]);
+  });
+
+  it("2. keeps two touching stays separate in mergeRoleStays when Stay 1 is a confirmed glued role", () => {
+    const home = twin();
+    const oldDoc = addDocument(home, { name: "export-old.zip", text: `LinkedIn export: Positions.csv\n${POSITIONS_CSV}` }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${oldDoc.link}#line=3`,
+        change: { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2009-04", to: "2012-08" },
+        passage: GULLWING_ROW,
+      },
+      { now: NOW },
+    );
+    const [oldSug] = readDb(home, (db) => listSuggestions(db, "waiting"));
+    const [accepted] = accept(home, [oldSug!.id], { now: NOW });
+    const stay1Id = Number(accepted!.link.slice("sosia:fact/".length));
+
+    const resume = addDocument(
+      home,
+      {
+        name: "resume.txt",
+        text: "Stay 1: Systems developer at Gullwing Ferries (2009-04 to 2012-08).\nStay 2: Systems developer at Gullwing Ferries (2012-09 to 2015-01).",
+      },
+      { now: NOW },
+    );
+    expect(
+      suggest(
+        home,
+        {
+          source: `${resume.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04", to: "2012-08" },
+          passage: "Stay 1: Systems developer at Gullwing Ferries (2009-04 to 2012-08).",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${resume.link}#line=2`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2012-09", to: "2015-01" },
+          passage: "Stay 2: Systems developer at Gullwing Ferries (2012-09 to 2015-01).",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+
+    const gullwing = readDb(home, (db) => careerCards(db, { limit: 20 })).cards.find((c) => c.employer === "Gullwing Ferries");
+    expect(gullwing).toBeDefined();
+    const roleLines = gullwing!.lines.filter((l) => l.kind === "role");
+    expect(roleLines).toHaveLength(2);
+    const stay1 = roleLines.find((l) => l.fact?.id === stay1Id);
+    const stay2 = roleLines.find((l) => l.fact === null);
+    expect(stay1).toBeDefined();
+    expect(stay2).toBeDefined();
+    expect(stay1!.from.map((d) => d.at)).toEqual(["2009-04"]);
+    expect(stay1!.to.map((d) => d.at)).toEqual(["2012-08"]);
+    expect(stay1!.ids).toHaveLength(1);
+    expect(stay2!.from.map((d) => d.at)).toEqual(["2012-09"]);
+    expect(stay2!.to.map((d) => d.at)).toEqual(["2015-01"]);
+    expect(stay2!.ids).toHaveLength(1);
+  });
+
+  it("3. never attaches or leaks held glued or held split roles on file onto unheld waiting lines", () => {
+    // Direction A: held glued role on file + unheld waiting split role
+    const homeA = twin("hold-a");
+    const talkA = addTranscript(
+      homeA,
+      { name: "private-call-a.txt", text: "Marlo Quill: I was Systems developer at Gullwing Ferries from 2009-04-17 to 2012-08-29.\nAda Orr: Noted.", date: "2026-01-02" },
+      { now: NOW },
+    ) as { link: string };
+    const recAId = Number(talkA.link.split("/")[1]);
+    const heldGluedId = write(homeA, (db) => {
+      const on = { db, now: NOW };
+      const role = upsertCareerNode(
+        { kind: "role", name: "Systems developer at Gullwing Ferries", validFrom: "2009-04-17", validTo: "2012-08-29", confirmationState: "proposed" },
+        on,
+      );
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${talkA.link}#turn=0`, passage: "Systems developer at Gullwing Ferries 2009-04-17 to 2012-08-29" }, on);
+      return role.id;
+    });
+    holdRecording(homeA, recAId);
+    expect(readDb(homeA, (db) => statesFor(db)({ nodeId: heldGluedId }).state)).toBe("held");
+
+    const openDocA = addDocument(homeA, { name: "cv.txt", text: "Gullwing Ferries — Systems developer (2009)." }, { now: NOW });
+    suggest(
+      homeA,
+      {
+        source: `${openDocA.link}#line=1`,
+        change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009" },
+        passage: "Gullwing Ferries — Systems developer (2009).",
+      },
+      { now: NOW },
+    );
+
+    const cardsA = readDb(homeA, (db) => careerCards(db, { limit: 20 })).cards;
+    const gullwingA = cardsA.find((c) => c.employer === "Gullwing Ferries")!;
+    const roleLineA = gullwingA.lines.find((l) => l.kind === "role")!;
+    expect(roleLineA.fact).toBeNull();
+    expect(roleLineA.name).toBe("Systems developer");
+    const serializedA = JSON.stringify(cardsA);
+    expect(serializedA).not.toContain("2009-04-17");
+    expect(serializedA).not.toContain("2012-08-29");
+    expect(serializedA).not.toContain("Systems developer at Gullwing Ferries");
+    expect(serializedA).not.toContain(talkA.link);
+
+    // Accepting the unheld role line must succeed without being blocked by the held glued role on file.
+    expect(answerCard(homeA, { lines: [{ key: roleLineA.key, yes: true }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    // Direction B: held split role on file + unheld waiting glued role
+    const homeB = twin("hold-b");
+    const talkB = addTranscript(
+      homeB,
+      { name: "private-call-b.txt", text: "Marlo Quill: I was Systems developer at Secret Harbour Ltd on 2011-05-19.\nAda Orr: Noted.", date: "2026-01-03" },
+      { now: NOW },
+    ) as { link: string };
+    const recBId = Number(talkB.link.split("/")[1]);
+    const heldSplitId = write(homeB, (db) => {
+      const on = { db, now: NOW };
+      const emp = upsertCareerNode({ kind: "employer", name: "Secret Harbour Ltd", confirmationState: "proposed" }, on);
+      addCareerEvidence({ nodeId: emp.id }, { sourceKind: "document", source: `${talkB.link}#turn=0`, passage: "Secret Harbour Ltd" }, on);
+      const role = upsertCareerNode(
+        { kind: "role", name: "Systems developer", validFrom: "2011-05-19", confirmationState: "proposed" },
+        on,
+      );
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${talkB.link}#turn=0`, passage: "Systems developer at Secret Harbour Ltd 2011-05-19" }, on);
+      linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at", confirmationState: "proposed" }, on);
+      return role.id;
+    });
+    holdRecording(homeB, recBId);
+    expect(readDb(homeB, (db) => statesFor(db)({ nodeId: heldSplitId }).state)).toBe("held");
+
+    const openDocB = addDocument(homeB, { name: "old-export.txt", text: "Systems developer at Secret Harbour Ltd (2011)." }, { now: NOW });
+    suggest(
+      homeB,
+      {
+        source: `${openDocB.link}#line=1`,
+        change: { do: "fact", kind: "role", name: "Systems developer at Secret Harbour Ltd", from: "2011" },
+        passage: "Systems developer at Secret Harbour Ltd (2011).",
+      },
+      { now: NOW },
+    );
+
+    const cardsB = readDb(homeB, (db) => careerCards(db, { limit: 20 })).cards;
+    // Must stay on "No employer named" (not moved onto a held Secret Harbour Ltd card) and must not attach held fact/dates.
+    expect(cardsB.find((c) => c.employer === "Secret Harbour Ltd")).toBeUndefined();
+    const noneB = cardsB.find((c) => c.of === "none")!;
+    const gluedLineB = noneB.lines.find((l) => l.name === "Systems developer at Secret Harbour Ltd")!;
+    expect(gluedLineB).toBeDefined();
+    expect(gluedLineB.fact).toBeNull();
+    expect(JSON.stringify(cardsB)).not.toContain("2011-05-19");
+    expect(JSON.stringify(cardsB)).not.toContain(talkB.link);
+  });
+
+  it("4. pickStayTitle prefers the split title over a raw glued 'Title at Employer' name when merging a waiting stay", () => {
+    const home = twin();
+    // LinkedIn v2 waiting glued + LinkedIn v3 waiting split (1 distinct source: linkedin)
+    const oldDoc = addDocument(home, { name: "export-old.zip", text: `LinkedIn export: Positions.csv\n${POSITIONS_CSV}` }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${oldDoc.link}#line=3`,
+        change: { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2009-04", to: "2012-08" },
+        passage: GULLWING_ROW,
+      },
+      { now: NOW },
+    );
+    addLinkedIn(home, { name: "export-v3.zip", bytes: makeZip({ "Positions.csv": POSITIONS_CSV }) }, { now: NOW });
+
+    // Resume waiting "Sr. Systems developer" (1 distinct source: resume, same dates)
+    const resume = addDocument(home, { name: "resume.txt", text: "Sr. Systems developer, Gullwing Ferries, Apr 2009 to Aug 2012." }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${resume.link}#line=1`,
+        change: { do: "fact", kind: "role", name: "Sr. Systems developer", employer: "Gullwing Ferries", from: "2009-04", to: "2012-08" },
+        passage: "Sr. Systems developer, Gullwing Ferries, Apr 2009 to Aug 2012.",
+      },
+      { now: NOW },
+    );
+
+    const gullwing = readDb(home, (db) => careerCards(db, { limit: 20 })).cards.find((c) => c.employer === "Gullwing Ferries")!;
+    const roleLines = gullwing.lines.filter((l) => l.kind === "role");
+    expect(roleLines).toHaveLength(1);
+    expect(roleLines[0]!.name).toBe("Sr. Systems developer");
+  });
+
+  it("5. card-line refusal of a glued role covers a later split role with omitted or shifted dates (and vice versa), without blocking another stay", () => {
+    const home = twin();
+    const oldDoc = addDocument(home, { name: "export-old.zip", text: `LinkedIn export: Positions.csv\n${POSITIONS_CSV}` }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${oldDoc.link}#line=3`,
+        change: { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2009-04", to: "2012-08" },
+        passage: GULLWING_ROW,
+      },
+      { now: NOW },
+    );
+    const noneCard = readDb(home, (db) => careerCards(db, { limit: 20 })).cards.find((c) => c.of === "none")!;
+    const gluedLine = noneCard.lines.find((l) => l.name === "Systems developer at Gullwing Ferries")!;
+    expect(answerCard(home, { lines: [{ key: gluedLine.key, yes: false }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    // Later split role with omitted dates -> covered ("seen")
+    const cv1 = addDocument(home, { name: "cv1.txt", text: "Systems developer at Gullwing Ferries." }, { now: NOW });
+    expect(
+      suggest(
+        home,
+        {
+          source: `${cv1.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+          passage: "Systems developer at Gullwing Ferries.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("seen");
+
+    // Later split role with shifted overlapping start -> covered ("seen")
+    const cv2 = addDocument(home, { name: "cv2.txt", text: "Systems developer at Gullwing Ferries (2010-01 to 2012-08)." }, { now: NOW });
+    expect(
+      suggest(
+        home,
+        {
+          source: `${cv2.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2010-01", to: "2012-08" },
+          passage: "Systems developer at Gullwing Ferries (2010-01 to 2012-08).",
+        },
+        { now: NOW },
+      ),
+    ).toBe("seen");
+
+    // Separate later stay (2018-01..2020-06) -> NOT blocked ("added")
+    const cv3 = addDocument(home, { name: "cv3.txt", text: "Systems developer at Gullwing Ferries (2018-01 to 2020-06)." }, { now: NOW });
+    expect(
+      suggest(
+        home,
+        {
+          source: `${cv3.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2018-01", to: "2020-06" },
+          passage: "Systems developer at Gullwing Ferries (2018-01 to 2020-06).",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+
+    // Reverse direction: refuse split role via answerCard -> later glued role with omitted or shifted dates is "seen"
+    const cv4 = addDocument(home, { name: "cv4.txt", text: "Harbour planner at Gullwing Ferries (2013-01 to 2015-06)." }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${cv4.link}#line=1`,
+        change: { do: "fact", kind: "role", name: "Harbour planner", employer: "Gullwing Ferries", from: "2013-01", to: "2015-06" },
+        passage: "Harbour planner at Gullwing Ferries (2013-01 to 2015-06).",
+      },
+      { now: NOW },
+    );
+    const gullwingCard = readDb(home, (db) => careerCards(db, { limit: 20 })).cards.find((c) => c.employer === "Gullwing Ferries")!;
+    const plannerLine = gullwingCard.lines.find((l) => l.name === "Harbour planner")!;
+    expect(answerCard(home, { lines: [{ key: plannerLine.key, yes: false }] }, { now: NOW }).lines[0]!.state).toBe("saved");
+
+    const cv5 = addDocument(home, { name: "cv5.txt", text: "Harbour planner at Gullwing Ferries." }, { now: NOW });
+    expect(
+      suggest(
+        home,
+        {
+          source: `${cv5.link}#line=1`,
+          change: { do: "fact", kind: "role", name: "Harbour planner at Gullwing Ferries" },
+          passage: "Harbour planner at Gullwing Ferries.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("seen");
+    expect(
+      suggest(
+        home,
+        {
+          source: `${cv5.link}#line=2`,
+          change: { do: "fact", kind: "role", name: "Harbour planner at Gullwing Ferries", from: "2014-01", to: "2015-06" },
+          passage: "Harbour planner at Gullwing Ferries (2014-01 to 2015-06).",
+        },
+        { now: NOW },
+      ),
+    ).toBe("seen");
+  });
+
+  it("6. maps filed roles' employer through foldedEmployers in scopedEmployers", () => {
+    const home = twin();
+    const doc1 = addDocument(home, { name: "doc1.txt", text: "Systems developer at Gullwing Ferry Co (2009-04 to 2012-08)." }, { now: NOW });
+    const doc2 = addDocument(home, { name: "doc2.txt", text: "Gullwing Ferries is a coastal ferry operator." }, { now: NOW });
+    // Put two filed employer nodes on file (Gullwing Ferries first so it is the cluster primary, and Gullwing Ferry Co second with a filed role).
+    write(home, (db) => {
+      const on = { db, now: NOW };
+      const empPrimary = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "proposed" }, on);
+      addCareerEvidence({ nodeId: empPrimary.id }, { sourceKind: "document", source: `${doc2.link}#line=1`, passage: "Gullwing Ferries" }, on);
+      const empSecondary = upsertCareerNode({ kind: "employer", name: "Gullwing Ferry Co", confirmationState: "proposed" }, on);
+      addCareerEvidence({ nodeId: empSecondary.id }, { sourceKind: "document", source: `${doc1.link}#line=1`, passage: "Gullwing Ferry Co" }, on);
+      const role = upsertCareerNode(
+        { kind: "role", name: "Systems developer", validFrom: "2009-04", validTo: "2012-08", confirmationState: "owner_confirmed" },
+        on,
+      );
+      linkCareerNodes({ fromId: role.id, toId: empSecondary.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+    });
+
+    // Add a waiting project at Gullwing Ferries so the two filed employer nodes form a live employer_spelling cluster.
+    const projDoc = addDocument(home, { name: "proj.txt", text: "Built Ferry timetable at Gullwing Ferries." }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${projDoc.link}#line=1`,
+        change: { do: "fact", kind: "project", name: "Ferry timetable", employer: "Gullwing Ferries" },
+        passage: "Built Ferry timetable at Gullwing Ferries.",
+      },
+      { now: NOW },
+    );
+
+    // Waiting glued role naming the primary spelling ("Gullwing Ferries"), while the filed role sits on the secondary employer node ("Gullwing Ferry Co").
+    const gluedDoc = addDocument(home, { name: "export-old.zip", text: `LinkedIn export: Positions.csv\n${POSITIONS_CSV}` }, { now: NOW });
+    suggest(
+      home,
+      {
+        source: `${gluedDoc.link}#line=3`,
+        change: { do: "fact", kind: "role", name: "Systems developer at Gullwing Ferries", from: "2009-04", to: "2012-08" },
+        passage: GULLWING_ROW,
+      },
+      { now: NOW },
+    );
+
+    // Fold the two filed employer nodes together via employer_spelling ("same" -> folds Gullwing Ferry Co onto Gullwing Ferries).
+    const beforeCards = readDb(home, (db) => careerCards(db, { limit: 20 })).cards;
+    const empLine = beforeCards.find((c) => c.employer === "Gullwing Ferries")!.lines.find((l) => l.kind === "employer")!;
+    const spellQ = readDb(home, (db) => conflictsOf(db, empLine)).find((q) => q.kind === "employer_spelling")!;
+    expect(spellQ).toBeDefined();
+    answerQuestion(home, { print: spellQ.print, question: spellQ.question, choice: spellQ.choices[0]!.choice }, { now: NOW });
+
+    // After folding, scopedEmployers maps the filed role from Gullwing Ferry Co through foldedEmployers onto Gullwing Ferries,
+    // so the waiting glued role joins the Gullwing Ferries card rather than staying on "No employer named".
+    const afterCards = readDb(home, (db) => careerCards(db, { limit: 20 })).cards;
+    const noneAfter = afterCards.find((c) => c.of === "none");
+    expect(noneAfter?.lines.filter((l) => l.name.includes("Gullwing")) ?? []).toEqual([]);
+    const gullwingAfter = afterCards.find((c) => c.employer === "Gullwing Ferries")!;
+    const roleAfter = gullwingAfter.lines.find((l) => l.kind === "role")!;
+    expect(roleAfter).toBeDefined();
+    expect(roleAfter.fact).toMatchObject({ name: "Systems developer", confirmed: true });
   });
 });

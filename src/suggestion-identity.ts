@@ -49,7 +49,7 @@ export function splitGluedRole(name: string): { title: string; employer: string 
     const employer = trimmed.slice(lastAt + 2).trim();
     return title && employer ? { title, employer } : null;
 }
-function gluedRoleIdentity(change: Change, facts?: FactIdentities): Identity | null {
+export function gluedRoleIdentity(change: Change, facts?: FactIdentities): Identity | null {
     if (change.kind !== 'role' || (change.do === 'fact' && change.employer))
         return null;
     const parts = splitGluedRole(change.name);

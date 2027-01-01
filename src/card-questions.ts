@@ -859,6 +859,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
       const farEmpKey = firstTie.to.employer
         ? ctx.facts.employerKeys.get(careerNodeKey("employer", firstTie.to.employer)) ?? careerNodeKey("employer", firstTie.to.employer)
         : empKey;
+      const farEmpScopeKey = farKind === "role" ? canonicalEmployerScopeKey(firstTie.to.employer ?? (empNameKey || null), ctx) : "";
 
       const candidates: FactRow[] = [];
       for (const entries of ctx.facts.byId.values()) {
@@ -869,8 +870,29 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         const st = ctx.states({ nodeId: row.id }).state;
         if (st === "held" || st === "denied") continue;
         const rowKey = row.kind === "certification" ? certificateNameKey(row.name) : careerNodeKey(row.kind, row.name);
-        if (rowKey !== farKey) continue;
-        if (farEmpKey && SCOPED_FACT_KINDS.has(farKind) && !entries.some((e) => e.identity.employer === farEmpKey)) continue;
+        let directMatch = rowKey === farKey;
+        if (directMatch && farEmpKey && SCOPED_FACT_KINDS.has(farKind)) {
+          directMatch = entries.some((e) => e.identity.employer === farEmpKey);
+        }
+        let gluedMatch = false;
+        if (!directMatch && farKind === "role" && (farEmpKey || farEmpScopeKey)) {
+          const glued = splitGluedRole(row.name);
+          if (glued && careerNodeKey("role", glued.title) === farKey) {
+            const gluedRawEmp = careerNodeKey("employer", glued.employer);
+            const gluedEmpKey = ctx.facts.employerKeys.get(gluedRawEmp) ?? gluedRawEmp;
+            const empMatches =
+              (farEmpKey !== "" && gluedEmpKey === farEmpKey) ||
+              (farEmpScopeKey !== "" && canonicalEmployerScopeKey(glued.employer, ctx) === farEmpScopeKey);
+            const scopeMatches = entries.every(
+              (e) =>
+                e.identity.employer === null ||
+                e.identity.employer === gluedEmpKey ||
+                (farEmpKey !== "" && e.identity.employer === farEmpKey),
+            );
+            gluedMatch = empMatches && scopeMatches;
+          }
+        }
+        if (!directMatch && !gluedMatch) continue;
         if (firstTie.to.from) {
           const { from } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
           if (from && !startsMeet(from, firstTie.to.from)) continue;

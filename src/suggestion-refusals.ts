@@ -3,7 +3,7 @@ import { evidenceSetAside } from './held.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { careerNodeKey } from './graph/index.ts';
 import type { Change } from './record.ts';
-import { factIdentities, factMatches, firstDay, lastDay, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
+import { factIdentities, factMatches, firstDay, gluedRoleIdentity, lastDay, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
 import { certificateCovers, type CertificateIdentity } from './certificates.ts';
 import { endOnFile, relationOf, sameTie, type Tie, type TieEnd } from './ties.ts';
 type Refusal = {
@@ -181,11 +181,26 @@ export function refusedTie(tie: Tie, index: ReturnType<typeof refusalIndex>): bo
  * name and employer, unless its dates show another stay. It does not reach a fact the owner said
  * yes to: another one than the line was about, or that one after the no.
  */
+function sameLineIdentity(a: Change, b: Change, facts: FactIdentities): boolean {
+    const x = suggestionIdentity(a, facts), y = suggestionIdentity(b, facts);
+    if (x.kind !== y.kind)
+        return false;
+    if (x.key === y.key && x.employer === y.employer)
+        return true;
+    if (x.kind === 'role') {
+        const gx = gluedRoleIdentity(a, facts);
+        if (gx && y.employer && gx.key === y.key && gx.employer === y.employer)
+            return true;
+        const gy = gluedRoleIdentity(b, facts);
+        if (gy && x.employer && gy.key === x.key && gy.employer === x.employer)
+            return true;
+    }
+    return false;
+}
 function lineCovers(no: Refusal, line: LineRefusal, change: Change, facts: FactIdentities): boolean {
     if (change.do !== 'fact' && !(change.do === 'evidence' && change.stance === 'affirms'))
         return false;
-    const refused = suggestionIdentity(no.change, facts), asked = suggestionIdentity(change, facts);
-    if (refused.kind !== asked.kind || refused.key !== asked.key || refused.employer !== asked.employer)
+    if (!sameLineIdentity(no.change, change, facts))
         return false;
     const dates = change.do === 'fact' ? normalizedDates(change) as typeof change : {};
     if (change.kind === 'role' && anotherStay(line, dates))
