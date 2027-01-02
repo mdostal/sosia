@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+// Tries the npm package the way a stranger gets it (PANT-5042): packs it, then
+// runs it with npx from an empty folder, with an empty npm cache and home.
+// No GitHub Actions; nothing is published.
+//
+//   scripts/try-packed                  pack, then try it on this computer
+//   scripts/try-packed --container      pack, then try it in a clean node:24 container (podman or docker)
+//   scripts/try-packed --tgz <file>     only try a package that is already packed
+//
+// It checks three things, in order: `sosia demo` makes the made-up twin,
+// `sosia prove Terraform` answers "disputed", and `sosia mcp` lists its tools.
+// It ends with TRY-PACKED OK, or says which step failed and exits 1.
+// Installing the package's dependencies needs the npm registry.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({ options: { container: { type: "boolean" }, tgz: { type: "string" }, image: { type: "string", default: "docker.io/library/node:24-slim" } } });
+const fail = (message) => {
+  console.error(`try-packed: ${message}`);
+  process.exit(1);
+};
+const windows = process.platform === "win32";
+const npm = windows ? "npm.cmd" : "npm";
+const npx = windows ? "npx.cmd" : "npx";
+
+let tgz = values.tgz && path.resolve(values.tgz);
+if (!tgz) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-packed-"));
+  // npm pack runs prepack, which compiles dist/.
+  const packed = JSON.parse(execFileSync(npm, ["pack", "--json", "--pack-destination", out], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], shell: windows }))[0];
+  tgz = path.join(out, packed.filename);
+  console.log(`packed ${packed.filename} (${packed.entryCount} files, ${packed.size} bytes)`);
+}
+if (!fs.existsSync(tgz)) fail(`no package at ${tgz}`);
+
+if (values.container) {
+  const engine = ["podman", "docker"].find((cmd) => spawnSync(cmd, ["--version"], { stdio: "ignore" }).status === 0);
+  if (!engine) fail("--container needs podman or docker");
+  // Only the package and this script go in: no checkout, no node_modules, no cache.
+  const result = spawnSync(engine, ["run", "--rm", "-v", `${tgz}:/try/package.tgz:ro`, "-v", `${fileURLToPath(import.meta.url)}:/try/try-packed.mjs:ro`, values.image, "node", "/try/try-packed.mjs", "--tgz", "/try/package.tgz"], { stdio: "inherit" });
+  process.exit(result.status ?? 1);
+}
+
+// A stranger's computer: an empty folder, an empty home and an empty npm cache.
+const place = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-try-"));
+const env = { ...process.env, HOME: path.join(place, "home"), USERPROFILE: path.join(place, "home"), npm_config_cache: path.join(place, "npm-cache"), npm_config_update_notifier: "false", SOSIA_BROWSER: "none" };
+delete env.SOSIA_HOME;
+fs.mkdirSync(env.HOME);
+const work = path.join(place, "work");
+fs.mkdirSync(work);
+const twin = path.join(place, "twin");
+const sosia = (args) => [npx, ["--yes", "--package", tgz, "sosia", ...args]];
+console.log(`node ${process.version}, in ${work}`);
+
+function step(name, args, check) {
+  const [cmd, argv] = sosia(args);
+  const result = spawnSync(cmd, argv, { cwd: work, env, encoding: "utf8", shell: windows, timeout: 600_000 });
+  if (result.status !== 0) fail(`${name} failed (exit ${result.status}):\n${result.stdout}\n${result.stderr}`);
+  const problem = check(result.stdout);
+  if (problem) fail(`${name}: ${problem}\n${result.stdout}`);
+  console.log(`ok   ${name}`);
+  return result.stdout;
+}
+
+step("sosia demo", ["demo", "--home", twin], () => (fs.existsSync(path.join(twin, "twin.db")) ? null : "no twin.db was made"));
+step("sosia prove Terraform", ["prove", "Terraform", "--home", twin], (out) => {
+  const answer = JSON.parse(out).answer;
+  return answer === "disputed" ? null : `answered ${JSON.stringify(answer)}, not "disputed"`;
+});
+
+// sosia mcp speaks JSON-RPC on stdin and stdout, one message per line.
+const tools = await new Promise((resolve, reject) => {
+  const [cmd, argv] = sosia(["mcp", "--home", twin]);
+  const child = spawn(cmd, argv, { cwd: work, env, shell: windows, stdio: ["pipe", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  const timer = setTimeout(() => {
+    child.kill();
+    reject(new Error(`no tools list within 10 minutes\n${err}`));
+  }, 600_000);
+  const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  child.stderr.on("data", (chunk) => (err += chunk));
+  child.on("exit", (code) => reject(new Error(`sosia mcp ended (exit ${code}) before listing its tools\n${err}`)));
+  child.stdout.on("data", (chunk) => {
+    out += chunk;
+    let line;
+    while ((line = out.indexOf("\n")) >= 0) {
+      const message = JSON.parse(out.slice(0, line));
+      out = out.slice(line + 1);
+      if (message.id === 1) {
+        send({ method: "notifications/initialized" });
+        send({ id: 2, method: "tools/list" });
+      } else if (message.id === 2) {
+        clearTimeout(timer);
+        child.removeAllListeners("exit");
+        child.kill();
+        resolve(message.result?.tools ?? []);
+      }
+    }
+  });
+  send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "try-packed", version: "1" } } });
+}).catch((error) => fail(`sosia mcp: ${error.message}`));
+if (!tools.length) fail("sosia mcp listed no tools");
+console.log(`ok   sosia mcp lists ${tools.length} tools: ${tools.map((t) => t.name).join(", ")}`);
+
+fs.rmSync(place, { recursive: true, force: true });
+console.log("TRY-PACKED OK");

@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// Compiles the program into dist/ for the npm package (PANT-5042). Node runs
+// .ts files itself, but never under node_modules, so an installed copy (npx)
+// needs plain JavaScript. `node src/cli.ts` keeps working from a checkout.
+//
+//   scripts/build   dist/src/**/*.js, with the files the code reads beside it
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const dist = path.join(root, "dist");
+fs.rmSync(dist, { recursive: true, force: true });
+execFileSync(process.execPath, [path.join(root, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.build.json"], { cwd: root, stdio: "inherit" });
+
+// The files the code reads next to itself (the update key, the forty questions).
+const copied = [];
+const walk = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== "__tests__") walk(file);
+    } else if (!entry.name.endsWith(".ts")) {
+      const to = path.join(dist, path.relative(root, file));
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(file, to);
+      copied.push(path.relative(root, file));
+    }
+  }
+};
+walk(path.join(root, "src"));
+
+const cli = path.join(dist, "src", "cli.js");
+if (!fs.readFileSync(cli, "utf8").startsWith("#!/usr/bin/env node\n")) throw new Error("dist/src/cli.js lost its #! line");
+fs.chmodSync(cli, 0o755);
+console.log(`BUILD OK dist/ (${copied.length} other files: ${copied.join(", ")})`);

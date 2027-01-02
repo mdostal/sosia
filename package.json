@@ -1,5 +1,5 @@
 {
-  "name": "sosia",
+  "name": "@mdostal/sosia",
   "version": "0.16.0",
   "private": true,
   "description": "A digital twin that can prove what it says",
@@ -9,9 +9,10 @@
     "node": ">=24"
   },
   "bin": {
-    "sosia": "src/cli.ts"
+    "sosia": "dist/src/cli.js"
   },
   "files": [
+    "dist",
     "src",
     "!src/__tests__",
     "site",
@@ -20,6 +21,8 @@
   "scripts": {
     "start": "node src/cli.ts",
     "typecheck": "tsc --noEmit",
+    "build": "node scripts/build",
+    "prepack": "node scripts/build",
     "test": "vitest run --testTimeout=30000 --hookTimeout=30000",
     "build:web": "npm run build -w web"
   },

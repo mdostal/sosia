@@ -29,3 +29,6 @@ web/playwright-report
 # Python training checks never belong in a commit.
 __pycache__/
 *.pyc
+
+# The compiled program for the npm package (scripts/build).
+/dist/
