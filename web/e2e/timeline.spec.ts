@@ -684,19 +684,19 @@ test("keyboard walkthrough: reading order, 44 px targets, Enter acts, and Escape
   await expect(larkspurBtn).toBeFocused();
 });
 
-test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut text, >=14 px list text, phone jobs-first & token font, and zero serious axe violations", async ({ page, serve }) => {
-  const served = await serve("drawn-timeline");
+const checkMatrix: Array<[number, number, "light" | "dark"]> = [
+  [1440, 900, "light"],
+  [1440, 900, "dark"],
+  [1100, 900, "light"],
+  [390, 844, "light"],
+  [390, 844, "dark"],
+  [320, 720, "light"],
+];
 
-  const checkMatrix: Array<[number, number, "light" | "dark"]> = [
-    [1440, 900, "light"],
-    [1440, 900, "dark"],
-    [1100, 900, "light"],
-    [390, 844, "light"],
-    [390, 844, "dark"],
-    [320, 720, "light"],
-  ];
-
-  for (const [width, height, colorScheme] of checkMatrix) {
+// One test for each width and theme: each has the time limit to itself.
+for (const [width, height, colorScheme] of checkMatrix) {
+  test(`${width} ${colorScheme}: zero overflow, zero cut text, >=14 px list text, phone jobs-first & token font, and zero serious axe violations`, async ({ page, serve }) => {
+    const served = await serve("drawn-timeline");
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width, height });
     await openTimelineAny(page, served);
@@ -761,8 +761,11 @@ test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut t
       serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
       `${width} ${colorScheme}: zero serious/critical axe violations`,
     ).toEqual([]);
-  }
+  });
+}
 
+test("200% text at 1440: zero overflow, and both charts keep one axis", async ({ page, serve }) => {
+  const served = await serve("drawn-timeline");
   // 200% text size at 1440 px: zero horizontal overflow and employer/tech plot columns stay aligned.
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });

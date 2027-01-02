@@ -266,7 +266,12 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   /** Withdrawn, or the owner said no: as if it were not there. */
   const gone = (fact: NodeRow): boolean => nodeState(fact) === "denied";
   /** A fact known only from what is held: invisible in spans and waiting ties alike. One whose source is only gone is shown. */
-  const nodeHeld = (fact: NodeRow): boolean => fact.invalidated_at === null && factHidden(nodeStates, fact.id);
+  const heldNodes = new Map<number, boolean>();
+  const nodeHeld = (fact: NodeRow): boolean => {
+    let held = heldNodes.get(fact.id);
+    if (held === undefined) heldNodes.set(fact.id, (held = fact.invalidated_at === null && factHidden(nodeStates, fact.id)));
+    return held;
+  };
 
   // Only live employers enter `employerKeys`: held and withdrawn employers never leak aliases or shadow live ones.
   const employerKeys = new Map<string, string>();
