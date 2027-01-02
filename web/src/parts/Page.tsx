@@ -24,7 +24,7 @@ import {
   whichVersionWords,
   linesHereWords,
   otherKindWords,
-  sourceSays,
+  questionAboutWords,
   talksWords,
 } from "./card-words.ts";
 import {
@@ -38,10 +38,14 @@ import {
   type PieceKind,
 } from "./explain-words.ts";
 import { expiryWords, formatDates, formatShortDate } from "./dates.ts";
-import { CertificatePaper, whichVersionHref } from "./CertificateRow.tsx";
+import type { AskedKeep } from "./asked.ts";
+import { PageQuestion } from "./AskedQuestions.tsx";
+import { CertificatePaper } from "./CertificateRow.tsx";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
 import { missing } from "./missing.ts";
+import type { FormsKeep } from "./piece-forms.ts";
+import { hasForms, PieceForms } from "./PieceForms.tsx";
 import { countedWords, isTechnology, usedPlaces } from "./places.ts";
 import { SURE, type SureState, tieWords } from "./states.ts";
 
@@ -145,6 +149,10 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
+    /** The owner picked between what its sources say: they do not agree. */
+    differed?: true;
+    /** It stands as it does with an answer of the owner's. */
+    withAnswer?: true;
     /** Only of a certificate: what its row says of it (rt-104). */
     certificate?: {
       version: string | null;
@@ -156,6 +164,7 @@ export interface Opened {
     };
     presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
     useSpans?: Array<{ from: string | null; to: string | null }>;
+    useDatesHeld?: { from: boolean; to: boolean };
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
   };
@@ -281,6 +290,15 @@ export interface PageProps {
   renderAfterLine?: (line: PageLine) => ReactNode;
   footer?: ReactNode;
   onOpenSource?: (link: string, opener: HTMLElement) => void;
+  /** A question on this page was answered or undone: read the page again, without the words of opening it. */
+  onAnswered?: () => void;
+  /** Keeps what was answered here while the page is drawn in another place, as when the window gets narrow. */
+  askedKeep?: AskedKeep;
+  /** Keeps the receipts of "Say where" and "These two are one" likewise. Another map: a paper changed, and they go. */
+  formsKeep?: FormsKeep;
+  /** The open piece was joined into another: that one takes its place, and no way leads back to it. */
+  onReplaced?: (from: string, to: string) => void;
+  onSessionEnded?: () => void;
   className?: string;
   /** Show in-page jump buttons when total lines >= this threshold (Brief E: 25). */
   jumpThreshold?: number;
@@ -502,6 +520,11 @@ export function Page({
   renderAfterLine,
   footer,
   onOpenSource,
+  onAnswered,
+  askedKeep,
+  formsKeep,
+  onReplaced,
+  onSessionEnded,
   className = "",
   jumpThreshold = 25,
 }: PageProps) {
@@ -687,8 +710,7 @@ export function Page({
     const head = headOf(opened, effectiveCanAnswer);
     const conflictOnTop =
       opened.fact.conflict &&
-      // Which version it is, is asked after a yes too: another source came with another one.
-      (opened.fact.state !== "yes" || opened.fact.conflict.kind === "version") &&
+      // Asked after a yes too, as on Home: another source came with something else.
       opened.fact.state !== "held" &&
       opened.fact.state !== "denied"
         ? opened.fact.conflict
@@ -1453,6 +1475,10 @@ export function Page({
   const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
   // Of a technology it says where its first list would stand: above what there is beside it.
   const emptyFirst = Boolean(opened && isTechnology(opened.fact.kind));
+  /** One the owner said no to has nothing to say where, and is never joined. */
+  const offers = Boolean(opened && opened.fact.state !== "denied" && hasForms(opened.fact.kind));
+  /** Where it was used, or whose it is, is shown already: then another place is said. */
+  const tiedAlready = Boolean(opened && (emptyFirst ? usedPlaces(opened).length : opened.fact.kind === "client" ? opened.head?.clientOf?.length : opened.groups.some((g) => g.kind === "clients" && g.lines.length)));
   // What waits on a job's page is answered from its rows; every other page says where.
   const acts = (() => {
     if (!opened || pageState !== "ready" || !effectiveCanAnswer || opened.fact.kind === "employer" || opened.fact.kind === "role") return null;
@@ -1567,50 +1593,39 @@ export function Page({
 
       {isOpenedMode && pageState === "ready" && built && <p className="pg-built">{built}</p>}
 
-      {pageState === "ready" && topConflict && (
-        <section className="pg-conflict" aria-labelledby={`${uid}-conflict-h`}>
-          <SectionHeading id={`${uid}-conflict-h`} className="pg-conflict-h">
-            {which ? whichVersionWords(which.versions) : topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
-          </SectionHeading>
-          <div className="pg-sides">
-            {topConflict.choices
-              .filter((choice) => choice.choice !== "other" || choice.sources.length > 0)
-              .map((choice) => (
-                <div key={choice.choice} className="pg-side">
-                  <p className="pg-v">{choice.label}</p>
-                  {choice.sources.length > 0 && (
-                    <p className="pg-side-count soft">{sourceSays(choice.sources.length)}</p>
-                  )}
-                  {choice.sources.map((src, sIdx) => {
-                    const matched = sources.find((s) => s.link === src.link);
-                    return (
-                      <div key={`${choice.choice}-${sIdx}`} className="pg-cq">
-                        {matched && <span className="pg-src-n">{matched.n}</span>}
-                        <div className="pg-cq-body">
-                          <blockquote className="pg-quote">{src.passage}</blockquote>
-                          {src.name && <p className="pg-cq-name soft">{src.name}</p>}
-                          {onOpenSource && (
-                            <button
-                              type="button"
-                              className="lk mo-press"
-                              onClick={(e) => onOpenSource(src.link, e.currentTarget)}
-                            >
-                              {CARD_WORDS.openThePaper}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-          </div>
-          {which && effectiveCanAnswer && (
-            <a className="lk mo-press pg-answer" href={whichVersionHref(which)}>
-              {CARD_WORDS.answerOnCard}
-            </a>
-          )}
-        </section>
+      {isOpenedMode && pageState === "ready" && opened && (offers || emptyFirst) && (
+        <PieceForms
+          key={`forms:${opened.fact.link}`}
+          fact={{ id: opened.fact.id, link: opened.fact.link, kind: opened.fact.kind, name: opened.fact.name }}
+          offered={offers}
+          empty={emptyFirst ? empty : null}
+          tied={tiedAlready}
+          readOnly={!effectiveCanAnswer}
+          level={headingLevel === 2 ? 3 : headingLevel === 3 ? 4 : 5}
+          keep={formsKeep}
+          onChanged={onAnswered}
+          onReplaced={onReplaced}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
+
+      {isOpenedMode && pageState === "ready" && opened && (
+        <PageQuestion
+          key={opened.fact.link}
+          link={opened.fact.link}
+          name={displayTitle}
+          keep={askedKeep}
+          conflict={topConflict}
+          readAs={opened}
+          level={headingLevel === 2 ? 3 : headingLevel === 3 ? 4 : 5}
+          heading={which && whichVersionWords(which.versions)}
+          about={topConflict?.ends ? `${questionAboutWords(topConflict.ends, opened.fact.kind === "employer")} ${displayTitle}` : undefined}
+          numberOf={(link) => sources.find((s) => s.link === link)?.n}
+          readOnly={!effectiveCanAnswer}
+          onOpenSource={onOpenSource}
+          onChanged={onAnswered}
+          onSessionEnded={onSessionEnded}
+        />
       )}
 
       {showJumps && (
@@ -1668,7 +1683,6 @@ export function Page({
             }}
           >
             <div className="pg-claims">
-              {empty && emptyFirst && <p className="pg-none">{empty}</p>}
               {groups
                 .filter((g) => g.at === undefined)
                 .map((g) => g.kind === "talks" ? renderTalks(g) : (

@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { find, readHit, type FindKind, type Hit } from "./twin.ts";
 
 export const WRITER = "sosia";
@@ -213,12 +214,12 @@ function parseLink(link: unknown): { kind: FindKind; id: number; turn: number | 
   return { kind, id: Number(match[2]), turn };
 }
 
-/** The words of one piece as the record has them now, or null when it may not be searched. */
-function pieceText(db: DatabaseSync, link: string): string | null {
+/** The words of one piece as the record has them now, or null when it may not be searched. `told` null: as they are on file, for nobody to read. */
+function pieceText(db: DatabaseSync, link: string, told: FactsShown | null): string | null {
   const piece = parseLink(link);
   if (!piece || !readHit(db, link, piece.kind)) return null;
   if (piece.kind === "fact") {
-    const row = db.prepare("SELECT name, summary FROM career_nodes WHERE id = ?").get(piece.id) as { name: string; summary: string | null } | undefined;
+    const onFile = db.prepare("SELECT id, name, summary FROM career_nodes WHERE id = ?").get(piece.id) as { id: number; name: string; summary: string | null } | undefined, row = onFile && (told?.row(onFile) ?? onFile);
     return row ? `${row.name} ${row.summary ?? ""}`.trim() : null;
   }
   if (piece.kind === "evidence") {
@@ -242,8 +243,9 @@ export interface Piece {
 /** What may be searched now: what the word index holds, read again from the record. Nothing held or withdrawn. */
 export function searchablePieces(db: DatabaseSync): Piece[] {
   const rows = db.prepare("SELECT DISTINCT link, kind FROM find_index ORDER BY link").all() as Array<{ link: string; kind: FindKind }>;
+  const told = factsShown(db);
   return rows.flatMap((row) => {
-    const text = pieceText(db, row.link);
+    const text = pieceText(db, row.link, told);
     return text ? [{ link: row.link, kind: row.kind, text }] : [];
   });
 }
@@ -257,7 +259,7 @@ export interface SearchAnswer {
 const NOT_SET = "search by meaning is not set up; set it with: sosia meaning use <address>";
 
 /** Words first, from twin.db; then what the instance finds by meaning. Every hit is read from the record. */
-export async function search(db: DatabaseSync, query: string, opts: { limit?: number; kind?: FindKind; meaning?: MeaningClient | null } = {}): Promise<SearchAnswer> {
+export async function search(db: DatabaseSync, query: string, opts: { limit?: number; kind?: FindKind; meaning?: MeaningClient | null; home?: string } = {}): Promise<SearchAnswer> {
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 10), 1), 50);
   const hits: Found[] = find(db, query, { limit, ...(opts.kind ? { kind: opts.kind } : {}) }).map((hit) => ({ ...hit, found: "words" }));
   if (!opts.meaning) return { hits, meaning: { on: false, reason: NOT_SET } };
@@ -268,14 +270,20 @@ export async function search(db: DatabaseSync, query: string, opts: { limit?: nu
   } catch (error) {
     return { hits, meaning: { on: false, reason: error instanceof MeaningError ? error.message : "the instance's answer could not be read" } };
   }
-  const seen = new Set(hits.map((hit) => hit.link));
+  const seen = new Set(hits.map((hit) => hit.link)), told = factsShown(db);
+  let sent: Record<string, string> | undefined;
+  // The instance still has what was sent before a paper was held. Until the next sync a fact it finds may be found by
+  // words that are not shown any more, so a fact with a held paper counts only when what was sent is what is shown now.
+  const asSent = (link: string, id: number, text: string): boolean =>
+    !told.touched(id) || (opts.home === undefined ? text === pieceText(db, link, null) : (sent ??= readSent(opts.home, opts.meaning!.address))[link] === hashOf(text));
   for (const found of Array.isArray(answer?.hits) ? answer.hits : []) {
     if (hits.length >= limit) break;
     // Text another program wrote into the instance is not the twin's.
     if (found?.writer?.name !== WRITER || found.writer.kind !== "program") continue;
     const piece = parseLink(found.link);
     if (!piece || seen.has(found.link!) || (opts.kind && piece.kind !== opts.kind)) continue;
-    if (pieceText(db, found.link!) === null) continue;
+    const text = pieceText(db, found.link!, told);
+    if (text === null || (piece.kind === "fact" && !asSent(found.link!, piece.id, text))) continue;
     const hit = readHit(db, found.link!, piece.kind);
     if (!hit) continue;
     seen.add(hit.link);

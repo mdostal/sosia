@@ -181,7 +181,7 @@ function spans(uses: Part[]): Span[] {
       if (until > last.until) Object.assign(last, { until, to: u.to });
       continue;
     }
-    out.push({ from: u.from, to: u.to, differ: u.differ, until, sure: !u.differ, known: Boolean(u.to) });
+    out.push({ from: u.from, to: u.to, ...(u.toUnsaid ? { toUnsaid: true } : {}), differ: u.differ, until, sure: !u.differ, known: Boolean(u.to) });
   }
   return out;
 }
@@ -217,7 +217,7 @@ function longWords(uses: Part[]): string[] {
 
   const known = dated.map((u) => some<string>(ends(u)).filter((v) => v !== "going")).filter((e) => e.length);
   const earliestLast = Math.max(...known.map((e) => Math.min(...e.map(dateEnd))));
-  const last = known.length ? `${dated.some((u) => !u.to) ? "last known" : "last"} in ${years(known.flat().filter((v) => dateEnd(v) >= earliestLast))}` : "end not on file";
+  const last = known.length ? `${dated.some((u) => !u.to) ? "last known" : "last"} in ${years(known.flat().filter((v) => dateEnd(v) >= earliestLast))}` : dated.some((u) => u.toUnsaid) ? "" : "end not on file";
   return some<string>([...words, last, dated.some((u) => ends(u).includes("going")) && "or still in use"]);
 }
 
@@ -229,8 +229,8 @@ function skillWhen(p: Part): string[] {
   const uses = all.filter(shown);
   if (!uses.length) return [all.some((u) => stateOf(u) === "held") ? "where you used it is not shown" : "you said no to where it was used"];
   const times = spans(uses);
-  if (!times.length) return [NO_YEARS, `used ${whereWords(uses)}`.replace("used perhaps", "perhaps used")];
-  const gaps = uses.some((u) => !u.from) ? ["some years not on file"] : [];
+  if (!times.length) return [...(uses.some((u) => u.fromUnsaid || u.toUnsaid) ? [] : [NO_YEARS]), `used ${whereWords(uses)}`.replace("used perhaps", "perhaps used")];
+  const gaps = uses.some((u) => !u.from && !u.fromUnsaid) ? ["some years not on file"] : [];
   if (times.length > 2) return [...longWords(uses), ...gaps];
   const said = times.map((t) => `${doubted(t) ? "perhaps " : ""}${dates(t, true).join(", ")}`);
   return [list(unique(said)), whereWords(uses), ...gaps];
@@ -241,7 +241,7 @@ function technologyWhen(p: Part): string[] {
   const maybe = doubted(p) ? "perhaps " : "";
   const at = p.job ? `at ${p.job}` : "in your freelance work";
   const where = p.project ? `on ${p.project}${p.job ? ` at ${p.job}` : ""}` : at;
-  if (!p.from) return [NO_YEARS, `${maybe}used ${where}`];
+  if (!p.from) return [...(p.fromUnsaid || p.toUnsaid ? [] : [NO_YEARS]), `${maybe}used ${where}`];
   if (maybe) return [`perhaps ${where}`, ...dates(p, !p.project)]; // a technology says its doubt at the work
   if (p.project) return [...dates(p), where];
   const time = ends(p).every((v) => v === "going") ? "job" : "time";

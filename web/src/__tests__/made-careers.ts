@@ -24,6 +24,8 @@ export interface MadeNode {
   built: boolean;
   /** Also has a paper that is held: one fact made of two, and the held one's paper held again. */
   alsoSealed?: boolean;
+  /** The owner said yes while its paper was held: that yes covers none of its details, and nobody else says them. */
+  blind?: boolean;
 }
 export interface MadeTie {
   from: number;
@@ -101,8 +103,11 @@ export async function* careers(dir: string, first: number, count: number): Async
       evidence({ nodeId: id }, fate);
       // The owner had the details before them when they said yes: its paper is held only later.
       if (kind === "certification" && "confirmationState" in confirmed(fate)) yes.sayYes(db, id);
+      // Every other one got its yes when the paper was held already, and nothing of it was shown.
+      const blind = fate === "sealed" && serial % 2 === (kind === "certification" ? 1 : 0);
+      if (blind) db.prepare("UPDATE career_nodes SET attributes = json_set(attributes, '$.ownerSaw', json('[]')) WHERE id = ?").run(id);
       if (fate === "gone") db.prepare("UPDATE career_nodes SET invalidated_at = '2026-01-01T00:00:00Z' WHERE id = ?").run(id);
-      nodes.set(id, { id, kind, name, fate, from, to, built });
+      nodes.set(id, { id, kind, name, fate, from, to, built, ...(blind ? { blind } : {}) });
       return id;
     };
     const join = (from: number, to: number, relation: string, chance = 2) => {

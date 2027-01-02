@@ -1204,8 +1204,6 @@ describe("Record: Certificates (rt-104)", () => {
   it.each([
     ["the giver and the months of a job", "Marlo Quill\nPotter at Gullwing, Mar 2019 to Apr 2022\nEvenings at Zephyr Guild\nCertificates: Kiln firing", "Certificates: Kiln firing"],
     ["only the years of jobs", "Marlo Quill\nPotter, 2015 to 2019\nGlazer, 2020 to 2022\nCertificates: Kiln firing", "Certificates: Kiln firing"],
-    ["them in the same passage, of a job", "Marlo Quill\nPotter at Zephyr Guild, Mar 2019 to Apr 2022\nCertificates: Kiln firing", "Potter at Zephyr Guild, Mar 2019 to Apr 2022\nCertificates: Kiln firing"],
-    ["them in the same line, of another certificate", "Marlo Quill\nCertificates: Kiln firing, Glazing (Zephyr Guild, 2019)", "Certificates: Kiln firing, Glazing (Zephyr Guild, 2019)"],
   ])("a shown resume that says %s brings nothing of a held certificate back", async (_what, text, passage) => {
     const t = certTwin("cert-resume");
     const resume = t.paper("marlo-resume.txt", text);
@@ -1219,13 +1217,17 @@ describe("Record: Certificates (rt-104)", () => {
     t.db.close();
   });
 
+  // What is beside it in the passage that is attached to it may be of something else, but it is open: nothing comes out by showing it.
   it.each([
+    ["Potter at Zephyr Guild, Mar 2019 to Apr 2022\nCertificates: Kiln firing", { issuer: "Zephyr Guild", from: "2019-03", to: "2022-04", certificate: { issuer: "Zephyr Guild", credentialId: null } }],
+    ["Certificates: Kiln firing, Glazing (Zephyr Guild, 2019)", { issuer: "Zephyr Guild", from: "2019", to: null }],
     ["Kiln firing, issued by Zephyr Guild Mar 2019, expires 2022", { issuer: "Zephyr Guild", from: "2019-03", to: "2022" }],
     ["Certificate: Kiln firing\nZephyr Guild, number ZG-7781\n2019 to 2022", { issuer: "Zephyr Guild", from: "2019", to: "2022", certificate: { issuer: "Zephyr Guild", credentialId: "ZG-7781" } }],
-    ["Kiln firing (2022)", NOTHING],
+    ["Kiln firing (2022)", { issuer: null, from: null, to: "2022" }],
     ["Kiln firing, number 2019", NOTHING],
-    ["Kiln firing advanced, Zephyr Guild, 2019", NOTHING],
-  ])("an entry of this certificate alone says what it says: %s", async (passage, says) => {
+    ["Kiln firing advanced, Zephyr Guild, 2019", { issuer: "Zephyr Guild", from: "2019", to: null }],
+    ["Kiln firing, room 2022, KF-2019-3", NOTHING],
+  ])("an open passage of this certificate says what it contains: %s", async (passage, says) => {
     const t = certTwin("cert-entry");
     const list = t.paper("list.txt", `Courses of Marlo Quill\n${passage}`), own = t.paper("secret-kiln.txt", "Zephyr Guild certifies that Marlo Quill passed Kiln firing.");
     const id = t.cert("Kiln firing", { issuer: "Zephyr Guild", number: "ZG-7781", from: "2019-03", to: "2022-04", said: [{ paper: list, line: 2, passage }, { paper: own, line: 1, passage: "Marlo Quill passed Kiln firing" }] });
@@ -1243,11 +1245,14 @@ describe("Record: Certificates (rt-104)", () => {
     const waits = (t.db.prepare("SELECT id FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as Array<{ id: number }>).map((one) => Number(one.id));
     accept(t.home, waits, { now: at });
     const id = Number((t.db.prepare("SELECT id FROM career_nodes WHERE kind = 'certification'").get() as { id: number }).id);
-    // As a yes from before Sosia kept what was shown.
-    t.db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.ownerSaw') WHERE id = ?").run(id);
+    // As a yes that had none of it before it.
+    t.db.prepare("UPDATE career_nodes SET attributes = json_set(attributes, '$.ownerSaw', json('[]')) WHERE id = ?").run(id);
     await checkPapers(t.home, { now: at });
     holdPaper(t.home, own.id);
     expect(t.row(id)).toMatchObject({ issuer: "Ember Hall", from: "2018", to: null, certificate: { credentialId: null }, certificateSeen: { issuer: "there", number: "not_shown" } });
+    // And a yes from before Sosia kept what was shown covers what has not changed since.
+    t.db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.ownerSaw') WHERE id = ?").run(id);
+    expect(t.row(id)).toMatchObject(GIVEN);
     t.db.close();
   });
 

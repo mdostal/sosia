@@ -328,11 +328,17 @@ export function forgottenPrints(db: DatabaseSync): Set<string> {
 
 /** Drops every choice about these links, and about the parts of each (`<link>#...`). */
 export function dropChoicesFor(db: DatabaseSync, links: Iterable<string>): number {
+  // What starts with "<link>#" stands between that and "<link>$", so the key finds it: a forget can take thousands of links.
+  const drops = ["piece_sides", "crossings", "piece_seen", "client_names"].map((table) => db.prepare(`DELETE FROM ${table} WHERE link = ? OR (link >= ? AND link < ?)`));
   let dropped = 0;
-  for (const link of new Set(links)) {
-    for (const table of ["piece_sides", "crossings", "piece_seen", "client_names"]) {
-      dropped += Number(db.prepare(`DELETE FROM ${table} WHERE link = ? OR substr(link, 1, ?) = ?`).run(link, link.length + 1, `${link}#`).changes);
-    }
+  const own = !db.isTransaction;
+  if (own) db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const link of new Set(links)) for (const drop of drops) dropped += Number(drop.run(link, `${link}#`, `${link}$`).changes);
+    if (own) db.exec("COMMIT");
+  } catch (error) {
+    if (own) db.exec("ROLLBACK");
+    throw error;
   }
   return dropped;
 }

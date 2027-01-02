@@ -437,7 +437,7 @@ describe("undo", () => {
     await undoAuto(home, { line: 1 }, OPEN);
     const print = expect.stringMatching(/^[0-9a-f]{64}$/);
     expect(rows("SELECT state FROM auto_accepts")).toEqual([{ state: "undone" }]);
-    expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toEqual(["own", "own", "edge", "employer", "edge", "employer"].map((at) => ({ id: expect.any(Number), at, on: expect.stringMatching(/^(node|edge):\d+$/), print, ...(at === "own" ? { alone: true } : { of: expect.any(Number) }) })));
+    expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toEqual(["own", "own", "edge", "employer", "edge", "employer"].map((at) => ({ id: expect.any(Number), at, on: expect.stringMatching(/^(node|edge):\d+$/), print, paper: expect.stringMatching(/^document\/\d+$/), ...(at === "own" ? { alone: true } : { of: expect.any(Number) }) })));
     // Two more papers say it later; then both that the line came from are forgotten.
     both({}, "-later");
     for (const { link } of [one, two]) await forget(home, link);
@@ -657,7 +657,7 @@ describe("switch defaults, legacy values, and first-time notice (rt-28b)", () =>
     both({ name: "Kiln Porter" }, "b");
     const first = await run();
     expect(first.taken).toBe(2);
-    expect(read((db) => autoLog(db, OPEN).notice)).toEqual({ pass: first.pass, taken: 2 });
+    expect(read((db) => autoLog(db, OPEN).notice)).toEqual({ pass: first.pass, taken: 2, answered: 0 });
 
     // Answering clears it permanently, even after a later pass takes more lines.
     expect(answerAutoNotice(home, first.pass, OPEN)).toEqual({ ok: true, pass: first.pass });

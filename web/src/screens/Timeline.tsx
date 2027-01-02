@@ -8,6 +8,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ApiError, get, type FactRow, type Moment, type Opened as SourceOpened, type Page as ApiPage, type Status, type Theme } from "../api.ts";
 import { getOpened, type Opened as FactOpened } from "../api/opened.ts";
 import type { SpansAnswer } from "../api/spans.ts";
+import type { AskedKeep } from "../parts/asked.ts";
+import { FormsKeep } from "../parts/piece-forms.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts";
 import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
@@ -404,6 +406,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const [freshPageLink, setFreshPageLink] = useState<string | null>(null);
   const pendingScrollAnchor = useRef<{ rowKey: string; beforeTop: number } | null>(null);
   const openedCache = useRef<Map<string, FactOpened>>(new Map());
+  const askedKeep = useRef<AskedKeep>(new Map());
+  const [formsKeep] = useState(() => new FormsKeep());
   const pageReqSeq = useRef(0);
   /** The addresses this screen wrote whose change has not been heard yet, oldest first. */
   const written = useRef<string[]>([]);
@@ -579,7 +583,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   );
 
   const loadOpenedPage = useCallback(
-    async (link: string, force = false, onGone?: () => void) => {
+    async (link: string, force = false, onGone?: () => void, quietly = false) => {
       const seq = ++pageReqSeq.current;
       if (!force) {
         const cached = openedCache.current.get(link);
@@ -593,16 +597,28 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         setPageState({ link, state: "failed", error: "Sosia could not find this piece on file. Nothing was changed." });
         return;
       }
-      setPageState({ link, state: "opening" });
+      // After an answer on the page it stays as it is until the new one is there.
+      if (!quietly) setPageState({ link, state: "opening" });
       try {
         const data = await getOpened(factId);
         if (!mounted.current || pageReqSeq.current !== seq) return;
-        openedCache.current.set(link, data);
-        setPageState({ link, state: "ready", data });
+        // An address of before a join opens the piece that stayed, in the same place and under its own address.
+        const shown = data.fact.link;
+        if (shown !== link) {
+          const from = readRoute(window.location.hash);
+          window.history.replaceState(window.history.state, "", buildTimelineHash(at, shown, from.screen === "timeline" ? from.from ?? null : null));
+          if (wantFocus.current && wantFocus.current.kind !== "row" && wantFocus.current.link === link) wantFocus.current.link = shown;
+          setFreshPageLink((was) => (was === link ? shown : was));
+          setPageAnchor((prev) => (prev?.link === link ? { ...prev, link: shown } : prev));
+          setPageStack((prev) => prev.map((entry) => (entry.link === link ? { link: shown } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
+        }
+        openedCache.current.set(shown, data);
+        setPageState({ link: shown, state: "ready", data });
       } catch (error: unknown) {
         if (!mounted.current || pageReqSeq.current !== seq) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         if (onGone && error instanceof ApiError && error.status === 404) return onGone();
+        if (quietly) return;
         const msg =
           error instanceof ApiError && error.status === 404
             ? "Sosia could not find this piece on file. Nothing was changed."
@@ -610,7 +626,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         setPageState({ link, state: "failed", error: msg });
       }
     },
-    [onSessionEnded],
+    [at, onSessionEnded],
   );
 
   // Sync from URL prop (`openProp` from App.tsx) and browser Back/Forward (`hashchange`).
@@ -632,6 +648,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         if (idx >= 0) {
           const popped = prev[idx + 1];
           setPageFocusLink(popped?.link ?? null);
+          // As the page's own Back: to the link it was left by. Going to the title would push that link under a phone's bar.
+          if (popped) wantFocus.current = { kind: "title", link: targetLink, left: popped.link };
           return prev.slice(0, idx + 1);
         }
         setPageFocusLink(null);
@@ -739,16 +757,20 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     const link = pageStack[0]?.link ?? "";
     const pressed = pageAnchor?.link === link ? pageAnchor : null;
     wantFocus.current = link ? { kind: "button", link, opener: to ?? pressed?.opener, triggerId: pressed?.triggerId } : null;
+    askedKeep.current.clear();
+    formsKeep.clear();
     setPageStack([]);
     setPageAnchor(null);
     setPageState(null);
     setPageFocusLink(null);
     setFreshPageLink(null);
     writeHash(null);
-  }, [pageAnchor, pageStack, writeHash]);
+  }, [formsKeep, pageAnchor, pageStack, writeHash]);
 
   /** A paper was held, let go or forgotten: nothing that was read before it may stand or come back, no name of a page to go back to either. */
   const changed = useCallback(() => {
+    askedKeep.current.clear();
+    formsKeep.clear();
     openedCache.current.clear();
     pageReqSeq.current += 1; // What is still being read was asked before the change.
     void loadAll();
@@ -767,7 +789,35 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       setFreshPageLink(null);
       writeHash(null);
     });
-  }, [loadAll, loadOpenedPage, writeHash]);
+  }, [formsKeep, loadAll, loadOpenedPage, writeHash]);
+
+  const onAnswered = useCallback(() => {
+    openedCache.current.clear();
+    void loadAll();
+    const top = openNow.current;
+    if (top) void loadOpenedPage(top, true, undefined, true);
+  }, [loadAll, loadOpenedPage]);
+
+  /** The open piece was joined into another: that one stands in its place, also on the way back. Its receipt takes the focus. */
+  const onReplaced = useCallback(
+    (from: string, to: string) => {
+      if (!mounted.current) return;
+      openedCache.current.clear();
+      // The owner went on to another page while it was joined: that page stays, and only the way back leads to the kept one.
+      if (openNow.current !== from) {
+        setPageStack((prev) => prev.map((entry) => (entry.link === from ? { link: to } : entry)));
+        return onAnswered();
+      }
+      wantFocus.current = null;
+      setPageFocusLink(null);
+      setPageAnchor((prev) => (prev?.link === from ? { ...prev, link: to } : prev));
+      setPageStack((prev) => prev.map((entry) => (entry.link === from ? { link: to } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
+      writeHash(to);
+      void loadAll();
+      void loadOpenedPage(to, true);
+    },
+    [loadAll, loadOpenedPage, onAnswered, writeHash],
+  );
 
   const retryPage = useCallback(() => {
     const top = pageStack.at(-1)?.link;
@@ -902,6 +952,10 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
             onBackPage={backPage}
             onClosePage={closePage}
             onRetryPage={retryPage}
+            onAnswered={onAnswered}
+            askedKeep={askedKeep.current}
+            formsKeep={formsKeep}
+            onReplaced={onReplaced}
             shown={shown}
             scale={scale}
             zoom={zoom}
@@ -960,6 +1014,10 @@ interface DrawnProps {
   onBackPage: () => void;
   onClosePage: (to?: HTMLElement | null) => void;
   onRetryPage: () => void;
+  onAnswered: () => void;
+  askedKeep: AskedKeep;
+  formsKeep: FormsKeep;
+  onReplaced: (from: string, to: string) => void;
   shown: string[];
   scale: TimelineScale;
   zoom: "" | "mo-closer" | "mo-further";
@@ -1000,6 +1058,10 @@ function Drawn(props: DrawnProps) {
     onBackPage,
     onClosePage,
     onRetryPage,
+    onAnswered,
+    askedKeep,
+    formsKeep,
+    onReplaced,
     shown,
     scale,
     zoom,
@@ -1158,6 +1220,11 @@ function Drawn(props: DrawnProps) {
         onOpen={onFollowPage}
         onRetry={onRetryPage}
         onOpenSource={onOpen}
+        onAnswered={onAnswered}
+        askedKeep={askedKeep}
+        formsKeep={formsKeep}
+        onReplaced={onReplaced}
+        onSessionEnded={onSessionEnded}
       />
     );
   };

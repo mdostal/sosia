@@ -157,7 +157,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     ({ query, kind, limit }) =>
       ownerOr({ tool: "find", query, ...(kind && { kind }), ...(limit && { limit }) }, () =>
         answer(async (db, side) => {
-          const found = await search(db, query, { ...(kind && { kind }), ...(limit && { limit }), meaning: meaningFor(home) });
+          const found = await search(db, query, { ...(kind && { kind }), ...(limit && { limit }), meaning: meaningFor(home), home });
           const { passages } = forModel({ tool: "find", result: found.hits }, side);
           const origins = new Map(found.hits.map((hit) => [hit.link, hit.found]));
           return { passages: passages.map((passage) => ({ ...passage, found: origins.get(passage.link) })), meaning: found.meaning };

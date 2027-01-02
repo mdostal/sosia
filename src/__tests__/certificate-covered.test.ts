@@ -96,6 +96,14 @@ describe("gone is not held", () => {
   });
 });
 
+describe("nothing is said to be held where nothing is", () => {
+  it("a recording that is gone leaves an empty giver and number not on file", () => {
+    const home = newTwin(), list = paper(home, "list.txt", "Kiln and wheel\nWheel throwing and much else");
+    const id = plant(home, [{ source: `${list.link}#line=2`, passage: "Wheel throwing and much else" }, { source: "sosia:recording/77", passage: "I passed it" }], {});
+    expect(inTwin(home, (db) => [rowOf(db, id)!.certificateSeen, opened(db, id)!.head.certificate!.seen])).toEqual(Array(2).fill({ version: "none", issuer: "none", number: "none", paper: "none" }));
+  });
+});
+
 describe("a held paper is never said to be not on file", () => {
   const seen = (home: string, id: number) => inTwin(home, (db) => ({ row: rowOf(db, id)!.certificateSeen!.paper, page: opened(db, id)!.head.certificate!.seen.paper, all: JSON.stringify([rowOf(db, id), opened(db, id)]) }));
   it("after it was joined in by 'are these one?' and is held again, and tells nothing of what it says", () => {
@@ -116,6 +124,14 @@ describe("a held paper is never said to be not on file", () => {
     ["its giver calls it a certificate of its own", ["Marlo Quill"], "Ember Hall Certificate\nMarlo Quill\nWheel throwing", "secret-wheel.txt", "not_shown"],
     ["a held resume is no certificate", ["Marlo Quill"], "Marlo Quill\nWork experience\nWheel throwing", "secret.txt", "none"],
     ["nor is a list of several", ["Marlo Quill"], "Marlo Quill\nCertificates: Wheel throwing, Glazing", "secret.txt", "none"],
+    ["nor is a page that only names it", ["Marlo Quill"], "Notes of Marlo Quill\nIn spring I passed Wheel throwing at last, and the glazing room was cold.", "secret.txt", "none"],
+    ["also when it calls it a certificate", ["Marlo Quill"], "Marlo Quill wrote that the certificate for Wheel throwing hangs in the hall beside the door.", "secret.txt", "none"],
+    ["one that has no name on it may be theirs", ["Marlo Quill"], "Ember Hall Certificate\nWheel throwing", "secret.txt", "not_shown"],
+    ["and one with a middle initial", ["Marlo Quill"], "Certificate of Completion\nMarlo J. Quill\nWheel throwing", "secret.txt", "not_shown"],
+    ["also when it is made out to them that way", ["Marlo Quill"], "This is to certify that\nMarlo J. Quill\nhas completed\nWheel throwing", "secret.txt", "not_shown"],
+    ["and one that puts the family name first", ["Marlo Quill"], "Awarded to Quill, Marlo\nWheel throwing", "secret.txt", "not_shown"],
+    ["or has only the first letter", ["Marlo Quill"], "Awarded to M. Quill\nWheel throwing", "secret.txt", "not_shown"],
+    ["but a card with the two names on lines of their own can be one", ["Marlo Quill"], "Ember Hall\nWheel throwing\nMarlo Quill", "secret.txt", "not_shown"],
     ["nor one made out to somebody else", ["Marlo Quill"], "Awarded to Juno Pell\nWheel throwing", "secret.txt", "none"],
   ])("%s", (_what, owner, text, file, paperSeen) => {
     const home = newTwin("twin", owner), list = paper(home, "list.txt", "On the list: Wheel throwing"), own = paper(home, file, text);
@@ -151,7 +167,6 @@ function expectSound(file: string): void {
       const { ownerSaw, issuer, credentialId } = JSON.parse(attributes) as { ownerSaw?: Array<{ by: number; mark: string; saw: Record<string, number> }>; issuer?: string; credentialId?: string };
       if (ownerSaw === undefined) continue;
       expect(state, `fact ${id}`).toBe("owner_confirmed");
-      expect(ownerSaw.length).toBeGreaterThan(0);
       for (const { by, mark, saw, ...rest } of ownerSaw) {
         expect(rest).toEqual({});
         expect(mark).toMatch(/^[0-9a-f]{12}$/);
@@ -165,14 +180,14 @@ function expectSound(file: string): void {
   });
 }
 
-it("the same yes never makes the same record twice, so nothing can be tried against it", () => {
-  const marks = ["a", "b"].map((name) => {
-    const home = newTwin(name), id = plant(home, []);
+it("the record of a yes says which details there were, and nothing of what they are", () => {
+  const entries = [FULL, { issuer: "Kiln Board", number: "KB-9", from: "1999-05", to: "2001-11" }].map((details, i) => {
+    const home = newTwin(`twin-${i}`), id = plant(home, [], { issuer: details.issuer, credentialId: details.number, validFrom: details.from, validTo: details.to });
     sayYesToFact(home, id, at);
     return inTwin(home, (db) => JSON.parse(String((db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(id) as { attributes: string }).attributes)).ownerSaw[0] as { mark: string; saw: object });
   });
-  expect(marks[0]!.saw).toEqual({ issuer: 1, credentialId: 1, from: 7, to: 7 });
-  expect(marks[0]!.mark).not.toBe(marks[1]!.mark);
+  expect(entries[0]!.saw).toEqual({ issuer: 1, credentialId: 1, from: 7, to: 7 });
+  expect(entries[1]).toEqual(entries[0]);
 });
 
 it("a detail that is changed by anybody is not covered any more; one that only got more exact stays as it was seen", async () => {

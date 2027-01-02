@@ -5,6 +5,8 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Opened as Linked, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
+import type { AskedKeep } from "../parts/asked.ts";
+import { FormsKeep } from "../parts/piece-forms.ts";
 import { byGiver, CertificateSources, certificateSub, closedGivers, earnedWords, GiverHead, type GiverGroup, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
@@ -101,7 +103,7 @@ export const yearsOf = (fact: FactRow): string =>
   spanWords(fact, fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
 
 /** What is said of a span of use with no end: held work may say it. */
-const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fact.presence.used === "not_shown" ? "not_shown" : "none"), "end");
+const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fact.useDatesHeld?.to || fact.presence.used === "not_shown" ? "not_shown" : "none"), "end");
 
 /** The spans of use as they are. More than three: the first, the last and how many more; the page has them all. */
 export function formatTechYears(fact: FactRow): string {
@@ -525,6 +527,7 @@ export function Record({
                   onToggleOnly={toggleFilter}
                   onClearOnly={clearFilters}
                   onOpenSource={onOpenSource}
+                  onSessionEnded={onSessionEnded}
                   failed={failed}
                 />
               </div>
@@ -617,7 +620,23 @@ function usePages<T>(route: string, params: Record<string, string | number | und
   );
   useEffect(() => load(), [load, attempt]);
   const retry = useCallback(() => setAttempt((v) => v + 1), []);
-  return { rows, retry, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
+  /** The rows on the screen with what they say now. None comes or goes: an open page stands under its row. */
+  const shownCount = rows.state === "ready" ? rows.items.length : 0;
+  const reread = useCallback(async () => {
+    const now = new Map<string, T>();
+    let after: string | undefined;
+    try {
+      do {
+        const page: PageData<T> = await get<PageData<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 50, after });
+        for (const item of page.items) now.set((item as { link: string }).link, item);
+        after = page.next ?? undefined;
+      } while (after && now.size < shownCount);
+    } catch {
+      return; // What is on the screen stays; the next opening of the list reads it.
+    }
+    setRows((was) => (was.state === "ready" ? { ...was, items: was.items.map((item) => now.get((item as { link: string }).link) ?? item) } : was));
+  }, [key, route, shownCount]);
+  return { rows, retry, reread, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
 }
 
 type Sorted = { key: SortKey; up: boolean } | null;
@@ -630,6 +649,7 @@ type Tools = {
   onSort: (sort: string | null) => void;
   onToggleOnly: (id: OnlyFilter) => void;
   onClearOnly: () => void;
+  onSessionEnded: () => void;
 };
 
 function View({ view, hidden, onOpenSource, failed, ...tools }: { view: ViewId; /** Facts that show nowhere because of what is held. */ hidden: number; onOpenSource: OnOpen; failed: Failed } & Tools) {
@@ -896,11 +916,12 @@ function CareerTab({
   onSort,
   onToggleOnly,
   onClearOnly,
+  onSessionEnded,
 }: { tab: CareerTabKind; onOpenSource: OnOpen; failed: Failed } & Tools) {
   const meta = CAREER_META[tab];
   const onlyParam = formatOnly(only) ?? undefined;
   const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}) }), [meta.params, onlyParam]);
-  const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates");
+  const { rows, retry, reread, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates");
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
@@ -961,6 +982,44 @@ function CareerTab({
       live = false;
     };
   }, [currentOpen, openedAttempt, failed]);
+
+  /** After an answer on the page, or its Undo: the page and its row say what is true now, and the page stays where it is. */
+  const rereadSeq = useRef(0);
+  const askedKeep = useRef<AskedKeep>(new Map());
+  const [formsKeep] = useState(() => new FormsKeep());
+  const openId = useRef<number | null>(null);
+  openId.current = currentOpen?.id ?? null;
+  const onAnswered = useCallback(() => {
+    const id = openId.current;
+    if (id === null) return;
+    const mine = ++rereadSeq.current;
+    getOpened(id).then(
+      (data) => {
+        if (mine === rereadSeq.current && openId.current === id) setOpenedData(data);
+      },
+      (error: unknown) => failed(error, () => undefined),
+    );
+    void reread();
+  }, [failed, reread]);
+
+  /** The open piece was joined into another: that one stands in its place, also on the way back. */
+  const onReplaced = useCallback(
+    (from: string, to: string) => {
+      const id = factIdOf(to);
+      if (id === null) return;
+      if (openedOpenerLink.current === from) openedOpenerLink.current = to;
+      // With its name at once: a name that comes later reads the page a second time.
+      const { receipt } = formsKeep.of(to), name = receipt?.kind === "joined" ? receipt.keep.name : "";
+      // Another page may be open by now: that one stays, and only the way back leads to the kept one.
+      if (factIdOf(from) === openId.current) {
+        setFocusBackLink(null);
+        setPresses((n) => n + 1);
+      } else onAnswered();
+      setStack((prev) => prev.map((entry) => (entry.link === from ? { id, link: to, name } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
+      void reread();
+    },
+    [formsKeep, onAnswered, reread],
+  );
 
   const items = useMemo(() => {
     if (rows.state !== "ready") return [];
@@ -1034,11 +1093,13 @@ function CareerTab({
   }, []);
 
   const closePage = useCallback(() => {
+    askedKeep.current.clear();
+    formsKeep.clear();
     setStack([]);
     setOpenedData(null);
     setFocusBackLink(null);
     returnFocus.current = true;
-  }, []);
+  }, [formsKeep]);
 
   // Once the page is gone and the whole list is back, the focus returns to the row it was opened from.
   useLayoutEffect(() => {
@@ -1095,6 +1156,11 @@ function CareerTab({
           setOpenedAttempt((v) => v + 1);
         }}
         onOpenSource={onOpenSource}
+        onAnswered={onAnswered}
+        askedKeep={askedKeep.current}
+        formsKeep={formsKeep}
+        onReplaced={onReplaced}
+        onSessionEnded={onSessionEnded}
         canAnswer={!mirror}
         mirror={false}
         focusLink={focusBackLink}

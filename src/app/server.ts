@@ -63,7 +63,7 @@ import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInter
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
-import { find, prove, readDocument, status } from "../twin.ts";
+import { find, levelsNotShown, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
@@ -103,14 +103,16 @@ import { AppError, badRequest, decisionError, fail, json, notFound, openForReque
 import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, tailnetView, unregister, type LocalNameEntry } from "./local-names.ts";
-import { cardQuestionsRoute } from "./routes/card-questions.ts";
+import { cardQuestionsRoute, openQuestionsRoute } from "./routes/card-questions.ts";
 import { certificateRoute } from "./routes/certificate.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
+import { joinRoute } from "./routes/join.ts";
 import { openedRoute } from "./routes/opened.ts";
 import { pagesRoute } from "./routes/pages.ts";
 import { papersRoute } from "./routes/papers.ts";
 import { passesRoute } from "./routes/passes.ts";
 import { readingRoute } from "./routes/reading.ts";
+import { sayWhereRoute } from "./routes/say-where.ts";
 import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
 
@@ -174,7 +176,7 @@ const QUERIES = {
     limit,
     // A cursor by name belongs to order=name, a cursor by id to the other order.
   }).refine((q) => q.after === undefined || q.after.includes("~") === (q.order === "name"), { path: ["after"] }),
-  evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
+  evidence: z.object({ fact: z.string().regex(/^sosia:fact\/\d+$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.
   waiting: z.object({ after: z.string().regex(/^s?\d+$/).optional(), limit }),
@@ -2129,8 +2131,8 @@ async function handle(
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
     // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
     const withWaiting = (db: DatabaseSync) => {
-      const twinId = getMeta(db, "twin_id");
-      return { ...status(db), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
+      const twinId = getMeta(db, "twin_id"), noLevelShown = levelsNotShown(db);
+      return { ...status(db), ...(noLevelShown ? { levelsNotShown: noLevelShown } : {}), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
     };
     let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
@@ -2207,6 +2209,7 @@ async function handle(
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
   if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
   if (pathname === "/api/career-cards/answer-question") return cardQuestionsRoute(req, res, opts);
+  if (pathname === "/api/career-cards/questions") return openQuestionsRoute(req, res, opts, searchParams);
   if (pathname === "/api/same-name") return sameNameRoute(req, res, opts);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
@@ -2220,13 +2223,15 @@ async function handle(
   if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return passesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/opened" || pathname.startsWith("/api/opened/")) return openedRoute(req, res, opts, pathname);
+  if (pathname === "/api/say-where" || pathname.startsWith("/api/say-where/")) return sayWhereRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/join" || pathname.startsWith("/api/join/")) return joinRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/certificate" || pathname.startsWith("/api/certificate/")) return certificateRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/search") {
     const { q, ...which } = parse(QUERIES.find, searchParams);
-    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home) }));
+    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home), home: opts.home }));
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);

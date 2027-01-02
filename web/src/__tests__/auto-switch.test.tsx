@@ -304,18 +304,26 @@ describe("Settings #automatic switch (rt-28b)", () => {
 });
 
 describe("Home first-time automatic acceptance notice (rt-28b)", () => {
+  for (const [taken, answered, says] of [[1, 1, "1 line was taken in automatically, with your answer. None"], [3, 1, "3 lines were taken in automatically, because your papers say so, some with your answer. None"]] as const) {
+    it(`says why: ${answered} of ${taken} with an answer`, async () => {
+      fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [], next: null } }, "/api/auto": { body: makeLog({ notice: { pass: 1, taken, answered } }) } });
+      render(<Home onSessionEnded={() => {}} />);
+      expect((await screen.findByText(/taken in automatically/, { selector: "strong" })).closest("p")!.textContent).toContain(says);
+    });
+  }
+
   it("shows the exact notice count on Home, never calls /api/auto/look, and disappears after Look", async () => {
     const { calls } = fakeServer({
       "/api/status": { body: { twin: STATUS } },
       "/api/facts": { body: { items: [], next: null } },
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214, answered: 0 } }) },
       "/api/auto/notice": { body: { ok: true, pass: 1 } },
     });
 
     render(<Home onSessionEnded={() => {}} />);
     const notice = await screen.findByText(/214 lines were taken in automatically/);
     const wrap = notice.closest("section")!;
-    expect(wrap.textContent).toContain("214 lines were taken in automatically, because your sources agree. None of it counts as your yes.");
+    expect(wrap.textContent).toContain("214 lines were taken in automatically, because your papers say so. None of it counts as your yes.");
     const lookLink = within(wrap).getByRole("link", { name: "Look" });
     expect(lookLink.getAttribute("href")).toBe("#/waiting?tab=auto");
     expect(within(wrap).getByRole("button", { name: "Undo all" })).toBeTruthy();
@@ -335,7 +343,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
 
   it("asks once with the exact count on Undo all, undoes in steps, and says how many stayed and why", async () => {
     const { calls } = fakeServer({
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214, answered: 0 } }) },
       "/api/auto/undo": {
         body: {
           undone: Array.from({ length: 206 }, (_, i) => i + 1),
@@ -364,7 +372,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
 
   it("turns off from the notice and marks it answered", async () => {
     const { calls } = fakeServer({
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12, answered: 0 } }) },
       "/api/auto/set": { body: { enabled: false, level: "careful" } },
       "/api/auto/notice": { body: { ok: true, pass: 1 } },
     });
@@ -390,7 +398,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
     ];
     let step = 0;
     const { calls } = fakeServer({
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214, answered: 0 } }) },
       "/api/auto/undo": () => ({ body: { ...batches[step++]!, press: sharedPress } }),
       "/api/auto/notice": { body: { ok: true, pass: 1 } },
     });
@@ -415,7 +423,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
     const sharedPress = "p_fedcba9876543210:50:1-50";
     let attempt = 0;
     const { calls } = fakeServer({
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 120 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 120, answered: 0 } }) },
       "/api/auto/undo": () => {
         attempt += 1;
         if (attempt === 1) {
@@ -491,7 +499,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
   it("keeps the notice visible with an inline error alert when Close fails to persist POST /api/auto/notice", async () => {
     let failNotice = true;
     const { calls } = fakeServer({
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12, answered: 0 } }) },
       "/api/auto/notice": () =>
         failNotice
           ? { status: 500, body: { error: { code: "failed", message: "The twin is busy right now." } } }
@@ -515,7 +523,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
   it("retries POST /api/auto/notice on Close after Turn off if marking answered failed during Turn off", async () => {
     let failNotice = true;
     const { calls } = fakeServer({
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 12, answered: 0 } }) },
       "/api/auto/set": { body: { enabled: false, level: "careful" } },
       "/api/auto/notice": () =>
         failNotice
@@ -542,7 +550,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
 
   it("hides the notice on a copy of GigRadar", async () => {
     const { calls } = fakeServer({
-      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214 } }) },
+      "/api/auto": { body: makeLog({ notice: { pass: 1, taken: 214, answered: 0 } }) },
     });
 
     render(<AutoNotice mirror={true} onSessionEnded={() => {}} />);

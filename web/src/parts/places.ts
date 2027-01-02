@@ -19,9 +19,10 @@ const counts = (line: OpenedLine): boolean => line.state !== "waits" && line.sta
 const inside = (line: OpenedLine): OpenedLine[] => (line.under ?? []).flatMap((group) => (group.kind === "roles" || group.kind === "projects" ? group.lines : []));
 const starts = (years: Years): string => years.from ?? (years.to === "going" ? null : years.to) ?? "9999";
 
-function speaksItself(line: OpenedLine): boolean {
+/** `kept`: some years here are not shown, so they cannot tell. A line whose state none under it has is a tie of its own. */
+function speaksItself(line: OpenedLine, kept: boolean): boolean {
   const under = inside(line);
-  if (line.sources.length || !under.length) return true;
+  if (line.sources.length || !under.length || (kept && !under.some((one) => one.state === line.state))) return true;
   const spans = joined(under.filter((one) => one.from || one.to));
   return (line.from !== null && !spans.some((span) => span.from === line.from)) || (line.to !== null && !spans.some((span) => span.to === line.to));
 }
@@ -29,7 +30,7 @@ function speaksItself(line: OpenedLine): boolean {
 export function usedPlaces(opened: Opened): UsedPlace[] {
   const found = opened.groups.flatMap((group) => {
     const kind = PLACES.find((one) => one === group.kind);
-    return kind ? group.lines.map((line): UsedPlace => ({ kind, line, itself: kind !== "employers" || speaksItself(line) })) : [];
+    return kind ? group.lines.map((line): UsedPlace => ({ kind, line, itself: kind !== "employers" || speaksItself(line, Boolean(opened.head?.useDatesHeld)) })) : [];
   });
   return found.sort((a, b) => starts(a.line).localeCompare(starts(b.line)) || (a.line.name ?? "").localeCompare(b.line.name ?? "", "en"));
 }

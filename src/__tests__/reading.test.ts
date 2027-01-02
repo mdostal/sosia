@@ -782,11 +782,16 @@ describe("reading all papers in the server (rt-73)", () => {
     const started = new Promise<void>((resolve) => {
       inProgress = resolve;
     });
+    // It answers once the backup is there: a paper that wants to be written meanwhile finds the twin busy, and three in a row stop the reading.
+    let backedUp!: () => void;
+    const backup = new Promise<void>((resolve) => {
+      backedUp = resolve;
+    });
     const slowModel: ModelClient = {
       model: "scripted",
       async ask() {
         inProgress();
-        await new Promise((r) => setTimeout(r, 25));
+        await backup;
         return emptyAnswer;
       },
     };
@@ -795,7 +800,7 @@ describe("reading all papers in the server (rt-73)", () => {
     await started;
 
     const backupFile = path.join(root, "live-backup.sosia");
-    await makeBackup({ home, to: backupFile });
+    await makeBackup({ home, to: backupFile }).finally(backedUp);
     const filesInBackup = readBackupList(backupFile);
     expect(filesInBackup).toContain("twin.db");
     expect(filesInBackup).not.toContain(READING_FILE);

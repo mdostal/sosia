@@ -85,7 +85,7 @@ export const CAREER_TABLES = `
   CREATE INDEX IF NOT EXISTS undone_print ON undone(print);
   CREATE INDEX IF NOT EXISTS undone_press ON undone(press);
   -- The owner's answer where sources disagree. question: a one-way print of it. about: node:<id>, edge:<id> or null.
-  -- answer: what was chosen, s<id> or node:<id>, or a fixed word. undo: JSON, what the answer changed, in ids.
+  -- answer: what was chosen, s<id> or node:<id>, or a fixed word; own:<from>|<to> is the dates the owner typed. undo: JSON, what the answer changed, in ids.
   CREATE TABLE IF NOT EXISTS question_answers (
     question TEXT PRIMARY KEY NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('dates', 'one_or_two', 'employer_spelling', 'source_no', 'version', 'which_stay')),
@@ -166,6 +166,8 @@ export const twinDbPath = (home: string): string => path.join(home, "twin.db");
 export const OPENING_SEEN = "opening-seen";
 /** What the owner said of lines taken in automatically, as ids (rt-86). `sosia auto lessons` writes it, and nothing else makes it. It is in no backup. */
 export const LESSONS_FILE = "auto-lessons.jsonl";
+/** What a forget that was stopped half way has left to do (forget.ts). */
+export const UNFINISHED_FORGET_FILE = ".forget-unfinished.json";
 /** Light or dark, when the owner chose one in Settings (theme.ts). Kept in the folder for the same reason. */
 export const THEME_FILE = "theme";
 

@@ -10,6 +10,7 @@
 // so does one whose words changed since the owner chose. Unnamed clients are
 // put as "a client" in every word that goes. Nothing is written without the
 // owner's yes to the plan as it is now, and nothing is sent anywhere.
+import { factsShown } from "./fact-shown.ts";
 import { certificateDetails } from "./linked-certificates.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -20,7 +21,6 @@ import {
   type PublicAbout,
   type PublicCopyRecord,
   openChoices,
-  pieceSeen,
   publicAbout,
   publicCopies,
   recordPublicCopy,
@@ -31,6 +31,7 @@ import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
 import { evidenceSetAside, heldEvidence, originalOf, originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
+import { ownSeen } from "./kept-names.ts";
 import { fromGigradar, heldBack, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { getCareerNode } from "./graph/index.ts";
@@ -228,7 +229,7 @@ const contentPrint = (content: Content): string => sha({ about: content.about, s
 /** What would go now, and how many pieces stay out. */
 function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content; out: Plan["out"]; waiting: PlanItem[] } {
   const mirror = fromGigradar(db);
-  const bySource = sourceSeen(choices) as Map<string, string>;
+  const bySource = sourceSeen(choices) as Map<string, string>, own = ownSeen(db, choices);
   const unnamed = unnamedClients(db, choices);
   const scrub = (text: string): string => scrubText(text, unnamed);
   const owner = ownerNames(db);
@@ -259,12 +260,12 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
       out.outsideWork += 1;
       continue;
     }
-    const mark = markOf(origInfo, pieceSeen(choices, orig), bySource);
+    const mark = markOf(origInfo, own(orig, origInfo.print), bySource);
     if (mark === "public") marked.set(link, info);
     else out[mark] += 1;
   }
 
-  const states = statesFor(db);
+  const states = statesFor(db), told = factsShown(db);
   const visible = seenLimit(db, choices, states);
   const showsEdge = edgesShown(
     db,
@@ -316,7 +317,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
       const date = /^\d{4}-\d{2}-\d{2}/.test(row.occurred_at ?? "") ? row.occurred_at!.slice(0, 10) : null;
       found.push({ link, kind: "recording", title, words, date, from: FROM.recordings!, where: null, skills: [], people: peopleIn([title, words, ...participantsOf(db, id)], [...participantsOf(db, id), ...clientNames], owner, things) });
     } else {
-      const row = db.prepare("SELECT kind, name, summary, confirmation_state AS state FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null; state: string };
+      const row = told.row(db.prepare("SELECT id, kind, name, summary, confirmation_state AS state FROM career_nodes WHERE id = ?").get(id) as { id: number; kind: string; name: string; summary: string | null; state: string });
       const title = scrub(`${row.kind}: ${row.name}`);
       if (row.kind === "client" && title !== `${row.kind}: ${row.name}`) {
         out.unnamedClient += 1;
@@ -600,9 +601,13 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
   }
   const own = records.find((item) => copyLocation(item.file) === ownLoc);
   const others = records.filter((item) => copyLocation(item.file) !== ownLoc);
-  if (!(own && fs.existsSync(file)) && !others.length) return [];
+  if (!records.length) return [];
   return withBoth(home, (db, choices) => {
     const { content } = contentOf(db, choices);
+    // What a copy held and is not so any more: its print goes, and the copy is still told apart from what is here.
+    const pieceNow = new Map(content.pieces.map((piece) => [piece.link, piecePrint(piece)])), skillNow = new Map(content.skills.map((skill) => [skill.link, skillPrint(skill)]));
+    const same = (now: ReadonlyMap<string, string>, was: PublicCopyRecord["pieces"]): PublicCopyRecord["pieces"] => was.map(([link, print]) => [link, now.get(link) === print ? print : ""]);
+    for (const item of records) if (!(item === own && fs.existsSync(file)) && item.print !== contentPrint(content)) recordPublicCopy(choices, { ...item, print: "", pieces: same(pieceNow, item.pieces), skills: same(skillNow, item.skills) });
     if (own && fs.existsSync(file)) {
       const keepPiece = new Map(own.pieces);
       const keepSkill = new Map(own.skills);

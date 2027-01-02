@@ -52,6 +52,7 @@ import { stateOf } from "../state.ts";
 import type { Tie } from "../ties.ts";
 import { trays } from "../untied.ts";
 import { addEmployerEdges, upgradeTwin } from "../upgrade.ts";
+import { undonePrint } from "../suggestion-identity.ts";
 
 let root: string;
 let home: string;
@@ -1021,13 +1022,16 @@ describe("review regressions: closeStoppedPasses mirror/format-9 safety, addEmpl
     // Forget all dated papers -> both prints move onto the undated heir `open`.
     for (const item of [a1, a2, b1, b2]) forget(home, item.link, { now: T1 });
     expect(rows("SELECT suggestion_id FROM undone")).toEqual([{ suggestion_id: open.id }, { suggestion_id: open.id }]);
+    const kept = JSON.stringify(rows("SELECT print FROM undone"));
+    for (const tie of [tie2009, tie2014]) expect(kept).not.toContain(undonePrint(tie));
 
-    // Owner accepts a new 2009 tie -> clears ONLY the 2009 print; 2014 print remains intact!
+    // No year of a forgotten paper can be guessed back from what the heir keeps (kept-prints.ts). So nobody can tell any more
+    // which of the two is the 2009 one: both stay after a yes to a new 2009 tie, and the 2014 stay is still out.
     const new2009 = addTiePaper(tie2009, "2009 Bio: Systems developer at Gullwing Ferries ran Ledgerline.");
     accept(home, [new2009.id], { now: T1 });
-    expect(rows("SELECT suggestion_id FROM undone")).toEqual([{ suggestion_id: open.id }]);
+    expect(rows("SELECT suggestion_id FROM undone")).toEqual([{ suggestion_id: open.id }, { suggestion_id: open.id }]);
 
-    // New 2014 papers are STILL skipped because the 2014 stay's undone print survived!
+    // New 2014 papers are STILL skipped: the heir remembers that it was undone.
     addTiePaper(tie2014, "2014 Bio: Systems developer at Gullwing Ferries ran Ledgerline.");
     addTiePaper(tie2014, "2014 Note: Systems developer at Gullwing Ferries used Ledgerline.");
     expect(await run("careful", { now: T2 })).toMatchObject({ taken: 0 });

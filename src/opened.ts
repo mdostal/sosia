@@ -4,7 +4,9 @@
 // Never writes to the database, never invents screen prose, and never leaks held pieces.
 import type { DatabaseSync } from "node:sqlite";
 
-import type { Question } from "./card-questions.ts";
+import { withAnswer } from "./came-with.ts";
+import { answeredBetween, asksWithHeld, openBetween, type Question } from "./card-questions.ts";
+import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
 import { talksNaming } from "./connections.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
@@ -86,6 +88,10 @@ export interface OpenedHead {
   presence: Presence;
   /** Its own sources that are held; of a certificate only whether any is (1 or 0). */
   heldSources: number;
+  /** Its sources differ: the owner answered between them, or one of its dates is open for it. Nobody says that they agree. */
+  differed?: true;
+  /** It stands as it does with an answer of the owner's. */
+  withAnswer?: true;
   /** Only of a certificate: what its row says of it (src/certificate-row.ts). */
   certificate?: {
     version: string | null;
@@ -97,6 +103,7 @@ export interface OpenedHead {
   };
   /** A technology's years of use. */
   useSpans?: NonNullable<FactRow["useSpans"]>;
+  useDatesHeld?: NonNullable<FactRow["useDatesHeld"]>;
   usedAt?: NonNullable<FactRow["usedAt"]>;
   clientOf?: NonNullable<FactRow["clientOf"]>;
 }
@@ -256,7 +263,8 @@ function compareCandidates(a: LineCandidate, b: LineCandidate): number {
   return a.link < b.link ? -1 : a.link > b.link ? 1 : 0;
 }
 
-function loadNodes(db: DatabaseSync, ids: Iterable<number>, cache: Map<number, NodeRow | null>): void {
+/** Rows with only the dates that may be shown; a summary goes through summaryShown(), which also tells that it is held. */
+function loadNodes(db: DatabaseSync, ids: Iterable<number>, cache: Map<number, NodeRow | null>, told: FactsShown): void {
   const missing: number[] = [];
   for (const id of ids) {
     if (!cache.has(id)) missing.push(id);
@@ -267,7 +275,7 @@ function loadNodes(db: DatabaseSync, ids: Iterable<number>, cache: Map<number, N
     .prepare("SELECT id, kind, name, summary, attributes, valid_from, valid_to, invalidated_at FROM career_nodes WHERE id IN (SELECT value FROM json_each(?))")
     .all(JSON.stringify(missing)) as unknown as NodeRow[];
   for (const row of rows) {
-    cache.set(Number(row.id), { ...row, id: Number(row.id) });
+    cache.set(Number(row.id), { ...told.dates(row), id: Number(row.id) });
   }
 }
 
@@ -302,8 +310,8 @@ function loadEdgesTouching(db: DatabaseSync, nodeIds: readonly number[]): EdgeRo
 export function opened(db: DatabaseSync, id: number): Opened | null {
   if (!Number.isSafeInteger(id) || id <= 0) return null;
 
-  const nodeCache = new Map<number, NodeRow | null>();
-  loadNodes(db, [id], nodeCache);
+  const nodeCache = new Map<number, NodeRow | null>(), shown = factsShown(db);
+  loadNodes(db, [id], nodeCache, shown);
   const root = nodeCache.get(id);
   if (!root || root.invalidated_at !== null) return null;
 
@@ -320,16 +328,12 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const aside = evidenceSetAside(db);
   const several = severalEmployers(db);
 
-  const certificateShown = certificatesShown(db, { evHolds, aside });
   const datesCache = new Map<number, { from: string | null; to: string | null }>();
   const datesOfNode = (node: NodeRow): { from: string | null; to: string | null } => {
     let found = datesCache.get(node.id);
     if (!found) {
       const d = datesOfRow(node, several);
-      // What only a held paper says of a certificate is no date of it, on no page.
-      const certificate = node.kind === "certification" ? getCareerNode(node.id, { db }) : null;
-      const { from, to } = certificate ? certificateShown(certificate) : d;
-      found = { from, to: d.end === "ongoing" ? "going" : to };
+      found = { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
       datesCache.set(node.id, found);
     }
     return found;
@@ -446,6 +450,8 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       sources: row?.sources ?? 0,
       presence,
       heldSources: row?.held ?? 0,
+      ...(answeredBetween(db, root.id) || openBetween(db, root.id) ? { differed: true as const } : {}),
+      ...(withAnswer(db, [root.id]).size ? { withAnswer: true as const } : {}),
       ...(row?.certificateSeen
         ? {
             certificate: {
@@ -459,6 +465,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
           }
         : {}),
       ...(row?.useSpans ? { useSpans: row.useSpans } : {}),
+      ...(row?.useDatesHeld ? { useDatesHeld: row.useDatesHeld } : {}),
       ...(row?.usedAt ? { usedAt: row.usedAt } : {}),
       ...(row?.clientOf ? { clientOf: row.clientOf } : {}),
     };
@@ -633,7 +640,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   if (root.kind === "employer") {
     visibleEmployers.push(root);
     const hop1 = loadEdgesTouching(db, [root.id]);
-    loadNodes(db, hop1.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+    loadNodes(db, hop1.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
 
     for (const edge of hop1) {
       if (edge.relation === "role_at" && edge.to_id === root.id) {
@@ -697,7 +704,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     const secondIds = [...visibleRoles.map((r) => r.id), ...visibleProjects.map((p) => p.id)];
     if (secondIds.length) {
       const hop2 = loadEdgesTouching(db, secondIds);
-      loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+      loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
       for (const proj of visibleProjects) {
         classifyProjectUnder(proj.id, hop2, projectCandidates.get(proj.id)!.underCandidates!, topGroups);
       }
@@ -707,7 +714,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     }
   } else if (root.kind === "role") {
     const hop1 = loadEdgesTouching(db, [root.id]);
-    loadNodes(db, hop1.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+    loadNodes(db, hop1.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
 
     for (const edge of hop1) {
       if (edge.relation === "role_at" && edge.from_id === root.id) {
@@ -728,7 +735,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
           let found = tiesSeen.get(nodeId);
           if (!found) {
             const edges = loadEdgesTouching(db, [nodeId]);
-            loadNodes(db, edges.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+            loadNodes(db, edges.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
             found = edges
               .filter((e) => shows(e.id) && standing(e.from_id) && standing(e.to_id))
               .map((e) => ({ from: e.from_id, to: e.to_id, relation: e.relation }));
@@ -761,7 +768,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     // Hop 2: what belongs to this role's visible employer(s) and to no role there.
     if (work.employers.length) {
       const hop2 = loadEdgesTouching(db, work.employers.map((e) => e.id));
-      loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+      loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
       for (const part of work.employers) {
         const emp = nodeCache.get(part.id)!;
         const bucket = new Map<GroupKind, Map<string, LineCandidate>>();
@@ -791,7 +798,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     // Hop 3: each project's `under` (technologies, clients, results), with or without an employer.
     if (visibleProjects.length) {
       const hop3 = loadEdgesTouching(db, visibleProjects.map((p) => p.id));
-      loadNodes(db, hop3.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+      loadNodes(db, hop3.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
       for (const proj of visibleProjects) {
         const under = projectCandidates.get(proj.id)!.underCandidates!;
         classifyProjectUnder(proj.id, hop3, under);
@@ -811,7 +818,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     if (!missing.length) return;
     for (const id of missing) edgesOf.set(id, []);
     const rows = loadEdgesTouching(db, missing);
-    loadNodes(db, rows.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+    loadNodes(db, rows.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
     for (const edge of rows) for (const end of [edge.from_id, edge.to_id]) if (missing.includes(end)) edgesOf.get(end)!.push(edge);
   };
   /**
@@ -986,7 +993,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     const waits = db.prepare(`SELECT 1 FROM suggestions WHERE state = 'waiting' AND (instr(what, '"tie"') > 0 OR instr(what, '\\u') > 0) LIMIT 1`);
     if (!waits.get()) return [];
     const ids = (db.prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind IN ('employer', 'role', 'project', 'client') ORDER BY id").all() as Array<{ id: number }>).map((r) => Number(r.id));
-    loadNodes(db, ids, nodeCache);
+    loadNodes(db, ids, nodeCache, shown);
     readTies(ids);
     return ids.filter((nodeId) => nodeId !== root.id && standing(nodeId)).map((nodeId) => nodeCache.get(nodeId)!);
   };
@@ -1237,13 +1244,18 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   // ---- Evaluate card conflicts once for all facts on this page ----
   const reading = { holds, evHolds, aside, nameOf, sourceKey, states, shows };
-  const conflicts = conflictsForEmployerFacts(
+  const asked = conflictsForEmployerFacts(
     db,
     visibleEmployers.map((e) => e.id),
     // On another page the question stands where it is about: at the opened piece itself, and at a client's projects.
     isJob || root.kind === "client" ? pageFactIds : new Set([root.id]),
     reading,
   );
+
+  // While a paper of a question is held it is not asked, here as on Home.
+  const withHeld = asksWithHeld(db, evHolds, holds);
+  const free = (from: ReadonlyMap<number, Question>): Map<number, Question> => new Map([...from].filter(([, question]) => !withHeld(question)));
+  const conflicts = free(asked);
 
   // ---- Assign source numbers in display order and materialize OpenedLines ----
   const numberOwn = (): void => void numbersOf(evidenceByTarget.get(`node:${root.id}`));
@@ -1314,7 +1326,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       groups.push({ kind: "talks", lines: talks.shown.slice(0, TALKS_AT_MOST).map((talk) => ({ name: talk.title, link: talk.link, state: "waits", takenIn: false, from: talk.date, to: null, sources: [] })) });
   }
 
-  const rootConflict = root.kind === "certification" ? versionQuestions(db, [root.id], reading).get(root.id) : conflicts.get(root.id);
+  const rootConflict = root.kind === "certification" ? free(versionQuestions(db, [root.id], reading)).get(root.id) ?? conflicts.get(root.id) : conflicts.get(root.id);
   const fact: Opened["fact"] = rootConflict ? { ...factBase, conflict: rootConflict } : factBase;
 
   return {

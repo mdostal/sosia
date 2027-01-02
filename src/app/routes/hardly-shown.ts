@@ -1,12 +1,15 @@
 // The routes under /api/hardly-shown (story ap-29), one file per group of routes (story rt-101).
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
-import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../../hardly-shown.ts";
+import { hardlyShown, HardlyShownError, markableDocuments, markPublic, marksBack, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../../hardly-shown.ts";
+import { holdPapersAgain } from "../../held.ts";
 import { getMeta, twinDbPath } from "../../home.ts";
-import { MirrorError } from "../../record.ts";
+import { heldPapers } from "../../paper-held.ts";
+import { MirrorError, write as writeTwin } from "../../record.ts";
 import { AppError, decisionError, fail, json, readJson, withTwin } from "../http.ts";
 
 const HardlyShownWord = z.object({ word: z.string().trim().min(1).max(100) }).strict();
@@ -49,6 +52,18 @@ export async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse
   if (pathname === "/api/hardly-shown/suggest" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => withTwin(opts.home, (db) => suggestWord(opts.home, db, word)).value);
   if (pathname === "/api/hardly-shown/refuse" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => refuseWord(opts.home, word));
   if (pathname === "/api/hardly-shown/shown" && req.method === "POST") return write(HardlyShownFact, "a fact's link", ({ link }) => withTwin(opts.home, (db) => sayNamedOtherwise(opts.home, db, link)));
-  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => withTwin(opts.home, (db) => markPublic(opts.home, db, document, as)));
+  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => {
+    const mark = (db: DatabaseSync): void => void markPublic(opts.home, db, document, as);
+    if (!withTwin(opts.home, (db) => heldPapers(db).length > 0).value) return void withTwin(opts.home, mark);
+    // Two resumes each say their own lines (`couldQuote` in held.ts), so this mark decides anew what waits. Both change
+    // together or neither does: on a busy twin nothing is written, and when the write fails the mark goes back too.
+    const putBack = marksBack(opts.home);
+    try {
+      writeTwin(opts.home, (db) => { mark(db); holdPapersAgain(db); });
+    } catch (error) {
+      putBack();
+      throw error;
+    }
+  });
   return fail(res, 404, "not_found", "Nothing is here.");
 }

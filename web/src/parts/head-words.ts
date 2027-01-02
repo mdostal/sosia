@@ -9,7 +9,7 @@ import { expiryWords, formatShortDate, spansSaid } from "./dates.ts";
 import { dates, explainWords, type Differ, type Explained, type Part, type Piece, type PieceKind } from "./explain-words.ts";
 import { either, missing, type Seen } from "./missing.ts";
 import { anyPlace, countedWords, countedYears, isTechnology, projectYears, usedPlaces, usesOf } from "./places.ts";
-import type { SureState } from "./states.ts";
+import { takenInWhy, type SureState } from "./states.ts";
 
 const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -474,14 +474,14 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
   const seen = opened.head?.presence;
   const month = (date: string) => formatShortDate(date);
   // Of one span among several nobody knows whether a held piece has its end: then nothing is said of it.
-  const unsaidEnd: Seen | undefined = seen?.end === "not_shown" ? "not_shown" : opened.held ? undefined : "none";
+  const unsaidEnd: Seen | undefined = seen?.end === "not_shown" || opened.head?.useDatesHeld?.to ? "not_shown" : opened.held ? undefined : "none";
   const places = isTechnology(opened.fact.kind) ? usedPlaces(opened) : [];
   const sure = countedWords(places), counted = sure ?? countedWords(places, anyPlace);
   if (counted) {
     // Only what counts has years here. What waits stands in the list with its question, and where nothing else does, it is a perhaps.
     const { spans, someWithout } = countedYears(places, sure ? undefined : anyPlace);
     const years = and(spansSaid(spans, missing(unsaidEnd, "end")));
-    const unknown = years ? (someWithout && !opened.held ? missing("none", "someYears") : null) : missing(either(seen?.start, seen?.end), "years");
+    const unknown = years ? (someWithout && opened.head?.useDatesHeld ? missing("not_shown", "someYears") : someWithout && !opened.held ? missing("none", "someYears") : null) : missing(either(seen?.start, seen?.end), "years");
     return [`${sure ? "Used" : "Perhaps used"} in ${counted}`, years, unknown].filter(Boolean).join(", ");
   }
   // The page says it once, where its list would stand.
@@ -492,7 +492,7 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
   }
   let said: Array<string | null | undefined | false>;
   const uses = piece.kind === "technology" || piece.kind === "skill";
-  const unshown: Seen | undefined = seen && (seen.used === "not_shown" ? "not_shown" : "none");
+  const unshown: Seen | undefined = seen && (opened.head?.useDatesHeld?.to || seen.used === "not_shown" ? "not_shown" : "none");
   const spans = uses ? spansSaid(opened.head?.useSpans ?? [], missing(unshown, "end")) : [];
   // With no dated use, a date of its own is said as any other: the list's cell says it too.
   if (uses && (spans.length || !(opened.fact.from || opened.fact.to))) {
@@ -560,6 +560,14 @@ export function headOf(opened: Opened, canAnswer: boolean): Head {
     const detail = conflictHeadDetail(onTop);
     parts = parts[0]?.state === "conflict" ? [parts[0], { text: detail }, ...parts.slice(2)] : [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];
   }
+  // After a yes the question under the head still asks: the head does not say above it that the sources agree.
+  if (fact.conflict && fact.state === "yes") {
+    const rest = parts.filter((part) => part.state !== "conflict" && !/\bagree\b/.test(part.text));
+    parts = [...rest.slice(0, 1), { text: "which one?", state: "conflict", heard: "which one?" }, ...rest.slice(1)];
+  }
+  // They picked one of what the sources say: how many there are, and not that they agree.
+  if (opened.head?.differed) parts = parts.map((part) => (/^\d+ sources agree$/.test(part.text) ? { ...part, text: part.text.replace(" agree", "") } : part));
+  parts = parts.map((part) => (part.text === "taken in automatically" ? { ...part, text: `${part.text}, ${takenInWhy(opened.head?.withAnswer === true)}` } : part));
   // Which version is not clear: the name stands without one, and the question under the head says both, once.
   const unsure = onTop?.kind === "version" ? opened.head?.certificate?.version : undefined;
   if (unsure) parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, ...(opened.head?.heldSources ? [{ text: missing("not_shown", "source")! }] : [])];

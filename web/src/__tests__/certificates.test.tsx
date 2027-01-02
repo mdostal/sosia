@@ -139,7 +139,7 @@ describe("Certificates in Record (rt-104)", () => {
     expect(page.textContent).not.toMatch(/\d+ held|not on file|Nothing else|Add it/);
   });
 
-  it("AC 6: two versions ask which one, and lead to the card that asks it", async () => {
+  it("AC 6: two versions ask which one: the row leads to its card, and the page asks it itself", async () => {
     const which = { versions: ["4", "5"], card: 77 };
     const row = cert(4, "Orderbase Administrator 4", { version: "4", issuer: "Thistledown", whichVersion: which, certificateSeen: seen({ version: "there", issuer: "there" }) });
     const side = (choice: string, v: string, doc: number) => ({ choice, label: `Orderbase Administrator ${v}`, sources: [{ link: `sosia:document/${doc}#line=2`, name: `list-${doc}.txt, line 2`, passage: `Listed: Orderbase Administrator ${v}` }] });
@@ -154,13 +154,16 @@ describe("Certificates in Record (rt-104)", () => {
     expect(await within(page).findByRole("heading", { name: "Version 4 or 5: which one?" })).toBeTruthy();
     expect(within(page).getByRole("heading", { level: 2 }).textContent).toBe("Orderbase Administrator");
     expect(page.querySelector(".pg-sure")!.textContent).toMatch(/which one\?$/i);
-    expect(within(page).getByRole("link", { name: "Answer on the card" }).getAttribute("href")).toBe("#/waiting?card=s77");
+    expect(within(page).getByRole("button", { name: "Choose Orderbase Administrator 4" })).toBeTruthy();
+    expect(within(page).getByRole("button", { name: "I don't know" })).toBeTruthy();
+    expect(within(page).queryByRole("link", { name: "Answer on the card" })).toBeNull();
     own.unmount();
     // A copy asks nothing of its reader.
     show([row], { mode: "mirror", opened: openedOf(row, { conflict }) });
     await userEvent.click(await screen.findByRole("button", { name: "Orderbase Administrator 4" }));
     await within(await screen.findByRole("article")).findByRole("heading", { name: "Version 4 or 5: which one?" });
     expect(screen.queryByRole("link", { name: /which one|Answer on the card|Add it/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Choose|don't know|Later/ })).toBeNull();
   });
 
   it("AC 7: one the owner typed is their own word", async () => {
@@ -282,6 +285,25 @@ it("SourcePanel shows the number supplied only by the owner source response", as
   } } } });
   render(<SourcePanel link="sosia:fact/91" onClose={() => {}} onSessionEnded={() => {}} />);
   expect(await screen.findByText(/Number: EG-12/)).toBeTruthy();
+});
+
+it("SourcePanel says not shown, and never not on file, for what only a held paper says", async () => {
+  const certificates = [{ link: "sosia:fact/91", name: earned.name, issuer: null, validFrom: "2019", validTo: null, datesHeld: true }];
+  const answer = (notShown: object) => ({ "/api/open": { body: { link: "sosia:fact/91", fact: {
+    ...notShown, node: { id: 91, kind: "certification", name: earned.name, summary: null, attributes: { issuer: null }, validFrom: null, validTo: null },
+    certificate: { issuer: null, credentialId: null }, evidence: [], certificates,
+  } } } });
+  fakeServer(answer({ notShown: true }));
+  const held = render(<SourcePanel link="sosia:fact/91" onClose={() => {}} onSessionEnded={() => {}} />);
+  expect(await screen.findByText("Giver: Not shown · Number: Not shown · Earned date not shown · Expiry not shown")).toBeTruthy();
+  expect(screen.getByText(`${earned.name} · Giver: Not shown · Earned 2019 · Expiry not shown`)).toBeTruthy();
+  expect(screen.getByText("One of its sources is held. What only that source says is not shown.")).toBeTruthy();
+  expect(held.container.textContent).not.toMatch(/not on file/i);
+  held.unmount();
+  fakeServer(answer({}));
+  render(<SourcePanel link="sosia:fact/91" onClose={() => {}} onSessionEnded={() => {}} />);
+  expect(await screen.findByText("Giver: Not on file · Number: Not on file · Earned date not on file · Expiry not on file")).toBeTruthy();
+  expect(screen.queryByText(/One of its sources is held/)).toBeNull();
 });
 
 it("a skill without a certificate says nothing about certificates", async () => {

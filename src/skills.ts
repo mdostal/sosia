@@ -2,13 +2,15 @@
 // opaque handles are persisted; every page is rebuilt under today's choices.
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { factsShown } from "./fact-shown.ts";
 import { backsDirectly, getCareerNode, getCareerNodeDetail, listCareerNodes } from "./graph/index.ts";
 import { proveFor, withinSide, seenLimit, scrubText, unnamedClients } from "./for-others.ts";
 import { proveNode } from "./twin.ts";
 import { evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
 import { attributesShown } from "./held-names.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { openChoices, pieceSeen } from "./choices.ts";
+import { openChoices } from "./choices.ts";
+import { ownSeen } from "./kept-names.ts";
 import { sideLimit } from "./sides.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { openTwinOrSay } from "./twin-problem.ts";
@@ -68,8 +70,9 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
   const aside = evidenceSetAside(db);
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
   const sources = sourceHolds(db), holds = evidenceHolds(db, sources), shows = edgesShown(db, "neighbour", visible, states);
-  for (const node of nodes) {
-    const link = `sosia:fact/${node.id}`;
+  const told = factsShown(db, { evHolds: holds, aside });
+  for (const onFile of nodes) {
+    const node = told.node(onFile), link = `sosia:fact/${node.id}`;
     if (!visible(link)) continue;
     const raw = proveNode(db, node.name, node, { mentions: false });
     // A denied skill is absent, never a claim a learner should keep.
@@ -157,10 +160,10 @@ export function skillsFor(home: string, neighbour: Neighbour, input: { since?: s
             : undefined;
       // Private wins: a skill the owner closed is not told to have gone into another.
       const onSide = neighbour.side === null ? null : sideLimit(db, choices, neighbour.side);
-      const seen = seenLimit(db, choices);
+      const seen = seenLimit(db, choices), own = ownSeen(db, choices);
       const trailLinks = resolved ? resolved.trail.map((nodeId) => `sosia:fact/${nodeId}`) : [link];
       const closed = trailLinks.some(
-        (step) => (pieceSeen(choices, step) !== null && seen(step) === "private") || (onSide !== null && onSide(step) !== "here"),
+        (step) => (own(step, "") !== null && seen(step) === "private") || (onSide !== null && onSide(step) !== "here"),
       );
       const joinedInto = survivor && !closed ? `sosia:fact/${survivor.id}` : null;
       changes.push({ link, state: "withdrawn", ...(joinedInto && rows[joinedInto] ? { joinedInto } : {}) });

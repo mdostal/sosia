@@ -33,8 +33,8 @@ const SAYS: Readonly<Record<LockWhat, string>> = {
 export class BusyError extends Error {
   /** Null when the lock file is there but cannot be read yet. */
   readonly holder: LockHolder | null;
-  constructor(holder: LockHolder | null) {
-    super(`${holder ? SAYS[holder.what] : "Something else changes the twin's folder"} right now. Try again when it is done; nothing was changed.`);
+  constructor(holder: LockHolder | null, say?: string) {
+    super(say ?? `${holder ? SAYS[holder.what] : "Something else changes the twin's folder"} right now. Try again when it is done; nothing was changed.`);
     this.holder = holder;
   }
 }

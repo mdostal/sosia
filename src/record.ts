@@ -19,13 +19,16 @@ import { certificateTwins } from "./certificate-guard.ts";
 import { certificateNameKey, certificateKey, certificateCovers, sameCertificate, exactCertificate, type CertificateIdentity } from "./certificates.ts";
 import { unfinishedRestores } from "./backup-leftovers.ts";
 import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
+import { answersSaw, leaveAnswersIn, yearsSaidSince } from "./answers-taken.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { sweepGiven } from "./forget-given.ts";
+import { keepName, keepNamesOf } from "./kept-names.ts";
 import { anyFill, settleFills } from "./join-held.ts";
 import { saidSince } from "./join-fill.ts";
-import { carriedLife, carryMarks, dropCarried, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
+import { carriedLife, carryMarks, dropCarried, everForgotten, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
+import { factsShown } from "./fact-shown.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
 import { idsIn } from "./gone-pieces.ts";
 import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, invalidateCareerEdge, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
@@ -46,7 +49,9 @@ import { endsNamed } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
-import { keepWhatOwnerSaw, watchOwnerSaw } from "./certificate-shown.ts";
+import { yesWent } from "./yes-went.ts";
+import { keepWhatOwnerSaw, shownNow } from "./certificate-shown.ts";
+import { type Details, detailsOfRow, watchOwnerSaw } from "./owner-saw.ts";
 import { followHolds } from "./writing-holds.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionIdentity, suggestionKey, gluedRoleIdentity, graphKey, freeKey, factIdentities, factMatches, factChoices, heldBeside, employerOf, matchingFact, changeKey, activeCertificates, certificateIdentity, normalizedDates, saysTheSame, undonePrint, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
@@ -127,10 +132,10 @@ export interface Suggestion {
 const TIER_OF: Readonly<Record<Level, FluencyTier>> = { entry: "exposure", intermediate: "working", advanced: "proficient", expert: "architect" };
 const LEVEL_RANK: Readonly<Record<Level, number>> = { entry: 0, intermediate: 1, advanced: 2, expert: 3 };
 
-/** The level on file for the fact with this key (changeKey), or null when there is none of the four, or only a held source gives the fact. */
+/** The level on file for the fact with this key (changeKey), or null when there is none of the four, or only a held source gives the fact or the level. */
 export function levelOnFile(db: DatabaseSync, kind: CareerNodeKind, key: string | null): Level | null {
   const row = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ?").get(kind, key) as { id: number } | undefined;
-  const level = levelOf(tierOnFile(db, row?.id ?? null));
+  const level = row ? levelOf(factsShown(db).level(row.id, tierOnFile(db, row.id))) : null;
   return level && factHidden(statesFor(db), row!.id) ? null : level;
 }
 
@@ -965,6 +970,8 @@ export interface Said {
   from: SuggestionSource;
   /** Every source that does not wait. */
   sources: SuggestionSource[];
+  /** Set when another source of it waits. */
+  waits?: true;
 }
 
 /**
@@ -980,8 +987,8 @@ export function saidFreely(row: SuggestionRow, holds: Holds): Said | null {
   const speak = sources.filter((source): source is SuggestionSource & { change: Change } => source.change !== undefined);
   const from = speak.find((source) => source.source === row.from_source) ?? speak[0];
   if (!from) return null;
-  if (own.do !== "fact" || own.kind !== "certification") return { change: from.change, from, sources };
-  return { change: (speak as Array<SuggestionSource & { change: CertificateFact }>).sort(byDetail).map((source) => source.change).reduce(together), from, sources };
+  if (own.do !== "fact" || own.kind !== "certification") return { change: from.change, from, sources, waits: true };
+  return { change: (speak as Array<SuggestionSource & { change: CertificateFact }>).sort(byDetail).map((source) => source.change).reduce(together), from, sources, waits: true };
 }
 /** saidFreely() for a yes, which needs something to say. */
 function freely(row: SuggestionRow, holds: Holds): Said {
@@ -1105,6 +1112,8 @@ interface Undo {
   /** The fact's row before the yes; null when the yes made it. */
   node?: Row | null;
   yes?: Row | null;
+  /** What had put it on file before this yes was forgotten since (yes-went.ts): the fact goes with it. `node` still tells what stood there. */
+  nothing?: true;
   /** A yes to a tie: the edge it made or updated, and the evidence it added or marked. */
   edge?: EdgeUndo;
   /** The evidence the yes added: all a take-back removes. */
@@ -1313,7 +1322,7 @@ export function acceptTie(
   tie: Tie,
   now: string,
   by: "owner" | "auto" = "owner",
-  opts: { holds?: Holds; answer?: string; farId?: number } = {},
+  opts: { holds?: Holds; answer?: string; nearId?: number; farId?: number } = {},
 ): { id: number; link: string } {
   const rel = relationOf(tie.kind, tie.to.kind);
   if (!rel) throw new DecisionError("decided", "These two kinds have no tie");
@@ -1327,7 +1336,11 @@ export function acceptTie(
     const st = states({ nodeId }).state;
     return st !== "held" && st !== "denied";
   };
-  const near = endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts, { visible });
+  const picked = opts.nearId === undefined ? undefined : facts.byId.get(opts.nearId)?.[0]?.row;
+  const near =
+    opts.nearId === undefined
+      ? endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts, { visible })
+      : picked && !picked.invalidated_at && picked.kind === tie.kind && visible(picked.id) ? picked : "none";
   if (near === "none") throw new DecisionError("not_found", `${tie.name} is not on file yet`);
   if (near === "several") throw new DecisionError("decided", `${tie.name}: which stay?`);
   let far: ReturnType<typeof endOnFile>;
@@ -1393,6 +1406,7 @@ export function acceptTie(
       },
       { db, now },
     );
+    if (!had.has(ownerEvidence.id)) ownerEvidence.id = sameEvidence(db, ownerEvidence.id, "own", [row.id]);
     if (program && !had.has(ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
   }
 
@@ -1461,13 +1475,13 @@ function indexYeses(db: DatabaseSync, ids: readonly number[]): void {
   reindexFacts(db, nodeIds, []);
 }
 
-/** Above every yes that stands, and above what a join saw: a yes that is taken back gives its number free, and a later one must not look older than the join. */
+/** Above every yes that stands, and above what a join or an answer saw: a yes that is taken back gives its number free, and a later one must not look older than those. */
 export const nextSeq = (db: DatabaseSync): number => {
   const yes = Number((db.prepare("SELECT MAX(COALESCE(MAX(json_extract(undo, '$.seq')), 0), COALESCE(MAX(json_extract(undo, '$.right.seq')), 0)) AS seq FROM suggestions").get() as { seq: number }).seq);
   const join = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get()
     ? Number((db.prepare("SELECT COALESCE(MAX(json_extract(moved, '$[0].seq')), 0) AS seq FROM joins WHERE undone_at IS NULL").get() as { seq: number }).seq)
     : 0;
-  return Math.max(yes, join) + 1;
+  return Math.max(yes, join, answersSaw(db)) + 1;
 };
 
 /** Whether a fact would end before it starts, compared at the precision both dates have. */
@@ -1586,7 +1600,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
       if (value) merged[field] = value; else delete merged[field];
     }
     if (firm && employerOf(Number(before.id), identities)) delete merged.employer;
-    if (backwards(merged)) throw new DecisionError("decided", `That fact is on file from ${filed.from ?? "unknown"} to ${filed.to ?? "unknown"}, which does not fit these dates. Change the dates first`);
+    if (backwards(merged)) throw new DecisionError("decided", factsShown(db).touched(Number(before.id)) ? "That fact is on file with dates that do not fit these. Change the dates first" : `That fact is on file from ${filed.from ?? "unknown"} to ${filed.to ?? "unknown"}, which does not fit these dates. Change the dates first`);
     change = merged;
   }
   let certificate = change.do === "fact" && change.kind === "certification" ? change : null;
@@ -1594,6 +1608,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const known = activeCertificates(db).find((node) => node.key === key);
     if (known) { certificate = exactCertificate(certificate, known); change = certificate; }
   }
+  const details: Details = before ? detailsOfRow(before as never) : {}, shownBefore = before && change.do === "fact" ? shownNow(db, Number(before.id)) : null;
   const target = before ? `node:${Number(before.id)}` : null;
   const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
   const yesBefore = before ? one(db, "SELECT * FROM owner_yes WHERE node_id = ?", Number(before.id)) : null;
@@ -1636,9 +1651,17 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     careerNodeKey(change.kind, change.name) !== careerNodeKey(change.kind, String(before.name)) &&
     Boolean(identities.joinedAliasOf?.get(`${change.kind}:${careerNodeKey(change.kind, change.name)}`)?.has(Number(before.id)));
   if (before && (edited || before.confirmation_state !== "owner_confirmed") && change.do === "fact" && kept.do === "fact") {
-    if(edited || change.kind!=="certification") db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.start', '$.end') WHERE id=?").run(node.id);
+    // What is on file and was not shown was not before the owner: a card without it says nothing about it, and takes nothing away.
+    const unseen = (field: "summary" | "from" | "to"): boolean => {
+      const filed = details[field] ?? (field === "to" ? details.going : null) ?? null, shown = shownBefore === null ? filed : field === "to" && !details.to ? shownBefore.going : shownBefore[field];
+      if (filed === null || shown === filed) return false;
+      return !change[field as "from"] || (shown !== undefined && shown !== null && change[field as "from"] === shown && filed.startsWith(shown));
+    };
+    if(edited || change.kind!=="certification") for (const [end, field] of [["start", "from"], ["end", "to"]] as const) if (!unseen(field)) db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, ?) WHERE id=?").run(`$.${end}`, node.id);
     for (const [field, column] of [["name", "name"], ["summary", "summary"], ["from", "valid_from"], ["to", "valid_to"]] as const) {
-      if (field === "name" && joinedNameMatch) continue;
+      if (field === "name" ? joinedNameMatch : unseen(field)) continue;
+      // What the owner made private is private under the name it had as well.
+      if (field === "name" && change.name !== String(before.name)) keepName(db, node.id, now);
       db.prepare(`UPDATE career_nodes SET ${column} = ? WHERE id = ?`).run(change[field] ?? null, node.id);
     }
   }
@@ -1684,8 +1707,9 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
   }
-  keepWhatOwnerSaw(db, node.id, row.id, ownerHad);
+  keepWhatOwnerSaw(db, node.id, row.id, before?.confirmation_state === "owner_confirmed", [...ownerHad.map(({ from, to, summary, issuer, credentialId, employer }) => ({ from, to, summary, issuer, credentialId, "attr.suggestionEmployer": employer && JSON.stringify(employer) })), ...(leaves ? [{ level: TIER_OF[leaves.level] }] : [])], before ? details : undefined);
   const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change, leaves)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
+  if (!evidenceBefore.some((e) => Number(e.id) === ownerEvidence.id)) ownerEvidence.id = sameEvidence(db, ownerEvidence.id, "own", [row.id]);
   if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
     .run(node.id, now, tier);
@@ -1731,7 +1755,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const carried = carryMarks(db, beside, [...(before ? [] : [node.id]), ...(madeEmployer && createdEmployer ? [madeEmployer.id] : [])], now);
   // `change` is filled up from the record: what stood there is not the owner's word, and goes when its own source is forgotten (join-held.ts).
   const filed = (["summary", "from", "to", "issuer", "credentialId"] as const).filter((field) => { const value = (change as Partial<CertificateFact>)[field]; return value && !ownerHad.some((had) => had[field] === value); });
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, ...(filed.length ? { filed } : {}), certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(apart.length ? { apart } : {}), ...(carried.length ? { carried } : {}) };
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, ...(filed.length || (change.kind === "certification" && before) ? { filed } : {}), certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(apart.length ? { apart } : {}), ...(carried.length ? { carried } : {}) };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   clearUndone(db, row, change, kept, identities);
   return { id: row.id, link: `sosia:fact/${node.id}` };
@@ -1858,6 +1882,60 @@ export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>
     const yes = acceptOne(db, row, checked, now, sourceHolds(db), undefined, true, undefined, false, target);
     indexYeses(db, [yes.id]);
     return yes;
+  });
+}
+
+/**
+ * The owner says where one piece belongs (rt-85): the tie and their yes to it in one write. Ties that already wait for
+ * the same two get this yes, all of them, and no row of its own is made (`waited`); `suggestions` is what sayWhereUndone() takes
+ * back. Never called by a program or a model.
+ */
+export function sayWhere(home: string, fact: number, to: number, opts: { now?: string } = {}): { suggestions: number[]; link: string; waited: boolean } {
+  const now = opts.now ?? new Date().toISOString();
+  return write(home, (db) => {
+    const holds = sourceHolds(db), states = statesFor(db, holds), facts = factIdentities(db);
+    const visible = (id: number): boolean => !factHidden(states, id) && states({ nodeId: id }).state !== "denied";
+    const rowOf = (id: number): FactRow => {
+      const row = facts.byId.get(id)?.[0]?.row;
+      if (!row || row.invalidated_at || !visible(id)) throw new DecisionError("not_found", `No fact ${id}`);
+      return row;
+    };
+    const ends = [rowOf(fact), rowOf(to)] as const;
+    const [near, far] = relationOf(ends[0].kind, ends[1].kind) ? ends : [ends[1], ends[0]];
+    const rel = relationOf(near.kind, far.kind);
+    if (!rel) throw new DecisionError("decided", "These two kinds have no tie");
+    const edge = liveEdge(db, near.id, far.id, rel.relation);
+    if (edge && !edge.invalidatedAt && states({ edgeId: edge.id }).state === "yes") throw new DecisionError("decided", "That is on file already, with your yes");
+
+    const waiting = (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'tie' ORDER BY id").all() as unknown as SuggestionRow[]).flatMap((row) => {
+      const own = saidFreely(row, holds)?.change;
+      if (own?.do !== "tie" || own.kind !== near.kind || own.to.kind !== far.kind) return [];
+      const a = endOnFile({ kind: own.kind, name: own.name, ...(own.employer ? { employer: own.employer } : {}) }, facts, { visible });
+      const b = endOnFile(own.to, facts, { visible });
+      return typeof a === "object" && typeof b === "object" && a.id === near.id && b.id === far.id ? [{ row, tie: own }] : [];
+    });
+    const waited = waiting.length > 0;
+    if (!waited) {
+      const tie: Tie = TieSchema.parse({ do: "tie", kind: near.kind, name: near.name, to: { kind: far.kind, name: far.name } });
+      const source = `sosia:owner/${randomUUID()}`;
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(source, JSON.stringify(tie), said(tie, null), createHash("sha256").update(source).digest("hex"), now);
+      waiting.push({ row: db.prepare("SELECT * FROM suggestions WHERE from_source = ?").get(source) as unknown as SuggestionRow, tie });
+    }
+    let link = "";
+    for (const { row, tie } of waiting) link = acceptTie(db, row, tie, now, "owner", { holds, nearId: near.id, farId: far.id }).link;
+    return { suggestions: waiting.map(({ row }) => row.id), link, waited };
+  });
+}
+
+/** Takes sayWhere() back: every yes it gave, in one write, or none. */
+export function sayWhereUndone(home: string, suggestions: readonly number[]): void {
+  write(home, (db) => {
+    for (const id of suggestions) {
+      const row = db.prepare("SELECT json_extract(what, '$.do') AS what FROM suggestions WHERE id = ?").get(id) as { what: string } | undefined;
+      if (row?.what !== "tie") throw new DecisionError("not_found", `No tie ${id}`);
+    }
+    // The last one first: each rests on what the one before it left.
+    for (const id of [...suggestions].reverse()) takeBackIn(db, id);
   });
 }
 
@@ -2092,7 +2170,9 @@ export function takeBackRatedYesIn(db: DatabaseSync, rated: RatedYes): void {
   if (ends ? joinTouchingEdge(joins, id, 0, ends) !== null : joins.some((join) => join.keepId === id || join.dropId === id)) {
     throw new DecisionError("decided", "It was joined with another fact since. Undo that join first");
   }
-  const carries = !rated.beside && now.state === "owner_confirmed" && (edge || (db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(id) as { said_at: string } | undefined)?.said_at === rated.said);
+  // A later yes that went with its paper left its time there, but nothing else says yes any more then.
+  const last = (): boolean => db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id <> ? AND (source_kind = 'owner' OR owner_confirmed = 1)").get(rated.target, rated.evidence) === undefined;
+  const carries = !rated.beside && now.state === "owner_confirmed" && (edge || last() || (db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(id) as { said_at: string } | undefined)?.said_at === rated.said);
   if (!rated.beside && db.prepare(`SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '${edge ? "$.edge.id" : "$.nodeId"}') = ? AND json_extract(undo, '$.seq') >= ? LIMIT 1`).get(id, rated.seq)) {
     throw new DecisionError("decided", "You said yes to it again since. Take that yes back first");
   }
@@ -2314,6 +2394,7 @@ function takeBackYes(db: DatabaseSync, id: number): void {
     const undo = JSON.parse(row.undo) as Undo;
     if (row.accepted_by === "auto" && !undo.edge) throw new DecisionError("decided", "That was taken in automatically. Undo it in the log of automatic acceptances");
     if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
+    if (undo.nothing) undo.node = undo.yes = null;
     const press = `tb_${randomBytes(8).toString("hex")}`;
     const undoneAt = new Date().toISOString();
     if (undo.edge) {
@@ -2341,6 +2422,12 @@ function takeBackYes(db: DatabaseSync, id: number): void {
     }
     const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, nodeId, undo.seq) as { id: number } | undefined;
     if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
+
+    // A yes before this one can have gone with its paper since, in a twin from before forgetting settled that (yes-went.ts).
+    const went = undo.node?.confirmation_state === "owner_confirmed" && undo.yes && undo.added && !undo.facet ? yesWent(db, nodeId, () => everForgotten(db), undo.added, undo.marked) : null;
+    if (went) undo.yes = null;
+    if (went === "nothing") undo.node = null;
+    else if (went) undo.node!.confirmation_state = "inferred";
 
     // When this fact goes with the take-back (undo.node === null), first take back every accepted tie on it, newest seq first (D35).
     if (!undo.node && !undo.facet) {
@@ -2414,11 +2501,12 @@ function takeBackYes(db: DatabaseSync, id: number): void {
       db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, nodeId);
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:edge/${edge}`);
     }
+    if (!undo.node) keepNamesOf(db, [nodeId], new Date().toISOString());
     takeBackEmployer(db, id, undo);
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
-      const live = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(nodeId) as { attributes: string } | undefined;
+      const live = db.prepare("SELECT name, attributes FROM career_nodes WHERE id = ?").get(nodeId) as { name: string; attributes: string } | undefined;
       const kept = live ? JSON.parse(live.attributes) as Record<string, unknown> : {};
       const raw = undo.node.attributes;
       const restored = typeof raw === "string" ? JSON.parse(raw) as Record<string, unknown> : raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
@@ -2427,8 +2515,11 @@ function takeBackYes(db: DatabaseSync, id: number): void {
         else delete restored[key];
       }
       undo.node.attributes = JSON.stringify(restored);
+      const years = yearsSaidSince(db, nodeId, undo.seq, { from: (undo.node.valid_from ?? null) as string | null, to: (undo.node.valid_to ?? null) as string | null });
+      Object.assign(undo.node, { valid_from: years.from, valid_to: years.to });
       const { id: restoredId, ...fields } = undo.node;
       const columns = Object.keys(fields);
+      if (live && fields.name !== live.name) keepName(db, Number(restoredId ?? nodeId), new Date().toISOString());
       db.prepare(`UPDATE career_nodes SET ${columns.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`).run(...columns.map((c) => fields[c] ?? null), restoredId ?? nodeId);
     } else {
       // Remove evidence of every remaining edge touching this node before DELETE FROM career_nodes cascades career_edges.
@@ -3185,10 +3276,11 @@ export function workedOnSince(
   const carries = took.made ? (db.prepare("SELECT undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND json_type(undo, '$.carried') = 'array'").all(fact) as Array<{ undo: string }>) : [];
   const life = carries.map((row) => carriedLife((JSON.parse(row.undo) as Undo).carried, fact)).find((mark) => mark !== undefined);
   if (LIFE_KEYS.some((key) => (key === "life" ? attributes.life !== life : key in attributes))) return "edited by the owner";
-  // An answer on a card (a date, a spelling) changed the fact without a yes. "I do not know" changed nothing.
+  // An answer on a card (a date, a spelling) changed the fact without a yes. "I do not know" changed nothing, and an
+  // answer on the line before the pass took it in goes back to the line with it.
   if (
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_answers'").get() &&
-    db.prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND answer <> 'unknown' AND (about = ? OR json_extract(undo, '$.factId') = ?) LIMIT 1").get(target, fact)
+    db.prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND answer <> 'unknown' AND (undo IS NULL OR json_type(undo, '$.taken') IS NULL) AND (about = ? OR json_extract(undo, '$.factId') = ?) LIMIT 1").get(target, fact)
   ) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(fact)) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ? LIMIT 1").get(fact)) return "something was added to it since";
@@ -3313,6 +3405,7 @@ export function undoTakenInIn(
       s.dropOrigin.run(`sosia:edge/${took.edge}`);
     } else {
       s.dropNode.run(took.fact);
+      leaveAnswersIn(db, took.fact);
       s.dropOrigin.run(`sosia:fact/${took.fact}`);
     }
   }

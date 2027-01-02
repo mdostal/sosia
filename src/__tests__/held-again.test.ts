@@ -160,7 +160,7 @@ it("keeps what another free source says, or the owner", () => {
     db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at, state, undo) VALUES ('https://example.org/list', ?, 'x', 'f1', ?, 'yes', ?)").run(JSON.stringify({ do: "fact", kind: "certification", name: "Harbour Safety", issuer: `${WORD} Board` }), NOW, JSON.stringify({ nodeId: own }));
   });
   holdPaper(home, secret.id);
-  expect(JSON.parse(String(row(own).attributes))).toEqual({ issuer: `${WORD} Board` });
+  expect(JSON.parse(String(row(own).attributes))).toEqual({ ownerSaw: [], issuer: `${WORD} Board` });
   expect(row(own)).toMatchObject({ summary: null, valid_from: null });
 });
 
@@ -169,7 +169,7 @@ it("since when, said of the kept fact itself, is the owner's and stays; taken aw
   answerSameName(home, own, other, true, later);
   saySince(home, own, "2011, when the kiln came");
   holdPaper(home, secret.id);
-  expect(JSON.parse(String(row(own).attributes))).toEqual({ since: "2011", sinceOwn: true, sinceWords: "2011, when the kiln came" });
+  expect(JSON.parse(String(row(own).attributes))).toEqual({ ownerSaw: [], since: "2011", sinceOwn: true, sinceWords: "2011, when the kiln came" });
   saySince(home, own, null);
   releasePaper(home, secret.id);
   expect(JSON.parse(String(row(own).attributes))).not.toHaveProperty("since");
@@ -646,6 +646,9 @@ describe("what a forgotten paper gave through a join does not come back from an 
     expect(row(own)).toMatchObject({ summary: null, valid_from: "2019-04", valid_to: null });
   });
 
+  /** The number of the last answer. */
+  const kept = (): string => read(home, (db) => String((db.prepare("SELECT question FROM question_answers ORDER BY rowid DESC LIMIT 1").get() as { question: string }).question));
+
   it("nor of a date picked on a card", () => {
     const { secret, own } = begin(), third = paper("third.txt", "Long Shelf, from 2020");
     suggest(home, { source: third.link, change: { do: "fact", kind: "project", name: "Long Shelf", from: "2020-01" } as Change, passage: "Long Shelf" }, later);
@@ -653,7 +656,9 @@ describe("what a forgotten paper gave through a join does not come back from an 
     const answer = answerQuestion(home, { print: question.print, question: question.question, choice }, later);
     forget(home, secret.doc);
     expect(row(own)).toMatchObject({ valid_from: "2020-01" });
-    takeBackAnswer(home, answer.print, question.question, later);
+    // The question was a print of the forgotten year with the other one, so the answer has another number now.
+    expect(kept()).not.toBe(question.question);
+    takeBackAnswer(home, answer.print, kept(), later);
     expect(JSON.stringify(row(own))).not.toMatch(SECRET);
     expect(read(home, (db) => JSON.stringify(db.prepare("SELECT * FROM question_answers").all()))).not.toMatch(SECRET);
   });
@@ -685,7 +690,7 @@ describe("what a forgotten paper gave through a join does not come back from an 
     const second = pick("second", ["2022-05"], "2022");
     forget(home, secret.doc);
     expect(row(own)).toMatchObject({ valid_from: "2022-05" });
-    takeBackAnswer(home, second.print, second.question, later);
+    takeBackAnswer(home, second.print, kept(), later);
     expect(row(own)).toMatchObject({ valid_from: "2019-04" });
   });
 
@@ -706,7 +711,7 @@ describe("what a forgotten paper gave through a join does not come back from an 
   });
 
   it("but what stood there before the join stays", () => {
-    const secret = paper("held.txt", `Long Shelf, on that page with ${WORD}`), mine = paper("mine.txt", "Long Shelf, as it says itself"), more = paper("more.txt", "Long Shelf, once more");
+    const secret = paper("held.txt", `Long Shelf, on that page with ${WORD}`), mine = paper("mine.txt", "Long Shelf, on that page, as it says itself"), more = paper("more.txt", "Long Shelf, once more");
     const own = plant(mine.link, "project", "Long Shelf", { summary: ALL.summary }), other = write(home, (db) => upsertCareerNode({ kind: "project", name: "Long Shelf two", confirmationState: "inferred", summary: ALL.summary }, { db, now: NOW }).id);
     write(home, (db) => addCareerEvidence({ nodeId: other }, { sourceKind: "document", source: secret.link, passage: "Long Shelf two" }, { db, now: NOW }));
     const yes = typed(more.link, { from: "2020-02" }, { from: "2020-02" });

@@ -134,6 +134,14 @@ describe("the map", () => {
     expect(within(stronger).getByRole("link", { name: "Open Brazing in the record" }).getAttribute("href")).toBe("#/record?open=sosia%3Afact%2F2");
   });
 
+  it("a level and a last use that only a held paper says are not shown, never missing", async () => {
+    await open({ "/api/themes": { body: [WHEELS, { ...BRAZE, levelNotShown: true, lastUsedNotShown: true }, GLUE, DENIED] } });
+    await userEvent.setup().click(screen.getByRole("button", { name: /Brazing: 1 moment/ }));
+    const about = screen.getByRole("region", { name: "Brazing" });
+    expect(within(about).getAllByText("Not shown")).toHaveLength(2);
+    expect(about.textContent).not.toMatch(/No level set|Not on file/);
+  });
+
   it("a picked line says why the two are joined, with links that open the source", async () => {
     const server = await open();
     const user = userEvent.setup();

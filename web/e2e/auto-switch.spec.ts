@@ -140,7 +140,7 @@ test("Home notice: exact count, Look dismisses permanently; Undo all asks once a
   const servedA = await serve("auto-notice");
   await openWindow(page, servedA);
   const noticeA = page.locator(".home-notice-wrap");
-  await expect(noticeA).toContainText("6 lines were taken in automatically, because your sources agree. None of it counts as your yes.");
+  await expect(noticeA).toContainText("6 lines were taken in automatically, because your papers say so. None of it counts as your yes.");
   await expect(noticeA.locator(".mo-meet, .mo-tick")).toHaveCount(0);
 
   await still(page);
