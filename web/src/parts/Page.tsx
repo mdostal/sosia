@@ -187,6 +187,10 @@ export interface PageProps {
   headTitle?: string;
   /** Fact link to restore focus to when returning via Back (e.g., "sosia:fact/42"). */
   focusLink?: string | null;
+  /** Play entry fade when opening; set false after first entry so resizes never replay it. */
+  animate?: boolean;
+  /** Called once the entry animation finishes. */
+  onEntryDone?: () => void;
   /** Address builder for linked piece names; defaults to `openOnTimelineHref`. */
   linkHref?: (link: string) => string;
   // ---- Card / generic props (used by JobCard & existing tests) ----
@@ -803,6 +807,8 @@ export function Page({
   errorMessage,
   headTitle,
   focusLink = null,
+  animate = true,
+  onEntryDone,
   linkHref = openOnTimelineHref,
   title,
   headingLevel = 2,
@@ -851,6 +857,7 @@ export function Page({
   const [pendingFocusSource, setPendingFocusSource] = useState<number | null>(null);
   const [pendingFocusLineKey, setPendingFocusLineKey] = useState<string | null>(null);
   const [pendingFocusRefId, setPendingFocusRefId] = useState<string | null>(null);
+  const [entryDoneFor, setEntryDoneFor] = useState<string | null>(null);
 
   // Key per-page expansion state by activeFactLink synchronously during render so Back / browser Back
   // renders already expanded ("All 14", "+4", "All 11") on the very first commit before scroll & focus restore.
@@ -1308,33 +1315,40 @@ export function Page({
     el?.focus?.();
   };
 
-  // Escape closes one layer at a time: SourcePanel (handled first) -> unfolded words -> Back -> Close.
-  const handleKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
-    if (typeof document !== "undefined" && document.querySelector(".source")) return;
-    if (activeOpenSource !== null) {
-      e.preventDefault();
-      e.stopPropagation();
-      const opener = activeOpenSource.opener;
-      setOpenSource(null);
-      queueMicrotask(() => {
-        opener?.scrollIntoView?.({ block: "nearest" });
-        opener?.focus?.();
-      });
-      return;
-    }
-    if (onBack) {
-      e.preventDefault();
-      e.stopPropagation();
-      onBack();
-      return;
-    }
-    if (onClose) {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    }
-  };
+  // Escape closes one layer at a time wherever focus sits:
+  // Explain (window capture) -> SourcePanel (.source) -> unfolded words -> Back -> Close.
+  useEffect(() => {
+    if (activeOpenSource === null && !onBack && !onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (typeof document !== "undefined" && document.querySelector(".source")) return;
+      if (e.target instanceof Element && e.target.closest("section.off")) return;
+      if (activeOpenSource !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        const opener = activeOpenSource.opener;
+        setOpenSource(null);
+        queueMicrotask(() => {
+          opener?.scrollIntoView?.({ block: "nearest" });
+          opener?.focus?.();
+        });
+        return;
+      }
+      if (onBack) {
+        e.preventDefault();
+        e.stopPropagation();
+        onBack();
+        return;
+      }
+      if (onClose) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [activeOpenSource, onBack, onClose]);
 
   const renderLineMark = (line: PageLine) => {
     if (!isOpenedMode || !line.sureState) return null;
@@ -1699,6 +1713,9 @@ export function Page({
     ? `${CARD_WORDS.whereItIsWritten} (${sources.length}) — ${displayTitle}`
     : `${CARD_WORDS.sourcesHeading} (${sources.length}) — ${displayTitle}`;
 
+  const entryKey = activeFactLink ?? "__open__";
+  const showEntryAnim = isOpenedMode && animate && entryDoneFor !== entryKey;
+
   const rootClass = ["opened pg", narrow ? "is-narrow" : "", className].filter(Boolean).join(" ");
 
   return (
@@ -1707,7 +1724,6 @@ export function Page({
       ref={rootRef}
       className={rootClass}
       aria-labelledby={headingId}
-      onKeyDown={handleKeyDown}
     >
       <header className="pg-head">
         {badge && <div className="pg-badge">{badge}</div>}
@@ -1728,7 +1744,7 @@ export function Page({
               className="pg-title"
               aria-describedby={descId}
             >
-              <span key={activeFactLink ?? displayTitle} className={isOpenedMode ? "mo-appear" : undefined}>
+              <span key={activeFactLink ?? displayTitle} className={showEntryAnim ? "mo-appear" : undefined}>
                 {displayTitle}
               </span>
             </Heading>
@@ -1840,7 +1856,13 @@ export function Page({
         {pageState === "ready" && (
           <div
             key={activeFactLink ?? "card"}
-            className={`pg-cols${showMargin ? "" : " is-single"}${isOpenedMode ? " mo-appear" : ""}`}
+            className={`pg-cols${showMargin ? "" : " is-single"}${showEntryAnim ? " mo-appear" : ""}`}
+            onAnimationEnd={(e) => {
+              if (e.target === e.currentTarget && e.animationName === "mo-appear") {
+                setEntryDoneFor(entryKey);
+                onEntryDone?.();
+              }
+            }}
           >
             <div className="pg-claims">
               {groups.map((g) => (

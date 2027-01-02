@@ -281,8 +281,158 @@ describe("the drawn timeline (rt-80)", () => {
       .getAllByRole("heading", { level: 3 })
       .map((h) => h.querySelector("b")!.textContent);
     expect(names).toEqual(["Hollowbrook", "Freelance", "Larkspur Maps", "Corrigan & Vale Print"]);
-    // Summary counts 3 employers (excluding Freelance) and years.
-    expect(screen.getByText(/3 employers and freelance work with dates/)).toBeTruthy();
+    // Summary counts 3 employers (excluding Freelance), says what is still going, and links to undated work when present.
+    expect(screen.getByText(/3 employers with dates since 2009, and freelance\./)).toBeTruthy();
+    expect(screen.getByText(/Still going: evening class teacher at Hollowbrook\./)).toBeTruthy();
+  });
+
+  it("shows employer name (not role name) for technology spans, quiet end-not-on-file without dash, role dates beside/below bars, chart legend, and phone jobs-first order", async () => {
+    const user = userEvent.setup();
+    const extraLearned = [
+      fact(210, "Metalwork diploma", { kind: "education", validFrom: "2008", employers: ["Hollowbrook College"], confirmed: true, confirmation: "owner_confirmed", evidence: 1 }),
+      fact(211, "Brazing level 2", { kind: "certification", validFrom: "2019-03", validTo: "2024-03", certificate: { issuer: "Guild of Small Forges" }, confirmed: true, confirmation: "owner_confirmed", evidence: 1 }),
+      fact(212, "Wheel truing", { kind: "certification", validFrom: "2017", certificate: { issuer: "Saddler's Lane Bike Kitchen" }, evidence: 1 }),
+    ];
+    show(
+      careerRoutes({
+        "/api/facts": (url) => {
+          const kind = url.searchParams.get("kind");
+          if (kind === "employer") return { body: { items: EMPLOYERS, next: null } };
+          if (kind === "role") {
+            return {
+              body: {
+                items: [
+                  ...CAREER_ROLES,
+                  fact(117, "Workshop manager", { kind: "role", employers: ["Thistledown Tools"], validFrom: "2012-05", validTo: null, end: "unknown", confirmed: true, confirmation: "owner_confirmed", evidence: 0 }),
+                ],
+                next: null,
+              },
+            };
+          }
+          if (kind === "project") return { body: { items: CAREER_PROJECTS, next: null } };
+          if (kind === "education") return { body: { items: [extraLearned[0]!], next: null } };
+          if (kind === "certification") return { body: { items: extraLearned.slice(1), next: null } };
+          return { body: { items: [], next: null } };
+        },
+        "/api/spans": {
+          body: {
+            rows: [
+              {
+                skill: 201,
+                name: "Orderbase",
+                spans: [
+                  {
+                    skill: 201,
+                    from: "2009-03",
+                    to: "2012-08",
+                    end: "known",
+                    draw: "outline",
+                    work: 111,
+                    via: "sosia:fact/111",
+                    viaName: "Software developer",
+                    state: "waits",
+                    fromGigradar: false,
+                    conflict: false,
+                    edge: null,
+                    suggestion: 501,
+                    sources: 1,
+                    paper: "sosia:document/1#line=4",
+                  },
+                ],
+              },
+            ],
+            held: 0,
+            undrawn: 0,
+            trays: {
+              undated: [{ link: "sosia:fact/300", kind: "role", name: "Volunteer mechanic", why: "no date in any source" }],
+              untied: [],
+              projectsFromRepositories: [],
+            },
+          },
+        },
+      }),
+    );
+
+    const drawn = await chart();
+    // Top sentence links to undated work and opens the Work without dates tray.
+    const jump = screen.getByRole("button", { name: /1 job has no date/i });
+    await user.click(jump);
+    expect(document.getElementById("tray-work")).toBeTruthy();
+
+    // Open-ended role uses quiet "end not on file" without an em-dash.
+    const openBtn = within(drawn).getByRole("button", { name: /Workshop manager/i });
+    expect(openBtn.textContent).not.toContain("—");
+    expect(openBtn.querySelector(".tl-bar-extra")?.textContent).toBe("end not on file");
+
+    // Multi-role employer shows role dates beside/below bar.
+    const larkspurRow = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    const seniorBtn = within(larkspurRow).getByRole("button", { name: /Senior software developer/ });
+    expect(seniorBtn.querySelector(".tl-bar-extra")?.textContent).toContain("Jun 2014 to Feb 2018");
+
+    // Orderbase technology bar names the employer Corrigan & Vale Print (not the role name "Software developer").
+    const yuSection = screen.getByRole("heading", { level: 2, name: "What you worked with" }).closest("section")!;
+    const orderBar = yuSection.querySelector<HTMLButtonElement>("button.it.use")!;
+    expect(orderBar.getAttribute("aria-label")).toContain("from your time at Corrigan & Vale Print");
+    expect(orderBar.getAttribute("aria-label")).not.toContain("from your time at Software developer");
+
+    // Chart legend shows shapes on screen, including School and Certificate that ran out.
+    const legend = document.querySelector(".tl-key")!;
+    expect(legend).toBeTruthy();
+    expect(legend.textContent).toContain("It ended");
+    expect(legend.textContent).toContain("Still going: a source says so");
+    expect(legend.textContent).toContain("End not on file: it may have ended or not");
+    expect(legend.textContent).toContain("School");
+    expect(legend.textContent).toContain("Certificate that ran out");
+  });
+
+  it("on phone (< 1100 px) puts jobs first, then What you worked with (naming the employer), then What came up, with no skip link", async () => {
+    setWide(false);
+    show(
+      careerRoutes({
+        "/api/spans": {
+          body: {
+            rows: [
+              {
+                skill: 201,
+                name: "Orderbase",
+                spans: [
+                  {
+                    skill: 201,
+                    from: "2009-03",
+                    to: "2012-08",
+                    end: "known",
+                    draw: "outline",
+                    work: 111,
+                    via: "sosia:fact/111",
+                    viaName: "Software developer",
+                    state: "waits",
+                    fromGigradar: false,
+                    conflict: false,
+                    edge: null,
+                    suggestion: 501,
+                    sources: 1,
+                    paper: "sosia:document/1#line=4",
+                  },
+                ],
+              },
+            ],
+            held: 0,
+            undrawn: 0,
+            trays: { undated: [], untied: [], projectsFromRepositories: [] },
+          },
+        },
+      }),
+    );
+
+    const workedH = await screen.findByRole("heading", { level: 2, name: "Where you worked" });
+    const withH = screen.getByRole("heading", { level: 2, name: "What you worked with" });
+    const cameH = screen.getByRole("heading", { level: 2, name: "What came up" });
+    expect(workedH.compareDocumentPosition(withH) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(withH.compareDocumentPosition(cameH) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.querySelector("a.to-years")).toBeNull();
+    const yuSection = withH.closest("section")!;
+    expect(yuSection.textContent).toContain("From your time at Corrigan & Vale Print");
+    expect(yuSection.textContent).not.toContain("From your time at Software developer");
   });
 
   it("places overlapping roles at Larkspur Maps on separate lanes inside its one row and lets both be pressed", async () => {
@@ -500,98 +650,146 @@ describe("the drawn timeline (rt-80)", () => {
     expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
     expect(within(larkspurRow).getByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
 
-    // Escape #3: closes unfolded margin source inside Page, or Page itself when outside.
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    // Escape #3 (with focus outside Page on the Years control): closes ONLY the unfolded margin source first, leaving Page open!
+    const yearsBtn = screen.getByRole("button", { name: "Years" });
+    yearsBtn.focus();
+    fireEvent.keyDown(yearsBtn, { key: "Escape" });
+    expect(within(larkspurRow).getByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
+    expect(within(larkspurRow).queryByRole("button", { name: "Open the paper" })).toBeNull();
+
+    // Escape #4 (with focus still outside Page): closes Page itself.
+    fireEvent.keyDown(yearsBtn, { key: "Escape" });
     expect(within(larkspurRow).queryByRole("article")).toBeNull();
   });
 
-  it("matches suggestion-only skill spans by unique name, and lights nothing when two stays share a name", async () => {
-    const uniqueRole = fact(301, "Systems builder", { kind: "role", employers: ["Gullwing Ferries"], validFrom: "2010-01", validTo: "2013-06", confirmation: "owner_confirmed" });
-    const stay1 = fact(302, "Typesetter", { kind: "role", employers: ["Moorhen Press"], validFrom: "2014-01", validTo: "2016-06", confirmation: "owner_confirmed" });
-    const stay2 = fact(303, "Typesetter", { kind: "role", employers: ["Moorhen Press"], validFrom: "2018-01", validTo: "2020-06", confirmation: "owner_confirmed" });
+  it("leaves out denied and held-state facts, matches skills by work id only (one row span for project/employer skills), and never labels a solo role as at itself", async () => {
+    const empMulti = fact(300, "MultiRole Co", { kind: "employer", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
+    const mr1 = fact(301, "Junior engineer", { kind: "role", employers: ["MultiRole Co"], validFrom: "2013-01", validTo: "2014-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
+    const mr2 = fact(302, "Mid engineer", { kind: "role", employers: ["MultiRole Co"], validFrom: "2015-01", validTo: "2016-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
+    const mr3 = fact(303, "Lead engineer", { kind: "role", employers: ["MultiRole Co"], validFrom: "2017-01", validTo: "2018-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
+    const subProj = fact(304, "SubProject X", { kind: "project", employers: ["MultiRole Co"], validFrom: "2015-01", validTo: "2016-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
+    const soloRole = fact(305, "Independent Advisor", { kind: "role", employers: [], validFrom: "2015-06", validTo: "2016-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
+    const deniedRole = fact(306, "Denied Job", { kind: "role", employers: ["Denied Co"], validFrom: "2007-01", validTo: "2008-06", end: "known", answer: "denied by the owner", evidence: 1 });
+    const heldRole = fact(307, "Held Job", { kind: "role", employers: ["Held Co"], validFrom: "2004-01", validTo: "2006-06", end: "known", confirmed: false, evidence: 0, held: 1 });
     show(
       careerRoutes({
-        "/api/facts": (url) => ({
-          body: { items: url.searchParams.get("kind") === "role" ? [uniqueRole, stay1, stay2] : [], next: null },
-        }),
-        "/api/spans": {
-        body: {
-          rows: [
-            {
-              skill: 401,
-              name: "Ledgerline",
-              spans: [
-                {
-                  skill: 401,
-                  from: "2010-01",
-                  to: "2013-06",
-                  end: "known",
-                  draw: "outline",
-                  work: -90,
-                  via: "sosia:suggestion/90",
-                  viaName: "Systems builder",
-                  state: "waits",
-                  fromGigradar: false,
-                  conflict: false,
-                  edge: null,
-                  suggestion: 90,
-                  sources: 1,
-                  paper: "sosia:document/1#line=1",
-                },
-              ],
-            },
-            {
-              skill: 402,
-              name: "Inkpress",
-              spans: [
-                {
-                  skill: 402,
-                  from: "2014-01",
-                  to: "2016-06",
-                  end: "known",
-                  draw: "outline",
-                  work: -91,
-                  via: "sosia:suggestion/91",
-                  viaName: "Typesetter",
-                  state: "waits",
-                  fromGigradar: false,
-                  conflict: false,
-                  edge: null,
-                  suggestion: 91,
-                  sources: 1,
-                  paper: "sosia:document/1#line=2",
-                },
-              ],
-            },
-          ],
-          undrawn: 0,
-          held: 0,
-          trays: { undated: [], untied: [], projectsFromRepositories: [] },
+        "/api/facts": (url) => {
+          const kind = url.searchParams.get("kind");
+          if (kind === "employer") return { body: { items: [empMulti], next: null } };
+          if (kind === "role") return { body: { items: [mr1, mr2, mr3, soloRole, deniedRole, heldRole], next: null } };
+          if (kind === "project") return { body: { items: [subProj], next: null } };
+          return { body: { items: [], next: null } };
         },
-      },
+        "/api/spans": {
+          body: {
+            rows: [
+              {
+                skill: 401,
+                name: "ProjOnlyTool",
+                spans: [
+                  {
+                    skill: 401,
+                    from: "2015-01",
+                    to: "2016-06",
+                    end: "known",
+                    draw: "filled",
+                    work: 304,
+                    via: "sosia:fact/304",
+                    viaName: "SubProject X",
+                    state: "yes",
+                    fromGigradar: false,
+                    conflict: false,
+                    edge: 1,
+                    suggestion: null,
+                    sources: 1,
+                    paper: "sosia:document/1#line=1",
+                  },
+                ],
+              },
+              {
+                skill: 402,
+                name: "OffWindowTool",
+                spans: [
+                  {
+                    skill: 402,
+                    from: "2013-01",
+                    to: "2014-06",
+                    end: "known",
+                    draw: "outline",
+                    work: 9999,
+                    via: "sosia:fact/9999",
+                    viaName: "Junior engineer",
+                    state: "waits",
+                    fromGigradar: false,
+                    conflict: false,
+                    edge: null,
+                    suggestion: 91,
+                    sources: 1,
+                    paper: "sosia:document/1#line=2",
+                  },
+                ],
+              },
+            ],
+            undrawn: 0,
+            held: 0,
+            trays: { undated: [], untied: [], projectsFromRepositories: [] },
+          },
+        },
       }),
     );
     const drawn = await chart();
+    // Blocker 1: denied and held-state facts are absent from chart, table, summary, and axis span.
+    expect(document.body.textContent).not.toContain("Denied Job");
+    expect(document.body.textContent).not.toContain("Denied Co");
+    expect(document.body.textContent).not.toContain("Held Job");
+    expect(document.body.textContent).not.toContain("Held Co");
+    expect(within(drawn).queryByText("2004")).toBeNull();
+    expect(within(drawn).queryByText("2007")).toBeNull();
+
+    // Blocker 4: Independent Advisor is NOT counted as an employer (only MultiRole Co = 1) and never says "at Independent Advisor".
+    expect(screen.getByText(/One employer with dates since 2013/)).toBeTruthy();
+    const soloBar = drawn.querySelector<HTMLElement>('[data-work="sosia:fact/305"]')!;
+    expect(soloBar.getAttribute("aria-label")).not.toContain("at Independent Advisor");
+
+    // Blocker 4: ProjOnlyTool (project under 3-role MultiRole Co) highlights ONE row span, NOT all 3 role bars.
     const box = (left: number, top: number, width: number, height: number): DOMRect =>
       ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    const projToolBar = drawn.querySelector<HTMLElement>('section.yu button.it.use[aria-label^="ProjOnlyTool"]')!;
+    const offToolBar = drawn.querySelector<HTMLElement>('section.yu button.it.use[aria-label^="OffWindowTool"]')!;
+    const rowSpan = drawn.querySelector<HTMLElement>('[data-employer="sosia:fact/300"] [data-row-span]')!;
+    expect(rowSpan).toBeTruthy();
+    vi.spyOn(projToolBar, "getBoundingClientRect").mockReturnValue(box(320, 320, 140, 24));
+    vi.spyOn(offToolBar, "getBoundingClientRect").mockReturnValue(box(320, 360, 140, 24));
+    vi.spyOn(rowSpan, "getBoundingClientRect").mockReturnValue(box(300, 120, 320, 48));
 
-    const ledgerBar = drawn.querySelector<HTMLElement>('section.yu button.it.use[aria-label^="Ledgerline"]')!;
-    const inkBar = drawn.querySelector<HTMLElement>('section.yu button.it.use[aria-label^="Inkpress"]')!;
-    const uniqueJob = drawn.querySelector<HTMLElement>('[data-work="sosia:fact/301"]')!;
-    vi.spyOn(ledgerBar, "getBoundingClientRect").mockReturnValue(box(320, 320, 140, 24));
-    vi.spyOn(inkBar, "getBoundingClientRect").mockReturnValue(box(420, 360, 140, 24));
-    vi.spyOn(uniqueJob, "getBoundingClientRect").mockReturnValue(box(320, 120, 140, 24));
+    fireEvent.pointerOver(projToolBar, { pointerType: "mouse", clientX: 350, clientY: 330 });
+    expect(await screen.findByText(/ProjOnlyTool/, { selector: ".explain .ex-name" })).toBeTruthy();
+    expect(drawn.querySelectorAll("[data-row-span][data-lit]").length).toBe(1);
+    expect(drawn.querySelectorAll("[data-work-bar][data-lit]").length).toBe(0);
 
-    // Unique name "Systems builder" lights its job bar.
-    fireEvent.pointerOver(ledgerBar, { pointerType: "mouse", clientX: 350, clientY: 330 });
-    expect(await screen.findByText(/Ledgerline/, { selector: ".explain .ex-name" })).toBeTruthy();
-    expect(uniqueJob.hasAttribute("data-lit")).toBe(true);
+    // Blocker 4: OffWindowTool has work id 9999 (not drawn) and must NOT fall back by name to "Junior engineer".
+    fireEvent.pointerOut(projToolBar, { pointerType: "mouse", relatedTarget: offToolBar });
+    fireEvent.pointerOver(offToolBar, { pointerType: "mouse", clientX: 350, clientY: 370 });
+    expect(await screen.findByText(/OffWindowTool/, { selector: ".explain .ex-name" })).toBeTruthy();
+    expect(drawn.querySelectorAll("[data-lit]").length).toBe(0);
+  });
 
-    // Ambiguous name "Typesetter" (two stays) lights neither stay.
-    fireEvent.pointerOut(ledgerBar, { pointerType: "mouse", relatedTarget: inkBar });
-    fireEvent.pointerOver(inkBar, { pointerType: "mouse", clientX: 450, clientY: 370 });
-    expect(await screen.findByText(/Inkpress/, { selector: ".explain .ex-name" })).toBeTruthy();
-    expect(drawn.querySelectorAll("[data-work][data-lit]").length).toBe(0);
+  it("hides scale buttons in List view and shows un-clamped full-span bars (blocker 6)", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes());
+    await chart();
+    await user.click(screen.getByRole("button", { name: "Months" }));
+    expect(screen.getByRole("button", { name: "Months" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.queryByRole("button", { name: "Years" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Months" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Days" })).toBeNull();
+    // All dated employers appear with full-span strips, none clamped to 0.6% at 100%.
+    const strips = Array.from(document.querySelectorAll<HTMLElement>(".tl-strip i.is-bar"));
+    expect(strips.length).toBeGreaterThan(0);
+    for (const s of strips) {
+      expect(s.style.left).not.toBe("100.00%");
+    }
   });
 });
 
@@ -654,8 +852,9 @@ describe("the timeline core & moments", () => {
       .map((b) => b.getAttribute("aria-label"));
     expect(labels).toEqual(["Rim taping: 31 December 2024, a recording", "Rim taping: 12 March 2025, a recording", "Rim taping: 12 March 2025, a recording"]);
     const table = screen.getByRole("table", { name: /the same years and themes/i });
-    expect(within(within(table).getByRole("row", { name: /^2024/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Jig planner; Frame builder", "1"]);
-    expect(within(within(table).getByRole("row", { name: /^2025/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder", "2"]);
+    expect(within(within(table).getByRole("row", { name: /^2023/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Jig planner; Frame builder, end not on file", "0"]);
+    expect(within(within(table).getByRole("row", { name: /^2024/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Jig planner", "1"]);
+    expect(within(within(table).getByRole("row", { name: /^2025/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["", "2"]);
   });
 
   it("picks a moment by mouse and a theme by click", async () => {
@@ -672,6 +871,7 @@ describe("the timeline core & moments", () => {
     const about = screen.getByRole("region", { name: "The theme" });
     expect(within(about).getByRole("heading", { name: "Wheel truing" })).toBeTruthy();
     expect(within(about).getByText(/First came up in 2019, most often in 2023, last in 2024\./)).toBeTruthy();
+    expect(within(about).getByText(/6 moments, 1 without a date/)).toBeTruthy();
   });
 
   it("counts the undated moments in the Moments without a date tray and lists them", async () => {
@@ -692,6 +892,10 @@ describe("the timeline core & moments", () => {
     const table = screen.getByRole("table", { name: /the same years and themes/i });
     const head = within(table).getAllByRole("columnheader").map((h) => h.textContent);
     expect(head).toEqual(["Year", "What you did", "Wheel truing", "Saddle stitching", "Enamel badges", "Fork raking", "Lug carving"]);
+    const row2023 = within(table).getByRole("row", { name: /^2023/ });
+    expect(within(row2023).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Jig planner; Frame builder, end not on file", "2", "1", "0", "0", "1"]);
+    const row2024 = within(table).getByRole("row", { name: /^2024/ });
+    expect(within(row2024).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Jig planner", "1", "2", "0", "2", "0"]);
 
     await user.type(screen.getByRole("combobox", { name: "Add a theme" }), "Tube");
     await user.click(screen.getByRole("button", { name: "Add" }));

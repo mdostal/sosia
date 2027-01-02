@@ -1350,6 +1350,55 @@ if (scenario === "drawn-timeline") {
     addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${docs[3]!.link}#line=2`, passage: `Used ${extra} at Larkspur Maps.` }, at);
     sayYes(db, s.id, { now: "2026-06-01T10:00:00.000Z" });
   }
+
+  // School and certificates row (item 11): school, active cert, ran-out cert, waiting cert.
+  const college = upsertCareerNode({ kind: "employer", name: "Hollowbrook College", confirmationState: "owner_confirmed" }, at);
+  const school = upsertCareerNode({ kind: "education", name: "Metalwork diploma", validFrom: "2008", validTo: null, confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: school.id, toId: college.id, relation: "learned_in", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: school.id }, { sourceKind: "document", source: `${docs[0]!.link}#line=1`, passage: "Metalwork diploma at Hollowbrook College, 2008." }, at);
+  sayYes(db, school.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  const activeCert = upsertCareerNode(
+    { kind: "certification", name: "First aid", validFrom: "2023-11", validTo: "2028-11", attributes: { issuer: "Red Lantern Training" }, confirmationState: "owner_confirmed" },
+    at,
+  );
+  addCareerEvidence({ nodeId: activeCert.id }, { sourceKind: "document", source: `${docs[1]!.link}#line=1`, passage: "First aid certificate earned Nov 2023 from Red Lantern Training." }, at);
+  sayYes(db, activeCert.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  const pastCert = upsertCareerNode(
+    { kind: "certification", name: "Brazing level 2", validFrom: "2019-03", validTo: "2024-03", attributes: { issuer: "Guild of Small Forges" }, confirmationState: "owner_confirmed" },
+    at,
+  );
+  addCareerEvidence({ nodeId: pastCert.id }, { sourceKind: "document", source: `${docs[2]!.link}#line=1`, passage: "Brazing level 2 earned Mar 2019, ran out Mar 2024." }, at);
+  sayYes(db, pastCert.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  const waitCert = upsertCareerNode(
+    { kind: "certification", name: "Wheel truing", validFrom: "2017", validTo: null, attributes: { issuer: "Saddler's Lane Bike Kitchen" }, confirmationState: "inferred" },
+    at,
+  );
+  addCareerEvidence({ nodeId: waitCert.id }, { sourceKind: "document", source: `${docs[3]!.link}#line=1`, passage: "Wheel truing certificate in 2017." }, at);
+
+  // Undated role so the top sentence carries the "1 job has no date" link opening #tray-work (item 9).
+  const bikeKitchen = upsertCareerNode({ kind: "employer", name: "Saddler's Lane Bike Kitchen", confirmationState: "owner_confirmed" }, at);
+  const undatedRole = upsertCareerNode({ kind: "role", name: "Volunteer mechanic", validFrom: null, validTo: null, confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: undatedRole.id, toId: bikeKitchen.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  addCareerEvidence({ nodeId: undatedRole.id }, { sourceKind: "document", source: `${docs[4]!.link}#line=1`, passage: "Volunteer mechanic at Saddler's Lane Bike Kitchen." }, at);
+  sayYes(db, undatedRole.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  // Owner-denied role in 2006 (blocker 1): must be excluded from rows, list, table, counts, and axis span.
+  const deniedEmp = upsertCareerNode({ kind: "employer", name: "Denied Co", confirmationState: "inferred" }, at);
+  const deniedRole = upsertCareerNode({ kind: "role", name: "Denied night shift", validFrom: "2006-01", validTo: "2007-06", confirmationState: "inferred" }, at);
+  linkCareerNodes({ fromId: deniedRole.id, toId: deniedEmp.id, relation: "role_at", confirmationState: "inferred" }, at);
+  addCareerEvidence(
+    { nodeId: deniedRole.id },
+    { sourceKind: "answer", source: "interview:2026-05-20", passage: "Never worked night shift at Denied Co.", stance: "denies" },
+    at,
+  );
+  addCareerEvidence(
+    { nodeId: deniedEmp.id },
+    { sourceKind: "answer", source: "interview:2026-05-20", passage: "Never worked at Denied Co.", stance: "denies" },
+    at,
+  );
   db.close();
 
   // Conflict on top of Hollowbrook's Lead builder page (different start date from another source).

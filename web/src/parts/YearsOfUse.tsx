@@ -9,6 +9,13 @@ import { dateEnd, dateStart, drawn, explainWords, type Piece } from "./explain-w
 import { Explain, Explained } from "./Explain.tsx";
 import { MarkKey, SureMark } from "./Marks.tsx";
 import { SURE, waitsWords, type SureState } from "./states.ts";
+import { visibleAxisLabels } from "./timeline-rows.ts";
+
+export interface WorkPlace {
+  kind: string;
+  employer: string | null;
+  freelance: boolean;
+}
 
 export type SpansLoaded =
   | { state: "loading" }
@@ -83,8 +90,23 @@ export function spanSureState(span: Span): SureState {
 }
 
 /** Converts one /api/spans Span to rt-49's Piece so every word comes from explainWords(). */
-export function spanToPiece(name: string, span: Span, workKinds?: ReadonlyMap<string, string>): Piece {
-  const isProject = workKinds ? workKinds.get(span.via) === "project" : span.draw === "filled" && span.state !== "yes";
+export function spanToPiece(
+  name: string,
+  span: Span,
+  workKinds?: ReadonlyMap<string, string>,
+  workPlaces?: ReadonlyMap<string, WorkPlace>,
+): Piece {
+  const place = workPlaces?.get(span.via) ?? (span.work > 0 ? workPlaces?.get(`sosia:fact/${span.work}`) : undefined);
+  const kind = place?.kind ?? workKinds?.get(span.via);
+  const isProject = kind ? kind === "project" : span.draw === "filled" && span.state !== "yes";
+  const isSoloRole = Boolean(place && !isProject && !place.freelance && !place.employer);
+  const jobName = isProject
+    ? place?.employer ?? null
+    : place
+      ? place.freelance
+        ? null
+        : place.employer
+      : span.viaName;
   return {
     kind: "technology",
     name,
@@ -92,16 +114,21 @@ export function spanToPiece(name: string, span: Span, workKinds?: ReadonlyMap<st
     sources: span.sources,
     from: span.from,
     to: span.end === "ongoing" ? "going" : span.end === "unknown" ? null : span.to,
-    project: isProject ? span.viaName : null,
-    job: isProject ? null : span.viaName,
+    freelance: !isProject && Boolean(place?.freelance),
+    project: isProject || isSoloRole ? span.viaName : null,
+    job: isSoloRole ? null : jobName,
   };
 }
 
-export function rowToPiece(row: SpanRow, workKinds?: ReadonlyMap<string, string>): Piece {
+export function rowToPiece(
+  row: SpanRow,
+  workKinds?: ReadonlyMap<string, string>,
+  workPlaces?: ReadonlyMap<string, WorkPlace>,
+): Piece {
   return {
     kind: "skill",
     name: row.name,
-    uses: row.spans.map((span) => spanToPiece(row.name, span, workKinds)),
+    uses: row.spans.map((span) => spanToPiece(row.name, span, workKinds, workPlaces)),
   };
 }
 
@@ -215,7 +242,14 @@ interface SpanGeom {
 }
 
 /** Lays out bars of one skill row in pixel coordinates aligned with the timeline window. */
-function layoutRow(row: SpanRow, win: YearsWindow, plotWidth: number, rem: number, workKinds?: ReadonlyMap<string, string>): { bars: SpanGeom[]; lanes: number; high: number } {
+function layoutRow(
+  row: SpanRow,
+  win: YearsWindow,
+  plotWidth: number,
+  rem: number,
+  workKinds?: ReadonlyMap<string, string>,
+  workPlaces?: ReadonlyMap<string, WorkPlace>,
+): { bars: SpanGeom[]; lanes: number; high: number } {
   const high = Math.max(28, rem + 4);
   const spanMs = Math.max(1, win.end - win.start);
   const toPx = (ms: number) => ((Math.min(Math.max(ms, win.start), win.end) - win.start) / spanMs) * plotWidth;
@@ -246,7 +280,7 @@ function layoutRow(row: SpanRow, win: YearsWindow, plotWidth: number, rem: numbe
   // Brief B finding B1: a bar without a mark following a bar in another state within 20 px gets its own lane.
   const lines: Array<{ right: number; state: SureState }> = [];
   const bars: SpanGeom[] = visible.map(({ span, index, aMs, bMs, open, going, cutLeft, cutRight }) => {
-    const piece = spanToPiece(row.name, span, workKinds);
+    const piece = spanToPiece(row.name, span, workKinds, workPlaces);
     const state = drawn(piece, "chart") ?? "waiting";
     const hasShape = Boolean(SURE[state].shape);
     const aPx = toPx(aMs);
@@ -404,6 +438,7 @@ function UseStrip({ spans, fromYear, toYear }: { spans: Span[]; fromYear: number
 interface YearsOfUseProps {
   loaded: SpansLoaded;
   workKinds?: ReadonlyMap<string, string>;
+  workPlaces?: ReadonlyMap<string, WorkPlace>;
   mode: "chart" | "list";
   win: YearsWindow | null;
   mirror: boolean;
@@ -418,7 +453,7 @@ interface YearsOfUseProps {
   onPiecesChange?: (map: ReadonlyMap<string, { piece: Piece; via?: string; work?: number; viaName?: string }>) => void;
 }
 
-export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry, explainHandled = false, onPiecesChange }: YearsOfUseProps) {
+export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry, explainHandled = false, onPiecesChange }: YearsOfUseProps) {
   const groupRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const allBtnRef = useRef<HTMLButtonElement>(null);
@@ -544,10 +579,10 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
   const pieceMap = useMemo(() => {
     const map = new Map<string, { piece: Piece; via?: string; work?: number; viaName?: string; rowElId?: string }>();
     for (const row of visibleRows) {
-      map.set(skillKey(row), { piece: rowToPiece(row, workKinds) });
+      map.set(skillKey(row), { piece: rowToPiece(row, workKinds, workPlaces) });
       row.spans.forEach((span, index) => {
         map.set(spanKey(span, index), {
-          piece: spanToPiece(row.name, span, workKinds),
+          piece: spanToPiece(row.name, span, workKinds, workPlaces),
           via: span.via,
           work: span.work,
           viaName: span.viaName,
@@ -555,7 +590,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
       });
     }
     return map;
-  }, [visibleRows, workKinds]);
+  }, [visibleRows, workKinds, workPlaces]);
 
   useEffect(() => {
     onPiecesChange?.(pieceMap);
@@ -822,7 +857,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
     const renderListItem = (row: SpanRow, fresh: boolean) => {
       const sId = skillKey(row);
       const sLink = skillLink(row);
-      const sPiece = rowToPiece(row, workKinds);
+      const sPiece = rowToPiece(row, workKinds, workPlaces);
       return (
         <li key={row.skill} className="em">
           <div>
@@ -842,7 +877,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
               <ul>
                 {row.spans.map((span, idx) => {
                   const id = spanKey(span, idx);
-                  const piece = spanToPiece(row.name, span, workKinds);
+                  const piece = spanToPiece(row.name, span, workKinds, workPlaces);
                   const words = explainWords(piece, { on: "chart", canAnswer: !mirror });
                   const [whenFirst = "", ...restWhen] = words.whenParts;
                   const st = drawn(piece, "chart") ?? "waiting";
@@ -910,11 +945,11 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
 
   // ---- Wide chart form (aligned with Timeline.tsx's SVG scale: LEFT=150, RIGHT=968, W=988)
   const renderChartRow = (row: SpanRow, fresh: boolean, isFirstSample: boolean) => {
-    const layout = layoutRow(row, win, plotWidth, rem, workKinds);
+    const layout = layoutRow(row, win, plotWidth, rem, workKinds, workPlaces);
     if (layout.bars.length === 0) return null;
     const sId = skillKey(row);
     const sLink = skillLink(row);
-    const sPiece = rowToPiece(row, workKinds);
+    const sPiece = rowToPiece(row, workKinds, workPlaces);
     return (
       <li key={row.skill} className="row">
         <h3 className="nm">
@@ -978,7 +1013,9 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
   const firstRendered = picked.first.map((row, idx) => renderChartRow(row, false, idx === 0)).filter(Boolean);
   const hiddenCount = inYearZoom ? picked.first.length - firstRendered.length : 0;
   const spanMs = Math.max(1, win.end - win.start);
-  const labelStep = [1, 2, 5].find((s) => (plotWidth / Math.max(1, win.periods.length)) * s >= rem * 2.3) ?? 10;
+  const nowMs = Date.now();
+  const showTodayOnAxis = nowMs >= win.start && nowMs <= win.end;
+  const shownAxisLabels = visibleAxisLabels(win.periods, win.start, win.end, plotWidth, Math.max(48, rem * 3.1), showTodayOnAxis ? nowMs : null);
 
   return (
     <section ref={groupRef} className={sectionClass} aria-labelledby="yu-h">
@@ -1005,8 +1042,8 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
           </div>
           {/* Sticky period labels aligned to the chart columns; labels via CSS attr(data-label) keep DOM text unique to the SVG. */}
           <div className="yu-axis" ref={axisRef} aria-hidden="true">
-            {win.periods.map((p, i) => {
-              const showLabel = i % labelStep === 0 && (win.scale !== "days" || i % 2 === 0 || win.periods.length < 20);
+            {win.periods.map((p) => {
+              const showLabel = shownAxisLabels.has(p.start);
               const leftPct = ((p.start - win.start) / spanMs) * 100;
               return <b key={p.start} data-label={showLabel ? p.label : ""} ref={(el) => setStripPct(el, leftPct)} />;
             })}

@@ -84,19 +84,26 @@ it("a skill shows its linked certificate in Record and SourcePanel", async () =>
   expect(await screen.findByText(/ran out in 2022/)).toBeTruthy();
   expect(screen.queryByText(/Nothing on file shows it yet/)).toBeNull();
 });
-it("year-only certificates stay out of finer table and list periods and chart names wrap instead of clipping", async () => {
+it("year-only certificates stay out of finer chart/table periods, List hides scale buttons, and chart labels do not use SVG clip-path", async () => {
   setWide(true);
   server();
   const { container } = render(<Timeline at="2019" onSessionEnded={() => {}} />);
   await screen.findAllByText("Kiln Safety Certificate");
   expect(container.querySelector(".tl-pt")).toBeTruthy();
+  const labelEl = container.querySelector(".tl-bar-label");
+  expect(labelEl).toBeTruthy();
+  expect(labelEl?.getAttribute("clip-path")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Months" }));
   expect(within(screen.getByRole("table")).queryByText("Kiln Safety Certificate")).toBeNull();
   expect(container.querySelector(".tl-pt")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "List" }));
-  expect(screen.queryByText("Kiln Safety Certificate")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Days" }));
-  expect(screen.queryByText("Kiln Safety Certificate")).toBeNull();
+  expect(within(screen.getByRole("table")).queryByText("Kiln Safety Certificate")).toBeNull();
+  expect(container.querySelector(".tl-pt")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "List" }));
+  // List view always shows the full year span with no Years / Months / Days scale buttons (rt-80).
+  expect(screen.queryByRole("button", { name: "Months" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Days" })).toBeNull();
+  expect(screen.getByText("Kiln Safety Certificate")).toBeTruthy();
 });
 
 it("SourcePanel shows the number supplied only by the owner source response", async () => {

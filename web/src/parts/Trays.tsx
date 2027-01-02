@@ -57,9 +57,11 @@ export interface TraysProps {
   openLink: string | null;
   onOpen: (link: string, from: HTMLElement) => void;
   onRetry: () => Promise<boolean>;
+  /** Programmatically opens a tray and moves focus to its toggle button (e.g., from the top undated jump link). */
+  openTrayRequest?: { id: TrayId; seq: number } | null;
 }
 
-export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps) {
+export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayRequest = null }: TraysProps) {
   const [openTrays, setOpenTrays] = useState<Set<TrayId>>(() => new Set());
   const [fullTrays, setFullTrays] = useState<Set<TrayId>>(() => new Set());
   const [queries, setQueries] = useState<Partial<Record<TrayId, string>>>({});
@@ -85,6 +87,24 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry }: TraysProps)
   useEffect(() => {
     if (openLink === null) setOpenedRow(null);
   }, [openLink]);
+
+  useEffect(() => {
+    if (!openTrayRequest) return;
+    const { id } = openTrayRequest;
+    setOpenTrays((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    setFreshTray(id);
+    setFreshFrom(null);
+    queueMicrotask(() => {
+      const btn = toggleRefs.current[id];
+      btn?.scrollIntoView?.({ block: "nearest" });
+      btn?.focus?.();
+    });
+  }, [openTrayRequest]);
 
   const openRowKey = openLink !== null && openedRow?.link === openLink ? openedRow.key : null;
 

@@ -928,4 +928,57 @@ describe("GET /api/opened/:id", () => {
     expect((res.json as Opened).fact.id).toBe(empId);
     expect(hashDb(app.home)).toBe(before);
   });
+
+  it("derives employer from/to from visible roles when the employer has no own dates, and never invents a year when no role has one", () => {
+    const home = freshTwin("derived-dates");
+    const doc = addDocument(home, { name: "roles.txt", text: "Employer roles with dates." }, AT);
+    const ids = write(home, (db) => {
+      const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+      // 1. Employer with 3 closed dated roles (no own dates).
+      const empClosed = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", ...yes }, on);
+      const r1 = upsertCareerNode({ kind: "role", name: "Software developer", validFrom: "2012-09", validTo: "2014-05", ...yes }, on);
+      const r2 = upsertCareerNode({ kind: "role", name: "Senior software developer", validFrom: "2014-06", validTo: "2018-02", ...yes }, on);
+      const r3 = upsertCareerNode({ kind: "role", name: "Interim operations lead", validFrom: "2017-02", validTo: "2017-08", ...yes }, on);
+      for (const r of [r1, r2, r3]) {
+        const e = linkCareerNodes({ fromId: r.id, toId: empClosed.id, relation: "role_at", ...yes }, on);
+        addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: r.name }, on);
+      }
+
+      // 2. Employer with an ongoing role (no own dates).
+      const empGoing = upsertCareerNode({ kind: "employer", name: "Hollowbrook", ...yes }, on);
+      const rGoing = upsertCareerNode({ kind: "role", name: "Lead builder", validFrom: "2021-01", validTo: null, attributes: { end: "Present" }, ...yes }, on);
+      const eGoing = linkCareerNodes({ fromId: rGoing.id, toId: empGoing.id, relation: "role_at", ...yes }, on);
+      addCareerEvidence({ edgeId: eGoing.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Lead builder" }, on);
+
+      // 3. Employer with an open-ended role (validTo null, not ongoing -> end not on file).
+      const empOpen = upsertCareerNode({ kind: "employer", name: "Thistledown Tools", ...yes }, on);
+      const rOpen = upsertCareerNode({ kind: "role", name: "Workshop manager", validFrom: "2012-05", validTo: null, ...yes }, on);
+      const eOpen = linkCareerNodes({ fromId: rOpen.id, toId: empOpen.id, relation: "role_at", ...yes }, on);
+      addCareerEvidence({ edgeId: eOpen.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Workshop manager" }, on);
+
+      // 4. Employer with only undated role -> stays null / null.
+      const empUndated = upsertCareerNode({ kind: "employer", name: "Elderberry Trust", ...yes }, on);
+      const rUndated = upsertCareerNode({ kind: "role", name: "Advisor", ...yes }, on);
+      const eUndated = linkCareerNodes({ fromId: rUndated.id, toId: empUndated.id, relation: "role_at", ...yes }, on);
+      addCareerEvidence({ edgeId: eUndated.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Advisor" }, on);
+
+      return { empClosed: empClosed.id, empGoing: empGoing.id, empOpen: empOpen.id, empUndated: empUndated.id };
+    });
+
+    const closedTree = readTwin(home, (db) => opened(db, ids.empClosed))!;
+    expect(closedTree.fact.from).toBe("2012-09");
+    expect(closedTree.fact.to).toBe("2018-02");
+
+    const goingTree = readTwin(home, (db) => opened(db, ids.empGoing))!;
+    expect(goingTree.fact.from).toBe("2021-01");
+    expect(goingTree.fact.to).toBe("going");
+
+    const openTree = readTwin(home, (db) => opened(db, ids.empOpen))!;
+    expect(openTree.fact.from).toBe("2012-05");
+    expect(openTree.fact.to).toBeNull();
+
+    const undatedTree = readTwin(home, (db) => opened(db, ids.empUndated))!;
+    expect(undatedTree.fact.from).toBeNull();
+    expect(undatedTree.fact.to).toBeNull();
+  });
 });

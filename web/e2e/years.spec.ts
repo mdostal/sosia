@@ -222,15 +222,16 @@ test("skip links stay on Timeline and move focus on both wide and phone viewport
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => Boolean(document.activeElement?.closest("#tl-came-up")))).toBe(true);
 
-  // Phone: Skip to your jobs, year by year -> #tl-years-view, still on Timeline.
+  // Phone: jobs stand first before What you worked with, so no phone skip link is needed (rt-80).
   await page.setViewportSize({ width: 390, height: 844 });
   await openTimeline(page, served);
-  const skipPhone = page.locator("a.to-years");
-  await skipPhone.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your life, and what keeps coming back");
-  await expect(page).toHaveURL(/#\/timeline$/);
-  await expect(page.locator("#tl-years-view")).toBeFocused();
+  await expect(page.locator("a.to-years")).toHaveCount(0);
+  const workedFirst = await page.evaluate(() => {
+    const worked = document.getElementById("tl-worked-h");
+    const withH = document.getElementById("yu-h");
+    return Boolean(worked && withH && (worked.compareDocumentPosition(withH) & Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+  expect(workedFirst).toBe(true);
 });
 
 test("sticky .yu-axis keeps focused bars clear (scroll-padding-top) and bounds <Explain> below it", async ({ page, serve }) => {

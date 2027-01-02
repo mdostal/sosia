@@ -11,6 +11,7 @@ import {
   focusForScale,
   layoutRowBars,
   timelineSummary,
+  visibleAxisLabels,
   type TimelineSpanInput,
 } from "../parts/timeline-rows.ts";
 
@@ -41,7 +42,8 @@ describe("employerRows", () => {
       "Corrigan & Vale Print",
       "Elderberry Trust",
     ]);
-    expect(result.employerCount).toBe(4);
+    // Counts equal what is drawn: 3 dated employers (undated Elderberry Trust is not drawn).
+    expect(result.employerCount).toBe(3);
   });
 
   it("orders multiple ongoing employers by newest start first", () => {
@@ -111,6 +113,47 @@ describe("employerRows", () => {
     const result = employerRows(items, { excludeLinks: new Set(["sosia:fact/4"]) });
     expect(result.rows.map((r) => r.name)).toEqual(["Gullwing Ferries"]);
     expect(result.undated.map((u) => u.name)).toEqual(["Consultant"]);
+  });
+
+  it("excludes owner-denied and held-state facts from rows, learned, undated, and employerCount (blocker 1)", () => {
+    const items: TimelineSpanInput[] = [
+      span(1, "Lead developer", { employers: ["Gullwing Ferries"], validFrom: "2014-01", validTo: "2017-06", end: "known", confirmed: true, evidence: 1 }),
+      span(2, "Denied role", { employers: ["Denied Co"], validFrom: "2007-01", validTo: "2008-06", end: "known", answer: "denied by the owner", evidence: 1 }),
+      span(3, "Held role", { employers: ["Held Co"], validFrom: "2004-01", validTo: "2006-06", end: "known", confirmed: false, evidence: 0, held: 1 }),
+      span(4, "Held cert", { kind: "certification", validFrom: "2005", validTo: null, confirmed: false, evidence: 0, held: 1 }),
+    ];
+
+    const result = employerRows(items);
+    expect(result.rows.map((r) => r.name)).toEqual(["Gullwing Ferries"]);
+    expect(result.learned).toHaveLength(0);
+    expect(result.undated).toHaveLength(0);
+    expect(result.employerCount).toBe(1);
+  });
+
+  it("keeps two distinct employers with the same name as two rows and never counts solo roles or undated rows as employers (blocker 4)", () => {
+    const items: TimelineSpanInput[] = [
+      span(10, "North Star", { kind: "employer", validFrom: null, validTo: null, confirmed: true, evidence: 1 }),
+      span(20, "North Star", { kind: "employer", validFrom: null, validTo: null, confirmed: true, evidence: 1 }),
+      span(11, "Deck hand", { employers: ["North Star"], validFrom: "2011-01", validTo: "2013-06", end: "known", confirmed: true, evidence: 1 }),
+      span(21, "Harbour pilot", { employers: ["North Star"], validFrom: "2021-01", validTo: "2023-06", end: "known", confirmed: true, evidence: 1 }),
+      span(30, "Independent Advisor", { employers: [], validFrom: "2015-06", validTo: "2016-06", end: "known", confirmed: true, evidence: 1 }),
+      span(40, "Undated Role", { employers: ["Elderberry Trust"], validFrom: null, validTo: null, end: "unknown", confirmed: true, evidence: 1 }),
+    ];
+
+    const result = employerRows(items);
+    const northStars = result.rows.filter((r) => r.name === "North Star");
+    expect(northStars).toHaveLength(2);
+    expect(northStars.map((r) => r.openLink).sort()).toEqual(["sosia:fact/10", "sosia:fact/20"]);
+    expect(northStars.map((r) => [r.fromIso, r.toIso])).toEqual([
+      ["2021-01", "2023-06"],
+      ["2011-01", "2013-06"],
+    ]);
+
+    const solo = result.rows.find((r) => r.name === "Independent Advisor")!;
+    expect(solo).toBeTruthy();
+    expect(solo.countsAsEmployer).toBe(false);
+    // Counts equal what is drawn: 2 dated North Star rows, excluding solo role and undated Elderberry Trust.
+    expect(result.employerCount).toBe(2);
   });
 
   it("separates dated education and certifications into learned", () => {
@@ -230,13 +273,41 @@ describe("findRowForOpenLink", () => {
 });
 
 describe("timelineSummary and scale focus stability", () => {
-  it("counts employers excluding freelance alongside the year range", () => {
+  it("counts employers excluding freelance, names ongoing roles, and gives the earliest year", () => {
     const result = employerRows([
       span(1, "Software developer", { employers: ["Corrigan & Vale Print"], validFrom: "2009-03", validTo: "2012-08", end: "known" }),
       span(2, "Web developer", { employers: ["Freelance"], validFrom: "2016-04", validTo: "2018-02", end: "known" }),
+      span(3, "Lead builder", { employers: ["Hollowbrook"], validFrom: "2021-01", validTo: null, end: "ongoing" }),
     ]);
-    expect(timelineSummary(result, { first: 2009, last: 2018 })).toBe("1 employer and freelance work with dates, 2009 to 2018.");
+    expect(timelineSummary(result, { first: 2009, last: 2027 })).toBe(
+      "2 employers with dates since 2009, and freelance. Still going: lead builder at Hollowbrook.",
+    );
     expect(timelineSummary(employerRows([]), null)).toContain("Nothing on file has a date yet");
+  });
+
+  it("drops any axis label that collides with today or an adjacent label", () => {
+    const periods = Array.from({ length: 19 }, (_, i) => ({
+      label: String(2009 + i),
+      start: Date.UTC(2009 + i, 0, 1),
+      end: Date.UTC(2010 + i, 0, 1),
+    }));
+    const start = periods[0]!.start;
+    const end = periods.at(-1)!.end;
+    const todayMs = Date.UTC(2027, 0, 4);
+    const shown = visibleAxisLabels(periods, start, end, 870, 48, todayMs);
+    expect(shown.has(Date.UTC(2027, 0, 1))).toBe(false);
+    expect(shown.has(Date.UTC(2009, 0, 1))).toBe(true);
+    // Adjacent kept labels never overlap at any narrow width either.
+    const narrow = visibleAxisLabels(periods, start, end, 360, 48, todayMs);
+    const spanMs = end - start;
+    const xs = periods.filter((p) => narrow.has(p.start)).map((p) => ((p.start - start) / spanMs) * 360);
+    for (let i = 1; i < xs.length; i++) {
+      expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(48);
+    }
+    const todayPx = ((todayMs - start) / spanMs) * 360;
+    for (const x of xs) {
+      expect(Math.abs(todayPx - x)).toBeGreaterThanOrEqual(48);
+    }
   });
 
   it("keeps the middle year stable across Years, Months, Days and treats re-pressing the same scale as no-op", () => {

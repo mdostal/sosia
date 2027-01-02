@@ -133,19 +133,54 @@ test("passes axe with nothing serious on demo", async ({ page, serve }) => {
 
 // ---- Drawn timeline with opened job (rt-80) ----
 
-test("employer order, 264 px wrapping names, lanes, 44 px open-end, ongoing bar, and pixel-aligned columns", async ({ page, serve }) => {
+test("employer order, full 1440 width, non-overlapping axis, 264 px names, lanes, 44 px open-end, ongoing, School & certificates, legend, denied exclusion, and 3-plot pixel alignment", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chart = await openTimeline(page, await serve("drawn-timeline"));
 
-  // Top summary counts employers (4) and keeps freelance separate.
-  await expect(page.locator(".tl-say")).toContainText("4 employers and freelance work with dates");
+  // Item 9: top summary counts 4 employers, freelance, names ongoing role, and links to undated work.
+  await expect(page.locator(".tl-say")).toContainText("4 employers with dates since 2009, and freelance. Still going: lead builder at Hollowbrook.");
+  const undatedLink = page.locator(".tl-say button.tl-jump");
+  await expect(undatedLink).toContainText("1 job has no date");
+
+  // Blocker 1: owner-denied role/employer is absent everywhere (rows, table, axis span does not extend to 2006).
+  await expect(page.locator("main")).not.toContainText("Denied night shift");
+  await expect(page.locator("main")).not.toContainText("Denied Co");
+  await expect(chart.locator(".tl-axis")).not.toContainText("2006");
+
+  // Blocker 2: accessible table counts open-ended Workshop manager ONLY in 2012 with "end not on file", never in later years.
+  const table = page.getByRole("table");
+  const row2012 = table.locator("tr", { has: page.locator('th[scope="row"]', { hasText: /^2012$/ }) });
+  await expect(row2012).toContainText("Workshop manager, end not on file");
+  const row2013 = table.locator("tr", { has: page.locator('th[scope="row"]', { hasText: /^2013$/ }) });
+  await expect(row2013).not.toContainText("Workshop manager");
+  const row2025 = table.locator("tr", { has: page.locator('th[scope="row"]', { hasText: /^2025$/ }) });
+  await expect(row2025).not.toContainText("Workshop manager");
+
+  // Item 3: at 1440 px, the timeline uses full available width (approx 208..1400, >= 1150 px wide).
+  const surfaceBox = (await chart.boundingBox())!;
+  expect(surfaceBox.width).toBeGreaterThanOrEqual(1150);
+
+  // Item 1: no two axis labels overlap (including "today" vs "2027").
+  const axisOverlap = await chart.locator(".tl-axis b").evaluateAll((els) => {
+    const boxes = els
+      .filter((el) => (el.textContent ?? "").trim().length > 0)
+      .map((el) => ({ text: el.textContent!.trim(), r: el.getBoundingClientRect() }))
+      .sort((a, b) => a.r.left - b.r.left);
+    for (let i = 1; i < boxes.length; i++) {
+      if (boxes[i]!.r.left < boxes[i - 1]!.r.right - 0.5) {
+        return `${boxes[i - 1]!.text} overlaps ${boxes[i]!.text}`;
+      }
+    }
+    return null;
+  });
+  expect(axisOverlap).toBeNull();
 
   // Row order: still-going first (Hollowbrook), then newest start first (Freelance 2019, Larkspur Maps 2012-09, Thistledown Tools 2012-05, Corrigan & Vale Print 2009-03).
-  const rowNames = await chart.locator(".tl-rows > .tl-row-group .tl-nm b").allInnerTexts();
+  const rowNames = await chart.locator(".tl-rows:not(.tl-rows-learned) > .tl-row-group .tl-nm b").allInnerTexts();
   expect(rowNames).toEqual(["Hollowbrook", "Freelance", "Larkspur Maps", "Thistledown Tools", "Corrigan & Vale Print"]);
 
   // 264 px name column wraps cleanly and never clips any employer name.
-  const nameCheck = await chart.locator(".tl-rows > .tl-row-group .tl-nm").evaluateAll((els) =>
+  const nameCheck = await chart.locator(".tl-rows:not(.tl-rows-learned) > .tl-row-group .tl-nm").evaluateAll((els) =>
     els.map((el) => {
       const r = el.getBoundingClientRect();
       const b = el.querySelector("b")!;
@@ -157,7 +192,7 @@ test("employer order, 264 px wrapping names, lanes, 44 px open-end, ongoing bar,
     expect(item.clipped).toBe(false);
   }
 
-  // Two overlapping roles at Larkspur Maps stand on two separate lanes inside its one row and both are pressable (>= 24 px tall).
+  // Two overlapping roles at Larkspur Maps stand on two separate lanes inside its one row and carry role dates (item 8).
   const larkspurRow = chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Larkspur Maps/ }) });
   const senior = larkspurRow.getByRole("button", { name: /Senior software developer/ });
   const interim = larkspurRow.getByRole("button", { name: /Interim operations lead/ });
@@ -166,25 +201,56 @@ test("employer order, 264 px wrapping names, lanes, 44 px open-end, ongoing bar,
   expect(seniorBox.height).toBeGreaterThanOrEqual(24);
   expect(interimBox.height).toBeGreaterThanOrEqual(24);
   expect(Math.abs(seniorBox.y - interimBox.y)).toBeGreaterThanOrEqual(24);
+  await expect(senior).toContainText("Jun 2014 to Feb 2018");
 
-  // Open-ended role at Thistledown Tools: 44 px thick start, no drawn end, words say end not on file.
+  // Open-ended role at Thistledown Tools: 44 px thick start, quiet "end not on file" without em-dash (item 8).
   const thistleRow = chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Thistledown Tools/ }) });
   const openBtn = thistleRow.getByRole("button", { name: /Workshop manager.*end not on file/i });
   const openBar = openBtn.locator(".tl-bar-open");
   await expect(openBar).toBeVisible();
   expect(Math.round((await openBar.boundingBox())!.width)).toBe(44);
-  await expect(thistleRow).toContainText(/end not on file/i);
+  await expect(openBtn.locator(".tl-bar-extra")).toHaveText("end not on file");
+  expect(await openBtn.innerText()).not.toContain("—");
 
   // Ongoing bar at Hollowbrook runs to today with a pointed tip.
   const hollowRow = chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Hollowbrook/ }) });
   await expect(hollowRow.locator(".tl-bar-tip")).toBeVisible();
   await expect(hollowRow).toContainText(/still going/i);
 
-  // Pixel alignment: employer plot column and What you worked with plot column line up to the pixel.
+  // Item 11: School and certificates row + legend showing all rendered shapes.
+  const learnedRow = chart.locator(".tl-rows-learned");
+  await expect(learnedRow).toBeVisible();
+  await expect(learnedRow).toContainText("Metalwork diploma");
+  await expect(learnedRow).toContainText("First aid");
+  await expect(learnedRow).toContainText("Brazing level 2");
+  await expect(learnedRow).toContainText("Wheel truing");
+  await expect(learnedRow.locator(".tl-pt.is-school")).toHaveCount(1);
+  await expect(learnedRow.locator(".tl-pt.is-past")).toHaveCount(1);
+  const legend = chart.locator(".tl-key");
+  await expect(legend).toBeVisible();
+  for (const text of ["It ended", "Still going: a source says so", "End not on file: it may have ended or not", "School", "Certificate", "Certificate that ran out", "Waiting for your yes"]) {
+    await expect(legend).toContainText(text);
+  }
+
+  // Item 9: clicking undated jump link opens #tray-work and reveals Volunteer mechanic.
+  await undatedLink.click();
+  await expect(page.locator("#tray-work")).toBeVisible();
+  await expect(page.locator("#tray-work")).toContainText("Volunteer mechanic");
+
+  // Item 4: 3-plot pixel alignment (Where you worked, What you worked with, and What came up — checked on demo too where ribbons exist).
   const tlPlot = (await chart.locator(".tl-plot-measure").first().boundingBox())!;
   const yuPlot = (await chart.locator("section.yu .yu-plot-measure").first().boundingBox())!;
   expect(Math.abs(tlPlot.x - yuPlot.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(tlPlot.width - yuPlot.width)).toBeLessThanOrEqual(1);
+});
+
+test("What came up plot edges line up to the exact pixel with employer and technology plots (item 4)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("demo"));
+  const tlPlot = (await chart.locator(".tl-plot-measure").first().boundingBox())!;
+  const camePlot = (await chart.locator(".tl-came-plot-measure").boundingBox())!;
+  expect(Math.abs(tlPlot.x - camePlot.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(tlPlot.width - camePlot.width)).toBeLessThanOrEqual(1);
 });
 
 test("opened job under row: full (14 projects, 11 sources, held count, waiting, taken in, says no), conflict, empty job, owner's word, Back, Close focus, and direct #/timeline?open=", async ({ page, serve }) => {
@@ -196,11 +262,28 @@ test("opened job under row: full (14 projects, 11 sources, held count, waiting, 
   const larkspurBtn = larkspurRow.locator("button.tl-emp");
   await larkspurBtn.click();
 
-  // Page stands directly inside Larkspur Maps's row and updates URL hash.
+  // Page stands directly inside Larkspur Maps's row, derives Sep 2012 to Feb 2018 from roles (item 2), and updates URL hash.
   await expect(page).toHaveURL(/#\/timeline\?open=sosia%3Afact%2F\d+/);
   await expect(larkspurBtn).toHaveAttribute("aria-expanded", "true");
   const openedPage = larkspurRow.getByRole("article", { name: /Larkspur Maps/ });
   await expect(openedPage).toBeVisible();
+  await expect(openedPage.locator(".pg-when")).toContainText("Sep 2012 to Feb 2018");
+  await expect(openedPage.locator(".pg-when")).not.toContainText("Years not on file");
+
+  // Item 12: resizing the viewport or taking a fullPage screenshot does NOT replay the opened Page entry fade.
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    (window as unknown as { __pageAnims?: number }).__pageAnims = 0;
+    document.getElementById("tl-opened-page")?.addEventListener("animationstart", () => {
+      (window as unknown as { __pageAnims: number }).__pageAnims += 1;
+    });
+  });
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.waitForTimeout(100);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(100);
+  await page.screenshot({ fullPage: true });
+  expect(await page.evaluate(() => (window as unknown as { __pageAnims?: number }).__pageAnims ?? 0)).toBe(0);
 
   // Full state: 14 projects (All 14 expands) and 11 sources (All 11 expands).
   const allProjects = openedPage.getByRole("button", { name: /All 14/ });
@@ -285,7 +368,8 @@ test("unified Explain box on job and tech bars, and years-from ink line behind j
   await expect(explain).toBeVisible();
   await expect(explain.locator(".ex-name")).toHaveText("Evening class teacher");
 
-  // Focusing Orderbase bar (via keyboard so :focus-visible triggers) opens Explain and draws the years-from ink line to Corrigan & Vale Print.
+  // Focusing Orderbase bar (via keyboard so :focus-visible triggers) opens Explain naming the employer (item 5),
+  // frames [data-work-bar] not .tl-it (item 7), and draws the years-from ink line behind opaque text & job bars (item 6).
   const orderRow = chart.locator("section.yu li.row", { has: page.getByRole("heading", { level: 3, name: "Orderbase" }) });
   await orderRow.locator(".skill").focus();
   await page.keyboard.press("Tab");
@@ -293,14 +377,21 @@ test("unified Explain box on job and tech bars, and years-from ink line behind j
   await expect(orderBar).toBeFocused();
   await expect(explain).toBeVisible();
   await expect(explain.locator(".ex-name")).toHaveText("Orderbase");
-  await expect(explain).toContainText("Systems builder");
+  await expect(explain).toContainText("Corrigan & Vale Print");
+  await expect(explain).not.toContainText("Systems builder");
+
+  // Item 7: [data-lit] sits on [data-work-bar] (the bar shape), never on the outer .tl-it button.
+  await expect(chart.locator("[data-work-bar][data-lit]")).toHaveCount(1);
+  await expect(chart.locator(".tl-it[data-lit]")).toHaveCount(0);
 
   const line = chart.locator(".years-line");
   await expect(line).toHaveCount(1);
-  // Line colour is --ink (not maroon) and z-index sits behind opaque job bars (3) and sticky axis (5).
+  // Item 6: line colour is --ink, sits behind job bars (3), .yu-head (3), .tl-key (3), and sticky axis (5).
   const lineStyle = await page.evaluate(() => {
     const l = document.querySelector(".years-line")!;
     const bar = document.querySelector(".tl-it")!;
+    const yuHead = document.querySelector(".timeline .yu .yu-head")!;
+    const tlKey = document.querySelector(".tl-key")!;
     const axis = document.querySelector(".tl-axis")!;
     const wrap = document.querySelector(".tl-jobs-wrap")!;
     const ink = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim();
@@ -314,12 +405,20 @@ test("unified Explain box on job and tech bars, and years-from ink line behind j
       inkRgb,
       lineZ: Number(getComputedStyle(l).zIndex),
       barZ: Number(getComputedStyle(bar).zIndex),
+      yuHeadZ: Number(getComputedStyle(yuHead).zIndex),
+      yuHeadBg: getComputedStyle(yuHead).backgroundColor,
+      tlKeyZ: Number(getComputedStyle(tlKey).zIndex),
+      tlKeyBg: getComputedStyle(tlKey).backgroundColor,
       axisZ: Number(getComputedStyle(axis).zIndex),
       wrapZ: getComputedStyle(wrap).zIndex,
     };
   });
   expect(lineStyle.borderColor).toBe(lineStyle.inkRgb);
   expect(lineStyle.lineZ).toBeLessThan(lineStyle.barZ);
+  expect(lineStyle.lineZ).toBeLessThan(lineStyle.yuHeadZ);
+  expect(lineStyle.lineZ).toBeLessThan(lineStyle.tlKeyZ);
+  expect(lineStyle.yuHeadBg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(lineStyle.tlKeyBg).not.toBe("rgba(0, 0, 0, 0)");
   expect(lineStyle.barZ).toBeLessThan(lineStyle.axisZ);
   expect(lineStyle.wrapZ).toBe("auto");
 
@@ -332,7 +431,7 @@ test("unified Explain box on job and tech bars, and years-from ink line behind j
   await page.keyboard.press("Tab");
   await expect(orderBar).toBeFocused();
   await expect(explain).toBeVisible();
-  await expect(explain).toContainText("Systems builder");
+  await expect(explain).toContainText("Corrigan & Vale Print");
   await expect(chart.locator(".years-line")).toHaveCount(0);
 
   // Reduced motion: mo-pin switches tokens to a 120 ms opacity fade (--mo-shut: 0%, --mo-veil: 0) with no wipe.
@@ -362,9 +461,9 @@ test("Years, Months, Days keep the middle year stable, re-pressing is a no-op, a
   await page.setViewportSize({ width: 1440, height: 900 });
   await openTimeline(page, await serve("drawn-timeline"));
 
-  const yearsBtn = page.getByRole("button", { name: "Years" });
-  const monthsBtn = page.getByRole("button", { name: "Months" });
-  const daysBtn = page.getByRole("button", { name: "Days" });
+  const yearsBtn = page.getByRole("button", { name: "Years", exact: true });
+  const monthsBtn = page.getByRole("button", { name: "Months", exact: true });
+  const daysBtn = page.getByRole("button", { name: "Days", exact: true });
   const winLabel = page.locator(".tl-window");
 
   const initial = await winLabel.innerText();
@@ -383,8 +482,11 @@ test("Years, Months, Days keep the middle year stable, re-pressing is a no-op, a
   await yearsBtn.click();
   await expect(winLabel).toHaveText(initial);
 
-  // Switch to List and open a job under its block.
-  await page.getByRole("button", { name: "List" }).click();
+  // Switch to List: no scale buttons (blocker 6), jobs first, and opening a job puts Page under its block.
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Years", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Months", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Days", exact: true })).toHaveCount(0);
   const empList = page.getByRole("list", { name: /Where you worked/i });
   await expect(empList).toBeVisible();
   const larkspurListBtn = empList.getByRole("button", { name: "Larkspur Maps", exact: true });
@@ -393,12 +495,53 @@ test("Years, Months, Days keep the middle year stable, re-pressing is a no-op, a
   await expect(block.getByRole("article", { name: /Larkspur Maps/ })).toBeVisible();
 });
 
+test("opening a row below a tall opened Page does not jump (normal motion, reduced motion, and keyboard Enter, blocker 3)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const served = await serve("drawn-timeline");
+
+  const runCheck = async (mode: "mouse" | "reduced" | "keyboard") => {
+    await page.emulateMedia({ reducedMotion: mode === "reduced" ? "reduce" : "no-preference" });
+    const chart = await openTimeline(page, served);
+    const larkspurRow = chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Larkspur Maps/ }) });
+    await larkspurRow.locator("button.tl-emp").click();
+    const larkspurPage = larkspurRow.getByRole("article", { name: /Larkspur Maps/ });
+    await expect(larkspurPage).toBeVisible();
+    await larkspurPage.getByRole("button", { name: /All 14/ }).click();
+    await expect(larkspurPage.getByText("Kiln atlas")).toBeVisible();
+
+    const thistleRow = chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Thistledown Tools/ }) });
+    const thistleBtn = thistleRow.locator("button.tl-emp");
+    await thistleBtn.scrollIntoViewIfNeeded();
+    const beforeY = (await thistleRow.boundingBox())!.y;
+
+    if (mode === "keyboard") {
+      await thistleBtn.focus();
+      await page.keyboard.press("Enter");
+    } else {
+      await thistleBtn.click();
+    }
+    await expect(thistleRow.getByRole("article", { name: /Thistledown Tools/ })).toBeVisible();
+    const afterY = (await thistleRow.boundingBox())!.y;
+    expect(Math.abs(afterY - beforeY), `mode=${mode}: pressed row must stay at same viewport y`).toBeLessThanOrEqual(2);
+  };
+
+  await runCheck("mouse");
+  await runCheck("reduced");
+  await runCheck("keyboard");
+});
+
+test.fixme("whole timeline page stays silent about held fact names once fix-held-names-in-themes strips them from /api/facts and /api/themes (blocker 1)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTimeline(page, await serve("drawn-timeline"));
+  await expect(page.locator("main")).not.toContainText("SECRET_DRAWN_HELD_77");
+});
+
 test("few (one employer), empty (nothing on file), mirror (copy of GigRadar), and error + Try again states", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Few: one employer only.
   const fewChart = await openTimeline(page, await serve("drawn-few"));
-  await expect(page.locator(".tl-say")).toContainText("1 employer with dates");
+  await expect(page.locator(".tl-say")).toContainText("One employer with dates");
   await expect(fewChart.locator(".tl-rows > .tl-row-group")).toHaveCount(1);
 
   // Empty: nothing on file.
@@ -466,7 +609,7 @@ test("keyboard walkthrough: reading order, 44 px targets, Enter acts, and Escape
 
   // Every top control and employer name button meets 44 px target height.
   for (const name of ["Chart", "List", "Years", "Months", "Days"]) {
-    const box = (await page.getByRole("button", { name }).boundingBox())!;
+    const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
     expect(box.height, name).toBeGreaterThanOrEqual(44);
   }
   const larkspurRow = chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Larkspur Maps/ }) });
@@ -499,17 +642,21 @@ test("keyboard walkthrough: reading order, 44 px targets, Enter acts, and Escape
   await expect(sourcePanel).toBeHidden();
   await expect(openedPage).toBeVisible();
 
-  // Escape #3: closes unfolded margin source inside Page, leaving Page open.
+  // Move focus outside #tl-opened-page (to Years button, blocker 5):
+  // Escape #3 still folds ONLY the unfolded margin source inside Page, leaving Page open!
+  await page.getByRole("button", { name: "Years", exact: true }).focus();
   await page.keyboard.press("Escape");
   await expect(openedPage).toBeVisible();
+  await expect(margin.getByRole("button", { name: "Open the paper" })).toHaveCount(0);
 
-  // Escape #4: closes Page and restores focus to Larkspur Maps button.
+  // Escape #4 (with focus outside Page): closes Page and restores focus to Larkspur Maps button.
+  await page.getByRole("button", { name: "Years", exact: true }).focus();
   await page.keyboard.press("Escape");
   await expect(openedPage).toHaveCount(0);
   await expect(larkspurBtn).toBeFocused();
 });
 
-test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut text, and zero serious axe violations (with opened job)", async ({ page, serve }) => {
+test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut text, >=14 px list text, phone jobs-first & token font, and zero serious axe violations", async ({ page, serve }) => {
   const served = await serve("drawn-timeline");
 
   const checkMatrix: Array<[number, number, "light" | "dark"]> = [
@@ -538,9 +685,48 @@ test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut t
     expect(overflow, `${width} ${colorScheme}: no horizontal overflow`).toBe(false);
 
     if (width < 1100) {
+      // Item 10: jobs first before What you worked with, no skip link, token font, employer names in What you worked with.
+      const orderOk = await page.evaluate(() => {
+        const worked = document.getElementById("tl-worked-h");
+        const withH = document.getElementById("yu-h");
+        return Boolean(worked && withH && (worked.compareDocumentPosition(withH) & Node.DOCUMENT_POSITION_FOLLOWING));
+      });
+      expect(orderOk, `${width} ${colorScheme}: jobs before What you worked with`).toBe(true);
+      await expect(page.locator("a.to-years")).toHaveCount(0);
+      await expect(page.locator("section.yu")).toContainText("From your time at Corrigan & Vale Print");
+      await expect(page.locator("section.yu")).not.toContainText("From your time at Senior software developer");
+
+      const roleFont = await page.locator(".tl-role-btn small").first().evaluate((el) => getComputedStyle(el).fontFamily);
+      expect(roleFont.toLowerCase(), `${width} ${colorScheme}: token body font`).toContain("alegreya sans");
+
       // Every interactive button on narrow list view meets 44 px target height.
       const btnBox = (await empTrigger.boundingBox())!;
       expect(btnBox.height, `${width} ${colorScheme}: employer target >= 44px`).toBeGreaterThanOrEqual(44);
+
+      // Blocker 7: restored per-element cut-text check and >= 14 px font-size check on narrow list view.
+      const cutAndFont = await page.evaluate(() => {
+        const cut: string[] = [];
+        const tiny: string[] = [];
+        for (const el of document.querySelectorAll("main *")) {
+          if (el.closest(".tl-table, .visually-hidden, [hidden], svg")) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden" || cs.clip === "rect(0px, 0px, 0px, 0px)") continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          const directText = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent?.trim()).map((n) => n.textContent!.trim()).join(" ");
+          if (!directText) continue;
+          if (r.right > window.innerWidth + 0.5 || r.left < -0.5) {
+            cut.push(`${el.tagName}.${el.className}: "${directText.slice(0, 30)}" (${Math.round(r.left)}..${Math.round(r.right)} > ${window.innerWidth})`);
+          }
+          const fs = parseFloat(cs.fontSize);
+          if (fs > 0 && fs < 14) {
+            tiny.push(`${el.tagName}.${el.className}: ${fs}px "${directText.slice(0, 30)}"`);
+          }
+        }
+        return { cut, tiny };
+      });
+      expect(cutAndFont.cut, `${width} ${colorScheme}: no cut text`).toEqual([]);
+      expect(cutAndFont.tiny, `${width} ${colorScheme}: all visible text >= 14px`).toEqual([]);
     }
 
     const { violations } = await new AxeBuilder({ page }).analyze();
