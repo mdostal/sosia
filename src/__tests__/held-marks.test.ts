@@ -80,7 +80,7 @@ const shownAt = (ids: number[], pieces = true): string[] => {
   const links = read(home, (db) => new Set(ids.flatMap((id) => [`sosia:fact/${id}`, ...(!pieces ? [] : (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${id}`) as Array<{ id: number }>)).map((one) => `sosia:evidence/${one.id}`)])));
   const has = (answer: unknown): boolean => [...JSON.stringify(answer).matchAll(/sosia:(?:fact|evidence)\/\d+/g)].some(([link]) => links.has(link));
   const store = openNeighbours(home), reader = (name: string, side: number | null) => {
-    const { neighbour } = addNeighbour(store, { name: `${name} ${Math.random()}`, reads: ["skills"] });
+    const { neighbour } = addNeighbour(store, { name: `${name} ${++readerCount}`, reads: ["skills"] });
     return changeNeighbour(store, neighbour.id, { side })!.neighbour;
   };
   const readers = { "for others": reader("Anybody", null), "side Friends": reader("Friend", FRIENDS), "side Work": reader("Colleague", WORK) };
@@ -166,6 +166,7 @@ describe.each(CASES)("$what, held, and a yes to its name from a free source", ({
   });
 });
 
+let readerCount = 0;
 it("one keeps the stricter mark of the two, whichever has it, and is not refused for it", () => {
   for (const [n, [mine, theirs, want]] of ([["outside", "work", "outside"], ["work", "outside", "outside"], [null, "work", "work"], ["both", "work", "work"], ["outside", null, "outside"]] as const).entries()) {
     const name = `${NAME} ${n}`, secret = paper(`held ${n}.txt`, `${name} held`), free = paper(`free ${n}.txt`, `${name} free`), held = plant(secret.link, "skill", name);

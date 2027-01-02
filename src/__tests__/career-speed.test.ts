@@ -36,7 +36,8 @@ function read<T>(home: string, work: (db: DatabaseSync) => T): T {
   const db = openTwin(home);
   try { return work(db); } finally { db.close(); }
 }
-const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+/** Without the ids of choices, which dates got others later (date-choice.ts): all else has to be as it was. */
+const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value).replace(/"choice":"(?:y\.[0-9a-f]{12}|s\d+|node:\d+)"/g, '"choice":""')).digest("hex").slice(0, 16);
 /**
  * What the record holds, without the random name of a row a yes made for itself. Also without what came after the digests
  * were taken: who accepted a suggestion (format 9), and the demo's note of where its four edges are from (rt-51).
@@ -97,10 +98,10 @@ describe("the same answers as before", () => {
       [
         24,
         1033,
-        "d169291074770650",
+        "8a3b16ff90ddac32",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"219945c323743cd7"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"c3d2f332727a2288"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -162,7 +163,7 @@ describe("the same answers as before", () => {
         "3bb22bf113f8f2c5",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"edcfc7f8169e5c40"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"1682d8b2d6cfa39a"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {

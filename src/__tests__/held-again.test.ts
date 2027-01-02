@@ -89,8 +89,10 @@ const pairOf = (kind: CareerNodeKind, name: string, held: Record<string, unknown
 };
 
 /** Everything anybody is told of these facts, by who tells it. */
+/** Named by a count: a random number can hold one of the secret words. */
+let readers = 0;
 const outlets = (ids: number[], name: string): Record<string, string> => {
-  const store = openNeighbours(home), { neighbour } = addNeighbour(store, { name: `Reader ${Math.random()}`, reads: ["skills"] });
+  const store = openNeighbours(home), { neighbour } = addNeighbour(store, { name: `Reader ${++readers}`, reads: ["skills"] });
   store.close();
   const links = ids.map((id) => `sosia:fact/${id}`), text = (value: unknown): string => JSON.stringify(value) ?? "";
   return choose((choices, db) => ({
@@ -310,6 +312,7 @@ it("a twin whose join an earlier Sosia left showing it is put right at the start
   expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
 });
 
+const asked = () => read(home, (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line)));
 describe.each(["project", "role"] as const)("a date the owner picked on the card of a %s", (kind) => {
   const more = kind === "role" ? { employer: "Quill Kilns" } : {};
   const setUp = (year: string) => {
@@ -322,8 +325,6 @@ describe.each(["project", "role"] as const)("a date the owner picked on the card
     const answer = answerQuestion(home, { print: question.print, question: question.question, choice }, later);
     return { ...pair, question, answer };
   };
-  const asked = () => read(home, (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line)));
-
   it.each([["2019", "2019-04"], ["2020", "2020-01"]])("stays when the paper is held again: %s", (year, date) => {
     const { secret, own } = setUp(year);
     for (const turn of [holdPaper, releasePaper, holdPaper]) {
@@ -469,4 +470,146 @@ it("what the owner said yes to stays when a paper that has nothing to do with it
   // With the paper that gave them they do go.
   forget(home, secret.doc);
   expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+});
+
+describe.each(KINDS)("two joined facts of a %s that give the same, and the paper of the first is forgotten", (kind, name) => {
+  /** Both say all of it, so only the first join fills anything in. */
+  const both = () => {
+    const first = pairOf(kind, name), second = paper("second.txt", `Ash ${name}, as the second has it`), same = plant(second.link, kind, `Ash ${name}`, ALL);
+    answerSameName(home, first.own, first.other, true, later);
+    const { join } = joinFacts(home, first.own, same, { now: new Date(LATER), sameName: true });
+    return { ...first, second, same, join };
+  };
+
+  it("what both gave is the second one's from then on: it goes and comes with it", () => {
+    const { secret, second, own, same } = both(), full = row(own);
+    forget(home, secret.doc);
+    expect(row(own)).toEqual(full);
+    for (let round = 0; round < 2; round += 1) {
+      holdPaper(home, second.id);
+      expect(telling([own, same], name)).toEqual([]);
+      releasePaper(home, second.id);
+      expect(row(own)).toEqual(full);
+    }
+    forget(home, second.doc);
+    expect(telling([own], name)).toEqual([]);
+  });
+
+  it("held at the time, it comes back when it is let go, whether or not the first was held too", () => {
+    const { secret, second, own, same } = both(), full = row(own);
+    for (const paperHeld of [second, secret]) holdPaper(home, paperHeld.id);
+    forget(home, secret.doc);
+    expect(telling([own, same], name)).toEqual([]);
+    releasePaper(home, second.id);
+    expect(row(own)).toEqual(full);
+  });
+
+  it("the second join can still be taken back, and takes it along", () => {
+    const { secret, own, join } = both();
+    forget(home, secret.doc);
+    undoJoin(home, join, { now: new Date(LATER) });
+    expect(row(own)).toMatchObject({ summary: null, valid_from: null, valid_to: null });
+    expect(JSON.stringify(row(own))).not.toMatch(SECRET);
+  });
+});
+
+it("a third one is next in line, also through a fact that was joined on", () => {
+  const { secret, free, own, other } = pairOf("project", "Long Shelf", { validFrom: "2019-04", summary: `${WORD} summary` });
+  const papers = ["one", "two"].map((each) => paper(`${each}.txt`, `Ash Shelf ${each}, as it has it`));
+  const [one, two] = papers.map((each, at) => plant(each.link, "project", `Ash Shelf ${at}`, { validFrom: "2019-04", summary: `${WORD} summary` })) as [number, number];
+  // The first two meet in a fact of their own, which then goes into the owner's.
+  const middle = plant(free.link, "project", "Ash Middle"), when = { now: new Date(LATER), sameName: true } as const;
+  for (const [keep, drop] of [[middle, other], [middle, one], [own, middle], [own, two]] as const) joinFacts(home, keep, drop, when);
+  const full = row(own);
+  expect(full).toMatchObject({ valid_from: "2019-04", summary: `${WORD} summary` });
+  for (const gone of [secret, papers[0]!]) {
+    forget(home, gone.doc);
+    expect(row(own)).toEqual(full);
+  }
+  holdPaper(home, papers[1]!.id);
+  expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+  releasePaper(home, papers[1]!.id);
+  expect(row(own)).toEqual(full);
+  forget(home, papers[1]!.doc);
+  expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+});
+
+it("the notes and dates of a version that two joined facts give are the second one's once the first is forgotten", () => {
+  const { secret, own, other, free } = pairOf("skill", "Ash Glazing", {}), second = paper("second.txt", "Ash Firing, as the second has it"), same = plant(second.link, "skill", "Ash Firing");
+  write(home, (db) => {
+    const said = { start: "2019-04", end: "2021-11", note: `${WORD} fired` };
+    for (const [skillId, source, more] of [[own, free.link, {}], [other, secret.link, said], [same, second.link, said]] as const) {
+      const { id } = upsertSkillVersion({ skillId, version: "2", ...more }, { db, now: NOW });
+      addCareerEvidence({ versionId: id }, { sourceKind: "document", source, passage: "two" }, { db, now: NOW });
+    }
+  });
+  for (const drop of [other, same]) joinFacts(home, own, drop, { now: new Date(LATER), sameName: true });
+  const versions = () => read(home, (db) => JSON.stringify(db.prepare("SELECT start, end, note FROM career_skill_versions WHERE skill_id = ?").all(own))), filled = versions();
+  expect(filled).toContain(WORD);
+  forget(home, secret.doc);
+  expect(versions()).toBe(filled);
+  holdPaper(home, second.id);
+  expect(versions()).not.toMatch(SECRET);
+  releasePaper(home, second.id);
+  expect(versions()).toBe(filled);
+  forget(home, second.doc);
+  expect(versions()).not.toMatch(SECRET);
+});
+
+describe("after the paper of the first of two that give the same is forgotten", () => {
+  const GIVES = { validFrom: "2019-04", summary: `${WORD} summary` }, when = { now: new Date(LATER), sameName: true } as const;
+  /** The owner's own fact, the first joined into it, and what makes the next ones. */
+  const begin = () => {
+    const { secret, own, other } = pairOf("project", "Long Shelf", GIVES);
+    joinFacts(home, own, other, when);
+    const next = (name: string, gives: Record<string, unknown> = GIVES) => {
+      const from = paper(`${name}.txt`, `Ash ${name}, as it has it`), id = plant(from.link, "project", `Ash ${name}`, gives);
+      return { from, join: joinFacts(home, own, id, when).join };
+    };
+    return { secret, own, next };
+  };
+
+  it("what the owner said yes to in between stays when the second join is taken back", () => {
+    const { secret, own, next } = begin();
+    const words = paper("own.txt", "Long Shelf, and what it was");
+    expect(yesTo(words.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04", summary: GIVES.summary })).toBe(own);
+    const second = next("Second"), full = row(own);
+    forget(home, secret.doc);
+    undoJoin(home, second.join, when);
+    expect(row(own)).toMatchObject({ summary: full.summary, valid_from: "2019-04" });
+  });
+
+  it("another date, picked on a card, stays too", () => {
+    const { secret, own, next } = begin(), words = paper("own.txt", "Long Shelf, since 2020");
+    suggest(home, { source: words.link, change: { do: "fact", kind: "project", name: "Long Shelf", from: "2020-01" } as Change, passage: "Long Shelf" }, later);
+    const question = asked().find((one) => one.kind === "dates")!, { choice } = question.choices.find((one) => one.label.startsWith("2020"))!;
+    answerQuestion(home, { print: question.print, question: question.question, choice }, later);
+    const second = next("Second");
+    forget(home, secret.doc);
+    undoJoin(home, second.join, when);
+    expect(row(own)).toMatchObject({ summary: null, valid_from: "2020-01" });
+  });
+
+  it("a third one that gives the same keeps it when the second is taken back", () => {
+    const { secret, own, next } = begin(), second = next("Second"), third = next("Third"), full = row(own);
+    forget(home, secret.doc);
+    undoJoin(home, second.join, when);
+    expect(row(own)).toMatchObject({ summary: full.summary, valid_from: full.valid_from });
+    holdPaper(home, third.from.id);
+    expect(row(own)).toMatchObject({ summary: null, valid_from: null });
+  });
+
+  it.each([true, false])("a choice of who may see it, made while the words are out, does not cover them when they come back (made before too: %s)", (before) => {
+    const { secret, own, next } = begin(), second = next("Second"), link = `sosia:fact/${own}`, seen = () => choose((choices, db) => seenOf(db, choices, link));
+    const show = () => choose((choices, db) => chooseSeen(db, choices, link, "public"));
+    if (before) show();
+    for (const one of [secret, second.from]) holdPaper(home, one.id);
+    forget(home, secret.doc);
+    if (before) expect(seen()).toMatchObject({ seen: "public", again: false });
+    else show();
+    releasePaper(home, second.from.id);
+    expect(row(own)).toMatchObject({ summary: GIVES.summary });
+    if (before) expect(seen()).toMatchObject({ seen: "public", again: false });
+    else expect(seen()).not.toMatchObject({ seen: "public", again: false });
+  });
 });

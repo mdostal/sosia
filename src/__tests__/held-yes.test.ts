@@ -78,7 +78,7 @@ const KINDS: Array<{ kind: CareerNodeKind; name: string; change?: Partial<Extrac
 /** What every reader says, as one text. */
 const everywhere = (facts: number[]): string => {
   const choices = openChoices(home), store = openNeighbours(home);
-  const { neighbour } = addNeighbour(store, { name: `Reader ${Math.random()}`, reads: ["skills"] });
+  const { neighbour } = addNeighbour(store, { name: `Reader ${++readers}`, reads: ["skills"] });
   store.close();
   try {
     return read(home, (db) => JSON.stringify([
@@ -191,6 +191,7 @@ describe.each(KINDS)("a yes to a free suggestion named like a held fact: $kind",
   });
 });
 
+let readers = 0;
 it("two held facts of one name are no question the owner hears of", () => {
   const secret = paper("held.txt", `A page with ${SECRET} on it, and nothing else of note`), free = paper("free.txt", "Night Stoker, as anybody may read");
   plant(secret.link, "role", "Night Stoker", { validFrom: "2018-01", attributes: { suggestionEmployer: `${SECRET} Works` } });

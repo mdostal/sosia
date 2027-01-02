@@ -29,6 +29,8 @@ import {
   write,
 } from "./record.ts";
 import { edgesShown, factHidden, statesFor, type Piece, type Stated } from "./state.ts";
+import { type Asked, type ChoiceSaid, dateChoice, datesChosen, datesTogether, isDateChoice, type PaperDates, yearsAsked } from "./date-choice.ts";
+import { valuePrint } from "./join-fill.ts";
 import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
 import type { Tie } from "./ties.ts";
@@ -95,8 +97,9 @@ interface QuestionUndo {
   prevTo?: string | null;
   /** The ends of the dates the card asked about and the choice gave a date for. Forgetting leaves these two words of an undo it clears (forget-twin.ts). */
   ends?: Array<"from" | "to">;
-  /** For a pick of this fact as it stood: the joined facts that gave the date it showed for each end. Ids only; forgetting leaves these too. */
-  gave?: { from?: number[]; to?: number[] };
+  /** A print of each date they picked, never the date, and who gave it: what they said counts as long as one of those is left. Forgetting leaves these too. */
+  picked?: { from?: string; to?: string };
+  said?: ChoiceSaid;
   prevUpdatedAt?: string | null;
   oldNameFrom?: number | null;
   renamed?: true;
@@ -928,7 +931,7 @@ interface InternalQuestion extends Question {
   suggestionIds: number[];
   about: string | null;
   /** For dates: whether start / end disagreed. */
-  datesMeta?: { fromDisagrees: boolean; toDisagrees: boolean };
+  datesMeta?: { fromDisagrees: boolean; toDisagrees: boolean; choices: Map<string, PaperDates & { said: ChoiceSaid }> };
   /** For employer_spelling: cluster details. */
   spellingCluster?: EmployerSpellingCluster;
   /** For source_no: denial suggestion and evidence IDs. */
@@ -1207,59 +1210,30 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
     const toYears = sortedUnique(allToDates.map((d) => d.slice(0, 4)));
     const scopeKey = liveFact ? `node:${liveFact.row.id}` : JSON.stringify([line.kind, empNameKey, sortedUnique(titleKeys)]);
     const qPrint = datesPrint(scopeKey, fromYears, toYears);
-    if (ctx.answers.get(qPrint)?.state !== "answered") {
-      interface DateBucket {
-        sortKey: string;
-        repChoice: string;
-        fromDates: string[];
-        toDates: string[];
-        places: Place[];
+    const asked: Asked = { from: fromDisagrees, to: toDisagrees };
+    /** Everything on the line that gives dates and may be shown. */
+    const said: Array<PaperDates & { s?: number; n?: number; places: readonly Place[] }> = [
+      ...factSugs.flatMap((sug) => sug.sources.map((s) => ({ from: s.from, to: s.to, s: sug.id, places: [{ link: s.link, name: ctx.nameOf(s.source), passage: s.passage }] }))),
+      ...(liveFact ? [{ from: liveFact.from, to: liveFact.to, n: liveFact.row.id, places: liveFact.affirmPlaces }] : []),
+      ...joinedDates.map((alt) => ({ from: alt.from, to: alt.to, n: alt.dropId, places: alt.places })),
+    ];
+    const kept = ctx.answers.get(qPrint), answer = kept?.state === "answered" ? kept.answer : null;
+    // An answer that nothing gives any more is none: the source they picked is held, and the same years are still told apart.
+    if (kept?.state !== "answered" || (answer && isDateChoice(answer) && !datesChosen(answer, said))) {
+      const buckets = new Map<string, typeof said>();
+      for (const one of said) {
+        const years = yearsAsked(one, asked);
+        if (years !== null) buckets.set(years, [...(buckets.get(years) ?? []), one]);
       }
-      const buckets = new Map<string, DateBucket>();
-      const addBucket = (from: string | null, to: string | null, choice: string, places: readonly Place[]): void => {
-        const fy = fromDisagrees ? from?.slice(0, 4) ?? "" : "";
-        const ty = toDisagrees ? to?.slice(0, 4) ?? "" : "";
-        if (!fy && !ty) return;
-        const bk = `${fy}|${ty}`;
-        let bucket = buckets.get(bk);
-        if (!bucket) {
-          bucket = { sortKey: `${fy || "9999"}|${ty || "9999"}`, repChoice: choice, fromDates: [], toDates: [], places: [] };
-          buckets.set(bk, bucket);
-        } else if (bucket.repChoice.startsWith("node:") && choice.startsWith("s")) {
-          // Prefer a waiting suggestion id (`s<id>`) when both fact and suggestion share the same year option.
-          bucket.repChoice = choice;
-        }
-        if (from) bucket.fromDates.push(from);
-        if (to) bucket.toDates.push(to);
-        bucket.places.push(...places);
-      };
-
-      for (const sug of factSugs) {
-        for (const s of sug.sources) {
-          addBucket(s.from, s.to, `s${sug.id}`, [{ link: s.link, name: ctx.nameOf(s.source), passage: s.passage }]);
-        }
-      }
-      if (liveFact && (liveFact.from || liveFact.to)) {
-        addBucket(liveFact.from, liveFact.to, `node:${liveFact.row.id}`, liveFact.affirmPlaces);
-      }
-      for (const alt of joinedDates) {
-        addBucket(alt.from, alt.to, `node:${alt.dropId}`, alt.places);
-      }
-
       if (buckets.size >= 2) {
-        const choices: QuestionChoice[] = [...buckets.values()]
-          .sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.repChoice.localeCompare(b.repChoice)))
-          .map((b) => {
-            const f = sharedDate(b.fromDates);
-            const t = sharedDate(b.toDates);
-            const label =
-              fromDisagrees && toDisagrees
-                ? `${f ?? "?"}–${t ?? "?"}`
-                : fromDisagrees
-                  ? f ?? "?"
-                  : t ?? "?";
-            return { choice: b.repChoice, label, sources: dedupePlaces(b.places) };
-          });
+        const order = (years: string): string => years.split("|").map((one) => one || "9999").join("|");
+        const meant = new Map<string, PaperDates & { said: ChoiceSaid }>();
+        const choices: QuestionChoice[] = [...buckets].sort(([a], [b]) => (order(a) < order(b) ? -1 : 1)).map(([years, sources]) => {
+          const choice = dateChoice(asked, years), dates = datesTogether(sources);
+          meant.set(choice, { ...dates, said: { s: sortedUnique(sources.flatMap((one) => one.s ?? [])), n: sortedUnique(sources.flatMap((one) => one.n ?? [])) } });
+          const label = fromDisagrees && toDisagrees ? `${dates.from ?? "?"}–${dates.to ?? "?"}` : (fromDisagrees ? dates.from : dates.to) ?? "?";
+          return { choice, label, sources: dedupePlaces(sources.flatMap((one) => one.places)) };
+        });
         out.push({
           print: line.key,
           kind: "dates",
@@ -1267,7 +1241,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
           choices,
           suggestionIds: sortedUnique(factSugs.map((s) => s.id)),
           about: liveFact ? `node:${liveFact.row.id}` : null,
-          datesMeta: { fromDisagrees, toDisagrees },
+          datesMeta: { fromDisagrees, toDisagrees, choices: meant },
         });
       }
     }
@@ -1408,37 +1382,23 @@ function validateProvidedLine(db: DatabaseSync, line: CareerLine, ctx: QuestionC
   }
 }
 
-function readDatesFromChoice(db: DatabaseSync, choice: string, holds: Holds): { from: string | null; to: string | null } {
-  if (choice.startsWith("s")) {
-    const id = Number(choice.slice(1));
-    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
-    const free = row ? saidFreely(row, holds) : null;
-    if (!free || free.change.do !== "fact") {
-      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-    }
-    const norm = normalizedDates(free.change);
-    return norm.do === "fact" ? { from: norm.from ?? null, to: norm.to ?? null } : { from: null, to: null };
-  }
-  if (choice.startsWith("node:")) {
-    const id = Number(choice.slice(5));
-    const row = db.prepare("SELECT kind, valid_from, valid_to, attributes, invalidated_at FROM career_nodes WHERE id = ?").get(id) as
-      | { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string; invalidated_at: string | null }
-      | undefined;
-    if (!row || (row.invalidated_at && joinedInto(db, id) === null)) {
-      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-    }
-    return datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
-  }
-  throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
-}
-
-/** Which facts joined into this one say the date it shows, for each end that was asked about. */
-function whoGave(db: DatabaseSync, factId: number, shown: { from: string | null; to: string | null }, ends: ReadonlyArray<"from" | "to">): { from?: number[]; to?: number[] } {
-  const joined = activeJoinedSources(db, factId).flatMap((id) => {
-    const row = db.prepare("SELECT kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?").get(id) as { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
-    return row ? [{ id, dates: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) }) }] : [];
+/**
+ * The facts the date of a pick rests on. A date asked about that a join filled in (join-held.ts) is the joined fact's and
+ * not this one's own; one it had itself stays its own, also when a joined fact says the same.
+ */
+function factsSaying(db: DatabaseSync, factId: number, said: readonly number[], shown: PaperDates, ends: ReadonlyArray<"from" | "to">): number[] {
+  if (!said.includes(factId)) return [...said];
+  const own = datesOnFile(db, factId);
+  const filled = (): boolean => (db.prepare("SELECT moved FROM joins WHERE keep_id = ? AND undone_at IS NULL").all(factId) as Array<{ moved: string }>).some(({ moved }) => (JSON.parse(moved) as Array<{ t: string; f?: number; to?: number }>).some((entry) => entry.t === "dates" && ends.some((end) => (end === "from" ? entry.f : entry.to) === 1)));
+  const gave = activeJoinedSources(db, factId).filter((id) => {
+    const dates = datesOnFile(db, id);
+    return ends.some((end) => dates[end] !== null && dates[end] === own[end] && dates[end]!.slice(0, 4) === shown[end]?.slice(0, 4));
   });
-  return Object.fromEntries(ends.map((end) => [end, joined.filter((one) => one.dates[end] === shown[end]).map((one) => one.id)]));
+  return sortedUnique([...said.filter((id) => id !== factId || !gave.length || !filled()), ...gave]);
+}
+function datesOnFile(db: DatabaseSync, id: number): PaperDates {
+  const row = db.prepare("SELECT kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?").get(id) as { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
+  return row ? datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) }) : { from: null, to: null };
 }
 
 function readNameFromChoice(db: DatabaseSync, choice: string, holds: Holds): string {
@@ -1498,7 +1458,8 @@ export function answerQuestion(
     try {
       const ctx = buildQuestionContext(db);
       const existing = ctx.answers.get(input.question);
-      if (existing?.state === "answered") {
+      const again = existing?.state === "answered" && existing.kind === "dates" && isDateChoice(existing.answer ?? "");
+      if (existing?.state === "answered" && !again) {
         throw new CardQuestionError("decided", "That question was already answered.");
       }
 
@@ -1513,6 +1474,7 @@ export function answerQuestion(
 
       const questions = evaluateQuestions(db, target, ctx);
       const q = questions.find((one) => one.question === input.question);
+      if (!q && again) throw new CardQuestionError("decided", "That question was already answered.");
       if (!q) {
         throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
       }
@@ -1550,8 +1512,10 @@ export function answerQuestion(
 
       if (input.choice !== "unknown") {
         if (q.kind === "dates") {
-          const picked = readDatesFromChoice(db, input.choice, ctx.holds);
+          const picked = q.datesMeta!.choices.get(input.choice)!;
           undo.ends = [...(q.datesMeta?.fromDisagrees && picked.from ? ["from" as const] : []), ...(q.datesMeta?.toDisagrees && picked.to ? ["to" as const] : [])];
+          undo.picked = Object.fromEntries(undo.ends.map((end) => [end, valuePrint(picked[end])]));
+          undo.said = target.fact ? { ...picked.said, n: factsSaying(db, target.fact.id, picked.said.n, picked, undo.ends) } : picked.said;
           if (target.fact) {
             const row = db
               .prepare("SELECT valid_from, valid_to, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
@@ -1560,7 +1524,6 @@ export function answerQuestion(
             undo.factId = target.fact.id;
             undo.prevFrom = row.valid_from;
             undo.prevTo = row.valid_to;
-            if (input.choice === `node:${target.fact.id}`) undo.gave = whoGave(db, target.fact.id, picked, undo.ends);
             undo.prevUpdatedAt = row.updated_at;
             const nextFrom = q.datesMeta?.fromDisagrees ? picked.from : row.valid_from;
             const nextTo = q.datesMeta?.toDisagrees ? picked.to : row.valid_to;
