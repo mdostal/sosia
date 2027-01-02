@@ -27,9 +27,10 @@ export const piecesIn = (added: string): GonePiece[] => (added.includes("{") ? (
 /**
  * What a yes of the owner leaves when they take it back, so that what they said of it finds it again: the number its fact
  * had and its pieces. Under `gone:<suggestion>` in twin_meta, until its paper is forgotten. A thing the owner typed has no
- * paper and its suggestion goes, so a print of its name (`typed`) tells it, and `suggestion` is the number of the fact below zero.
+ * paper and its suggestion goes, so a print of its name (`typed`, with its employer) tells it, and `name` is that of the kind and the name alone
+ * (kept-names.ts); `suggestion` is the number of the fact below zero.
  */
-export interface GoneYes { fact?: number; typed?: string; pieces: GonePiece[] }
+export interface GoneYes { fact?: number; typed?: string; name?: string; pieces: GonePiece[] }
 const YES = "gone:";
 const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
 export const goneYeses = (db: DatabaseSync): Array<GoneYes & { suggestion: number }> =>

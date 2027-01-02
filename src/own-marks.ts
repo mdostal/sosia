@@ -11,6 +11,7 @@ import { attachChoices, dropChoicesFor, pieceSeen, pieceSide, setPieceSeen, setP
 import { seenOf } from "./for-others.ts";
 import { type GonePiece, goneYeses, idsIn, keepGoneYes, paperIn, type PieceAt, piecePrint, piecesIn } from "./gone-pieces.ts";
 import { lifeOf, LIFE_MARKS, type LifeMark } from "./graph/life.ts";
+import { nameLink } from "./kept-names.ts";
 import { typedPrint } from "./kept-prints.ts";
 import { type Change, type SuggestionRow } from "./record.ts";
 import { factPrint, infoOf } from "./sides.ts";
@@ -254,10 +255,10 @@ export function piecesOfYes(db: DatabaseSync, suggestion: number, undo: Elsewher
     const ofFact = fact !== undefined && (pieces.some((one) => one.on === `node:${fact}`) || MARKS.some((table) => db.prepare(`SELECT 1 FROM choices.${table} WHERE link = ?`).get(linkOf(fact)) !== undefined));
     const known = new Map(goneYeses(db).map((yes) => [yes.suggestion, yes]));
     // The number of what they typed can be given to another suggestion.
-    const mine = typed ? -undo.nodeId! : suggestion;
+    const mine = typed ? -undo.nodeId! : suggestion, name = typed && undo.change ? nameLink(undo.change.kind, undo.change.name).slice("sosia:name/".length) : undefined;
     for (const id of new Set([...(ofFact ? [mine] : []), ...pieces.map((one) => by.get(one.id) ?? mine)])) {
       const was = known.get(id), own = id === mine;
-      keepGoneYes(db, { suggestion: id, ...(own && ofFact ? { fact } : was?.fact === undefined ? {} : { fact: was.fact }), ...(own && typed ? { typed } : {}), pieces: merged([...(was?.pieces ?? []), ...pieces.filter((one) => (by.get(one.id) ?? mine) === id)]) });
+      keepGoneYes(db, { suggestion: id, ...(own && ofFact ? { fact } : was?.fact === undefined ? {} : { fact: was.fact }), ...(own && typed ? { typed, name } : {}), pieces: merged([...(was?.pieces ?? []), ...pieces.filter((one) => (by.get(one.id) ?? mine) === id)]) });
     }
   };
 }

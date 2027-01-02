@@ -484,6 +484,8 @@ export interface WhatGoes {
   outOfReach: string;
   /** Public copies elsewhere that hold it and must be replaced. */
   publicCopies?: Array<{ file: string }>;
+  /** That the owner's private marks outlive it, as a sentence. */
+  marksStay?: string;
 }
 
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";

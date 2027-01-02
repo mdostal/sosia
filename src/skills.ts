@@ -8,7 +8,8 @@ import { proveNode } from "./twin.ts";
 import { evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
 import { attributesShown } from "./held-names.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { openChoices, pieceSeen } from "./choices.ts";
+import { openChoices } from "./choices.ts";
+import { ownSeen } from "./kept-names.ts";
 import { sideLimit } from "./sides.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { openTwinOrSay } from "./twin-problem.ts";
@@ -157,10 +158,10 @@ export function skillsFor(home: string, neighbour: Neighbour, input: { since?: s
             : undefined;
       // Private wins: a skill the owner closed is not told to have gone into another.
       const onSide = neighbour.side === null ? null : sideLimit(db, choices, neighbour.side);
-      const seen = seenLimit(db, choices);
+      const seen = seenLimit(db, choices), own = ownSeen(db, choices);
       const trailLinks = resolved ? resolved.trail.map((nodeId) => `sosia:fact/${nodeId}`) : [link];
       const closed = trailLinks.some(
-        (step) => (pieceSeen(choices, step) !== null && seen(step) === "private") || (onSide !== null && onSide(step) !== "here"),
+        (step) => (own(step, "") !== null && seen(step) === "private") || (onSide !== null && onSide(step) !== "here"),
       );
       const joinedInto = survivor && !closed ? `sosia:fact/${survivor.id}` : null;
       changes.push({ link, state: "withdrawn", ...(joinedInto && rows[joinedInto] ? { joinedInto } : {}) });

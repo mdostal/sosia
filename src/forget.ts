@@ -18,9 +18,10 @@ import { clearDistinctSourcesCache } from "./distinct-sources.ts";
 import { dropSkillMarks } from "./neighbours.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, isGone, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
-import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, LESSONS_FILE, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, LESSONS_FILE, openTwin, TWIN_APPLICATION_ID, twinDbPath, UNFINISHED_FORGET_FILE } from "./home.ts";
 import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
+import { keepNames, marksThatStay, namesToKeep, narrowMarks, type KeptName } from "./kept-names.ts";
 import { letGoOfMarks } from "./hardly-shown.ts";
 import { forgetTyped, type SaidToo, settleMarks, saidToo } from "./kept-prints.ts";
 import { marksThatWait } from "./own-marks.ts";
@@ -77,7 +78,11 @@ export interface WhatGoes {
   outOfReach: string;
   /** Public copies outside the folder that hold it: they must be replaced. Said before the yes and after. The copy in the folder is made again without it. */
   publicCopies?: CopyState[];
+  /** What the owner kept private and goes or is gone: these marks stay, by kind and name only, so it is private if it comes back. Said before the yes and after. */
+  marksStay?: string;
 }
+
+const marksSay = (n: number): string => (n === 1 ? "1 private mark of yours stays, so that thing is private if it comes back." : `${n} private marks of yours stay, so those things are private if they come back.`);
 
 const OUT_OF_REACH =
   "Backups written outside this folder, copies a restore set aside beside it, and exported training datasets are not changed. A model already trained on it keeps what it learned until it is trained again.";
@@ -117,7 +122,12 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
   return { name: recordingHoldOf(db, id) === null ? row.title : HELD_NAME, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, (metadataOf(row.metadata) as { audioHash?: string }).audioHash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
 }
 
-/** What a scrub of one twin-shaped file takes out. */
+/** Reads the choices of this folder, when there are any. */
+function withChoices<T>(home: string, work: (choices: DatabaseSync) => T): T | undefined {
+  if (!fs.existsSync(choicesPath(home))) return undefined;
+  const choices = openChoices(home);
+  try { return work(choices); } finally { choices.close(); }
+}
 
 /** Scrubs one twin-shaped file on disk. The links it took out, or null when it held nothing of the source. */
 function scrubTwinFile(file: string, prints: ReadonlySet<string>, { preplanned, said }: { preplanned?: Plan | undefined; said?: SaidToo | undefined } = {}): { links: string[]; plan: Plan } | null {
@@ -287,7 +297,7 @@ const marksThatGo = (work: Work): string[] => work.links.filter((link) => !work.
 /** Applies the same work to every file inside one backup. True when the backup held any of it. */
 function scrubBackup(home: string, file: string, work: Work, at: string): boolean {
   const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
-  let changed = false, twin: string | undefined;
+  let changed = false, twin: string | undefined, kept: KeptName[] = [];
   try {
     if (pragma(db, "application_id") !== BACKUP_APPLICATION_ID) return false;
     db.exec("PRAGMA secure_delete = ON");
@@ -305,7 +315,8 @@ function scrubBackup(home: string, file: string, work: Work, at: string): boolea
       const tmp = path.join(home, `.forget-${process.pid}-${randomBytes(4).toString("hex")}.tmp`);
       try {
         fs.writeFileSync(tmp, data, { mode: 0o600 });
-        const scrubbed = scrubCopy(tmp, path.basename(row.path), work, at, twin);
+        if (row.path === "twin.db") kept = namesInBackup(rows.find((one) => one.path === "choices.db")?.data, tmp, home);
+        const scrubbed = scrubCopy(tmp, path.basename(row.path), work, at, twin, kept);
         if (row.path === "twin.db") fs.copyFileSync(tmp, (twin = `${tmp}-twin`));
         if (!scrubbed) continue;
         const clean = fs.readFileSync(tmp);
@@ -326,8 +337,24 @@ function scrubBackup(home: string, file: string, work: Work, at: string): boolea
   }
 }
 
+/** What the owner's marks in a backup would be kept by, read before its twin is scrubbed. */
+function namesInBackup(data: Uint8Array | undefined, twin: string, home: string): KeptName[] {
+  if (!data) return [];
+  const tmp = path.join(home, `.forget-${process.pid}-${randomBytes(4).toString("hex")}.tmp`);
+  let choices: DatabaseSync | undefined, db: DatabaseSync | undefined;
+  try {
+    fs.writeFileSync(tmp, data, { mode: 0o600 });
+    const marks = narrowMarks(choices = new DatabaseSync(tmp, { readOnly: true }));
+    return marks.length ? namesToKeep(db = new DatabaseSync(twin, { readOnly: true }), marks) : [];
+  } finally {
+    db?.close();
+    choices?.close();
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
 /** One store copied out of a backup: scrubbed the way its live file is. `twin`: the twin of that backup, scrubbed already. */
-function scrubCopy(file: string, name: string, work: Work, at: string, twin?: string): boolean {
+function scrubCopy(file: string, name: string, work: Work, at: string, twin?: string, kept: readonly KeptName[] = []): boolean {
   const id = (() => {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
@@ -343,10 +370,13 @@ function scrubCopy(file: string, name: string, work: Work, at: string, twin?: st
     const db = new DatabaseSync(file), beside = twin === undefined ? null : new DatabaseSync(twin, { readOnly: true });
     try {
       db.exec("PRAGMA secure_delete = ON");
+      const there = beside?.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
+      const named = keepNames(db, kept.filter((one) => !there?.get(one.fact)), at);
       const dropped = dropChoicesFor(db, marksThatGo(work)) > 0;
       const settled = beside !== null && settleMarks(beside, db, new Set([...work.links, ...(work.weaker ?? [])]));
-      if (dropped || settled) db.exec("VACUUM");
-      return dropped || settled;
+      const changed = named || dropped || settled;
+      if (changed) db.exec("VACUUM");
+      return changed;
     } finally {
       beside?.close();
       db.close();
@@ -400,8 +430,40 @@ function interviewPieces(home: string, ids: readonly string[]): number {
   }
 }
 
+/**
+ * A forget that was stopped half way: the source is gone from the twin, and a backup can still hold it. What was left to do is kept
+ * in the folder until it is done, by links and prints and without a word. Forgetting the same link again finishes it, and so does
+ * forgetting anything else: the number of a paper that went can be given to another one.
+ */
+interface Surveyed { goes: WhatGoes; work: Work; kind: SourceKind; livePlan?: Plan }
+interface Kept { goes: WhatGoes; work: Omit<Work, "prints" | "wait" | "said"> & { prints: string[]; wait?: string[]; said?: Record<keyof SaidToo, string[]> }; kind: SourceKind }
+/** The oldest first. */
+function unfinished(home: string): Surveyed[] {
+  let all: Kept[];
+  try { all = JSON.parse(fs.readFileSync(path.join(home, UNFINISHED_FORGET_FILE), "utf8")) as Kept[]; } catch { return []; }
+  return all.map(({ work: { prints, wait, said, ...work }, ...one }) => ({ ...one, work: { ...work, prints: new Set(prints), ...(wait ? { wait: new Set(wait) } : {}), ...(said ? { said: { names: new Set(said.names), words: new Set(said.words), things: new Set(said.things) } } : {}) } }));
+}
+function keepUnfinished(home: string, all: readonly Surveyed[]): void {
+  const file = path.join(home, UNFINISHED_FORGET_FILE), tmp = `${file}.tmp`;
+  if (!all.length) return fs.rmSync(file, { force: true });
+  fs.writeFileSync(tmp, JSON.stringify(all.map(({ kind, goes, work: { prints, wait, said, ...work } }): Kept => ({
+    kind, goes: { ...goes, name: "The rest of a source you forgot", facts: { gone: [], weaker: [] } },
+    work: { ...work, prints: [...prints], ...(wait ? { wait: [...wait] } : {}), ...(said ? { said: { names: [...said.names], words: [...said.words], things: [...said.things] } } : {}) },
+  }))), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
 /** Reads what forgetting a link would take, and from where. Writes nothing. */
-function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind: SourceKind; livePlan?: Plan } {
+function survey(home: string, link: string): Surveyed {
+  try {
+    return surveyed(home, link);
+  } catch (error) {
+    const { kind, id } = parse(link), left = error instanceof ForgetError && error.code === "not_found" ? unfinished(home).findLast((one) => one.goes.link === `sosia:${kind}/${id}`) : undefined;
+    if (!left) throw error;
+    return left;
+  }
+}
+function surveyed(home: string, link: string): Surveyed {
   const { kind, id } = parse(link);
   const canonical = `sosia:${kind}/${id}`;
   const base = { link: canonical, kind, evidence: 0, facts: { gone: [] as string[], weaker: [] as string[] }, suggestions: 0, files: 0, chats: 0, writing: 0, snapshots: 0, backups: 0, outOfReach: OUT_OF_REACH };
@@ -435,6 +497,7 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
     const writingPrints = p.documents.map((row) => documentPrint(row.text)).filter(Boolean);
     const interviews = source.interview ? [source.interview] : [];
     const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, said: saidToo(db, p, (source) => isGone(p, source)), weaker: p.weaker.map((node) => `sosia:fact/${node.id}`), chats, interviews, writingPrints };
+    const marksStay = withChoices(home, (choices) => marksThatStay(db, choices, new Set(p.nodesGone.map((node) => node.id)), work.said!.things)) ?? 0;
     const mirror = getMeta(db, "mode") === "mirror";
     const states = statesFor(db);
     // A fact that stays but loses the yes goes out of a public copy as well.
@@ -459,6 +522,7 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
         snapshots: snapshotsIn(home).length,
         backups: backupsIn(home).length,
         ...(copies.length ? { publicCopies: copies } : {}),
+        ...(marksStay ? { marksStay: marksSay(marksStay) } : {}),
       },
     };
   } finally {
@@ -506,7 +570,10 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       // Recheck under the mutation lock: a copy may have started after the upgrade.
       assertSoundIdle(home, "own");
       cleanupBackupLeftovers(home, { requireIdle: true });
-      const { goes, work, kind, livePlan } = survey(home, link);
+      const found = survey(home, link), { goes, work, kind, livePlan } = found;
+      const same = (one: Surveyed): boolean => one.goes.link === goes.link && [...one.work.prints].join() === [...work.prints].join() && one.work.writingPrints.join() === work.writingPrints.join();
+      const before = unfinished(home).filter((one) => !same(one));
+      keepUnfinished(home, [...before, found]);
       assertSoundIdle(home, new Set(work.prints));
       cleanSoundScratch(home);
       for (const name of fs.readdirSync(home)) {
@@ -544,6 +611,9 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         try {
           assertTwin(check, twinFile);
           letGoOfMarks(home, check, work.links);
+          // Before the facts go, and with them their names.
+          const going = new Set(livePlan?.nodesGone.map((node) => node.id)), there = check.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
+          withChoices(home, (choices) => keepNames(choices, namesToKeep(check, narrowMarks(choices).filter((mark) => going.has(mark.id) || !there.get(mark.id))), at));
         } finally {
           check.close();
         }
@@ -551,6 +621,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         scrubTwinFile(twinFile, work.prints, { preplanned: livePlan });
         work.wait = waiting();
         work.links.push(...[...waited].filter((link) => !work.wait!.has(link)));
+        keepUnfinished(home, [...before, found]);
         notifyReadingForgot(home);
         for (const file of work.files) fs.rmSync(path.join(home, file), { force: true });
       }
@@ -569,11 +640,11 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         }
       }
       dropSkillMarks(home);
-      for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints, { said: work.said });
+      for (const file of snapshotsIn(home)) for (const one of [...before, found]) scrubTwinFile(file, one.work.prints, { said: one.work.said });
       const backups = backupsIn(home);
       for (let i = 0; i < backups.length; i += 1) {
         const file = backups[i]!;
-        scrubBackup(home, file, work, at);
+        for (const one of [...before, found]) scrubBackup(home, file, one.work, at);
         try {
           opts.onProgress?.({ step: "backup", done: i + 1, total: backups.length, file: path.basename(file) });
         } catch {
@@ -586,6 +657,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         try { choices.exec("PRAGMA secure_delete = ON; VACUUM"); } finally { choices.close(); }
       }
       if (copies.length) goes.publicCopies = copies;
+      keepUnfinished(home, []);
       // The old file is gone already: when this cannot write, nothing stale is left, and the command makes it again.
       if (lessons) try { writeLessons(home); } catch { /* as above */ }
       return goes;

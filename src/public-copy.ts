@@ -20,7 +20,6 @@ import {
   type PublicAbout,
   type PublicCopyRecord,
   openChoices,
-  pieceSeen,
   publicAbout,
   publicCopies,
   recordPublicCopy,
@@ -31,6 +30,7 @@ import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
 import { evidenceSetAside, heldEvidence, originalOf, originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
+import { ownSeen } from "./kept-names.ts";
 import { fromGigradar, heldBack, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { getCareerNode } from "./graph/index.ts";
@@ -228,7 +228,7 @@ const contentPrint = (content: Content): string => sha({ about: content.about, s
 /** What would go now, and how many pieces stay out. */
 function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content; out: Plan["out"]; waiting: PlanItem[] } {
   const mirror = fromGigradar(db);
-  const bySource = sourceSeen(choices) as Map<string, string>;
+  const bySource = sourceSeen(choices) as Map<string, string>, own = ownSeen(db, choices);
   const unnamed = unnamedClients(db, choices);
   const scrub = (text: string): string => scrubText(text, unnamed);
   const owner = ownerNames(db);
@@ -259,7 +259,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
       out.outsideWork += 1;
       continue;
     }
-    const mark = markOf(origInfo, pieceSeen(choices, orig), bySource);
+    const mark = markOf(origInfo, own(orig, origInfo.print), bySource);
     if (mark === "public") marked.set(link, info);
     else out[mark] += 1;
   }

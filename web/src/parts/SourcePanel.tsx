@@ -19,7 +19,7 @@ import { RecordingWhy } from "./RecordingHold.tsx";
 import { State } from "./State.tsx";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"] } | { state: "failed"; message: string };
+type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"]; marksStay?: string | undefined } | { state: "failed"; message: string };
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
@@ -136,7 +136,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
 
   const forgotten = (goes: WhatGoes) => {
     // A late response must refresh the record without replacing a different source.
-    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn } : current);
+    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn, marksStay: goes.marksStay } : current);
     onForgotten?.();
   };
 
@@ -178,7 +178,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "forgotten" && (
         <p ref={confirmation} tabIndex={-1} role="status" className="source-body">
-          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.
+          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.{loaded.marksStay ? ` ${loaded.marksStay}` : ""}
         </p>
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
@@ -783,6 +783,7 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
           {goes.publicCopies.length === 1 ? "A public copy you made holds it" : "Public copies you made hold it"}: {goes.publicCopies.map((copy) => copy.file).join(", ")}. Sosia cannot change {goes.publicCopies.length === 1 ? "that file" : "those files"}: write a new copy and put it in {goes.publicCopies.length === 1 ? "its" : "their"} place.
         </p>
       )}
+      {goes.marksStay && <p>{goes.marksStay}</p>}
       <p className="soft">{goes.outOfReach}</p>
       <p>
         <button type="button" className="btn mo-press" onClick={() => forget(goes)} disabled={step.state === "forgetting"}>

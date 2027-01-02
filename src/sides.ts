@@ -42,7 +42,7 @@ export const SOURCES = {
 export type Source = keyof typeof SOURCES;
 export const isSource = (value: string): value is Source => Object.hasOwn(SOURCES, value);
 
-const SKILL_KINDS = new Set(["skill", "methodology", "concept"]);
+export const SKILL_KINDS = new Set(["skill", "methodology", "concept"]);
 
 const PIECE = /^sosia:(fact|evidence|recording|document|suggestion)\/(\d+)(?:#(?:turn|t|line|slide)=\d+)?$/;
 

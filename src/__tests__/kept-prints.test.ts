@@ -16,6 +16,7 @@ import { openChoices, recordPublicCopy } from "../choices.ts";
 import { chooseSeen, chooseSourceSeen, seenOf } from "../for-others.ts";
 import { forget } from "../forget.ts";
 import { joinFacts } from "../join.ts";
+import { nameLink } from "../kept-names.ts";
 import { createTwin, setMeta, twinDbPath } from "../home.ts";
 import { undonePrint } from "../suggestion-identity.ts";
 import { accept, addDocument, addOwnFact, suggest, takeBack, write, type Change } from "../record.ts";
@@ -68,13 +69,13 @@ describe("a private mark that waits after a forget", () => {
     for (const one of [c, a]) takeBack(home, one.id);
     await makeBackup({ home, now: new Date(at().now) });
     forget(home, a.link, at());
-    expect(marks()).toMatchObject([{ link: `sosia:fact/${a.fact}`, seen: "private" }]);
+    expect(marks()).toMatchObject([{ link: `sosia:fact/${a.fact}`, seen: "private" }, { link: nameLink("project", "Long Shelf"), seen: "private", print: "" }]);
     expect(traces(ofSecret())).toEqual([]);
     const [done] = accept(home, [c.id], at());
     expect([Number(done!.link.split("/")[1]), seen(a.fact)]).toEqual([a.fact, "private"]);
   });
 
-  it("goes with its paper when only the owner had typed the same, and with it the print of the name", async () => {
+  it("is kept by its kind and name alone when only the owner had typed the same", async () => {
     const a = yes({ ...SHELF, summary: SECRET }, "Long Shelf, sheet with a code.");
     mark(a.fact);
     const typed = addOwnFact(home, SHELF, at());
@@ -83,21 +84,23 @@ describe("a private mark that waits after a forget", () => {
     takeBack(home, a.id);
     await makeBackup({ home, now: new Date(at().now) });
     forget(home, a.link, at());
-    expect(marks()).toEqual([]);
+    expect(marks()).toEqual([{ link: nameLink("project", "Long Shelf"), seen: "private", print: "" }]);
     expect(all("SELECT key FROM twin_meta WHERE key LIKE 'gone:%'")).toEqual([]);
     expect(traces(ofSecret())).toEqual([]);
   });
 
-  it("nor does a backup from before the paper came keep the print of the name", async () => {
+  it("in a backup from before the paper came too", async () => {
     const typed = addOwnFact(home, SHELF, at());
     mark(Number(all("SELECT id FROM career_nodes")[0]!.id));
     takeBack(home, typed.id);
     await makeBackup({ home, now: new Date(at().now) });
     const a = yes(SHELF, "Long Shelf, plain sheet.");
     takeBack(home, a.id);
-    expect(traces(printsOfName("project", "Long Shelf")).length).toBeGreaterThan(0);
+    const name = nameLink("project", "Long Shelf").slice("sosia:name/".length), others = printsOfName("project", "Long Shelf").filter((print) => print !== name);
+    expect(traces(others).length).toBeGreaterThan(0);
     forget(home, a.link, at());
-    expect(traces(printsOfName("project", "Long Shelf"))).toEqual([]);
+    expect(traces(others)).toEqual([]);
+    expect(traces([name]).map((one) => one.split(":")[0])).toEqual(expect.arrayContaining(["choices.db"]));
   });
 
   it("stays on a fact that stays, for the words it has now", async () => {
