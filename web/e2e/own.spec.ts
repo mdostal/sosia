@@ -18,6 +18,8 @@ const STATES: ReadonlyArray<[string, OwnAnswer, string]> = [
   ["elsewhere", { running: { what: "elsewhere", done: [] } }, W.elsewhere],
   ["stopped", { ...COPY, refused: { code: "no_sign", message: "", what: "own" } }, OWN_REFUSALS.no_sign.what],
   ["stopped-long", { ...COPY, refused: { code: "links", message: LONG, what: "own" } }, OWN_REFUSALS.links.what],
+  ["cut-off", { ...COPY, refused: { code: "cut_off", message: "", what: "own" } }, OWN_REFUSALS.cut_off.what],
+  ["not-a-file", { ...COPY, refused: { code: "not_file", message: "", what: "own" } }, OWN_REFUSALS.not_file.what],
   ["after", OWN, W.since("3 January 2027")],
   ["closed", { ...OWN, wayBack: false }, W.closed("17 January 2027")],
   ["paired-copy", { ...COPY, here: false }, W.bannerPaired],
@@ -84,6 +86,9 @@ test("there and back on a made-up GigRadar, with keys only, and every screen fol
   await page.locator(".state", { hasText: "GigRadar owns this" }).getByRole("link", { name: W.go }).focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("#own-records")).toBeFocused();
+  // It comes first in Your records, as drawn: before what is taken in automatically.
+  await expect(page.locator("#automatic-h")).toBeVisible();
+  expect(await page.locator("#main h2").first().getAttribute("id")).toBe("own-records");
   const button = own(page).getByRole("button", { name: W.go });
   await expect(button).toBeDisabled();
   await page.keyboard.press("Tab");
@@ -121,6 +126,45 @@ test("there and back on a made-up GigRadar, with keys only, and every screen fol
   await expect(page.getByText(W.bannerCopy)).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
 });
+
+/** What a page says when the twin is a copy, and what only a twin of its own has. */
+const PAGES = [
+  { hash: "#/", copy: (page: Page) => page.getByText("GigRadar owns this"), own: (page: Page) => page.getByRole("button", { name: /^Yes/ }).first() },
+  { hash: "#/waiting", copy: (page: Page) => page.getByText("GigRadar owns this"), own: (page: Page) => page.getByRole("button", { name: /^Yes/ }).first() },
+  { hash: "#/record", copy: (page: Page) => page.getByRole("note", { name: "Copy of GigRadar" }), own: (page: Page) => page.getByRole("group", { name: "Show" }) },
+  { hash: "#/settings#light-and-dark", copy: (page: Page) => page.getByText(W.bannerCopy), own: (page: Page) => page.locator("#light-and-dark") },
+];
+for (const { hash, copy, own: itsOwn } of PAGES) {
+  test(`left for ${hash} while it runs: the page follows there and back, without a reload`, async ({ page, serve }) => {
+    const served = await serve("own");
+    const made = served.gigradar!;
+    await openWindow(page, served);
+    await page.getByRole("list", { name: "In your twin" }).waitFor();
+    await page.evaluate(() => void ((window as unknown as { kept: boolean }).kept = true));
+    await go(page, "#/settings#own-records");
+    await page.getByLabel(W.file).fill(made.source);
+    await page.getByLabel(W.folder).fill(made.gigradar);
+    await own(page).getByRole("button", { name: W.go }).click();
+    await expect(own(page).getByText(W.checking)).toBeVisible();
+    await go(page, hash);
+    await expect(own(page)).toHaveCount(0);
+    const mode = () => page.evaluate(async () => ((await (await fetch("/api/status", { headers: { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}` } })).json()) as { twin: { mode: string } | null }).twin?.mode);
+    await expect.poll(mode, { timeout: 20_000 }).toBe("own");
+    await expect(copy(page)).toHaveCount(0, { timeout: 10_000 });
+    await expect(itsOwn(page)).toBeVisible();
+
+    await go(page, "#/settings#own-records");
+    await own(page).getByRole("button", { name: W.goBack }).click();
+    await expect(own(page).getByRole("button", { name: W.keep })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await go(page, hash);
+    await expect(own(page)).toHaveCount(0);
+    await expect.poll(mode, { timeout: 20_000 }).toBe("mirror");
+    await expect(copy(page).first()).toBeVisible({ timeout: 10_000 });
+    expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+  });
+}
 
 test("two windows and a double press: one switch, and the other window follows it", async ({ page, context, serve }) => {
   const served = await serve("own");

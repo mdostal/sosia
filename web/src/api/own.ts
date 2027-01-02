@@ -6,8 +6,8 @@ export type OwnStep = (typeof OWN_STEPS)[number];
 
 /** Why it did not happen. `unknown` carries the words as they came. */
 export type OwnRefusal =
-  | "no_file" | "not_gigradar" | "newer_gigradar" | "own_twin" | "asked_before" | "no_sign" | "proposals" | "links"
-  | "import" | "backup" | "no_room" | "busy" | "already" | "no_names" | "closed" | "copy_gone" | "died" | "unknown";
+  | "no_file" | "not_file" | "not_gigradar" | "newer_gigradar" | "own_twin" | "asked_before" | "no_sign" | "proposals" | "links"
+  | "import" | "backup" | "no_room" | "busy" | "already" | "no_names" | "closed" | "copy_gone" | "died" | "cut_off" | "unknown";
 export interface OwnRefused {
   code: OwnRefusal;
   message: string;

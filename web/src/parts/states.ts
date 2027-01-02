@@ -586,7 +586,7 @@ export const OWN_WORDS = {
   ] as ReadonlyArray<["ok" | "less" | "back", string]>,
   file: "GigRadar’s database file",
   folder: "GigRadar’s program folder",
-  paths: "Give the full path of each, for example ~/gigradar/gigradar.db and ~/gigradar. Sosia only reads there.",
+  paths: "Give the full path of each, for example ~/gigradar/gigradar.db and ~/gigradar. Sosia changes nothing there; it reads the file and asks the program one question.",
   never: "This GigRadar has never asked Sosia",
   neverMore: "For an older GigRadar, without its folder. Sosia checks that it is so.",
   go: "Make it my own",
@@ -643,6 +643,7 @@ export const OWN_WORDS = {
 /** What stopped it, and the one next step. `words` is true where Sosia's own words say more than these do. */
 export const OWN_REFUSALS: Record<OwnRefusal, { what: string; todo: string; words?: true }> = {
   no_file: { what: "There is no file Sosia can open at that place", todo: "check the path of GigRadar’s database file, then try again." },
+  not_file: { what: "That is not a file", todo: "give GigRadar’s database file itself, not the folder it is in, then try again." },
   not_gigradar: { what: "That file is not a GigRadar database", todo: "choose the file GigRadar keeps its data in, then try again." },
   newer_gigradar: { what: "This GigRadar is newer than this Sosia knows", todo: "update Sosia, then try again.", words: true },
   own_twin: { what: "That file is in your twin’s own folder", todo: "give the file of GigRadar itself, then try again." },
@@ -659,6 +660,7 @@ export const OWN_REFUSALS: Record<OwnRefusal, { what: string; todo: string; word
   closed: { what: "The 14 days are over", todo: "nothing. Your twin keeps its records." },
   copy_gone: { what: "The copy from before is no longer there", todo: "restore a backup from before, under Back up and move, if you need it." },
   died: { what: "Sosia was stopped in the middle", todo: "try again." },
+  cut_off: { what: "The last try was cut off, because Sosia was closed or the computer stopped", todo: "try again, and keep Sosia open until it is done." },
   unknown: { what: "Something stopped it that Sosia has no better words for", todo: "try again. If it comes back, keep these words for whoever helps you.", words: true },
 };
 

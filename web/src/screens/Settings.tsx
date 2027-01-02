@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ApiError, get } from "../api.ts";
-import type { OwnAnswer } from "../api/own.ts";
+import type { OwnAnswer, OwnView } from "../api/own.ts";
 import { usePhone } from "../parts/Frame.tsx";
 import { GROUPS, groupAt, headingOf } from "../parts/settings-groups.ts";
 import { OWN_WORDS, SETTINGS_GROUP_WORDS, type SettingsGroup } from "../parts/states.ts";
@@ -75,7 +75,7 @@ function useLanding(heading: string | null) {
 }
 
 /** On a copy, and on a paired device, the page says first what cannot be done here. Until it is known nothing is said. */
-function Banner({ round, onSessionEnded }: { round: number; onSessionEnded: () => void }) {
+function Banner({ round, holder, onSessionEnded }: { round: number; holder: OwnView["mode"] | null; onSessionEnded: () => void }) {
   const [is, setIs] = useState<{ copy: boolean; here: boolean } | null>(null);
   useEffect(() => {
     let live = true;
@@ -85,7 +85,7 @@ function Banner({ round, onSessionEnded }: { round: number; onSessionEnded: () =
     return () => {
       live = false;
     };
-  }, [round, onSessionEnded]);
+  }, [round, holder, onSessionEnded]);
   if (!is || (!is.copy && is.here)) return null;
   return (
     <div className="set-notes">
@@ -120,9 +120,12 @@ interface SettingsProps {
   group?: string | null;
   onSessionEnded: () => void;
   onGoneBack?: () => void;
+  /** Who holds the records, as the window above the pages last heard; and told back when this page saw it change. */
+  holder?: OwnView["mode"] | null;
+  onHolder?: (mode: OwnView["mode"]) => void;
 }
 
-export function Settings({ section = null, group = null, onSessionEnded, onGoneBack = () => {} }: SettingsProps) {
+export function Settings({ section = null, group = null, onSessionEnded, onGoneBack = () => {}, holder = null, onHolder }: SettingsProps) {
   const phone = usePhone();
   const asked = groupAt(section, group);
   const open: SettingsGroup | null = asked ?? (phone ? null : "who");
@@ -165,7 +168,7 @@ export function Settings({ section = null, group = null, onSessionEnded, onGoneB
         </a>
       )}
       <h1 ref={title}>{inGroup ? SETTINGS_GROUP_WORDS[open].name : "Settings"}</h1>
-      <Banner round={owner} onSessionEnded={onSessionEnded} />
+      <Banner round={owner} holder={holder} onSessionEnded={onSessionEnded} />
       <div className="set">
         {!inGroup && (
           <nav className="set-groups" aria-label="Settings">
@@ -182,7 +185,7 @@ export function Settings({ section = null, group = null, onSessionEnded, onGoneB
             {open === "who" && <WhoThinks onSessionEnded={onSessionEnded} />}
             {open === "you" && <You />}
             {open === "see" && <WhoMaySeeIt />}
-            {open === "records" && <YourRecords section={section} onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} onOwnChanged={ownChanged} />}
+            {open === "records" && <YourRecords section={section} onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} onOwnChanged={ownChanged} holder={holder} onHolder={onHolder} />}
             {open === "app" && <ThisApp onSessionEnded={onSessionEnded} />}
           </div>
         )}

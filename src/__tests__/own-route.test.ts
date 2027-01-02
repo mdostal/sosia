@@ -1,17 +1,20 @@
 // The own button's routes (rt-87): a copy of a made-up GigRadar becomes the owner's own twin and goes back, in a child
 // process that may die at any moment. Every person and thing here is made up.
+import { execFileSync, fork } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
-import { refusalOf } from "../app/own-run.ts";
+import { refusalOf, type OwnJob, type OwnSaid } from "../app/own-run.ts";
 import { STEPS } from "../app/routes/own.ts";
 import { startServer, type AppServer } from "../app/server.ts";
+import { makeBackup } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { getMeta, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, takeLock } from "../lock.ts";
@@ -136,6 +139,11 @@ describe("making a copy the owner's own", () => {
   it.each([
     ["no_file", (made: MadeGigradar) => ({ ...made, source: path.join(dir, "not-there.db") })],
     ["not_gigradar", (made: MadeGigradar) => { fs.writeFileSync(path.join(dir, "notes.db"), "not a database at all, but long enough to be read as one"); return { ...made, source: path.join(dir, "notes.db") }; }],
+    ["no_file", (made: MadeGigradar) => { fs.symlinkSync(path.join(dir, "round"), path.join(dir, "round")); return { ...made, source: path.join(dir, "round") }; }],
+    ["no_file", (made: MadeGigradar) => ({ ...made, source: "/made-up\0.db" })],
+    ["not_file", (made: MadeGigradar) => ({ ...made, source: made.gigradar })],
+    ["not_file", (made: MadeGigradar) => { execFileSync("mkfifo", [path.join(dir, "pipe")]); return { ...made, source: path.join(dir, "pipe") }; }],
+    ["not_file", (made: MadeGigradar) => ({ source: "/dev/zero", gigradar: made.gigradar })],
     ["own_twin", (made: MadeGigradar) => ({ ...made, source: twinDbPath(home) })],
     ["no_sign", (made: MadeGigradar) => ({ ...made, gigradar: path.join(dir, "nowhere") })],
   ] as const)("refuses %s, and the twin is as it was", async (code, body) => {
@@ -146,6 +154,8 @@ describe("making a copy the owner's own", () => {
     expect(end, JSON.stringify(end)).toMatchObject({ done: false, refused: { code }, state: { mode: "mirror" } });
     expect(bytes()).toBe(was);
     expect(lockHolder(home)).toBeNull();
+    // What can be seen without opening it is said before a child or a backup is made.
+    if (["no_file", "not_file", "own_twin"].includes(code)) expect(fs.existsSync(path.join(home, "backups"))).toBe(false);
   });
 
   it("knows every refusal of the engine, and keeps the words of one it does not know", () => {
@@ -230,17 +240,43 @@ describe("whatever comes between", () => {
     db.close();
   });
 
-  it("a torn copy from a power cut is put aside, not deleted; a whole one stays", async () => {
+  /** The child alone, without the app: as when both were ended and the app is started again. */
+  const cutOff = (job: OwnJob, stage: string | null) =>
+    new Promise<void>((resolve) => {
+      const made = fork(fileURLToPath(new URL("../app/own-run.ts", import.meta.url)), [], { execArgv: ["--no-warnings"], stdio: ["ignore", "ignore", "ignore", "ipc"] });
+      made.on("message", (said: OwnSaid) => "stage" in said && said.stage === stage && made.kill("SIGKILL"));
+      made.once("close", () => resolve());
+      made.send(job);
+    });
+  const job = (made: MadeGigradar): OwnJob => ({ what: "own", home, ...made, backup: path.join(dir, "before.sosia") });
+
+  it("after a restart that cut it short the page is told so, until the next try; a paired device is not", async () => {
     const made = copy();
-    const torn = "twin.db.before-switch-2026-12-01T10-00-00Z-0a0b0c0d", good = "twin.db.before-switch-2026-11-01T10-00-00Z-0a0b0c0d";
-    fs.copyFileSync(twinDbPath(home), path.join(home, good));
-    fs.writeFileSync(path.join(home, torn), fs.readFileSync(twinDbPath(home)).subarray(0, 131072));
+    await cutOff(job(made), "checked");
     const { here } = await started();
+    const now = (await here("GET", "/api/own")).json;
+    expect(now).toMatchObject({ mode: "mirror", refused: { code: "cut_off", what: "own" } });
+    expect((await here("GET", "/api/own")).json.refused.code).toBe("cut_off");
     expect(END(await here("POST", "/api/own", { body: made }))).toMatchObject({ done: true });
-    const names = fs.readdirSync(home);
-    expect(names).toContain(good);
-    expect(names).not.toContain(torn);
-    expect(names.filter((name) => name.startsWith(`${torn}.part-`))).toHaveLength(1);
+    expect((await here("GET", "/api/own")).json.refused).toBeUndefined();
+    expect((await here("POST", "/api/own/back", { body: { yes: true } })).json.done).toBe(true);
+    expect((await here("GET", "/api/own")).json.refused).toBeUndefined();
+  });
+
+  it("one that came through although the app was ended says nothing of a cut", async () => {
+    const made = copy();
+    await cutOff(job(made), null);
+    const { here } = await started();
+    expect((await here("GET", "/api/own")).json).not.toHaveProperty("refused");
+    expect(meta("mode")).toBe("own");
+    expect((await here("POST", "/api/own/back", { body: { yes: true } })).json.done).toBe(true);
+    expect((await here("GET", "/api/own")).json).not.toHaveProperty("refused");
+  });
+
+  it("the note of a try is not in a backup", async () => {
+    await cutOff(job(copy()), "checked");
+    const { skipped, files } = await makeBackup({ home });
+    expect(JSON.stringify([skipped, files])).not.toContain("switch-tried");
   });
 
   it("whoever asked goes away: it is finished all the same", async () => {

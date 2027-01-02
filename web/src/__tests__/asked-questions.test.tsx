@@ -52,6 +52,86 @@ const asked = (n: number) => screen.getByRole("heading", { level: 3, name: `Whic
 const LATE = (n: number) => `Your answer about Firm ${n} was not saved: something about it changed meanwhile.`;
 const choose = (n: number, name = "Choose 2018") => userEvent.click(within(asked(n)).getByRole("button", { name }));
 
+/** The questions that stand in one line each, by what they are about. */
+const lines = () => screen.queryAllByRole("button", { expanded: false }).filter((b) => b.closest(".home-q-line")).map((b) => b.firstElementChild!.textContent);
+const openLine = (n: number) => userEvent.click(screen.getByRole("button", { name: `Start at Firm ${n}` }));
+
+describe("one question stands whole, the others are a line each", () => {
+  const three = async () => {
+    const server = asking([1, 2, 3, 4].map((n) => ask(n)));
+    home();
+    await block();
+    return server;
+  };
+
+  it("the first is whole; an answer opens the next in its place and leaves the focus at the receipt", async () => {
+    await three();
+    expect(asked(1)).toBeTruthy();
+    expect(lines()).toEqual(["Start at Firm 2", "Start at Firm 3"]);
+    await choose(1);
+    expect(document.activeElement).toBe(await screen.findByText("Saved: 2018"));
+    expect(asked(2)).toBeTruthy();
+    expect(lines()).toEqual(["Start at Firm 3"]);
+    await choose(2, "Later");
+    expect(asked(3)).toBeTruthy();
+    expect(lines()).toEqual([]);
+  });
+
+  it("one that is pressed opens in its place with the focus, and the other keeps what was typed in it", async () => {
+    await three();
+    await userEvent.click(within(asked(1)).getByRole("button", { name: "Something else" }));
+    await userEvent.type(within(asked(1)).getByRole("textbox"), "2017");
+    await openLine(3);
+    expect(document.activeElement).toBe(within(asked(3)).getByRole("heading"));
+    expect(lines()).toEqual(["Start at Firm 1", "Start at Firm 2"]);
+    await choose(3);
+    await screen.findByText("Saved: 2018");
+    // None waits after it: the first that waits is next.
+    expect((within(asked(1)).getByRole("textbox") as HTMLInputElement).value).toBe("2017");
+  });
+
+  it.each([["saved", 200], ["not saved", 500]])("another one opened while the answer is under way: once it is %s, what the owner has to see stays open", async (_what, status) => {
+    await three();
+    const real = fetch;
+    let go!: () => void;
+    const held = new Promise<void>((done) => (go = done));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes(ANSWER)) return real(input, init);
+      await held;
+      return status === 200 ? real(input, init) : new Response(JSON.stringify({ error: { code: "internal", message: "made-up" } }), { status, headers: { "content-type": "application/json" } });
+    });
+    await choose(1);
+    await openLine(3);
+    await act(async () => go());
+    if (status === 200) {
+      await screen.findByText("Saved: 2018");
+      expect(asked(3)).toBeTruthy();
+      expect(lines()).toEqual(["Start at Firm 2"]);
+    } else {
+      expect((await screen.findByRole("alert")).closest("section")).toBe(asked(1));
+      expect(lines()).toEqual(["Start at Firm 2", "Start at Firm 3"]);
+    }
+  });
+
+  it("Undo brings its question back whole, with the focus", async () => {
+    await three();
+    await choose(1);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(document.activeElement).toBe(within(asked(1)).getByRole("heading")));
+    expect(lines()).toEqual(["Start at Firm 2", "Start at Firm 3"]);
+  });
+
+  it("after Later as the last of three, the next three start with their first, not with the one put off", async () => {
+    await three();
+    await choose(1);
+    await choose(2);
+    await choose(3, "Later");
+    await userEvent.click(await screen.findByRole("button", { name: "Next three" }));
+    await waitFor(() => expect(document.activeElement).toBe(within(asked(4)).getByRole("heading")));
+    expect(lines()).toEqual(["Start at Firm 3"]);
+  });
+});
+
 describe("Home asks where the sources disagree", () => {
   it("none: no block and no heading", async () => {
     asking([]);
@@ -117,9 +197,8 @@ describe("Home asks where the sources disagree", () => {
     expect(screen.queryByText("Firm 4")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Next three" }));
     await waitFor(() => expect(document.activeElement).toBe(within(asked(4)).getByRole("heading")));
-    expect(asked(5)).toBeTruthy();
     // What was put off comes up after the others, once, as a question.
-    expect(asked(2)).toBeTruthy();
+    expect(lines()).toEqual(["Start at Firm 5", "Start at Firm 2"]);
     expect(screen.queryByText("Saved for later.")).toBeNull();
     expect(screen.getByText("Saved: 2018")).toBeTruthy();
     expect(screen.queryByText("That is enough for now")).toBeNull();

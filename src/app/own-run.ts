@@ -1,14 +1,12 @@
 // The child process that makes a copy of GigRadar the owner's own twin, or goes back (rt-87). Both work in one go and
 // would hold up the window, so the app runs them here. It is told what to do in one message, sends each stage that
 // passes, and ends with what came of it. It is never stopped half way: whoever asked may be gone by then.
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
-import { getMeta, openTwin } from "../home.ts";
+import { openTwin } from "../home.ts";
 import { gigradarEverAsked } from "../import-gigradar.ts";
-import { BusyError, withLock } from "../lock.ts";
+import { BusyError } from "../lock.ts";
 import { switchBack, switchNow, type SwitchNowStage } from "../switch.ts";
 import { isDiskFull } from "../twin-problem.ts";
 import type { OwnRefusal, WrittenKind } from "../../web/src/api/own.ts";
@@ -81,48 +79,27 @@ export function namedSince(home: string, links: readonly string[]): WrittenKind[
   }
 }
 
-/** The copies switch.ts keeps for the way back. */
-export const KEPT_COPY = /^twin\.db\.before-switch-[^.]+$/;
-
-/**
- * A run that was cut off while it wrote its copy leaves a torn one. A backup takes that file along and fails on it, so
- * no later try could pass. It gets a name every backup skips; it is not deleted, for nobody here knows whose it was.
- */
-function putTornCopiesAside(home: string): void {
-  withLock(home, "switch", () => {
-    const db = openTwin(home);
-    const mode = getMeta(db, "mode");
-    db.close();
-    if (mode !== "mirror") return;
-    for (const name of fs.readdirSync(home).filter((one) => KEPT_COPY.test(one))) {
-      const file = path.join(home, name);
-      const found = fs.lstatSync(file);
-      if (found.isFile() && (found.size === 0 || !whole(file))) fs.renameSync(file, `${file}.part-${randomBytes(4).toString("hex")}`);
-    }
-  });
-}
-
-/** Only a file SQLite itself calls damaged counts as torn: one that is merely in use or may not be read is left alone. */
-function whole(file: string): boolean {
-  let db: DatabaseSync | null = null;
+/** That a try runs, and which way. It is gone when the try has ended, so one that is still there was cut off. No words of the owner. */
+export const TRIED_FILE = "switch-tried.json";
+const noteTry = (home: string, what: OwnJob["what"]): void => fs.writeFileSync(path.join(home, TRIED_FILE), JSON.stringify({ what, at: new Date().toISOString() }), { mode: 0o600 });
+export const dropTry = (home: string): void => fs.rmSync(path.join(home, TRIED_FILE), { force: true });
+export function triedBefore(home: string): OwnJob["what"] | null {
   try {
-    db = new DatabaseSync(file, { readOnly: true });
-    return db.prepare("PRAGMA quick_check").get()?.quick_check === "ok";
-  } catch (error) {
-    const { errcode } = error as { errcode?: number };
-    return errcode === undefined || ![11, 26].includes(errcode & 0xff);
-  } finally {
-    db?.close();
+    const { what } = JSON.parse(fs.readFileSync(path.join(home, TRIED_FILE), "utf8")) as { what?: unknown };
+    return what === "own" || what === "back" ? what : null;
+  } catch {
+    return null;
   }
 }
 
 export async function runOwn(job: OwnJob, tell: (said: OwnSaid) => void): Promise<void> {
+  const tries = job.what === "own" || job.yes;
   try {
+    if (tries) noteTry(job.home, job.what);
     if (job.what === "own") {
       const { home, source, backup, gigradar, neverAsked } = job;
       // Asked first, so that a wrong file is said before a backup is made for nothing.
       gigradarEverAsked(source);
-      putTornCopiesAside(home);
       // The press is the owner calling Sosia solid.
       const made = await switchNow({ home, source, backup, solid: true, ...(neverAsked ? { neverAsked } : { gigradar: gigradar ?? "" }), stop: (stage) => tell({ stage }) });
       return tell({ own: { brokenBefore: made.brokenBefore.length } });
@@ -131,6 +108,8 @@ export async function runOwn(job: OwnJob, tell: (said: OwnSaid) => void): Promis
     tell(done ? { back: true } : { lost: namedSince(job.home, writtenSince) });
   } catch (error) {
     tell({ refused: refusalOf(error) });
+  } finally {
+    if (tries) dropTry(job.home);
   }
 }
 

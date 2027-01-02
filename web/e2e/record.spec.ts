@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { openWindow, still, test } from "./fixture.ts";
+import { openWindow, still, test, type Served } from "./fixture.ts";
 
 /** What a link must make the panel show. */
 type Sign = { link: string; kind: "fact" | "evidence" | "recording" | "turn"; text: string; held: string | null };
@@ -573,18 +573,31 @@ test("rt-82 AC 4: old addresses view=roles, view=employers and view=skills redir
   await expect(page).toHaveURL(/#\/record\?view=technologies$/);
 });
 
-test("rt-82 AC 5: 60 jobs show 50 first, Show more loads 60 and moves focus to row 51", async ({ page, serve }) => {
+/** 60 jobs in Record, and its button for the rest. */
+async function sixty(page: Page, served: Served): Promise<{ rows: Locator; showMore: Locator }> {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWindow(page, await serve("record-60"));
+  await openWindow(page, served);
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  const jobs = page.getByRole("table", { name: "Jobs" });
-  await expect(jobs.locator("tbody tr")).toHaveCount(50);
-  const showMore = page.getByRole("button", { name: "Show more" });
+  return { rows: page.getByRole("table", { name: "Jobs" }).locator("tbody tr"), showMore: page.getByRole("button", { name: "Show more" }) };
+}
+
+test("rt-82 AC 5: 60 jobs show 50 first, and Show more", async ({ page, serve }) => {
+  const { rows, showMore } = await sixty(page, await serve("record-60"));
+  await expect(rows).toHaveCount(50);
   await expect(showMore).toBeVisible();
+});
+
+test("rt-82 AC 5: Show more loads all 60", async ({ page, serve }) => {
+  const { rows, showMore } = await sixty(page, await serve("record-60"));
   await showMore.click();
-  await expect(jobs.locator("tbody tr")).toHaveCount(60);
-  await expect(jobs.locator("tbody tr").nth(50).getByRole("button")).toBeFocused();
+  await expect(rows).toHaveCount(60);
+});
+
+test("rt-82 AC 5: Show more moves the focus to row 51", async ({ page, serve }) => {
+  const { rows, showMore } = await sixty(page, await serve("record-60"));
+  await showMore.click();
+  await expect(rows.nth(50).getByRole("button")).toBeFocused();
 });
 
 test("rt-82 states: empty twin, nothing-found search, and load error with Try again", async ({ page, serve }) => {

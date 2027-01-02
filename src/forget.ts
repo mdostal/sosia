@@ -31,6 +31,7 @@ import { recordingHoldOf } from "./recording-hold.ts";
 import { factHidden, statesFor } from "./state.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
+import { dropCutOffSwitch, KEPT_TWIN } from "./switch-leftovers.ts";
 import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
 
 export { ForgottenError, forgottenIn, keepForgottenOut, recordingPrint };
@@ -217,12 +218,12 @@ const documentPrint = (text: string): string => writingPrint({ kind: "document",
 
 // ------------------------------------------------------------- the folder
 
-/** Every other twin-shaped file in the folder: the snapshots an upgrade or a restore leaves. */
+/** Every other twin-shaped file in the folder: the snapshots an upgrade, a restore or a switch leaves, and the twin kept on going back. */
 function snapshotsIn(home: string): string[] {
   const live = path.resolve(twinDbPath(home));
   return fs
     .readdirSync(home, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.startsWith("twin.db.before-"))
+    .filter((entry) => entry.isFile() && (entry.name.startsWith("twin.db.before-") || KEPT_TWIN.test(entry.name)))
     .map((entry) => path.join(home, entry.name))
     .filter((file) => path.resolve(file) !== live && isSqlite(file));
 }
@@ -485,6 +486,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       // Recheck under the mutation lock: a copy may have started after the upgrade.
       assertSoundIdle(home, "own");
       cleanupBackupLeftovers(home, { requireIdle: true });
+      dropCutOffSwitch(home);
       const { goes, work, kind, livePlan } = survey(home, link);
       assertSoundIdle(home, new Set(work.prints));
       cleanSoundScratch(home);

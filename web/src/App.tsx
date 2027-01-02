@@ -2,7 +2,7 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, getKey, onGoneBack, start, takeCodeFromAddress, type Page } from "./api.ts";
+import { ApiError, get, getKey, onGoneBack, start, takeCodeFromAddress, type Page, type Status } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
@@ -78,6 +78,28 @@ export function App() {
       .catch(() => undefined);
   }, [phase]);
 
+  // Who holds the records can change while another page is open: the switch and the way back (rt-87) go on without the
+  // page that started them, and another window may start them. Busy asks the server on every page, so it is told here.
+  const [holder, setHolder] = useState<Status["mode"] | null>(null);
+  const [follows, setFollows] = useState(0);
+  const held = useRef<{ mode: Status["mode"] | null; running: boolean }>({ mode: null, running: false });
+  const seenHolder = useCallback((mode: Status["mode"] | null, switching = false) => {
+    const was = held.current;
+    if (switching) return void (held.current = { ...was, running: true });
+    if (!mode) return;
+    held.current = { mode, running: false };
+    setHolder(mode);
+    // Also after one that changed nothing: a page opened while it ran could not read the twin.
+    if (was.running || (was.mode && was.mode !== mode)) setFollows((n) => n + 1);
+  }, []);
+  const settled = useCallback((mode: Status["mode"]) => {
+    // Settings saw it end itself, and no page that is open now shows what was before.
+    held.current = { mode, running: false };
+    setHolder(mode);
+  }, []);
+  // The focus that stood in the page is gone with it; one in the menu stays where it is.
+  useEffect(() => void (follows > 0 && follow(route) && (!document.activeElement || document.activeElement === document.body) && focusTitle()), [follows]);
+
   // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
   const [voice, setVoice] = useState(false);
   useEffect(() => {
@@ -108,7 +130,7 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [phase, goneBack, round, route.screen]);
+  }, [phase, goneBack, round, route.screen, follows]);
 
   const ended = useCallback(() => setPhase("ended"), []);
   const started = useCallback(() => {
@@ -117,6 +139,7 @@ export function App() {
   }, []);
   // The twin the window shows is another now (the made-up one looked at, or left): start over at Home.
   const changed = useCallback(() => {
+    held.current = { mode: null, running: false };
     if (location.hash.startsWith("#/")) location.hash = "#/";
     started();
   }, [started]);
@@ -145,9 +168,9 @@ export function App() {
   }
   return (
     <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
-      {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
+      {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} onHolder={seenHolder} />}
       {phase === "ready" && <Update />}
-      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />}
+      {phase === "ready" && <Screen key={follow(route) ? `${round}-${follows}` : round} route={route} holder={holder} onHolder={settled} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />}
       {(phase === "ended" || phase === "code_needed" || phase === "code_used") && (
         <>
           <h1>Your twin</h1>
@@ -176,7 +199,10 @@ function focusTitle(): void {
 
 const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "public" || route.screen === "neighbours" ? "settings" : route.screen);
 
-function Screen({ route, onSessionEnded, onChanged, onGoneBack: wentBack }: { route: Route; onSessionEnded: () => void; onChanged: () => void; onGoneBack: () => void }) {
+/** Read anew when the records changed hands. Talk may hold a question half written, and Settings follows by itself. */
+const follow = (route: Route): boolean => route.screen !== "talk" && route.screen !== "settings";
+
+function Screen({ route, holder, onHolder, onSessionEnded, onChanged, onGoneBack: wentBack }: { route: Route; holder: Status["mode"] | null; onHolder: (mode: Status["mode"]) => void; onSessionEnded: () => void; onChanged: () => void; onGoneBack: () => void }) {
   if (route.screen === "record") return <Record open={route.open} view={route.view} sort={route.sort} only={route.only} onSessionEnded={onSessionEnded} />;
   if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
@@ -184,7 +210,7 @@ function Screen({ route, onSessionEnded, onChanged, onGoneBack: wentBack }: { ro
   if (route.screen === "waiting") return <Waiting card={route.card ?? null} tab={route.tab ?? null} judge={route.judge ?? false} onSessionEnded={onSessionEnded} />;
   if (route.screen === "voice") return <HowYouSound onSessionEnded={onSessionEnded} />;
   if (route.screen === "timeline") return <Timeline at={route.at} open={route.open} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "settings") return <Settings section={route.section ?? null} group={route.group ?? null} onSessionEnded={onSessionEnded} onGoneBack={wentBack} />;
+  if (route.screen === "settings") return <Settings section={route.section ?? null} group={route.group ?? null} holder={holder} onHolder={onHolder} onSessionEnded={onSessionEnded} onGoneBack={wentBack} />;
   if (route.screen === "sides") return <Sides onSessionEnded={onSessionEnded} />;
   if (route.screen === "seen") return <WhoMaySee onSessionEnded={onSessionEnded} />;
   if (route.screen === "public") return <Public onSessionEnded={onSessionEnded} />;

@@ -51,6 +51,22 @@ for (const scenario of ["questions", "demo", "mirror", "auto-notice", "empty"] a
   });
 }
 
+test("three open questions keep Home short: one whole, the others a line each", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("questions"));
+  const asks = page.locator(".home-q");
+  await expect(asks.locator(".home-q-line")).toHaveCount(2);
+  await expect(asks.locator("section.qb:visible")).toHaveCount(1);
+  // Three whole ones were about 2600 px; what waits for a yes stands right under this block.
+  const height = () => asks.evaluate((e) => e.getBoundingClientRect().height);
+  expect(await height()).toBeLessThan(1000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await order(page))[1]).toBe("Your sources disagree");
+  expect(await height()).toBeLessThan(1000);
+  const steps = await page.getByRole("heading", { name: "First steps" }).evaluate((e) => e.getBoundingClientRect().top + scrollY);
+  expect(steps, "First steps on a phone").toBeLessThan(2 * 844);
+});
+
 test("a receipt and the focus stay when the window becomes narrow and wide again", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openWindow(page, await serve("questions"));

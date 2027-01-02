@@ -132,7 +132,7 @@ describe("home", () => {
     render(<Home onSessionEnded={() => {}} />);
     const steps = await screen.findByRole("list", { name: "First steps" });
     const items = within(steps).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual(["Done Add a file", "Done Say yes to a fact", "Choose who thinks with your twin", "Ask your twin something"]);
+    expect(items.map((li) => li.textContent)).toEqual(["Add a file, done", "Say yes to a fact, done", "Choose who thinks with your twin", "Ask your twin something"]);
     expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" }).getAttribute("href")).toBe("#/settings#who");
     expect(within(steps).getByRole("link", { name: "Ask your twin something" }).getAttribute("href")).toMatch(/^#\/talk\?ask=/);
     expect(screen.getByRole("region", { name: "First steps" }).textContent).toMatch(/2 of 4 done/);

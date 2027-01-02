@@ -643,6 +643,50 @@ svg [data-lit]:not(:focus-visible) {
   font-size: var(--text-sm);
 }
 
+.home-q-one {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.home-q-one[hidden] {
+  display: none;
+}
+
+.home-q-line {
+  margin: 0;
+  font: inherit;
+}
+
+.home-q-line + .home-q-one[hidden] + .home-q-line {
+  margin-top: calc(-1 * var(--space-4) - 1px);
+}
+
+.home-q-line button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--min-target);
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.home-q-line b {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
 .home-q-end {
   padding: var(--space-4) var(--space-6);
   border: 1.5px solid var(--edge);
@@ -701,6 +745,8 @@ main:has(> .home-two) {
 
 .home h2 {
   margin-top: 0;
+  font-size: var(--text-base);
+  line-height: 1.25;
 }
 
 /* Five cards about how you sound (vt-06, voice-cards/v2.html homecard). */
@@ -724,12 +770,29 @@ main:has(> .home-two) {
 }
 
 .first-steps {
-  margin: var(--space-3) 0 0;
-  padding-left: var(--space-6);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .first-steps li {
-  min-height: var(--min-target);
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+}
+
+.first-steps .mark-shape {
+  color: var(--done);
+}
+
+.first-steps .to-do {
+  width: 14px;
+  height: 14px;
+  margin-left: 1px;
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
 }
 
 .first-steps li a {
@@ -795,11 +858,30 @@ main a.count-card {
 .missing li {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-height: var(--min-target);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.miss-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--you-pale);
+  font-size: 15px;
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.miss-mark.held {
+  border: 1.5px dashed var(--soft);
+  border-radius: 4px;
+  background: none;
 }
 
 .missing + p {

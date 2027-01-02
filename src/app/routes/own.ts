@@ -14,7 +14,8 @@ import { BACKUPS_DIR } from "../../backup.ts";
 import { BusyError, lockHolder, withLock } from "../../lock.ts";
 import { switchState } from "../../switch.ts";
 import { AppError, fail, json, openForRequest, readJson, SAFETY_HEADERS } from "../http.ts";
-import { KEPT_COPY, type OwnJob, type OwnSaid } from "../own-run.ts";
+import { KEPT_COPY, dropCutOffSwitch } from "../../switch-leftovers.ts";
+import { dropTry, triedBefore, type OwnJob, type OwnSaid } from "../own-run.ts";
 import type { OwnAnswer, OwnLine, OwnRefused, OwnStep, OwnView } from "../../../web/src/api/own.ts";
 
 /** The checks in the order they pass. The window has its own list: web/src is not in the package, only its types are read here. */
@@ -41,8 +42,15 @@ const STEP_OF: Partial<Record<string, OwnStep>> = { imported: "import", checked:
 
 function view(home: string, here: boolean): OwnView {
   openForRequest(home).close();
-  const last = here ? refused.get(home) : undefined;
-  return { ...switchState(home), here, ...(last ? { refused: last } : {}) };
+  const state = switchState(home);
+  let last = here ? refused.get(home) : undefined;
+  const tried = here && !last && !running.has(home) && !lockHolder(home) ? triedBefore(home) : null;
+  if (tried) {
+    // The app or the computer stopped in the middle of it. One that came through all the same was not cut off.
+    if (state.mode === (tried === "own" ? "mirror" : "own")) last = { code: "cut_off", message: "", what: tried };
+    else dropTry(home);
+  }
+  return { ...state, here, ...(last ? { refused: last } : {}) };
 }
 const viewOrNull = (home: string): OwnView | null => {
   try {
@@ -85,26 +93,40 @@ async function held<T>(opts: OwnOptions, what: "own" | "back", work: (done: OwnS
       await again(changed);
     }
   } finally {
+    // The child is gone, also when it was killed: its end is told here, and is no cut.
+    dropTry(home);
     running.delete(home);
   }
 }
 
 const keptCopies = (home: string): string[] => fs.readdirSync(home).filter((name) => KEPT_COPY.test(name));
 
-/** A child that died has left its copy for the way back, whole or torn, and nothing points at it: the twin is still a copy. */
+/** A child that died has left its copy for the way back, half written or whole, and nothing points at it: the twin is still a copy. */
 function dropCopyOfTheDead(home: string, before: readonly string[]): void {
   try {
     withLock(home, "switch", () => {
       // Under the lock nobody else is switching; had somebody finished since, the twin would be their own.
       if (switchState(home).mode !== "mirror") return;
+      dropCutOffSwitch(home);
       for (const name of keptCopies(home)) if (!before.includes(name) && fs.lstatSync(path.join(home, name)).isFile()) fs.rmSync(path.join(home, name), { force: true });
     });
   } catch {
-    /* somebody else has the folder: the next run puts a torn copy aside */
+    /* somebody else has the folder: the next run clears up what is half made */
   }
 }
 
 const fromHome = (given: string): string => (/^~[\\/]/.test(given) ? path.join(os.homedir(), given.slice(2)) : given);
+/** What can be seen of the file without opening it. A pipe or a device would never come to an end. */
+function notAFile(file: string): OwnRefused | null {
+  let found: fs.Stats | undefined;
+  try {
+    found = fs.statSync(file, { throwIfNoEntry: false });
+  } catch {
+    /* no rights, a link in a circle, or no path at all */
+  }
+  if (!found) return { code: "no_file", message: "" };
+  return found.isFile() ? null : { code: "not_file", message: "" };
+}
 const real = (file: string): string => {
   try {
     return fs.realpathSync(file);
@@ -174,7 +196,8 @@ export async function ownRoute(req: IncomingMessage, res: ServerResponse, opts: 
         say({ step: one });
       }
     };
-    if (real(source).startsWith(real(home) + path.sep)) return { changed: false, value: { code: "own_twin", message: "" } };
+    const no = notAFile(source) ?? (real(source).startsWith(real(home) + path.sep) ? ({ code: "own_twin", message: "" } satisfies OwnRefused) : null);
+    if (no) return { changed: false, value: no };
     const folder = path.join(home, BACKUPS_DIR);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const backup = path.join(folder, `before-own-${new Date().toISOString().replace(/\.\d+Z$/, "Z").replaceAll(":", "-")}-${randomBytes(4).toString("hex")}.sosia`);

@@ -6,7 +6,7 @@ import type { OpenQuestionsReply } from "../api/card-questions.ts";
 import { HomeQuestions, readQuestions } from "../parts/AskedQuestions.tsx";
 import { AutoNotice } from "../parts/AutoNotice.tsx";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
-import { Mark } from "../parts/Marks.tsx";
+import { Mark, Shape } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { HomeReadingLine } from "../parts/ReadPapers.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -230,7 +230,7 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
       <ul className="missing" aria-label="What is missing">
         {toConfirm > 0 && (
           <li>
-            <Mark tone="ask" />
+            <Missing />
             <span>
               <strong>{toConfirm.toLocaleString("en")}</strong> {plural(toConfirm, "fact waits for your yes", "facts wait for your yes")}
             </span>
@@ -238,7 +238,7 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
         )}
         {suggested > 0 && (
           <li>
-            <Mark tone="ask" />
+            <Missing />
             <span>
               <strong>{suggested.toLocaleString("en")}</strong> {plural(suggested, "suggestion waits for your yes", "suggestions wait for your yes")}
             </span>
@@ -246,7 +246,7 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
         )}
         {noLevel > 0 && (
           <li>
-            <Mark tone="ask" />
+            <Missing />
             <span>
               <strong>{noLevel.toLocaleString("en")}</strong> {plural(noLevel, "skill has no level yet", "skills have no level yet")}
             </span>
@@ -254,7 +254,7 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
         )}
         {held > 0 && (
           <li>
-            <Mark tone="held" />
+            <Missing held />
             <span>
               <strong>{held.toLocaleString("en")}</strong> {plural(held, "piece is held: it stays out of every answer", "pieces are held: they stay out of every answer")}
             </span>
@@ -262,7 +262,7 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
         )}
         {hidden > 0 && (
           <li>
-            <Mark tone="held" />
+            <Missing held />
             <span>
               <strong>{hidden.toLocaleString("en")}</strong> {plural(hidden, "fact is not shown, because what it is known from is held.", "facts are not shown, because what they are known from is held.")}{" "}
               <a className="mo-link" href={recordHref({ view: "held" })}>
@@ -304,6 +304,16 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
     </>
   );
 }
+
+/** The round mark before what is missing: a question in a ring, or the empty dashed square of what is held. Its word is for who cannot see it. */
+const Missing = ({ held = false }: { held?: boolean }) => (
+  <>
+    <span className={`miss-mark${held ? " held" : ""}`} aria-hidden="true">
+      {held ? "" : "?"}
+    </span>
+    <span className="visually-hidden">{held ? "Held: " : "Not known yet: "}</span>
+  </>
+);
 
 /** One thing that waits: a suggestion or a fact. Its key is its link. */
 type Ask = { type: "suggestion"; row: WaitingRow } | { type: "fact"; fact: FactRow };
@@ -531,11 +541,16 @@ function FirstSteps({ twin }: { twin: Status }) {
       <ol className="first-steps" aria-label="First steps">
         {steps.map((step) =>
           step.done ? (
-            <li key={step.says}>
-              <Mark tone="ok" /> <span>{step.says}</span>
+            <li key={step.says} className="done">
+              <Shape tone="ok" />
+              <span>
+                {step.says}
+                <span className="visually-hidden">, done</span>
+              </span>
             </li>
           ) : (
             <li key={step.says}>
+              <span className="to-do" aria-hidden="true" />
               <a className="mo-link" href={step.href}>
                 {step.says}
               </a>

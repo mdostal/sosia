@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, backUp, get, restore, send } from "../../api.ts";
+import type { OwnView } from "../../api/own.ts";
 import { AutoSwitch } from "../../parts/AutoSwitch.tsx";
 import { OwnRecords } from "../../parts/OwnRecords.tsx";
 import { WayBack } from "../../parts/WayBack.tsx";
 
-export function YourRecords({ section, onSessionEnded, onGoneBack, onOwnChanged }: { section: string | null; onSessionEnded: () => void; onGoneBack: () => void; onOwnChanged: () => void }) {
+export function YourRecords({ section, onSessionEnded, onGoneBack, onOwnChanged, holder, onHolder }: { section: string | null; onSessionEnded: () => void; onGoneBack: () => void; onOwnChanged: () => void; holder: OwnView["mode"] | null; onHolder?: (mode: OwnView["mode"]) => void }) {
   // Another owner of the records is another twin for the parts beside it: they are read again.
   const [round, setRound] = useState(0);
   const changed = useCallback(() => {
@@ -16,8 +17,8 @@ export function YourRecords({ section, onSessionEnded, onGoneBack, onOwnChanged 
   return (
     <div className="set-cols">
       <div className="set-stack">
+        <OwnRecords holder={holder} onHolder={onHolder} onChanged={changed} onSessionEnded={onSessionEnded} />
         <AutoSwitch key={round} focusNow={section === "automatic" && round === 0} onSessionEnded={onSessionEnded} />
-        <OwnRecords onChanged={changed} onSessionEnded={onSessionEnded} />
       </div>
       <div className="set-stack" key={round}>
         <AutomaticBackups onSessionEnded={onSessionEnded} />

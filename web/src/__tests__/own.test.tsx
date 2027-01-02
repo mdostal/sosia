@@ -143,6 +143,34 @@ describe("while it runs, and after", () => {
   });
 });
 
+describe("left while it runs", () => {
+  it("its end is not told to the window as seen: the window follows by itself", async () => {
+    const line = stream();
+    let now: OwnView = COPY;
+    fakeServer({ "/api/backup/automatic": { body: automatic }, "/api/own": (_url, init) => (init.method === "POST" ? line.reply : { body: now }) });
+    const heard = vi.fn();
+    const shown = render(<Settings section="own-records" onHolder={heard} onSessionEnded={() => {}} />);
+    await fill();
+    await userEvent.click(button(W.go));
+    expect(heard.mock.calls).toEqual([["mirror"]]);
+    shown.unmount();
+    now = OWN;
+    await line.end();
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(heard.mock.calls).toEqual([["mirror"]]);
+  });
+
+  it("Settings on another group drops the banner when the window hears that it ended", async () => {
+    let now: OwnView = COPY;
+    fakeServer({ "/api/own": () => ({ body: now }), "/api/status": () => ({ body: { twin: { mode: now.mode } } }) });
+    const shown = render(<Settings section="light-and-dark" holder="mirror" onSessionEnded={() => {}} />);
+    await screen.findByText(W.bannerCopy);
+    now = OWN;
+    shown.rerender(<Settings section="light-and-dark" holder="own" onSessionEnded={() => {}} />);
+    await waitFor(() => expect(screen.queryByText(W.bannerCopy)).toBeNull());
+  });
+});
+
 describe("what stopped it", () => {
   it("names the check, what to do, and that nothing changed; the choices stay and it can be tried again", async () => {
     const run = stream();

@@ -53,7 +53,7 @@ function Refused({ stop }: { stop: Stop }) {
   );
 }
 
-export function OwnRecords({ onChanged, onSessionEnded }: { onChanged: () => void; onSessionEnded: () => void }) {
+export function OwnRecords({ holder, onHolder, onChanged, onSessionEnded }: { holder: OwnView["mode"] | null; onHolder?: (mode: OwnView["mode"]) => void; onChanged: () => void; onSessionEnded: () => void }) {
   const [view, setView] = useState<OwnView | null>(null);
   const [runs, setRuns] = useState<Runs | null>(null);
   const [stop, setStop] = useState<Stop | null>(null);
@@ -69,6 +69,11 @@ export function OwnRecords({ onChanged, onSessionEnded }: { onChanged: () => voi
   /** This window pressed: the focus goes along. Otherwise the page only tells. */
   const [mine, setMine] = useState(false);
   const working = useRef(false);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   const part = useRef<HTMLElement>(null);
   const focus = useRef<string | null>(null);
   const was = useRef<OwnView["mode"] | null>(null);
@@ -81,14 +86,17 @@ export function OwnRecords({ onChanged, onSessionEnded }: { onChanged: () => voi
   /** Takes what the server says now. Everybody else hears of it when the records changed hands. */
   const settle = useCallback(
     (now: OwnView) => {
+      // The owner left while it ran: the window above follows it, and must not take it for seen.
+      if (!here.current) return;
       setRuns(null);
       setLostTouch(false);
       setView(now);
       setBack("offer");
       if (was.current && was.current !== now.mode) onChanged();
       was.current = now.mode;
+      onHolder?.(now.mode);
     },
-    [onChanged],
+    [onChanged, onHolder],
   );
 
   const look = useCallback(async (): Promise<OwnAnswer | null> => {
@@ -112,6 +120,10 @@ export function OwnRecords({ onChanged, onSessionEnded }: { onChanged: () => voi
   }, [ended, settle]);
 
   useEffect(() => void look(), [look]);
+  // Somebody else made the change: the window heard of it first.
+  useEffect(() => {
+    if (holder && was.current && holder !== was.current && !working.current) void look();
+  }, [holder, look]);
 
   // A switch somebody else started, or one whose answer was lost: asked again until it ends.
   const following = (runs !== null || waits) && !mine;

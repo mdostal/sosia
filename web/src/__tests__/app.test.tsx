@@ -1,5 +1,5 @@
 // The window as a whole: the code from the address is traded for a key, once.
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +12,56 @@ afterEach(() => {
 });
 
 const twin = { "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [], next: null } } };
+
+describe("who holds the records changes while another page is open (rt-87)", () => {
+  afterEach(() => vi.useRealTimers());
+  const at = (mode: string) => ({ twin: { ...STATUS, mode } });
+  const SWITCHING = { twin: null, busy: { what: "switch", since: "2027-01-03T12:00:00.000Z" } };
+  const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const open = (hash: string, more = {}) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    sessionStorage.setItem("sosia-key", "k-1");
+    history.replaceState(null, "", `/${hash}`);
+    const now: { status: object } = { status: at("mirror") };
+    fakeServer({ ...twin, "/api/status": () => ({ body: now.status }), ...more });
+    render(<App />);
+    return now;
+  };
+
+  it.each([["own", "mirror"], ["mirror", "own"]])("Home follows from %s to %s without a reload", async (from, to) => {
+    const now = open("");
+    now.status = at(from);
+    await later(3100);
+    const copy = () => screen.queryByText("GigRadar owns this") !== null;
+    expect(copy()).toBe(from === "mirror");
+    now.status = SWITCHING;
+    await later(3100);
+    now.status = at(to);
+    await later(1100);
+    expect(copy()).toBe(to === "mirror");
+  });
+
+  it("a switch too short to be seen running is followed too, and the focus in the menu stays there", async () => {
+    const now = open("");
+    await later(3100);
+    expect(screen.getByText("GigRadar owns this")).toBeTruthy();
+    const menu = screen.getByRole("link", { name: /Home/ });
+    menu.focus();
+    now.status = at("own");
+    await later(3100);
+    expect(screen.queryByText("GigRadar owns this")).toBeNull();
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it("the focus that stood in the page goes to its title", async () => {
+    const now = open("");
+    await later(3100);
+    screen.getByRole("list", { name: "First steps" }).querySelector("a")!.focus();
+    now.status = at("own");
+    await later(3100);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+});
 
 describe("the window", () => {
   it("trades the code in the address for a key, keeps it for the tab and takes the code out of the address", async () => {

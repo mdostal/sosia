@@ -1420,6 +1420,8 @@ if (scenario === "record-60") {
   createTwin(twinDbPath(home), "own").close();
   const doc = addDocument(home, { name: "sixty-jobs.txt", text: "Sixty made-up workshop contracts." });
   const db = new DatabaseSync(twinDbPath(home));
+  // Some 500 small writes: waiting for the disk after each took over 20 s of the 30 a test has.
+  db.exec("PRAGMA synchronous = OFF");
   const at = { db, now: "2026-06-01T09:00:00.000Z" };
   for (let i = 1; i <= 60; i++) {
     const num = String(i).padStart(2, "0");
