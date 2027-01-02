@@ -1,5 +1,7 @@
 import { CHECKED_SOURCES } from "./recordings.ts";
-import { certificateNameKey } from "./certificates.ts";
+import { certificateNameKey, paperOf, versionIn } from "./certificates.ts";
+import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
+import { documentHeld } from "./paper-held.ts";
 import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact, sameSuggestionIdentity } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
 // owner's eyes only. Never offered through src/mcp.ts or to a model. All of
@@ -73,6 +75,18 @@ export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
   certificate?: { issuer: string | null; credentialId: string | null };
+  /** A certificate's version, read from its name by src/certificates.ts (rt-104); null when the name has none. */
+  version?: string | null;
+  /** Who gave a certificate; null when not on file. */
+  issuer?: string | null;
+  /** The certificate itself, when a free paper of it is on file (paperOf, rt-71a): opened at its line. */
+  paper?: Place | null;
+  /** A paper of the certificate itself is on file but held: neither its name nor its words are said. */
+  paperHeld?: boolean;
+  /** No paper, and the owner typed it: it rests on their own word. */
+  ownWord?: boolean;
+  /** The versions the sources disagree on, when conflictsOf asks "which one?" about this certificate. */
+  versions?: string[];
   link: string;
   kind: CareerNodeKind;
   name: string;
@@ -741,6 +755,42 @@ export function listFacts(
   /** The pieces a row counts or names: none of them is also counted as waiting. */
   const has = new Map<number, number[]>();
   const unsaid = levelsNotConfirmed(db, nodeOf.keys());
+  // A certificate's version, giver and paper (rt-104). Only the rows of this page are asked.
+  const certIds = new Set(pageSlice.filter((row) => row.kind === "certification").map((row) => Number(row.id)));
+  const versionAsks = certIds.size
+    ? conflictsForEmployerFacts(db, [], certIds, { holds: source, evHolds: holds, aside, nameOf: sourceNames(db), sourceKey: keyOf, states, shows })
+    : new Map<number, never>();
+  const nameOfSource = certIds.size ? sourceNames(db) : () => null;
+  const ownerSaid = db.prepare("SELECT id, source, source_kind, stance FROM career_evidence WHERE target = ?");
+  const certificateOf = (id: number, name: string, issuer: string | null): Pick<FactRow, "version" | "issuer" | "paper" | "paperHeld" | "ownWord" | "versions"> => {
+    const found = paperOf(db, id);
+    const docId = typeof found === "string" && found !== "held" ? Number(found.slice("sosia:document/".length)) : null;
+    const paperHeld = found === "held" || (docId !== null && documentHeld(db, docId) !== null);
+    let paper: Place | null = null;
+    if (docId !== null && !paperHeld) {
+      const paperLink = found as string;
+      const line = (db
+        .prepare("SELECT id, source, passage FROM career_evidence WHERE target = ? AND (source = ? OR source LIKE ?) AND (stance IS NULL OR stance <> 'denies') ORDER BY id")
+        .all(`node:${id}`, paperLink, `${paperLink}#%`) as Array<{ id: number; source: string; passage: string }>)
+        .find((ev) => !aside.has(Number(ev.id)));
+      const link = line?.source ?? paperLink;
+      paper = { link, name: nameOfSource(link), passage: line?.passage ?? "" };
+    }
+    const free = (ownerSaid.all(`node:${id}`) as Array<{ id: number; source: string; source_kind: string; stance: string | null }>).filter(
+      (ev) => !aside.has(Number(ev.id)) && ev.stance !== "denies" && holds({ id: Number(ev.id), source: ev.source }) === null,
+    );
+    const asked = versionAsks.get(id);
+    const versions = asked?.kind === "version" ? asked.choices.map((c) => versionIn(c.label)) : [];
+    return {
+      version: versionIn(name),
+      issuer,
+      paper,
+      paperHeld,
+      ownWord: paper === null && !paperHeld && free.some((ev) => ev.source_kind === "owner"),
+      ...(versions.length > 1 && versions.every((v) => v !== null) ? { versions: (versions as string[]).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) } : {}),
+    };
+  };
+
   const built: FactRow[] = pageSlice.map((row) => {
     const id = Number(row.id);
     const stands = standing.get(id);
@@ -882,6 +932,7 @@ export function listFacts(
       end: node?.end ?? "unknown",
       datesRead: node?.datesRead ?? false,
       ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
+      ...(row.kind === "certification" ? certificateOf(id, row.name, typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null) : {}),
       certificates: (certificates.get(id) ?? []).map((c) => (heldTargets.has(`node:${c.link.slice("sosia:fact/".length)}`) ? { ...c, datesHeld: true } : c)),
       employers: employerEntries.map((entry) => entry.name),
       employerStates: employerEntries.map((entry) => entry.state),

@@ -19,7 +19,10 @@ import { opened, type OpenedLine } from "../opened.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
-import { addDocument, sayNoToFact, sayYesToFact, suggest } from "../record.ts";
+import { accept, addDocument, addText, listSuggestions, sayNoToFact, sayYesToFact, suggest, suggestFromLines, write } from "../record.ts";
+import { answerQuestion, conflictsOf } from "../card-questions.ts";
+import { careerCards } from "../career-cards.ts";
+import { certificateKey } from "../certificates.ts";
 import { prove, status } from "../twin.ts";
 
 let dir: string;
@@ -1029,5 +1032,107 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
     } finally {
       r.close();
     }
+  });
+});
+
+describe("certificates in Record (rt-104)", () => {
+  const OWNER = "Juno Perrin";
+  const NOW = "2026-07-01T10:00:00.000Z";
+  let home: string;
+  beforeEach(() => {
+    home = path.join(dir, "certs");
+    createTwin(twinDbPath(home), "own").close();
+    write(home, (db) => setMeta(db, "owner_names", JSON.stringify([OWNER])));
+  });
+
+  function cert(name: string, opts: { issuer?: string; evidence?: Array<{ source: string; sourceKind?: "document" | "owner"; passage?: string }> } = {}): number {
+    return write(home, (db) => {
+      const node = upsertCareerNode(
+        { kind: "certification", name, identityKey: certificateKey({ name, ...(opts.issuer ? { issuer: opts.issuer } : {}) }), attributes: opts.issuer ? { issuer: opts.issuer } : {}, confirmationState: "owner_confirmed" },
+        { db, now: NOW },
+      );
+      for (const ev of opts.evidence ?? []) addCareerEvidence({ nodeId: node.id }, { sourceKind: ev.sourceKind ?? "document", source: ev.source, passage: ev.passage ?? name }, { db, now: NOW });
+      return node.id;
+    });
+  }
+  const rows = () => {
+    const db = openTwin(home);
+    try {
+      return listFacts(db, { kind: "certification", limit: 100 }).items;
+    } finally {
+      db.close();
+    }
+  };
+  const rowOf = (name: string) => rows().find((row) => row.name === name)!;
+
+  it("reads the version from the name, and says none when the name has none", () => {
+    cert("Orderbase Administrator 4", { issuer: "Orderbase" });
+    cert("Orderbase Basics", { issuer: "Orderbase" });
+    cert("Ledgerline Level 2", { issuer: "Ledgerline" });
+    expect(rowOf("Orderbase Administrator 4")).toMatchObject({ version: "4", issuer: "Orderbase" });
+    expect(rowOf("Orderbase Basics")).toMatchObject({ version: null, issuer: "Orderbase" });
+    // "Level 2" is part of the name, not a version.
+    expect(rowOf("Ledgerline Level 2").version).toBeNull();
+  });
+
+  it("has no paper when only a resume names the certificate", () => {
+    const resume = addText(home, { name: "juno-resume.pdf", text: `${OWNER}\nLedgerline Reconciler, Ledgerline\nThistledown Safety` });
+    cert("Ledgerline Reconciler", { issuer: "Ledgerline", evidence: [{ source: `sosia:document/${resume.id}#line=2`, passage: "Ledgerline Reconciler, Ledgerline" }] });
+    expect(rowOf("Ledgerline Reconciler")).toMatchObject({ paper: null, paperHeld: false, ownWord: false, sources: 1 });
+  });
+
+  it("gives the uploaded certificate as the paper, at its line", () => {
+    const paper = addText(home, { name: "ledgerline-reconciler.pdf", text: `Ledgerline\nCertificate of Completion\nAwarded to ${OWNER}\nLedgerline Reconciler` });
+    cert("Ledgerline Reconciler", { issuer: "Ledgerline", evidence: [{ source: `sosia:document/${paper.id}#line=4`, passage: "Ledgerline Reconciler" }] });
+    expect(rowOf("Ledgerline Reconciler")).toMatchObject({
+      paper: { link: `sosia:document/${paper.id}#line=4`, name: "ledgerline-reconciler.pdf, line 4", passage: "Ledgerline Reconciler" },
+      paperHeld: false,
+      ownWord: false,
+    });
+  });
+
+  it("says a held paper is held, and neither its name nor its words", () => {
+    const paper = addText(home, { name: "ledgerline-private.pdf", text: `Ledgerline\nAwarded to ${OWNER}\nLedgerline Reconciler\nSeal 7731` });
+    cert("Ledgerline Reconciler", { issuer: "Ledgerline", evidence: [{ source: `sosia:document/${paper.id}`, passage: "Seal 7731" }] });
+    holdPaper(home, paper.id);
+    const row = rowOf("Ledgerline Reconciler");
+    expect(row).toMatchObject({ paper: null, paperHeld: true, ownWord: false });
+    expect(JSON.stringify(row)).not.toContain("ledgerline-private");
+    expect(JSON.stringify(row)).not.toContain("Seal 7731");
+    expect(JSON.stringify(row)).not.toContain(`sosia:document/${paper.id}`);
+  });
+
+  it("says a certificate the owner typed rests on their own word", () => {
+    cert("Thistledown Safety", { issuer: "Thistledown", evidence: [{ source: "sosia:owner/2b7e1c", sourceKind: "owner", passage: "Thistledown Safety" }] });
+    expect(rowOf("Thistledown Safety")).toMatchObject({ paper: null, paperHeld: false, ownWord: true });
+  });
+
+  it("asks which version when sources say 4 and 5, and carries the chosen one in the name after the answer", () => {
+    const older = addText(home, { name: "older.txt", text: "Orderbase Administrator 4 from Orderbase" });
+    const newer = addText(home, { name: "newer.txt", text: "Orderbase Administrator 5 from Orderbase" });
+    suggestFromLines(home, { document: older.id, from: 1, change: { do: "fact", kind: "certification", name: "Orderbase Administrator 4", issuer: "Orderbase" } }, { now: NOW });
+    const waitingNow = () => {
+      const db = openTwin(home);
+      try {
+        return listSuggestions(db, "waiting");
+      } finally {
+        db.close();
+      }
+    };
+    accept(home, [waitingNow()[0]!.id], { now: NOW });
+    suggestFromLines(home, { document: newer.id, from: 1, change: { do: "fact", kind: "certification", name: "Orderbase Administrator 5", issuer: "Orderbase" } }, { now: NOW });
+
+    expect(rowOf("Orderbase Administrator 4")).toMatchObject({ version: "4", versions: ["4", "5"] });
+
+    const db = openTwin(home);
+    const line = careerCards(db, { limit: 50 }).cards.flatMap((card) => card.lines).find((l) => l.kind === "certification")!;
+    const question = conflictsOf(db, line).find((q) => q.kind === "version")!;
+    db.close();
+    const five = question.choices.find((c) => c.label === "Orderbase Administrator 5")!;
+    answerQuestion(home, { print: line.key, question: question.question, choice: five.choice }, { now: NOW });
+
+    const after = rowOf("Orderbase Administrator 5");
+    expect(after.version).toBe("5");
+    expect(after.versions).toBeUndefined();
   });
 });
