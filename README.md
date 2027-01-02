@@ -4,13 +4,14 @@ A digital twin that can prove what it says. Ask it about a person and every answ
 
 ## See it in one minute
 
-Needs Node 24 or newer and git. This makes a twin of a made-up person in a folder of its own and asks it one thing:
+Needs Node 24 or newer. This makes a twin of a made-up person in a folder of its own and asks it one thing:
 
 ```sh
-git clone https://github.com/mdostal/sosia.git && cd sosia && npm ci
-node src/cli.ts demo --home /tmp/sosia-demo
-node src/cli.ts prove Terraform --home /tmp/sosia-demo
+npx @mdostal/sosia demo --home /tmp/sosia-demo
+npx @mdostal/sosia prove Terraform --home /tmp/sosia-demo
 ```
+
+From a checkout (`git clone https://github.com/mdostal/sosia.git && cd sosia && npm ci`), write `node src/cli.ts` in place of `npx @mdostal/sosia`.
 
 The real answer, shortened: `fresh`, `certificates`, `mentions`, `held`, and each source's `origin`, `counts` and `setAside` fields are left out:
 
@@ -30,15 +31,15 @@ The real answer, shortened: `fresh`, `certificates`, `mentions`, `held`, and eac
 }
 ```
 
-A Terraform file in a repository says yes; the person's own words say a friend wrote it. Sosia does not pick one: it answers **disputed** and links both. `node src/cli.ts open sosia:evidence/11 --home /tmp/sosia-demo` opens the second source. Try `find "jig planner"` or `status` the same way.
+A Terraform file in a repository says yes; the person's own words say a friend wrote it. Sosia does not pick one: it answers **disputed** and links both. `npx @mdostal/sosia open sosia:evidence/11 --home /tmp/sosia-demo` opens the second source. Try `find "jig planner"` or `status` the same way.
 
 ## Give it to Claude Code or Codex
 
 `sosia mcp` is an MCP server on standard input and output. Point your agent at the demo twin:
 
 ```sh
-claude mcp add sosia -- node "$PWD/src/cli.ts" mcp --home /tmp/sosia-demo
-codex mcp add sosia -- node "$PWD/src/cli.ts" mcp --home /tmp/sosia-demo
+claude mcp add sosia -- npx -y @mdostal/sosia mcp --home /tmp/sosia-demo
+codex mcp add sosia -- npx -y @mdostal/sosia mcp --home /tmp/sosia-demo
 ```
 
 Then ask it "can Marlo do Terraform?": it reads the twin through `twin_find`, `twin_open`, `twin_prove` and `twin_status`, and cites the `sosia:` links. For your own twin, leave out `--home` and pass `-e SOSIA_HOME=/path/to/your/twin` (Claude Code) or `--env SOSIA_HOME=/path/to/your/twin` (Codex). Other programs get a token of their own: see [Neighbours](#neighbours).
@@ -369,7 +370,7 @@ With updates on, a packaged desktop app checks when it opens and every five minu
 
 ## Open source
 
-MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole? Please report it privately, as [SECURITY.md](SECURITY.md) says. The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
+Built by [Mathew Dostal](https://tools.mdostal.com). MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole? Please report it privately, as [SECURITY.md](SECURITY.md) says. The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
 
 ## Colours
 

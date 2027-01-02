@@ -25,6 +25,7 @@ import { ModelError, type ModelClient } from "./client.ts";
 import type { ModelSetting } from "./config.ts";
 import type { ForModel, Passage } from "./for-model.ts";
 import { ownerToken } from "../neighbours.ts";
+import { OWN_EXT } from "../package-root.ts";
 
 /** How the claude command is started: the program and any words before ours. */
 export interface ClaudeCommand {
@@ -112,7 +113,7 @@ export function promptOf(said: readonly Said[]): string {
 }
 
 /** Where the twin's door is started from: this copy of Sosia's own command line. */
-const SOSIA_CLI = path.join(import.meta.dirname, "..", "cli.ts");
+const SOSIA_CLI = path.join(import.meta.dirname, "..", `cli${OWN_EXT}`);
 
 /** Commands still running, so none outlives Sosia. */
 const running = new Set<ChildProcess>();

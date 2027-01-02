@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { LOCK_FILE, withLock } from "../lock.ts";
+import { PACKAGE_ROOT } from "../package-root.ts";
 
 export const PRODUCT = "mdostal/sosia";
 export const SCHEMA = "pantheon.release/v1";
@@ -165,7 +166,7 @@ export async function look(options: { installed: string; on: boolean; key: KeyOb
 
 /** The version of this copy of Sosia. */
 export function installedVersion(): string {
-  return (JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
+  return (JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")) as { version: string }).version;
 }
 
 // The owner's switch. It lives beside the twin, not in it: a mirror twin is never written to.

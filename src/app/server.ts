@@ -19,7 +19,6 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -113,10 +112,11 @@ import { passesRoute } from "./routes/passes.ts";
 import { readingRoute } from "./routes/reading.ts";
 import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
+import { PACKAGE_ROOT } from "../package-root.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
-export const WINDOW_FILES = fileURLToPath(new URL("../../web/dist/", import.meta.url));
+export const WINDOW_FILES = path.join(PACKAGE_ROOT, "web", "dist") + path.sep;
 
 export { SAFETY_HEADERS };
 export type { ErrorCode };
@@ -2310,7 +2310,7 @@ export interface AppServer {
 
 function packageVersion(): string | null {
   try {
-    const pkg = JSON.parse(fs.readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8")) as { version?: unknown };
+    const pkg = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")) as { version?: unknown };
     return typeof pkg.version === "string" ? pkg.version : null;
   } catch {
     return null;
