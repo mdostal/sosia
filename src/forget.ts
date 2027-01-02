@@ -266,11 +266,16 @@ interface Work {
   /** Kept files to delete, by their path in the folder (`files/<name>`). */
   files: string[];
   links: string[];
+  /** Links of things that go and may come back from a paper that stays, or as the owner types them: the owner's marks on them wait for that. */
+  wait?: ReadonlySet<string>;
   chats: string[];
   /** Interviews whose answers leave the training set. */
   interviews: string[];
   writingPrints: string[];
 }
+
+/** The links whose marks go. */
+const marksThatGo = (work: Work): string[] => work.links.filter((link) => !work.wait?.has(link));
 
 /** Applies the same work to every file inside one backup. True when the backup held any of it. */
 function scrubBackup(home: string, file: string, work: Work, at: string): boolean {
@@ -326,7 +331,7 @@ function scrubCopy(file: string, name: string, work: Work, at: string): boolean 
   if (name === "choices.db") {
     const db = new DatabaseSync(file);
     try {
-      return dropChoicesFor(db, work.links) > 0;
+      return dropChoicesFor(db, marksThatGo(work)) > 0;
     } finally {
       db.close();
     }
@@ -528,7 +533,8 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         }
         const waited = waiting();
         scrubTwinFile(twinFile, work.prints, livePlan);
-        if (waited.size) { const still = waiting(); work.links.push(...[...waited].filter((link) => !still.has(link))); }
+        work.wait = waiting();
+        work.links.push(...[...waited].filter((link) => !work.wait!.has(link)));
         notifyReadingForgot(home);
         for (const file of work.files) fs.rmSync(path.join(home, file), { force: true });
       }
@@ -538,7 +544,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       if (fs.existsSync(choicesPath(home))) {
         const choices = openChoices(home);
         try {
-          dropChoicesFor(choices, work.links);
+          dropChoicesFor(choices, marksThatGo(work));
           choices.exec("PRAGMA secure_delete = ON; VACUUM");
         } finally {
           choices.close();

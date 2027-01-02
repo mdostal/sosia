@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
+import { evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
 import { activeJoinedSources } from "./joined.ts";
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
 import { ownerNames, sourceHolds } from "./recording-hold.ts";
@@ -350,13 +350,28 @@ function namesAndIsNoList(text: string, certWordList: readonly string[]): boolea
   return true;
 }
 
+/** The title of a certificate, as in "Ember Hall Certificate" or "Certificate of Completion": a short line, and no sentence. */
+const TITLE = /^(?=.*\bcertificat(?:e|ion)\b)(?:[\p{L}\p{N}&'’-]+\s+){0,6}[\p{L}\p{N}&'’-]+$/iu;
+
+/** Whether a text reads as a certificate, and not as a page that tells of one: it is made out to somebody, has the title, or has the names on lines of their own. */
+function readsAsCertificate(text: string, certWordList: readonly string[], ownerLists: readonly (readonly string[])[]): boolean {
+  if (text.search(RECIPIENT_CUE) >= 0) return true;
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.some((line) => TITLE.test(line))) return true;
+  const alone = (words: readonly string[], line: readonly string[]): boolean => words.length === line.length && containsTokens(line, words);
+  return lines.some((line) => alone(certWordList, certTokens(line))) && (!ownerLists.length || lines.some((line) => ownerLists.some((owner) => alone(owner, foldedTokens(line)))));
+}
+
 /**
  * Of a held paper, where the giver or the owner's name is not known: whether it can be the certificate itself. Nothing
- * may be asked about it then, so "not on file" is said only when it cannot be.
+ * may be asked about it then, so "not on file" is said only when it cannot be: when it lacks the one of the two that is
+ * known, or only tells of the certificate.
  */
 function canBePaperOf(text: string, certificate: CertificateIdentity, owners: readonly string[]): boolean {
-  const ownerLists = owners.map(foldedTokens).filter((tokens) => tokens.length > 0);
-  return !recipientContradictsOwner(text, ownerLists) && namesAndIsNoList(text, certTokens(certificate.name));
+  const ownerLists = owners.map(foldedTokens).filter((tokens) => tokens.length > 0), words = foldedTokens(text), name = certTokens(certificate.name), giver = foldedTokens(certificate.issuer ?? "");
+  if (ownerLists.length && !ownerLists.some((owner) => containsTokens(words, owner))) return false;
+  if (giver.length && !containsTokens(words, giver)) return false;
+  return !recipientContradictsOwner(text, ownerLists) && namesAndIsNoList(text, name) && readsAsCertificate(text, name, ownerLists);
 }
 
 function parseAttr(raw: string): Record<string, unknown> {
@@ -524,7 +539,8 @@ export function paperOf(db: DatabaseSync, factId: number): string | "held" | nul
     const isHeld = holds(link) !== null || evRows.every((r) => evHolds(r) !== null);
     if (!identities.some((one) => isPaperOf({ text: doc.text, readAsCertificate: false }, one, owners) || (isHeld && unsure && canBePaperOf(doc.text, one, owners)))) continue;
     if (isHeld) {
-      foundHeld = true;
+      // What only a source that is gone holds back is held by nobody.
+      if (holds(link) !== null || evRows.some((r) => heldOnRecord(evHolds, r))) foundHeld = true;
       continue;
     }
     return link;

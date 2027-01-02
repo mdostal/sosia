@@ -7,9 +7,10 @@
 // What lets something out never goes along: public, a yes to cross into another side, a yes to name a client.
 import type { DatabaseSync } from "node:sqlite";
 
-import { attachChoices, pieceSeen, pieceSide, setPieceSeen, setPieceSide, type Seen } from "./choices.ts";
+import { attachChoices, dropChoicesFor, pieceSeen, pieceSide, setPieceSeen, setPieceSide, type Seen } from "./choices.ts";
 import { seenOf } from "./for-others.ts";
-import { type GonePiece, idsIn, type PieceAt, piecePrint, piecesIn } from "./gone-pieces.ts";
+import { type GonePiece, goneYeses, idsIn, keepGoneYes, paperIn, type PieceAt, piecePrint, piecesIn } from "./gone-pieces.ts";
+import { careerNodeKey } from "./graph/index.ts";
 import { lifeOf, LIFE_MARKS, type LifeMark } from "./graph/life.ts";
 import { type Change, type SuggestionRow } from "./record.ts";
 import { factPrint, infoOf } from "./sides.ts";
@@ -102,7 +103,8 @@ export function dropCarried(db: DatabaseSync, carried: readonly Carried[] | unde
 
 // ---- what goes and comes back (rt-86) ----
 //
-// A line of a pass that is undone or judged wrong takes its fact off file, and the owner's marks stay in choices.db
+// A line of a pass that is undone or judged wrong takes its fact off file, as does a yes that is taken back (`GoneYes`
+// keeps for it what `added` keeps for a line), and the owner's marks stay in choices.db
 // under the number the fact had. When the same thing comes back, by an undo, by "take it in again" or by the owner's yes
 // to a paper of it, it gets that number back, so every mark is its own again and no more of it is seen than the owner
 // chose. So does each piece of its evidence (`sameEvidence`): one sentence often says several things, and a choice about
@@ -117,10 +119,13 @@ const goneMarks = (db: DatabaseSync, of: "fact" | "evidence"): GoneMark[] =>
      WHERE m.link GLOB ? AND NOT EXISTS (SELECT 1 FROM ${of === "fact" ? "career_nodes" : "career_evidence"} p WHERE p.id = CAST(substr(m.link, ?) AS INTEGER)) ORDER BY 1 DESC`,
   ).all(`sosia:${of}/`.length + 1, `sosia:${of}/[0-9]*`, `sosia:${of}/`.length + 1) as unknown as GoneMark[];
 const hasLines = (db: DatabaseSync): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get());
-/** What the suggestions of the lines said that were on this fact. */
+/** What the suggestions of the lines said that were on this fact, and those whose yes to it was taken back. */
 const saidOf = (db: DatabaseSync, fact: number): Array<{ id: number; change: Change }> =>
-  (db.prepare("SELECT DISTINCT s.id, s.what FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id JOIN suggestions s ON s.id = l.suggestion_id WHERE a.target = ? ORDER BY s.id").all(`node:${fact}`) as Array<{ id: number; what: string }>)
+  (db.prepare(`SELECT s.id, s.what FROM suggestions s WHERE s.id IN (SELECT value FROM json_each(?)${hasLines(db) ? " UNION SELECT l.suggestion_id FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id WHERE a.target = ?" : ""}) ORDER BY s.id`)
+    .all(JSON.stringify(goneYeses(db).filter((yes) => yes.fact === fact).map((yes) => yes.suggestion)), ...(hasLines(db) ? [`node:${fact}`] : [])) as Array<{ id: number; what: string }>)
     .map(({ id, what }) => ({ id: Number(id), change: JSON.parse(what) as Change }));
+/** The name of a thing the owner typed, as a print: with its employer, since two jobs can have one title. */
+const typedPrint = (change: Change): string => factPrint(change.kind, careerNodeKey(change.kind, change.name), "employer" in change && change.employer ? careerNodeKey("employer", change.employer) : null);
 
 /** Whether a job or project of this line is at this employer, by the same spelling. */
 const namesEmployer = (db: DatabaseSync, line: number, name: string): boolean =>
@@ -138,12 +143,13 @@ export function sameNumber(db: DatabaseSync, made: number, change: Change, sugge
   const there = db.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
   const gone = goneMarks(db, "fact"), pieces = piecesThatWait(db).flatMap(({ line, piece }) => { const fact = Number(/^node:(\d+)$/.exec(piece.on)?.[1] ?? 0); return fact && !there.get(fact) ? [{ id: fact, line, at: piece.at }] : []; });
   if (!gone.length && !pieces.length) return made;
-  const lines = hasLines(db) ? [...new Set([...gone, ...pieces].map((mark) => mark.id))].map((id) => ({ id, said: saidOf(db, id).filter((one) => one.change.do !== "tie" && one.change.kind === change.kind) })) : [];
+  const waits = [...new Set([...gone, ...pieces].map((mark) => mark.id))], lines = waits.map((id) => ({ id, said: saidOf(db, id).filter((one) => one.change.do !== "tie" && one.change.kind === change.kind) }));
   const was =
     lines.find(({ said }) => said.some((one) => suggestions.includes(one.id)))?.id ??
     lines.find(({ said }) => said.some((one) => saysTheSame(one.change, change, facts)))?.id ??
+    goneYeses(db).find((yes) => yes.typed !== undefined && waits.includes(yes.fact!) && yes.typed === typedPrint(change))?.fact ??
     // An employer that only its jobs named has no line of its own, and one name is one employer.
-    (change.kind === "employer" ? (gone.find((mark) => mark.print === factPrint("employer", change.name, null)) ?? pieces.find((one) => one.at === "employer" && namesEmployer(db, one.line, change.name)))?.id : undefined);
+    (change.kind === "employer" ? (gone.find((mark) => mark.print === factPrint("employer", change.name, null)) ?? pieces.find((one) => one.at === "employer" && one.line !== undefined && namesEmployer(db, one.line, change.name)))?.id : undefined);
   return was === undefined ? made : take(was);
 }
 
@@ -159,6 +165,17 @@ const both = (one: GonePiece | undefined, other: GonePiece): GonePiece => {
 };
 
 /**
+ * The print a piece is known by. Each time the owner types a thing it gets a source of its own, and the line that says they
+ * said yes has the day in it: neither makes it another piece.
+ */
+function printOfPiece(db: DatabaseSync, source: string, passage: string): string {
+  const said = /^sosia:suggestion\/(\d+)$/.exec(source);
+  if (source.startsWith("sosia:owner/")) return piecePrint("sosia:owner", passage);
+  if (!said) return piecePrint(source, passage);
+  const typed = (db.prepare("SELECT from_source AS source FROM suggestions WHERE id = ?").get(Number(said[1])) as { source: string } | undefined)?.source.startsWith("sosia:owner/");
+  return piecePrint(typed ? "sosia:owner" : source, "sosia:suggestion");
+}
+/**
  * Before pieces go: how each stands. Call the answer once they are gone: it gives those that went. A copy that stays,
  * on a link that says the same words, is then a piece of its own, and keeps to the choices of the one it was a copy of.
  */
@@ -169,7 +186,8 @@ function beforeTheyGo(db: DatabaseSync, at: ReadonlyMap<number, PieceAt>): () =>
     const words = row.get(id) as { target: string; source: string; passage: string } | undefined;
     if (!words) return [];
     const of = copied ? originalIn(db, id) : undefined, copies = (copiesOf?.all(id) as Array<{ id: number }> | undefined)?.map((one) => Number(one.id)) ?? [];
-    return [{ id, at: where, on: words.target, print: piecePrint(words.source, words.passage), ...(of === undefined ? { alone: true as const } : { of: Number(of) }), ...(copies.length ? { copies } : {}) }];
+    const paper = paperIn(words.source);
+    return [{ id, at: where, on: words.target, print: printOfPiece(db, words.source, words.passage), ...(paper ? { paper } : {}), ...(of === undefined ? { alone: true as const } : { of: Number(of) }), ...(copies.length ? { copies } : {}) }];
   });
   return () => pieces.filter((one) => !there.get(one.id)).map(({ copies, ...one }) => {
     const left = copies?.filter((id) => there.get(id)) ?? [];
@@ -206,43 +224,66 @@ function merged(pieces: readonly GonePiece[]): GonePiece[] {
 
 /**
  * Before the owner's yes is taken back: the same for the pieces that go with it. Call the answer once they are gone. A
- * line that remembers such a piece then knows how it stood last.
+ * line that remembers such a piece then knows how it stood last. What the owner said of the fact, or of a piece of it, is
+ * kept with the suggestion that gave it (`GoneYes`).
  */
-export function piecesOfYes(db: DatabaseSync, suggestion: number, undo: Elsewhere & { nodeId?: number; added?: number[]; edge?: { id: number; added: number[] } }): () => void {
-  const at = new Map<number, PieceAt>();
+export function piecesOfYes(db: DatabaseSync, suggestion: number, undo: Elsewhere & { nodeId?: number; added?: number[]; edge?: { id: number; added: number[] }; change?: Change }): () => void {
+  const at = new Map<number, PieceAt>(), by = new Map<number, number>();
   const on = db.prepare("SELECT id FROM career_evidence WHERE target = ?"), from = (target: string, where: PieceAt): void => { for (const { id } of on.all(target) as Array<{ id: number }>) at.set(Number(id), where); };
   if (undo.edge) from(`edge:${undo.edge.id}`, "own");
   if (undo.nodeId !== undefined) {
-    for (const { id } of db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(undo.nodeId, undo.nodeId) as Array<{ id: number }>) from(`edge:${id}`, "own");
+    // A tie on a fact that goes is taken back with it, and waits by itself.
+    const ties = db.prepare("SELECT id, json_extract(undo, '$.edge.added') AS added FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.edge.id') = ?");
+    for (const { id } of db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(undo.nodeId, undo.nodeId) as Array<{ id: number }>) {
+      from(`edge:${id}`, "own");
+      for (const tie of ties.all(id) as Array<{ id: number; added: string | null }>) for (const piece of JSON.parse(tie.added ?? "[]") as number[]) by.set(piece, Number(tie.id));
+    }
     from(`node:${undo.nodeId}`, "own");
   }
   addElsewhere(at, undo);
-  const after = beforeTheyGo(db, at);
+  const after = beforeTheyGo(db, at), fact = undo.nodeId !== undefined && db.prepare("SELECT 1 FROM career_nodes WHERE id = ?").get(undo.nodeId) ? undo.nodeId : undefined;
+  const typed = (db.prepare("SELECT from_source AS source FROM suggestions WHERE id = ?").get(suggestion) as { source: string } | undefined)?.source.startsWith("sosia:owner/") && undo.change ? typedPrint(undo.change) : undefined;
   return () => {
-    const keep = db.prepare("UPDATE auto_accepts SET added = ? WHERE id = ?");
-    for (const one of after()) for (const line of linesThatRemember(db, one.on, [suggestion])) {
+    const keep = db.prepare("UPDATE auto_accepts SET added = ? WHERE id = ?"), went = after();
+    for (const one of went) for (const line of linesThatRemember(db, one.on, [suggestion])) {
+      if (line.id === undefined) continue;
       const pieces = piecesIn(line.added), known = pieces.find((piece) => piece.id === one.id);
       if (known) keep.run(JSON.stringify([...idsIn(line.added), ...merged([...pieces, { ...one, at: known.at }])]), line.id);
+    }
+    if (!attachChoices(db)) return;
+    const marked = new Set(goneMarks(db, "evidence").map((mark) => mark.id)), pieces = went.filter((one) => [one.id, one.of, ...(one.copies ?? [])].some((id) => id !== undefined && marked.has(id)));
+    // Also while another yes keeps the fact: that one's paper can go first.
+    const ofFact = fact !== undefined && (pieces.some((one) => one.on === `node:${fact}`) || MARKS.some((table) => db.prepare(`SELECT 1 FROM choices.${table} WHERE link = ?`).get(linkOf(fact)) !== undefined));
+    const known = new Map(goneYeses(db).map((yes) => [yes.suggestion, yes]));
+    // The number of what they typed can be given to another suggestion.
+    const mine = typed ? -undo.nodeId! : suggestion;
+    for (const id of new Set([...(ofFact ? [mine] : []), ...pieces.map((one) => by.get(one.id) ?? mine)])) {
+      const was = known.get(id), own = id === mine;
+      keepGoneYes(db, { suggestion: id, ...(own && ofFact ? { fact } : was?.fact === undefined ? {} : { fact: was.fact }), ...(own && typed ? { typed } : {}), pieces: merged([...(was?.pieces ?? []), ...pieces.filter((one) => (by.get(one.id) ?? mine) === id)]) });
     }
   };
 }
 
 const isEmployer = (db: DatabaseSync, target: string): boolean => target.startsWith("node:") && Boolean(db.prepare("SELECT 1 FROM career_nodes WHERE id = ? AND kind = 'employer'").get(Number(target.slice("node:".length))));
 /** The pieces that are out and have marks of the owner, each with the line that remembers it. */
-function piecesThatWait(db: DatabaseSync): Array<{ line: number; piece: GonePiece }> {
-  const ids = hasLines(db) && attachChoices(db) ? new Set(goneMarks(db, "evidence").map((mark) => mark.id)) : new Set<number>();
+function piecesThatWait(db: DatabaseSync): Array<{ line?: number; piece: GonePiece }> {
+  const ids = attachChoices(db) ? new Set(goneMarks(db, "evidence").map((mark) => mark.id)) : new Set<number>();
   if (!ids.size) return [];
-  return (db.prepare(`SELECT DISTINCT a.id, a.added FROM auto_accepts a, json_each(?) p WHERE instr(a.added, '{"id":' || p.value || ',') ORDER BY a.id DESC`).all(JSON.stringify([...ids])) as unknown as Remembers[])
-    .flatMap((line) => piecesIn(line.added).filter((piece) => ids.has(piece.id)).map((piece) => ({ line: Number(line.id), piece })));
+  const ofYeses = goneYeses(db).flatMap((yes) => yes.pieces.filter((piece) => ids.has(piece.id)).map((piece) => ({ piece })));
+  return !hasLines(db) ? ofYeses : [...ofYeses, ...(db.prepare(`SELECT DISTINCT a.id, a.added FROM auto_accepts a, json_each(?) p WHERE instr(a.added, '{"id":' || p.value || ',') ORDER BY a.id DESC`).all(JSON.stringify([...ids])) as unknown as Remembers[])
+    .flatMap((line) => piecesIn(line.added).filter((piece) => ids.has(piece.id)).map((piece) => ({ line: Number(line.id), piece })))];
 }
 
-interface Remembers { id: number; added: string }
-/** The lines about this thing, or made from these suggestions, that remember a piece. The last one first. */
-const linesThatRemember = (db: DatabaseSync, target: string, suggestions: readonly number[]): Remembers[] =>
-  !hasLines(db) ? [] : db.prepare(
+/** A line of the log, or a yes that was taken back: that has no `id` here. */
+interface Remembers { id?: number; added: string }
+/** The yeses and the lines about this thing, or made from these suggestions, that remember a piece. The last one first. */
+const linesThatRemember = (db: DatabaseSync, target: string, suggestions: readonly number[]): Remembers[] => [
+  ...goneYeses(db).filter((yes) => suggestions.includes(yes.suggestion) || yes.pieces.some((one) => one.on === target)).map((yes) => ({ added: JSON.stringify(yes.pieces) })),
+  ...(!hasLines(db) ? [] : db.prepare(
     `SELECT a.id, a.added FROM auto_accepts a
      WHERE instr(a.added, '{') AND a.id IN (SELECT accept_id FROM auto_accept_suggestions WHERE suggestion_id IN (SELECT value FROM json_each(?)) UNION SELECT id FROM auto_accepts WHERE target = ?) ORDER BY a.id DESC`,
-  ).all(JSON.stringify(suggestions), target) as unknown as Remembers[];
+  ).all(JSON.stringify(suggestions), target) as unknown as Remembers[]),
+];
 
 /**
  * The one answer to "which piece is this, and what did the owner last say of it", for a piece of evidence that was just
@@ -253,7 +294,7 @@ const linesThatRemember = (db: DatabaseSync, target: string, suggestions: readon
  */
 export function sameEvidence(db: DatabaseSync, made: number, at: PieceAt, suggestions: readonly number[], original?: number | "words"): number {
   const piece = db.prepare("SELECT target, source, passage FROM career_evidence WHERE id = ?").get(made) as { target: string; source: string; passage: string };
-  const print = piecePrint(piece.source, piece.passage), there = db.prepare("SELECT 1 FROM career_evidence WHERE id = ?"), copied = hasCopies(db);
+  const print = printOfPiece(db, piece.source, piece.passage), there = db.prepare("SELECT 1 FROM career_evidence WHERE id = ?"), copied = hasCopies(db);
   const ofLines = linesThatRemember(db, piece.target, suggestions).flatMap((line) => piecesIn(line.added)).filter((one) => one.print === print && (one.at === at || one.on === piece.target));
   // A paper of a job says its employer too, and no line about the employer need know that paper.
   const known = !ofLines.length && isEmployer(db, piece.target) ? piecesThatWait(db).map(({ piece: one }) => one).filter((one) => one.print === print && one.on === piece.target) : ofLines;
@@ -315,15 +356,24 @@ function oneChoice(db: DatabaseSync, copy: number, original: number, alone: bool
 /** The links of what went and can still come back with the owner's marks, since a paper that said it is still here. Forgetting asks before and after: what is no longer among them goes. */
 export function marksThatWait(db: DatabaseSync): Set<string> {
   const found = new Set<string>();
-  if (!attachChoices(db) || !hasLines(db)) return found;
+  if (!attachChoices(db)) return found;
+  const yeses = goneYeses(db), typed = new Set(yeses.filter((yes) => yes.typed !== undefined).map((yes) => yes.fact));
   const facts = goneMarks(db, "fact"), evidence = goneMarks(db, "evidence");
   const prints = new Set<string>();
   if (facts.length) for (const row of db.prepare("SELECT * FROM suggestions").iterate() as Iterable<unknown> as Iterable<SuggestionRow>) {
     const change = JSON.parse(row.what) as Change;
     for (const name of [change.kind === "employer" ? change.name : null, "employer" in change ? change.employer : null, change.do === "tie" ? (change.to.kind === "employer" ? change.to.name : change.to.employer) : null]) if (name) prints.add(factPrint("employer", name.trim(), null));
   }
-  for (const mark of facts) if (prints.has(mark.print) || saidOf(db, mark.id).length) found.add(mark.link);
-  const pieces = new Set(evidence.length ? (db.prepare("SELECT added FROM auto_accepts WHERE instr(added, '{')").all() as Array<{ added: string }>).flatMap((line) => piecesIn(line.added).map((one) => one.id)) : []);
+  for (const mark of facts) if (prints.has(mark.print) || typed.has(mark.id) || saidOf(db, mark.id).length) found.add(mark.link);
+  const pieces = new Set(yeses.flatMap((yes) => yes.pieces.map((one) => one.id)));
+  if (evidence.length && hasLines(db)) for (const line of db.prepare("SELECT added FROM auto_accepts WHERE instr(added, '{')").all() as Array<{ added: string }>) for (const one of piecesIn(line.added)) pieces.add(one.id);
   for (const mark of evidence) if (pieces.has(mark.id)) found.add(mark.link);
   return found;
+}
+
+/** Whether any source of this twin was ever forgotten. */
+export const everForgotten = (db: DatabaseSync): boolean => attachChoices(db) && db.prepare("SELECT 1 FROM choices.forgotten LIMIT 1").get() !== undefined;
+/** When a thing goes for good, inside a write: the owner's marks on it go too, unless something that stays still gives it. */
+export function dropMarks(db: DatabaseSync, link: string): void {
+  if (attachChoices(db) && !marksThatWait(db).has(link)) dropChoicesFor(db, [link]);
 }

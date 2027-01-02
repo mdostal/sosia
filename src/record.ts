@@ -23,7 +23,7 @@ import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { sweepGiven } from "./forget-given.ts";
 import { anyFill, settleFills } from "./join-held.ts";
 import { saidSince } from "./join-fill.ts";
-import { carriedLife, carryMarks, dropCarried, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
+import { carriedLife, carryMarks, dropCarried, everForgotten, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
@@ -46,6 +46,7 @@ import { endsNamed } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
+import { yesWent } from "./yes-went.ts";
 import { keepWhatOwnerSaw, watchOwnerSaw } from "./certificate-shown.ts";
 import { followHolds } from "./writing-holds.ts";
 
@@ -1105,6 +1106,8 @@ interface Undo {
   /** The fact's row before the yes; null when the yes made it. */
   node?: Row | null;
   yes?: Row | null;
+  /** What had put it on file before this yes was forgotten since (yes-went.ts): the fact goes with it. `node` still tells what stood there. */
+  nothing?: true;
   /** A yes to a tie: the edge it made or updated, and the evidence it added or marked. */
   edge?: EdgeUndo;
   /** The evidence the yes added: all a take-back removes. */
@@ -1393,6 +1396,7 @@ export function acceptTie(
       },
       { db, now },
     );
+    if (!had.has(ownerEvidence.id)) ownerEvidence.id = sameEvidence(db, ownerEvidence.id, "own", [row.id]);
     if (program && !had.has(ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
   }
 
@@ -1686,6 +1690,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   }
   keepWhatOwnerSaw(db, node.id, row.id, ownerHad);
   const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change, leaves)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
+  if (!evidenceBefore.some((e) => Number(e.id) === ownerEvidence.id)) ownerEvidence.id = sameEvidence(db, ownerEvidence.id, "own", [row.id]);
   if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
     .run(node.id, now, tier);
@@ -1731,7 +1736,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const carried = carryMarks(db, beside, [...(before ? [] : [node.id]), ...(madeEmployer && createdEmployer ? [madeEmployer.id] : [])], now);
   // `change` is filled up from the record: what stood there is not the owner's word, and goes when its own source is forgotten (join-held.ts).
   const filed = (["summary", "from", "to", "issuer", "credentialId"] as const).filter((field) => { const value = (change as Partial<CertificateFact>)[field]; return value && !ownerHad.some((had) => had[field] === value); });
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, ...(filed.length ? { filed } : {}), certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(apart.length ? { apart } : {}), ...(carried.length ? { carried } : {}) };
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, ...(filed.length || (change.kind === "certification" && before) ? { filed } : {}), certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(apart.length ? { apart } : {}), ...(carried.length ? { carried } : {}) };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   clearUndone(db, row, change, kept, identities);
   return { id: row.id, link: `sosia:fact/${node.id}` };
@@ -2092,7 +2097,9 @@ export function takeBackRatedYesIn(db: DatabaseSync, rated: RatedYes): void {
   if (ends ? joinTouchingEdge(joins, id, 0, ends) !== null : joins.some((join) => join.keepId === id || join.dropId === id)) {
     throw new DecisionError("decided", "It was joined with another fact since. Undo that join first");
   }
-  const carries = !rated.beside && now.state === "owner_confirmed" && (edge || (db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(id) as { said_at: string } | undefined)?.said_at === rated.said);
+  // A later yes that went with its paper left its time there, but nothing else says yes any more then.
+  const last = (): boolean => db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id <> ? AND (source_kind = 'owner' OR owner_confirmed = 1)").get(rated.target, rated.evidence) === undefined;
+  const carries = !rated.beside && now.state === "owner_confirmed" && (edge || last() || (db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(id) as { said_at: string } | undefined)?.said_at === rated.said);
   if (!rated.beside && db.prepare(`SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '${edge ? "$.edge.id" : "$.nodeId"}') = ? AND json_extract(undo, '$.seq') >= ? LIMIT 1`).get(id, rated.seq)) {
     throw new DecisionError("decided", "You said yes to it again since. Take that yes back first");
   }
@@ -2314,6 +2321,7 @@ function takeBackYes(db: DatabaseSync, id: number): void {
     const undo = JSON.parse(row.undo) as Undo;
     if (row.accepted_by === "auto" && !undo.edge) throw new DecisionError("decided", "That was taken in automatically. Undo it in the log of automatic acceptances");
     if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
+    if (undo.nothing) undo.node = undo.yes = null;
     const press = `tb_${randomBytes(8).toString("hex")}`;
     const undoneAt = new Date().toISOString();
     if (undo.edge) {
@@ -2341,6 +2349,12 @@ function takeBackYes(db: DatabaseSync, id: number): void {
     }
     const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, nodeId, undo.seq) as { id: number } | undefined;
     if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
+
+    // A yes before this one can have gone with its paper since, in a twin from before forgetting settled that (yes-went.ts).
+    const went = undo.node?.confirmation_state === "owner_confirmed" && undo.yes && undo.added && !undo.facet ? yesWent(db, nodeId, () => everForgotten(db), undo.added, undo.marked) : null;
+    if (went) undo.yes = null;
+    if (went === "nothing") undo.node = null;
+    else if (went) undo.node!.confirmation_state = "inferred";
 
     // When this fact goes with the take-back (undo.node === null), first take back every accepted tie on it, newest seq first (D35).
     if (!undo.node && !undo.facet) {
