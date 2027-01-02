@@ -590,6 +590,8 @@ export function Page({
 
   // Focus heading on page follow/ready, or restore focus to the link left by on Back.
   const focusedForKey = useRef<string | null>(null);
+  /** Where the focus stood when this link began to open: if it is elsewhere once it is open, the owner put it there. */
+  const focusAtStart = useRef<{ link: string | null | undefined; at: Element | null }>({ link: undefined, at: null });
   useEffect(() => {
     if (!isOpenedMode || focusByParent) return;
     const key = `${activeFactLink ?? ""}|${pageState}|${focusLink ?? ""}`;
@@ -598,6 +600,11 @@ export function Page({
     const navigated = focusedForKey.current !== null;
     prevPageState.current = pageState;
     focusedForKey.current = key;
+    const now = document.activeElement;
+    const start = focusAtStart.current;
+    // While it opens there is no link yet.
+    if ((start.link === null || start.link === activeFactLink) && now && now !== document.body && now !== start.at && now !== localHeadingRef.current) return;
+    focusAtStart.current = { link: activeFactLink, at: now };
     if (!navigated && !transitionedToReady && !focusLink) return;
 
     if (pageState === "ready" && focusLink && rootRef.current) {

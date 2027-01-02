@@ -135,6 +135,30 @@ test("search finds by words, and nothing found never says no", async ({ page, se
   await expect(source(page).getByRole("alert")).toHaveText(/not on file.*does not mean no/i);
 });
 
+test("a page that is still opening does not take the focus out of the search box", async ({ page, serve }) => {
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=technologies");
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route("**/api/opened/*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("table", { name: "Technologies" }).locator("tbody").getByRole("button").first().click();
+  const article = page.locator("main article").first();
+  await expect(article).toBeVisible();
+  const box = page.getByRole("searchbox", { name: "Search the twin" });
+  await box.fill("Larkspur");
+  await expect(box).toBeFocused();
+  letGo();
+  await expect(article.locator(".pg-cols, .pg-wait").first()).toBeVisible();
+  await expect(article.locator(".pg-wait")).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("list", { name: "Found" })).toContainText("Larkspur");
+});
+
 test("in a mirror, an opened record says GigRadar owns it", async ({ page, serve }) => {
   await openWindow(page, await serve("mirror"));
   await ready(page);
