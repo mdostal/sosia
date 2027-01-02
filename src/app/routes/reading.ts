@@ -63,6 +63,10 @@ export function modelInfoFor(setting: ModelSetting | null): ReadingModelInfo | n
   if (setting.provider === "claude") {
     return { who: "your Claude", here: false, provider: setting.provider, model: setting.model };
   }
+  // Ollama passes a model whose name ends in "cloud" on to its own servers, so nothing may say that it stays here.
+  if (setting.provider === "ollama" && /[:-]cloud$/i.test(setting.model)) {
+    return { who: "Ollama's cloud", here: false, provider: setting.provider, model: setting.model };
+  }
   if (setting.provider === "ollama") {
     return { who: "the model on this computer", here: true, provider: setting.provider, model: setting.model };
   }

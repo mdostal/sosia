@@ -2,6 +2,7 @@
 // Follows Design Brief C (.pHive/design/career-reading/brief.md) and Design Brief I (career-hold).
 // Never starts reading on its own; never leaks held paper names (the Held tab uses PaperHoldStore).
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -31,6 +32,11 @@ import {
   READ_LEAVE_NOTE,
   READ_LOAD_FAILED,
   READ_MIRROR_BODY,
+  READ_NOTHING_ASKS,
+  READ_WHERE,
+  readLimitSays,
+  readModelSays,
+  readWhere,
   READ_MIRROR_HEAD,
   READ_RESTARTED_NOTE,
   READ_SHUT_NOTE,
@@ -354,7 +360,7 @@ export function ReadPapers({
       cooldownRef.current = 0;
       const msg = error instanceof ApiError && error.code !== "internal" ? error.message : READ_START_FAILED;
       setActionError({ action: "start", message: msg });
-      announce("alert", `${msg} Nothing was sent, and nothing was changed.`);
+      announce("alert", `${msg} ${READ_WHERE[readWhere(currentView?.model ?? null)].notStarted}`);
     } finally {
       setBusyAction(null);
     }
@@ -533,8 +539,8 @@ export function ReadPapers({
           </h3>
           <p>
             {loaded.message !== READ_LOAD_FAILED
-              ? `${loaded.message} Nothing was sent. Nothing was changed.`
-              : "Nothing was sent. Nothing was changed."}
+              ? `${loaded.message} Nothing was changed.`
+              : "Nothing was changed."}
           </p>
           <div className="do1">
             <button type="button" className="btn rp-btn-go mo-press" onClick={() => void fetchReading()}>
@@ -729,17 +735,14 @@ function ReadingCard({
         ? READ_TIME_AFTER_FIVE
         : null;
 
-  const modelSentence = view.model
-    ? view.model.here
-      ? `Nothing is sent off this computer. Sosia reads them with ${view.model.who}.`
-      : `Each paper goes to ${view.model.who}. What is found waits for your yes.`
-    : null;
+  const where = READ_WHERE[readWhere(view.model)];
+  const modelSentence = readModelSays(view.model, !view.receipt.passesOpen);
 
   const renderCountsLinks = () => (
     <ul className="ways-of">
       {view.left > 0 && (
         <li>
-          <span>{readPlural(view.left, "paper")} will be sent.</span>
+          <span>{where.goes(view.left)}</span>
           <button
             type="button"
             className="lk"
@@ -751,7 +754,7 @@ function ReadingCard({
       )}
       {heldCount > 0 && (
         <li>
-          <span>{readPlural(heldCount, "paper is", "papers are")} held — not sent.</span>
+          <span>{where.held(heldCount)}</span>
           <button
             type="button"
             className="lk"
@@ -763,7 +766,7 @@ function ReadingCard({
       )}
       {view.close > 0 && (
         <li>
-          <span>{readPlural(view.close, "close version")} — skipped.</span>
+          <span>{readPlural(view.close, "close version")}, skipped.</span>
           <button
             type="button"
             className="lk"
@@ -776,27 +779,36 @@ function ReadingCard({
     </ul>
   );
 
-  const renderReceipt = () => (
-    <>
-      <div className="receipt">
-        {view.receipt.passesOpen && view.receipt.takenIn !== null && (
-          <a href={waitingAutoHref()}>
-            <b>{view.receipt.takenIn.toLocaleString("en")}</b>{" "}
-            <span>{view.receipt.takenIn === 1 ? "line taken in automatically" : "lines taken in automatically"}</span>
-          </a>
+  // A zero is no news: it is left out. With no question the card says that nothing asks for the owner.
+  const renderReceipt = () => {
+    const { passesOpen, takenIn, questions, oneSource } = view.receipt;
+    const taken = passesOpen ? (takenIn ?? 0) : 0;
+    return (
+      <>
+        {taken + questions + oneSource > 0 && (
+          <div className="receipt">
+            {taken > 0 && (
+              <a href={waitingAutoHref()}>
+                <b>{taken.toLocaleString("en")}</b> <span>{taken === 1 ? "line taken in automatically" : "lines taken in automatically"}</span>
+              </a>
+            )}
+            {questions > 0 && (
+              <a href="#/waiting">
+                <b>{questions.toLocaleString("en")}</b> <span>{questions === 1 ? "open question waiting for you" : "open questions waiting for you"}</span>
+              </a>
+            )}
+            {oneSource > 0 && (
+              <a href={recordHref({ view: "facts", sort: "proof" })}>
+                <b>{oneSource.toLocaleString("en")}</b> <span>{oneSource === 1 ? "fact with one source so far" : "facts with one source so far"}</span>
+              </a>
+            )}
+          </div>
         )}
-        <a href="#/waiting">
-          <b>{view.receipt.questions.toLocaleString("en")}</b>{" "}
-          <span>{view.receipt.questions === 1 ? "open question waiting for you" : "open questions waiting for you"}</span>
-        </a>
-        <a href={recordHref({ view: "facts", sort: "proof" })}>
-          <b>{view.receipt.oneSource.toLocaleString("en")}</b>{" "}
-          <span>{view.receipt.oneSource === 1 ? "fact with one source so far" : "facts with one source so far"}</span>
-        </a>
-      </div>
-      {!view.receipt.passesOpen && <p className="soft sm">{READ_SHUT_NOTE}</p>}
-    </>
-  );
+        {questions === 0 && <p>{READ_NOTHING_ASKS}</p>}
+        {!passesOpen && <p className="soft sm">{READ_SHUT_NOTE}</p>}
+      </>
+    );
+  };
 
   const renderProgress = () => (
     <progress className="gone" max={all} value={done} aria-labelledby="read-now" />
@@ -809,7 +821,7 @@ function ReadingCard({
     const fallback = isStart ? READ_START_FAILED : READ_STOP_FAILED;
     const extra = actionError.message !== fallback ? `${actionError.message} ` : "";
     const kept = isStart
-      ? "Nothing was sent, and nothing was changed."
+      ? where.notStarted
       : "It is still reading. Nothing was changed.";
     return (
       <div className="nosave mo-appear" role="alert">
@@ -1017,7 +1029,7 @@ function ReadingCard({
           <h3 id="read-now" ref={headingRef} tabIndex={-1}>
             <Shape tone="ask" /> Waiting for {view.model?.who ?? "your model"}
           </h3>
-          <p>{view.stopped ?? "Your plan's limit was reached. What was found is kept; Sosia will try again later or when you press Go on."}</p>
+          <p>{readLimitSays(view.model)}</p>
           {view.nextRetryAt && <p className="soft sm">Next try around {readClockTime(view.nextRetryAt)}.</p>}
           {renderProgress()}
           <div className="do1">
@@ -1161,7 +1173,7 @@ function ReadingCard({
       {kind === "nothing" && (
         <>
           <h3 id="read-now" ref={headingRef} tabIndex={-1}>
-            Nothing to send
+            {where.nothing}
           </h3>
           <p>
             {heldCount > 0 && view.close > 0
@@ -1468,7 +1480,7 @@ function PaperListBody({
                   <small>{SOURCE_KIND_LABELS[item.kind]}</small>
                 </b>
                 <PaperHoldStatusCell hold={hold} now={now} loud={loud}>
-                  <span className="soft sm">{item.read ? "Read" : "Will be sent"}</span>
+                  <span className="soft sm">{item.read ? "Read" : READ_WHERE[readWhere(view.model)].row}</span>
                 </PaperHoldStatusCell>
                 <span className="do">
                   {!mirror && id !== null && (
@@ -1779,29 +1791,26 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
   if ((kind === "done" || kind === "done-failed") && view.read > 0) {
     const sig = receiptKey(view);
     if (dismissedSig === sig) return null;
+    const { passesOpen, takenIn, questions, oneSource } = view.receipt;
+    // A zero is no news: it is left out, as on Add.
+    const news = [
+      passesOpen && takenIn ? <a href={waitingAutoHref()}>{readPlural(takenIn, "line")} taken in</a> : null,
+      questions ? <a href="#/waiting">{readPlural(questions, "open question")}</a> : null,
+      oneSource ? <a href={recordHref({ view: "facts", sort: "proof" })}>{readPlural(oneSource, "fact")} with one source</a> : null,
+      kind === "done-failed" ? <a href={href}>{readPlural(view.failed.length, "paper")} could not be read</a> : null,
+    ].filter((one) => one !== null);
     return (
       <div className={`athome${kind === "done-failed" ? " needs" : ""}`} role="region" aria-label="Reading finished">
         <p>
-          Finished reading your papers:{" "}
-          {view.receipt.passesOpen && view.receipt.takenIn !== null && (
-            <>
-              <a href={waitingAutoHref()}>
-                {readPlural(view.receipt.takenIn, "line")} taken in
-              </a>
-              {" · "}
-            </>
-          )}
-          <a href="#/waiting">{readPlural(view.receipt.questions, "open question")}</a>
-          {" · "}
-          <a href={recordHref({ view: "facts", sort: "proof" })}>
-            {readPlural(view.receipt.oneSource, "fact")} with one source
-          </a>
-          {kind === "done-failed" && (
-            <>
-              {" · "}
-              <a href={href}>{readPlural(view.failed.length, "paper")} could not be read</a>
-            </>
-          )}
+          Finished reading your papers
+          {news.length === 0
+            ? `. ${READ_NOTHING_ASKS}`
+            : news.map((one, i) => (
+                <Fragment key={i}>
+                  {i === 0 ? ": " : " · "}
+                  {one}
+                </Fragment>
+              ))}
         </p>
         <button
           type="button"
