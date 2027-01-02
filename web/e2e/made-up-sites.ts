@@ -41,6 +41,11 @@ export function madeUpSites(): { pageRequest: PageRequest; pageLookup: PageLooku
     const path = pathname.slice(1);
     const at = (times.get(href) ?? 0) + 1;
     times.set(href, at);
+    // Fails late: time to close the part and open it again.
+    if (host === "late.example") {
+      await new Promise((done) => setTimeout(done, 2000));
+      throw new Error("no answer");
+    }
     // Never answers: the looking goes on until it is stopped.
     if (host === "slow.example") return new Promise<Response>(() => {});
     if (host === "away.example") return leadsTo("https://robins-shop.example/");
@@ -54,6 +59,13 @@ export function madeUpSites(): { pageRequest: PageRequest; pageLookup: PageLooku
       return html(path ? `Workshop diary, ${path.replace("-", " ")}` : "Home", `<p>Diary ${path}.</p>`);
     }
     if (pathname === "/sitemap.xml") return sitemap(host, PAGES.map(([p]) => p));
+    // dies.example: a page that never comes while pages are taken, for a server that is stopped then.
+    if (host === "dies.example" && path === "proofing" && at >= 2) return new Promise<Response>(() => {});
+    // gone.example: "teaching" fails when taken, and its Try again never answers.
+    if (host === "gone.example" && path === "teaching") {
+      if (at === 2) return new Response("", { status: 500 });
+      if (at >= 3) return new Promise<Response>(() => {});
+    }
     // fail.example answers the listing, then fails when a page is taken: once for "teaching".
     if (host === "fail.example") {
       if (path === "teaching" && at === 2) return new Response("", { status: 500 });

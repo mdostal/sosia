@@ -1840,7 +1840,7 @@ if (scenario === "desktop") {
   });
 }
 const server = await startServer({ ...sites, desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
-process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}) })}\n`);
+process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}), ...(sites ? { pid: process.pid, folders: [home, demoParent] } : {}) })}\n`);
 
 const stop = async () => {
   await server.close();

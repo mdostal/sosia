@@ -16,7 +16,7 @@ import type { Hold } from "../api/papers.ts";
 import type { ReadingPaperItem, ReadingStateAnswer, ReadingView } from "../api/reading.ts";
 import { addOpenHref, addReadHref, recordHref, waitingAutoHref } from "../route.ts";
 import { Shape } from "./Marks.tsx";
-import { resetSiteJob, siteLine, useSiteJob, WebsitePages } from "./WebsitePages.tsx";
+import { closeSiteJob, siteHasNews, siteLine, siteTakeSays, useSiteJob, WebsitePages } from "./WebsitePages.tsx";
 import { docIdOf, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, type PaperHoldStore } from "./PaperHold.tsx";
 import {
   HOLD_BACK,
@@ -236,10 +236,13 @@ export function ReadPapers({
         setLoaded({ state: "unavailable" });
         return null;
       }
-      setLoaded({
-        state: "failed",
-        message: error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED,
-      });
+      // What stands on the page about the website's pages is not lost to a refresh that fails.
+      const keep = siteHasNews();
+      setLoaded((prev) =>
+        keep && prev.state === "ready"
+          ? prev
+          : { state: "failed", message: error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED },
+      );
       return null;
     }
   }, [ended]);
@@ -419,20 +422,30 @@ export function ReadPapers({
     }, 0);
   };
 
-  // The taking may end while the part is closed, or after the screen was left and opened again:
-  // what is on file is asked for again, once for each result.
-  const sawTaken = useRef<string | null>(null);
+  // The job goes on while the part is closed, and after the screen was left and opened again.
+  // What is on file is asked for once for each result of a take, and a failure is said when closed.
+  const sawResult = useRef<string | null>(null);
+  const sawJob = useRef(site);
   useEffect(() => {
-    if (site.state !== "done") {
-      sawTaken.current = null;
-      return;
+    const result =
+      site.state === "done"
+        ? `${site.list} ${site.taken} ${site.same} ${Boolean(site.trouble?.unknown)}`
+        : site.state === "list" && site.trouble?.unknown
+          ? `${site.list} unknown`
+          : null;
+    if (result !== sawResult.current) {
+      // A Try again under way has nothing new to say yet.
+      if (!(site.state === "done" && site.retrying)) sawResult.current = result;
+      if (result !== null) {
+        // The other lists are asked again only when the server answers: a stopped one would
+        // fill the screen with "nothing was changed".
+        void fetchReading().then((view) => view && onChanged());
+      }
     }
-    const result = `${site.list} ${site.taken} ${site.same}`;
-    if (sawTaken.current === result) return;
-    sawTaken.current = result;
-    void fetchReading();
-    onChanged();
-    if (!siteOpen) announce("status", siteLine(site));
+    if (sawJob.current === site) return;
+    sawJob.current = site;
+    const line = siteLine(site);
+    if (!siteOpen && line.text && (line.failed || site.state === "done")) announce(line.failed ? "alert" : "status", line.text);
   }, [site, siteOpen, fetchReading, onChanged, announce]);
 
   const openSite = () => {
@@ -442,8 +455,7 @@ export function ReadPapers({
 
   const closeSite = (back = true) => {
     setSiteOpen(false);
-    // What goes on, or waits to be ticked or read, is kept; a form or a refusal is not.
-    if (site.state === "ask" || site.state === "notext" || site.state === "done") resetSiteJob();
+    closeSiteJob();
     if (back) setTimeout(() => sectionRef.current?.querySelector<HTMLElement>("[data-site]")?.focus(), 0);
   };
 
@@ -529,9 +541,8 @@ export function ReadPapers({
             <Shape tone="no" /> {READ_LOAD_FAILED}
           </h3>
           <p>
-            {loaded.message !== READ_LOAD_FAILED
-              ? `${loaded.message} Nothing was sent. Nothing was changed.`
-              : "Nothing was sent. Nothing was changed."}
+            {loaded.message !== READ_LOAD_FAILED ? `${loaded.message} ` : ""}
+            Nothing was sent. {siteTakeSays(site) || "Nothing was changed."}
           </p>
           <div className="do1">
             <button type="button" className="btn rp-btn-go mo-press" onClick={() => void fetchReading()}>
@@ -566,7 +577,7 @@ export function ReadPapers({
               onChooseFiles={onChooseFiles}
               onAddPage={onAddPage}
               siteOpen={siteOpen}
-              siteSays={siteOpen ? "" : siteLine(site)}
+              siteSays={siteOpen ? null : siteLine(site)}
               onSite={() => (siteOpen ? closeSite() : openSite())}
             />
           </div>
@@ -577,7 +588,6 @@ export function ReadPapers({
               onClose={() => closeSite()}
               onChooseFiles={onChooseFiles}
               onGoRead={goRead}
-              onChanged={onChanged}
               announce={announce}
               ended={ended}
             />
@@ -1179,7 +1189,7 @@ function WhatIsIn({
   onChooseFiles: () => void;
   onAddPage: () => void;
   siteOpen: boolean;
-  siteSays: string;
+  siteSays: { text: string; failed: boolean } | null;
   onSite: () => void;
 }) {
   const saysId = useId();
@@ -1203,11 +1213,11 @@ function WhatIsIn({
                     className="btn mo-press"
                     data-site
                     aria-expanded={siteOpen}
-                    aria-describedby={siteSays ? saysId : undefined}
+                    aria-describedby={siteSays?.text ? saysId : undefined}
                     onClick={onSite}
                   >
-                    {siteSays ? SITE_WORDS.open : k.in ? SITE_WORDS.findMorePages : SITE_WORDS.findItsPages}
-                    {siteSays && <span className="visually-hidden">: {label.toLowerCase()}</span>}
+                    {siteSays?.text ? SITE_WORDS.open : k.in ? SITE_WORDS.findMorePages : SITE_WORDS.findItsPages}
+                    {siteSays?.text && <span className="visually-hidden">: {label.toLowerCase()}</span>}
                   </button>
                 ) : (
                   !mirror &&
@@ -1224,9 +1234,13 @@ function WhatIsIn({
                 )}
               </span>
 
-              {k.id === "site" && (siteSays || (k.in > 0 && !mirror)) && (
+              {k.id === "site" && (siteSays?.text || (k.in > 0 && !mirror)) && (
                 <div className="more1 soft sm">
-                  {siteSays && <p id={saysId}>{siteSays}</p>}
+                  {siteSays?.text && (
+                    <p id={saysId}>
+                      {siteSays.failed && <Shape tone="no" />} {siteSays.text}
+                    </p>
+                  )}
                   {k.in > 0 && !mirror && (
                     <button type="button" className="lk" onClick={onAddPage}>
                       {READ_SITE_ADD_NOTE}

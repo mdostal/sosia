@@ -311,6 +311,172 @@ describe("the website's pages (rt-70)", () => {
     expect(screen.getByRole("button", { name: /^Open/ }).closest("li")!.textContent).toContain("12 taken.");
   });
 
+  /** Makes chosen calls fail or wait, over the made-up server; `dead` is a server that stopped. */
+  function meddle(on: (url: string, init: RequestInit | undefined) => Promise<Response> | null) {
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => on(String(input), init) ?? real(input, init));
+  }
+  const dead = () => Promise.reject(new TypeError("Failed to fetch"));
+  const pagesIn = () => screen.queryByRole("list", { name: "What is in" })!;
+  const siteRow = () => within(pagesIn()).getByText("Your website").closest("li")!;
+
+  async function listedPart() {
+    const done = await open(userEvent.setup(), /^Find (its|more) pages/);
+    await find(done.user);
+    await within(part()).findByRole("button", { name: "Take 12 pages" });
+    await rest();
+    return done;
+  }
+
+  const UNKNOWN = "Some pages may be on file. Look under Added lately before you try again.";
+
+  it("keeps what may be on file on the page when the server stops, and never says nothing was changed", async () => {
+    serve();
+    const { user } = await listedPart();
+    let stopped = false;
+    meddle((url) => {
+      if (url.includes("/api/pages/take")) stopped = true;
+      return stopped ? dead() : null;
+    });
+    await user.click(within(part()).getByRole("button", { name: "Take 12 pages" }));
+    expect(await within(part()).findByText(UNKNOWN, { exact: false })).toBeTruthy();
+    // The refresh after it has failed too: the part and its sentence stay.
+    await rest();
+    expect(part().textContent).toContain("Sosia could not say what was taken.");
+    // Nowhere on the screen, and the focus is on the sentence, so it is in sight.
+    expect(document.body.textContent).not.toMatch(/nothing was changed/i);
+    expect(document.activeElement?.textContent).toContain(UNKNOWN);
+
+    // Closed, the line says it; and a screen opened again does not claim otherwise either.
+    await user.click(within(part()).getByRole("button", { name: "Close" }));
+    expect(siteRow().textContent).toContain(UNKNOWN);
+  });
+
+  it("says what may be on file on a screen opened again after the server stopped", async () => {
+    serve();
+    const { user, unmount } = await listedPart();
+    meddle((url) => (url.includes("/api/pages/take") || url.includes("/api/reading") ? dead() : null));
+    await user.click(within(part()).getByRole("button", { name: "Take 12 pages" }));
+    await within(part()).findByText(UNKNOWN, { exact: false });
+    unmount();
+    render(<Add onSessionEnded={() => {}} />);
+    await waitFor(() => expect(document.body.textContent).toContain("Sosia could not look at your papers."));
+    expect(document.body.textContent).toContain(UNKNOWN);
+    expect(document.body.textContent).not.toContain("Nothing was changed");
+  });
+
+  const answers = (status: number, code: string, message: string) => () =>
+    Promise.resolve(new Response(JSON.stringify({ error: { code, message } }), { status }));
+
+  it.each([
+    [500, "internal", "Sosia could not write that. Nothing was changed."],
+    [409, "mirror", "This twin is a mirror."],
+  ])("does not know what was taken after an answer of %i %s", async (status, code, message) => {
+    serve();
+    const { user } = await listedPart();
+    meddle((url) => (url.includes("/api/pages/take") ? answers(status, code, message)() : null));
+    await user.click(within(part()).getByRole("button", { name: "Take 12 pages" }));
+    expect(await within(part()).findByText(UNKNOWN, { exact: false })).toBeTruthy();
+    expect(part().textContent).not.toContain("Nothing was changed");
+  });
+
+  const oneFails = (reason = "The page answered with status 500.") => ({
+    "/api/pages/take": (_u: URL, init: RequestInit) => {
+      const urls = urlsOf(init);
+      return urls.length > 1
+        ? { body: { added: urls.slice(1).map((u) => added(u)), failed: [{ url: urls[0]!, reason }] } }
+        : { body: { added: urls.map((u) => added(u)), failed: [] } };
+    },
+  });
+  const again = () => within(part()).getByRole("button", { name: /Try again.*Title work/ });
+
+  async function failedPart(reason?: string) {
+    serve(oneFails(reason), { siteIn: () => 3 });
+    const done = await listedPart();
+    await done.user.click(within(part()).getByRole("button", { name: "Take 12 pages" }));
+    await within(part()).findByText("11 taken.");
+    await rest();
+    return done;
+  }
+
+  it("says the same after a Try again that got no answer", async () => {
+    const { user } = await failedPart();
+    let stopped = false;
+    meddle((url) => {
+      if (url.includes("/api/pages/take")) stopped = true;
+      return stopped ? dead() : null;
+    });
+    await user.click(again());
+    expect(await within(part()).findByText(UNKNOWN, { exact: false })).toBeTruthy();
+    await rest();
+    expect(document.body.textContent).not.toContain("Nothing was changed");
+  });
+
+  it.each(["Close", "See which papers"])("never aborts a Try again when %s is pressed, and shows its result later", async (name) => {
+    const { user } = await failedPart();
+    let signal: AbortSignal | undefined;
+    let finish = () => {};
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    meddle((url, init) => {
+      if (!url.includes("/api/pages/take")) return null;
+      signal = init!.signal!;
+      return new Promise((resolve) => (finish = () => resolve(real(url, init))));
+    });
+    await user.click(again());
+    await user.click(screen.getByRole("button", { name }));
+    expect(signal!.aborted).toBe(false);
+    expect(siteRow().textContent).toContain("11 taken, 1 not.");
+    await act(async () => finish());
+    await waitFor(() => expect(siteRow().textContent).toContain("12 taken."));
+    await user.click(within(pagesIn()).getByRole("button", { name: /^Open/ }));
+    expect(within(part()).getByText("12 taken.")).toBeTruthy();
+  });
+
+  it("keeps the typed address when looking fails after the part was closed and opened again, and says so on the line", async () => {
+    serve();
+    let fail = () => {};
+    meddle((url) =>
+      url.includes("/api/pages/list")
+        ? new Promise((resolve) => (fail = () => resolve(new Response(JSON.stringify({ error: { code: "bad_request", message: "Sosia could not reach that address." } }), { status: 400 }))))
+        : null,
+    );
+    const { user, line } = await open();
+    await find(user);
+    await user.click(within(part()).getByRole("button", { name: "Close" }));
+    await user.click(line);
+    await act(async () => fail());
+    const field = () => screen.getByLabelText("The address of your website") as HTMLInputElement;
+    await waitFor(() => expect(field().value).toBe("https://marlo.example"));
+
+    // Closed and opened again after the failure: the address is still there.
+    await user.click(within(part()).getByRole("button", { name: "Close" }));
+    await user.click(line);
+    expect(field().value).toBe("https://marlo.example");
+
+    // A failure while the part is closed shows on its line.
+    await rest();
+    await user.click(within(part()).getByRole("button", { name: "Find its pages" }));
+    await user.click(within(part()).getByRole("button", { name: "Close" }));
+    await act(async () => fail());
+    await waitFor(() => expect(siteRow().textContent).toContain("Sosia could not open marlo.example. Nothing was taken."));
+    expect(line.textContent).toMatch(/^Open/);
+  });
+
+  it("offers no Try again for a forgotten page, and says what is so", async () => {
+    await failedPart("This document was forgotten, so it is not taken back");
+    expect(within(part()).getByText("You forgot this page, so it is not taken again.")).toBeTruthy();
+    expect(within(part()).getByRole("heading", { name: "1 was not taken:" })).toBeTruthy();
+    expect(within(part()).queryByRole("button", { name: /Try again/ })).toBeNull();
+  });
+
+  it.each(["http://marlo.example", "marlo.example"])("says what %s lacks", async (address) => {
+    const server = serve();
+    const { user } = await open();
+    await find(user, address);
+    expect(await within(part()).findByText("Only an address that starts with https:// can be opened.")).toBeTruthy();
+    expect(server.calls.some((c) => c.url.pathname === "/api/pages/list")).toBe(false);
+  });
+
   it("opens on a copy and says why it cannot take pages", async () => {
     const server = serve({}, { mode: "mirror", siteIn: () => 4 });
     await open(userEvent.setup(), /^Find more pages/);

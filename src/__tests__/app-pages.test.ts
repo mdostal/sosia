@@ -8,8 +8,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { PagesListAnswer, PagesTakeAnswer } from "../../web/src/api/pages.ts";
-import { SERVER_OTHER_HOST, SERVER_SCRIPT_ONLY } from "../../web/src/parts/states.ts";
+import { SERVER_FORGOTTEN, SERVER_OTHER_HOST, SERVER_SCRIPT_ONLY } from "../../web/src/parts/states.ts";
 import { Session } from "../app/launch.ts";
+import { ForgottenError } from "../choices.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import { makeDemo } from "../demo.ts";
 import type { PageAddress, PageLookup, PageRequest } from "../material/page.ts";
@@ -149,6 +150,10 @@ describe("/api/pages routes", () => {
     ));
     const scripts = await empty.here("POST", "/api/pages/list", { key: empty.key, body: { url: "https://marlo.example/" } });
     expect(scripts.json.error.message).toBe(SERVER_SCRIPT_ONLY);
+  });
+
+  it("says forgotten in the sentence the window knows", () => {
+    expect(new ForgottenError("document").message).toBe(SERVER_FORGOTTEN);
   });
 
   it("refuses both routes with 401 when no key is sent", async () => {

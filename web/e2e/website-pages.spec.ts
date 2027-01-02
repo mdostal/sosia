@@ -1,4 +1,6 @@
 // The website's pages, ticked and taken (rt-70 / PANT-4863), against the real server and made-up sites.
+import fs from "node:fs";
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -251,4 +253,69 @@ test("a copy opens the part and says why it cannot take pages", async ({ page, s
       await expect(line(page)).toBeFocused();
     }
   }
+});
+
+/** The server dies as a machine going down would: nothing is answered, nothing is said. */
+function stopServer(served: Served) {
+  process.kill(served.pid!, "SIGKILL");
+  for (const folder of served.folders!) fs.rmSync(folder, { recursive: true, force: true });
+}
+
+const UNKNOWN = "Sosia could not say what was taken. Some pages may be on file. Look under Added lately before you try again.";
+
+for (const width of [1440, 390] as const) {
+  test(`the server stops while pages are taken, at ${width}`, async ({ page, serve }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const served = await serve("website");
+    await openAdd(page, served);
+    await look(page, "dies.example");
+    await expect(part(page).getByRole("button", { name: "Take 12 pages" })).toBeVisible();
+    await page.waitForTimeout(450);
+    await part(page).getByRole("button", { name: "Take 12 pages" }).press("Enter");
+    await expect(part(page)).toContainText("Taking 12 pages.");
+    // Seven pages are on file by now; the eighth never comes.
+    await page.waitForTimeout(1500);
+    const refresh = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/api/reading"));
+    stopServer(served);
+    await refresh;
+    await expect(part(page)).toContainText(UNKNOWN);
+    await expect(page.locator("#main")).not.toContainText(/nothing was changed/i);
+    await expect(part(page).getByRole("alert")).toBeInViewport();
+    await shot(page, `server-stopped-${width}`);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("list", { name: "What is in" })).toContainText(UNKNOWN);
+  });
+
+  test(`the server stops during a Try again that was closed, at ${width}`, async ({ page, serve }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const served = await serve("website");
+    await openAdd(page, served);
+    await look(page, "gone.example");
+    await expect(part(page).getByRole("button", { name: "Take 12 pages" })).toBeVisible();
+    await page.waitForTimeout(450);
+    await part(page).getByRole("button", { name: "Take 12 pages" }).press("Enter");
+    await expect(part(page)).toContainText("11 taken.");
+    await page.waitForTimeout(450);
+    await part(page).getByRole("button", { name: /Try again.*Teaching/ }).press("Enter");
+    // Closing does not stop it: the line still has the take.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("list", { name: "What is in" })).toContainText("11 taken, 1 not.");
+    const refresh = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/api/reading"));
+    stopServer(served);
+    await refresh;
+    await expect(page.getByRole("list", { name: "What is in" })).toContainText(UNKNOWN);
+    await expect(page.locator("#main")).not.toContainText(/nothing was changed/i);
+  });
+}
+
+test("a look that fails after the part was closed and opened keeps the address", async ({ page, serve }) => {
+  await openAdd(page, await serve("website"));
+  await look(page, "late.example");
+  await page.keyboard.press("Escape");
+  await line(page).click();
+  await expect(page.getByLabel("The address of your website")).toHaveValue("https://late.example");
+  await expect(part(page)).toContainText("Nothing was taken.");
+  await page.keyboard.press("Escape");
+  await line(page).click();
+  await expect(page.getByLabel("The address of your website")).toHaveValue("https://late.example");
 });

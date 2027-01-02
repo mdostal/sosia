@@ -616,6 +616,7 @@ export const READ_CLOSE_OFFERED = (ofName: string): string => `Offered, not read
 /** Two sentences of the server's, which the window puts into its own words. Pinned by app-pages.test.ts. */
 export const SERVER_OTHER_HOST = "That address is on another host.";
 export const SERVER_SCRIPT_ONLY = "This page shows nothing without scripts. Save it and add the file.";
+export const SERVER_FORGOTTEN = "This document was forgotten, so it is not taken back";
 export const SERVER_NOT_REACHED = ["Sosia could not reach that address.", "That address could not be found."];
 
 export const SITE_WORDS = {
@@ -654,6 +655,9 @@ export const SITE_WORDS = {
   missedHeading: (n: number, left: boolean) =>
     `${n.toLocaleString("en")} ${left ? (n === 1 ? "was not taken" : "were not taken") : "could not be read"}:`,
   leftTheSite: "Not taken: it leads to another site.",
+  forgotten: "You forgot this page, so it is not taken again.",
+  needsHttps: "Only an address that starts with https:// can be opened.",
+  needsHttpsMore: "It looks like this: https://marlo.example",
   tryAgain: "Try again",
   trying: "Trying…",
   addFile: "Add the file",

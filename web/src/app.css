@@ -8014,6 +8014,10 @@ html:has(.yu-axis) {
   outline: none;
 }
 
+.rp .site-part .site-trouble:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .rp .ask1 {
   display: flex;
   flex-wrap: wrap;
