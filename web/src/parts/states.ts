@@ -675,6 +675,7 @@ export const SITE_WORDS = {
   mirrorLink: "Settings, Your records",
   // On the line "Your website" while the part is closed.
   lineList: (n: number) => (n === 1 ? "One page found." : `${n.toLocaleString("en")} pages found. Tick the ones you want.`),
+  lineName: "Your website:",
   lineDone: (taken: number, not: number) => `${taken.toLocaleString("en")} taken${not ? `, ${not.toLocaleString("en")} not` : ""}.`,
   saidFound: (n: number, host: string) => `${readPlural(n, "page")} found on ${host}.`,
   saidMissed: (n: number) => `${n.toLocaleString("en")} not taken.`,

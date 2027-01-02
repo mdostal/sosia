@@ -340,16 +340,16 @@ describe("the website's pages (rt-70)", () => {
     });
     await user.click(within(part()).getByRole("button", { name: "Take 12 pages" }));
     expect(await within(part()).findByText(UNKNOWN, { exact: false })).toBeTruthy();
-    // The refresh after it has failed too: the part and its sentence stay.
-    await rest();
+    // The refresh after it has failed too: the card says so, and the part stands beside it.
+    await screen.findByText("Sosia could not look at your papers.");
     expect(part().textContent).toContain("Sosia could not say what was taken.");
-    // Nowhere on the screen, and the focus is on the sentence, so it is in sight.
-    expect(document.body.textContent).not.toMatch(/nothing was changed/i);
+    // The focus is on the sentence, so it is in sight.
+    expect(part().textContent).not.toMatch(/nothing was changed/i);
     expect(document.activeElement?.textContent).toContain(UNKNOWN);
 
     // Closed, the line says it; and a screen opened again does not claim otherwise either.
     await user.click(within(part()).getByRole("button", { name: "Close" }));
-    expect(siteRow().textContent).toContain(UNKNOWN);
+    expect(siteAlone().textContent).toContain(UNKNOWN);
   });
 
   it("says what may be on file on a screen opened again after the server stopped", async () => {
@@ -361,8 +361,82 @@ describe("the website's pages (rt-70)", () => {
     unmount();
     render(<Add onSessionEnded={() => {}} />);
     await waitFor(() => expect(document.body.textContent).toContain("Sosia could not look at your papers."));
-    expect(document.body.textContent).toContain(UNKNOWN);
-    expect(document.body.textContent).not.toContain("Nothing was changed");
+    expect(siteAlone().textContent).toContain(UNKNOWN);
+    await user.click(within(siteAlone()).getByRole("button", { name: /^Open/ }));
+    expect(part().textContent).toContain(UNKNOWN);
+  });
+
+  const siteAlone = () => document.querySelector<HTMLElement>(".site-alone")!;
+
+  it("says on the card that the server does not answer, also with a result on the page and a reading going on", async () => {
+    let stopped = false;
+    serve({ "/api/reading": () => ({ body: { ...view(3), state: "going", hasStarted: true, left: 3, current: "paper.txt" } }) });
+    meddle((url) => (stopped ? dead() : null));
+    const { user } = await listedPart();
+    await user.click(within(part()).getByRole("button", { name: "Take 12 pages" }));
+    await within(part()).findByText("12 taken.");
+    stopped = true;
+    expect(await screen.findByText("Sosia could not look at your papers.", {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(part()).getByText("12 taken.")).toBeTruthy();
+  });
+
+  const asked = (server: ReturnType<typeof serve>) =>
+    ["/api/reading", "/api/added", "/api/papers/held"].map((path) => server.calls.filter((c) => c.url.pathname === path).length);
+  const quiet = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+
+  it("asks for the lists once for each take that ended, and never while a Try again runs", async () => {
+    let takes = 0;
+    const server = serve({
+      "/api/pages/take": (_u, init) => {
+        takes += 1;
+        if (takes === 1) return { body: { added: urlsOf(init).slice(1).map((u) => added(u)), failed: [{ url: urlsOf(init)[0]!, reason: "The page answered with status 500." }] } };
+        return { status: 500, body: { error: { code: "internal", message: "x" } } };
+      },
+    }, { siteIn: () => 3 });
+    const { user } = await listedPart();
+    await quiet(200);
+    let before = asked(server);
+    const since = () => asked(server).map((n, i) => n - before[i]!);
+    await user.click(within(part()).getByRole("button", { name: "Take 12 pages" }));
+    await within(part()).findByText("11 taken.");
+    await quiet(300);
+    expect(since()).toEqual([1, 1, 1]);
+
+    await rest();
+    before = asked(server);
+    await user.click(again());
+    await within(part()).findByText(UNKNOWN, { exact: false });
+    await quiet(300);
+    expect(since()).toEqual([1, 1, 1]);
+
+    await rest();
+    meddle((url) => (url.includes("/api/pages/take") ? new Promise(() => {}) : null));
+    before = asked(server);
+    await user.click(again());
+    await quiet(3000);
+    expect(since()).toEqual([0, 0, 0]);
+  }, 20_000);
+
+  it("keeps the focus and Escape when the list was replaced by another window", async () => {
+    const { user, line } = await failedPart();
+    meddle((url) => (url.includes("/api/pages/take") ? answers(400, "bad_request", "That page list is no longer current. List the site again.")() : null));
+    await user.click(again());
+    await within(part()).findByText("That page list is no longer current. List the site again.");
+    expect(within(part()).queryByRole("button", { name: /Try again/ })).toBeNull();
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("no longer current"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(line.isConnected ? line : document.querySelector("[data-site]")));
+    expect(part()).toBeNull();
+  });
+
+  it("goes from a found list to another address, with the address in the field", async () => {
+    serve();
+    const { user } = await listedPart();
+    await user.click(within(part()).getByRole("button", { name: "Another address" }));
+    const field = screen.getByLabelText("The address of your website") as HTMLInputElement;
+    expect(field.value).toBe("https://marlo.example");
+    await waitFor(() => expect(document.activeElement).toBe(field));
   });
 
   const answers = (status: number, code: string, message: string) => () =>
@@ -408,8 +482,7 @@ describe("the website's pages (rt-70)", () => {
     });
     await user.click(again());
     expect(await within(part()).findByText(UNKNOWN, { exact: false })).toBeTruthy();
-    await rest();
-    expect(document.body.textContent).not.toContain("Nothing was changed");
+    expect(part().textContent).not.toContain("Nothing was changed");
   });
 
   it.each(["Close", "See which papers"])("never aborts a Try again when %s is pressed, and shows its result later", async (name) => {

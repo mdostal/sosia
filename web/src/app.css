@@ -8018,6 +8018,13 @@ html:has(.yu-axis) {
   outline: none;
 }
 
+.rp .site-alone {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1.5px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+
 .rp .ask1 {
   display: flex;
   flex-wrap: wrap;

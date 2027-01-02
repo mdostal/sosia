@@ -279,11 +279,13 @@ for (const width of [1440, 390] as const) {
     stopServer(served);
     await refresh;
     await expect(part(page)).toContainText(UNKNOWN);
-    await expect(page.locator("#main")).not.toContainText(/nothing was changed/i);
+    // The card says that the server does not answer, and the website's result stands beside it.
+    await expect(page.locator("#read-now")).toContainText("Sosia could not look at your papers.");
+    await expect(part(page)).not.toContainText(/nothing was changed/i);
     await expect(part(page).getByRole("alert")).toBeInViewport();
     await shot(page, `server-stopped-${width}`);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("list", { name: "What is in" })).toContainText(UNKNOWN);
+    await expect(page.locator(".site-alone")).toContainText(UNKNOWN);
   });
 
   test(`the server stops during a Try again that was closed, at ${width}`, async ({ page, serve }) => {
@@ -303,8 +305,10 @@ for (const width of [1440, 390] as const) {
     const refresh = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/api/reading"));
     stopServer(served);
     await refresh;
-    await expect(page.getByRole("list", { name: "What is in" })).toContainText(UNKNOWN);
-    await expect(page.locator("#main")).not.toContainText(/nothing was changed/i);
+    await expect(page.locator("#read-now")).toContainText("Sosia could not look at your papers.");
+    await expect(page.locator(".site-alone")).toContainText(UNKNOWN);
+    await still(page);
+    await shot(page, `server-stopped-closed-${width}`, page.locator(".site-alone"));
   });
 }
 
@@ -318,4 +322,58 @@ test("a look that fails after the part was closed and opened keeps the address",
   await page.keyboard.press("Escape");
   await line(page).click();
   await expect(page.getByLabel("The address of your website")).toHaveValue("https://late.example");
+});
+
+test("one take that ended asks for the lists once, also when a Try again takes long", async ({ page, serve }) => {
+  await openAdd(page, await serve("website"));
+  await look(page, "gone.example");
+  await expect(part(page).getByRole("button", { name: "Take 12 pages" })).toBeVisible();
+  await page.waitForTimeout(450);
+  await part(page).getByRole("button", { name: "Take 12 pages" }).press("Enter");
+  await expect(part(page)).toContainText("11 taken.");
+  // A first Try again that got no clear answer, then one that takes long (gone.example never answers it).
+  await page.route("**/api/pages/take", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "x" } }) }), { times: 1 });
+  await page.waitForTimeout(450);
+  await part(page).getByRole("button", { name: /Try again.*Teaching/ }).press("Enter");
+  await expect(part(page)).toContainText(UNKNOWN);
+  await page.waitForTimeout(800);
+  const asked: string[] = [];
+  // What the take and the lists ask; the window's own look at its status is another matter.
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path !== "/api/status") asked.push(path);
+  });
+  await part(page).getByRole("button", { name: /Try again.*Teaching/ }).press("Enter");
+  await page.waitForTimeout(3000);
+  expect(asked).toEqual(["/api/pages/take"]);
+});
+
+test("a list another window replaced leaves the focus in the part, and a found list has another address", async ({ page, context, serve }) => {
+  const served = await serve("website");
+  await openAdd(page, served);
+  await look(page, "fail.example");
+  await expect(part(page).getByRole("button", { name: "Take 12 pages" })).toBeVisible();
+  await page.waitForTimeout(450);
+  await part(page).getByRole("button", { name: "Take 12 pages" }).press("Enter");
+  await expect(part(page)).toContainText("9 taken.");
+
+  // A second window of the same session: the start code works once, so it takes the key along.
+  const key = await page.evaluate(() => sessionStorage.getItem("sosia-key"));
+  const other = await context.newPage();
+  await other.addInitScript((held) => sessionStorage.setItem("sosia-key", held!), key);
+  await other.goto(served.url);
+  await other.getByRole("navigation").getByRole("link", { name: "Add" }).click();
+  await look(other, "marlo.example");
+  await expect(part(other).getByRole("button", { name: "Take 12 pages" })).toBeVisible();
+  await other.waitForTimeout(450);
+  await part(other).getByRole("button", { name: "Another address" }).press("Enter");
+  await expect(other.getByLabel("The address of your website")).toHaveValue("https://marlo.example");
+  await expect(other.getByLabel("The address of your website")).toBeFocused();
+
+  await page.waitForTimeout(450);
+  await part(page).getByRole("button", { name: /Try again.*Teaching/ }).press("Enter");
+  await expect(part(page).getByRole("alert")).toContainText("That page list is no longer current.");
+  await expect(part(page).locator(".site-trouble")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(line(page)).toBeFocused();
 });

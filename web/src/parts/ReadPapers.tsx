@@ -16,7 +16,7 @@ import type { Hold } from "../api/papers.ts";
 import type { ReadingPaperItem, ReadingStateAnswer, ReadingView } from "../api/reading.ts";
 import { addOpenHref, addReadHref, recordHref, waitingAutoHref } from "../route.ts";
 import { Shape } from "./Marks.tsx";
-import { closeSiteJob, siteHasNews, siteLine, siteTakeSays, useSiteJob, WebsitePages } from "./WebsitePages.tsx";
+import { closeSiteJob, siteLine, useSiteJob, useTakesEnded, WebsitePages } from "./WebsitePages.tsx";
 import { docIdOf, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, type PaperHoldStore } from "./PaperHold.tsx";
 import {
   HOLD_BACK,
@@ -187,6 +187,7 @@ export function ReadPapers({
   // One thing at a time stands under both: a list of papers, or the website's pages.
   const [siteOpen, setSiteOpen] = useState(false);
   const site = useSiteJob();
+  const sitesLine = siteLine(site);
   const [tab, setTab] = useState<ListTab>("goes");
   const [filter, setFilter] = useState("");
   const [pageCount, setPageCount] = useState(PAGE_SIZE);
@@ -236,13 +237,10 @@ export function ReadPapers({
         setLoaded({ state: "unavailable" });
         return null;
       }
-      // What stands on the page about the website's pages is not lost to a refresh that fails.
-      const keep = siteHasNews();
-      setLoaded((prev) =>
-        keep && prev.state === "ready"
-          ? prev
-          : { state: "failed", message: error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED },
-      );
+      setLoaded({
+        state: "failed",
+        message: error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED,
+      });
       return null;
     }
   }, [ended]);
@@ -422,31 +420,24 @@ export function ReadPapers({
     }, 0);
   };
 
-  // The job goes on while the part is closed, and after the screen was left and opened again.
-  // What is on file is asked for once for each result of a take, and a failure is said when closed.
-  const sawResult = useRef<string | null>(null);
-  const sawJob = useRef(site);
+  // A take that ended, also while the part was closed, asks for the lists once. A screen
+  // opened afterwards has asked already, so it counts only from there.
+  const takesEnded = useTakesEnded();
+  const takesSeen = useRef(takesEnded);
   useEffect(() => {
-    const result =
-      site.state === "done"
-        ? `${site.list} ${site.taken} ${site.same} ${Boolean(site.trouble?.unknown)}`
-        : site.state === "list" && site.trouble?.unknown
-          ? `${site.list} unknown`
-          : null;
-    if (result !== sawResult.current) {
-      // A Try again under way has nothing new to say yet.
-      if (!(site.state === "done" && site.retrying)) sawResult.current = result;
-      if (result !== null) {
-        // The other lists are asked again only when the server answers: a stopped one would
-        // fill the screen with "nothing was changed".
-        void fetchReading().then((view) => view && onChanged());
-      }
-    }
-    if (sawJob.current === site) return;
-    sawJob.current = site;
+    if (takesSeen.current === takesEnded) return;
+    takesSeen.current = takesEnded;
+    onChanged();
+  }, [takesEnded, onChanged]);
+
+  // While the part is closed, its result or failure is also said.
+  const saidJob = useRef(site);
+  useEffect(() => {
+    if (saidJob.current === site) return;
+    saidJob.current = site;
     const line = siteLine(site);
     if (!siteOpen && line.text && (line.failed || site.state === "done")) announce(line.failed ? "alert" : "status", line.text);
-  }, [site, siteOpen, fetchReading, onChanged, announce]);
+  }, [site, siteOpen, announce]);
 
   const openSite = () => {
     setListOpen(false);
@@ -541,8 +532,9 @@ export function ReadPapers({
             <Shape tone="no" /> {READ_LOAD_FAILED}
           </h3>
           <p>
-            {loaded.message !== READ_LOAD_FAILED ? `${loaded.message} ` : ""}
-            Nothing was sent. {siteTakeSays(site) || "Nothing was changed."}
+            {loaded.message !== READ_LOAD_FAILED
+              ? `${loaded.message} Nothing was sent. Nothing was changed.`
+              : "Nothing was sent. Nothing was changed."}
           </p>
           <div className="do1">
             <button type="button" className="btn rp-btn-go mo-press" onClick={() => void fetchReading()}>
@@ -577,21 +569,10 @@ export function ReadPapers({
               onChooseFiles={onChooseFiles}
               onAddPage={onAddPage}
               siteOpen={siteOpen}
-              siteSays={siteOpen ? null : siteLine(site)}
+              siteSays={siteOpen ? null : sitesLine}
               onSite={() => (siteOpen ? closeSite() : openSite())}
             />
           </div>
-
-          {siteOpen && (
-            <WebsitePages
-              mirror={mirror || currentView.mode === "mirror"}
-              onClose={() => closeSite()}
-              onChooseFiles={onChooseFiles}
-              onGoRead={goRead}
-              announce={announce}
-              ended={ended}
-            />
-          )}
 
           {listOpen && (
             <div className="under mo-appear" id="under" onKeyDown={handleUnderKeyDown}>
@@ -666,18 +647,41 @@ export function ReadPapers({
               />
             </div>
           )}
-
-          {stickyBar && (kind === "going" || kind === "stopped-owner" || kind === "limit" || kind === "stopped-error" || kind === "done" || kind === "done-failed") && (
-            <StickyPhoneBar
-              view={currentView}
-              kind={kind}
-              busyAction={busyAction}
-              onStart={handleStart}
-              onStop={handleStop}
-              onDismiss={() => setStickyBar(false)}
-            />
-          )}
         </>
+      )}
+
+      {/* The website's pages stand beside the card: they stay when the card cannot be shown. */}
+      {siteOpen && (
+        <WebsitePages
+          mirror={mirror || currentView?.mode === "mirror"}
+          onClose={() => closeSite()}
+          onChooseFiles={onChooseFiles}
+          onGoRead={goRead}
+          announce={announce}
+          ended={ended}
+        />
+      )}
+      {!siteOpen && loaded.state === "failed" && sitesLine.text && (
+        <div className="site-alone">
+          <p>
+            {sitesLine.failed && <Shape tone="no" />} <b>{SITE_WORDS.lineName}</b> {sitesLine.text}
+          </p>
+          <button type="button" className="btn mo-press" data-site aria-expanded={false} onClick={openSite}>
+            {SITE_WORDS.open}
+            <span className="visually-hidden">: {SITE_WORDS.yourWebsite.toLowerCase()}</span>
+          </button>
+        </div>
+      )}
+
+      {loaded.state === "ready" && kind && currentView && stickyBar && (kind === "going" || kind === "stopped-owner" || kind === "limit" || kind === "stopped-error" || kind === "done" || kind === "done-failed") && (
+        <StickyPhoneBar
+          view={currentView}
+          kind={kind}
+          busyAction={busyAction}
+          onStart={handleStart}
+          onStop={handleStop}
+          onDismiss={() => setStickyBar(false)}
+        />
       )}
 
       <div className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">

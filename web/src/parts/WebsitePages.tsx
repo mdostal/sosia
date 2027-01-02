@@ -33,8 +33,6 @@ interface Page {
 interface Trouble {
   head: string;
   body: string;
-  /** Pages may be on file: the taking got no answer that says. */
-  unknown?: true;
 }
 
 interface Missed {
@@ -48,6 +46,8 @@ interface Missed {
 interface ListJob {
   state: "list";
   host: string;
+  /** The address the list was found from. */
+  typed: string;
   list: string;
   pages: Page[];
   more: "over" | "maybe" | null;
@@ -73,6 +73,16 @@ const listeners = new Set<() => void>();
 function set(next: SiteJob): void {
   job = next;
   listeners.forEach((tell) => tell());
+}
+
+// Counts the takes that ended, answered or not: the one event the lists are asked again for.
+let takesEnded = 0;
+function endTake(next: SiteJob): void {
+  takesEnded += 1;
+  set(next);
+}
+export function useTakesEnded(): number {
+  return useSyncExternalStore(subscribe, () => takesEnded);
 }
 
 const subscribe = (tell: () => void) => {
@@ -112,16 +122,6 @@ export function siteLine(now: SiteJob): { text: string; failed: boolean } {
             ? W.lineDone(now.taken, now.missed.length)
             : "";
   return { text, failed: false };
-}
-
-/** True when a take has begun or ended, or something failed: what stands here must not be lost. */
-export const siteHasNews = (now: SiteJob = snapshot()): boolean =>
-  now.state === "taking" || now.state === "done" || now.state === "notext" || ((now.state === "ask" || now.state === "list") && now.trouble !== null);
-
-/** What is known of what was taken, where "nothing was changed" would not be. */
-export function siteTakeSays(now: SiteJob): string {
-  if (now.state === "taking" || now.state === "done") return siteLine(now).text;
-  return now.state === "list" && now.trouble?.unknown ? say(now.trouble) : "";
 }
 
 /**
@@ -167,7 +167,7 @@ function takeTrouble(error: unknown): Trouble {
   const said = refusal(error);
   return said && BEFORE_ANY_PAGE.has(said.code)
     ? { head: said.message, body: W.nothingChanged }
-    : { head: W.takeUnknown, body: W.takeUnknownMore, unknown: true };
+    : { head: W.takeUnknown, body: W.takeUnknownMore };
 }
 
 function hostOf(typed: string): string | null {
@@ -200,6 +200,7 @@ function look(typed: string, ended: Ended): void {
         state: "list",
         // A site may lead from its bare name to www: the pages say which it is.
         host: hostOf(pages[0]?.url ?? "") ?? host,
+        typed: address,
         list: answer.list,
         pages,
         more: pages.length >= 60 && answer.leftOut.limit ? "over" : answer.cut ? "maybe" : null,
@@ -258,13 +259,13 @@ function take(ended: Ended): void {
     (answer) => {
       const taken = answer.added.filter((page) => page.added).length;
       const titles = new Map(from.pages.map((page) => [page.url, page.title]));
-      set({ state: "done", list: from.list, taken, same: answer.added.length - taken, missed: missed(answer, (url) => titles.get(url) ?? null), retrying: null, trouble: null });
+      endTake({ state: "done", list: from.list, taken, same: answer.added.length - taken, missed: missed(answer, (url) => titles.get(url) ?? null), retrying: null, trouble: null });
     },
     (error) => {
       const said = refusal(error);
       // A list that is no longer the current one cannot be taken from: ask again.
-      if (said?.code === "bad_request") return set({ state: "ask", typed: `https://${from.host}`, trouble: takeTrouble(error) });
-      set({ ...from, trouble: takeTrouble(error) });
+      if (said?.code === "bad_request") return endTake({ state: "ask", typed: from.typed, trouble: takeTrouble(error) });
+      endTake({ ...from, trouble: takeTrouble(error) });
     },
   );
 }
@@ -279,7 +280,7 @@ function retry(url: string, ended: Ended): void {
     ended,
     (answer) => {
       const taken = answer.added.filter((page) => page.added).length;
-      set({
+      endTake({
         ...from,
         taken: from.taken + taken,
         same: from.same + answer.added.length - taken,
@@ -291,7 +292,7 @@ function retry(url: string, ended: Ended): void {
     (error) => {
       // A list that is no longer current: no Try again here can help.
       const stale = refusal(error)?.code === "bad_request";
-      set({ ...from, missed: stale ? from.missed.map((one) => ({ ...one, again: false })) : from.missed, retrying: null, trouble: takeTrouble(error) });
+      endTake({ ...from, missed: stale ? from.missed.map((one) => ({ ...one, again: false })) : from.missed, retrying: null, trouble: takeTrouble(error) });
     },
   );
 }
@@ -330,11 +331,11 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
     ? "mirror"
     : now.state === "ask"
       ? `ask ${now.trouble?.head ?? ""}`
-      : now.state === "done"
-        ? `done ${now.missed.length}`
-        : now.state === "list" && now.trouble
-          ? `list ${now.trouble.head}`
-        : now.state;
+      : now.state === "done" && now.retrying
+        ? "retrying"
+        : now.state === "done" || now.state === "list"
+          ? `${now.state} ${now.state === "done" ? now.missed.length : ""} ${now.trouble?.head ?? ""}`
+          : now.state;
 
   /** One press counts once: a double click, a held key or a second press within 400 ms does nothing. */
   const once = (event: MouseEvent | FormEvent, act: () => void) => {
@@ -349,10 +350,12 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
     const first = shown.current === null;
     if (!first && shown.current === view) return;
     shown.current = view;
+    // A Try again under way keeps the focus on its button.
+    if (!first && view === "retrying") return;
     // After the first time the focus moves only if it is still in this part (or on what just went away).
     const at = document.activeElement;
     if (!first && at !== document.body && !root.current?.contains(at)) return;
-    const target = view.startsWith("ask") ? fieldRef.current : (nowRef.current ?? troubleRef.current ?? headingRef.current);
+    const target = view.startsWith("ask") ? fieldRef.current : (troubleRef.current ?? nowRef.current ?? headingRef.current);
     target?.focus();
   }, [view]);
 
@@ -365,7 +368,7 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
     else if (now.state === "looking") announce("status", W.looking(now.host));
     else if (now.state === "list" && !now.trouble) announce("status", W.saidFound(now.pages.length, now.host));
     else if (now.state === "taking") announce("status", W.taking(now.count));
-    else if (now.state === "done") announce("status", `${W.taken(now.taken)}${now.missed.length ? ` ${W.saidMissed(now.missed.length)}` : ""}`);
+    else if (now.state === "done" && !now.retrying) announce("status", `${W.taken(now.taken)}${now.missed.length ? ` ${W.saidMissed(now.missed.length)}` : ""}`);
   }, [view, now, mirror, announce]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -525,7 +528,11 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
               </ul>
             </>
           )}
-          {now.trouble && <div role="alert">{oops(now.trouble)}</div>}
+          {now.trouble && (
+            <div className="site-trouble" role="alert" ref={troubleRef} tabIndex={-1}>
+              {oops(now.trouble)}
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -591,6 +598,9 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
                 </button>
               </>
             )}
+            <button type="button" className="lk" onClick={(e) => once(e, () => set({ state: "ask", typed: now.typed, trouble: null }))}>
+              {W.otherAddress}
+            </button>
             <span className="soft">{picked ? "" : W.tickSome}</span>
           </div>
         </>
