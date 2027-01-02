@@ -13,6 +13,7 @@ import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, busyAsBusyErrorAsync, getMet
 import { buildForSwitch, gigradarEverAsked, readForSwitch, type TableMatch } from "./import-gigradar.ts";
 import { makeVerifiedBackupLocked } from "./backup.ts";
 import { withLock, withLockAsync } from "./lock.ts";
+import { COPYING, dropCutOffSwitch } from "./switch-leftovers.ts";
 import { open } from "./twin.ts";
 
 export const WAY_BACK_DAYS = 14;
@@ -151,6 +152,7 @@ export async function switchOver(input: { home: string; source: string; solid: b
     if (state.mode === "own") throw new Error(`This twin already owns its records${state.switchedAt ? ` (since ${state.switchedAt})` : ""}`);
     const found = check(input.home, input.source, now);
     if (!found.ready) throw new Error(`The switch did not happen:\n- ${found.stops.join("\n- ")}`);
+    dropCutOffSwitch(input.home);
     // Keep a complete, restore-tested mirror before changing its ownership.
     await makeVerifiedBackupLocked({ home: input.home, now });
     const file = twinDbPath(input.home);
@@ -162,8 +164,7 @@ export async function switchOver(input: { home: string; source: string; solid: b
         db.exec("BEGIN IMMEDIATE");
         if (getMeta(db, "mode") !== "mirror") throw new Error("This twin already owns its records");
         // No writer can come in while this transaction holds the file, so the copy is whole.
-        fs.copyFileSync(file, path.join(input.home, snapshot), fs.constants.COPYFILE_EXCL);
-        fs.chmodSync(path.join(input.home, snapshot), 0o600);
+        keepWholeCopy(input.home, file, snapshot);
         setMeta(db, "mode", "own");
         setMeta(db, "switched_at", now.toISOString());
         setMeta(db, "way_back_until", wayBackUntil);
@@ -227,6 +228,8 @@ export async function switchNow(input: {
       const sign: unknown = lines.length === 1 ? JSON.parse(lines[0]!) : null;
       if (!sign || typeof sign !== "object" || Object.keys(sign).sort().join(",") !== "keepsCollecting,version" || (sign as {keepsCollecting?:unknown}).keepsCollecting !== true || (sign as {version?:unknown}).version !== 1) throw new Error("unsupported sign");
     } catch { throw new Error("GigRadar gave no valid version 1 capability sign that it keeps collecting; nothing was changed"); }
+    // Before the backup: it would take along a torn copy, and fail on it.
+    dropCutOffSwitch(input.home);
     await makeVerifiedBackupLocked({home: input.home, to: input.backup, now});
     const snapshot = `twin.db.before-switch-${stamp(now)}-${randomBytes(4).toString("hex")}`;
     const snapshotFile = path.join(input.home, snapshot);
@@ -248,11 +251,7 @@ export async function switchNow(input: {
           if (newly.length) throw new Error(`Links do not open: ${newly.join(", ")}`);
           if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("The final import did not check whole");
           input.stop?.("checked");
-          fs.copyFileSync(file, snapshotFile, fs.constants.COPYFILE_EXCL);
-          input.stop?.("snapshot-created");
-          fs.chmodSync(snapshotFile, 0o600);
-          syncFile(snapshotFile);
-          syncFolder(input.home);
+          keepWholeCopy(input.home, file, snapshot, () => input.stop?.("snapshot-created"));
           input.stop?.("snapshot");
           db.exec("BEGIN IMMEDIATE");
           let writes = 0;
@@ -308,6 +307,21 @@ export async function switchNow(input: {
       }
     }
   }));
+}
+
+/** Writes the copy for the way back under a name of its own, and gives it the right one only once it is whole and on the disk. */
+function keepWholeCopy(home: string, file: string, snapshot: string, copied?: () => void): void {
+  const part = path.join(home, `${COPYING}${process.pid}-${randomBytes(8).toString("hex")}`);
+  try {
+    fs.copyFileSync(file, part, fs.constants.COPYFILE_EXCL);
+    copied?.();
+    fs.chmodSync(part, 0o600);
+    syncFile(part);
+    fs.renameSync(part, path.join(home, snapshot));
+    syncFolder(home);
+  } finally {
+    fs.rmSync(part, { force: true });
+  }
 }
 
 /** Existing addresses that opened before the last import must still resolve. */

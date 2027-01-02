@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean; forFact?: number } | { screen: "waiting"; card?: number | null; tab?: "auto"; judge?: true } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null; from?: string } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean; forFact?: number } | { screen: "waiting"; card?: number | null; tab?: "auto"; judge?: true } | { screen: "voice" } | { screen: "settings"; section?: string | null; group?: string } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null; from?: string } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const stripped = hash.replace(/^#/, "");
@@ -33,7 +33,8 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/voice") return { screen: "voice" };
   if (path === "/settings") {
     const section = anchor || params.get("section");
-    return section ? { screen: "settings", section } : { screen: "settings" };
+    const group = params.get("group");
+    return { screen: "settings", ...(section ? { section } : {}), ...(group ? { group } : {}) };
   }
   if (path === "/sides") return { screen: "sides" };
   if (path === "/seen") return { screen: "seen" };
@@ -82,6 +83,10 @@ export const waitingCardHref = (suggestionId: number): string => `#/waiting?card
 export const waitingAutoHref = (): string => "#/waiting?tab=auto";
 /** The address of the hand in which what was taken in is judged (rt-86). */
 export const waitingJudgeHref = (): string => "#/waiting?tab=auto&judge=1";
+/** The address of one group of Settings (rt-87). */
+export const settingsGroupHref = (group: string): string => `#/settings?group=${group}`;
+/** The address of one part of Settings: its group opens, and the focus lands on its heading. */
+export const settingsHref = (section: string): string => `#/settings#${section}`;
 /** The address that opens Settings directly at the automatic acceptance section (rt-28b). */
 export const settingsAutomaticHref = (): string => "#/settings#automatic";
 

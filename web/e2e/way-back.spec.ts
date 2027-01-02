@@ -41,6 +41,7 @@ for (const motion of ["no-preference", "reduce"] as const) {
     const served = await serve("updated");
     await openWindow(page, served);
     await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: /^Your records/ }).click();
     await page.getByRole("button", { name: OPEN }).focus();
     await page.evaluate(() => {
       const seen: string[] = [];
@@ -89,6 +90,7 @@ for (const motion of ["no-preference", "reduce"] as const) {
     await expect(page).toHaveTitle("Sosia");
     await expect(page.locator("#main h1")).toBeFocused();
     await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: /^Your records/ }).click();
     await expect(page.getByRole("button", { name: OPEN })).toBeVisible();
   });
 }
@@ -145,6 +147,7 @@ for (const { width, scheme, text } of SIZES) {
     await page.route("**/api/status", (route) => (gone ? route.fulfill({ status: 409, json: error("gone_back") }) : route.continue()));
     await openWindow(page, await serve("demo"));
     await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: /^Your records/ }).click();
     // Opened wide, where Settings stands in the menu. Only an opened window shows this part. A reload before that would throw the one-time code away.
     await page.getByRole("heading", { name: "Before the last update" }).waitFor();
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });

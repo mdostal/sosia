@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ApiError, get, isRemoteOrigin, send } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import type { BackReport, WayBackAnswer } from "../api/upgrade.ts";
 import { EVERY_MS } from "./Busy.tsx";
 import { Brand } from "./Frame.tsx";
@@ -165,6 +166,19 @@ export function WayBack({ onSessionEnded, onGoneBack }: { onSessionEnded: () => 
       live = false;
     };
   }, [look]);
+
+  // The records changed hands: a copy has nothing to go back to, and its owner may. A question that is open stays.
+  useFollow(() => {
+    if (step !== null && step !== "offer" && step !== "not_counted") return;
+    look()
+      .then((found) => {
+        if (!found) return;
+        setLine(null);
+        setReport(found);
+        setStep("offer");
+      })
+      .catch(() => undefined);
+  }, step === "not_counted");
 
   const count = () => {
     setPressed(true);

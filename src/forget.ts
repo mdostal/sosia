@@ -33,6 +33,7 @@ import { recordingHoldOf } from "./recording-hold.ts";
 import { factHidden, statesFor } from "./state.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
+import { dropCutOffSwitch, KEPT_TWIN } from "./switch-leftovers.ts";
 import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
 
 export { ForgottenError, forgottenIn, keepForgottenOut, recordingPrint };
@@ -47,6 +48,16 @@ export class ForgetError extends Error {
   constructor(code: "not_a_source" | "not_found", message: string) {
     super(message);
     this.code = code;
+  }
+}
+
+const COPIES = (files: readonly string[]): string => `${files.length === 1 ? "The copy" : "The copies"} ${files.join(", ")} in your twin's folder ${files.length === 1 ? "is damaged and cannot be read. It" : "are damaged and cannot be read. They"} may still hold words of what you forget.`;
+/** Copies in the folder that cannot be read, found before anything was taken out. Its message may be shown as it is. */
+export class DamagedCopyError extends Error {
+  readonly files: string[];
+  constructor(files: string[]) {
+    super(`${COPIES(files)} Nothing was forgotten yet. Delete ${files.length === 1 ? "that file" : "those files"} or move ${files.length === 1 ? "it" : "them"} out of the folder and forget again, or forget it everywhere else.`);
+    this.files = files;
   }
 }
 
@@ -78,6 +89,8 @@ export interface WhatGoes {
   outOfReach: string;
   /** Public copies outside the folder that hold it: they must be replaced. Said before the yes and after. The copy in the folder is made again without it. */
   publicCopies?: CopyState[];
+  /** Copies in the folder that are damaged and were left as they are, because the owner said so or the damage showed only on the way. They may hold words of it. */
+  copiesLeft?: string[];
   /** What the owner kept private and goes or is gone: these marks stay, by kind and name only, so it is private if it comes back. Said before the yes and after. */
   marksStay?: string;
 }
@@ -238,25 +251,25 @@ const documentPrint = (text: string): string => writingPrint({ kind: "document",
 
 // ------------------------------------------------------------- the folder
 
-/** Every other twin-shaped file in the folder: the snapshots an upgrade or a restore leaves. */
+/** Every other twin-shaped file in the folder: the snapshots an upgrade, a restore or a switch leaves, and the twin kept on going back. */
 function snapshotsIn(home: string): string[] {
   const live = path.resolve(twinDbPath(home));
   return fs
     .readdirSync(home, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.startsWith("twin.db.before-"))
+    .filter((entry) => entry.isFile() && (entry.name.startsWith("twin.db.before-") || KEPT_TWIN.test(entry.name)) && !/-(journal|wal|shm)$/.test(entry.name))
     .map((entry) => path.join(home, entry.name))
-    .filter((file) => path.resolve(file) !== live && isSqlite(file));
+    .filter((file) => path.resolve(file) !== live && mayHoldWords(file));
 }
 
 const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "latin1");
-function isSqlite(file: string): boolean {
-  const fd = fs.openSync(file, "r");
-  try {
-    const head = Buffer.alloc(16);
-    return fs.readSync(fd, head, 0, 16, 0) === 16 && head.equals(SQLITE_HEADER);
-  } finally {
-    fs.closeSync(fd);
-  }
+/** Any copy that is not empty. One that lost its first page is no database any more and can still hold every word: it counts, and is named as damaged. */
+const mayHoldWords = (file: string): boolean => fs.statSync(file).size > 0;
+
+/** What a forget works on outside its backup. One that was killed leaves it, with the words in it. */
+const SCRATCH = /^\.forget-\d+-[0-9a-f]{8}\.tmp/;
+/** Only under the folder's lock: no other forget is at work then. */
+function dropScratch(home: string): void {
+  for (const entry of fs.readdirSync(home, { withFileTypes: true })) if (entry.isFile() && SCRATCH.test(entry.name)) fs.rmSync(path.join(home, entry.name), { force: true });
 }
 
 function backupsIn(home: string): string[] {
@@ -277,9 +290,38 @@ function backupsIn(home: string): string[] {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   return folders.flatMap(folder => fs.readdirSync(folder, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith(".sosia"))
+    .filter(entry => entry.isFile() && entry.name.endsWith(".sosia") && !entry.name.startsWith("._")) // "._" is macOS's own note beside a file.
     .map(entry => path.join(folder, entry.name)))
-    .filter(isSqlite);
+    .filter(mayHoldWords);
+}
+
+const copiesIn = (home: string): string[] => [...snapshotsIn(home), ...backupsIn(home)];
+const nameOf = (home: string, file: string): string => path.relative(home, file).split(path.sep).join("/");
+/** SQLITE_CORRUPT and SQLITE_NOTADB. In use is not damaged. */
+const isDamage = (error: unknown): boolean => [11, 26].includes(((error as { errcode?: number }).errcode ?? 0) & 0xff);
+
+/**
+ * Reads every copy forget will work in, from end to end, and names the ones that are damaged. One of those would stop it half
+ * way: the twin clean, and the source still in a copy that was not reached.
+ */
+function damagedCopies(home: string): string[] {
+  return copiesIn(home).filter((file) => {
+    let db: DatabaseSync | null = null;
+    try {
+      // Not read-only: a forget that was killed can have left its journal beside the file, and only an opening that may write rolls it back.
+      db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+      if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok") return true;
+      if (pragma(db, "application_id") !== BACKUP_APPLICATION_ID) return false;
+      // What a backup holds can be damaged while the backup itself is a sound database.
+      for (const row of db.prepare("SELECT sha256, data FROM files WHERE kind = 'file' AND sha256 IS NOT NULL").iterate() as Iterable<{ sha256: string; data: Uint8Array }>) if (sha256(Buffer.from(row.data)) !== row.sha256) return true;
+      return false;
+    } catch (error) {
+      if (!isDamage(error)) throw error;
+      return true;
+    } finally {
+      db?.close();
+    }
+  }).map((file) => nameOf(home, file));
 }
 
 interface Work {
@@ -689,7 +731,7 @@ export async function prepareSoundForget(home: string, link: string): Promise<vo
  * Returns what went. Works on a mirror: the piece is taken out here and stays
  * in the program that owns it.
  */
-export function forget(home: string, link: string, opts: { now?: string; onProgress?: (progress: ForgetProgress) => void } = {}): WhatGoes {
+export function forget(home: string, link: string, opts: { now?: string; /** Damaged copies the owner leaves as they are, as DamagedCopyError names them. */ leave?: readonly string[]; onProgress?: (progress: ForgetProgress) => void } = {}): WhatGoes {
   parse(link);
   home = fs.realpathSync(home);
   // Refuse a redirected backup tree before even an upgrade can change the twin.
@@ -707,9 +749,14 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       // Recheck under the mutation lock: a copy may have started after the upgrade.
       assertSoundIdle(home, "own");
       cleanupBackupLeftovers(home, { requireIdle: true });
+      dropScratch(home);
+      dropCutOffSwitch(home);
       const asked = survey(home, link);
       // Before anything is changed or noted: a recording that is being worked on is refused.
       assertSoundIdle(home, new Set(asked.work.prints));
+      // Every copy is read first: a damaged one would stop this half way. The owner hears of it and may leave it.
+      const damaged = damagedCopies(home), leave = new Set(opts.leave), skip = new Set(damaged);
+      if (damaged.some((name) => !leave.has(name))) throw new DamagedCopyError(damaged);
       const stopped = unfinished(home), before = stopped.filter((one) => !sameSource(one, asked));
       // The lessons of automatic acceptance (rt-86) name lines by id. They go first and are written anew at the end.
       const lessons = fs.existsSync(path.join(home, LESSONS_FILE));
@@ -723,13 +770,24 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
           forgetHere(home, all[i]!, at, ends);
         }
         dropSkillMarks(home);
-        for (const file of snapshotsIn(home)) for (const one of all) scrubTwinFile(file, one.work.prints, { said: one.work.said });
+        /** Works in the copies that can be read. Damage that shows only now stops nothing: that copy is named to the owner. */
+        const inCopy = (file: string, work: () => void): void => {
+          if (skip.has(nameOf(home, file))) return;
+          try { work(); } catch (error) {
+            if (!isDamage(error)) throw error;
+            skip.add(nameOf(home, file));
+          }
+        };
+        for (const file of snapshotsIn(home)) inCopy(file, () => { for (const one of all) scrubTwinFile(file, one.work.prints, { said: one.work.said }); });
         // The one that stopped can have taken its rows out and not cleared the free space, where an undone pass leaves words too.
-        if (stopped.length) for (const file of [twinDbPath(home), ...snapshotsIn(home)]) clearFree(file);
+        if (stopped.length) {
+          clearFree(twinDbPath(home));
+          for (const file of snapshotsIn(home)) inCopy(file, () => clearFree(file));
+        }
         const done = new Set<string>();
         // One can be made while this runs.
         for (let left = backupsIn(home); left.length; left = backupsIn(home).filter((file) => !done.has(file))) for (const file of left) {
-          for (const one of all) scrubBackup(home, file, one.work, at);
+          inCopy(file, () => { for (const one of all) scrubBackup(home, file, one.work, at); });
           done.add(file);
           try {
             opts.onProgress?.({ step: "backup", done: done.size, total: Math.max(done.size, left.length), file: path.basename(file) });
@@ -743,6 +801,8 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
           try { choices.exec("PRAGMA secure_delete = ON; VACUUM"); } finally { choices.close(); }
         }
         if (copies.length) goes.publicCopies = copies;
+        delete goes.copiesLeft;
+        if (skip.size) goes.copiesLeft = [...skip];
         // Looked at once more: another program can have written to the chats or the writing meanwhile.
         for (const one of all) if (isLeft(home, one.work)) forgetHere(home, { ...one, livePlan: undefined }, at, ends);
         const left = all.filter((one) => isLeft(home, one.work));

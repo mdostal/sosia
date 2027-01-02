@@ -8,6 +8,7 @@ import type { AskedKeep } from "./asked.ts";
 import { CARD_WORDS } from "./card-words.ts";
 import { Page, type PageLoadState, type PageProps } from "./Page.tsx";
 import { FormsKeep } from "./piece-forms.ts";
+import { useFollow } from "../follow.ts";
 
 export type OpenedEntry = { id: number; link: string; name: string };
 
@@ -83,7 +84,10 @@ export function useOpenedStack({ first = null, wait = false, onChanged, onGone, 
         prev.flatMap((entry) => {
           const answer = said.get(entry.id);
           if (entry.id !== now && answer && notThere(answer.error)) return [];
-          return [answer?.found && entry.id !== now ? { ...entry, name: answer.found.fact.name } : entry];
+          if (!answer?.found) return [entry];
+          if (entry.id !== now) return [{ ...entry, name: answer.found.fact.name }];
+          // It could not be read before, so it has no name yet.
+          return [entry.name ? entry : { ...entry, link: answer.found.fact.link, name: answer.found.fact.name }];
         }),
       );
     });
@@ -93,6 +97,10 @@ export function useOpenedStack({ first = null, wait = false, onChanged, onGone, 
     window.addEventListener("focus", reread);
     return () => window.removeEventListener("focus", reread);
   }, [reread]);
+
+  // The records changed hands (rt-87): the page that is open stays, with its forms and what is typed in them.
+  useFollow(() => formsKeep.moved());
+  useFollow(reread, state === "failed");
 
   /** A paper was held, let go or forgotten: nothing that was read before stands until it is read again. */
   const startOver = useCallback(() => {

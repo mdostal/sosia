@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLogPass, AutoRatedBack, AutoUndo, LeftLine, LeftOut } from "../api/passes.ts";
 import { settingsAutomaticHref, waitingJudgeHref } from "../route.ts";
 import { MarkKey, SureMark } from "./Marks.tsx";
@@ -224,6 +225,10 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
     }
     void loadOverview();
   }, [initial, loadOverview]);
+  // Where the screen around it does not read the log, it does so itself.
+  useFollow(() => {
+    if (!initial) void loadOverview({ silent: data !== null });
+  }, loadError !== null);
 
   const fetchJobPage = useCallback(
     async (passId: number, jobKey: string, opts: { before?: number; kind?: string } = {}) => {

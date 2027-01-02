@@ -8,6 +8,7 @@ import { getOpened, type Opened } from "../api/opened.ts";
 import type { HeldPaperItem, HeldPapersAnswer } from "../api/papers.ts";
 import { certificateKeep } from "../parts/certificate-form.ts";
 import { byGiver, CertificateSources, certificateSub, closedGivers, earnedWords, GiverHead, type GiverGroup, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
+import { useCopy, useFollow } from "../follow.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { CARD_WORDS, sourceCalled } from "../parts/card-words.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
@@ -430,20 +431,24 @@ export function Record({
     [onSessionEnded],
   );
 
+  const [again, setAgain] = useState(0);
+  useFollow(() => setAgain((n) => n + 1), twin.state === "failed");
   useEffect(() => {
     let live = true;
+    // What is on the page stays when it cannot be read again.
+    const show = (next: Twin) => setTwin((was) => (was.state === "ready" ? was : next));
     getStatus()
       .then(({ twin: t }) => live && setTwin(t ? { state: "ready", twin: t } : { state: "none" }))
       .catch((error: unknown) => {
         if (!live) return;
-        if (error instanceof ApiError && error.code === "newer_format") return setTwin({ state: "newer" });
-        if (error instanceof ApiError && error.code === "no_twin") return setTwin({ state: "none" });
-        failed(error, () => setTwin({ state: "failed", why: whyNotOpen(error) }));
+        if (error instanceof ApiError && error.code === "newer_format") return show({ state: "newer" });
+        if (error instanceof ApiError && error.code === "no_twin") return show({ state: "none" });
+        failed(error, () => show({ state: "failed", why: whyNotOpen(error) }));
       });
     return () => {
       live = false;
     };
-  }, [failed]);
+  }, [failed, again]);
 
   useEffect(() => {
     opener.current = null;
@@ -496,12 +501,12 @@ export function Record({
     get<Found>("/api/search", { q, kind, limit: 50 })
       .then((found) => live && setSearched({ q, found }))
       .catch((error: unknown) => {
-        if (live) failed(error, () => setSearched({ q, failed: true }));
+        if (live) failed(error, () => setSearched((was) => was ?? { q, failed: true }));
       });
     return () => {
       live = false;
     };
-  }, [query, revision, failed]);
+  }, [query, revision, again, failed]);
 
   const toggleFilter = (id: OnlyFilter) => {
     const has = onlyFilters.includes(id);
@@ -511,7 +516,7 @@ export function Record({
 
   const clearFilters = () => show({ ...shown, only: null });
 
-  const mirror = twin.state === "ready" && twin.twin.mode === "mirror";
+  const mirror = useCopy(twin.state === "ready" && twin.twin.mode === "mirror");
   const phone = usePhone();
   const kindChoice = (
     <span key="kind" className="find-kind">
@@ -550,7 +555,7 @@ export function Record({
           {mirror && (
             <div className="rec-copy" role="note" aria-label="Copy of GigRadar">
               This twin is a copy of what GigRadar holds. You can read everything here; to answer or change it, make the twin your own.{" "}
-              <a className="lk" href="#/settings">
+              <a className="lk" href="#/settings#own-records">
                 Make it my own
               </a>
             </div>
@@ -673,7 +678,7 @@ function pageOf(key: string, after?: string): Record<string, string | number | u
 }
 
 /** One page of 50 after another (rt-82). With `all`, every page, so a client sort covers the whole list. */
-function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed, all = false) {
+function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed, all = false, open?: { readonly current: string | null }) {
   const [rows, setRows] = useState<Rows<T>>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify(params);
@@ -703,22 +708,31 @@ function usePages<T>(route: string, params: Record<string, string | number | und
   const retry = useCallback(() => setAttempt((v) => v + 1), []);
   /** This one shows nowhere any more. */
   const drop = useCallback((link: string) => setRows((was) => (was.state === "ready" ? { ...was, items: was.items.filter((item) => (item as { link: string }).link !== link) } : was)), []);
-  /** The rows on the screen with what they say now. None comes or goes: an open page stands under its row. */
+  /** The rows on the screen with what they say now. None comes or goes, unless the `whole` list is another: then only the row of an open page stays. */
   const shownCount = rows.state === "ready" ? rows.items.length : 0;
-  const reread = useCallback(async () => {
+  const reread = useCallback(async (whole = false) => {
     const now = new Map<string, T>();
-    let after: string | undefined;
+    let after: string | undefined, first: PageData<T> | undefined;
     try {
       do {
         const page: PageData<T> = await get<PageData<T>>(route, pageOf(key, after));
+        first ??= page;
         for (const item of page.items) now.set((item as { link: string }).link, item);
         after = page.next ?? undefined;
       } while (after && now.size < shownCount);
     } catch {
       return; // What is on the screen stays; the next opening of the list reads it.
     }
+    if (whole)
+      return setRows((was) => {
+        const items = [...now.values()];
+        const at = was.state === "ready" && open?.current && !now.has(open.current) ? was.items.findIndex((item) => (item as { link: string }).link === open.current) : -1;
+        if (was.state === "ready" && at >= 0) items.splice(Math.min(at, items.length), 0, was.items[at]!);
+        return { state: "ready", items, next: after ?? null, first: first! };
+      });
     setRows((was) => (was.state === "ready" ? { ...was, items: was.items.map((item) => now.get((item as { link: string }).link) ?? item) } : was));
-  }, [key, route, shownCount]);
+  }, [key, route, shownCount, open]);
+  useFollow(() => (rows.state === "ready" ? void reread(true) : retry()), rows.state === "failed");
   /** All of them once more, rows that came since included, without the list going away meanwhile. */
   const renew = useCallback(async () => {
     const items: T[] = [];
@@ -1026,7 +1040,9 @@ function CareerTab({
   const onlyParam = formatOnly(only) ?? undefined;
   const upTo = at?.stack[0]!.link;
   const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}), ...(upTo ? { upTo } : {}) }), [meta.params, onlyParam, upTo]);
-  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates");
+  /** The row an open page stands under. */
+  const openRowLink = useRef<string | null>(null);
+  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates", openRowLink);
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
@@ -1059,6 +1075,7 @@ function CareerTab({
   /** A link may open what no row here lists, as with a filter on: its page then stands above the list. */
   const standsAlone = rows.state !== "loading" && rootOpen !== null && !listed && (pages.missing || (at !== null && at.stack.some((entry) => entry.id === rootOpen.id)));
 
+  openRowLink.current = rootOpen?.link ?? null;
   useEffect(() => {
     if (!at || at.closed) return;
     openedOpenerLink.current = at.stack[0]!.link;
@@ -1661,7 +1678,9 @@ function Facts({
   const onlyParam = formatOnly(only) ?? undefined;
   const upTo = at?.stack[0]!.link;
   const params = useMemo(() => ({ order: "name", ...(kind ? { kind } : {}), ...(onlyParam ? { only: onlyParam } : {}), ...(upTo ? { upTo } : {}) }), [kind, onlyParam, upTo]);
-  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+  /** The row an open page stands under. */
+  const openRowLink = useRef<string | null>(null);
+  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null, openRowLink);
   const noun = label.toLowerCase();
   const box = useRef<HTMLDivElement>(null);
   const from = useRef<string | null>(null);
@@ -1682,6 +1701,7 @@ function Facts({
     onSessionEnded,
   });
   const { root, openAt, clear } = pages;
+  openRowLink.current = root?.link ?? null;
   const listed = rows.state === "ready" && root !== null && rows.items.some((row) => row.link === root.link);
   const standsAlone = rows.state !== "loading" && root !== null && !listed && (pages.missing || (at !== null && at.stack.some((entry) => entry.id === root.id)));
   const rowOf = useCallback((link: string) => box.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(link)}"]`), []);

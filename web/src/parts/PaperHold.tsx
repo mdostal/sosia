@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 
 import { ApiError, get, send, type AddedDocument } from "../api.ts";
 import type { HeldPaperItem, HeldPapersAnswer, Hold, HoldChoiceAnswer, PaperHoldAnswer, PaperLook, ShownPaper } from "../api/papers.ts";
+import { useFollow } from "../follow.ts";
 import { addOpenHref } from "../route.ts";
 import { Shape, SureMark } from "./Marks.tsx";
 import { notShown } from "./RecordingHold.tsx";
@@ -298,7 +299,8 @@ export function usePaperHolds({
         setList({ state: "unavailable" });
         return null;
       }
-      setList({ state: "failed" });
+      const busy = error instanceof ApiError && error.code === "busy";
+      setList((was) => (busy && was.state === "ready" ? was : { state: "failed" }));
       return null;
     }
   }, [ended, announceLook]);
@@ -533,7 +535,7 @@ export function HeldPapers({
         </h2>
         <p>
           {HOLD_MIRROR_LIST}
-          <a href="#/settings">Settings, Your records</a>.
+          <a href="#/settings#own-records">Settings, Your records</a>.
         </p>
       </section>
     );
@@ -768,6 +770,10 @@ export function usePaperHoldForPanel({
       if (slowTimer.current) clearTimeout(slowTimer.current);
     };
   }, [docId, link, onSessionEnded]);
+  // The records changed hands: whether it is held is asked again, and its words stay as they are shown.
+  useFollow(() => {
+    if (docId !== null) get<PaperHoldAnswer>("/api/papers/hold", { document: docId }).then(setInfo, () => undefined);
+  }, info === null);
 
   const toggle = useCallback(async () => {
     if (docId === null || !info || mirror || busy.current) return;
@@ -1015,7 +1021,7 @@ export function PaperHoldPanel({
         <>
           <p>{HOLD_MIRROR_PANEL}</p>
           <p>
-            <a href="#/settings">Settings, Your records</a>
+            <a href="#/settings#own-records">Settings, Your records</a>
           </p>
         </>
       ) : (

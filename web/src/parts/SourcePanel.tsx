@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type Recording, type WhatGoes } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import type { Hold, PaperHoldAnswer, ShownPaper } from "../api/papers.ts";
 import { openHref, recordingHref, waitingCardHref } from "../route.ts";
 import { sourceCalled } from "./card-words.ts";
@@ -18,10 +19,12 @@ import { docIdOf, PaperHoldPanel, PaperLiveRegions, PaperWordsBox, usePaperHoldF
 import { factIdOf, useOpenedStack } from "./opened-stack.tsx";
 import { ItsSide, WhoMaySeeIt } from "./PieceMarks.tsx";
 import { RecordingWhy } from "./RecordingHold.tsx";
+import { DamagedCopies, damagedIn } from "./DamagedCopies.tsx";
 import { State } from "./State.tsx";
+import { DAMAGED_COPY } from "./states.ts";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"]; marksStay?: string | undefined } | { state: "failed"; message: string };
+type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"]; marksStay?: string | undefined; copiesLeft?: string[] | undefined } | { state: "failed"; message: string };
 
 const LINK = /^sosia:(evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
@@ -111,10 +114,11 @@ function PaperPanel({ link, about, canAnswer, fromBar = false, suggestion = null
         if (!live) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         const code = error instanceof ApiError ? error.code : "";
-        setLoaded({
+        const next: Loaded = {
           state: "failed",
           message: code === "not_found" ? "That is not on file. That does not mean no." : code === "bad_request" ? "That is not a link to the twin." : "Sosia could not open this source.",
-        });
+        };
+        setLoaded((was) => (reloadCount > 0 && was.state === "open" && code !== "not_found" ? was : next));
       });
     return () => {
       live = false;
@@ -124,6 +128,8 @@ function PaperPanel({ link, about, canAnswer, fromBar = false, suggestion = null
   useEffect(() => {
     setReloadCount(0);
   }, [link]);
+  // The records changed hands while it lies open.
+  useFollow(() => loaded.state !== "forgotten" && setReloadCount((n) => n + 1), loaded.state === "failed");
 
   const confirmation = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), [link]);
@@ -200,7 +206,7 @@ function PaperPanel({ link, about, canAnswer, fromBar = false, suggestion = null
 
   const forgotten = (goes: WhatGoes) => {
     // A late response must refresh the record without replacing a different source.
-    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn, marksStay: goes.marksStay } : current);
+    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn, marksStay: goes.marksStay, copiesLeft: goes.copiesLeft } : current);
     onForgotten?.();
   };
 
@@ -242,7 +248,7 @@ function PaperPanel({ link, about, canAnswer, fromBar = false, suggestion = null
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "forgotten" && (
         <p ref={confirmation} tabIndex={-1} role="status" className="source-body">
-          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.{loaded.marksStay ? ` ${loaded.marksStay}` : ""}
+          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.{loaded.marksStay ? ` ${loaded.marksStay}` : ""}{loaded.copiesLeft?.length ? ` ${DAMAGED_COPY.left(loaded.copiesLeft)}` : ""}
         </p>
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
@@ -521,12 +527,14 @@ type Forgetting = { state: "idle" } | { state: "asking" } | { state: "shown"; go
 function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onForgotten: (goes: WhatGoes) => void; onSessionEnded: () => void }) {
   const [step, setStep] = useState<Forgetting>({ state: "idle" });
   const [problem, setProblem] = useState<string | null>(null);
+  const [damaged, setDamaged] = useState<string[] | null>(null);
   const name = useId();
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    if (step.state === "shown") heading.current?.focus();
-  }, [step.state]);
+    // A damaged copy that stopped it has the focus itself.
+    if (step.state === "shown" && !damaged) heading.current?.focus();
+  }, [step.state, damaged]);
 
   const failed = (error: unknown, fallback: string) => {
     if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -544,13 +552,16 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
       });
   };
 
-  const forget = (goes: WhatGoes) => {
+  const forget = (goes: WhatGoes, leave?: string[]) => {
     setProblem(null);
+    setDamaged(null);
     setStep({ state: "forgetting", goes });
-    send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source })
+    send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source, ...(leave ? { leave } : {}) })
       .then((done) => onForgotten(done.goes))
       .catch((error: unknown) => {
         setStep({ state: "shown", goes });
+        const files = damagedIn(error);
+        if (files) return setDamaged(files);
         failed(error, "Sosia could not forget it. Nothing was forgotten.");
       });
   };
@@ -598,10 +609,11 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
         <button type="button" className="btn mo-press" onClick={() => forget(goes)} disabled={step.state === "forgetting"}>
           Forget it
         </button>{" "}
-        <button type="button" className="btn mo-press" onClick={() => setStep({ state: "idle" })} disabled={step.state === "forgetting"}>
+        <button type="button" className="btn mo-press" onClick={() => { setDamaged(null); setStep({ state: "idle" }); }} disabled={step.state === "forgetting"}>
           Keep it
         </button>
       </p>
+      {damaged && <DamagedCopies files={damaged} busy={step.state === "forgetting"} onLeave={() => forget(goes, damaged)} />}
       {problem && <p role="alert">{problem}</p>}
     </section>
   );

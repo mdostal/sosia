@@ -25,7 +25,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = TwinProblemCode | "session_ended" | "held" | "not_found" | "mirror" | "no_model" | "decided" | "changed" | "exists" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "not_in_use" | "bad_place" | "no_link" | "site" | "internal";
+export type ErrorCode = TwinProblemCode | "session_ended" | "held" | "not_found" | "mirror" | "no_model" | "decided" | "changed" | "exists" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "not_in_use" | "bad_place" | "damaged_copy" | "no_link" | "site" | "internal";
 
 export class AppError extends Error {
   readonly status: number;

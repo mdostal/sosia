@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Status } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import type { AutoLevel, AutoLog, AutoLook, AutoPass, AutoSetResult } from "../api/passes.ts";
 import { settingsAutomaticHref, waitingAutoHref } from "../route.ts";
 import { MarkKey } from "./Marks.tsx";
@@ -73,9 +74,11 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
     setWideLook(wide);
   }, []);
 
-  const load = useCallback(async () => {
-    setPhase("loading");
-    setErrorState(null);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) {
+      setPhase("loading");
+      setErrorState(null);
+    }
     try {
       const [log, statusRes] = await Promise.all([
         get<AutoLog>("/api/auto", { limit: 1 }),
@@ -97,6 +100,7 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
           }
         }
       }
+      if (quiet) setErrorState(null);
       setPhase("ready");
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") {
@@ -107,6 +111,7 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
         setPhase("hidden");
         return;
       }
+      if (quiet) return;
       setErrorState({
         title: error instanceof ApiError ? error.message : AUTO_SWITCH_WORDS.loadFailedTitle,
         body: AUTO_SWITCH_WORDS.loadFailedBody,
@@ -119,6 +124,8 @@ export function AutoSwitch({ focusNow = false, onSessionEnded }: { focusNow?: bo
   useEffect(() => {
     void load();
   }, [load]);
+  // The records changed hands: a question that is open here stays until it is answered.
+  useFollow(() => void load(phase === "ready"), phase === "load_error");
 
   useEffect(() => {
     if (!focusNow || phase === "hidden") return;

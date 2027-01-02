@@ -49,7 +49,6 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
           maxLength={opts.max}
           placeholder={opts.placeholder}
           value={draft[field]}
-          disabled={readOnly}
           readOnly={saving}
           required={field === "name"}
           aria-invalid={bad || undefined}

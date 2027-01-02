@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError, send, type Question as QuestionData } from "../api.ts";
 import type { AnswerQuestionReply, TakeBackQuestionReply } from "../api/card-questions.ts";
 import { CARD_WORDS, isOwnWord, ownDates, papersOf, parseCustomDateInput, pickedWords, pickWords, QUESTION_LEAD, showAllSources, sourceSays, undoFailedWords, youChoseWords } from "./card-words.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 
 export type QuestionSavedPhase =
   | { kind: "saved_factual"; choice: string; label: string }
@@ -163,6 +164,8 @@ export interface QuestionProps {
   focusOnMount?: boolean;
   /** An answer is on its way: the question must stay where it is. */
   onSaving?: () => void;
+  /** Dates are typed and not sent yet, or not any more. */
+  onTyped?: (typed: boolean) => void;
   /** It was not saved. `stale`: something changed since it was read, so it should be read again. */
   onNotSaved?: (message: string, stale: boolean) => void;
 }
@@ -236,6 +239,7 @@ export function Question({
   numberOf,
   focusOnMount = false,
   onSaving,
+  onTyped,
   onNotSaved,
 }: QuestionProps) {
   const uid = useId();
@@ -274,6 +278,15 @@ export function Question({
       otherBtnRef.current?.focus();
     }
   }, [customOpen]);
+
+  const typed = customOpen && customValue.trim() !== "";
+  const told = useRef({ typed: false, onTyped });
+  told.current.onTyped = onTyped;
+  useEffect(() => {
+    if (told.current.typed === typed) return;
+    told.current.typed = typed;
+    told.current.onTyped?.(typed);
+  }, [typed]);
 
   const submit = async (answer: Answer, label: string, picked = label) => {
     if (readOnly || phase.kind === "saving") return;
@@ -329,7 +342,8 @@ export function Question({
 
   const busy = phase.kind === "saving";
   // Only dates can be something else than what the sources say: they are two fixed fields, and nobody has to read them.
-  const showOther = !readOnly && question.kind === "dates";
+  // What was typed stays when the twin becomes a copy meanwhile: only the button is off.
+  const showOther = question.kind === "dates";
 
   if (phase.kind === "saved_factual" || phase.kind === "saved_quiet") {
     return (
@@ -376,7 +390,7 @@ export function Question({
         <div className="qb-err" role="alert">
           <p>{phase.message}</p>
           <p>{youChoseWords(phase.picked)}</p>
-          <button type="button" className="btn mo-press" onClick={() => void submit(phase.answer, phase.label, phase.picked)}>
+          <button type="button" className="btn mo-press" disabled={readOnly} onClick={() => void submit(phase.answer, phase.label, phase.picked)}>
             {CARD_WORDS.tryAgain}
           </button>
         </div>
@@ -463,13 +477,14 @@ export function Question({
               aria-invalid={customError ? "true" : undefined}
               aria-describedby={customError ? `${uid}-custom-err` : undefined}
             />
-            <button type="submit" className="btn mo-press" disabled={busy}>
+            <button type="submit" className="btn mo-press" disabled={busy || readOnly} aria-describedby={readOnly ? `${uid}-off` : undefined}>
               {CARD_WORDS.saveValue}
             </button>
             <button type="button" className="lk mo-press" onClick={closeCustom}>
               {CARD_WORDS.cancel}
             </button>
           </div>
+          <SwitchedOff id={`${uid}-off`} off={readOnly} />
           {customError && (
             <p id={`${uid}-custom-err`} role="alert" className="qb-custom-err">
               {customError}

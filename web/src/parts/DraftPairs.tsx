@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { get, send } from "../api.ts";
+import { get, send, type WhatGoes } from "../api.ts";
+import { DamagedCopies, damagedIn } from "./DamagedCopies.tsx";
+import { DAMAGED_COPY } from "./states.ts";
 
 type Pair = { id: string; neighbour: string; draft: string; approved: string; state: "ask" | "own" | "held"; link: string; model: string; side: string };
 
@@ -10,22 +12,28 @@ export function DraftPairs({ ended }: { ended: (error: unknown) => string }) {
   const [busy, setBusy] = useState(false);
   const [forgetting, setForgetting] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [damaged, setDamaged] = useState<string[] | null>(null);
   const load = useCallback(async () => {
     const view = await get<{ pairs: Pair[] }>("/api/neighbour-drafts");
     setPairs(view.pairs);
   }, []);
   useEffect(() => { void load().catch(error => setError(ended(error))); }, [load, ended]);
 
-  const change = async (id: string, decision: "yes" | "no" | "forget") => {
+  const change = async (id: string, decision: "yes" | "no" | "forget", leave?: string[]) => {
     setBusy(true);
     setError("");
     setMessage("");
+    setDamaged(null);
     try {
-      await send(decision === "forget" ? "DELETE" : "POST", `/api/neighbour-drafts/${encodeURIComponent(id)}`, decision === "forget" ? undefined : { decision });
+      // Without the damaged copies the owner was told of: only the forget route takes that word.
+      const left = leave && (await send<{ goes: WhatGoes }>("POST", "/api/forget", { link: `sosia:draft/${id}`, leave })).goes.copiesLeft;
+      if (!leave) await send(decision === "forget" ? "DELETE" : "POST", `/api/neighbour-drafts/${encodeURIComponent(id)}`, decision === "forget" ? undefined : { decision });
       setForgetting(null);
       await load();
-      setMessage(decision === "forget" ? "The pair was forgotten." : decision === "yes" ? "You allowed learning from this edit." : "This edit is held out of learning.");
+      setMessage(decision === "forget" ? `The pair was forgotten.${left?.length ? ` ${DAMAGED_COPY.left(left)}` : ""}` : decision === "yes" ? "You allowed learning from this edit." : "This edit is held out of learning.");
     } catch (error) {
+      const files = damagedIn(error);
+      if (files) return setDamaged(files);
       setError(ended(error));
     } finally {
       setBusy(false);
@@ -51,12 +59,13 @@ export function DraftPairs({ ended }: { ended: (error: unknown) => string }) {
       <div className="rw-do">
         {pair.state !== "own" && <button className="btn mo-press" disabled={busy} onClick={() => void change(pair.id, "yes")}>Yes, learn from this edit</button>}
         {pair.state !== "held" && <button className="btn mo-press" disabled={busy} onClick={() => void change(pair.id, "no")}>No, hold it out</button>}
-        <button className="btn mo-press" disabled={busy} onClick={() => setForgetting(pair.id)}>Forget this pair</button>
+        <button className="btn mo-press" disabled={busy} onClick={() => { setDamaged(null); setForgetting(pair.id); }}>Forget this pair</button>
       </div>
       {forgetting === pair.id && <div>
         <p>Forget this pair and its copies in accessible backups in your Sosia folder? Copies elsewhere need removing separately. A model already trained on this edit needs retraining to remove its influence.</p>
         <button className="btn mo-press" disabled={busy} onClick={() => void change(pair.id, "forget")}>Forget this pair for good</button>
-        <button className="btn mo-press" disabled={busy} onClick={() => setForgetting(null)}>Keep it</button>
+        <button className="btn mo-press" disabled={busy} onClick={() => { setForgetting(null); setDamaged(null); }}>Keep it</button>
+        {damaged && <DamagedCopies files={damaged} busy={busy} onLeave={() => void change(pair.id, "forget", damaged)} />}
       </div>}
     </article>)}
     {error && <p role="alert">{error}</p>}

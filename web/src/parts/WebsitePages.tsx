@@ -19,6 +19,7 @@ import {
 import { ApiError, getKey, send } from "../api.ts";
 import type { PagesListAnswer, PagesTakeAnswer } from "../api/pages.ts";
 import { Shape } from "./Marks.tsx";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 import { SERVER_FORGOTTEN, SERVER_NOT_REACHED, SERVER_OTHER_HOST, SERVER_SCRIPT_ONLY, SITE_WORDS as W } from "./states.ts";
 
 const COOLDOWN_MS = 400;
@@ -325,9 +326,15 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
   const helpId = useId();
   const troubleId = useId();
   const headingId = useId();
+  const offId = useId();
+
+  // On a copy there is only the sentence, unless something stands here already: that stays, switched off (rt-87).
+  const begun = useRef(false);
+  if (!mirror || now.state !== "ask" || now.typed.trim() !== "") begun.current = true;
+  const shut = !begun.current;
 
   // What is on the part, as far as the focus and the screen reader care.
-  const view = mirror
+  const view = shut
     ? "mirror"
     : now.state === "ask"
       ? `ask ${now.trouble?.head ?? ""}`
@@ -363,13 +370,13 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
   useEffect(() => {
     if (saidFor.current === view) return;
     saidFor.current = view;
-    if (mirror) return;
+    if (shut) return;
     if (now.state === "ask" && now.trouble) announce("alert", `${now.trouble.head} ${now.trouble.body}`);
     else if (now.state === "looking") announce("status", W.looking(now.host));
     else if (now.state === "list" && !now.trouble) announce("status", W.saidFound(now.pages.length, now.host));
     else if (now.state === "taking") announce("status", W.taking(now.count));
     else if (now.state === "done" && !now.retrying) announce("status", `${W.taken(now.taken)}${now.missed.length ? ` ${W.saidMissed(now.missed.length)}` : ""}`);
-  }, [view, now, mirror, announce]);
+  }, [view, now, shut, announce]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // A key held down presses once.
@@ -382,7 +389,7 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
 
   const list = now.state === "list" ? now : null;
   const picked = list ? list.pages.filter((page) => page.on).length : 0;
-  const heading = mirror
+  const heading = shut
     ? W.yourWebsite
     : list
       ? list.pages.length === 1
@@ -414,10 +421,10 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
         </button>
       </div>
 
-      {mirror ? (
+      {shut ? (
         <p>
           {W.mirrorBefore}
-          <a href="#/settings">{W.mirrorLink}</a>.
+          <a href="#/settings#own-records">{W.mirrorLink}</a>.
         </p>
       ) : now.state === "ask" ? (
         <>
@@ -444,9 +451,10 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
                 onChange={(event) => typeAddress(event.target.value)}
               />
             </label>
-            <button type="submit" className="btn mo-press">
+            <button type="submit" className="btn mo-press" disabled={mirror} aria-describedby={mirror ? offId : undefined}>
               {W.findItsPages}
             </button>
+            <SwitchedOff id={offId} off={mirror} />
           </form>
           <p className="soft sm" id={helpId}>
             {W.addressHelp}
@@ -516,6 +524,7 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
                       <button
                         type="button"
                         className="lk"
+                        disabled={mirror}
                         aria-disabled={now.retrying ? true : undefined}
                         onClick={(e) => once(e, () => retry(one.url, ended))}
                       >
@@ -560,7 +569,7 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
           {now.trouble && (
             <div className="site-trouble" role="alert" ref={troubleRef} tabIndex={-1}>
               {oops(now.trouble)}
-              <button type="button" className="lk" onClick={(e) => once(e, () => take(ended))}>
+              <button type="button" className="lk" disabled={mirror} onClick={(e) => once(e, () => take(ended))}>
                 {W.tryAgain}
               </button>
             </div>
@@ -569,7 +578,9 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
             <button
               type="button"
               className="btn rp-btn-go take-go mo-press"
+              disabled={mirror}
               aria-disabled={picked ? undefined : true}
+              aria-describedby={mirror ? offId : undefined}
               onClick={(e) => once(e, () => take(ended))}
             >
               {W.take(picked)}
@@ -605,6 +616,7 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
           </div>
         </>
       )}
+      {now.state !== "ask" && <SwitchedOff id={offId} off={mirror && !shut} />}
     </div>
   );
 }

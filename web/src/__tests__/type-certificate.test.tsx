@@ -267,6 +267,7 @@ describe("Type a certificate", () => {
     await open();
     expect(screen.getByText("This twin is a copy of what GigRadar holds, so you can open everything here and change nothing.")).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
-    expect(box(/^Name/).disabled).toBe(true);
+    // The field is open like every field on a copy: what stands in it stays when the records change hands (rt-87).
+    expect(box(/^Name/).disabled).toBe(false);
   });
 });

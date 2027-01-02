@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type SpeechSetupStatus } from "../api.ts";
+import { useCopy, useFollow } from "../follow.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 
 const formatSize = (bytes: number): string => {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -23,6 +25,7 @@ export function SpeechSetup({ ended }: { ended: (error: unknown) => boolean }) {
   endedRef.current = ended;
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [problem, setProblem] = useState<string | null>(null);
+  const copy = useCopy(false);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -39,6 +42,7 @@ export function SpeechSetup({ ended }: { ended: (error: unknown) => boolean }) {
   useEffect(() => {
     void fetchStatus();
   }, [fetchStatus]);
+  useFollow(() => void fetchStatus(), loaded.state === "failed");
 
   const running = loaded.state === "ready" && loaded.status.running;
 
@@ -110,12 +114,14 @@ export function SpeechSetup({ ended }: { ended: (error: unknown) => boolean }) {
             <button
               type="button"
               className="btn mo-press"
-              disabled={status.running}
+              disabled={copy || status.running}
+              aria-describedby={copy ? "speech-off" : undefined}
               onClick={() => void start()}
             >
               {status.running ? (status.stage ?? "Setting up…") : "Set up writing out recordings"}
             </button>
           </p>
+          <SwitchedOff id="speech-off" field={false} off={copy} />
         </>
       )}
 

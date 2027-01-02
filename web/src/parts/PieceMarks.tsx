@@ -1,11 +1,12 @@
 // What the owner says of a piece itself: work or outside work, since when, who may see it, and its side. The same on a
 // drawn page and beside an opened source. Nothing is read from the twin before the owner opens it on a page.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Seen, type SeenAnswer, type Side } from "../api.ts";
 import { CARD_WORDS } from "./card-words.ts";
 import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
 import { SEEN_LEVELS, seenFrom } from "./seen.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 
 const MARKED = new Set(["skill", "concept", "methodology", "project"]);
 type Life = "work" | "outside" | "both" | null;
@@ -21,7 +22,7 @@ const LIVES: Array<{ life: Life; label: string }> = [
  * (rt-21). Only the owner says it. Marked outside work, it stays out of
  * resumes, job answers and every side about work.
  */
-function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: number; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
+function LifeMark({ id, mirror, life, sinceWords, onChanged, onSessionEnded }: { id: number; mirror: boolean; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
   const [mark, setMark] = useState<Life>(LIVES.find((one) => one.life === life)?.life ?? null);
   const [said, setSaid] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -46,7 +47,7 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
         <legend className="soft">Outside work stays out of resumes, job answers and your sides about work.</legend>
         {LIVES.map((one) => (
           <label key={one.label} className="seen-level">
-            <input type="radio" name={name} checked={mark === one.life} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
+            <input type="radio" name={name} checked={mark === one.life} disabled={mirror} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
             <span>{one.label}</span>
           </label>
         ))}
@@ -62,11 +63,12 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
         <label htmlFor={`${name}-since`}>Since when</label>
         <input id={`${name}-since`} name="since" defaultValue={typeof sinceWords === "string" ? sinceWords : ""} maxLength={200} placeholder="since 2009" autoComplete="off" />
         <span className="rw-do">
-          <button type="submit" className="btn mo-press">
+          <button type="submit" className="btn mo-press" disabled={mirror}>
             Save since when
           </button>
         </span>
       </form>
+      <SwitchedOff off={mirror} />
       {problem && <p role="alert">{problem}</p>}
       <p aria-live="polite" aria-atomic="true" className="soft">
         {said}
@@ -221,7 +223,11 @@ export function PieceMarks({ id, link, kind, readOnly, onChanged, onSessionEnded
   /** Marking a piece changes which sides may see it, so that part reads again. */
   const [marks, setMarks] = useState(0);
   const body = useId();
-  const marked = MARKED.has(kind) && !readOnly;
+  // A copy has none of this, unless it stood here already: then it stays, switched off, with what was typed.
+  const begun = useRef(false);
+  if (!open) begun.current = false;
+  else if (!readOnly && node !== null && node !== "failed") begun.current = true;
+  const marked = MARKED.has(kind) && (!readOnly || begun.current);
   useEffect(() => {
     if (!open || !marked) return;
     let live = true;
@@ -249,6 +255,7 @@ export function PieceMarks({ id, link, kind, readOnly, onChanged, onSessionEnded
             {marked && node !== null && node !== "failed" && (
               <LifeMark
                 id={id}
+                mirror={readOnly}
                 life={node.attributes?.life}
                 sinceWords={node.attributes?.sinceWords}
                 onChanged={() => {

@@ -132,7 +132,7 @@ describe("Read my papers on Add (rt-74)", () => {
 
     const section = await screen.findByRole("region", { name: "Read my papers" });
     expect(within(section).getByRole("heading", { name: "Choose a model before reading" })).toBeTruthy();
-    expect(within(section).getByRole("link", { name: "Choose a model" }).getAttribute("href")).toBe("#/settings");
+    expect(within(section).getByRole("link", { name: "Choose a model" }).getAttribute("href")).toBe("#/settings#who");
     expect(within(section).queryByRole("button", { name: "Read my papers" })).toBeNull();
   });
 

@@ -1,3 +1,4 @@
+import type { OwnRefusal, OwnStep, WrittenKind } from "../api/own.ts";
 import type { Hold, HoldReason } from "../api/papers.ts";
 import type { ReadingSourceKind, ReadingStopCode, SourceKindId } from "../api/reading.ts";
 
@@ -552,6 +553,117 @@ export const AUTO_SWITCH_WORDS = {
   seeTakenIn: "See what was taken in",
 };
 
+/** The five groups of Settings (rt-87): the name, and what stands in it. */
+export type SettingsGroup = "who" | "you" | "see" | "records" | "app";
+export const SETTINGS_GROUP_WORDS: Record<SettingsGroup, { name: string; about: string }> = {
+  who: { name: "Who thinks", about: "The model that answers, where your data goes" },
+  you: { name: "You", about: "Your sides, how cards are shown" },
+  see: { name: "Who may see it", about: "Visibility, public copy, neighbours, devices" },
+  records: { name: "Your records", about: "Automatic acceptance, backups, who holds them" },
+  app: { name: "This app", about: "Light and dark, updates, this computer" },
+};
+
+/** The own button (rt-87): a copy of GigRadar becomes the owner's own twin, and the way back for 14 days. */
+const ownThings = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+const OWN_KINDS: Record<WrittenKind["kind"], [string, string?]> = {
+  fact: ["fact"],
+  document: ["paper"],
+  recording: ["recording"],
+  suggestion: ["thing that waits for your yes", "things that wait for your yes"],
+  other: ["smaller change"],
+  removed: ["thing you removed would be back", "things you removed would be back"],
+};
+export const OWN_WORDS = {
+  copyTitle: "Make your twin hold its own records",
+  ownTitle: "Your twin holds its own records",
+  copyNow: "Today it is a copy of what GigRadar holds, so nothing you change here would last.",
+  changes: "What changes",
+  changed: [
+    ["ok", "You can add documents, give dates and put things right here."],
+    ["ok", "GigRadar keeps collecting for you. It no longer decides what is true about you."],
+    ["less", "Some lists get shorter at first. What only GigRadar marked as confirmed waits for your own yes."],
+    ["back", "You can go back for 14 days."],
+  ] as ReadonlyArray<["ok" | "less" | "back", string]>,
+  file: "GigRadar’s database file",
+  folder: "GigRadar’s program folder",
+  paths: "Give the full path of each, for example ~/gigradar/gigradar.db and ~/gigradar. Sosia changes nothing there; it reads the file and asks the program one question.",
+  never: "This GigRadar has never asked Sosia",
+  neverMore: "For an older GigRadar, without its folder. Sosia checks that it is so.",
+  go: "Make it my own",
+  first: "First Sosia makes a backup and checks every link. If a check fails, nothing changes.",
+  checking: "Sosia is checking. Nothing is changed yet.",
+  passed: "The checks passed. Your twin is being made your own.",
+  noStop: "This cannot be stopped half way. Keep Sosia open.",
+  elsewhere: "The switch runs in another program on this computer. This page shows how it ended.",
+  steps: {
+    backup: { done: "A fresh backup, made and read back", now: "asking GigRadar, and making a backup." },
+    import: { done: "One last import from GigRadar", now: "reading GigRadar one last time." },
+    links: { done: "Every link was checked", now: "checking every link." },
+    copy: { done: "A copy for the way back is kept", now: "keeping a copy for the way back." },
+    yours: { done: "The twin is yours", now: "putting your own twin in place." },
+  } satisfies Record<OwnStep, { done: string; now: string }>,
+  passedList: "Checks that passed",
+  now: "Now:",
+  stopped: "Sosia stopped before changing anything.",
+  todo: "What to do:",
+  asItWas: "Your twin is as it was.",
+  found: "What Sosia found:",
+  again: "Try again",
+  noAnswer: "Sosia does not answer, so this window cannot say how it ended. Start Sosia again to see.",
+  since: (day: string): string => `Your twin owns its records since ${day}.`,
+  linksWhole: "Every link was checked, and none is broken.",
+  linksBefore: (n: number): string => `Every link was checked. ${ownThings(n, "link")} led nowhere in GigRadar already, and ${n === 1 ? "stays" : "stay"} as ${n === 1 ? "it was" : "they were"}.`,
+  shorter: "Some lists are shorter now. They grow again with each yes you give in",
+  shorterLink: "Waiting",
+  back: "Going back",
+  until: (day: string): string => `You can go back until ${day}. What you changed here since then would be lost; Sosia shows you the list first.`,
+  untilShort: (day: string): string => `You can go back until ${day}.`,
+  closed: (day: string): string => `You could go back until ${day}. That time is over; your twin keeps its records.`,
+  goBack: "Go back to the copy",
+  looking: "Looking up what you changed since. Nothing is changed.",
+  asks: "Go back to the copy?",
+  lost: "You would lose what came since:",
+  nothingLost: "Nothing was written here since, so nothing would be lost.",
+  aside: "Today’s twin is not deleted. It is kept aside on this computer. Once it has begun it cannot be stopped.",
+  keep: "Keep my own",
+  going: "Going back. This cannot be stopped now. Keep Sosia open.",
+  notBack: "Sosia did not go back.",
+  asItIs: "Your twin is as it is now, and nothing was changed.",
+  onlyThere: "This works at the computer Sosia runs on.",
+  kind: (one: WrittenKind): string => {
+    const more = one.n - one.names.length;
+    const names = one.names.length ? `: ${one.names.join(", ")}${more > 0 ? ` and ${more.toLocaleString("en")} more` : ""}` : "";
+    return `${ownThings(one.n, ...OWN_KINDS[one.kind])}${names}`;
+  },
+  bannerCopy: "This twin is a copy of what GigRadar holds. You can look at everything here; changes that write to your twin wait until your twin holds its own records.",
+  bannerPaired: "Opened from a paired device.",
+  bannerPairedMore: "You can look at the settings here. Changes that touch files on the computer Sosia runs on, such as backups or who holds the records, work at that computer only.",
+};
+
+/** What stopped it, and the one next step. `words` is true where Sosia's own words say more than these do. */
+export const OWN_REFUSALS: Record<OwnRefusal, { what: string; todo: string; words?: true }> = {
+  no_file: { what: "There is no file Sosia can open at that place", todo: "check the path of GigRadar’s database file, then try again." },
+  not_file: { what: "That is not a file", todo: "give GigRadar’s database file itself, not the folder it is in, then try again." },
+  not_gigradar: { what: "That file is not a GigRadar database", todo: "choose the file GigRadar keeps its data in, then try again." },
+  newer_gigradar: { what: "This GigRadar is newer than this Sosia knows", todo: "update Sosia, then try again.", words: true },
+  own_twin: { what: "That file is in your twin’s own folder", todo: "give the file of GigRadar itself, then try again." },
+  asked_before: { what: "GigRadar has asked Sosia before", todo: "take the tick away and give GigRadar’s program folder, then try again." },
+  no_sign: { what: "GigRadar has not said that it keeps collecting", todo: "check its program folder, or update GigRadar on this computer, then try again." },
+  proposals: { what: "An interview in GigRadar still has open proposals", todo: "finish them in GigRadar, then try again." },
+  links: { what: "Some links would no longer open", todo: "let GigRadar finish what it is doing, then try again.", words: true },
+  import: { what: "The last import did not come over whole", todo: "close GigRadar, then try again.", words: true },
+  backup: { what: "The backup could not be made or read back", todo: "make one under Back up and move to see why, then try again.", words: true },
+  no_room: { what: "There is not enough free room on the disk", todo: "make room for a few copies of your twin, then try again." },
+  busy: { what: "Something else is using your twin right now", todo: "wait until it is done, then try again." },
+  already: { what: "This twin holds its own records already", todo: "open this page again to see it." },
+  no_names: { what: "Your twin does not know how your name is written in the recordings", todo: "import from GigRadar once more with your name, then try again." },
+  closed: { what: "The 14 days are over", todo: "nothing. Your twin keeps its records." },
+  copy_gone: { what: "The copy from before is no longer there", todo: "restore a backup from before, under Back up and move, if you need it." },
+  died: { what: "Sosia was stopped in the middle", todo: "try again." },
+  cut_off: { what: "The last try was cut off, because Sosia was closed or the computer stopped", todo: "try again, and keep Sosia open until it is done." },
+  unknown: { what: "Something stopped it that Sosia has no better words for", todo: "try again. If it comes back, keep these words for whoever helps you.", words: true },
+};
+
 export const AUTO_NOTICE_WORDS = {
   lead: (n: number): string =>
     `${n.toLocaleString("en")} ${n === 1 ? "line was" : "lines were"} taken in automatically`,
@@ -624,6 +736,20 @@ export const SERVER_OTHER_HOST = "That address is on another host.";
 export const SERVER_SCRIPT_ONLY = "This page shows nothing without scripts. Save it and add the file.";
 export const SERVER_FORGOTTEN = "This document was forgotten, so it is not taken back";
 export const SERVER_NOT_REACHED = ["Sosia could not reach that address.", "That address could not be found."];
+
+/** A copy in the twin's folder that is damaged, met by a forget. */
+export const DAMAGED_COPY = {
+  notYet: "Nothing was forgotten yet.",
+  names: (files: readonly string[]) => (files.length === 1 ? "This copy in your twin’s folder is damaged and cannot be read:" : "These copies in your twin’s folder are damaged and cannot be read:"),
+  may: (files: readonly string[]) => `${files.length === 1 ? "It" : "They"} may still hold words of what you forget.`,
+  ways: (files: readonly string[]) => `Delete ${files.length === 1 ? "that file" : "those files"} yourself and forget again, or go on without ${files.length === 1 ? "it" : "them"}.`,
+  leave: (files: readonly string[]) => `Forget it everywhere else, leave ${files.length === 1 ? "that copy" : "those copies"}`,
+  left: (files: readonly string[]) => `Not forgotten in ${files.join(", ")}: ${files.length === 1 ? "that copy is damaged and may still hold its words. Delete the file" : "those copies are damaged and may still hold its words. Delete the files"} in your twin’s folder to be rid of them. Each forget will name ${files.length === 1 ? "it" : "them"} until then.`,
+};
+
+/** At a field or a button that writes into the twin, while the twin is a copy (rt-87). */
+export const SWITCHED_OFF_HERE = "This twin is a copy of what GigRadar holds, so this is switched off.";
+export const SWITCHED_OFF = `${SWITCHED_OFF_HERE} What you typed stays here.`;
 
 export const SITE_WORDS = {
   findItsPages: "Find its pages",

@@ -52,6 +52,22 @@ it("explains backup and trained model limits before forgetting", async () => {
   expect(calls.filter(c => c.init.method === "DELETE")).toHaveLength(1);
 });
 
+it("names a damaged copy and forgets the pair everywhere else when told to", async () => {
+  const user = userEvent.setup(), file = "backups/one.sosia";
+  let pairs = [pair];
+  const { calls } = fakeServer({
+    "/api/neighbour-drafts": () => ({ body: { pairs } }),
+    "/api/neighbour-drafts/made-up-pair": { status: 409, body: { error: { code: "damaged_copy", message: "no" }, files: [file] } },
+    "/api/forget": () => { pairs = []; return { body: { forgotten: true, goes: { copiesLeft: [file] } } }; },
+  });
+  render(<DraftPairs ended={ended} />);
+  await user.click(await screen.findByRole("button", { name: "Forget this pair" }));
+  await user.click(screen.getByRole("button", { name: "Forget this pair for good" }));
+  await user.click(await screen.findByRole("button", { name: "Forget it everywhere else, leave that copy" }));
+  expect(await screen.findByText(/The pair was forgotten\. Not forgotten in backups\/one\.sosia/)).toBeTruthy();
+  expect(JSON.parse(String(calls.find((c) => c.url.pathname === "/api/forget")!.init.body))).toEqual({ link: "sosia:draft/made-up-pair", leave: [file] });
+});
+
 it("keeps draft sharing off by default in Connections", async () => {
   fakeServer({
     "/api/neighbours": { body: { names: false, neighbours: [] } },

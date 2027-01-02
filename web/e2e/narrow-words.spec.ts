@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { openWindow, still, test } from "./fixture.ts";
 
 const PHONE = { width: 390, height: 844 };
-const PATHS = ["#/", "#/talk", "#/timeline", "#/record", "#/record?view=skills", "#/map", "#/add", "#/waiting", "#/voice", "#/settings"];
+const PATHS = ["#/", "#/talk", "#/timeline", "#/record", "#/record?view=skills", "#/map", "#/add", "#/waiting", "#/voice", "#/settings", "#/settings?group=who", "#/settings?group=you", "#/settings?group=see", "#/settings?group=records", "#/settings?group=app"];
 
 /** Words drawn on more than one line, except a word wider than its own box (a path or an address may break). */
 function brokenWords(page: Page): Promise<string[]> {

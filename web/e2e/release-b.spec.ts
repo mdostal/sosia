@@ -11,9 +11,8 @@ async function goTo(page: Page, screen: "Add" | "Timeline" | "Settings", narrow:
   if (narrow && screen === "Settings") {
     await nav.locator("summary").click();
     await nav.getByRole("link", { name: "Settings" }).click();
-    return;
-  }
-  await nav.getByRole("link", { name: screen, exact: true }).click();
+  } else await nav.getByRole("link", { name: screen, exact: true }).click();
+  if (screen === "Settings") await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: /^Your records/ }).click();
 }
 
 for (const viewport of [

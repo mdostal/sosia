@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type SentTo, type Side, type SidesView } from "../api.ts";
+import { useCopy, useFollow } from "../follow.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { DraftCheck, PasteDraft } from "../parts/DraftCheck.tsx";
@@ -103,6 +104,12 @@ export function Chat({ ask: asked = null, onSessionEnded }: { ask?: string | nul
       stopper.current?.abort();
     };
   }, [onSessionEnded]);
+
+  // The chats and the sides are not the records, so only what could not be read while the switch ran is read again.
+  const copy = useCopy(false);
+  useFollow(() => {
+    if (keptProblem) loadKept();
+  }, keptProblem !== null);
 
   useEffect(() => heading.current?.focus(), []);
 
@@ -318,7 +325,7 @@ export function Chat({ ask: asked = null, onSessionEnded }: { ask?: string | nul
       <div className="visually-hidden" aria-live="polite" aria-atomic="true" data-testid="announce">
         {announce}
       </div>
-      {open && <SourcePanel link={open} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={copy} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
@@ -381,7 +388,7 @@ function NoModel({ problem }: { problem: string | null }) {
       <p>No model is chosen yet, so your twin cannot talk. Search and your record work without one.</p>
       {problem && <p className="soft">{problem}</p>}
       <p className="talk-ways">
-        <a className="btn btn-twin mo-press" href="#/settings">
+        <a className="btn btn-twin mo-press" href="#/settings#who">
           Choose a model in Settings
         </a>{" "}
         <a className="btn mo-press" href="#/record">
@@ -418,7 +425,7 @@ function Answer({ turn, to, onOpen }: { turn: Turn; to: SentTo | null; onOpen: (
         <p role="alert" className="talk-error">
           {turn.end.message}{" "}
           {FIX_IN_SETTINGS.has(turn.end.code) && (
-            <a className="mo-link" href="#/settings">
+            <a className="mo-link" href="#/settings#who">
               Settings
             </a>
           )}

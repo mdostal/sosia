@@ -28,7 +28,7 @@ describe("home", () => {
     fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model/state": { body: { chosen: true, running: false } } });
     render(<Home onSessionEnded={() => {}} />);
     const line = await screen.findByText("Your model is not running, so answers wait.", { exact: false });
-    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings#who");
   });
 
   it("says nothing about the model while it runs, or when none is chosen (PANT-4402)", async () => {
@@ -142,8 +142,8 @@ describe("home", () => {
     render(<Home onSessionEnded={() => {}} />);
     const steps = await screen.findByRole("list", { name: "First steps" });
     const items = within(steps).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual(["Done Add a file", "Done Say yes to a fact", "Choose who thinks with your twin", "Ask your twin something"]);
-    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" }).getAttribute("href")).toBe("#/settings");
+    expect(items.map((li) => li.textContent)).toEqual(["Add a file, done", "Say yes to a fact, done", "Choose who thinks with your twin", "Ask your twin something"]);
+    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" }).getAttribute("href")).toBe("#/settings#who");
     expect(within(steps).getByRole("link", { name: "Ask your twin something" }).getAttribute("href")).toMatch(/^#\/talk\?ask=/);
     expect(screen.getByRole("region", { name: "First steps" }).textContent).toMatch(/2 of 4 done/);
   });
@@ -391,5 +391,39 @@ describe("home: five cards about how you sound (vt-06)", () => {
       expect(document.body.textContent).not.toMatch(/card/i);
       unmount();
     }
+  });
+});
+
+describe("home in two columns (rt-87)", () => {
+  const order = () => [...document.querySelectorAll(".home h2")].map((h) => h.textContent);
+  const routes = {
+    "/api/status": { body: { twin: { ...STATUS, suggestionsWaiting: 0 } } },
+    "/api/facts": waitingFacts([fact(1, "Wheel truing")]),
+    "/api/voice/round": { body: { round: null, waiting: 3 } },
+    "/api/model": { body: { model: null } },
+    "/api/chats": { body: { items: [] } },
+  };
+  const wide = (width: number) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width >= 1100 ? width - 250 : width - 32);
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("what needs you stands in the second column, and is read after the first", async () => {
+    wide(1440);
+    fakeServer(routes);
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { name: "How you sound" });
+    expect(document.querySelector(".home-two")).not.toBeNull();
+    expect(order()).toEqual(["Try a question", "First steps", "How you sound", "In it", "What is missing", "Waiting for your yes"]);
+  });
+
+  it("on a copy of GigRadar there is no Yes and no No", async () => {
+    wide(390);
+    fakeServer({ ...routes, "/api/status": { body: { twin: { ...STATUS, mode: "mirror" } } } });
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("list", { name: "Waiting for your yes" });
+    expect(document.querySelector(".home-two")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Yes|No), / })).toBeNull();
   });
 });

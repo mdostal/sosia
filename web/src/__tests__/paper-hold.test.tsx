@@ -280,7 +280,7 @@ describe("Paper hold on Add (rt-55)", () => {
 
     render(<Add onSessionEnded={() => {}} />);
     expect(await screen.findByText(/This twin is a copy of what GigRadar holds, so no paper can be held here\./)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Settings, Your records" }).getAttribute("href")).toBe("#/settings");
+    expect(screen.getByRole("link", { name: "Settings, Your records" }).getAttribute("href")).toBe("#/settings#own-records");
     expect(screen.queryByRole("button", { name: /Hold this paper/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Let it go/ })).toBeNull();
   });

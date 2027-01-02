@@ -13,11 +13,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
+import { namedSince } from "../app/own-run.ts";
 import { type AppServer, startServer } from "../app/server.ts";
 import { addSide, openChoices } from "../choices.ts";
 import { chooseSourceSeen } from "../for-others.ts";
 import { CAREER_NODE_KINDS } from "../graph/index.ts";
-import { openTwin } from "../home.ts";
+import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { JOINABLE_KINDS } from "../join.ts";
 import { buildServer, readForApp } from "../mcp.ts";
 import type { Engine } from "../model/chat.ts";
@@ -109,6 +110,7 @@ async function pages(ask: Ask, route: string): Promise<string[]> {
 
 /** What is asked of each route that only reads. */
 const READ: Record<string, () => string[]> = {
+  "/api/own": () => ["/api/own"],
   "/api/added": () => ["/api/added"],
   "/api/auto": () => ["/api/auto"],
   "/api/auto/judge": () => ["/api/auto/judge"],
@@ -236,7 +238,7 @@ const WRITE: Record<string, () => Step[]> = {
 /** Routes that have a test of their own below, and those that say nothing of any fact, each with why. */
 const APART: Record<string, string> = {
   "/api/backup": "the owner's own full copy, behind a second code: a twin restored from it must hold the same papers",
-  "/api/career-cards/answer-question": "below", "/connect/read": "below", "/mcp": "the same tools as below",
+  "/api/career-cards/answer-question": "below", "/api/own/back": "below", "/connect/read": "below", "/mcp": "the same tools as below",
   "/api/papers/show": "the held paper's own page", "/api/documents/:held": "the held paper itself",
   "/api/chats/:id": "what /api/chat said, kept", "/api/questions/:id": "what the steps said, kept",
   "/api/recordings/:id": "no paper", "/api/recordings/:id/(choice)": "no paper", "/api/voice/(set)": "sound", "/api/facts/set": "a prefix",
@@ -286,6 +288,25 @@ it("knows every route the code has", () => {
   expect(routes).toEqual(expect.arrayContaining(["/api/suggestions/accept", "/api/questions/start", "/api/papers/show", "/api/documents/:id/read", "/api/opened/:id"].filter((one) => one !== "/api/opened/:id")));
   expect(routes.filter((route) => !(route in READ) && !(route in WRITE) && !(route in APART))).toEqual([]);
 });
+
+it("the way back says what was written since without the name of anything that is held", async () => {
+  const { at, ask } = await copyDoor(), before = "twin.db.before-switch-2026-12-01T10-00-00Z";
+  // As if all of it was written after a switch: the copy from before has nothing.
+  createTwin(path.join(at, before), "mirror").close();
+  const db = new DatabaseSync(twinDbPath(at));
+  const day = 24 * 3600 * 1000;
+  for (const [key, value] of [["switched_at", new Date(Date.now() - day).toISOString()], ["way_back_until", new Date(Date.now() + 13 * day).toISOString()], ["switch_snapshot", before]] as const) setMeta(db, key, value);
+  const links = [["fact", "career_nodes"], ["document", "documents"], ["recording", "episodes"], ["suggestion", "suggestions"]].flatMap(([kind, table]) => (db.prepare(`SELECT id FROM ${table}`).all() as Array<{ id: number }>).map(({ id }) => `sosia:${kind}/${id}`));
+  db.close();
+  const told = await ask("POST", "/api/own/back", { yes: false });
+  expect(told.status, told.text).toBe(200);
+  expect(told.json.writtenSince.find((one: { kind: string }) => one.kind === "fact").names).toHaveLength(3);
+  expect(leaks("POST /api/own/back", told.text)).toEqual([]);
+  // It names three of each: here each thing is asked for alone.
+  expect(links.flatMap((link) => leaks(link, namedSince(at, [link])))).toEqual([]);
+  expect(links.length).toBeGreaterThan(20);
+  await closeLast();
+}, 60_000);
 
 /** Everything that reads, asked of one door. */
 async function readAll(ask: Ask, where = ""): Promise<string[]> {

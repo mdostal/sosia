@@ -60,6 +60,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: READING_FILE, why: "where reading all papers stopped on this computer; a restore starts fresh" },
   { what: PAGE_LIST_FILE, why: "the last list of pages from the owner's website; listing the site again rebuilds it" },
   { what: LESSONS_FILE, why: "what the owner said of lines taken in automatically, as ids; sosia auto lessons writes it again from the twin" },
+  { what: "switch-tried.json", why: "that a switch was being tried on this computer; it is gone when the try has ended" },
   { what: UNFINISHED_FORGET_FILE, why: "what a forget that was stopped half way has left to do in this folder, as links and prints; forgetting the same source again finishes it" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
   { what: `${OLD_NODE_DIR}/`, why: "an earlier Sosia's own Tailscale identity belongs to this computer and never travels in a backup" },
@@ -76,13 +77,13 @@ export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
 
 const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 
-const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, PAGE_LIST_FILE, LESSONS_FILE, UNFINISHED_FORGET_FILE, OPENING_SEEN, DEVICES_FILE, OLD_NODE_DIR, UPGRADE_HELD_FILE]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, PAGE_LIST_FILE, LESSONS_FILE, UNFINISHED_FORGET_FILE, OPENING_SEEN, DEVICES_FILE, OLD_NODE_DIR, UPGRADE_HELD_FILE, "switch-tried.json"]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
 export function isLeftOut(rel: string): boolean {
   if (rel === "tools" || rel.startsWith("tools/") || rel.startsWith(".sound.lock") || rel.startsWith(READING_LOCK_FILE)) return true;
-  if (/^(speech\.bin$|\.(pending-sound|speech|decode)-)/.test(rel)) return true;
+  if (/^(speech\.bin$|\.(pending-sound|speech|decode|forget)-)/.test(rel)) return true;
   if (TOP_LEFT_OUT.has(rel.split("/")[0]!)) return true;
   const base = rel.split("/").pop()!;
   return REBUILT.some((pattern) => pattern.test(base));

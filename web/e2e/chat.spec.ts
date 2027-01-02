@@ -87,6 +87,6 @@ test("with no model chosen, the chat leads to settings and to search", async ({ 
   await expect(page).toHaveURL(/#\/record$/);
   await page.getByRole("link", { name: "Talk" }).click();
   await page.getByRole("link", { name: /Choose a model/ }).click();
-  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(page).toHaveURL(/#\/settings#who$/);
   await still(page);
 });

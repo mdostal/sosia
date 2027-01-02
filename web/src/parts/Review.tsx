@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type ReviewReadBack, type ReviewTalk } from "../api.ts";
+import { useCopy, useFollow } from "../follow.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 
 type State = { kind: "none" } | { kind: "talk"; talk: ReviewTalk } | { kind: "read"; talk: ReviewTalk; read: ReviewReadBack };
 
@@ -16,6 +18,8 @@ export function Review({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const stands = useRef({ kind: state.kind, typed: false });
+  stands.current = { kind: state.kind, typed: answer.trim() !== "" };
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -33,10 +37,13 @@ export function Review({ onSessionEnded }: { onSessionEnded: () => void }) {
   );
 
   const load = useCallback(
-    (at: number) => {
-      get<{ talk: ReviewTalk | null }>("/api/review", at ? { skip: at } : {})
-        .then(({ talk }) => {
+    (at: number, quiet = false) => {
+      get<{ talk: ReviewTalk | null; mirror?: boolean }>("/api/review", at ? { skip: at } : {})
+        .then(({ talk, mirror }) => {
           if (!alive.current) return;
+          // The records changed hands: what is answered here stays. A copy only switches it off, and a read-back is
+          // checked by the server when it is stored.
+          if (quiet && (mirror || stands.current.kind === "read" || (!talk && stands.current.typed))) return;
           setSkip(at);
           setState(talk ? { kind: "talk", talk } : { kind: "none" });
         })
@@ -46,6 +53,8 @@ export function Review({ onSessionEnded }: { onSessionEnded: () => void }) {
     [failed],
   );
   useEffect(() => load(0), [load]);
+  const copy = useCopy(false);
+  useFollow(() => load(skip, true), state.kind === "none");
 
   if (state.kind === "none" && !done) return null;
 
@@ -127,15 +136,16 @@ export function Review({ onSessionEnded }: { onSessionEnded: () => void }) {
               <label htmlFor="review-answer">In your own words</label>
               <textarea id="review-answer" value={answer} maxLength={4000} rows={3} onChange={(event) => setAnswer(event.target.value)} />
               <p className="draft-actions">
-                <button type="submit" className="btn btn-twin mo-press" disabled={busy || answer.trim() === ""}>
+                <button type="submit" className="btn btn-twin mo-press" disabled={copy || busy || answer.trim() === ""} aria-describedby={copy ? "review-off" : undefined}>
                   Read it back
                 </button>
                 {talk.skip + 1 < talk.talks && (
-                  <button type="button" className="text-button mo-press" disabled={busy} onClick={() => load(talk.skip + 1)}>
+                  <button type="button" className="text-button mo-press" disabled={copy || busy} onClick={() => load(talk.skip + 1)}>
                     Later: the next questions
                   </button>
                 )}
               </p>
+              <SwitchedOff id="review-off" off={copy} />
             </form>
           )}
           {state.kind === "read" && (
@@ -161,7 +171,7 @@ export function Review({ onSessionEnded }: { onSessionEnded: () => void }) {
               )}
               <p className="draft-actions">
                 {state.read.store.length > 0 && (
-                  <button type="button" className="btn btn-twin mo-press" disabled={busy} onClick={() => void store()}>
+                  <button type="button" className="btn btn-twin mo-press" disabled={copy || busy} aria-describedby={copy ? "review-off" : undefined} onClick={() => void store()}>
                     Yes, store this
                   </button>
                 )}
@@ -169,6 +179,7 @@ export function Review({ onSessionEnded }: { onSessionEnded: () => void }) {
                   Say it again
                 </button>
               </p>
+              <SwitchedOff id="review-off" off={copy} />
             </div>
           )}
         </>

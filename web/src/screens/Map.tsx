@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send, type Connection, type HardlyShown, type PieceState, type Reason, type Status, type Theme } from "../api.ts";
+import { useCopy, useFollow } from "../follow.ts";
 import { sourceCalled } from "../parts/card-words.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { useFocusKept } from "../parts/focus-kept.ts";
@@ -120,30 +121,38 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     [onSessionEnded],
   );
 
+  /** One more for each time the records changed hands: what is drawn stays until the new one is there, or for good. */
+  const [again, setAgain] = useState(0);
+  /** A paper was held, let go or forgotten in the open source: what was drawn before may say what only it gave, so it does not stay. */
+  const held = useRef(false);
+  const papersChanged = useCallback(() => {
+    held.current = true;
+    setAgain((n) => n + 1);
+  }, []);
+  useFollow(() => setAgain((n) => n + 1), twin.state === "failed" || today.state === "failed" || hidden.state === "failed" || then?.state === "failed");
   useEffect(() => {
     let live = true;
+    const show = (next: Twin) => setTwin((was) => (was.state === "ready" ? was : next));
     getStatus()
       .then(({ twin }) => live && setTwin(twin ? { state: "ready", twin } : { state: "none" }))
       .catch((error: unknown) => {
         if (!live) return;
-        if (error instanceof ApiError && error.code === "newer_format") return setTwin({ state: "newer" });
-        if (error instanceof ApiError && error.code === "no_twin") return setTwin({ state: "none" });
-        failed(error, () => setTwin({ state: "failed", why: whyNotOpen(error) }));
+        if (error instanceof ApiError && error.code === "newer_format") return show({ state: "newer" });
+        if (error instanceof ApiError && error.code === "no_twin") return show({ state: "none" });
+        failed(error, () => show({ state: "failed", why: whyNotOpen(error) }));
       });
     return () => {
       live = false;
     };
-  }, [failed]);
+  }, [failed, again]);
 
   const ready = twin.state === "ready";
-  /** Counts what was held, let go or forgotten in the open source: the map is read again. */
-  const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!ready) return;
     let live = true;
     Promise.all([get<Theme[]>("/api/themes"), get<Connection[]>("/api/connections")])
       .then(([themes, connections]) => live && setToday({ state: "ready", themes, connections }))
-      .catch((error: unknown) => live && failed(error, () => setToday({ state: "failed", why: whyNotOpen(error) })));
+      .catch((error: unknown) => live && failed(error, () => setToday((was) => (was.state === "ready" && !held.current ? was : { state: "failed", why: whyNotOpen(error) }))));
     return () => {
       live = false;
     };
@@ -154,21 +163,24 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     let live = true;
     get<HardlyShown>("/api/hardly-shown")
       .then((list) => live && setHidden({ state: "ready", list }))
-      .catch((error: unknown) => live && failed(error, () => setHidden({ state: "failed" })));
+      .catch((error: unknown) => live && failed(error, () => setHidden((was) => (was.state === "ready" && !held.current ? was : { state: "failed" }))));
     return () => {
       live = false;
     };
   }, [ready, failed, again]);
   const hiddenLinks = useMemo(() => new Set(hidden.state === "ready" ? hidden.list.skills.map((s) => s.link) : []), [hidden]);
 
+  const drawnUntil = useRef<string | null>(null);
   // Going back in time asks again with `until`: only what was on file by then is counted.
   useEffect(() => {
+    const moved = drawnUntil.current !== until;
+    drawnUntil.current = until;
     if (until === null) return setThen(null);
     let live = true;
-    setThen({ state: "loading" });
+    if (moved) setThen({ state: "loading" });
     Promise.all([get<Theme[]>("/api/themes", { until }), get<Connection[]>("/api/connections", { until })])
       .then(([themes, connections]) => live && setThen({ state: "ready", themes, connections }))
-      .catch((error: unknown) => live && failed(error, () => setThen({ state: "failed", why: whyNotOpen(error) })));
+      .catch((error: unknown) => live && failed(error, () => setThen((was) => (was?.state === "ready" && !held.current ? was : { state: "failed", why: whyNotOpen(error) }))));
     return () => {
       live = false;
     };
@@ -185,7 +197,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     (opener.current?.isConnected ? opener.current : heading.current)?.focus();
   }, []);
 
-  const mirror = ready && twin.twin.mode === "mirror";
+  const mirror = useCopy(ready && twin.twin.mode === "mirror");
   return (
     <>
       <h1 ref={heading} tabIndex={-1}>
@@ -228,7 +240,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
-      {open && <SourcePanel link={open} mirror={mirror} onPapers={() => setAgain((n) => n + 1)} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={mirror} onPapers={papersChanged} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
