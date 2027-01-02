@@ -166,6 +166,8 @@ export const twinDbPath = (home: string): string => path.join(home, "twin.db");
 export const OPENING_SEEN = "opening-seen";
 /** What the owner said of lines taken in automatically, as ids (rt-86). `sosia auto lessons` writes it, and nothing else makes it. It is in no backup. */
 export const LESSONS_FILE = "auto-lessons.jsonl";
+/** What a forget that was stopped half way has left to do (forget.ts). */
+export const UNFINISHED_FORGET_FILE = ".forget-unfinished.json";
 /** Light or dark, when the owner chose one in Settings (theme.ts). Kept in the folder for the same reason. */
 export const THEME_FILE = "theme";
 

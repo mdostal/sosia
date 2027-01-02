@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { nameLink } from "../kept-names.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { rateAuto, runAuto, setAuto } from "../auto-accept.ts";
@@ -83,7 +84,7 @@ describe("a yes whose paper is forgotten", () => {
 });
 
 describe("what the owner made private", () => {
-  it("is private again with their next yes, and nothing remembers it once its paper is forgotten", async () => {
+  it("is private again with their next yes, and only its kind and name are remembered once its paper is forgotten", async () => {
     for (const source of ["facts", "document"] as const) choices((db) => chooseSourceSeen(db, source as never, "public" as never));
     const a = paper("Raku firing, sheet one."), first = yes(a.link, "Raku firing, sheet one.");
     const pieces = () => all("SELECT 'sosia:evidence/' || id AS link FROM career_evidence WHERE target = ?", `node:${first.fact}`).map((one) => String(one.link));
@@ -95,7 +96,7 @@ describe("what the owner made private", () => {
     await makeBackup({ home, now: new Date(at().now) });
     takeBack(home, first.id);
     forget(home, a.link, at());
-    expect(choices((db) => db.prepare("SELECT link FROM piece_seen").all())).toEqual([]);
+    expect(choices((db) => db.prepare("SELECT link, print FROM piece_seen").all())).toEqual([{ link: nameLink("skill", "Raku firing"), print: expect.stringMatching(/^[\d,]*~[\d,]+$/) }]);
     expect(all("SELECT key FROM twin_meta WHERE key LIKE 'gone:%'")).toEqual([]);
   });
 });

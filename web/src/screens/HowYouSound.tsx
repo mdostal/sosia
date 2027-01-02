@@ -97,6 +97,8 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
   const deck = useRef<DeckHandle>(null);
   const busy = useRef(false);
   const fitBusy = useRef(new Set<string>());
+  /** What the owner pressed last, for each tick that is being saved: a press meanwhile is kept and sent next. */
+  const fitWanted = useRef(new Map<string, boolean>());
   const ways = useRef<Step[]>([]);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -222,13 +224,21 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
   const toggleFit = useCallback(
     async (cardId: number, half: 0 | 1, audience: VoiceAudience, marked: boolean, where: string) => {
       const k = `${cardId}:${half}:${audience}`;
-      if (fitBusy.current.has(k)) return;
-      fitBusy.current.add(k);
+      fitWanted.current.set(k, marked);
       setFitFailed(null);
       setSavedLabel(null);
       applyFits(cardId, (prev) => withFit(prev, half, audience, marked));
+      if (fitBusy.current.has(k)) return;
+      fitBusy.current.add(k);
+      let stored = !marked;
+      let asked = marked;
       try {
-        const res = await send<{ fits: VoiceFits }>("POST", "/api/voice/fits", { card: cardId, half, audience, marked });
+        let res: { fits: VoiceFits };
+        do {
+          asked = fitWanted.current.get(k)!;
+          res = await send<{ fits: VoiceFits }>("POST", "/api/voice/fits", { card: cardId, half, audience, marked: asked });
+          stored = asked;
+        } while (fitWanted.current.get(k) !== asked);
         const othersPending = [...fitBusy.current].some((otherKey) => otherKey !== k && otherKey.startsWith(`${cardId}:`));
         applyFits(cardId, (prev) =>
           othersPending
@@ -238,15 +248,18 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         setSavedLabel("Mark saved");
         setLive("Mark saved.");
       } catch (e) {
-        applyFits(cardId, (prev) => withFit(prev, half, audience, !marked));
-        if (trouble(e)) return;
+        const wanted = fitWanted.current.get(k)!;
+        applyFits(cardId, (prev) => withFit(prev, half, audience, stored));
+        // Pressed back to what is stored: nothing is lost, so nothing is said.
+        if (trouble(e) || wanted === stored) return;
         const who = audience === "work" ? "For work" : "For friends";
         setFitFailed({
           text: `Not saved: ${who}, version ${half + 1}, ${where}. Your tick is as it was.`,
-          retry: () => void toggleFit(cardId, half, audience, marked, where),
+          retry: () => void toggleFit(cardId, half, audience, wanted, where),
         });
       } finally {
         fitBusy.current.delete(k);
+        fitWanted.current.delete(k);
       }
     },
     [applyFits, trouble],

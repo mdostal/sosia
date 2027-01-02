@@ -22,8 +22,9 @@
 import { certificateWords, certificateDetails } from "./linked-certificates.ts";
 import type { DatabaseSync } from "node:sqlite";
 
-import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
+import { clientNames, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
 import { evidenceSetAside, originalOf } from "./held.ts";
+import { dropNames, keptByName, ownSeen } from "./kept-names.ts";
 import { TAKEN_IN_NOTE, type Passage, type SideOf } from "./model/for-model.ts";
 import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
 import { edgesShown, factHidden, statesFor } from "./state.ts";
@@ -86,7 +87,7 @@ const clientFact = (db: DatabaseSync, piece: string): boolean => {
 /** Who besides the owner may see one link, and why. Throws ChoiceError when nothing is stored under it. */
 export function seenOf(db: DatabaseSync, choices: DatabaseSync, link: string): SeenAnswer {
   const { piece, info } = pieceFor(db, link);
-  const answer: SeenAnswer = { link: piece, ...resolve(info, pieceSeen(choices, piece), sourceSeen(choices)), skill: info.skill };
+  const answer: SeenAnswer = { link: piece, ...resolve(info, ownSeen(db, choices)(piece, info.print), sourceSeen(choices)), skill: info.skill };
   if (clientFact(db, piece)) answer.client = { named: clientNames(choices).get(piece) === info.print };
   return answer;
 }
@@ -96,7 +97,7 @@ export type SeenLimit = (link: string) => Seen;
 
 export function seenLimit(db: DatabaseSync, choices: DatabaseSync, states?: ReturnType<typeof statesFor>): SeenLimit {
   const mirror = fromGigradar(db);
-  const bySource = sourceSeen(choices);
+  const bySource = sourceSeen(choices), own = ownSeen(db, choices);
   const aside = evidenceSetAside(db);
   const known = new Map<string, Seen>();
   const targetOf = db.prepare("SELECT target FROM career_evidence WHERE id = ?");
@@ -137,7 +138,7 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync, states?: Retu
       }
       if (!seen) {
         const info = infoOf(db, orig, mirror);
-        seen = info ? resolve(info, pieceSeen(choices, orig), bySource).seen : "private";
+        seen = info ? resolve(info, own(orig, info.print), bySource).seen : "private";
       }
       known.set(piece, seen);
     }
@@ -151,6 +152,7 @@ export function chooseSeen(db: DatabaseSync, choices: DatabaseSync, link: string
   const { piece, info } = pieceFor(db, link);
   if (info.ownerOnly) throw new ChoiceError("Original documents and pending suggestions stay private.");
   if (info.skill && seen === "public") throw new ChoiceError("A skill may be private or described, not public: each of its pieces has its own choice.");
+  if (seen !== "private") dropNames(db, choices, piece);
   setPieceSeen(choices, piece, seen, info.print);
 }
 
@@ -217,6 +219,7 @@ export function othersView(db: DatabaseSync, choices: DatabaseSync): OthersView 
     if (!info) continue;
     (info.print === choice.print ? own : again).push({ link: choice.link, title: back(choice.link, info).title, seen: choice.seen });
   }
+  for (const { link, seen } of keptByName(db, choices)) (seen === "private" ? own : again).push({ link, title: back(link, infoOf(db, link, mirror)!).title, seen });
   const yes = clientNames(choices);
   const states = statesFor(db);
   const clients = (db.prepare("SELECT id, name FROM career_nodes WHERE kind = 'client' AND invalidated_at IS NULL ORDER BY name COLLATE NOCASE").all() as Array<{ id: number; name: string }>)

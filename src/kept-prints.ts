@@ -9,25 +9,35 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { type GonePiece, goneYeses, idsIn, keepGoneYes, piecePrint, piecesIn } from "./gone-pieces.ts";
 import { careerNodeKey } from "./graph/index.ts";
+import { isNameLink, thingsIn } from "./kept-names.ts";
+import { watchSides } from "./question-sides.ts";
 import type { Change } from "./record.ts";
 import { factPrint, printsOf } from "./sides.ts";
 import { undonePrint } from "./suggestion-identity.ts";
 
-const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+export const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
 const hasColumn = (db: DatabaseSync, table: string, column: string): boolean => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((one) => one.name === column);
 const FACT = /^sosia:fact\/(\d+)$/, PIECE = /^sosia:(evidence|document|suggestion|recording)\/(\d+)$/;
 
 interface Source { source: string; passage: string; change?: Change }
 interface Said { id: number; state: string; what: string; from_source: string; passage: string; sources: string | null; undo: string | null }
 /** What a suggestion says, by each of its papers. */
-const changesIn = (row: Pick<Said, "what" | "sources">): Change[] => [JSON.parse(row.what) as Change, ...(JSON.parse(row.sources ?? "[]") as Source[]).flatMap(({ change }) => change ?? [])];
-function* suggestions(db: DatabaseSync): Generator<Said> {
+export const changesIn = (row: Pick<Said, "what" | "sources">): Change[] => [JSON.parse(row.what) as Change, ...(JSON.parse(row.sources ?? "[]") as Source[]).flatMap(({ change }) => change ?? [])];
+export function* suggestions(db: DatabaseSync): Generator<Said> {
   if (!hasTable(db, "suggestions")) return;
   yield* db.prepare(`SELECT id, state, what, from_source, passage, ${hasColumn(db, "suggestions", "sources") ? "sources" : "NULL AS sources"}, ${hasColumn(db, "suggestions", "undo") ? "undo" : "NULL AS undo"} FROM suggestions`).iterate() as unknown as Iterable<Said>;
 }
-const employersIn = (change: Change): string[] => [change.kind === "employer" ? change.name : null, "employer" in change ? change.employer : null, change.do === "tie" ? (change.to.kind === "employer" ? change.to.name : change.to.employer) : null].flatMap((name) => name?.trim() || []);
+export const employersIn = (change: Change): string[] => [change.kind === "employer" ? change.name : null, "employer" in change ? change.employer : null, change.do === "tie" ? (change.to.kind === "employer" ? change.to.name : change.to.employer) : null].flatMap((name) => name?.trim() || []);
 /** The name of a thing the owner typed, as a print: with its employer, since two jobs can have one title. */
 export const typedPrint = (change: Change): string => factPrint(change.kind, careerNodeKey(change.kind, change.name), "employer" in change && change.employer ? careerNodeKey("employer", change.employer) : null);
+
+/** By suggestion: the facts its yes, now taken back, or its line in the log was on. What is in use has it in its undo as well. */
+export function factsOfSuggestions(db: DatabaseSync): Map<number, number[]> {
+  const facts = new Map<number, number[]>(), tell = (suggestion: number, fact: number): void => { facts.set(suggestion, [...(facts.get(suggestion) ?? []), fact]); };
+  for (const yes of goneYeses(db)) if (yes.fact !== undefined) tell(yes.suggestion, yes.fact);
+  if (hasTable(db, "auto_accepts")) for (const row of db.prepare("SELECT l.suggestion_id AS id, a.target FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id WHERE a.target LIKE 'node:%'").all() as Array<{ id: number; target: string }>) tell(Number(row.id), Number(row.target.slice(5)));
+  return facts;
+}
 
 /** The prints that the words of a fact here can make: on file, in what is joined into it, in what a yes puts back, and in what waits for it. `now` is the one to keep with a private mark. */
 function wordsHere(db: DatabaseSync): (fact: number) => { has: (print: string) => boolean; now: string } {
@@ -37,10 +47,7 @@ function wordsHere(db: DatabaseSync): (fact: number) => { has: (print: string) =
   // The suggestions are read once, and only when a print is not that of what is on file.
   let said: { on: Map<number, Words[]>; employers: Set<string> } | undefined;
   const readAll = (): NonNullable<typeof said> => {
-    const on = new Map<number, Words[]>(), employers = new Set<string>(), facts = new Map<number, number[]>();
-    const tell = (suggestion: number, fact: number): void => { facts.set(suggestion, [...(facts.get(suggestion) ?? []), fact]); };
-    for (const yes of goneYeses(db)) if (yes.fact !== undefined) tell(yes.suggestion, yes.fact);
-    if (hasTable(db, "auto_accepts")) for (const row of db.prepare("SELECT l.suggestion_id AS id, a.target FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id WHERE a.target LIKE 'node:%'").all() as Array<{ id: number; target: string }>) tell(Number(row.id), Number(row.target.slice(5)));
+    const on = new Map<number, Words[]>(), employers = new Set<string>(), facts = factsOfSuggestions(db);
     for (const row of suggestions(db)) {
       const changes = changesIn(row), undo = row.undo?.includes('"nodeId"') ? (JSON.parse(row.undo) as { nodeId?: number; node?: Words | null }) : null;
       for (const change of changes) for (const name of employersIn(change)) employers.add(factPrint("employer", name, null));
@@ -102,42 +109,24 @@ function settlePutBack(db: DatabaseSync): void {
   }
 }
 
-/** The years and names a question on a card was asked with: of its suggestions, and of the fact it is about with what is joined into it. One about the dates of a fact has no name in it. */
-function askedWith(db: DatabaseSync, kind: string, about: string | null, ids: readonly number[]): Set<string> {
-  const values = new Set<string>(), say = (kind: string, name: string | null | undefined): void => { if (name) values.add(`${kind}:${careerNodeKey(kind as Change["kind"], name)}`); };
-  const year = (end: string, date: unknown): void => { if (typeof date === "string" && date) values.add(`${end}:${date.slice(0, 4)}`); };
-  for (const row of db.prepare(`SELECT what, ${hasColumn(db, "suggestions", "sources") ? "sources" : "NULL AS sources"} FROM suggestions WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as unknown as Said[]) for (const change of changesIn(row)) {
-    say(change.kind, change.name);
-    for (const name of employersIn(change)) say("employer", name);
-    if (change.do === "tie") say(change.to.kind, change.to.name);
-    year("from", (change as { from?: string }).from);
-    year("to", (change as { to?: string }).to);
-  }
-  const fact = /^node:(\d+)$/.exec(about ?? "")?.[1], years = kind === "dates" && fact !== undefined;
-  if (fact) for (const row of db.prepare(`SELECT kind, name, valid_from, valid_to FROM career_nodes WHERE id = ?${hasTable(db, "joins") ? " OR id IN (WITH RECURSIVE d(id) AS (SELECT ? UNION SELECT j.drop_id FROM joins j JOIN d ON j.keep_id = d.id WHERE j.undone_at IS NULL) SELECT id FROM d)" : ""}`).all(...(hasTable(db, "joins") ? [Number(fact), Number(fact)] : [Number(fact)])) as Array<{ kind: string; name: string; valid_from: string | null; valid_to: string | null }>) {
-    say(row.kind, row.name);
-    year("from", row.valid_from);
-    year("to", row.valid_to);
-  }
-  return years ? new Set([...values].filter((value) => /^(?:from|to):/.test(value))) : values;
-}
-
 /** What a forget takes, by number, and the suggestions that go on with other papers. */
 interface Going { suggestions: readonly number[]; retainedSuggestions: ReadonlyArray<{ id: number }>; trimmed: ReadonlyArray<{ id: number }> }
 
-/** What forgotten papers said, as prints of what the owner could have typed too: names, and words. */
-export interface SaidToo { names: Set<string>; words: Set<string> }
-export function saidToo(db: DatabaseSync, p: Going, isGone: (source: string) => boolean): SaidToo {
-  const touched = JSON.stringify([...p.suggestions, ...p.retainedSuggestions.map((row) => row.id), ...p.trimmed.map((row) => row.id)]), names = new Set<string>(), words = new Set<string>();
+/** What forgotten papers said, as prints of what the owner could have typed too: names, and words. `things`: the same names as kept-names.ts has them. */
+export interface SaidToo { names: Set<string>; words: Set<string>; things: Set<string> }
+export function saidToo(db: DatabaseSync, p: Going, isGone: (source: string) => boolean): SaidToo & { changes: Change[] } {
+  const touched = JSON.stringify([...p.suggestions, ...p.retainedSuggestions.map((row) => row.id), ...p.trimmed.map((row) => row.id)]), names = new Set<string>(), words = new Set<string>(), things = new Set<string>(), changes: Change[] = [];
   if (hasTable(db, "suggestions")) for (const row of db.prepare(`SELECT what, from_source, passage, ${hasColumn(db, "suggestions", "sources") ? "sources" : "NULL AS sources"} FROM suggestions WHERE id IN (SELECT value FROM json_each(?))`).all(touched) as unknown as Said[]) {
     const all = (JSON.parse(row.sources ?? "[]") as Source[]), what = JSON.parse(row.what) as Change;
     for (const one of all.length ? all : [{ source: row.from_source, passage: row.passage, change: what }]) if (isGone(one.source)) {
       const change = one.change ?? what;
+      changes.push(change);
       names.add(typedPrint(change));
+      for (const thing of thingsIn(change)) things.add(thing);
       for (const said of [one.passage, change.name, (change as { summary?: string }).summary]) if (said) words.add(piecePrint("sosia:owner", said.trim()));
     }
   }
-  return { names, words };
+  return { names, words, things, changes };
 }
 
 /**
@@ -146,16 +135,10 @@ export function saidToo(db: DatabaseSync, p: Going, isGone: (source: string) => 
  */
 export function watchPrints(db: DatabaseSync, p: Going, isGone: (source: string) => boolean): () => void {
   const said = saidToo(db, p, isGone);
-  const questions = hasTable(db, "question_answers") ? (db.prepare("SELECT question, kind, about, suggestion_ids FROM question_answers").all() as Array<{ question: string; kind: string; about: string | null; suggestion_ids: string }>).map((row) => ({ ...row, had: askedWith(db, row.kind, row.about, JSON.parse(row.suggestion_ids) as number[]) })) : [];
+  const settleSides = watchSides(db, isGone, said.changes);
   return () => {
     forgetTyped(db, said);
-    for (const { question, had } of questions) {
-      const row = db.prepare("SELECT kind, about, suggestion_ids, undo FROM question_answers WHERE question = ?").get(question) as { kind: string; about: string | null; suggestion_ids: string; undo: string | null } | undefined;
-      if (!row) continue;
-      const left = askedWith(db, row.kind, row.about, JSON.parse(row.suggestion_ids) as number[]);
-      // Nobody can be asked that question again, so its print need only be one of its own. The answer stays.
-      if ([...had].some((value) => !left.has(value))) db.prepare("UPDATE question_answers SET question = ?, undo = json_remove(undo, '$.shownPrint', CASE WHEN json_extract(undo, '$.afterPrint') LIKE 'answer.%' THEN '$.shownPrint' ELSE '$.afterPrint' END) WHERE question = ?").run(randomBytes(16).toString("hex"), question);
-    }
+    settleSides();
     settleUndone(db);
     settlePutBack(db);
   };
@@ -214,6 +197,8 @@ export function settleMarks(db: DatabaseSync, choices: DatabaseSync, gone: Reado
   const piecesOut = (): Map<number, GonePiece> => new Map([...goneYeses(db).flatMap((yes) => yes.pieces), ...(hasTable(db, "auto_accepts") ? (db.prepare("SELECT added FROM auto_accepts WHERE instr(added, '{')").all() as Array<{ added: string }>).flatMap((line) => piecesIn(line.added)) : [])].map((one) => [one.id, one]));
   const left = (link: string, value: unknown, print: string): string | null => {
     const fact = FACT.exec(link)?.[1], [, kind, id] = PIECE.exec(link) ?? [];
+    // What is kept there has no print (kept-names.ts).
+    if (isNameLink(link)) return null;
     if (fact) return printLeft(here(Number(fact)), value, print);
     // As infoOf (sides.ts) makes it, which needs more tables than an old backup has.
     const row = kind && words[kind] ? (db.prepare(`${words[kind]} WHERE id = ?`).get(Number(id)) as { a: string; b: string } | undefined) : undefined;

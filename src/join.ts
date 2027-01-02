@@ -35,6 +35,7 @@ import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { attributesShown } from "./held-names.ts";
 import { emptyAgain, fillFrom, lastPiece, type FillEntry, type Stood } from "./join-fill.ts";
 import { giveUpFills } from "./join-held.ts";
+import { keepName } from "./kept-names.ts";
 import { dropMarks, everForgotten, giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
 import { saidTwo } from "./same-name-key.ts";
 import { standing } from "./twin.ts";
@@ -1079,6 +1080,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
 
     if (nothingLeft) {
       db.prepare("DELETE FROM joins WHERE keep_id = ? OR drop_id = ?").run(keepId, keepId);
+      keepName(db, keepId, now);
       dropFact(db, keepId);
       dropMarks(db, `sosia:fact/${keepId}`);
     } else db.prepare("UPDATE joins SET undone_at = ? WHERE id = ?").run(now, join);

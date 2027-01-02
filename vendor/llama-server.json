@@ -1,0 +1,111 @@
+{
+  "name": "llama-server",
+  "version": "b13869",
+  "licence": "MIT",
+  "source": "https://github.com/ggml-org/llama.cpp/releases/tag/b13869 (commit 08b5e678f21599aaee453a555ee0007fb18d773e), built here without OpenSSL, OpenMP, the chat page and server tools",
+  "main": "llama-server",
+  "licenceFile": "LICENSE",
+  "files": [
+    {
+      "platform": "any",
+      "url": "https://github.com/ggml-org/llama.cpp/archive/08b5e678f21599aaee453a555ee0007fb18d773e.tar.gz",
+      "sha256": "d8155d19d3e97e6b33a12d172a93d55e59b8c425997ced7d02ff235e82dd6353",
+      "size": 43807113,
+      "archive": true
+    },
+    {
+      "platform": "linux-x64",
+      "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-x86_64.tar.gz",
+      "sha256": "0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a",
+      "size": 66999551,
+      "archive": true
+    },
+    {
+      "platform": "darwin-arm64",
+      "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-macos-universal.tar.gz",
+      "sha256": "55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778",
+      "size": 92800526,
+      "archive": true
+    }
+  ],
+  "build": {
+    "source": "llama.cpp-08b5e678f21599aaee453a555ee0007fb18d773e",
+    "cmake": {
+      "linux-x64": "cmake-4.5.2-linux-x86_64/bin/cmake",
+      "darwin-arm64": "cmake-4.5.2-macos-universal/CMake.app/Contents/bin/cmake"
+    },
+    "options": {
+      "any": [
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DLLAMA_BUILD_NUMBER=13869",
+        "-DLLAMA_BUILD_COMMIT=08b5e678f",
+        "-DLLAMA_OPENSSL=OFF",
+        "-DLLAMA_SUBPROCESS=OFF",
+        "-DLLAMA_BUILD_UI=OFF",
+        "-DLLAMA_USE_PREBUILT_UI=OFF",
+        "-DLLAMA_BUILD_TESTS=OFF",
+        "-DLLAMA_BUILD_EXAMPLES=OFF",
+        "-DLLAMA_BUILD_APP=OFF",
+        "-DGGML_OPENMP=OFF",
+        "-DGGML_RPC=OFF",
+        "-DGGML_NATIVE=OFF",
+        "-DGGML_CCACHE=OFF"
+      ],
+      "linux-x64": [
+        "-DBUILD_SHARED_LIBS=ON",
+        "-DGGML_BACKEND_DL=ON",
+        "-DGGML_CPU_ALL_VARIANTS=ON",
+        "-DCMAKE_INSTALL_RPATH=$ORIGIN",
+        "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON",
+        "-DCMAKE_EXE_LINKER_FLAGS=-s",
+        "-DCMAKE_SHARED_LINKER_FLAGS=-s",
+        "-DCMAKE_MODULE_LINKER_FLAGS=-s"
+      ],
+      "darwin-arm64": [
+        "-DBUILD_SHARED_LIBS=OFF",
+        "-DGGML_METAL=ON",
+        "-DGGML_METAL_EMBED_LIBRARY=ON",
+        "-DCMAKE_OSX_ARCHITECTURES=arm64",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.5"
+      ]
+    },
+    "targets": {
+      "linux-x64": ["llama-server"],
+      "darwin-arm64": ["llama-server"]
+    },
+    "keep": {
+      "linux-x64": [
+        "bin/llama-server",
+        "bin/libllama-server-impl.so",
+        "bin/libllama-common.so.1",
+        "bin/libllama.so.1",
+        "bin/libmtmd.so.1",
+        "bin/libggml.so.1",
+        "bin/libggml-base.so.1",
+        "bin/libggml-cpu-*.so"
+      ],
+      "darwin-arm64": ["bin/llama-server"]
+    },
+    "thirdParty": "vendor",
+    "unused": ["vendor/sheredom"],
+    "notices": [
+      { "name": "cpp-httplib", "licence": "MIT", "file": "vendor/cpp-httplib/LICENSE" },
+      { "name": "JSON for Modern C++ (nlohmann/json)", "licence": "MIT", "file": "licenses/LICENSE-jsonhpp", "covers": "vendor/nlohmann" },
+      { "name": "Hedley, in JSON for Modern C++", "licence": "MIT", "file": "vendor/nlohmann/json.hpp", "lines": [341, 346] },
+      { "name": "Abseil, in JSON for Modern C++", "licence": "Apache-2.0", "file": "vendor/nlohmann/json.hpp", "lines": [3198, 3200] },
+      { "name": "Björn Hoehrmann's UTF-8 decoder, in JSON for Modern C++", "licence": "MIT", "file": "vendor/nlohmann/json.hpp", "lines": [17609, 17611] },
+      { "name": "Florian Loitsch's Grisu2, in JSON for Modern C++", "licence": "MIT", "file": "vendor/nlohmann/json.hpp", "lines": [17635, 17637] },
+      { "name": "xxHash", "licence": "BSD-2-Clause", "file": "vendor/hash/xxhash/LICENSE" },
+      { "name": "rotate-bits", "licence": "MIT", "file": "vendor/hash/rotate-bits/LICENSE.md" },
+      { "name": "SHA-256 by Igor Pavlov", "licence": "LicenseRef-Public-Domain", "file": "vendor/hash/sha256/LICENSE" },
+      { "name": "SHA-1 by Steve Reid", "licence": "LicenseRef-Public-Domain", "file": "vendor/hash/sha1/sha1.c", "lines": [2, 4] },
+      { "name": "miniaudio", "licence": "MIT-0", "file": "vendor/miniaudio/miniaudio.h", "lines": [96931, 96948] },
+      { "name": "Wuffs", "licence": "MIT OR Apache-2.0", "file": "vendor/wuffs/LICENSE" },
+      { "name": "llamafile's matrix multiplication", "licence": "MIT", "file": "ggml/src/ggml-cpu/llamafile/sgemm.cpp", "lines": [1, 22] },
+      { "name": "YaRN", "licence": "MIT", "file": "ggml/src/ggml-cpu/ops.cpp", "lines": [6375, 6376] },
+      { "name": "ggllm.cpp", "licence": "MIT", "file": "src/llama-vocab.cpp", "lines": [249, 250] },
+      { "name": "Pillow's image resampling", "licence": "MIT-CMU", "file": "vendor/notices/pillow.txt", "here": true },
+      { "name": "Arm's optimized routines", "licence": "MIT", "file": "vendor/notices/arm-optimized-routines.txt", "here": true }
+    ]
+  }
+}

@@ -2,7 +2,7 @@
 // Finds what sources disagree on for a job-card line, saves the owner's answer with atomic undo,
 // and keeps "later" and "unknown". Never stores paper words in question_answers; reads labels live
 // through the hold check (D30, D71, D81, D84).
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import type { CareerLine, Place } from "./career-cards.ts";
@@ -34,6 +34,9 @@ import { edgesShown, factHidden, statesFor, type Piece, type Stated } from "./st
 import { type Asked, type ChoiceSaid, dateChoice, datesChosen, datesTogether, isDateChoice, type PaperDates, yearsAsked } from "./date-choice.ts";
 import { valuePrint } from "./join-fill.ts";
 import { type FactsShown, factsShown } from "./fact-shown.ts";
+import { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versionPrint, whichStayPrint } from "./question-prints.ts";
+import { ANSWER, nameValue, type Sides, sidesOf } from "./question-sides.ts";
+import { keepName, keepNamesOf } from "./kept-names.ts";
 import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
 import type { Tie } from "./ties.ts";
@@ -89,6 +92,8 @@ export interface QuestionAnswerRow {
 }
 
 interface QuestionUndo {
+  /** Who gave each side of the question. Forgetting leaves these as well. */
+  sides?: Sides;
   kind: QuestionKind;
   shownPrint: string;
   afterPrint: string;
@@ -221,47 +226,10 @@ export function employerCore(name: string): string {
   return kept.map(singularWord).join(" ");
 }
 
-/** What an answer is taken back by starts with this. */
-const ANSWER = "answer.";
-const hashPrint = (parts: unknown): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 const sortedUnique = <T extends string | number>(values: Iterable<T>): T[] =>
   [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-export function employerSpellingPrint(normalizedEmployerKeys: readonly string[]): string {
-  return hashPrint(["employer_spelling", sortedUnique(normalizedEmployerKeys)]);
-}
-
-export function oneOrTwoPrint(
-  employerKey: string,
-  normalizedTitleKeys: readonly string[],
-  fromYears: readonly string[],
-  toYears: readonly string[],
-): string {
-  return hashPrint(["one_or_two", employerKey, sortedUnique(normalizedTitleKeys), sortedUnique(fromYears), sortedUnique(toYears)]);
-}
-
-export function datesPrint(scopeKey: string, fromYears: readonly string[], toYears: readonly string[]): string {
-  return hashPrint(["dates", scopeKey, sortedUnique(fromYears), sortedUnique(toYears)]);
-}
-
-export function versionPrint(scopeKey: string, normalizedCertNames: readonly string[]): string {
-  return hashPrint(["version", scopeKey, sortedUnique(normalizedCertNames)]);
-}
-
-export function whichStayPrint(
-  tieKind: string,
-  tieNameKey: string,
-  farKind: string,
-  farNameKey: string,
-  employerKey: string,
-  stayNodeIds: readonly number[],
-): string {
-  return hashPrint(["which_stay", tieKind, tieNameKey, farKind, farNameKey, employerKey, sortedUnique(stayNodeIds)]);
-}
-
-export function sourceNoPrint(scopeKey: string, denialKeys: readonly string[] = []): string {
-  return hashPrint(["source_no", scopeKey, sortedUnique(denialKeys)]);
-}
+export { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versionPrint, whichStayPrint } from "./question-prints.ts";
 
 /** Picks the single canonical option of an answered employer_spelling cluster that folded spellings together. */
 export function answeredClusterPrimary(cluster: EmployerSpellingCluster): EmployerSpellingOption | null {
@@ -937,6 +905,8 @@ export function joinedDateConflictFactIds(db: DatabaseSync, ctx: QuestionContext
 }
 
 interface InternalQuestion extends Question {
+  /** The years and names that are in its print (question-sides.ts). */
+  values: string[];
   suggestionIds: number[];
   about: string | null;
   /** For dates: whether start / end disagreed. */
@@ -1005,6 +975,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         print: line.key,
         kind: "employer_spelling",
         question: cluster.question,
+        values: cluster.options.map((one) => nameValue("employer", one.key)),
         choices,
         suggestionIds: cluster.suggestionIds,
         about: cluster.options.find((o) => o.nodeId !== null)?.nodeId ? `node:${cluster.options.find((o) => o.nodeId !== null)!.nodeId}` : null,
@@ -1086,6 +1057,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
             print: line.key,
             kind: "which_stay",
             question: qPrint,
+            values: [nameValue(firstTie.kind, careerNodeKey(firstTie.kind, firstTie.name)), nameValue(farKind, farKey), ...(farEmpKey && !farEmpKey.startsWith("node:") ? [nameValue("employer", farEmpKey)] : [])],
             choices,
             suggestionIds: sortedUnique(tieSugs.map((s) => s.id)),
             about: null,
@@ -1155,6 +1127,9 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
     }
   }
 
+  /** The names a question has in its print, when it does not go by the number of a fact. */
+  const scopeValues = (named: boolean): string[] => (named ? [...[...titleKeys].map((one) => nameValue(line.kind, one)), ...(empNameKey ? [nameValue("employer", empNameKey)] : [])] : []);
+
   // 3. one_or_two (role stay with conflicting titles via titleRelation from src/conflicts.ts).
   let hasOpenStayQuestion = false;
   if (line.kind === "role" && titleKeys.size >= 2) {
@@ -1194,6 +1169,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
           print: line.key,
           kind: "one_or_two",
           question: qPrint,
+          values: [...scopeValues(true), ...fromYears.map((year) => `from:${year}`), ...toYears.map((year) => `to:${year}`)],
           choices: [
             { choice: "one", label: `One job: ${labels.join(" / ")}${span}`, sources: places },
             { choice: "two", label: `Two jobs: ${labels.join(" and ")}${span}`, sources: places },
@@ -1247,6 +1223,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
           print: line.key,
           kind: "dates",
           question: qPrint,
+          values: [...scopeValues(!liveFact), ...fromYears.map((year) => `from:${year}`), ...toYears.map((year) => `to:${year}`)],
           choices,
           suggestionIds: sortedUnique(factSugs.map((s) => s.id)),
           about: liveFact ? `node:${liveFact.row.id}` : null,
@@ -1302,6 +1279,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
           print: line.key,
           kind: "version",
           question: qPrint,
+          values: [...[...versions.keys()].map((one) => nameValue("certification", one)), ...(liveFact || !issuerKey ? [] : [`issuer:${issuerKey}`])],
           choices,
           suggestionIds: sortedUnique(factSugs.map((s) => s.id)),
           about: liveFact ? `node:${liveFact.row.id}` : null,
@@ -1335,6 +1313,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         print: line.key,
         kind: "source_no",
         question: qPrint,
+        values: titleKeys.size ? scopeValues(!liveFact) : liveFact ? [] : [nameValue(line.kind, lineNameKey), ...(empNameKey ? [nameValue("employer", empNameKey)] : [])],
         choices: [
           { choice: "stays", label: liveLabel, sources: affirmingPlaces },
           { choice: "goes", label: `Remove ${liveLabel}`, sources: denialPlaces },
@@ -1503,9 +1482,10 @@ export function answerQuestion(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
 
+      const sides = sidesOf(db, q.values, q.about, q.suggestionIds), given = sides ? { sides } : {};
       // "later": keep without marking answered; question remains open.
       if (input.choice === "later") {
-        const undo: QuestionUndo = { kind: q.kind, shownPrint: input.print, afterPrint: input.print, later: true };
+        const undo: QuestionUndo = { kind: q.kind, shownPrint: input.print, afterPrint: input.print, later: true, ...given };
         upsertAnswer.run(q.question, q.kind, q.about, "later", JSON.stringify(q.suggestionIds), JSON.stringify(undo), "later", now);
         return { print: input.print, state: "later" };
       }
@@ -1516,6 +1496,7 @@ export function answerQuestion(
         shownPrint: input.print,
         afterPrint: input.print,
         seqBefore,
+        ...given,
         ...(q.suggestionIds.length ? { waitingIds: q.suggestionIds } : {}),
       };
 
@@ -1603,6 +1584,9 @@ export function answerQuestion(
                   now,
                   nodeId,
                 );
+                // They are one now: what the owner made private of any of them is private under all their names.
+                keepName(db, nodeId, now);
+                keepNamesOf(db, cluster.options.flatMap((o) => o.nodeId ?? []), now);
                 if (didRename) {
                   const evIds = (
                     db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeId}`) as Array<{ id: number }>
@@ -1717,6 +1701,7 @@ export function answerQuestion(
                 ...(dates.from ? { from: dates.from } : {}),
                 ...(dates.to ? { to: dates.to } : {}),
               });
+              keepName(db, nodeRow.id, now);
               const rename = (): unknown => db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, keyBeside(db, "certification", newKey, nodeRow.id), now, nodeRow.id);
               keepCertificatesOne(db, rename, () => new CardQuestionError("decided", "Another certificate on file already has that name."));
               const evIds = (
@@ -1818,9 +1803,9 @@ export function takeBackAnswer(home: string, print: string, question: string, op
   write(home, (db) => keepCertificatesOne(db, () => {
     try {
       if (!hasQuestionAnswersTable(db)) throw new CardQuestionError("not_found", "No answer is stored for that question.");
-      const row = db
-        .prepare("SELECT rowid, * FROM question_answers WHERE question = ?")
-        .get(question) as (QuestionAnswerRow & { rowid: number }) | undefined;
+      // After a forget an answer can go by another number: a window that was open then still knows what it is taken back by.
+      const row = (db.prepare("SELECT rowid, * FROM question_answers WHERE question = ?").get(question) ??
+        (print.startsWith(ANSWER) ? db.prepare("SELECT rowid, * FROM question_answers WHERE json_extract(undo, '$.afterPrint') = ? OR json_extract(undo, '$.was') = ?").get(print, print) : undefined)) as (QuestionAnswerRow & { rowid: number }) | undefined;
       if (!row) throw new CardQuestionError("not_found", "No answer is stored for that question.");
       if (!row.undo) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
 
@@ -1837,7 +1822,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
       }
 
       if (undo.later) {
-        db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
+        db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
         return;
       }
 
@@ -1966,6 +1951,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         const nextAttr = { ...attr };
         if (aliases.length) nextAttr.aliases = aliases;
         else delete nextAttr.aliases;
+        keepName(db, nodeRow.id, now);
         db.prepare("UPDATE career_nodes SET name = ?, key = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
           restoredName,
           restoredKey,
@@ -2008,6 +1994,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           ...(dates.from ? { from: dates.from } : {}),
           ...(dates.to ? { to: dates.to } : {}),
         });
+        keepName(db, nodeRow.id, now);
         // Whether another one says the same by now is for keepCertificatesOne, around all of this.
         db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(
           oldName,
@@ -2021,7 +2008,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         reindexFact(db, nodeRow.id, evIds);
       }
 
-      db.prepare("DELETE FROM question_answers WHERE question = ?").run(question);
+      db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     } catch (error) {
       if (error instanceof DecisionError) {
         throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");

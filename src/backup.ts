@@ -21,7 +21,7 @@ import path from "node:path";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
 import { DEVICES_FILE, OLD_NODE_DIR } from "./app/devices.ts";
-import { assertTwin, BUSY_WAIT_MS, busyAsBusyErrorAsync, isBusy, LESSONS_FILE, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyErrorAsync, isBusy, LESSONS_FILE, OPENING_SEEN, TWIN_FORMAT, twinDbPath, UNFINISHED_FORGET_FILE } from "./home.ts";
 import { SEEN_FILE } from "./intake-constants.ts";
 import { BusyError, LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
 import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
@@ -60,6 +60,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: READING_FILE, why: "where reading all papers stopped on this computer; a restore starts fresh" },
   { what: PAGE_LIST_FILE, why: "the last list of pages from the owner's website; listing the site again rebuilds it" },
   { what: LESSONS_FILE, why: "what the owner said of lines taken in automatically, as ids; sosia auto lessons writes it again from the twin" },
+  { what: UNFINISHED_FORGET_FILE, why: "what a forget that was stopped half way has left to do in this folder, as links and prints; forgetting the same source again finishes it" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
   { what: `${OLD_NODE_DIR}/`, why: "an earlier Sosia's own Tailscale identity belongs to this computer and never travels in a backup" },
   { what: DEVICES_FILE, why: "paired device keys and this computer's tailnet settings belong to this computer only and never travel in a backup" },
@@ -75,7 +76,7 @@ export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
 
 const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 
-const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, PAGE_LIST_FILE, LESSONS_FILE, OPENING_SEEN, DEVICES_FILE, OLD_NODE_DIR, UPGRADE_HELD_FILE]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, PAGE_LIST_FILE, LESSONS_FILE, UNFINISHED_FORGET_FILE, OPENING_SEEN, DEVICES_FILE, OLD_NODE_DIR, UPGRADE_HELD_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */

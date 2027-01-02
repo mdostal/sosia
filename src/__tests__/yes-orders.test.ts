@@ -1,7 +1,8 @@
 // Every order, up to four long, of what can happen to one thing the owner says yes to: yes to one paper and to another,
 // yes typed by themselves, each taken back, an automatic pass and its undo, judging it right or wrong and that taken back,
-// a hold, a let go, a join and its undo, a forget, and yes again. After each step: it is true only while a yes stands, what
-// the owner made private is private whenever it is on file, a forgotten paper is in no file, no more than a print of what it
+// a hold, a let go, a join and its undo, an answer on its job card, a forget, and yes again. After each step: it is true only
+// while a yes stands, what the owner made private is private whenever it is on file and in every way somebody else can look,
+// an answered question is asked again only when one of its own sides was forgotten, a forgotten paper is in no file, no more than a print of what it
 // said (made beforehand from all the made-up values), and what they typed is there.
 // Every person, firm, product and paper here is made up.
 import fs from "node:fs";
@@ -14,7 +15,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rateAuto, runAuto, setAuto, takeBackRating, undoAuto } from "../auto-accept.ts";
 import { addSide, openChoices, pieceSide } from "../choices.ts";
 import { makeOwnTwin } from "../first-run.ts";
-import { chooseSeen, chooseSourceSeen, seenOf } from "../for-others.ts";
+import { careerCards } from "../career-cards.ts";
+import { answerQuestion, CardQuestionError, conflictsOf, takeBackAnswer } from "../card-questions.ts";
+import { askForOthers, chooseSeen, chooseSourceSeen, othersView, seenOf } from "../for-others.ts";
+import { planCopy } from "../public-copy.ts";
 import { forget, ForgottenError } from "../forget.ts";
 import { piecePrint } from "../gone-pieces.ts";
 import { openTwin, twinDbPath } from "../home.ts";
@@ -23,11 +27,12 @@ import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, addOwnFact, DecisionError, suggest, takeBack, type Change } from "../record.ts";
 import { chooseSide } from "../sides.ts";
+import { stopAt } from "./stop-at.ts";
 import { printsOfName, printsOfValues } from "./value-prints.ts";
 
 type Kind = "job" | "skill" | "certificate" | "tie" | "project";
 type Fact = Extract<Change, { do: "fact" }>;
-type Step = "yes1" | "yes2" | "typed" | "auto" | "undo" | "right" | "wrong" | "unrate" | "hold1" | "free1" | "join" | "part" | "forget1" | "forget2" | `back ${number}`;
+type Step = "sheet2" | "yes1" | "yes2" | "typed" | "auto" | "undo" | "right" | "wrong" | "unrate" | "hold1" | "free1" | "join" | "part" | "ask" | "forget1" | "forget2" | `back ${number}`;
 /** A yes that was said: the papers it rests on, or the owner's own typing. */
 interface Yes { n: number; id: number; papers: number[]; typed: boolean }
 interface Paper { n: number; doc: number; words: string; state: "free" | "held" | "forgotten" }
@@ -38,12 +43,17 @@ interface Course {
   pass: { id: number; line: number | null; papers: number[] } | null;
   rated: { rating: "right" | "wrong"; papers: number[] } | null;
   join: number | null;
-  /** What remembers that the owner made it private: the papers that said it then, and 0 for their own typing. */
-  kept: number[];
+  /** The owner made it private. Nobody takes that away here, so it holds from then on, whatever goes. */
+  marked?: true;
+  /** Its link after the step before, and the papers forgotten by then: what somebody else sees is looked at anew when either changed. */
+  was?: string;
+  /** The questions they answered: its print, and for each choice the papers that gave it, or 0. */
+  asked: Array<{ print: string; sides: number[][] }>;
   /** By paper: on what its pieces were made private. */
   pieces: Record<number, string[]>;
-  /** They typed it, and that yes stood while a paper was forgotten, or came after: then its name is their word, and no longer only the paper's. */
+  /** They typed it, and that yes, or the thing, stood while a paper was forgotten, or came after: then its name is their word, and no longer only the paper's. */
   own?: true;
+  typed?: true;
 }
 
 const START = Date.parse("2026-07-01T10:00:00.000Z"), OPEN = { open: true } as const;
@@ -68,8 +78,6 @@ const PRINTS: Record<number, string[]> = Object.fromEntries(Object.entries(ONLY)
 })]));
 /** Only what the owner typed has this number. */
 const TYPED = "TY-771";
-/** In `kept`: the fact that was joined into this one, which keeps it on file too. */
-const JOINED = -1;
 
 const read = <T>(home: string, fn: (db: DatabaseSync) => T): T => {
   const db = openTwin(home);
@@ -132,6 +140,8 @@ async function act(home: string, kind: Kind, step: Step, at: Course): Promise<tr
     const sources = [String(row!.from_source), ...(JSON.parse(String(row!.sources ?? "[]")) as Array<{ source: string }>).map((one) => one.source)];
     return at.papers.filter((one) => sources.includes(`sosia:document/${one.doc}`)).map((one) => one.n);
   });
+  // A paper that only waits.
+  if (step === "sheet2") return at.papers.some((one) => one.n === 2) ? null : paper(2) && true;
   if (step === "yes1" || step === "yes2") {
     const sheet = paper(step === "yes1" ? 1 : 2);
     if (!sheet || sheet.state !== "free") return null;
@@ -145,6 +155,7 @@ async function act(home: string, kind: Kind, step: Step, at: Course): Promise<tr
     if (kind === "tie" || at.yeses.some((yes) => yes.typed)) return null;
     const { id } = addOwnFact(home, { ...(thing as Fact), ...(kind === "certificate" ? { credentialId: TYPED } : {}) }, { now });
     at.yeses.push({ n: at.n, id, papers: [], typed: true });
+    at.typed = true;
     if (at.papers.some((one) => one.state === "forgotten")) at.own = true;
     return true;
   }
@@ -206,20 +217,26 @@ async function act(home: string, kind: Kind, step: Step, at: Course): Promise<tr
     if (at.join === null) return null;
     undoJoin(home, at.join, { now: new Date(now) });
     at.join = null;
-    at.kept = at.kept.filter((n) => n !== JOINED);
+    return true;
+  }
+  if (step === "ask") {
+    const [q] = openQuestions(home);
+    if (!q) return null;
+    const sides = q.choices.map((choice) => [...new Set(choice.sources.map((one) => at.papers.find((sheet) => sheet.state !== "forgotten" && one.link.startsWith(`sosia:document/${sheet.doc}`))?.n ?? 0))]).filter((side) => side.length);
+    answerQuestion(home, { print: q.print, question: q.question, choice: "unknown" }, { now });
+    at.asked.push({ print: q.question, sides });
     return true;
   }
   const sheet = at.papers.find((one) => one.n === (step === "forget1" ? 1 : 2));
   if (!sheet || sheet.state === "forgotten") return null;
   forget(home, `sosia:document/${sheet.doc}`, { now });
   sheet.state = "forgotten";
-  at.kept = at.kept.filter((n) => n !== sheet.n);
   delete at.pieces[sheet.n];
-  if (at.yeses.some((yes) => yes.typed)) at.own = true;
-  // What they typed and took back was the forgotten paper's word too: with nothing left that says it, it goes with the paper.
-  else if (at.papers.every((one) => one.state === "forgotten") && !read(home, (db) => onFile(db, kind))) at.kept = at.kept.filter((n) => n !== 0);
+  if (at.typed && (at.yeses.some((yes) => yes.typed) || read(home, (db) => onFile(db, kind)))) at.own = true;
   return true;
 }
+
+const openQuestions = (home: string) => read(home, (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line)));
 
 function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
   const files = fs.readdirSync(home, { withFileTypes: true }).filter((one) => one.isFile()).map((one) => [one.name, fs.readFileSync(path.join(home, one.name))] as const);
@@ -228,10 +245,15 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
   }
   if (kind === "project") {
     const gives = new Set(at.papers.flatMap((one) => (one.state === "forgotten" ? [] : PRINTS[one.n]!)));
-    const named = at.papers.some((one) => one.state !== "forgotten") || at.own || at.yeses.length || read(home, (db) => onFile(db, kind)) ? [] : printsOfName("project", "Long Shelf");
+    const named = at.marked || at.papers.some((one) => one.state !== "forgotten") || at.own || at.yeses.length || read(home, (db) => onFile(db, kind)) ? [] : printsOfName("project", "Long Shelf");
     for (const trace of [...at.papers.flatMap((one) => (one.state === "forgotten" ? [...PRINTS[one.n]!, ...[ONLY[one.n]!.summary, ONLY[one.n]!.from, ONLY[one.n]!.to].flatMap((value) => value ?? [])] : [])), ...(at.papers.length ? named : [])]) {
       if (!gives.has(trace)) for (const [name, bytes] of files) expect(bytes.includes(trace), `${where}: ${name} has ${trace}, made of what is forgotten`).toBe(false);
     }
+  }
+  const open = at.asked.length ? openQuestions(home) : [];
+  for (const one of at.asked) {
+    if (one.sides.some((side) => side.every((n) => n !== 0 && gone(at, n)))) for (const [name, bytes] of files) expect(bytes.includes(one.print), `${where}: ${name} has the print of a question with a forgotten side`).toBe(false);
+    else expect(open.filter((q) => q.question === one.print), `${where}: an answered question is asked again`).toEqual([]);
   }
   const choices = openChoices(home);
   try {
@@ -256,13 +278,24 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
 
       // What the owner made private.
       if (now?.link) {
-        const said = seenOf(db, choices, now.link), from = [...new Set([...yeses.flatMap((yes) => (yes.typed ? [0] : yes.papers)), ...(passed ? at.pass!.papers : []), ...(joined ? [JOINED] : [])])].filter((n) => !gone(at, n));
-        if (at.kept.length) expect(said.seen, `${where}: what was private is ${said.seen}`).toBe("private");
-        else if (!said.again) {
-          expect(said.from, `${where}: a mark that nobody remembers`).not.toBe("piece");
-          chooseSeen(db, choices, now.link, "private");
+        const said = seenOf(db, choices, now.link);
+        if (at.marked) {
+          expect(said.seen, `${where}: what was private is ${said.seen}`).toBe("private");
         }
-        at.kept = [...new Set([...at.kept, ...from])];
+        const looked = `${now.link} ${at.papers.filter((one) => one.state === "forgotten").length}`;
+        if (at.marked && at.was !== looked) {
+          const name = (THINGS[kind] as Fact).name, found = JSON.stringify(askForOthers(db, choices, { tool: "find", query: name }));
+          expect(found.includes(`"${now.link}"`), `${where}: a neighbour finds it`).toBe(false);
+          const copied = planCopy(home);
+          expect(JSON.stringify([copied.pieces.map((one) => one.link), copied.skills.map((one) => one.link)]).includes(`"${now.link}"`), `${where}: in the public copy`).toBe(false);
+          expect(othersView(db, choices).pieces.concat(othersView(db, choices).again).map((one) => one.link), `${where}: where the owner can change it`).toContain(now.link);
+          at.was = looked;
+        }
+        if (!at.marked) {
+          expect(said.from, `${where}: a mark that nobody made`).not.toBe("piece");
+          chooseSeen(db, choices, now.link, "private");
+          at.marked = true;
+        }
         if (kind === "project" && !pieceSide(choices, now.link)) chooseSide(db, choices, now.link, 1);
       }
       for (const sheet of at.papers) if (sheet.state !== "forgotten") for (const row of rows(db, "SELECT id, target FROM career_evidence WHERE source = ?", `sosia:document/${sheet.doc}`)) {
@@ -270,7 +303,7 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
         if (marked.includes(target)) expect(seenOf(db, choices, link).seen, `${where}: a private piece of paper ${sheet.n} on ${row.target}`).toBe("private");
         else { chooseSeen(db, choices, link, "private"); marked.push(target); }
       }
-      if (!at.kept.length && !now) {
+      if (!now && !at.own && at.papers.every((one) => one.state === "forgotten") && at.papers.length) {
         const facts = rows(choices, "SELECT link FROM piece_seen WHERE link LIKE 'sosia:fact/%'").filter((row) => !rows(db, "SELECT 1 AS yes FROM career_nodes WHERE id = ?", Number(String(row.link).slice(11))).length);
         expect(facts, `${where}: a mark of a thing nobody remembers`).toEqual([]);
       }
@@ -278,12 +311,12 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
   } finally { choices.close(); }
 }
 
-const STEPS: readonly Step[] = ["yes1", "yes2", "typed", "auto", "undo", "right", "wrong", "unrate", "hold1", "free1", "join", "part", "forget1", "forget2"];
+const STEPS: readonly Step[] = ["sheet2", "yes1", "yes2", "typed", "auto", "undo", "right", "wrong", "unrate", "hold1", "free1", "join", "part", "ask", "forget1", "forget2"];
 const copy = (from: string, to: string): void => {
   fs.rmSync(to, { recursive: true, force: true });
   fs.cpSync(from, to, { recursive: true });
 };
-const fresh = (): Course => ({ n: 0, papers: [], yeses: [], pass: null, rated: null, join: null, kept: [], pieces: {} });
+const fresh = (): Course => ({ n: 0, papers: [], yeses: [], pass: null, rated: null, join: null, asked: [], pieces: {} });
 const refused = (error: unknown): boolean => error instanceof DecisionError || error instanceof JoinError || error instanceof ForgottenError;
 
 /** Does a step on a copy: what holds after it, or null when it means nothing or is refused. A refusal changes nothing. */
@@ -310,7 +343,7 @@ describe("a yes, in every order up to four", () => {
     prepare(at(0), kind);
     let walked = 0;
     const walk = async (course: Course, trace: readonly string[]): Promise<void> => {
-      for (const step of [...STEPS, ...course.yeses.map((yes): Step => `back ${yes.n}`)]) {
+      for (const step of [...STEPS.filter((one) => one !== "ask" || kind === "project"), ...course.yeses.map((yes): Step => `back ${yes.n}`)]) {
         const next = await go(at(trace.length), at(trace.length + 1), kind, step, course, [...trace, step].join(" > "));
         if (!next) continue;
         walked += 1;
@@ -319,5 +352,122 @@ describe("a yes, in every order up to four", () => {
     };
     await walk(fresh(), []);
     expect(walked).toBeGreaterThan(200);
+  }, 300_000);
+});
+
+/** Steps after the one that puts it on file. */
+const DEEP = 3;
+type Called = "title" | "firm" | "version";
+const fact = (kind: Fact["kind"], name: string, more: Partial<Fact> = {}): Fact => ({ do: "fact", kind, name, ...more });
+/** Two writings of one thing that Sosia itself takes for one, or makes one by an answer; and something else beside it that nobody marked. */
+const CALLED: Record<Called, { kind: string; names: [string, string]; said: [Fact, Fact]; beside: Fact }> = {
+  title: { kind: "role", names: ["Glaze Maker", "Glaze Maker at Quill Kilns"], said: [fact("role", "Glaze Maker", { employer: "Quill Kilns" }), fact("role", "Glaze Maker at Quill Kilns")], beside: fact("role", "Kiln Lead", { employer: "Quill Kilns" }) },
+  firm: { kind: "employer", names: ["Gullwing Ferries", "Gullwing Ferry Co"], said: [fact("role", "Systems developer", { employer: "Gullwing Ferries" }), fact("role", "Night lead", { employer: "Gullwing Ferry Co" })], beside: fact("role", "Cook", { employer: "Tidewell Pottery" }) },
+  version: { kind: "certification", names: ["Harbour safety 4", "Harbour safety 5"], said: [fact("certification", "Harbour safety 4", { issuer: "Tidewell Institute" }), fact("certification", "Harbour safety 5", { issuer: "Tidewell Institute" })], beside: fact("certification", "Knot tying", { issuer: "Tidewell Institute" }) },
+};
+type NameStep = "sheet1" | "sheet2" | "sheet3" | "yes1" | "yes2" | "yes3" | "typed" | "untyped" | "rename" | "unname" | "forget1" | "forget2" | "stop1" | "stop2";
+const NAME_STEPS: readonly NameStep[] = ["sheet2", "sheet3", "yes1", "yes2", "yes3", "typed", "untyped", "rename", "unname", "forget1", "forget2", "stop1", "stop2"];
+/** `names`: every name the marked thing has had. A paper that is `stopped` is partly forgotten. */
+interface Names { n: number; marked: boolean; names: string[]; papers: Record<number, { doc: number; id: number; state: "here" | "stopped" | "forgotten" }>; typed: number | null; answer: { print: string; question: string } | null }
+
+describe("a private thing with two names, in every order up to four", () => {
+  let root: string, stops = 0;
+  beforeAll(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-name-orders-")); });
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  function does(home: string, what: Called, step: NameStep, at: Names): true | null {
+    at.n += 1;
+    const now = new Date(START + at.n * 60_000).toISOString(), { said, names } = CALLED[what], n = Number(/\d$/.exec(step)?.[0] ?? 0);
+    // The third says what the first does.
+    const sheet = (): Names["papers"][number] => at.papers[n] ??= (() => {
+      const change = said[n === 2 ? 1 : 0]!, words = `Sheet zqpaper${n}x says: ${change.name}, ${change.employer ?? change.issuer ?? ""}.`, { id: doc, link } = addDocument(home, { name: `sheet-${n}.txt`, text: words }, { now });
+      suggest(home, { source: link, change, passage: words }, { now });
+      return { doc, id: 0, state: "here" as const };
+    })();
+    if (step.startsWith("sheet")) return at.papers[n] ? null : (sheet(), true);
+    if (step.startsWith("yes")) {
+      const one = sheet();
+      if (one.state !== "here") return null;
+      const id = read(home, (db) => rows(db, "SELECT id, from_source, sources FROM suggestions WHERE state = 'waiting' ORDER BY id").find((row) => `${row.from_source}${row.sources}`.includes(`sosia:document/${one.doc}"`) || row.from_source === `sosia:document/${one.doc}`)?.id);
+      if (id === undefined) return null;
+      accept(home, [Number(id)], { now });
+      return true;
+    }
+    if (step === "typed") { if (at.typed !== null) return null; at.typed = addOwnFact(home, said[0], { now }).id; return true; }
+    if (step === "untyped") { if (at.typed === null) return null; takeBack(home, at.typed); at.typed = null; return true; }
+    if (step === "rename") {
+      const q = openQuestions(home).find((one) => one.kind === "employer_spelling" || one.kind === "version") , current = read(home, (db) => live(db, what)[0]?.name);
+      const choice = q?.choices.find((one) => names.includes(one.label) && one.label !== current);
+      if (!q || !choice || at.answer) return null;
+      at.answer = { print: answerQuestion(home, { print: q.print, question: q.question, choice: choice.choice }, { now }).print, question: q.question };
+      return true;
+    }
+    if (step === "unname") { if (!at.answer) return null; takeBackAnswer(home, at.answer.print, at.answer.question); at.answer = null; return true; }
+    const one = at.papers[n];
+    if (!one || one.state === "forgotten") return null;
+    const there = (): boolean => read(home, (db) => rows(db, "SELECT id FROM documents WHERE id = ?", one.doc).length > 0), noted = (): boolean => fs.existsSync(path.join(home, ".forget-unfinished.json"));
+    if (step.startsWith("stop")) {
+      if (one.state === "stopped") return null;
+      // At another write each time.
+      const done = stopAt((stops = (stops % 45) + 1), () => void forget(home, `sosia:document/${one.doc}`, { now }));
+      one.state = done ? "forgotten" : "stopped";
+      if (!done) expect(there() || noted(), "it can be forgotten again").toBe(true);
+      if (!done && !noted()) one.state = "here";
+      return true;
+    }
+    forget(home, `sosia:document/${one.doc}`, { now });
+    one.state = "forgotten";
+    for (const other of Object.values(at.papers)) if (other.state === "stopped") other.state = "forgotten";
+    expect(noted(), "all is done").toBe(false);
+    return true;
+  }
+  const live = (db: DatabaseSync, what: Called): Row[] => rows(db, "SELECT id, name, attributes FROM career_nodes WHERE kind = ? AND invalidated_at IS NULL ORDER BY id", CALLED[what].kind).filter((row) => CALLED[what].names.includes(String(row.name)));
+  const plain = (name: string): string => name.replace(/ at Quill Kilns$/, "");
+
+  function privateStill(home: string, what: Called, at: Names, where: string): void {
+    for (const [n, one] of Object.entries(at.papers)) if (one.state === "forgotten") for (const entry of fs.readdirSync(home, { withFileTypes: true })) if (entry.isFile()) expect(fs.readFileSync(path.join(home, entry.name)).includes(`zqpaper${n}x`), `${where}: ${entry.name} has a forgotten paper`).toBe(false);
+    const choices = openChoices(home);
+    try {
+      read(home, (db) => {
+        const on = live(db, what), copied = JSON.stringify(planCopy(home).pieces.map((one) => one.link)), mine = othersView(db, choices), listed = JSON.stringify([...mine.pieces, ...mine.again]);
+        if (!at.marked && on[0]) { chooseSeen(db, choices, `sosia:fact/${on[0].id}`, "private"); at.marked = true; at.names = [String(on[0].name)]; return; }
+        for (const row of on) {
+          const had = [String(row.name), ...((JSON.parse(String(row.attributes)) as { aliases?: string[] }).aliases ?? [])];
+          if (!had.some((name) => at.names.map(plain).includes(plain(name)))) continue;
+          at.names.push(...had);
+          const link = `"sosia:fact/${row.id}"`;
+          expect(seenOf(db, choices, `sosia:fact/${row.id}`).seen, `${where}: ${row.name} was private`).toBe("private");
+          for (const query of CALLED[what].names) expect(JSON.stringify(askForOthers(db, choices, { tool: "find", query })).includes(link), `${where}: a neighbour finds ${row.name}`).toBe(false);
+          expect(copied.includes(link), `${where}: ${row.name} is in the public copy`).toBe(false);
+          expect(listed.includes(link), `${where}: where the owner can change it`).toBe(true);
+        }
+        const [other] = rows(db, "SELECT id FROM career_nodes WHERE name = ?", CALLED[what].beside.name);
+        expect(seenOf(db, choices, `sosia:fact/${other!.id}`).seen, `${where}: what nobody marked`).toBe("public");
+      });
+    } finally { choices.close(); }
+  }
+
+  it.each(["title", "firm", "version"] as const)("%s", (what) => {
+    const at = (depth: number): string => path.join(root, `${what}-${depth}`), did = new Map<string, number>();
+    fs.mkdirSync(at(0), { recursive: true });
+    makeOwnTwin(at(0), "Marlo Quill");
+    addOwnFact(at(0), CALLED[what].beside, { now: new Date(START).toISOString() });
+    const choices = openChoices(at(0));
+    try { for (const source of ["facts", "document", "owner"] as const) chooseSourceSeen(choices, source as never, "public"); } finally { choices.close(); }
+    const walk = (course: Names, trace: readonly NameStep[]): void => {
+      for (const step of trace.length ? NAME_STEPS : (["yes1", "yes2", "typed"] as const)) {
+        const from = at(trace.length), to = at(trace.length + 1), mine = structuredClone(course), where = [...trace, step].join(" > ");
+        copy(from, to);
+        try { if (does(to, what, step, mine) === null) continue; } catch (error) {
+          if (refused(error) || error instanceof CardQuestionError) continue;
+          throw new Error(`${where}: ${String(error)}`, { cause: error });
+        }
+        privateStill(to, what, mine, where);
+        did.set(step, (did.get(step) ?? 0) + 1);
+        if (trace.length < DEEP) walk(mine, [...trace, step]);
+      }
+    };
+    walk({ n: 0, marked: false, names: [], papers: {}, typed: null, answer: null }, []);
+    for (const step of NAME_STEPS) if (what !== "title" || !step.endsWith("name")) expect(did.get(step), step).toBeGreaterThan(0);
   }, 300_000);
 });

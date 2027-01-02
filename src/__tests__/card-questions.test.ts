@@ -607,7 +607,9 @@ describe("later, unknown, print stability, held and forgotten sources", () => {
     expect(afterOne).toHaveLength(1);
     expect(JSON.parse(afterOne[0]!.suggestion_ids)).toEqual([s2]);
     // Only what they picked stays, as a print, and who still says it: no word of the forgotten paper, and nothing to take back with.
-    expect(JSON.parse(afterOne[0]!.undo!)).toEqual({ kind: "dates", ends: ["from"], picked: { from: expect.stringMatching(/^[0-9a-f]+$/) }, said: { s: [s2], n: [] } });
+    const { sides, was, ...left } = JSON.parse(afterOne[0]!.undo!) as { sides: unknown[][]; was: string };
+    expect([new Set(sides.flat()), was.startsWith("answer.")]).toEqual([new Set([p2.link.slice("sosia:".length)]), true]);
+    expect(left).toEqual({ kind: "dates", ends: ["from"], picked: { from: expect.stringMatching(/^[0-9a-f]+$/) }, said: { s: [s2], n: [] } });
 
     // Forget p2 -> no suggestions left -> row is deleted completely.
     forget(home, p2.link, AT);

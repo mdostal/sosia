@@ -262,6 +262,8 @@ export interface PageProps {
   focusByParent?: boolean;
   /** Fact link to restore focus to when returning via Back (e.g., "sosia:fact/42"). */
   focusLink?: string | null;
+  /** Counts what the owner pressed to open something here. Where the focus goes after a press is theirs, until the next one. */
+  opening?: number;
   /** Play entry fade when opening; set false after first entry so resizes never replay it. */
   animate?: boolean;
   /** Called once the entry animation finishes. */
@@ -486,6 +488,7 @@ export function Page({
   headTitle,
   focusLink = null,
   focusByParent = false,
+  opening,
   animate = true,
   onEntryDone,
   linkHref = openOnTimelineHref,
@@ -591,19 +594,26 @@ export function Page({
 
   // Focus heading on page follow/ready, or restore focus to the link left by on Back.
   const focusedForKey = useRef<string | null>(null);
+  /** Where the focus stood at the press that opened this, and where it was put since: if it is elsewhere, the owner went there. */
+  const focusSince = useRef<{ opening: number | undefined; at: Element | null; put: Element | null }>({ opening: undefined, at: null, put: null });
   useEffect(() => {
     if (!isOpenedMode || focusByParent) return;
-    const key = `${activeFactLink ?? ""}|${pageState}|${focusLink ?? ""}`;
+    const key = `${opening ?? ""}|${activeFactLink ?? ""}|${pageState}|${focusLink ?? ""}`;
     if (focusedForKey.current === key) return;
     const transitionedToReady = prevPageState.current !== "ready" && pageState === "ready";
     const navigated = focusedForKey.current !== null;
     prevPageState.current = pageState;
     focusedForKey.current = key;
+    const now = document.activeElement;
+    const since = focusSince.current;
+    if (since.opening !== opening) Object.assign(since, { opening, at: now, put: null });
+    else if (opening !== undefined && now && now !== document.body && now !== since.at && now !== since.put) return;
     if (!navigated && !transitionedToReady && !focusLink) return;
 
     if (pageState === "ready" && focusLink && rootRef.current) {
       const target = rootRef.current.querySelector<HTMLElement>(`[data-link="${CSS.escape(focusLink)}"]`);
       if (target) {
+        since.put = target;
         target.focus({ preventScroll: true });
         // The bottom bar of a phone covers what stands under it: the middle is free on every window.
         const { top, bottom } = target.getBoundingClientRect();
@@ -612,11 +622,12 @@ export function Page({
       }
     }
     const title = localHeadingRef.current;
+    since.put = title;
     title?.focus({ preventScroll: true });
     // On a phone the page stands under the list: without this nothing seems to happen.
     const top = title?.getBoundingClientRect().top ?? 0;
     if (top < 0 || top > window.innerHeight * 0.8) title?.scrollIntoView?.({ block: "start" });
-  }, [activeFactLink, focusByParent, focusLink, isOpenedMode, pageState]);
+  }, [activeFactLink, focusByParent, focusLink, isOpenedMode, opening, pageState]);
 
   useEffect(() => {
     if (pendingFocusSource === null) return;
@@ -669,7 +680,7 @@ export function Page({
         explainedParts: [] as Explained["parts"],
         ties: [] as TieWords[],
         heldCount: 0,
-        displayTitle: headTitle ?? (pageState === "failed" ? "Could not open this page" : "Opening"),
+        displayTitle: headTitle || (pageState === "failed" ? "Could not open this page" : "Opening"),
         topConflict: undefined as Question | undefined,
       };
     }

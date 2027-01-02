@@ -1,6 +1,7 @@
 // Every role, project and outcome that names an employer gets its employer edge:
 // at the format-10 upgrade for what is on file, and at each later yes (story rt-41).
 // Imports neither record.ts nor home.ts, so upgrade.ts never closes an import circle.
+import { keepNamesOf } from "./kept-names.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 import {
@@ -542,6 +543,7 @@ export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: Emp
         Boolean(db.prepare("SELECT 1 FROM auto_accepts WHERE state = 'active' AND target = ? LIMIT 1").get(empTarget)));
 
     if (!otherYesLists && !anyEdgeReaches && !ownerEdited) {
+      keepNamesOf(db, [empId], new Date().toISOString());
       db.prepare("DELETE FROM career_nodes WHERE id = ?").run(empId);
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${empId}`);
       db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:fact/${empId}`);
@@ -595,6 +597,7 @@ export function pruneEmptyAutoMadeEmployer(db: DatabaseSync, empId: number): boo
   ) {
     return false;
   }
+  keepNamesOf(db, [empId], new Date().toISOString());
   db.prepare("DELETE FROM career_nodes WHERE id = ?").run(empId);
   db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${empId}`);
   db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:fact/${empId}`);
