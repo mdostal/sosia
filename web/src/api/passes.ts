@@ -168,3 +168,53 @@ export interface AutoLog extends AutoSettings {
   /** First-time Home notice for the first pass that took lines in, or null once answered (or on a copy). */
   notice: AutoNoticeInfo | null;
 }
+
+/** What the owner says of a line taken in automatically (rt-86). "Later" is no rating. */
+export const AUTO_RATINGS = ["right", "wrong", "not_sure"] as const;
+export type AutoRating = (typeof AUTO_RATINGS)[number];
+/** Why a line was wrong; only with "wrong", and never needed. */
+export const AUTO_REASONS = ["wrong_date", "wrong_employer", "not_me", "doubled", "says_too_much", "other"] as const;
+export type AutoReason = (typeof AUTO_REASONS)[number];
+
+/** One card of a hand to judge: an active, unheld, undisputed line that has no rating yet. */
+export interface JudgeLine {
+  id: number;
+  pass: number;
+  kind: string;
+  link: string | null;
+  name: string;
+  employer: string | null;
+  /** The job the line is filed under (or the words for no employer). */
+  job: string;
+  when: string | null;
+  sources: number;
+  sourcesList: AutoLogSource[];
+  at: string;
+  level: AutoLevel;
+}
+
+export interface JudgeHand {
+  /** Up to 20 lines, newest pass first, kinds mixed; empty when fewer than 5 are open. */
+  lines: JudgeLine[];
+  /** Ratings given so far, of lines still on file. */
+  rated: number;
+  right: number;
+  /** Lines open to judge now. */
+  open: number;
+  /** Past 20 ratings of the level in use and under 9 in 10 right, the tally suggests careful. The owner chooses. */
+  suggest: AutoLevel | null;
+}
+
+export interface AutoRated {
+  rating: AutoRating;
+  reason: AutoReason | null;
+  /** Why "wrong" kept the line as it stands: the owner worked on it since. Nothing on the fact changed. */
+  kept?: string;
+}
+
+export interface AutoRatingBack {
+  /** The line is in use again, as before the rating. */
+  back: boolean;
+  /** Why the line could not be taken in again, when it could not. */
+  left?: LeftLine;
+}

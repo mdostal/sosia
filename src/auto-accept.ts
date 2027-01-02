@@ -17,15 +17,22 @@ import type {
   AutoLook,
   AutoNoticeInfo,
   AutoPass,
+  AutoRated,
+  AutoRating,
+  AutoRatingBack,
+  AutoReason,
   AutoSetResult,
   AutoSettings,
   AutoUndo,
   AutoWhich,
+  JudgeHand,
+  JudgeLine,
   LeftLine,
   LeftOut,
   LeftOutWhy,
   UndoProgress,
 } from "../web/src/api/passes.ts";
+import { AUTO_RATINGS, AUTO_REASONS } from "../web/src/api/passes.ts";
 import {
   employerCore,
   pairHasTitleRelation,
@@ -51,7 +58,7 @@ import { careerNodeKey, type CareerEdgeRelation } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { bylinedBySomeoneElse, type HardlyShownChoices, readHardlyShown } from "./hardly-shown.ts";
 import { evidenceHolds, evidenceSetAside } from "./held.ts";
-import { getMeta, openTwin, setMeta, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { AUTO_LESSONS, getMeta, openTwin, setMeta, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { alive, BusyError } from "./lock.ts";
 import { stripHiddenHtml } from "./material/suggest.ts";
 import { documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
@@ -66,6 +73,7 @@ import {
   nextSeq,
   prepareUndoTakenIn,
   programOf,
+  refuseOneIn,
   saidFreely,
   type SuggestionRow,
   takeInIn,
@@ -97,10 +105,11 @@ import {
 } from "./suggestion-identity.ts";
 import { refusalIndex, refusedAcross, refusedTie } from "./suggestion-refusals.ts";
 import { headingAbove } from "./tie-heading.ts";
+import { ownerYes, sayYes } from "./yes.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, type Tie, type TieEnd } from "./ties.ts";
 
-export { PASSES_OPEN };
-export type { AutoAgain, AutoLevel, AutoLog, AutoLogJob, AutoLogLine, AutoLogPass, AutoLogSource, AutoLook, AutoNoticeInfo, AutoPass, AutoSetResult, AutoSettings, AutoUndo, AutoWhich, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
+export { AUTO_RATINGS, AUTO_REASONS, PASSES_OPEN };
+export type { AutoAgain, AutoLevel, AutoLog, AutoLogJob, AutoLogLine, AutoLogPass, AutoLogSource, AutoLook, AutoNoticeInfo, AutoPass, AutoRated, AutoRating, AutoRatingBack, AutoReason, AutoSetResult, AutoSettings, AutoUndo, AutoWhich, JudgeHand, JudgeLine, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
 
 export const AUTO_LEVELS = ["careful", "wide"] as const;
 /** Goes up when the rules below change, so the log says by which ones a line came in. */
@@ -2313,6 +2322,8 @@ export async function undoAuto(
     now?: string;
     onProgress?: (progress: Readonly<UndoProgress>) => void;
     open?: boolean;
+    /** Runs in the write that undoes or keeps line `id` (rt-86): `restored` are its own suggestions put back, `kept` why it stayed. */
+    within?: (db: DatabaseSync, id: number, done: { restored: number[]; kept: string | null }) => void;
   } = {},
 ): Promise<AutoUndo> {
   const twin = resolveTwin(home);
@@ -2470,6 +2481,7 @@ export async function undoAuto(
         const reason = workedOnSince(db, took, { suggestionRows: sugRowsForCheck, allowAutoEdges: true, acceptIds: lines.map((line) => line.id) });
         if (reason) {
           c.kept.push({ id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, c.lazyCtx()), reason });
+          opts.within?.(db, id, { restored: [], kept: reason });
           return;
         }
         // If undoing a made fact that still has active auto-accepted ties resting on it, undo those ties first in the same transaction.
@@ -2519,6 +2531,7 @@ export async function undoAuto(
         }
         c.took.push(took);
         c.undone.push(...lines.map((line) => line.id));
+        opts.within?.(db, id, { restored: restored.map((sRow) => Number(sRow.id)), kept: null });
       },
       close: (db, c) => indexUndone(db, c.took),
       saved: (c, next) => {
@@ -3796,4 +3809,310 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
 /** The switch and the log, newest first, a page of lines at a time. */
 export function autoLog(db: DatabaseSync, opts: AutoOverviewOptions = {}): AutoLog {
   return autoOverview(db, opts);
+}
+
+// ---- judging what was taken in (rt-86) ----
+
+/** Cards in one hand, and the fewest open lines worth a hand. */
+export const HAND_SIZE = 20;
+export const HAND_MIN = 5;
+/** Past this many ratings of the level in use, a tally under 9 in 10 suggests careful. It never sets it. */
+const TALLY_MIN = 20;
+const TALLY_RIGHT = 0.9;
+
+interface RatingRow { rating: AutoRating; reason: AutoReason | null; rated_at: string; updated_at: string }
+interface RatedLine { id: number; target: string; state: "active" | "undone" }
+
+function ratingOf(db: DatabaseSync, id: number): RatingRow | null {
+  if (!hasTable(db, "auto_ratings")) return null;
+  return (db.prepare("SELECT rating, reason, rated_at, updated_at FROM auto_ratings WHERE accept_id = ?").get(id) as RatingRow | undefined) ?? null;
+}
+
+function lineToRate(db: DatabaseSync, id: number): RatedLine {
+  const row = db.prepare("SELECT id, target, state FROM auto_accepts WHERE id = ?").get(id) as RatedLine | undefined;
+  if (!row) throw new DecisionError("not_found", "That line is not here");
+  return { id: Number(row.id), target: row.target, state: row.state };
+}
+
+/** One rating a line. A changed rating keeps when it was first given. */
+function putRating(db: DatabaseSync, id: number, rating: AutoRating, reason: AutoReason | null, now: string): void {
+  db.prepare(
+    `INSERT INTO auto_ratings (accept_id, rating, reason, rated_at, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (accept_id) DO UPDATE SET rating = excluded.rating, reason = excluded.reason, updated_at = excluded.updated_at`,
+  ).run(id, rating, reason, now, now);
+}
+
+/** "Right" is the owner's yes to what the line took in, given at `now` unless it was given already. */
+function yesOfRight(db: DatabaseSync, line: RatedLine, now: string): void {
+  if (line.target.startsWith("node:")) {
+    const node = db.prepare("SELECT confirmation_state, invalidated_at FROM career_nodes WHERE id = ?").get(factOf(line)) as { confirmation_state: string; invalidated_at: string | null } | undefined;
+    if (node && !node.invalidated_at && node.confirmation_state !== "owner_confirmed") sayYes(db, factOf(line), { now });
+  } else if (line.target.startsWith("edge:")) {
+    db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ? AND confirmation_state <> 'owner_confirmed' AND invalidated_at IS NULL").run(now, edgeOf(line));
+  }
+}
+
+/** Takes back the yes "right" gave, and only that one: a yes the owner gave before or since stays. */
+function yesOfRightBack(db: DatabaseSync, line: RatedLine, at: string, now: string): void {
+  if (line.target.startsWith("node:")) {
+    if (ownerYes(db, factOf(line))?.saidAt !== at) return;
+    db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(factOf(line));
+    db.prepare("UPDATE career_nodes SET confirmation_state = 'proposed', updated_at = ? WHERE id = ? AND confirmation_state = 'owner_confirmed'").run(now, factOf(line));
+  } else if (line.target.startsWith("edge:")) {
+    db.prepare("UPDATE career_edges SET confirmation_state = 'proposed', updated_at = ? WHERE id = ? AND confirmation_state = 'owner_confirmed' AND updated_at = ?").run(now, edgeOf(line), at);
+  }
+}
+
+/**
+ * What the owner says of one line taken in automatically. `right` is also their yes to it; `wrong` takes the line
+ * out and refuses its suggestions in the same write, unless the owner worked on it since: then the fact stays as
+ * they made it and `kept` says why; `not_sure` only keeps the rating. A changed rating first undoes what the old one did.
+ */
+export async function rateAuto(
+  home: string,
+  input: { id: number; rating: AutoRating; reason?: AutoReason | null },
+  opts: { now?: string; open?: boolean } = {},
+): Promise<AutoRated> {
+  const now = opts.now ?? new Date().toISOString();
+  if (!AUTO_RATINGS.includes(input.rating)) throw new DecisionError("decided", "Say right, wrong or not sure");
+  const reason = input.reason ?? null;
+  if (reason !== null && (input.rating !== "wrong" || !AUTO_REASONS.includes(reason))) throw new DecisionError("decided", "A reason goes with wrong only");
+  const before = reading(home, (db) => ({ line: lineToRate(db, input.id), rating: ratingOf(db, input.id) }));
+  if (before.rating?.rating === input.rating) {
+    // The same rating again, as when a reason is added after "wrong": only the reason changes.
+    return write(home, (db) => {
+      if (!ratingOf(db, input.id)) throw new DecisionError("decided", "That rating was taken back");
+      // updated_at stays: it is when the rating was given, and what "wrong" refused is found by it.
+      db.prepare("UPDATE auto_ratings SET reason = ? WHERE accept_id = ?").run(reason, input.id);
+      const kept = input.rating === "wrong" && lineToRate(db, input.id).state === "active" ? keptReason(db, input.id) : null;
+      return { rating: input.rating, reason, ...(kept ? { kept } : {}) };
+    });
+  }
+  if (before.rating) await takeBackRating(home, input.id, opts);
+  if (input.rating !== "wrong") {
+    return write(home, (db) => {
+      const line = lineToRate(db, input.id);
+      if (line.state !== "active") throw new DecisionError("decided", "That line is not in use");
+      putRating(db, line.id, input.rating, null, now);
+      if (input.rating === "right") yesOfRight(db, line, now);
+      return { rating: input.rating, reason: null };
+    });
+  }
+  let kept: string | null = null;
+  let seen = false;
+  await undoAuto(home, { line: input.id }, {
+    now,
+    open: opts.open,
+    within: (db, id, done) => {
+      if (id !== input.id) return;
+      seen = true;
+      kept = done.kept;
+      if (!done.kept) {
+        const holds = sourceHolds(db);
+        for (const one of done.restored) refuseOneIn(db, one, now, holds);
+      }
+      putRating(db, id, "wrong", reason, now);
+    },
+  });
+  if (!seen) throw new DecisionError("decided", "That line is not in use");
+  return { rating: "wrong", reason, ...(kept ? { kept } : {}) };
+}
+
+/** Why `undoAuto` would keep this active line, or null. */
+function keptReason(db: DatabaseSync, id: number): string | null {
+  return keptLines(db).find((one) => one.id === id)?.reason ?? null;
+}
+
+/**
+ * Takes a rating back and undoes what it did: the yes of `right` (only if the rating gave it), the refusals of
+ * `wrong` and the line taken in again as before. The line is left with no rating.
+ */
+export async function takeBackRating(home: string, id: number, opts: { now?: string; open?: boolean } = {}): Promise<AutoRatingBack> {
+  const now = opts.now ?? new Date().toISOString();
+  const { line, rating } = reading(home, (db) => ({ line: lineToRate(db, id), rating: ratingOf(db, id) }));
+  if (!rating) throw new DecisionError("not_found", "That line has no rating");
+  if (rating.rating !== "wrong" || line.state === "active") {
+    write(home, (db) => {
+      if (rating.rating === "right") yesOfRightBack(db, lineToRate(db, id), rating.updated_at, now);
+      db.prepare("DELETE FROM auto_ratings WHERE accept_id = ?").run(id);
+    });
+    return { back: line.state === "active" };
+  }
+  // Only the refusals this rating wrote go back to waiting; an answer given elsewhere stays.
+  write(home, (db) => {
+    db.prepare(
+      `UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL
+       WHERE state = 'no' AND decided_at = ? AND id IN (SELECT suggestion_id FROM auto_accept_suggestions WHERE accept_id = ?)`,
+    ).run(rating.updated_at, id);
+  });
+  const again = await takeAgain(home, { line: id }, { now, open: opts.open });
+  return write(home, (db) => {
+    db.prepare("DELETE FROM auto_ratings WHERE accept_id = ?").run(id);
+    const back = lineToRate(db, id).state === "active";
+    const left = again.left.find((one) => one.id === id);
+    return { back, ...(!back && left ? { left } : {}) };
+  });
+}
+
+/** The line's job name for a card, read as the log reads it. */
+function judgeLineOf(
+  db: DatabaseSync,
+  row: RawAcceptRow & { level: AutoLevel },
+  name: string,
+  ctx: { holds: Holds; states: ReturnType<typeof statesFor>; facts: FactIdentities; evHolds: ReturnType<typeof evidenceHolds>; aside: ReadonlySet<number>; docNames: Map<number, string>; epCache: { byId: Map<number, string>; byExt: Map<string, { id: number; title: string }> } },
+): JudgeLine {
+  const emp = employerOfAccept(db, row, ctx.holds, ctx.states, ctx.facts);
+  const job = jobOfAccept(db, row, name, emp.employer, ctx.states, ctx.facts);
+  return {
+    id: Number(row.id),
+    pass: Number(row.pass_id),
+    kind: row.line_kind,
+    link: row.target.startsWith("node:") ? `sosia:fact/${factOf(row)}` : row.target.startsWith("edge:") ? `sosia:edge/${edgeOf(row)}` : null,
+    name,
+    employer: emp.employer,
+    job: job.jobName,
+    when: whenOfAccept(db, row, ctx.holds),
+    sources: Number(row.sources_count),
+    sourcesList: sourcesOfAccept(db, row, ctx.holds, ctx.evHolds, ctx.aside, ctx.docNames, ctx.epCache, emp.employerHeld),
+    at: row.accepted_at,
+    level: row.level,
+  };
+}
+
+/** How the level in use did by the owner's ratings, and whether that suggests careful. */
+function tallyOf(db: DatabaseSync): AutoLevel | null {
+  const level = autoSettings(db, { open: true }).level;
+  if (level === "careful") return null;
+  const row = db
+    .prepare(
+      `SELECT count(*) AS rated, coalesce(sum(r.rating = 'right'), 0) AS right FROM auto_ratings r
+       JOIN auto_accepts a ON a.id = r.accept_id JOIN auto_passes p ON p.id = a.pass_id
+       WHERE p.level = ? AND p.rule_version = ? AND r.rating <> 'not_sure'`,
+    )
+    .get(level, RULE_VERSION) as { rated: number; right: number };
+  return Number(row.rated) >= TALLY_MIN && Number(row.right) / Number(row.rated) < TALLY_RIGHT ? "careful" : null;
+}
+
+/**
+ * A hand to judge: up to 20 active lines with no rating, newest pass first and kinds mixed, never a held or a
+ * disputed one. Fewer than 5 open lines make no hand.
+ */
+export function judgeHand(db: DatabaseSync): JudgeHand {
+  if (!hasTable(db, "auto_accepts") || !hasTable(db, "auto_ratings")) return { lines: [], rated: 0, right: 0, open: 0, suggest: null };
+  const counts = db
+    .prepare("SELECT count(*) AS rated, coalesce(sum(r.rating = 'right'), 0) AS right FROM auto_ratings r JOIN auto_accepts a ON a.id = r.accept_id")
+    .get() as { rated: number; right: number };
+  const rows = db
+    .prepare(
+      `SELECT a.id, a.pass_id, a.line_kind, a.state, a.target, a.sources_count, a.open_dates, a.accepted_at, p.level
+       FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id
+       WHERE a.state = 'active' AND json_array_length(a.open_dates) = 0
+         AND NOT EXISTS (SELECT 1 FROM auto_ratings r WHERE r.accept_id = a.id)
+       ORDER BY a.pass_id DESC, a.id DESC`,
+    )
+    .all() as unknown as Array<RawAcceptRow & { level: AutoLevel }>;
+  const holds = sourceHolds(db);
+  const states = statesFor(db, holds);
+  const open: Array<{ row: RawAcceptRow & { level: AutoLevel }; name: string }> = [];
+  for (const row of rows) {
+    const name = nameOfAccept(db, row, { holds, states });
+    if (name === null || hasAnyHeldSuggestion(db, holds, new Set(suggestionsOf(db, row.id)))) continue;
+    open.push({ row, name });
+  }
+  const hand: typeof open = [];
+  if (open.length >= HAND_MIN) {
+    // Within each pass, one of each kind in turn, so a hand is not all skills.
+    const byPass = new Map<number, Map<string, typeof open>>();
+    for (const one of open) {
+      const kinds = byPass.get(one.row.pass_id) ?? new Map<string, typeof open>();
+      byPass.set(one.row.pass_id, kinds);
+      kinds.set(one.row.line_kind, [...(kinds.get(one.row.line_kind) ?? []), one]);
+    }
+    for (const kinds of byPass.values()) {
+      const queues = [...kinds.values()];
+      while (hand.length < HAND_SIZE && queues.some((queue) => queue.length)) {
+        for (const queue of queues) {
+          const next = queue.shift();
+          if (next && hand.length < HAND_SIZE) hand.push(next);
+        }
+      }
+      if (hand.length >= HAND_SIZE) break;
+    }
+  }
+  const ctx = {
+    holds,
+    states,
+    facts: factIdentities(db),
+    evHolds: evidenceHolds(db, holds),
+    aside: evidenceSetAside(db),
+    docNames: new Map<number, string>(),
+    epCache: { byId: new Map<number, string>(), byExt: new Map<string, { id: number; title: string }>() },
+  };
+  return {
+    lines: hand.map(({ row, name }) => judgeLineOf(db, row, name, ctx)),
+    rated: Number(counts.rated),
+    right: Number(counts.right),
+    open: open.length,
+    suggest: tallyOf(db),
+  };
+}
+
+/** One lesson: what a pass did and what the owner said of it, by ids only. No name, employer or word of a paper. */
+export interface AutoLesson {
+  accept: number;
+  pass: number;
+  kind: string;
+  sources: number;
+  level: AutoLevel;
+  rule: string;
+  rating: AutoRating;
+  reason: AutoReason | null;
+  at: string;
+}
+
+/** The lessons, oldest first. A line whose source is held, or that is gone, is left out. */
+export function readLessons(db: DatabaseSync): AutoLesson[] {
+  if (!hasTable(db, "auto_ratings")) return [];
+  const rows = db
+    .prepare(
+      `SELECT a.id, a.target, a.state, a.pass_id, a.line_kind, a.sources_count, p.level, p.rule_version, r.rating, r.reason, r.rated_at
+       FROM auto_ratings r JOIN auto_accepts a ON a.id = r.accept_id JOIN auto_passes p ON p.id = a.pass_id
+       ORDER BY r.rated_at, a.id`,
+    )
+    .all() as Array<{ id: number; target: string; state: "active" | "undone"; pass_id: number; line_kind: string; sources_count: number; level: AutoLevel; rule_version: string; rating: AutoRating; reason: AutoReason | null; rated_at: string }>;
+  const holds = sourceHolds(db);
+  const states = statesFor(db, holds);
+  const lessons: AutoLesson[] = [];
+  for (const row of rows) {
+    if (hasAnyHeldSuggestion(db, holds, new Set(suggestionsOf(db, row.id)))) continue;
+    if (nameOfAccept(db, row, { holds, states }) === null) continue;
+    lessons.push({
+      accept: Number(row.id),
+      pass: Number(row.pass_id),
+      kind: row.line_kind,
+      sources: Number(row.sources_count),
+      level: row.level,
+      rule: row.rule_version,
+      rating: row.rating,
+      reason: row.reason,
+      at: row.rated_at,
+    });
+  }
+  return lessons;
+}
+
+/** Writes `auto-lessons.jsonl` in the twin's folder, only for the owner, and gives how many lessons it holds. */
+export function writeLessons(home: string): { file: string; count: number } {
+  const lessons = reading(home, readLessons);
+  const file = path.join(home, AUTO_LESSONS);
+  const part = `${file}.${process.pid}.part`;
+  fs.writeFileSync(part, lessons.map((one) => `${JSON.stringify(one)}\n`).join(""), { mode: 0o600 });
+  fs.chmodSync(part, 0o600);
+  fs.renameSync(part, file);
+  return { file, count: lessons.length };
+}
+
+/** After a forget: a lessons file that is there is written anew, so what went is gone from it too. */
+export function rewriteLessons(home: string): void {
+  if (fs.existsSync(path.join(home, AUTO_LESSONS))) writeLessons(home);
 }
