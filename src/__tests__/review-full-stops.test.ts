@@ -147,6 +147,38 @@ describe("a name takes the next value only when nothing but joining words stand 
   });
 });
 
+describe("a piece that is only a value", () => {
+  it("belongs to the one name of the piece directly before it", () => {
+    check(talk("level", ["Rust", "Zig", "Go"]), [
+      ["Zig I use daily, expert", { Zig: "expert" }],
+      ["Rust, I would say expert", { Rust: "expert" }],
+      ["Rust is my main language. Expert.", { Rust: "expert" }],
+      ["All expert apart from Go, which is basic", { Rust: "expert", Zig: "expert", Go: "entry" }],
+      ["(Zig I use daily.) I'd say definitely at expert level", { Zig: "expert" }],
+      ["Rust, Zig I use daily, so that's expert", { Zig: "expert" }],
+      ["Rust, Zig, I would say expert", { Rust: "expert", Zig: "expert" }],
+      // It names something, known or unknown.
+      ["Rust I have only read about. Zig expert.", { Zig: "expert" }],
+      ["Rust I have read about. Ziglang expert.", {}],
+      ["Rust, I would say Zig expert", { Zig: "expert" }],
+      ["Zig I use daily, all basic", { Rust: "entry", Go: "entry" }],
+      // Two names, a negation, skip or later, or words between.
+      ["Rust and Zig I use daily, expert", {}],
+      ["Rust never used, expert", {}],
+      ["Rust later, I would say expert", {}],
+      ["Rust not now. Expert.", {}],
+      ["Rust I use daily. Hmm, no idea. Expert.", {}],
+      // A guess stays a guess.
+      ["Rust, probably expert", {}],
+      ["Zig I use daily, I guess expert", {}],
+    ]);
+    check(talk("yes", ["Bridge survey", "Shop lead"]), [
+      ["Bridge survey I ran for a year, yes", { "Bridge survey": "yes" }],
+      ["Bridge survey, I would say yes", { "Bridge survey": "yes" }],
+    ]);
+  });
+});
+
 describe("the longest known name wins, also cut at its first or last full stop", () => {
   it("never gives the shorter name its value", () => {
     check(talk("yes", ["Alder", "Alder Inc.", "Shop lead"]), [
@@ -234,7 +266,7 @@ const ORDINARY: Record<"level" | "yes", ReadonlyArray<readonly [string, Record<s
   ["Rust and Go, I'm proficient in both", {"Rust": "advanced", "Go": "advanced"}],
   ["Rust expert but Zig basic", {"Rust": "expert", "Zig": "entry"}],
   ["All basic except Rust", {"Zig": "entry", "Go": "entry"}],
-  ["All expert apart from Go, which is basic", {"Rust": "expert", "Zig": "expert"}, {"Rust": "expert", "Zig": "expert", "Go": "entry"}],
+  ["All expert apart from Go, which is basic", {"Rust": "expert", "Zig": "expert", "Go": "entry"}],
   ["Rust expert, the rest I'd say basic", {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
   ["Honestly, all intermediate", {"Rust": "intermediate", "Zig": "intermediate", "Go": "intermediate"}],
   ["All intermediate, thanks", {"Rust": "intermediate", "Zig": "intermediate", "Go": "intermediate"}],
@@ -243,15 +275,15 @@ const ORDINARY: Record<"level" | "yes", ReadonlyArray<readonly [string, Record<s
   ["first expert, second basic, last solid", {"Rust": "expert", "Zig": "entry", "Go": "intermediate"}],
   ["both expert... no, all basic", {}],
   ["Rust expert and Zig too, Go a bit", {"Rust": "expert", "Zig": "expert", "Go": "entry"}],
-  ["Zig I use daily, expert", {}, {"Zig": "expert"}],
-  ["Rust, I would say expert", {}, {"Rust": "expert"}],
+  ["Zig I use daily, expert", {"Zig": "expert"}],
+  ["Rust, I would say expert", {"Rust": "expert"}],
   ["Rust is what I am best at: expert", {"Rust": "expert"}],
   ["My Rust is strong and my Go is decent", {}],
   ["everything advanced", {"Rust": "advanced", "Zig": "advanced", "Go": "advanced"}],
   ["Rust expert\nZig basic\nGo okay", {"Rust": "expert", "Zig": "entry", "Go": "intermediate"}],
   ["Rust, expert. Zig, basic. Go, no idea.", {"Rust": "expert", "Zig": "entry"}],
   ["Rust expert, skip Zig, Go basic", {"Rust": "expert", "Go": "entry"}, {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
-  ["Rust is my main language. Expert.", {}, {"Rust": "expert"}],
+  ["Rust is my main language. Expert.", {"Rust": "expert"}],
   ],
   yes: [
   ["yes to all", {"Bridge survey": "yes", "Shop lead": "yes"}],
@@ -275,17 +307,35 @@ describe("ordinary answers", () => {
 
 // Generated answers, each built from clauses, against a plain rule of what may be stored. The rule
 // reads the clauses, not the text, and uses nothing from review.ts.
-type Clause = { name?: string; value?: string; closes?: boolean; rest?: boolean; odd?: boolean; unmatched?: boolean; word?: string; text: string };
+type Clause = { name?: string; value?: string; closes?: boolean; rest?: boolean; odd?: boolean; unmatched?: boolean; daily?: boolean; bare?: boolean; word?: string; text: string };
 
 function mayStore(clauses: readonly Clause[], names: readonly string[]): (name: string) => Set<string> {
   const own = new Map<string, Set<string>>(), written = new Set<string>(), closed = new Set<string>(), rest = new Set<string>();
   let pending: string[] = [];
   let restLost = false;
-  for (const { name, value, closes, rest: theRest, odd, unmatched, word } of clauses) {
+  // A name said with words that were not understood: only a bare value directly after is still its own.
+  let held: string | undefined;
+  for (const { name, value, closes, rest: theRest, odd, unmatched, daily, bare, word } of clauses) {
     // "the rest" is lost to a name nobody has, and to unknown words that no waiting name precedes.
     if (unmatched || (odd && !pending.length)) restLost = true;
     // A level word that is also a name: the name where nothing waits for a level, else either.
     const also = !name && !theRest && value ? names.find((one) => one === word?.toUpperCase()) : undefined;
+    const owner = held;
+    held = undefined;
+    if (owner) {
+      if (bare && value && !also) {
+        own.set(owner, (own.get(owner) ?? new Set<string>()).add(value));
+        continue;
+      }
+      closed.add(owner);
+    }
+    if (daily) {
+      written.add(name!);
+      for (const one of pending) closed.add(one);
+      pending = [];
+      held = name;
+      continue;
+    }
     if (also) {
       written.add(also);
       if (pending.length) {
@@ -306,12 +356,14 @@ function mayStore(clauses: readonly Clause[], names: readonly string[]): (name: 
       pending = [];
     } else pending = these; // A name alone waits for the value that follows: "Rust, Zig: expert".
   }
+  if (held) closed.add(held);
   return (name) => (closed.has(name) ? new Set() : new Set([...(own.get(name) ?? []), ...(written.has(name) || restLost ? [] : rest)]));
 }
 
 const VALUES = { level: [["solid", "intermediate"], ["expert", "expert"], ["advanced", "advanced"], ["intermediate", "intermediate"], ["basic", "entry"]], yes: [["yes", "yes"], ["no", "no"]] } as const;
 const NEGATIONS = { level: ["no", "never used", "wasn't me", "I hardly know it"], yes: ["wasn't me", "didn't happen", "is not my company"] } as const;
 const LATER = ["later", "skip", "not now"] as const;
+const SAID = ["", "I would say ", "I'd say ", "at ", "which is ", "that's ", "it is ", "so ", "definitely "] as const;
 const ODD = ["I have only read about", "can wait", "pass on", "I used once", "ask me another time"] as const;
 const UNMATCHED = ["skip Quill", "Quill later", "Rsut can wait", "no Quill"] as const;
 const JOINS = [", ", ". ", "; ", ".", "? ", "... ", "\n"];
@@ -327,7 +379,7 @@ describe("generated answers", () => {
     const pick = <T>(list: readonly T[]): T => list[(seed = (seed * 48271) % 2147483647) % list.length]!;
     const clause = (): Clause => {
       const name = pick(names), [word, value] = pick<readonly [string, string]>(VALUES[mode]), negation = pick(NEGATIONS[mode]);
-      const later = pick(LATER), odd = pick(ODD);
+      const later = pick(LATER), odd = pick(ODD), said = pick(SAID);
       // Often written without the first or last full stop.
       const as = pick([name, name.replace(/^\.|\.$/g, "")]);
       const made = pick<Clause>([
@@ -337,17 +389,21 @@ describe("generated answers", () => {
         { name, closes: true, text: pick([`${name} ${later}`, `${later} ${name}`]) },
         { name, closes: true, text: `${name} ${negation}` },
         { name, closes: true, text: `${name} ${word} ${later}` },
-        { value, text: word },
+        { value, bare: true, text: word },
         { closes: true, text: negation },
         { closes: true, text: later },
         { value, rest: true, text: `the rest ${word}` },
         { closes: true, text: `the rest ${later}` },
-        { name, closes: true, text: pick([`${name} ${odd}`, `${odd} ${name}`]) },
+        { name, daily: true, text: pick([`${name} ${odd}`, `${odd} ${name}`]) },
+        { value, bare: true, text: `${said}${word}` },
+        { value, bare: true, text: `${said}${word}` },
+        { closes: true, text: `${pick(["probably", "I guess"])} ${word}` },
         { closes: true, odd: true, text: odd },
         { closes: true, unmatched: true, text: pick(UNMATCHED) },
         { closes: true, unmatched: true, text: `Quill ${word}` },
       ]);
-      return { ...made, word, text: made.text.replace(name, as) };
+      // A level word after other words is the level, never a name.
+      return { ...made, word: made.bare && made.text !== word ? undefined : word, text: made.text.replace(name, as) };
     };
     let count = 0;
     const seen = new Set<string>();

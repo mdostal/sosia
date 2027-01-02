@@ -189,6 +189,8 @@ const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
 const LATER = /\b(?:skip(?:s|ped|ping)?|later|not now)\b/;
 /** The only words that may stand between a name and a value said after it; commas, colons and dashes may too. */
 const JOINING = /\b(?:and|or|both|also|too|as well|i'm|i|am|is|are|at|in|with|to|of|a|an|the|my|it|that's|it's|them|these|those|all|each|every|everything|level|thanks|thank you|honestly|well|um)\b|'m\b/g;
+/** What may stand with a value that says nothing else ("I would say expert"), besides the joining words. */
+const SAYING = /\b(?:i would say|i'd say|i guess|probably|which is|so|definitely)\b/g;
 const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
 // A contrast word stays in the piece it starts: it is a word between what came before and what follows.
 const PIECES = /[.;,!?\n]+|(?=\b(?:but|while|whereas|except|apart from)\b)/;
@@ -317,8 +319,12 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
     for (const group of [...pending, ...more]) give(group, "unsure");
     pending = [];
   };
+  // The one name of the last piece, left over words that were not understood: a value that comes alone is still its own.
+  let held: Group | null = null;
   for (const raw of splitPieces(fold(answer), spelled.map((item) => item.name))) {
-    if (!raw.trim()) continue;
+    if (!/[\p{L}\p{N}]/u.test(raw)) continue;
+    const owner = held;
+    held = null;
     const after = left;
     left = false;
     let piece = ` ${raw} `;
@@ -351,14 +357,20 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
       // A place the list does not have ("the fifth" of three) cannot be read.
       else if (!group) stray = true;
     }
+    const value = valueOf(piece, asks);
+    // Only a value: no name, known or unknown, and nothing else but fillers. It does not speak for "all".
+    const alone = value !== null && !named.length && !cut.length && !EVERY.test(piece) && understood(piece.replace(SAYING, " "), asks);
+    if (owner) {
+      give(owner, alone ? value : "unsure");
+      if (alone) continue;
+    }
     for (const group of cut) give(group, "unsure");
     // What is said beside such a name was about it.
     if (cut.length && !named.length) {
       close();
       continue;
     }
-    const value = valueOf(piece, asks);
-    const clear = understood(piece, asks);
+    const clear = understood(alone ? piece.replace(SAYING, " ") : piece, asks);
     // "Skip Rust", "Rust later", or a spelling that may mean several: what is named, and what waited, takes none.
     if (several || LATER.test(piece)) {
       const about = named.length + pending.length;
@@ -372,7 +384,11 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
       if (value === null) {
         // Other words ("I have only read about") leave it waiting. "Rust, basic" may be a name or a level.
         left = !clear;
-        if (!clear || (levelName && pending.length)) close(named);
+        if (!clear && named.length === 1 && !NOT.test(piece)) {
+          // Not given up yet: the next piece says.
+          close();
+          held = named[0]!;
+        } else if (!clear || (levelName && pending.length)) close(named);
         else pending.push(...named);
         continue;
       }
@@ -406,6 +422,7 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   }
   // A name said without a value stays waiting, and "all of them" does not cover it.
   close();
+  if (held) give(held, "unsure");
   // A value said for nobody leaves the rest unclear: it might have meant any of them.
   if (stray) {
     for (const group of groups) if (!got.has(group)) give(group, "unsure");
