@@ -143,7 +143,7 @@ function dates(p: Part, years = false): string[] {
   const from = sides(p, "from", years);
   if (p.differ?.what === "to" && ends(p).includes("going")) return [`${from} to ${sides(p, "to", years)}, or still going`];
   // A side that nothing gives is named as missing, never left as a gap in a sentence.
-  if (!from) return p.to === "going" ? ["still going", "start not on file"] : p.to ? [`end ${sides(p, "to", years)}`, "start not on file"] : [NO_YEARS];
+  if (!from) return p.to === "going" ? ["still going", "start not on file"] : p.to ? [`until ${sides(p, "to", years)}`, "start not on file"] : [NO_YEARS];
   if (p.endDisputed && p.to === "going") return [`from ${from}`, "sources differ on whether it is still going"];
   if (p.to === "going") return [`since ${from}`];
   if (!p.to) return [`from ${from}`, "end not on file"];

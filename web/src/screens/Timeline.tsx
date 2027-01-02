@@ -370,7 +370,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const pendingScrollAnchor = useRef<{ rowKey: string; beforeTop: number } | null>(null);
   const openedCache = useRef<Map<string, FactOpened>>(new Map());
   const pageReqSeq = useRef(0);
-  const lastHashWritten = useRef<string | null>(null);
+  /** The addresses this screen wrote whose change has not been heard yet, oldest first. */
+  const written = useRef<string[]>([]);
   // The one place that moves the focus for the opened page: every open, close, Back and Forward says what it wants here.
   const wantFocus = useRef<WantFocus | null>(null);
   /** Whether a piece has a row by itself. One that has none keeps, in the address, the piece it was followed from. */
@@ -527,7 +528,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     (nextOpen: string | null, from: string | null = null) => {
       const next = buildTimelineHash(at, nextOpen, from);
       if (window.location.hash !== next) {
-        lastHashWritten.current = next;
+        written.current.push(next);
         window.location.hash = next;
       }
     },
@@ -608,11 +609,14 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
 
   // Browser Back / Forward while on Timeline.
   useEffect(() => {
-    const onHash = () => {
-      if (lastHashWritten.current === window.location.hash) {
-        lastHashWritten.current = null;
+    const onHash = (event: HashChangeEvent) => {
+      // The event's own address: by the time it is heard, a quick Back may have changed the window's.
+      const heard = event.newURL ? new URL(event.newURL).hash : window.location.hash;
+      if (written.current[0] === heard) {
+        written.current.shift();
         return;
       }
+      written.current = [];
       const route = readRoute(window.location.hash);
       if (route.screen !== "timeline") return;
       syncFromOpenLink(route.open);

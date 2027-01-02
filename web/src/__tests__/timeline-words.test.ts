@@ -120,7 +120,7 @@ describe("one wording of time, over generated careers", () => {
   });
 
   it("names the side that is missing", () => {
-    expect(timeSaid({ kind: "job", name: "x", from: null, to: "2015" })).toBe("End 2015, start not on file");
+    expect(timeSaid({ kind: "job", name: "x", from: null, to: "2015" })).toBe("Until 2015, start not on file");
     expect(timeSaid({ kind: "job", name: "x", from: "2010", to: null })).toBe("From 2010, end not on file");
     expect(timeSaid({ kind: "job", name: "x", from: null, to: null })).toBe("Years not on file");
     expect(timeSaid({ kind: "job", name: "x", from: "2015", to: "2010" })).toBe("Start 2015, end 2010");

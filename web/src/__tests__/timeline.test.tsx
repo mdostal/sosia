@@ -731,6 +731,24 @@ describe("the drawn timeline (rt-80)", () => {
     expect(tray.textContent).not.toContain("Volunteer");
   });
 
+  it("hears Back and Forward that come before its own change of address was heard", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes());
+    const drawn = await chart();
+    const row = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    await user.click(within(row).getByRole("button", { name: /^Larkspur Maps/ }));
+    await within(row).findByRole("article");
+    const open = window.location.hash;
+    await new Promise((done) => setTimeout(done, 20));
+    // Close, then Back before the change of Close is heard.
+    fireEvent.click(within(row).getByRole("button", { name: "Close" }));
+    window.location.hash = open;
+    await new Promise((done) => setTimeout(done, 20));
+    await within(row).findByRole("article");
+    window.location.hash = "#/timeline";
+    await vi.waitFor(() => expect(within(row).queryByRole("article")).toBeNull());
+  });
+
   it("goes to the tray once for one press of the link, and leaves the focus alone after it", async () => {
     const user = userEvent.setup();
     show(careerRoutes({ "/api/spans": { body: { rows: [], held: 0, undrawn: 0, trays: { undated: [{ link: "sosia:fact/700", kind: "role", name: "Volunteer", reason: "no_dates" }], untied: [], projectsFromRepositories: [] } } } }));
