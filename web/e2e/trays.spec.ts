@@ -116,11 +116,12 @@ test("full at 1440: repo-only project stays off chart, two-employer/undrawn/cert
   await expect(untiedBtn).toBeFocused();
 });
 
-test("copy of GigRadar (mirror): trays open and one line says what has not come over from GigRadar yet", async ({ page, serve }) => {
+test("copy of GigRadar (mirror): trays open, and the line about the copy stands once, above all", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openTimeline(page, await serve("mirror"));
   const section = page.locator("section.off");
-  await expect(section).toContainText(/GigRadar/i);
+  await expect(section).not.toContainText(/GigRadar/i);
+  await expect(page.getByRole("note", { name: "Copy of GigRadar" })).toHaveCount(1);
   const firstTray = section.locator(".tray h3 button").first();
   await firstTray.click();
   await expect(firstTray).toHaveAttribute("aria-expanded", "true");

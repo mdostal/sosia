@@ -265,11 +265,6 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
       <h2 id="off-h" ref={headingRef} tabIndex={-1}>
         Without a date or a job
       </h2>
-      {mirror && (
-        <p className="warn">
-          Some documents and resumes that GigRadar holds have not come over to this twin yet, and you cannot give these a date or a job here.
-        </p>
-      )}
       <div className="tray">
         {visibleTrays.map((tray) => {
           const isOpen = openTrays.has(tray.id);

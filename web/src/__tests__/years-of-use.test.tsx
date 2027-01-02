@@ -169,7 +169,7 @@ describe("What you worked with (rt-50)", () => {
     const group = heading.closest("section")!;
     // Release (c) words under the heading: waiting for your yes, with no release-(b) "cannot take your answer yet" notice.
     expect(group.textContent).toContain("Sosia found these in your papers.");
-    expect(group.textContent).toContain("means: waiting for your yes. Press a bar to see where it is written and answer on its card.");
+    expect(group.textContent).toContain("means: waiting for your yes. Press a name to see where it is written and answer on its card.");
     expect(group.textContent).not.toContain("cannot take your answer yet");
 
     const row = within(group).getByRole("heading", { level: 3, name: "Ledgerline" }).closest("li")!;
@@ -221,7 +221,8 @@ describe("What you worked with (rt-50)", () => {
       const longSpan = i >= 4 && i < 12;
       return makeRow(1000 + i, `Tech ${String(i + 1).padStart(2, "0")}`, [
         makeSpan({
-          from: longSpan ? "2009-01" : job.from,
+          // Each begins in a month of its own: two with the same years would be one row.
+          from: `${(longSpan ? "2009-01" : job.from).slice(0, 4)}-${String(Math.floor(i / 4) + 1).padStart(2, "0")}`,
           to: longSpan ? "2023-12" : job.to,
           work: job.id,
           via: `sosia:fact/${job.id}`,
@@ -449,7 +450,9 @@ describe("What you worked with (rt-50)", () => {
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
     const group = heading.closest("section")!;
-    expect(group.textContent).toContain("You can look and open, but not answer here: this twin is still a copy of what GigRadar holds.");
+    // Said once for the whole screen, in its one calm line.
+    expect(screen.getAllByText(/copy/i)).toHaveLength(1);
+    expect(group.textContent).not.toMatch(/GigRadar/);
     expect(group.textContent).toContain("Not yet: you have not said yes, or your sources differ.");
 
     const bar = group.querySelector<HTMLButtonElement>("button.it.use")!;
@@ -526,7 +529,7 @@ describe("What you worked with (rt-50)", () => {
     const rows: SpanRow[] = Array.from({ length: 15 }, (_, i) =>
       makeRow(-3000 - i, `Tool ${String(i + 1).padStart(2, "0")}`, [
         makeSpan({
-          from: "2009-04",
+          from: `2009-${String((i % 12) + 1).padStart(2, "0")}`,
           to: i < 12 ? "2016-02" : "2010-04",
           work: 201,
           via: "sosia:fact/201",
@@ -648,7 +651,7 @@ describe("What you worked with (rt-50)", () => {
     it("by its address, also in the closed list, and closing that list closes the page", async () => {
       const user = userEvent.setup();
       const rows: SpanRow[] = Array.from({ length: 15 }, (_, i) =>
-        makeRow(3000 + i, `Tool ${String(i + 1).padStart(2, "0")}`, [makeSpan({ from: "2009-04", to: i < 12 ? "2016-02" : "2010-04", work: 201, via: "sosia:fact/201", viaName: "Systems developer" })]),
+        makeRow(3000 + i, `Tool ${String(i + 1).padStart(2, "0")}`, [makeSpan({ from: `2009-${String((i % 12) + 1).padStart(2, "0")}`, to: i < 12 ? "2016-02" : "2010-04", work: 201, via: "sosia:fact/201", viaName: "Systems developer" })]),
       );
       fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }, { "/api/opened/3014": { body: openedSkill(3014, "Tool 15") } }));
       history.replaceState(null, "", "/#/timeline?open=sosia:fact/3014");

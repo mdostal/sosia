@@ -37,12 +37,13 @@ const words = (page: Page) => page.getByRole("region", { name: "The moment" });
 
 // ---- Existing demo timeline coverage (rt-80 updates `.job` -> `.tl-it` and `< 1100 px` list-only per story)
 
-test("shows the roles and the five most frequent themes by year", async ({ page, serve }) => {
+test("shows the roles, and only the themes that have a dated moment, by year", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chart = await openTimeline(page, await serve("demo"));
   await expect(chart.locator(".tl-it").first()).toBeVisible();
   await expect(chart.locator(".tl-axis").getByText("2018", { exact: true })).toBeVisible();
-  await expect(ribbons(chart)).toHaveCount(5);
+  // The made-up twin has five themes, and one of them a date.
+  await expect(ribbons(chart)).toHaveCount(1);
   // Empty years stay empty; nothing calls them a gap in work.
   await expect(page.locator("main")).not.toContainText(/gap|unemploy|out of work|between jobs|no job/i);
 });
@@ -109,7 +110,7 @@ test("gives a screen reader the same years and themes as a table", async ({ page
   await page.setViewportSize({ width: 1440, height: 900 });
   await openTimeline(page, await serve("demo"));
   const table = page.getByRole("table");
-  await expect(table.getByRole("columnheader")).toHaveCount(7);
+  await expect(table.getByRole("columnheader")).toHaveText(["Year", "What you did", "Brazing"]);
   await expect(table.getByRole("rowheader", { name: "2018" })).toHaveCount(1);
   await expect(table.getByRole("rowheader", { name: "2025" })).toHaveCount(1);
 });
@@ -1144,7 +1145,8 @@ test("a scroll does not cut off the movement of the years-from line", async ({ p
   await expect(chart.locator(".years-line.mo-pin")).toHaveCount(1);
   await page.evaluate(() => new Promise<void>((done) => {
     window.addEventListener("scroll", () => requestAnimationFrame(() => requestAnimationFrame(() => done())), { once: true });
-    window.scrollBy(0, 2);
+    // Up: the page may end right below the bar.
+    window.scrollBy(0, -2);
   }));
   await expect(chart.locator(".years-line.mo-pin")).toHaveCount(1, { timeout: 100 });
 });

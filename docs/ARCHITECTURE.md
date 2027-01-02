@@ -1032,14 +1032,21 @@ A tag that is still open where a page ends is no text: `feedHtml` drops it. With
 
 Each role and project in `GET /api/facts` also carries `employerRefs`, its employers' links and names (never a held or denied one), worked out in `listFacts` with the names. So two employers of one name keep their own roles; where the field is absent, what cannot be told apart stands by itself, and dates never decide which employer it was.
 
-Four rules hold it together, each tested over generated careers (`web/src/__tests__/timeline-words.test.ts`, `src/__tests__/timeline-places.test.ts`):
+Five rules hold it together, each tested over generated careers (`web/src/__tests__/timeline-words.test.ts`, `src/__tests__/timeline-places.test.ts`):
 
 - **One wording of time.** `timeSaid`/`timeWords` (`explain-words.ts`) word when an employer, role or project was, for the top sentence, row, box, page and list. No range runs backwards and a missing side is named. `employerYears` takes each side from the employer itself, else from its roles, and never where that would end the years before they begin. A role outside the own years shows them marked "Which one?". "Still going" is said only when no employer the role names has ended (`disputedEnds`). Nothing is "at" itself.
 - **Everything has a place.** `employerRows` returns `placed`, what the chart shows; `trayLeft` takes that out of the tray of work without dates. Work at two employers stands under the first and names both. "N jobs have no date" counts the roles and projects left in that tray, and pressing it shows those.
 - **One place moves the focus** (`wantFocus` in `Timeline.tsx`): to the page's title on every open, Back and Forward, to the pressed button on close. The page's own Back returns to the link it left by. Where that stands out of view the window moves once, no further than it must (`bringIntoView`), so the pressed row stays in sight.
+- **What was pressed is kept in the browser's history** (`pressed` in the state of each entry). So Back from a page opened by a bar that stands for several goes to that bar, also after Forward or a reload.
 - **The address says the row** (`findRowForOpenLink`). A followed page with no row of its own, such as a skill's, carries `from=<link>`, so a reload keeps it where it was.
 
 What is held or forgotten shows nowhere on this screen: not as a name, year, lane, count or reason. The server leaves it out (`factHidden`, also in `spans.ts` and `untied.ts`) and the screen adds no rule of its own. A fact whose source is only gone is shown and waits. The head of an opened page has the Record's words (`head-words.ts`, `missing.ts`); where an employer, a start or an end is held, the row says nothing of it, neither that it is there nor that it is not on file. Boxes do not count held sources; only the opened page does. When a paper is held, let go or forgotten from here, the screen drops every page it had read and reads the open one again, or closes it when it is gone.
+
+At rest the timeline already says what was done where:
+
+- Each job's row names its first projects (most in them first), its most used technologies and how many sources say it (`web/src/parts/row-holds.ts`, made only from what `/api/facts` and `/api/spans` give). The number is the one of the piece the name opens (`rowFact`), in the words of its page's head (`sourcesSaid` in `head-words.ts`): the owner's own word is no source. Each name that waits or was taken in has its own mark, and stands after those without one. A name opens its page under that row; its button is `in:<row>:<link>`, as the same technology may be named in many rows.
+- Technologies of the same work and years are one row and one bar with all their names (`web/src/parts/tech-groups.ts`). A name opens the technology, the shared bar opens the work.
+- A theme without a dated moment is not drawn, and with none left "What came up" is not there. A copy of GigRadar is said once, above all (`CopyNote.tsx`).
 
 ## Opened from the other end
 

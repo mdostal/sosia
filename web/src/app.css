@@ -78,7 +78,8 @@ p {
 /* ---------- the frame ---------- */
 .frame {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
+  /* As wide as its longest name, so that none is broken with larger text. */
+  grid-template-columns: minmax(168px, max-content) minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -5046,7 +5047,7 @@ html:has(.yu-axis) {
 
 .yu-grid {
   position: absolute;
-  inset: 24px var(--gut) 0 var(--names);
+  inset: max(24px, 1.5rem) var(--gut) 0 var(--names);
   pointer-events: none;
 }
 
@@ -5061,7 +5062,7 @@ html:has(.yu-axis) {
   position: sticky;
   top: 0;
   z-index: 2;
-  height: 24px;
+  height: max(24px, 1.5rem);
   margin-left: var(--names);
   margin-right: var(--gut);
   background: var(--paper);
@@ -5076,6 +5077,15 @@ html:has(.yu-axis) {
   font: 400 var(--text-xs) / 1.2 var(--font-body);
   color: var(--soft);
   white-space: nowrap;
+}
+
+.yu-grid i.is-now {
+  border-left: 2px solid var(--edge);
+}
+
+.yu-axis b.is-now {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
 }
 
 .yu-axis b::after {
@@ -5253,6 +5263,51 @@ html:has(.yu-axis) {
   .yu-all:hover span {
     text-decoration-thickness: 3px;
   }
+}
+
+/* Technologies of the same work and years: their names in a line, one bar. */
+.several .yu-name {
+  display: inline-block;
+  max-width: 100%;
+  margin-right: 0.35em;
+}
+
+.know2 .nm.several {
+  line-height: 1.5rem;
+}
+
+.know2 .nm.several .skill,
+.know2 .nm.several .skill b {
+  display: inline;
+  min-height: 24px;
+  padding: 0;
+  line-height: inherit;
+}
+
+.yu-items h3.several {
+  padding: 8px 0;
+  font: 700 1.0625rem / 2rem var(--font-heading);
+}
+
+.yu-items h3.several .skill {
+  display: inline;
+  width: auto;
+  min-height: 0;
+  font: inherit;
+}
+
+.yu-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--soft);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .names-above.know2 .row {
@@ -10811,6 +10866,8 @@ main:has(.jg) {
 }
 
 .tl-surface {
+  /* As barHighPx in Timeline.tsx. */
+  --bar-h: max(24px, 1.5rem);
   --names: 264px;
   --gut: 56px;
   position: relative;
@@ -10832,7 +10889,7 @@ main:has(.jg) {
 
 .tl-grid-bg {
   position: absolute;
-  inset: 30px var(--gut) 0 var(--names);
+  inset: max(30px, 1.875rem) var(--gut) 0 var(--names);
   z-index: 0;
   pointer-events: none;
 }
@@ -10860,7 +10917,7 @@ html:has(.tl-axis) {
   z-index: 5;
   display: grid;
   grid-template-columns: var(--names) minmax(0, 1fr) var(--gut);
-  height: 30px;
+  height: max(30px, 1.875rem);
   background: var(--paper);
   border-bottom: 1.5px solid var(--edge);
   pointer-events: none;
@@ -11164,7 +11221,7 @@ html:has(.tl-axis) {
 .tl-pt {
   position: absolute;
   left: 4px;
-  top: 6px;
+  top: calc((var(--bar-h) - 12px) / 2);
   width: 12px;
   height: 12px;
   box-sizing: border-box;
@@ -11196,16 +11253,18 @@ html:has(.tl-axis) {
   color: var(--soft);
 }
 
+.tl-bar-label.is-in,
+.tl-bar-label.is-beside {
+  top: calc((var(--bar-h) - 1.25 * var(--text-xs)) / 2);
+}
+
 .tl-bar-label.is-in {
   left: 8px;
-  top: 3px;
-  max-width: calc(100% - 14px);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .tl-bar-label.is-beside {
-  top: 3px;
   padding: 0 4px 0 0;
   background: var(--paper);
   border-radius: 3px;
@@ -11213,7 +11272,7 @@ html:has(.tl-axis) {
 
 .tl-bar-label.is-below {
   left: 0;
-  top: 26px;
+  top: calc(var(--bar-h) + 2px);
   padding: 0 4px 0 0;
   background: var(--paper);
   border-radius: 3px;
@@ -11296,6 +11355,78 @@ html:has(.tl-axis) {
   }
 }
 
+/* What a job holds, at rest. In the chart the lines of the years pass behind it. */
+.tl-holds {
+  position: relative;
+  z-index: 3;
+  width: fit-content;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  font: 400 var(--text-xs) / 1.5rem var(--font-body);
+  color: var(--soft);
+}
+
+.tl-plot .tl-holds {
+  padding-right: 6px;
+  background: var(--paper);
+}
+
+.tl-holds p {
+  margin: 0;
+}
+
+.tl-held-at {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.tl-held {
+  display: inline;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  scroll-margin-top: 38px;
+}
+
+.tl-held .mk-alone {
+  margin-right: 3px;
+}
+
+.tl-held > span:not(.mk-alone) {
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 3px;
+}
+
+.tl-held[aria-expanded="true"] > span:not(.mk-alone) {
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 2.5px;
+}
+
+@media (hover: hover) {
+  .tl-held:hover > span:not(.mk-alone) {
+    text-decoration-color: var(--ink);
+    text-decoration-thickness: 2.5px;
+  }
+}
+
+.tl-names-above .tl-holds {
+  margin-left: calc(-1 * var(--names));
+}
+
+.tl-em .tl-holds {
+  display: block;
+  padding: 2px 0 4px;
+  font-size: var(--text-sm);
+  line-height: 1.75rem;
+}
+
 .tl-off-note {
   position: relative;
   z-index: 3;
@@ -11335,6 +11466,12 @@ html:has(.tl-axis) {
 /* 200 % text size: stack employer names above their plots while keeping the year columns aligned with What you worked with. */
 .tl-names-above .tl-row {
   display: block;
+}
+
+/* The line under the name is longer than its column here: the lines of the years do not run through it. */
+.tl-names-above .tl-emp small {
+  width: fit-content;
+  background: var(--paper);
 }
 
 .tl-names-above .tl-nm {
@@ -11419,14 +11556,14 @@ html:has(.tl-axis) {
 
 .tl-strip {
   position: relative;
-  height: 12px;
+  height: calc(12px * var(--lanes, 1));
   margin: 4px 0 6px;
   background: linear-gradient(var(--line), var(--line)) 0 5px / 100% 1px no-repeat;
 }
 
 .tl-strip i {
   position: absolute;
-  top: 2px;
+  top: calc(2px + 12px * var(--lane, 0));
   height: 8px;
   min-width: 5px;
   box-sizing: border-box;
@@ -11435,6 +11572,13 @@ html:has(.tl-axis) {
 .tl-strip i.is-bar {
   background: var(--edge);
   border-radius: 2px;
+}
+
+/* Still going: a point at its end. */
+.tl-strip i.is-going {
+  min-width: 10px;
+  border-radius: 2px 0 0 2px;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%);
 }
 
 .tl-strip i.is-open-end {

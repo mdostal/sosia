@@ -43,7 +43,7 @@ for (const viewport of [
     await goTo(page, "Timeline", viewport.narrow);
     const group = page.locator("section.yu");
     await expect(group.getByRole("heading", { level: 2, name: "What you worked with" })).toBeVisible(slow);
-    await expect(group).toContainText("means: waiting for your yes. Press a bar to see where it is written and answer on its card.");
+    await expect(group).toContainText("means: waiting for your yes. Press a name to see where it is written and answer on its card.");
 
     if (!viewport.narrow) {
       const row = group.locator("li.row", { has: page.getByRole("heading", { level: 3, name: "Ledgerline" }) });

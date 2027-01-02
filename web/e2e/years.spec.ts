@@ -25,7 +25,7 @@ test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2
   const group = await openTimeline(page, await serve("career"));
   await expect(group.getByRole("heading", { level: 2, name: "What you worked with" })).toBeVisible();
   await expect(group).toContainText("Sosia found these in your papers.");
-  await expect(group).toContainText("means: waiting for your yes. Press a bar to see where it is written and answer on its card.");
+  await expect(group).toContainText("means: waiting for your yes. Press a name to see where it is written and answer on its card.");
 
   const row = group.locator("li.row", { has: page.getByRole("heading", { level: 3, name: "Ledgerline" }) });
   const bars = row.locator("button.it.use");
@@ -87,22 +87,13 @@ test("all waiting (career) at 390 wide: Ledgerline has both jobs, no talk year, 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("full (34 technologies) + undrawn (12): shows 12 wide, 8 phone, All opens rest, undrawn paginates in place, keyboard works", async ({ page, serve }) => {
+test("full: 34 technologies of six jobs are eight rows, and undrawn ties stand in their tray; keyboard works", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const group = await openTimeline(page, await serve("career-full"));
-  await expect(group.locator("li.row")).toHaveCount(12);
-
-  // Keyboard: focus All button, open with Enter, close with Close the list.
-  const allBtn = group.getByRole("button", { name: "All 34 technologies" });
-  const allBox = (await allBtn.boundingBox())!;
-  expect(allBox.height).toBeGreaterThanOrEqual(44);
-  await allBtn.focus();
-  await page.keyboard.press("Enter");
-  await expect(allBtn).toHaveAttribute("aria-expanded", "true");
-  await expect(group.locator("li.row")).toHaveCount(34);
-  await group.getByRole("button", { name: "Close the list" }).click();
-  await expect(allBtn).toBeFocused();
-  await expect(group.locator("li.row")).toHaveCount(12);
+  // Those of the same job and years share one bar, with all their names.
+  await expect(group.locator("li.row")).toHaveCount(8);
+  await expect(group.locator("button.skill")).toHaveCount(34);
+  await expect(group.getByRole("button", { name: /^All \d+ technologies$/ })).toHaveCount(0);
 
   // Release (b)'s undrawn line is gone; undrawn ties stand in Work without dates (rt-05).
   await expect(group).not.toContainText("belong to a job whose years are not on file");
@@ -113,19 +104,44 @@ test("full (34 technologies) + undrawn (12): shows 12 wide, 8 phone, All opens r
   await page.locator("#tray-work").getByRole("button", { name: /Show all 13/ }).click();
   await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(13);
 
-  // Keyboard: Tab from a technology name to its first bar, Enter opens its page, Escape returns focus to the bar.
-  const firstSkill = group.locator("li.row .skill").first();
+  // Keyboard: Tab from the last name of a row to its first bar, Enter opens the work they share, Escape returns focus to the bar.
+  const firstSkill = group.locator("li.row").first().locator(".skill").last();
   const firstBar = group.locator("li.row button.it.use").first();
   await firstSkill.focus();
   await page.keyboard.press("Tab");
   await expect(firstBar).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(group.locator("li.row").first().locator("article.opened")).toBeVisible();
+  // The job has a row of its own above: its page stands there, where it always does.
+  const opened = page.locator("li.tl-row-group article.opened");
+  await expect(opened.locator(".pg-title")).toBeFocused();
+  await expect(opened.locator(".pg-title")).toBeInViewport();
+  await expect(opened).toHaveAccessibleName(/Junior builder/);
   await page.keyboard.press("Escape");
-  await expect(group.locator("article.opened")).toHaveCount(0);
+  await expect(opened).toHaveCount(0);
   await expect(firstBar).toBeFocused();
 
-  // Phone: 8 rows.
+  // Phone: the same rows, and what they share is said once in each.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(group.locator("li.em")).toHaveCount(8);
+  const shared = group.locator("li.em", { has: page.getByRole("button", { name: /^Grafana/ }) });
+  expect((await shared.innerText()).match(/2009 to 2012|Mar 2009/g)).toHaveLength(1);
+});
+
+test("a life of 90 technologies: 12 rows wide, 8 on the phone, and All opens and closes the rest", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const group = await openTimeline(page, await serve("long-life"));
+  await expect(group.locator("li.row")).toHaveCount(12);
+  // Keyboard: focus All button, open with Enter, close with Close the list.
+  const allBtn = group.getByRole("button", { name: "All 90 technologies" });
+  const allBox = (await allBtn.boundingBox())!;
+  expect(allBox.height).toBeGreaterThanOrEqual(44);
+  await allBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(allBtn).toHaveAttribute("aria-expanded", "true");
+  expect(await group.locator("li.row").count()).toBeGreaterThan(30);
+  await group.getByRole("button", { name: "Close the list" }).click();
+  await expect(allBtn).toBeFocused();
+  await expect(group.locator("li.row")).toHaveCount(12);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(group.locator("li.em")).toHaveCount(8);
 });
@@ -133,7 +149,9 @@ test("full (34 technologies) + undrawn (12): shows 12 wide, 8 phone, All opens r
 test("few: shows every row with no All button", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const group = await openTimeline(page, await serve("career-few"));
-  await expect(group.locator("li.row")).toHaveCount(3);
+  // Three technologies, two of them of the same job and years.
+  await expect(group.locator("li.row")).toHaveCount(2);
+  await expect(group.locator("li.row .skill")).toHaveCount(3);
   await expect(group.getByRole("button", { name: /^All \d+ technologies$/ })).toHaveCount(0);
 });
 
@@ -163,11 +181,12 @@ test("disputed years: shows dashed bar and Which one? mark", async ({ page, serv
   await expect(bar).toHaveAttribute("aria-label", /Which one\?/i);
 });
 
-test("copy of GigRadar (mirror): opens and says why it cannot write", async ({ page, serve }) => {
+test("copy of GigRadar (mirror): opens, says once why it cannot write", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const group = await openTimeline(page, await serve("mirror"));
-  await expect(group).toContainText("You can look and open, but not answer here: this twin is still a copy of what GigRadar holds.");
-  await group.locator("button.it.use").first().click();
+  await expect(page.getByRole("note", { name: "Copy of GigRadar" })).toHaveCount(1);
+  await expect(group).not.toContainText("GigRadar");
+  await group.locator("button.skill").first().click();
   const opened = group.locator("article.opened");
   await expect(opened).toBeVisible();
   await expect(opened.getByRole("link", { name: "Answer on the card" })).toHaveCount(0);
@@ -253,14 +272,14 @@ test("skip links stay on Timeline and move focus on both wide and phone viewport
 
 test("sticky .yu-axis keeps focused bars clear (scroll-padding-top) and bounds <Explain> below it", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const group = await openTimeline(page, await serve("career-full"));
-  await group.getByRole("button", { name: "All 34 technologies" }).click();
-  await expect(group.locator("li.row")).toHaveCount(34);
+  const group = await openTimeline(page, await serve("long-life"));
+  await group.getByRole("button", { name: "All 90 technologies" }).click();
+  expect(await group.locator("li.row").count()).toBeGreaterThan(30);
 
   const scrollPaddingTop = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);
   expect(scrollPaddingTop).toBeGreaterThanOrEqual(24);
 
-  // Scroll deep into the 34 rows so .yu-axis is stuck to the top of the viewport.
+  // Scroll deep into the rows so .yu-axis is stuck to the top of the viewport.
   const midRow = group.locator("li.row").nth(20);
   await midRow.scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollBy(0, 260));
@@ -282,7 +301,7 @@ test("sticky .yu-axis keeps focused bars clear (scroll-padding-top) and bounds <
 
   const targetRow = group.locator("li.row").nth(visibleRowIndex);
   const targetBar = targetRow.locator("button.it.use").first();
-  await targetRow.locator(".skill").focus();
+  await targetRow.locator(".skill").last().focus();
   await page.keyboard.press("Tab");
   await expect(targetBar).toBeFocused();
 
@@ -316,8 +335,8 @@ test("sticky .yu-axis keeps focused bars clear (scroll-padding-top) and bounds <
 test("collapsing All closes the page open in it; phone dialog marks background inert so Tab stays inside", async ({ page, serve }) => {
   // Desktop: open bar inside #yu-rest, then collapse All -> its page closes and focus goes to All button.
   await page.setViewportSize({ width: 1440, height: 900 });
-  const group = await openTimeline(page, await serve("career-full"));
-  const allBtn = group.getByRole("button", { name: "All 34 technologies" });
+  const group = await openTimeline(page, await serve("long-life"));
+  const allBtn = group.getByRole("button", { name: "All 90 technologies" });
   await allBtn.click();
   await page.locator("#yu-rest button.it.use").first().click();
   const opened = page.locator("#yu-rest article.opened");
@@ -330,7 +349,7 @@ test("collapsing All closes the page open in it; phone dialog marks background i
   // Phone: a technology that no fact holds yet has no page. Its paper opens as a modal dialog and makes background inert.
   await page.setViewportSize({ width: 390, height: 844 });
   const phoneGroup = await openTimeline(page, await serve("pieces"));
-  const phoneBar = phoneGroup.locator("li.em", { has: page.getByRole("heading", { level: 3, name: "Platewise" }) }).locator("button.role").first();
+  const phoneBar = phoneGroup.locator("li.em", { has: page.getByRole("heading", { level: 3, name: "Platewise" }) }).getByRole("button", { name: /^Platewise/ }).first();
   await phoneBar.click();
 
   const dialog = page.getByRole("dialog", { name: "Source" });
@@ -379,7 +398,7 @@ test("holding a paper from a technology's page refreshes bars and undrawn ties i
   await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(10);
 
   // Open a technology's page, its paper from there, and hold it.
-  await group.locator("button.it.use").first().click();
+  await group.getByRole("button", { name: /^Orderbase/ }).first().click();
   await openPaper(group.locator("article.opened"));
   const panel = page.getByRole("complementary", { name: "Source" });
   await expect(panel).toBeVisible();
@@ -390,14 +409,14 @@ test("holding a paper from a technology's page refreshes bars and undrawn ties i
   // Only the open page counts what it does not show; no row does.
   await expect(group.locator("article.opened")).toContainText("1 held piece, not shown.");
   expect(await group.locator("li.row > :not(.tl-row-page)").allInnerTexts()).not.toContainEqual(expect.stringMatching(/\bheld\b/i));
-  await expect(group.getByRole("button", { name: "All 34 technologies" })).toHaveCount(0);
+  await expect(group.locator("button.skill")).toHaveCount(2);
   await expect(workTray.locator(".n")).toHaveText("1");
   await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(1);
 
   // Letting the paper go (after PaperHold's 400 ms anti-double-press cooldown) brings all 34 technologies and all 13 undated items back in place without reloading.
   await page.waitForTimeout(450);
   await panel.getByRole("button", { name: /Let it go/i }).click();
-  await expect(group.getByRole("button", { name: "All 34 technologies" })).toBeVisible();
+  await expect(group.locator("li.row")).toHaveCount(8);
   await expect(workTray.locator(".n")).toHaveText("13");
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();

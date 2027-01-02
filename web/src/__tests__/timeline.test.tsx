@@ -1,6 +1,6 @@
 // The drawn timeline with the opened job (rt-80, PANT-4875): employer rows, opened Page,
 // unified Explain, What you worked with, What came up ribbons, and trays. All names are made up.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -630,7 +630,7 @@ describe("the drawn timeline (rt-80)", () => {
     expect((await within(larkspurRow).findByRole("alert")).textContent).toContain("Nothing was changed.");
     failOpened = false;
     await user.click(within(larkspurRow).getByRole("button", { name: "Try again" }));
-    expect(await within(larkspurRow).findByText("Print orders")).toBeTruthy();
+    expect(await within(await within(larkspurRow).findByRole("article")).findByText("Print orders")).toBeTruthy();
   });
 
   it("opens on a copy of GigRadar (mirror) and says why it cannot write", async () => {
@@ -871,12 +871,69 @@ describe("the drawn timeline (rt-80)", () => {
     expect(document.body.textContent).not.toMatch(/freelance/i);
   });
 
-  it("dates a lone role whose name stands beside or below its bar", async () => {
+  it("dates a lone role once in its row: beside its name, not again at its bar", async () => {
     show(careerRoutes());
     const drawn = await chart();
     const label = drawn.querySelector<HTMLElement>('[data-work="sosia:fact/116"] .tl-bar-label')!;
     expect(label.classList.contains("is-in")).toBe(false);
-    expect(label.textContent).toContain("Apr 2016 to Feb 2018");
+    expect(label.textContent).toBe("Web developer");
+    expect(label.closest("li")!.querySelector(".tl-emp small")!.textContent).toContain("Apr 2016 to Feb 2018");
+  });
+
+  const more = (id: number, name: string, technologies: number) =>
+    fact(id, name, { kind: "project", employers: ["Larkspur Maps"], confirmed: true, confirmation: "owner_confirmed", evidence: 1, technologies });
+  const use = (skill: number, name: string, work: number, state: "yes" | "waits" | "held" | "denied" = "yes") => ({
+    skill,
+    name,
+    spans: [{ skill, from: null, to: null, end: "unknown", draw: "outline", work, via: `sosia:fact/${work}`, viaName: "Larkspur Maps", state, fromGigradar: false, conflict: false, edge: null, suggestion: null, sources: 1, paper: null }],
+  });
+  const heldBy = (): Routes => ({
+    "/api/facts": (url) => {
+      const kind = url.searchParams.get("kind");
+      const projects = [...CAREER_PROJECTS, more(122, "Tide atlas", 1), more(123, "Quay survey", 9), more(124, "Canal labels", 4), more(125, "Signposts", 0), more(126, "Map folds", 0)];
+      return { body: { items: kind === "employer" ? EMPLOYERS : kind === "role" ? CAREER_ROLES : kind === "project" ? projects : [], next: null } };
+    },
+    "/api/spans": { body: { rows: [use(201, "Orderbase", 113), use(202, "Foldplan", 113, "held"), use(203, "Inkmeter", 112, "denied"), use(-5, "Papertrail", 113, "waits")], held: 0, undrawn: 0, trays: { undated: [], untied: [], projectsFromRepositories: [] } } },
+    "/api/opened/123": { body: { ...OPENED_PRINT_ORDERS, fact: { ...OPENED_PRINT_ORDERS.fact, id: 123, link: "sosia:fact/123", name: "Quay survey" } } },
+    "/api/opened/201": { body: { ...OPENED_PRINT_ORDERS, fact: { ...OPENED_PRINT_ORDERS.fact, id: 201, link: "sosia:fact/201", kind: "skill", name: "Orderbase" } } },
+  });
+
+  it.each(["chart", "list"] as const)("names what a job holds at rest, in the %s: most in them first, and nothing held or refused", async (where) => {
+    if (where === "list") vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    show(careerRoutes(heldBy()));
+    const heading = await screen.findByRole("heading", { level: 3, name: /Larkspur Maps/ });
+    const row = heading.closest("li")!;
+    const named = (line: "project" | "technology") => [...row.querySelectorAll(`.tl-holds-${line} .tl-held > span:not([class])`)].map((one) => one.textContent);
+    expect(named("project")).toEqual(["Quay survey", "Canal labels", "Tide atlas"].slice(0, where === "chart" ? 3 : 2));
+    expect(row.querySelector(".tl-holds-project")!.textContent).toMatch(where === "chart" ? / and 3 more$/ : / and 4 more$/);
+    expect(named("technology")).toEqual(["Orderbase"]);
+    expect(row.textContent).toMatch(/· 1 source(?!s)/);
+    expect(row.textContent).not.toMatch(/Foldplan|Inkmeter|Papertrail/);
+  });
+
+  it("opens a project and a technology named in a job's row under that row, as one opening each, and gives the focus back", async () => {
+    const user = userEvent.setup();
+    const server = show(careerRoutes(heldBy()));
+    const row = (await screen.findByRole("heading", { level: 3, name: /Larkspur Maps/ })).closest<HTMLElement>("li")!;
+    for (const [name, id] of [["Quay survey", 123], ["Orderbase", 201]] as const) {
+      const button = within(row).getByRole("button", { name: new RegExp(`^${name}`) });
+      await user.click(button);
+      const title = await within(row).findByRole("heading", { name, level: 4 });
+      await waitFor(() => expect(document.activeElement).toBe(title));
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      expect(server.calls.filter((call) => call.url.pathname === `/api/opened/${id}`)).toHaveLength(1);
+      await user.keyboard("{Escape}");
+      expect(within(row).queryByRole("article")).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(button));
+    }
+  });
+
+  it("leaves What came up out when no theme has a dated moment", async () => {
+    show(careerRoutes({ "/api/themes": { body: [theme(16, "Spoke lacing", [doc(33, "profile")])] } }));
+    await screen.findByRole("heading", { level: 3, name: /Larkspur Maps/ });
+    expect(screen.queryByText("What came up")).toBeNull();
+    expect(screen.queryByText(/^Pick a/)).toBeNull();
+    expect(screen.getByRole("group", { name: /what you did$/ })).toBeTruthy();
   });
 
   it("closes the opened page on Escape when the focus is in a tray that has nothing to close", async () => {

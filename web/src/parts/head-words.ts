@@ -522,6 +522,14 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
   return upper(said.filter(Boolean).join(", "));
 }
 
+/**
+ * How many sources name a thing itself, for the row of a list and for the head of its page alike. The owner's own word
+ * is no source: with none to count it is said that there is only that, where they said yes. null: nothing is to be said.
+ */
+export function sourcesSaid(sources: number, seen: Seen | undefined, yes: boolean): string | null {
+  return sources > 0 ? `${sources.toLocaleString("en")} ${sources === 1 ? "source" : "sources"}` : missing(seen, yes ? "ownWord" : "source");
+}
+
 /** The third line: how sure, and how many sources name this thing itself. */
 function sureWords(opened: Opened, piece: Piece, canAnswer: boolean): Explained["parts"] {
   const seen = opened.head?.presence;
@@ -529,14 +537,14 @@ function sureWords(opened: Opened, piece: Piece, canAnswer: boolean): Explained[
   const none = (yes: boolean): Explained["parts"] => {
     // A held source of its own is counted already.
     if (piece.sources || (seen?.sources === "not_shown" && piece.held)) return [];
-    const text = missing(seen?.sources, yes ? "ownWord" : "source");
+    const text = sourcesSaid(0, seen?.sources, yes);
     return text ? [{ text }] : [];
   };
   // A job's own sources, then the states of the rows under it.
   let parts = words(piece);
   if (piece.kind === "job") {
     const sources = piece.sources ?? 0;
-    const named = sources ? [{ text: `named by ${sources} ${sources === 1 ? "source" : "sources"}` }] : none(piece.state === "yes");
+    const named = sources ? [{ text: `named by ${sourcesSaid(sources, seen?.sources, false)}` }] : none(piece.state === "yes");
     return parts.length ? [...named, ...parts] : [...words({ ...piece, kind: "project" }), ...none(piece.state === "yes")];
   }
   // "You said yes to 2" of a technology speaks of where it was used, not of the technology itself.
