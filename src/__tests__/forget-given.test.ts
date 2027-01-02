@@ -415,6 +415,21 @@ describe("an employer the owner said yes to", () => {
     expect([named(works), tied()]).toEqual([undefined, 0]);
   });
 
+  it.each(["first", "last"])("does not stay for a yes that lost its link to it, when the other yes (given %s) is taken back", async (when) => {
+    const [a, b, c] = [paper("a"), paper("b"), paper("c")];
+    const other = (): void => void yes(b, { kind: "project", name: "Short Bench", employer: works }), lead = (): number => read(home, (db) => Number((db.prepare("SELECT id FROM suggestions WHERE what LIKE '%Short Bench%'").get() as { id: number }).id));
+    if (when === "first") other();
+    say(a, shelf, "gigradar");
+    accept(home, [say(c, { ...shelf, employer: works })], at);
+    if (when === "last") other();
+    await forgotten(c);
+    expect([Boolean(named(works)), tied()]).toEqual([true, 1]);
+    takeBack(home, lead());
+    expect([named(works), tied(), Boolean(named("Long Shelf"))]).toEqual([undefined, 0, true]);
+    await forgotten(b, a);
+    expect(holding(WORD)).toEqual([]);
+  });
+
   it("stays when the suggestion of the employer itself came from both", async () => {
     const [a, b] = [paper("a"), paper("b")], employer = { kind: "employer", name: works } as const;
     say(a, employer);

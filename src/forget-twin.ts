@@ -362,9 +362,13 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   result.weakerEdges = [...weakerEdges];
   result.versionsGone = [...versions];
   const goneNodeIds = new Set(result.nodesGone.map((node) => node.id));
+  const endOf = hasTable(db, "career_edges") ? db.prepare("SELECT 1 FROM career_edges WHERE id = ? AND to_id = ?") : null;
   for (const retained of result.retainedSuggestions) {
     if (retained.employerEdges) {
+      const made = retained.madeEmployer?.id, had = retained.employerEdges.length;
       retained.employerEdges = retained.employerEdges.filter((edge) => !edges.has(edge.id));
+      // A yes that loses its link to an employer needs that employer no more: else it stays when the last yes that does is taken back.
+      if (made !== undefined && retained.employerEdges.length < had && !retained.employerEdges.some((edge) => endOf?.get(edge.id, made))) delete retained.madeEmployer;
       if (!retained.employerEdges.length) delete retained.employerEdges;
     }
     if (retained.madeEmployer && goneNodeIds.has(retained.madeEmployer.id)) {
