@@ -1,3 +1,4 @@
+import { CHECKED_SOURCES } from "./recordings.ts";
 import { certificateNameKey } from "./certificates.ts";
 import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact, sameSuggestionIdentity } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
@@ -10,10 +11,13 @@ import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certific
 import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
 import { evidenceHolds, evidenceSetAside, originOf, type EvidenceHolds, type Origin } from "./held.ts";
 import { getMeta, WAITING_NOT_TIED } from "./home.ts";
-import { metadataOf } from "./index-recordings.ts";
+import { type HiddenFacts, hiddenFacts } from "./hidden-facts.ts";
+import { choicesOf, metadataOf } from "./index-recordings.ts";
+import { INTERVIEW } from "./interview/kept.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
-import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
+import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, speakersIn, type EpisodeRow, type Holds } from "./recording-hold.ts";
 import { quietTurns } from "./interview/quiet.ts";
+import { heldDrops } from "./join-held.ts";
 import { edgesShown, factHidden, statesFor, type PieceState, type Stated } from "./state.ts";
 import { facetsOfHeld } from "./waiting-facets.ts";
 import { open, clock, deniedFacts, levelsNotConfirmed, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
@@ -175,13 +179,14 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     last_practiced_at: string | null;
   };
   const rows: RawFactRow[] = [];
+  let away: Set<number> | undefined;
   for (const row of db
     .prepare(
       `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
        FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`,
     )
     .iterate(...args) as Iterable<RawFactRow>) {
-    if (factHidden(states, Number(row.id))) continue;
+    if (factHidden(states, Number(row.id)) || (row.invalidated_at !== null && (away ??= heldDrops(db, source)).has(Number(row.id)))) continue;
     rows.push(row);
     if (rows.length > limit) break;
   }
@@ -338,7 +343,7 @@ const urlOf = (metadata: string): string | null => {
 };
 
 export type RecordingRow =
-  | { link: string; source: string; date: string; held: string }
+  | { link: string; source: string; date: string; held: string; /** How many facts show nowhere while it is held. */ hiddenFacts: number }
   | { link: string; source: string; date: string; held: null; title: string; url: string | null; turns: number; ownTurns: number };
 
 /** Every recording, from every source. A held one gives its link, date and reason only; its title can be the private part. */
@@ -348,6 +353,7 @@ export function listRecordings(db: DatabaseSync, opts: Paging & { held?: boolean
   let names: string[] | null = null;
   const lazyNames = () => (names ??= ownerNames(db));
   const items: RecordingRow[] = [];
+  let hidden: HiddenFacts | undefined;
   let more = false;
   for (const row of db.prepare(`${EPISODE} WHERE id > ? ORDER BY id`).iterate(afterOf(opts.after)) as Iterable<EpisodeRow>) {
     const { turns, held } = recordingOf(db, row, lazyNames);
@@ -357,7 +363,7 @@ export function listRecordings(db: DatabaseSync, opts: Paging & { held?: boolean
       break;
     }
     const base = { link: `sosia:recording/${row.id}`, source: row.source, date: row.occurred_at };
-    items.push(held ? { ...base, held } : { ...base, held: null, title: row.title, url: urlOf(row.metadata), turns: turns.length, ownTurns: turns.filter((turn) => turn.own).length });
+    items.push(held ? { ...base, held, hiddenFacts: (hidden ??= hiddenFacts(db)).by.get(base.link) ?? 0 } : { ...base, held: null, title: row.title, url: urlOf(row.metadata), turns: turns.length, ownTurns: turns.filter((turn) => turn.own).length });
   }
   return { items, next: more ? items[items.length - 1]!.link.split("/")[1]! : null };
 }
@@ -369,9 +375,22 @@ export interface RecordingTurn {
   owner: boolean;
   text: string;
 }
-export type Recording =
+/** What the page needs for the owner to decide. */
+export interface RecordingChoice {
+  /** How many facts show nowhere while it is held. */
+  hiddenFacts: number;
+  /** False in a copy of another program's twin: nothing can be decided here. */
+  canChange: boolean;
+  /** The owner said it is not private, or holds it. */
+  released: boolean;
+  heldByOwner: boolean;
+  /** Whether the twin searches recordings from this program at all: the words of one it did not take in itself are not in the index. */
+  searched: boolean;
+}
+export type Recording = RecordingChoice & (
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean; /** Who speaks in it. An interview has nobody to name. */ speakers: Array<{ name: string; owner: boolean; /** The owner said so here, and can say otherwise. */ said: boolean }> }
+);
 
 /**
  * A whole recording, every turn. A held one opens to its link, date and
@@ -386,7 +405,8 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
   if (!row) return null;
   const { turns, held } = recordingOf(db, row, () => ownerNames(db));
   const link = `sosia:recording/${row.id}`;
-  if (held && !opts.show) return { link, source: row.source, date: row.occurred_at, held, turns: null };
+  const said = choicesOf(row.metadata), choice: RecordingChoice = { hiddenFacts: held ? (hiddenFacts(db).by.get(link) ?? 0) : 0, canChange: getMeta(db, "mode") === "own", released: said.notPrivate === true, heldByOwner: said.heldByOwner === true, searched: (CHECKED_SOURCES as readonly string[]).includes(row.source) };
+  if (held && !opts.show) return { link, source: row.source, date: row.occurred_at, held, turns: null, ...choice };
   const quiet = quietTurns(db, Number(row.id));
   return {
     link,
@@ -398,6 +418,8 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
     turns: turns.filter((turn) => !quiet.has(turn.seq)).map((turn) => ({ link: `${link}#turn=${turn.seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
     ...(turns.length ? {} : { text: row.body }),
     ...(metadataOf(row.metadata).localMedia === true ? { localMedia: true } : {}),
+    speakers: row.source === INTERVIEW ? [] : speakersIn(db, Number(row.id)).map((one) => ({ ...one, said: said.ownerSpeakers?.includes(one.name) === true })),
+    ...choice,
   };
 }
 

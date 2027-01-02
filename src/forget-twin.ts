@@ -11,7 +11,7 @@ import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
-import { emptyAgain, type FillEntry } from "./join-fill.ts";
+import { settleFills } from "./join-held.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 import { factIdentities, gluedRoleIdentity, namedKey, saysTheSame } from "./suggestion-identity.ts";
@@ -648,15 +648,10 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
   }
 }
 
-/** What a kept fact got from one joined into it (join-fill.ts) is that one's: when all of that one is forgotten, it goes too. */
+/** What a kept fact got from one joined into it (join-fill.ts) is that one's: when all of that one is forgotten, it goes too, unless another says the same. */
 function forgetFills(db: DatabaseSync, p: Plan): void {
-  if (!hasTable(db, "joins")) return;
-  const gone = new Set(p.nodesGone.map((node) => node.id));
-  for (const { keep_id: keep, drop_id: drop, moved } of db.prepare("SELECT keep_id, drop_id, moved FROM joins WHERE undone_at IS NULL AND instr(moved, '\"fill\"') ORDER BY id DESC").all() as Array<{ keep_id: number; drop_id: number; moved: string }>) {
-    if (gone.has(keep) || !gone.has(drop)) continue;
-    for (const entry of JSON.parse(moved) as Array<FillEntry | { t: string }>) if (entry.t === "fill") emptyAgain(db, entry as FillEntry, drop);
-    if (hasTable(db, "find_index")) db.prepare("UPDATE find_index SET text = (SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END FROM career_nodes WHERE id = ?) WHERE link = ?").run(keep, `sosia:fact/${keep}`);
-  }
+  const going = new Set(p.suggestions), kept = new Map(p.retainedSuggestions.map((row) => [row.id, JSON.stringify((JSON.parse(row.sources) as Array<{ change: Change }>)[0]!.change)]));
+  settleFills(db, { nodes: new Set(p.nodesGone.map((node) => node.id)), versions: new Set(p.versionsGone), says: (id, what) => (going.has(id) ? null : kept.get(id) ?? what) });
 }
 
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
@@ -771,6 +766,8 @@ export function apply(db: DatabaseSync, p: Plan): void {
     for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);
   }
   forgetJoins(db, p);
+  // A fact that lost its only free source is held now, and so is what a join took from it.
+  settleFills(db);
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);

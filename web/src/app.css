@@ -1062,6 +1062,10 @@ select {
   border-left: 3px solid var(--edge);
 }
 
+.recording-choice {
+  margin-bottom: var(--space-4);
+}
+
 .footnote {
   margin-top: var(--space-6);
   font-size: var(--text-sm);

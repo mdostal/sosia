@@ -14,7 +14,7 @@ import { indexFacts } from "../import-gigradar.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { accept, addDocument, suggest, takeBack, write, type Change } from "../record.ts";
+import { accept, addDocument, sayYesToFact, suggest, takeBack, write, type Change } from "../record.ts";
 import { answerSameName, sameNames, takeBackSameName } from "../same-name.ts";
 import { skillsFor } from "../skills.ts";
 import { find, prove } from "../twin.ts";
@@ -62,6 +62,8 @@ const TOLD = [
   ["summary", `${WORD} summary`], ["level", "expert"], ["last_practiced_at", "2025-03"], ["confidence", "0.7"], ["evidence_refs", `${WORD} page 3`],
   ["issuer", `${WORD} Board`], ["credentialId", `${WORD}-9`], ["url", `https://example.org/${WORD}`], ["since", "2011, when the kiln came"], ["kilnSize", "2"], ["tools", "rake, scoop"], ["oven", "fuel: oak"],
 ].map(([what, value]) => ({ what, value }));
+/** What the kept one says of the same, in the order of TOLD. */
+const YOURS = ["My own summary", "entry", "2026-01", "0.2", "my page", "My Board", "M-1", "https://example.org/mine", "since 2015", "9", "tongs", "fuel: gas"];
 const KINDS: Array<[CareerNodeKind, string, Partial<Extract<Change, { do: "fact" }>>]> = [
   ["skill", "Ash Glazing", {}], ["methodology", "Slow Firing", {}], ["concept", "Heat Work", {}], ["domain", "Kiln History", {}], ["client", "Marsh Pottery", {}], ["employer", "Quill Kilns", {}],
   ["project", "Long Shelf", { from: "2020-01" }], ["role", "Night Stoker", { from: "2020-01" }], ["certification", "Harbour Safety", {}],
@@ -105,7 +107,7 @@ describe.each(KINDS)("one, for a %s", (kind, name, more) => {
     });
     const before = dump(), [pair] = asked();
     expect(pair!.takes).toEqual([]);
-    expect(sorted(pair!.differs)).toEqual(sorted(TOLD));
+    expect(sorted(pair!.differs)).toEqual(sorted(TOLD.map((one, i) => ({ ...one, yours: YOURS[i]! }))));
     const { join } = answerSameName(home, own, other, true, later);
     expect(row(own)).toMatchObject({ ...MINE, fluency_tier: "exposure" });
     takeBackSameName(home, { join: join! }, later);
@@ -145,7 +147,7 @@ it("sides of it and versions are filled too, and what they say differently is sh
     }
   });
   const before = dump(), [pair] = asked();
-  expect(pair!.differs).toEqual([{ what: "version start", value: "2: 2018" }, { what: "scale", value: "Nine kilns" }]);
+  expect(pair!.differs).toEqual([{ what: "version start", value: "2: 2018", yours: expect.stringMatching(/^2: /) }, { what: "scale", value: "Nine kilns", yours: expect.any(String) }]);
   expect(pair!.takes).toEqual([{ what: "version end", value: "2: 2022" }, { what: "version note", value: "2: wood fired" }]);
   const { join } = answerSameName(home, own, other, true, later);
   const has = read(home, (db) => [db.prepare("SELECT facet, value FROM career_facets WHERE node_id = ? ORDER BY facet").all(own), db.prepare("SELECT version, start, \"end\", note FROM career_skill_versions WHERE skill_id = ? ORDER BY version").all(own)].map((list) => list.map((one) => Object.values(one))));
@@ -185,6 +187,19 @@ describe("a name the owner said no to", () => {
     takeBackSameName(home, { own, other });
     expect(dump()).toEqual(before);
     expect(asked()).toEqual(question);
+  });
+
+  it("and then yes to the fact that came back: one is not offered and refused, two is kept", () => {
+    const { secret, other, first } = setUp(), own = first();
+    releasePaper(home, secret.id);
+    expect(asked()).toMatchObject([{ denied: true, onlyTwo: false }]);
+    sayYesToFact(home, other);
+    expect(asked()).toMatchObject([{ denied: true, onlyTwo: true }]);
+    const before = dump();
+    expect(() => answerSameName(home, own, other, true, later)).toThrow("You said no to one of these and yes to the other, so they stay two");
+    expect(dump()).toEqual(before);
+    answerSameName(home, own, other, false, later);
+    expect(asked()).toEqual([]);
   });
 
   it("taking back the first no takes the second one back too: everything stands as before", () => {

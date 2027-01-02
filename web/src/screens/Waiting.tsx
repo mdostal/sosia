@@ -140,6 +140,8 @@ function saidFact(fact: FactRow, what: "yes" | "no", rest: string): string {
   return what === "yes" ? `Yes, ${fact.name}. It is on your record now. ${rest}.` : `No, ${fact.name}. It is off your record and will not come back. ${rest}.`;
 }
 
+const pairKey = (pair: SameName): string => `${pair.own.id}-${pair.other.id}`;
+
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
 export const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
 
@@ -523,7 +525,13 @@ export function Waiting({
     opener.current?.focus();
   }, []);
 
-  const rows = loaded.state === "ready" ? loaded.suggestions.items : [];
+  // While "Are these one?" is open, its name does not stand below it as a card as well. An answer of two gives the cards
+  // back; after one there is only the one fact, and what else waits about that name waits again.
+  const [paired, setPaired] = useState<Record<string, "one" | "two">>({});
+  const same = loaded.state === "ready" ? (loaded.suggestions.same ?? []) : [];
+  const openPairs = same.filter((pair) => !paired[pairKey(pair)]), notTwo = same.filter((pair) => paired[pairKey(pair)] !== "two");
+  const inPair = (kind: string | undefined, name: string | undefined) => openPairs.some((pair) => pair.kind === kind && name !== undefined && [pair.own.name, pair.other.name].some((one) => one.toLowerCase() === name.toLowerCase()));
+  const rows = loaded.state === "ready" ? loaded.suggestions.items.filter((row) => !(row.change && "name" in row.change && inPair(row.change.kind, row.change.name))) : [];
   const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
   /** The other waiting suggestions on the far side of a dispute: they get a no with this one's yes. */
   const othersOf = (row: WaitingRow, now = decided): number[] => row.against.flatMap((side) => (side.suggestion !== null && !now[side.suggestion] ? [side.suggestion] : []));
@@ -593,7 +601,7 @@ export function Waiting({
   const rowsView = view === "rows";
 
 
-  const facts = loaded.state === "ready" ? loaded.facts.items : [];
+  const facts = loaded.state === "ready" ? loaded.facts.items.filter((fact) => !notTwo.some((pair) => fact.link === pair.other.link || fact.link === pair.own.link)) : [];
   /** The owner's yes or no to one fact that waits; the keyboard goes on to the next one. */
   async function decideFact(fact: FactRow, what: "yes" | "no") {
     setFactWorking(fact.link);
@@ -624,7 +632,6 @@ export function Waiting({
   const hasJobCardsSection = careerCards.length > 0 || answeredMeanwhile || Boolean(careerError);
   const hasLegacyWaiting =
     loaded.state === "ready" && (rows.length > 0 || facts.length > 0 || Boolean(loaded.facts.next) || Boolean(loaded.suggestions.next));
-  const same = loaded.state === "ready" ? (loaded.suggestions.same ?? []) : [];
   const nothingToAsk = loaded.state === "ready" && !same.length && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
   const twinScope = loaded.state === "ready" ? (loaded.twin.twinId ?? (loaded.demo ? "demo" : loaded.twin.mode)) : "own";
   const cardStoragePrefix = `sosia-card-ticks:${twinScope}:`;
@@ -769,7 +776,7 @@ export function Waiting({
               )}
             </section>
           )}
-          {same.length > 0 && <SameNames pairs={same} mirror={mirror} onSessionEnded={onSessionEnded} />}
+          {same.length > 0 && <SameNames pairs={same} mirror={mirror} onAnswer={(pair, answer) => setPaired(({ [pairKey(pair)]: _was, ...rest }) => (answer ? { ...rest, [pairKey(pair)]: answer } : rest))} onSessionEnded={onSessionEnded} />}
           {nothingToAsk && (
             <p className="soft wait-none">
               {CARD_WORDS.nothingAsks}

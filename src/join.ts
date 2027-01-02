@@ -32,7 +32,7 @@ import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { factIdentities } from "./suggestion-identity.ts";
 import { attributesShown } from "./held-names.ts";
-import { emptyAgain, fillFrom, type FillEntry } from "./join-fill.ts";
+import { emptyAgain, fillFrom, lastPiece, type FillEntry } from "./join-fill.ts";
 import { giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
 import { saidTwo } from "./same-name-key.ts";
 import { standing } from "./twin.ts";
@@ -85,7 +85,7 @@ export type MovedEntry =
   | { t: "ver"; id: number; was: number; at: string }
   | { t: "ev_ver"; id: number; was: number; to: number }
   | { t: "facet"; id: number; f: number; at: string }
-  | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string }
+  | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number }
   | FillEntry
   | ({ t: "marks"; id: number } & HadMarks)
   | { t: "drop"; id: number; at: string };
@@ -700,6 +700,7 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
         f: wantFrom !== null ? 1 : 0,
         to: wantTo !== null ? 1 : 0,
         at: keepRow.updated_at,
+        y: lastPiece(db),
       });
     }
 

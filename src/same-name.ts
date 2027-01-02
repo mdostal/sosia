@@ -21,6 +21,8 @@ export interface SameName {
   other: Side & { id: number };
   /** The owner said no to the name: "the same" then is a second no, to the other one. */
   denied: boolean;
+  /** They said no to the name and yes to the one that came back: no one answer covers both, so "the same" is not offered. */
+  onlyTwo: boolean;
   /** What the kept fact would get from the other one, since it has none. The level comes without the owner's yes. */
   takes: Told[];
   /** What the other one says differently. The kept one's own stays. */
@@ -42,7 +44,7 @@ export function sameNames(db: DatabaseSync): SameName[] {
     const [mine, theirs] = [states({ nodeId: own }).state, states({ nodeId: other }).state];
     if (factHidden(states, own) || factHidden(states, other) || theirs === "denied" || answered.get(print(own, other))) continue;
     const { keep, drop } = joinLook(db, own, other);
-    found.set(key, { kind: a.kind, own: { ...keep, id: own }, other: { ...drop, id: other }, denied: mine === "denied", ...(mine === "denied" ? { takes: [], differs: [] } : tellFill(db, own, other, { states, holds })) });
+    found.set(key, { kind: a.kind, own: { ...keep, id: own }, other: { ...drop, id: other }, denied: mine === "denied", onlyTwo: mine === "denied" && b.confirmation_state === "owner_confirmed", ...(mine === "denied" ? { takes: [], differs: [] } : tellFill(db, own, other, { states, holds })) });
   }
   // The employers first: two jobs at one employer are easier to answer once that employer is one.
   return [...found.values()].sort((a, b) => Number(b.kind === "employer") - Number(a.kind === "employer"));
@@ -74,6 +76,7 @@ export function answerSameName(home: string, own: number, other: number, same: b
   }
   const denied = write(home, (db) => {
     const pair = pairOf(db, own, other);
+    if (pair.onlyTwo) throw new DecisionError("decided", "You said no to one of these and yes to the other, so they stay two. Nothing was changed.");
     if (pair.denied) keepAnswer(db, own, other, "one", now, { was: sayNoInto(db, other, now), at: now });
     return pair.denied;
   });

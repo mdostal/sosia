@@ -43,10 +43,11 @@ import { UpgradeHeldError } from "../upgrade-held.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, countOneSourceFacts, MAX_SEEN } from "../career-cards.ts";
+import { hiddenFacts } from "../hidden-facts.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, settleAtStart, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { addPage, type PageRequest, type PageLookup } from "../material/page.ts";
@@ -2073,6 +2074,7 @@ async function handle(
         await paperLook.stop();
         current.home = home;
         try { followHolds(home); } catch { /* the picked twin opens all the same */ }
+        try { settleAtStart(home); } catch { /* the same: the next write does it */ }
         try { closeStoppedPasses(home); } catch { /* the picked twin opens all the same */ }
         await paperLook.restart(home);
         if (!closingSignal.aborted && process.env.SOSIA_UPDATE_PROBE !== "1" && needsResume(home)) {
@@ -2113,7 +2115,7 @@ async function handle(
     // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
     const withWaiting = (db: DatabaseSync) => {
       const twinId = getMeta(db, "twin_id");
-      return { ...status(db), suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
+      return { ...status(db), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
     };
     let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
@@ -2312,6 +2314,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (opts.home === initial) clearHalfMade(opts.home);
   // What a stop or an earlier version left behind in the writing store. A twin that cannot be read says so on its own screens.
   try { followHolds(opts.home); } catch { /* the app opens all the same */ }
+  try { settleAtStart(opts.home); } catch { /* the same: the next write does it */ }
   // Any automatic pass left "running" by a process that is gone becomes "stopped" so a new pass can run (rt-67).
   try { closeStoppedPasses(opts.home); } catch { /* the app opens all the same */ }
   const looking: Looking = { demo, on: false };

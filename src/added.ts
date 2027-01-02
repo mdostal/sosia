@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { Hold } from "../web/src/api/papers.ts";
 import { getMeta } from "./home.ts";
+import { type HiddenFacts, hiddenFacts } from "./hidden-facts.ts";
 import { choicesOf, metadataOf } from "./index-recordings.ts";
 import { documentPageUrl } from "./material/text-identity.ts";
 import { documentHolds, paperHolds } from "./paper-held.ts";
@@ -30,6 +31,8 @@ export interface AddedDocument {
   held: string | null;
   /** Structured hold state and reason code for the window (rt-55); never quotes the paper. */
   hold: Hold;
+  /** How many facts show nowhere while it is held. */
+  hiddenFacts: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -48,6 +51,7 @@ export interface AddedRecording {
   /** The owner said it is not private, or holds it: they can say otherwise. */
   released: boolean;
   heldByOwner: boolean;
+  hiddenFacts: number;
   onTheMap: string[];
 }
 
@@ -78,6 +82,8 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200);
   const items: Added[] = [];
   const states = statesFor(db);
+  let counted: HiddenFacts | undefined;
+  const hidden = (): HiddenFacts => (counted ??= hiddenFacts(db));
   const documents = db.prepare("SELECT id, hash, name, text, added_at, read_note FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; hash: string; name: string; text: string; read_note: "pictures only" | null; added_at: string }>;
   const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
   const paper = documentHolds(db);
@@ -97,6 +103,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       lineCount: row.text.trim() ? row.text.split("\n").length : 0,
       held,
       hold,
+      hiddenFacts: held === null ? 0 : (hidden().by.get(link) ?? 0),
       suggestions: { waiting: Number(by.waiting ?? 0), kept: Number(by.yes ?? 0) },
       onTheMap: held === null ? onTheMap(db, link, states) : [],
     });
@@ -119,6 +126,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       speakers: (speakers.all(row.id) as Array<{ speaker: string | null; at: number | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own), ...(media && turn.at !== null ? { atSeconds: turn.at } : {}) })),
       released: choices.notPrivate === true,
       heldByOwner: choices.heldByOwner === true,
+      hiddenFacts: held === null ? 0 : (hidden().by.get(link) ?? 0),
       onTheMap: held === null ? onTheMap(db, link, states) : [],
     });
   }

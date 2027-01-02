@@ -64,3 +64,33 @@ export function activeJoinedSources(db: DatabaseSync, keepId: number): number[] 
   }
   return found;
 }
+
+interface Moves { keep: number; drop: number; moved: ReadonlyArray<{ t: string; id?: number; was?: number; to?: number }> }
+const activeMoves = (db: DatabaseSync): Moves[] =>
+  hasJoinsTable(db)
+    ? (db.prepare("SELECT keep_id, drop_id, moved FROM joins WHERE undone_at IS NULL ORDER BY id").all() as Array<{ keep_id: number; drop_id: number; moved: string }>).map((row) => ({ keep: Number(row.keep_id), drop: Number(row.drop_id), moved: JSON.parse(row.moved) as Moves["moved"] }))
+    : [];
+
+/**
+ * The evidence a fact (with its versions), or one version, had of its own: what a join moved away from it counts, and
+ * what one brought to it does not.
+ */
+export function originalPieces(db: DatabaseSync, joins: readonly Moves[] = activeMoves(db)): (of: "fact" | "version", id: number) => Array<{ id: number; source: string }> {
+  const left = new Map<string, number[]>(), came = new Map<string, Set<number>>(), versionsLeft = new Map<number, number[]>(), versionsCame = new Map<number, Set<number>>();
+  const add = <K>(map: Map<K, number[]>, key: K, id: number): void => void map.set(key, [...(map.get(key) ?? []), id]);
+  const put = <K>(map: Map<K, Set<number>>, key: K, id: number): void => void map.set(key, (map.get(key) ?? new Set()).add(id));
+  for (const { keep, moved } of joins) for (const entry of moved) {
+    const id = Number(entry.id), was = Number(entry.was);
+    if (entry.t === "ev_node") { add(left, `node:${was}`, id); put(came, `node:${keep}`, id); }
+    if (entry.t === "ev_ver") { add(left, `version:${was}`, id); put(came, `version:${Number(entry.to)}`, id); }
+    if (entry.t === "ver") { add(versionsLeft, was, id); put(versionsCame, keep, id); }
+  }
+  const at = db.prepare("SELECT id, source FROM career_evidence WHERE target = ? OR id IN (SELECT value FROM json_each(?)) ORDER BY id"), versions = db.prepare("SELECT id FROM career_skill_versions WHERE skill_id = ?");
+  const on = (target: string): Array<{ id: number; source: string }> =>
+    (at.all(target, JSON.stringify(left.get(target) ?? [])) as Array<{ id: number; source: string }>).filter((one) => !came.get(target)?.has(Number(one.id)));
+  return (of, id) => {
+    if (of === "version") return on(`version:${id}`);
+    const own = [...(versions.all(id) as Array<{ id: number }>).map((row) => Number(row.id)), ...(versionsLeft.get(id) ?? [])].filter((one) => !versionsCame.get(id)?.has(one));
+    return [...on(`node:${id}`), ...own.flatMap((one) => on(`version:${one}`))];
+  };
+}

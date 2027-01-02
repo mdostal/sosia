@@ -143,6 +143,8 @@ function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
 
 /** What a yes to let a marked skill or project in is kept with: its words and the mark, so a yes from before the mark lets nothing in. */
 const markedPrint = (info: PieceInfo, life: LifeMark): string => printOf(info.print, "marked", life);
+/** Every form a choice about these words is kept with, in one order. */
+export const printsOf = (print: string): string[] => [print, ...(["outside", "work"] as const).map((life) => printOf(print, "marked", life))];
 /** A yes for the words as they are now, whatever the mark was. */
 const sameWords = (info: PieceInfo, print: string): boolean => print === info.print || print === markedPrint(info, "outside") || print === markedPrint(info, "work");
 /** Its mark keeps it out of a side that is about `asks`, unless the owner lets it in. */

@@ -11,6 +11,7 @@ import { Folders } from "../parts/Folders.tsx";
 import { NotesFolder } from "../parts/NotesFolder.tsx";
 import { SpeechSetup } from "../parts/SpeechSetup.tsx";
 import { Mark } from "../parts/Marks.tsx";
+import { notShown } from "../parts/RecordingHold.tsx";
 import { HeldPapers, holdOfAdded, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, PaperLiveRegions, usePaperHolds, type PaperHoldStore } from "../parts/PaperHold.tsx";
 import { ReadPapers } from "../parts/ReadPapers.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -513,7 +514,7 @@ function DocumentRow({
           {displayName}
         </a>
       </b>
-      <PaperHoldStatusCell hold={hold} now={now} loud={loud}>
+      <PaperHoldStatusCell hold={hold} now={now} loud={loud} hiddenFacts={item.hiddenFacts}>
         {item.note ? (
           <>
             <Mark tone="ask">{item.note === "pictures only" ? "Pictures only" : "No text"}</Mark> {item.note === "pictures only" ? "The file is kept. It holds pictures only; Sosia cannot read their words yet." : "The file is kept, but Sosia found no text in it."}
@@ -665,7 +666,7 @@ function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChan
           {item.name ?? "A held recording"}
         </a>
       </b>
-      <span>{item.held ? <Mark tone="held">{heldSays(item.held)}</Mark> : <Mark tone="ok">Searchable</Mark>}</span>
+      <span>{item.held ? <Mark tone="held">{heldSays(item.held)}</Mark> : <Mark tone="ok">Searchable</Mark>}{item.held && notShown(item.hiddenFacts) && <small> {notShown(item.hiddenFacts)}</small>}</span>
       <span className="choices">
         {item.onTheMap.length > 0 && <span>On the map: {item.onTheMap.join(", ")}</span>}
         {item.speakers[0]?.atSeconds !== undefined

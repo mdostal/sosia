@@ -3,7 +3,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
-import { GONE, type Holds, holdsOnRecord, sourceHolds } from "./recording-hold.ts";
+import { GONE, type Holds, holdsOnRecord, recordingHold, sourceHolds } from "./recording-hold.ts";
+import { VOICE_NOT_NAMED } from "./recordings.ts";
 
 export const ITS_RECORDING = "its recording is held";
 export const ORIGINAL_GONE = "its original cannot be found";
@@ -95,7 +96,7 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
     const row = (stored ??= loadStored()).get(Number(id));
     if (!row) return false;
     // The same of its own recording.
-    if (row.reason === ITS_RECORDING) return holds(source) === GONE && row.recording_id !== null && gone("episodes", row.recording_id);
+    if (row.reason === ITS_RECORDING) return holds(source) === GONE && row.recording_id !== null && gone("episodes", row.recording_id) && recordingHold(db, row.recording_id) !== VOICE_NOT_NAMED;
     if (row.reason === ITS_PAPER) return lostPaper(row, source);
     // What it quotes.
     return (row.source !== null && asked(row.source) !== null) || (row.recording_id !== null && asked(`sosia:recording/${row.recording_id}`) !== null);

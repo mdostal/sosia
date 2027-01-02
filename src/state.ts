@@ -7,6 +7,8 @@
 // says beside its query why it does not.
 import type { DatabaseSync } from "node:sqlite";
 
+import { CHECKED_SOURCES } from "./recordings.ts";
+
 import { evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
 import { backsDirectly, type CareerEvidenceStance } from "./graph/schema.ts";
 import { type Holds, holdsOnRecord, sourceHolds } from "./recording-hold.ts";
@@ -260,6 +262,32 @@ function computeHidden(ctx: SharedContext, kind: "edge" | "fact", id: number, no
   return held;
 }
 
+/** Whether any paper or recording could be held by a hold on record: a paper that is not free, a recording stored as held, or one from another program, which is asked on reading. */
+const anyHold = (db: DatabaseSync): boolean =>
+  ["paper_holds WHERE state <> 'free'", "held_recordings", `episodes WHERE source NOT IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`].some((from) => hasTable(db, from.split(" ")[0]!) && !!db.prepare(`SELECT 1 FROM ${from} LIMIT 1`).get());
+
+/** The facts with at least one piece, of their own or of a version, that a hold on record keeps back: only these can be hidden. */
+function heldTargets(db: DatabaseSync, ctx: SharedContext): Set<number> {
+  // One question for each paper and recording, not for each line of it.
+  const asked = new Map<string, boolean>(), onRecord = (source: string): boolean => {
+    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1, whole = cut < 0 ? source : source.slice(0, cut);
+    if (!asked.has(whole)) asked.set(whole, ctx.sourceOnRecord(whole));
+    return asked.get(whole)!;
+  };
+  const sources = !anyHold(db) ? [] : (db.prepare("SELECT DISTINCT source FROM career_evidence").all() as Array<{ source: string }>).map((row) => row.source).filter(onRecord);
+  const targets = new Set(sources.length ? (db.prepare("SELECT DISTINCT target FROM career_evidence WHERE source IN (SELECT value FROM json_each(?))").all(JSON.stringify(sources)) as Array<{ target: string }>).map((row) => row.target) : []);
+  // What is held for what it quotes, or is a copy of, is not told by its source.
+  const apart = ["SELECT evidence_id AS id FROM held_evidence", "SELECT copy_id AS id FROM piece_copy"].filter((sql) => hasTable(db, sql.split(" ").at(-1)!));
+  if (apart.length) for (const item of db.prepare(`SELECT id, target, source, stance FROM career_evidence WHERE id IN (${apart.join(" UNION ")})`).all() as unknown as Array<Rest & { target: string }>) if (!targets.has(item.target) && ctx.onRecord(item)) targets.add(item.target);
+  const found = new Set<number>(), skill = db.prepare("SELECT skill_id FROM career_skill_versions WHERE id = ?");
+  for (const target of targets) {
+    const id = Number(target.slice(target.indexOf(":") + 1));
+    if (target.startsWith("node:")) found.add(id);
+    else if (target.startsWith("version:")) { const row = skill.get(id) as { skill_id: number } | undefined; if (row) found.add(Number(row.skill_id)); }
+  }
+  return found;
+}
+
 /** The narrower question beside each `statesFor` function, from the same rows. */
 const hiddenOf = new WeakMap<(piece: Piece) => Stated, (piece: Piece) => boolean>();
 /** Whether only held sources give this piece, so that it is shown nowhere (`computeHidden`). */
@@ -381,8 +409,11 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     return stated;
   };
   edgeRowsOf.set(states, edgeRow);
-  const unseen = new Map<string, boolean>();
+  const unseen = new Map<string, boolean>(), touched = once(() => heldTargets(db, ctx));
+  let asked = 0;
   hiddenOf.set(states, (piece) => {
+    // Nearly every fact has nothing held on it at all: whoever asks about many is not made to read all evidence for that.
+    if ("nodeId" in piece && (asked += 1) > FEW && !touched().has(piece.nodeId)) return false;
     const [kind, id] = "edgeId" in piece ? (["edge", piece.edgeId] as const) : (["fact", piece.nodeId] as const), key = `${kind}/${id}`;
     const known = unseen.get(key);
     if (known !== undefined) return known;

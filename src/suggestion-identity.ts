@@ -170,6 +170,7 @@ export interface FactIdentities {
     heldEmployerNames: ReadonlyMap<string, number>;
 }
 function parseAttr(raw: string): Record<string, unknown> {
+    if (raw === '{}') return {};
     try {
         const parsed = JSON.parse(raw);
         return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
@@ -179,7 +180,7 @@ function parseAttr(raw: string): Record<string, unknown> {
 }
 export function factIdentities(db: DatabaseSync, shows?: (edgeId: number) => boolean, states = statesFor(db)): FactIdentities {
     shows ??= edgesShown(db, 'owner', undefined, states);
-    const rows = db.prepare('SELECT n.*, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
+    const rows = db.prepare('SELECT n.id, n.kind, n.key, n.name, n.attributes, n.valid_from, n.valid_to, n.invalidated_at, n.confirmation_state, n.summary, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
     const rowsById = new Map<number, FactRow>(rows.map(r => [r.id, r]));
     const hidden = (id: number): boolean => rowsById.has(id) && factHidden(states, id);
     const joinedTo = new Map<number, number>();

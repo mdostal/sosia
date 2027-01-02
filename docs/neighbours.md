@@ -287,7 +287,7 @@ a denial, evidence the owner set aside or a common private source does not quali
 all neighbour reads, including find, open, prove and counts.
 
 A removed, refused, joined or newly private skill, or one now known only from
-something the owner holds, returns only
+a source that is held, returns only
 `{ "link": "sosia:fact/1", "state": "withdrawn" }`. No name or reason leaves.
 A join may additionally carry `joinedInto`, only when its survivor is visible and
 the owner had not made the joined skill private.

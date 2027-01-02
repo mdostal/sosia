@@ -8,6 +8,7 @@ import { ApiError, get, send, type AddedDocument } from "../api.ts";
 import type { HeldPaperItem, HeldPapersAnswer, Hold, HoldChoiceAnswer, PaperHoldAnswer, PaperLook, ShownPaper } from "../api/papers.ts";
 import { addOpenHref } from "../route.ts";
 import { Shape, SureMark } from "./Marks.tsx";
+import { notShown } from "./RecordingHold.tsx";
 import {
   HOLD_BACK,
   HOLD_DOES,
@@ -157,10 +158,13 @@ export function PaperHoldStatusCell({
   hold,
   now,
   loud = false,
+  hiddenFacts,
   children,
 }: {
   hold: Hold;
   now: HoldNow;
+  /** Facts that show nowhere while it is held. */
+  hiddenFacts?: number | undefined;
   loud?: boolean;
   children: ReactNode;
 }) {
@@ -169,6 +173,7 @@ export function PaperHoldStatusCell({
     return (
       <span className={cls}>
         <SureMark state="held" /> <span>{holdWhy(hold.reason)}</span>
+        {notShown(hiddenFacts) && <small> {notShown(hiddenFacts)}</small>}
       </span>
     );
   }
@@ -651,7 +656,10 @@ export function HeldPapers({
                           {item.name}
                         </a>
                       </b>
-                      <span className={statusClass}>{isHeld ? holdWhy(hold.reason) : HOLD_BACK}</span>
+                      <span className={statusClass}>
+                        {isHeld ? holdWhy(hold.reason) : HOLD_BACK}
+                        {isHeld && notShown(item.hiddenFacts) && <> {notShown(item.hiddenFacts)}</>}
+                      </span>
                       <span className="do">
                         <PaperHoldButton
                           name={item.name}

@@ -19,6 +19,8 @@ import { certificateNameKey, certificateKey, certificateCovers, sameCertificate,
 import { unfinishedRestores } from "./backup-leftovers.ts";
 import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
+import { anyFill, settleFills } from "./join-held.ts";
+import { saidSince } from "./join-fill.ts";
 import { carriedLife, carryMarks, dropCarried, type Carried } from "./own-marks.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
@@ -26,14 +28,14 @@ import { joinWords, withoutWords } from "./facet-words.ts";
 import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, invalidateCareerEdge, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS, type CareerEdgeRelation } from "./graph/schema.ts";
-import { evidenceHolds, holdEvidence } from "./held.ts";
+import { evidenceHolds, holdEvidence, holdEvidenceAgain, indexEvidence } from "./held.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
 import { placeOf, slideNumbers } from "./material/slides.ts";
-import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
+import { type Holds, recordingHoldOf, sourceHeld, sourceHolds, speakersIn } from "./recording-hold.ts";
 import { checkPaperIn } from "./paper-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import { factHidden, pieceHidden, statesFor } from "./state.ts";
@@ -365,6 +367,24 @@ export function writer(home: string): { write<T>(work: (db: DatabaseSync, untouc
 }
 
 /**
+ * At a start: a join an earlier Sosia made can still show what only a held source says. Every write puts that right; this
+ * does it before the first one. A twin of another format, or a copy, is left as it is.
+ */
+export function settleAtStart(home: string): void {
+  const file = twinDbPath(home);
+  if (!fs.existsSync(file)) return;
+  const db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
+  let due = false;
+  try {
+    assertTwin(db, file);
+    due = getMeta(db, "mode") === "own" && anyFill(db);
+  } finally {
+    db.close();
+  }
+  if (due) write(home, () => undefined);
+}
+
+/**
  * Runs one write. Refused while a restore is stopped half way, on anything
  * that is not a twin of this format, and on a mirror. Takes the lock, so a
  * restore, backup or import that runs makes it wait: the caller gets a
@@ -400,6 +420,7 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
         const version = on && (db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
         if (on) on.untouched = on.version === version;
         const result = work(db);
+        settleFills(db);
         db.exec("COMMIT");
         // Read under the lock, kept only now: work that stopped half way may not have read what somebody else changed.
         if (on) on.version = version!;
@@ -1541,8 +1562,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   if(typeof aim==='number' && !selected) throw new DecisionError('decided','That record is not one of the matching facts. Reload Waiting and choose again');
   // The owner's own wording can say which one it is, or that it is another one.
   if(unclear && !selected && !fresh && (!edited || factChoices(change,identities).length)) throw new DecisionError('decided','This could be more than one fact. Choose the one it is, or say that it is a new one');
-  const originalKey = settled?.key ?? selected?.key ?? (edited && !unclear ? changeKey(kept, db) : null);
-  const key = fresh || onto === "new" ? freeKey(change, db) : originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db) ?? deniedCertificate(change, db, identities);
+  const originalKey = settled?.key ?? selected?.key ?? (edited && !unclear ? changeKey(kept, db, identities) : null);
+  const key = fresh || onto === "new" ? freeKey(change, db) : originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db, identities) ?? deniedCertificate(change, db, identities);
   if (key === null) throw new DecisionError("not_found", "This certificate name does not identify one record. Review the individual certificate in Record.");
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   if (edited && unclear && before && change.do === "fact") {
@@ -1905,6 +1926,7 @@ export function sayOfFact(home: string, nodeId: number, says: { life?: LifeMark 
     const gone = [...(says.life !== undefined ? ["life"] : []), ...(says.since !== undefined ? ["since", "sinceOwn", "sinceWords"] : [])];
     const attributes = { ...Object.fromEntries(Object.entries(node.attributes).filter(([key]) => !gone.includes(key))), ...(says.life ? { life: says.life } : {}), ...since };
     db.prepare("UPDATE career_nodes SET attributes = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(attributes), new Date().toISOString(), node.id);
+    if (says.since !== undefined) saidSince(db, node.id);
     return { link: `sosia:fact/${node.id}` };
   });
 }
@@ -2450,12 +2472,16 @@ function choose(home: string, link: number | string, change: (choices: Choices, 
   const id = typeof link === "number" ? link : Number(/^(?:sosia:recording\/)?(\d+)$/.exec(String(link))?.[1] ?? Number.NaN);
   if (!Number.isInteger(id)) throw new DecisionError("not_found", `Not a recording: ${String(link)}`);
   return write(home, (db) => {
-    const row = db.prepare(`SELECT metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { metadata: string | null } | undefined;
+    const row = db.prepare(`SELECT metadata, ${CHECKED_SQL} AS checked FROM episodes WHERE id = ?`).get(id) as { metadata: string | null; checked: number } | undefined;
     if (!row) throw new DecisionError("not_found", `There is no recording ${id}`);
     const metadata = metadataOf(row.metadata);
     const next = change(choicesOf(row.metadata), db, id);
     db.prepare("UPDATE episodes SET metadata = ?, updated_at = ? WHERE id = ?").run(JSON.stringify({ ...metadata, sosia: next }), new Date().toISOString(), id);
-    return { link: `sosia:recording/${id}`, ...reindexRecording(db, id, namesOf(db)) };
+    if (row.checked) return { link: `sosia:recording/${id}`, ...reindexRecording(db, id, namesOf(db)) };
+    // One from another program has no words in the index: whether it waits is asked on reading, and what it holds back with it.
+    holdEvidenceAgain(db);
+    indexEvidence(db);
+    return { link: `sosia:recording/${id}`, held: recordingHoldOf(db, id), searchable: 0 };
   });
 }
 
@@ -2463,8 +2489,7 @@ function choose(home: string, link: number | string, change: (choices: Choices, 
 export function nameSpeaker(home: string, recording: number | string, speaker: string) {
   const said = speaker.trim();
   return choose(home, recording, (choices, db, id) => {
-    const known = db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND speaker = ? LIMIT 1").get(id, said);
-    if (!known) throw new DecisionError("not_found", `No one called "${said}" speaks in this recording`);
+    if (!speakersIn(db, id).some((one) => one.name === said)) throw new DecisionError("not_found", `No one called "${said}" speaks in this recording`);
     return { ...choices, ownerSpeakers: [...new Set([...(choices.ownerSpeakers ?? []), said])] };
   });
 }

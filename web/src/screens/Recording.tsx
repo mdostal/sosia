@@ -4,9 +4,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Recording as Whole } from "../api.ts";
 import { whyNotOpen } from "../parts/cannot-open.ts";
-import { Mark } from "../parts/Marks.tsx";
-import { State } from "../parts/State.tsx";
-import { day, heldSays, Turn } from "../parts/Turns.tsx";
+import { RecordingChoices, RecordingWhy } from "../parts/RecordingHold.tsx";
+import { day, Turn } from "../parts/Turns.tsx";
 
 type Loaded = { state: "loading" } | { state: "failed"; message: string } | { state: "held"; recording: Whole; asked: boolean } | { state: "open"; recording: Extract<Whole, { title: string }> };
 
@@ -16,6 +15,9 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
   const [visible, setVisible] = useState(20);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // What the last decision came to: read out, and where the keyboard goes, since the button that was pressed is gone.
+  const [became, setBecame] = useState("");
+  const note = useRef<HTMLParagraphElement>(null), toNote = useRef(false);
   const choose = async (speaker: string, owner: boolean) => {
     setBusy(true); setProblem(null);
     try {
@@ -27,16 +29,18 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
     } finally { setBusy(false); }
   };
 
+  const current = useRef(id);
+  current.current = id;
   const read = (show: boolean) => {
     let live = true;
     get<Whole>(`/api/recordings/${id}`, show ? { show: 1 } : {})
       .then((recording) => {
-        if (!live) return;
+        if (!live || current.current !== id) return;
         if (recording.turns) setLoaded({ state: "open", recording });
         else setLoaded({ state: "held", recording, asked: false });
       })
       .catch((error: unknown) => {
-        if (!live) return;
+        if (!live || current.current !== id) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         setLoaded({ state: "failed", message: error instanceof ApiError && error.code === "not_found" ? "That recording is not on file. That does not mean no." : whyNotOpen(error) });
       });
@@ -47,6 +51,7 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
 
   useEffect(() => {
     setLoaded({ state: "loading" });
+    setBecame("");
     setVisible(Math.max(20, (turn ?? 0) + 1));
     return read(false);
   }, [id]);
@@ -56,7 +61,13 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
   }, [turn]);
 
   useEffect(() => {
-    if (loaded.state !== "open" || !here.current) return;
+    if (!toNote.current || !became || !note.current) return;
+    toNote.current = false;
+    note.current.focus();
+  }, [became, loaded]);
+
+  useEffect(() => {
+    if (loaded.state !== "open" || !here.current || became) return;
     here.current.focus();
     here.current.scrollIntoView?.({ block: "center" });
   }, [loaded.state, turn, visible]);
@@ -80,35 +91,45 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
         </p>
       </>
     );
+  const decided = (said: string, shown: boolean) => {
+    toNote.current = true;
+    setBecame(said);
+    read(shown);
+  };
+  const status = (
+    <p role="status" ref={note} tabIndex={-1} className={became ? "held-note" : "visually-hidden"}>
+      {became}
+    </p>
+  );
   if (loaded.state === "held")
     return (
-      <>
+      <div className="recording">
         <h1>A held recording</h1>
         <p className="soft">{day(loaded.recording.date)}</p>
-        <p>
-          <Mark tone="held" /> {heldSays(loaded.recording.held!)}
-        </p>
-        {loaded.asked ? <p role="status">Opening…</p> : <State kind="held" onAction={() => (setLoaded({ ...loaded, asked: true }), read(true))} />}
-      </>
+        {status}
+        <RecordingWhy held={loaded.recording.held!} hiddenFacts={loaded.recording.hiddenFacts} />
+        {loaded.asked && <p role="status">Opening…</p>}
+        <RecordingChoices id={id} held={loaded.recording.held} choice={loaded.recording} speakers={[]} asked={loaded.asked} onShow={() => (setLoaded({ ...loaded, asked: true }), read(true))} onDone={(said) => decided(said, false)} onSessionEnded={onSessionEnded} />
+      </div>
     );
   const { recording } = loaded;
   return (
     <div className="recording mo-appear">
       <h1>{recording.held ? "A held recording" : recording.title}</h1>
+      {status}
       {recording.held && (
         <>
-          <p>
-            <Mark tone="held" /> {heldSays(recording.held)}
-          </p>
-          <p className="held-note">Shown to you only. It is still held: it stays out of every answer.</p>
-          <h2>{recording.title}</h2>
+          <RecordingWhy held={recording.held} hiddenFacts={recording.hiddenFacts} />
+          <p className="held-note">Shown to you only.</p>
         </>
       )}
+      <RecordingChoices id={id} held={recording.held} choice={recording} speakers={recording.localMedia ? [] : (recording.speakers ?? [])} asked onShow={() => undefined} onDone={(said) => decided(said, true)} onSessionEnded={onSessionEnded} />
+      {recording.held && <h2>{recording.title}</h2>}
       <p className="soft">
         {day(recording.date)} · {recording.turns.length.toLocaleString("en")} {recording.turns.length === 1 ? "turn" : "turns"}
       </p>
-      <p className="soft">Only your own words are searched. What others said is kept for context.</p>
-      {recording.localMedia && <p className="soft">Check the original. Choose only passages where every word is yours.</p>}
+      {!recording.held && <p className="soft">{recording.searched === false ? "It is kept for you to read: your twin does not search recordings from this program." : "Only your own words are searched. What others said is kept for context."}</p>}
+      {recording.localMedia && recording.canChange !== false && <p className="soft">Check the original. Choose only passages where every word is yours.</p>}
       {problem && <p role="alert">{problem}</p>}
       {recording.turns.length === 0 && recording.text ? (
         <p className="recording-text">{recording.text}</p>
@@ -116,7 +137,7 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
         <ol className="turns" aria-label="What was said">
           {(recording.localMedia ? recording.turns.slice(0, visible) : recording.turns).map((line, i) => (
             <Turn key={line.link} ref={i === turn ? here : undefined} turn={line} here={i === turn}>
-              {recording.localMedia && line.speaker && <button type="button" className="btn mo-press" disabled={busy} onClick={() => void choose(line.speaker!, line.owner)}>
+              {recording.localMedia && recording.canChange !== false && line.speaker && <button type="button" className="btn mo-press" disabled={busy} onClick={() => void choose(line.speaker!, line.owner)}>
                 {line.owner ? "That is not me" : "That is me"}
               </button>}
             </Turn>

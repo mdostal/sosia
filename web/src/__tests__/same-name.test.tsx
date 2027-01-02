@@ -84,3 +84,34 @@ it("is not there when there is nothing to ask", async () => {
   await screen.findByRole("heading", { level: 1, name: "Nothing waits for your yes" });
   expect(screen.queryByRole("list", { name: "Are these one?" })).toBeNull();
 });
+
+it("shows yours beside what the other one says", async () => {
+  const differs = [{ what: "level", value: "expert", yours: "advanced" }, { what: "life", value: "outside", yours: "work" }, { what: "summary", value: "Glazes of oak ash" }];
+  fakeServer(routes([pair({ differs })], { body: { join: 7 } }));
+  render(<Waiting onSessionEnded={() => {}} />);
+  expect([...(await screen.findByRole("list", { name: "What is left out" })).children].map((li) => li.textContent)).toEqual([
+    "Level: advanced is yours, the other says expert", "Marked: work is yours, the other says outside work", "Summary: Glazes of oak ash",
+  ]);
+});
+
+it("does not offer one after a no to the name and a yes to the fact that came back", async () => {
+  fakeServer(routes([pair({ denied: true, onlyTwo: true })], { body: {} }));
+  render(<Waiting onSessionEnded={() => {}} />);
+  expect(await screen.findByText(/they can only stay two/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Yes, one/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "No, two, Ash Glazing" }));
+  expect(await screen.findByText(/Two\. Both stay/)).toBeTruthy();
+});
+
+it("does not ask of the same name below while the question is open, and does again after two", async () => {
+  const fact = (id: number, name: string) => ({ link: `sosia:fact/${id}`, name, kind: "skill", summary: null, confirmed: false, denied: false, proof: 0, level: null, sources: 1, employers: [] });
+  fakeServer({ ...routes([pair()], { body: {} }), "/api/facts": { body: { items: [fact(1, "Ash Glazing"), fact(3, "Slip Casting")], next: null } } });
+  render(<Waiting onSessionEnded={() => {}} />);
+  expect(await screen.findByRole("heading", { name: "Slip Casting" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Ash Glazing" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "No, two, Ash Glazing" }));
+  expect(await screen.findByRole("heading", { name: "Ash Glazing" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Take it back, Ash Glazing" }));
+  await screen.findByRole("button", { name: "Yes, one, Ash Glazing" });
+  expect(screen.queryByRole("heading", { name: "Ash Glazing" })).toBeNull();
+});

@@ -57,7 +57,8 @@ async function shows(page: Page, sign: Sign): Promise<boolean> {
   try {
     await expect(panel.getByRole("status")).toHaveCount(0);
     await expect(panel.getByRole("alert")).toHaveCount(0);
-    if (sign.held) await expect(panel).toContainText(sign.held);
+    // Nobody held what is not here: the window says that in words of its own.
+    if (sign.held) await expect(panel).toContainText(sign.held.endsWith("cannot be found") ? "is not in the twin" : sign.held);
     else if (sign.kind === "turn") await expect(panel.locator(".turn.here")).toContainText(start(sign.text));
     else await expect(panel).toContainText(start(sign.text));
     return true;
