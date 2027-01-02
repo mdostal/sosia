@@ -70,7 +70,7 @@
       ]
     },
     "targets": {
-      "linux-x64": ["llama-server", "ggml-cpu"],
+      "linux-x64": ["llama-server"],
       "darwin-arm64": ["llama-server"]
     },
     "keep": {
