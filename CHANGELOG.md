@@ -12,6 +12,7 @@
 - While you hold a paper, what only that paper says (giver, date, number, summary, years, level) shows nowhere but on the paper's own page, and says "not shown", never "not on file". What an open paper says too, what you typed or said yes to, a year or a spelling you answered on Home, and what was on file before stays, also after an answer, a join or a tie. A copy, a scan, a mail or a note with the words of a held paper waits with it. Of two resumes that you both marked as "My resume", the one you do not hold keeps its own lines. A yes takes nothing away that its card could not show.
 - Home goes on asking where your sources disagree while you hold a paper, as long as your open papers give the whole question. Before, one held recording that named a job was enough to keep every question about it away.
 - When an answer cannot be undone, Sosia says what to take back first only where that can be taken back, and otherwise what stands in the way. Undo of "which version" now also gives back a name that came from an import or from you. "With your answer" stands only where a line went in after you answered.
+- The timeline says at rest what you did where: each job names its first projects, its most used technologies and how many sources say it, and each name opens its page. Technologies of the same job and years share one bar, and the phone says nothing twice.
 
 ## 0.16.0: reading your papers and automatic passes
 
