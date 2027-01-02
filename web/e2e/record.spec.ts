@@ -680,3 +680,28 @@ test("rt-82 200% text size at 1440px reflows to blocks with zero horizontal scro
   const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 });
+
+test("rt-82 going back to a page shows the link it was left by, and an opened title has room above it", async ({ page, serve }) => {
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  for (const width of [1180, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=projects");
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+    const opened = page.locator("article.opened.pg"), blocks = page.locator(".rec-block-btn");
+    await (width === 390 ? blocks : page.getByRole("table", { name: "Jobs" }).getByRole("button").filter({ hasText: /\w/ })).last().click();
+    const title = opened.getByRole("heading").first();
+    await expect(title).toBeFocused();
+    await expect(title).toBeInViewport();
+    expect((await title.boundingBox())!.y).toBeGreaterThan(4);
+    const link = opened.locator("[data-link]").last(), to = await link.getAttribute("data-link");
+    await link.click();
+    await expect(opened.locator(`[data-link="${to}"]`)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    const back = opened.locator(`[data-link="${to}"]`).first();
+    await expect(back).toBeFocused();
+    await expect(back).toBeInViewport();
+    const box = (await back.boundingBox())!;
+    expect(box.y + box.height).toBeLessThan(844 - 62);
+  }
+});

@@ -527,6 +527,9 @@ export function Page({
       const target = rootRef.current.querySelector<HTMLElement>(`[data-link="${CSS.escape(focusLink)}"]`);
       if (target) {
         target.focus({ preventScroll: true });
+        // The bottom bar of a phone covers what stands under it: the middle is free on every window.
+        const { top, bottom } = target.getBoundingClientRect();
+        if (top < 0 || bottom > window.innerHeight * 0.9) target.scrollIntoView?.({ block: "center" });
         return;
       }
     }

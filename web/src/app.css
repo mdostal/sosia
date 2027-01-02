@@ -9116,3 +9116,8 @@ html:has(.yu-axis) {
     color: CanvasText;
   }
 }
+
+/* An opened title that is scrolled to keeps some room above it. */
+.pg :is(h2, h3, h4) {
+  scroll-margin-top: var(--space-4);
+}
