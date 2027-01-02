@@ -152,7 +152,6 @@ export async function launch(input: { home: string; background?: boolean; env?: 
   } else if (background) {
     const openUrl = server.namedUrl ?? server.url;
     print(`Sosia is running in the background at ${openUrl}`);
-    if (server.tailnetUrl) print(`On your other devices: ${server.tailnetUrl}`);
   } else {
     const openUrl = server.namedUrl ?? server.url;
     page = writeStartPage(openUrl, session.pageCode);

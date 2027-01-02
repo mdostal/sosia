@@ -16,13 +16,29 @@ Already have a twin? Choose **Use a twin on this computer** at first run, or **S
 
 ## On your other devices
 
-In **Settings → On my other devices**, choose **Give Sosia its own address**. Read the explanation, approve adding the separate device, and follow the Tailscale sign-in link. Return to Settings and choose **I've signed in** or **Finish connecting**. Settings shows the actual assigned address; if `sosia` was taken, it explains the different name. Use **Pair a device** to open that address from another device on your tailnet. Nothing is enabled by opening Settings alone.
+Sosia gets its name on your Tailscale network from [Vulcan](https://github.com/mdostal/vulcan)'s local names. It runs no Tailscale of its own, and without Vulcan or Tailscale it starts as always and says nothing about them.
 
-This separate connection currently works on macOS and Linux with both `tailscale` and `tailscaled` available on the `PATH` seen by Sosia. They are not included in the Sosia download. An installed desktop Tailscale app alone may not provide both executables. The isolated daemon runs without administrator access and does not change the computer's existing Tailscale connection.
+1. In **Settings → On my other devices**, choose **Let paired devices in**. Nothing is turned on by opening Settings alone.
+2. If Settings shows a command, run it once in a terminal (Vulcan's front door must be running):
 
-**Cancel setup** stops a pending connection. **Turn off** stops the separate node while keeping its private identity for next time; that identity is excluded from Sosia backups. If a dependency is missing or setup fails, Settings explains the problem. **Use this computer's address instead** offers the previous HTTPS-port connection with a separate confirmation. This is also the available option on Windows, where the isolated-node adapter is not yet supported. Sosia never enables Funnel.
+   ```sh
+   vulcan local-names tailnet on sosia
+   ```
 
-The separate node has been tried without signing in; live enrollment, remote HTTPS access and packaged-app behavior still need release validation. Developers can see the measurements and integration contract in [the trial record](tailnet-node-trial.md).
+   The first time, Vulcan shows a Tailscale sign-in link for Sosia's device. Then choose **Look again**. Settings says in plain words what the front door reports.
+3. When the address appears, use **Pair a device** and type the code on the other device. Each device is paired once and can be removed in Settings at any time.
+
+Only the person who signed Sosia's device in gets through Vulcan, and then each device still needs its pairing. **Turn off** makes Sosia refuse other devices at once; the name stays in Vulcan until you run `vulcan local-names tailnet off sosia`. Windows is not supported yet. Sosia never enables Funnel.
+
+### Moving from Sosia's own tailnet node
+
+Earlier versions of Sosia could start a separate Tailscale device named `sosia`, or serve itself through this computer's Tailscale. Neither is started any more. If you used one, Settings shows **Sosia's old tailnet setup** until you remove it:
+
+- **Its own device:** open the Tailscale admin console, go to **Machines**, and remove the device named `sosia` (it shows as offline). Do this before turning on Vulcan's name, so the name `sosia` is free. Then choose **Remove the old setup → Remove its settings** in Sosia: it deletes the old node's private state (`tailnet-node` beside the twin).
+- **A `tailscaled` still running:** if the old node's `tailscaled` is still running (Sosia was stopped hard at some point), stop that process or restart the computer.
+- **This computer's address:** run the command Settings shows, `tailscale serve --https=<port> off`, so the old entry stops forwarding to a port another program may now use. Then choose **Remove the old setup → Remove the note**.
+
+The old **On** does not carry over: choose **Let paired devices in** again. Then follow the steps above and pair your devices again: a browser keeps its key per address, and the address is new. Remove the old entries under **Paired devices** once the new ones work.
 
 ## Linux
 
