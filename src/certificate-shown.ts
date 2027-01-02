@@ -116,18 +116,28 @@ function entrySays(passage: string, fact: Fact, owners: readonly string[]): Says
   });
 }
 
-/** What the shown sources of this fact were read to say of it, each by itself: never what several said together. */
-function readSays(db: DatabaseSync, ids: readonly number[], shown: ReadonlySet<string>): Says[] {
+/**
+ * What each source was read to say in the yeses that stand on these facts, each by itself: never what several said
+ * together. `undo`: what the yes wrote, and the row it found.
+ */
+export function saidOf(db: DatabaseSync, ids: readonly number[]): Array<{ undo: Record<string, unknown>; each: Array<{ source: string; change?: unknown }> }> {
   if (!hasTable(db, "suggestions")) return [];
-  const rows = db.prepare("SELECT from_source, what, sources FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ from_source: string; what: string; sources: string | null }>;
-  return rows.flatMap((row) => {
+  const rows = db.prepare("SELECT from_source, what, sources, undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ from_source: string; what: string; sources: string | null; undo: string }>;
+  return rows.map((row) => {
     const stored = JSON.parse(row.sources ?? "[]") as Array<{ source: string; change?: unknown }>, what = parse(row.what);
     const each = stored.length > 1 ? stored : [{ source: stored[0]?.source ?? row.from_source, change: stored[0]?.change ?? what }];
-    return each.flatMap(({ source, change }) => {
+    return { undo: parse(row.undo), each };
+  });
+}
+
+/** What the shown sources of this certificate were read to say of it. */
+function readSays(db: DatabaseSync, ids: readonly number[], shown: ReadonlySet<string>): Says[] {
+  return saidOf(db, ids).flatMap(({ each }) =>
+    each.flatMap(({ source, change }) => {
       const said = change as (Says & { do?: string; kind?: string }) | undefined;
       return said?.do === "fact" && said.kind === "certification" && shown.has(source) ? [said] : [];
-    });
-  });
+    }),
+  );
 }
 
 const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
@@ -184,8 +194,7 @@ export function detailsShown(db: DatabaseSync, fact: Fact, read: ShownReading, a
 }
 
 /** detailsShown() for certificates on file. For one read, as `evidenceHolds`. */
-export function certificatesShown(db: DatabaseSync): (node: CareerNode) => ShownDetails {
-  const read = { evHolds: evidenceHolds(db), aside: evidenceSetAside(db) };
+export function certificatesShown(db: DatabaseSync, read: ShownReading = { evHolds: evidenceHolds(db), aside: evidenceSetAside(db) }): (node: CareerNode) => ShownDetails {
   return (node) => detailsShown(db, factOf(node), read);
 }
 

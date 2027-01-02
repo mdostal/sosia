@@ -14,7 +14,13 @@ async function openTimeline(page: Page, url: Parameters<typeof openWindow>[1]): 
   return group;
 }
 
-test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2016), none at talk year, leaves What came up, and opens paper at its line", async ({ page, serve }) => {
+/** From a technology's page: its first source in the margin (or at its line, narrow), then the paper itself. */
+async function openPaper(opened: Locator): Promise<void> {
+  await opened.locator(".pg-src-btn").first().click();
+  await opened.getByRole("button", { name: "Open the paper" }).first().click();
+}
+
+test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2016), none at talk year, leaves What came up, and opens its page, and the paper from there at its line", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const group = await openTimeline(page, await serve("career"));
   await expect(group.getByRole("heading", { level: 2, name: "What you worked with" })).toBeVisible();
@@ -43,18 +49,24 @@ test("all waiting (career): Ledgerline has two outline ? bars (2009-2012, 2012-2
   const labels = await ribbons.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? ""));
   expect(labels.join(" ")).not.toContain("Ledgerline");
 
-  // Pressing a bar opens the paper at its line with the holding sentence.
+  // Pressing a bar opens the technology's page under its row (rt-81); a number there opens the paper at its line, where it can be held.
   await bars.nth(0).click();
+  const opened = row.getByRole("article", { name: "Ledgerline" });
+  await expect(opened.getByRole("link", { name: "Answer on the card" })).toBeVisible();
+  await openPaper(opened);
   const panel = page.getByRole("complementary", { name: "Source" });
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("Built the timetable service on Ledgerline.");
-  await expect(panel).toContainText("Is this wrong? Hold the paper, and what was found in it goes from here.");
-  await expect(panel.getByRole("link", { name: "Answer on the card" })).toBeVisible();
-  await expect(panel).not.toContainText("cannot take your answer yet");
+  await expect(panel.getByRole("button", { name: "Hold this paper" })).toBeVisible();
 
-  // Escape closes the panel and returns focus to the bar.
+  // Escape closes the paper, then the passage in the margin, then the page, and returns focus to the bar.
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(opened.getByRole("button", { name: "Open the paper" })).toHaveCount(0);
+  await expect(opened).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(opened).toHaveCount(0);
   await expect(bars.nth(0)).toBeFocused();
 });
 
@@ -101,15 +113,16 @@ test("full (34 technologies) + undrawn (12): shows 12 wide, 8 phone, All opens r
   await page.locator("#tray-work").getByRole("button", { name: /Show all 13/ }).click();
   await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(13);
 
-  // Keyboard: Tab from a technology name to its first bar, Enter opens SourcePanel, Escape returns focus to the bar.
+  // Keyboard: Tab from a technology name to its first bar, Enter opens its page, Escape returns focus to the bar.
   const firstSkill = group.locator("li.row .skill").first();
   const firstBar = group.locator("li.row button.it.use").first();
   await firstSkill.focus();
   await page.keyboard.press("Tab");
   await expect(firstBar).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("complementary", { name: "Source" })).toBeVisible();
+  await expect(group.locator("li.row").first().locator("article.opened")).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(group.locator("article.opened")).toHaveCount(0);
   await expect(firstBar).toBeFocused();
 
   // Phone: 8 rows.
@@ -155,10 +168,14 @@ test("copy of GigRadar (mirror): opens and says why it cannot write", async ({ p
   const group = await openTimeline(page, await serve("mirror"));
   await expect(group).toContainText("You can look and open, but not answer here: this twin is still a copy of what GigRadar holds.");
   await group.locator("button.it.use").first().click();
+  const opened = group.locator("article.opened");
+  await expect(opened).toBeVisible();
+  await expect(opened.getByRole("link", { name: "Answer on the card" })).toHaveCount(0);
+  await openPaper(opened);
   const panel = page.getByRole("complementary", { name: "Source" });
   await expect(panel).toBeVisible();
-  await expect(panel).toContainText("You cannot answer here: this twin is a copy.");
-  await expect(panel).not.toContainText("Hold the paper");
+  await expect(panel).toContainText("This twin is a copy. Change it in GigRadar.");
+  await expect(panel).not.toContainText("Hold this paper");
 });
 
 test("error state: says what happened, nothing changed, Try again recovers", async ({ page, serve }) => {
@@ -296,24 +313,24 @@ test("sticky .yu-axis keeps focused bars clear (scroll-padding-top) and bounds <
   }
 });
 
-test("collapsing All closes an orphaned SourcePanel; phone dialog marks background inert so Tab stays inside", async ({ page, serve }) => {
-  // Desktop: open bar inside #yu-rest, then collapse All -> SourcePanel closes and focus goes to All button.
+test("collapsing All closes the page open in it; phone dialog marks background inert so Tab stays inside", async ({ page, serve }) => {
+  // Desktop: open bar inside #yu-rest, then collapse All -> its page closes and focus goes to All button.
   await page.setViewportSize({ width: 1440, height: 900 });
   const group = await openTimeline(page, await serve("career-full"));
   const allBtn = group.getByRole("button", { name: "All 34 technologies" });
   await allBtn.click();
   await page.locator("#yu-rest button.it.use").first().click();
-  const panel = page.getByRole("complementary", { name: "Source" });
-  await expect(panel).toBeVisible();
+  const opened = page.locator("#yu-rest article.opened");
+  await expect(opened).toBeVisible();
 
   await allBtn.click();
-  await expect(panel).toBeHidden();
+  await expect(page.locator("article.opened")).toHaveCount(0);
   await expect(allBtn).toBeFocused();
 
-  // Phone: opening a bar opens a modal dialog and makes background inert.
+  // Phone: a technology that no fact holds yet has no page. Its paper opens as a modal dialog and makes background inert.
   await page.setViewportSize({ width: 390, height: 844 });
-  const phoneGroup = await openTimeline(page, await serve("career"));
-  const phoneBar = phoneGroup.locator("button.role").first();
+  const phoneGroup = await openTimeline(page, await serve("pieces"));
+  const phoneBar = phoneGroup.locator("li.em", { has: page.getByRole("heading", { level: 3, name: "Platewise" }) }).locator("button.role").first();
   await phoneBar.click();
 
   const dialog = page.getByRole("dialog", { name: "Source" });
@@ -350,7 +367,7 @@ test("collapsing All closes an orphaned SourcePanel; phone dialog marks backgrou
   await expect(phoneBar).toBeFocused();
 });
 
-test("holding a paper from a Timeline bar SourcePanel refreshes bars and undrawn ties in place", async ({ page, serve }) => {
+test("holding a paper from a technology's page refreshes bars and undrawn ties in place", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const group = await openTimeline(page, await serve("career-full"));
   await expect(group.locator("button.it.use").first()).toBeVisible();
@@ -361,15 +378,18 @@ test("holding a paper from a Timeline bar SourcePanel refreshes bars and undrawn
   await expect(workTray.locator(".n")).toHaveText("13");
   await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(10);
 
-  // Open a bar's source panel and hold its backing paper.
+  // Open a technology's page, its paper from there, and hold it.
   await group.locator("button.it.use").first().click();
+  await openPaper(group.locator("article.opened"));
   const panel = page.getByRole("complementary", { name: "Source" });
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: /Hold this paper/i }).click();
 
   // Without reloading, paper-backed bars vanish (leaving only the 2 owner-confirmed ties) and paper-backed undrawn ties leave the tray.
   await expect(group.locator("button.it.use")).toHaveCount(2);
-  await expect(group).not.toContainText(/\bheld\b/i);
+  // Only the open page counts what it does not show; no row does.
+  await expect(group.locator("article.opened")).toContainText("1 held piece, not shown.");
+  expect(await group.locator("li.row > :not(.tl-row-page)").allInnerTexts()).not.toContainEqual(expect.stringMatching(/\bheld\b/i));
   await expect(group.getByRole("button", { name: "All 34 technologies" })).toHaveCount(0);
   await expect(workTray.locator(".n")).toHaveText("1");
   await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(1);

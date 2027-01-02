@@ -5,12 +5,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
-import type { PagesListAnswer, PagesTakeAnswer } from "../../../web/src/api/pages.ts";
+import type { ListedPage, PagesListAnswer, PagesTakeAnswer } from "../../../web/src/api/pages.ts";
 import { twinDbPath } from "../../home.ts";
 import type { PageLookup, PageRequest } from "../../material/page.ts";
 import { listSite, MAX_TAKE_URLS, PagesBusyError, PagesCancelledError, takePages } from "../../material/page-list.ts";
+import { pageUrlKey, readPageList } from "../../material/page-list-store.ts";
 import { ReadError } from "../../material/read.ts";
-import { AppError, decisionError, fail, json, readJson } from "../http.ts";
+import { AppError, decisionError, fail, json, readJson, withTwin } from "../http.ts";
 
 const LIST_BODY_MAX = 4 * 1024;
 const TAKE_BODY_MAX = 128 * 1024;
@@ -27,6 +28,34 @@ export interface PagesRouteOptions {
   home: string;
   pageRequest?: PageRequest;
   pageLookup?: PageLookup;
+}
+
+/** Says which listed addresses are papers already, as listed or as led to, query and fragment aside. */
+function markOnFile(home: string, pages: ListedPage[]): ListedPage[] {
+  const saved = readPageList(home);
+  const key = (url: string) => pageUrlKey(url, saved?.host, saved?.altHost) ?? url;
+  const { value: rows } = withTwin(home, (db) =>
+    db
+      .prepare(
+        "SELECT key, value FROM twin_meta WHERE (key >= 'page-url:' AND key < 'page-url;') OR (key >= 'page-listed-url:' AND key < 'page-listed-url;')",
+      )
+      .all() as Array<{ key: string; value: string }>,
+  );
+  const known = new Set<string>();
+  for (const row of rows) {
+    if (row.key.startsWith("page-url:")) known.add(key(row.value));
+    else for (const url of listedUrls(row.value)) known.add(key(url));
+  }
+  return pages.map((page) => (known.has(key(page.url)) ? { ...page, onFile: true } : page));
+}
+
+function listedUrls(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -58,7 +87,7 @@ export async function pagesRoute(req: IncomingMessage, res: ServerResponse, opts
       try {
         const answer: PagesListAnswer = await listSite(parsed.data.url, { home: opts.home, ...fetchOpts });
         if (stop.signal.aborted || res.writableEnded || res.destroyed) return;
-        return json(res, 200, answer);
+        return json(res, 200, { ...answer, pages: markOnFile(opts.home, answer.pages) });
       } catch (error) {
         if (error instanceof PagesCancelledError || stop.signal.aborted || res.writableEnded || res.destroyed) return;
         if (error instanceof PagesBusyError) return fail(res, 409, "busy", error.message);

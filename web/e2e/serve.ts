@@ -26,19 +26,22 @@ import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { checkPapers, holdPaper, releasePaper } from "../../src/paper-hold.ts";
 import { rateAuto, runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
+import { addPage, type PageLookup, type PageRequest } from "../../src/material/page.ts";
 import { accept, addDocument, addOwnFact, listSuggestions, noteProgram, sayOfFact, sayYesToFact, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
 import { addDeck } from "../../src/voice/cards.ts";
 import { openVoice } from "../../src/voice/store.ts";
+import { madeUpSites } from "./made-up-sites.ts";
 import { NOTES_NAME, READER_MODEL, READER_SUGGESTIONS } from "./journey-material.ts";
+import { makePieces } from "./pieces.ts";
 import { VOICE_DECK } from "./voice-deck.ts";
 import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1767,6 +1770,9 @@ if (scenario === "drawn-edges") {
   db.close();
 }
 
+// "pieces": a piece for every state of the opened page (rt-81). The addresses go to the spec by name.
+const links = scenario === "pieces" ? await makePieces(home) : undefined;
+
 // "record-certificates": every state of a certificate in Record (rt-104), made up:
 // four by Ledgerline (the certificate itself on file; only in a resume; ran out; two sources), Harbour safety as version
 // 4 and 5, Kiln firing with its own paper held beside a list, one the owner typed, and one with no giver on file.
@@ -1814,6 +1820,14 @@ const heimdallPort = await listen(noHeimdall);
 await new Promise((resolve) => noHeimdall.close(resolve));
 
 // Only "first" is a clean computer: everywhere else the opening was seen already (after the twin is made: makeDemo wants an empty folder).
+// The website's pages (rt-70): made-up sites answered here, never the internet.
+let sites: { pageRequest: PageRequest; pageLookup: PageLookup } | undefined;
+if (scenario.startsWith("website")) {
+  sites = madeUpSites();
+  makeDemo({ home, mode: scenario === "website" ? "own" : "mirror" });
+  if (scenario === "website") for (const path of ["had.example/", "had.example/orderbase"]) await addPage(home, `https://${path}`, { request: sites.pageRequest, lookup: sites.pageLookup });
+}
+
 if (scenario !== "first" && scenario !== "journey") markOpeningSeen(home);
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -1829,8 +1843,8 @@ if (scenario === "desktop") {
     return home;
   });
 }
-const server = await startServer({ desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
-process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}) })}\n`);
+const server = await startServer({ ...sites, desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
+process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}), ...(links ? { links } : {}), ...(sites ? { pid: process.pid, folders: [home, demoParent] } : {}) })}\n`);
 
 const stop = async () => {
   await server.close();

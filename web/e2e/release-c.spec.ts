@@ -56,13 +56,11 @@ for (const viewport of [
     const box = (await bars.nth(0).boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(viewport.narrow ? 44 : 24);
 
-    // 2. Press the Gullwing Ferries (2009-2012) bar -> SourcePanel -> "Answer on the card" -> #/waiting?card=s<id>.
+    // 2. Press the Gullwing Ferries (2009-2012) bar -> the page of Ledgerline -> "Answer on the card" -> #/waiting?card=s<id>.
     await bars.nth(0).click();
-    const panel = viewport.narrow
-      ? page.getByRole("dialog", { name: "Source" })
-      : page.getByRole("complementary", { name: "Source" });
-    await expect(panel).toBeVisible();
-    const answerLink = panel.getByRole("link", { name: "Answer on the card" });
+    const opened = page.getByRole("article", { name: "Ledgerline" });
+    await expect(opened).toBeVisible();
+    const answerLink = opened.getByRole("link", { name: "Answer on the card" });
     await expect(answerLink).toHaveAttribute("href", /^#\/waiting\?card=s\d+$/);
     await answerLink.click();
 
