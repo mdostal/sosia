@@ -34,22 +34,36 @@ export const STATUS = {
   importedAt: "2026-11-02T10:00:00Z",
 };
 
-export const fact = (id: number, name: string, extra: Record<string, unknown> = {}) => ({
-  link: `sosia:fact/${id}`,
-  kind: "skill",
-  name,
-  summary: null,
-  level: null,
-  confirmation: "unconfirmed",
-  confirmed: false,
-  withdrawn: false,
-  validFrom: null,
-  validTo: null,
-  end: extra.validTo ? "known" : "unknown",
-  datesRead: false,
-  employers: [],
-  lastPracticedAt: null,
-  evidence: 1,
-  held: 0,
-  ...extra,
-});
+export const fact = (id: number, name: string, extra: Record<string, unknown> = {}) => {
+  const confirmed = Boolean(extra.confirmed);
+  const withdrawn = Boolean(extra.withdrawn);
+  const answer = (extra.answer as string | undefined) ?? "not proven yet";
+  const saidByGigradar = Boolean(extra.saidByGigradar);
+  const state =
+    (extra.state as string | undefined) ??
+    (confirmed ? "yes" : answer === "denied by the owner" || withdrawn ? "denied" : saidByGigradar ? "gigradar" : "waits");
+  return {
+    link: `sosia:fact/${id}`,
+    kind: "skill",
+    name,
+    summary: null,
+    level: null,
+    confirmation: "unconfirmed",
+    confirmed: false,
+    withdrawn: false,
+    validFrom: null,
+    validTo: null,
+    from: (extra.from as string | null | undefined) ?? (extra.validFrom as string | null | undefined) ?? null,
+    to: (extra.to as string | null | undefined) ?? (extra.validTo as string | null | undefined) ?? null,
+    end: extra.validTo ? "known" : "unknown",
+    datesRead: false,
+    employers: [],
+    lastPracticedAt: null,
+    evidence: 1,
+    held: 0,
+    sources: (extra.sources as number | undefined) ?? 1,
+    state,
+    takenIn: (extra.takenIn as boolean | undefined) ?? state === "taken_in",
+    ...extra,
+  };
+};

@@ -166,13 +166,36 @@ const OPEN_TURN = {
 function opens(extra: Routes = {}): Routes {
   return {
     "/api/status": { body: { twin: STATUS } },
-    "/api/facts": (url) =>
-      page(
-        url.searchParams.get("kind") === "skill" ||
-          !url.searchParams.get("kind")
-          ? SKILLS
-          : [],
-      ),
+    "/api/facts": (url) => {
+      const only = url.searchParams.get("only")?.split(",").filter(Boolean) ?? [];
+      const group = url.searchParams.get("group");
+      const kind = url.searchParams.get("kind");
+      let items: Array<Record<string, unknown>> = [];
+      if (!group && (!kind || kind.includes("skill"))) items = [...SKILLS];
+      if (only.includes("not-yet")) items = items.filter((f) => !f.confirmed && !f.withdrawn && f.answer !== "withdrawn" && f.answer !== "denied by the owner");
+      if (only.includes("taken-in")) items = items.filter((f) => f.state === "taken_in");
+      if (only.includes("one-source")) items = items.filter((f) => f.sources === 1);
+      return page(items);
+    },
+    "/api/opened/1": {
+      body: {
+        fact: { id: 1, link: "sosia:fact/1", kind: "skill", name: "Wheel truing", from: null, to: null, state: "yes", takenIn: false },
+        groups: [],
+        numbered: [{ n: 1, link: "sosia:evidence/7", name: "jig-notes", passage: "Trued forty wheels for the club.", also: [] }],
+        held: 0,
+      },
+    },
+    "/api/opened/5": {
+      body: {
+        fact: { id: 5, link: "sosia:fact/5", kind: "skill", name: "Frame brazing", from: null, to: null, state: "yes", takenIn: false },
+        groups: [],
+        numbered: [
+          { n: 1, link: "sosia:evidence/21", name: "frame-notes", passage: "Brazed six frames.", also: [] },
+          { n: 2, link: "sosia:evidence/22", name: "interview", passage: "I never brazed a frame.", against: true, also: [] },
+        ],
+        held: 0,
+      },
+    },
     "/api/open": (url) => {
       const link = url.searchParams.get("link");
       if (link === "sosia:fact/1") return { body: OPEN_FACT };
@@ -253,12 +276,12 @@ describe("the record", () => {
     let confirmed = false;
     const { calls } = fakeServer(opens({
       "/api/facts": (url) => page(url.searchParams.get("waiting") === "1" && confirmed ? [] : [
-        fact(2, "Saddle stitching", { ...SKILLS[1], confirmed, confirmation: confirmed ? "confirmed" : "unconfirmed", saidByGigradar: true, fresh: fresh(null) }),
+        fact(2, "Saddle stitching", { ...SKILLS[1], confirmed, confirmation: confirmed ? "confirmed" : "unconfirmed", saidByGigradar: true, state: confirmed ? "yes" : "gigradar", fresh: fresh(null) }),
       ]),
       "/api/waiting": page([]),
       "/api/facts/yes": () => { confirmed = true; return {body:{id:2,state:"yes",fact:"sosia:fact/2"}}; },
     }));
-    let view = render(<Record open={null} onSessionEnded={() => {}} />);
+    let view = render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
     expect(await screen.findByText("GigRadar says you confirmed this")).toBeTruthy();
     view.unmount();
     view = render(<Waiting onSessionEnded={() => {}} />);
@@ -267,69 +290,51 @@ describe("the record", () => {
     expect(await screen.findByRole("link",{name:"See it on the record"})).toBeTruthy();
     expect(calls.filter(call => call.url.pathname === "/api/facts/yes")).toHaveLength(1);
     view.unmount();
-    render(<Record open={null} onSessionEnded={() => {}} />);
-    const table = await screen.findByRole("table",{name:"Skills"});
-    const row = within(table).getByRole("button",{name:"Saddle stitching"}).closest("tr")!;
+    render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table",{name:"Technologies"});
+    const row = within(table).getByRole("button",{name:/Saddle stitching/}).closest("tr")!;
     expect(within(row).getByText("Yes")).toBeTruthy();
     expect(screen.queryByText("GigRadar says you confirmed this")).toBeNull();
   });
 
-  it("shows a skill's level, proof, freshness and the owner's yes side by side", async () => {
+  it("shows Technologies columns and puts a skill's level, proof and last used on its opened page (rt-82)", async () => {
     fakeServer(opens());
-    render(<Record open={null} onSessionEnded={() => {}} />);
+    render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
     expect(
       await screen.findByRole("heading", {
         level: 1,
         name: "Everything on file",
       }),
     ).toBeTruthy();
-    const table = await screen.findByRole("table", { name: "Skills" });
+    const table = await screen.findByRole("table", { name: "Technologies" });
     const heads = within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);
-    expect(heads).toEqual(["Skill", "Level", "Proof", "Last used", "Your yes"]);
-    const row = (name: string) =>
-      within(table).getByRole("button", { name }).closest("tr")!;
-    const cells = (name: string) =>
-      within(row(name))
-        .getAllByRole("cell")
-        .map((c) => c.textContent);
-    // The skill's name is the row's header; the four answers are its cells.
-    expect(cells("Wheel truing")).toEqual([
-      "Advanced",
-      "Something to show",
-      "2026-10-01",
-      "Yes",
-    ]);
-    expect(cells("Saddle stitching")).toEqual([
-      "Not set",
-      "Only mentioned",
-      "Not on file",
-      "Not yet",
-    ]);
-    expect(cells("Enamel badges")[2]).toMatch(/2019.*rusty/i);
-    expect(cells("Enamel badges")[3]).toBe("Withdrawn");
+    expect(heads).toEqual(["Name", "Years used", "Where", "Sources", "Your yes"]);
+    // Open Wheel truing: its level, proof and last practised appear on the opened page, not dropped.
+    await userEvent.click(within(table).getByRole("button", { name: /Wheel truing/ }));
+    expect(await screen.findByText(/Advanced/)).toBeTruthy();
+    expect(screen.getByText(/Something to show/)).toBeTruthy();
+    expect(screen.getByText(/2026-10-01/)).toBeTruthy();
     expect(screen.getByText(/“Not on file” does not mean no/)).toBeTruthy();
   });
 
-  it("opens a skill's source, and gives focus back to the row on close", async () => {
+  it("opens a technology's page, and gives focus back to the row on Escape", async () => {
     fakeServer(opens());
-    render(<Record open={null} onSessionEnded={() => {}} />);
-    const button = await screen.findByRole("button", { name: "Wheel truing" });
+    render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
+    const button = await screen.findByRole("button", { name: /Wheel truing/ });
     await userEvent.click(button);
-    const panel = await screen.findByRole("complementary", { name: "Source" });
-    expect(
-      await within(panel).findByText("Trued forty wheels for the club."),
-    ).toBeTruthy();
-    expect(document.activeElement).toBe(
-      within(panel).getByRole("heading", { name: "Source" }),
-    );
+    const srcBtn = await screen.findByRole("button", { name: /jig-notes/ });
+    await userEvent.click(srcBtn);
+    expect(await screen.findByText("Trued forty wheels for the club.")).toBeTruthy();
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
-    expect(document.activeElement).toBe(button);
+    expect(screen.queryByText("Trued forty wheels for the club.")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: /jig-notes/ })).toBeNull();
+    expect(document.activeElement).toBe(await screen.findByRole("button", { name: /Wheel truing/ }));
   });
 
-  it("says a disputed skill is disputed, in words, in its row and in its panel (PANT-4038)", async () => {
+  it("says a disputed skill is disputed on its opened page and in SourcePanel (PANT-4038)", async () => {
     const disputed = fact(5, "Frame brazing", {
       proof: 3,
       proofMeans: "there is something to show",
@@ -340,7 +345,7 @@ describe("the record", () => {
     });
     fakeServer(
       opens({
-        "/api/facts": (url) => page(url.searchParams.get("kind") === "skill" ? [...SKILLS, disputed] : []),
+        "/api/facts": (url) => page(url.searchParams.get("kind")?.includes("skill") ? [...SKILLS, disputed] : []),
         "/api/open": (url) => ({
           body: {
             link: url.searchParams.get("link"),
@@ -357,21 +362,12 @@ describe("the record", () => {
         }),
       }),
     );
-    render(<Record open={null} onSessionEnded={() => {}} />);
-    const table = await screen.findByRole("table", { name: "Skills" });
-    const cells = (name: string) =>
-      within(within(table).getByRole("button", { name }).closest("tr")!)
-        .getAllByRole("cell")
-        .map((c) => c.textContent);
-    expect(cells("Frame brazing")[1]).toBe("Something to show Disputed");
-    // Only the disputed row carries the word.
-    expect(cells("Wheel truing")[1]).toBe("Something to show");
-    await userEvent.click(within(table).getByRole("button", { name: "Frame brazing" }));
-    const panel = await screen.findByRole("complementary", { name: "Source" });
-    expect(await within(panel).findByText("Disputed")).toBeTruthy();
-    expect(within(panel).getByText(/These sources disagree/)).toBeTruthy();
-    const from = [...panel.querySelectorAll(".passages p")].map((p) => p.textContent);
-    expect(from).toEqual(["repo: frame-notes", "answer: interview · says it is not so"]);
+    render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Technologies" });
+    await userEvent.click(within(table).getByRole("button", { name: /Frame brazing/ }));
+    expect(await screen.findByText("Disputed")).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: /frame-notes/ }));
+    expect(await screen.findByText("Brazed six frames.")).toBeTruthy();
   });
 
   it("opens the link the address names", async () => {
@@ -408,8 +404,8 @@ describe("the record", () => {
         }),
       }),
     );
-    render(<Record open={null} onSessionEnded={() => {}} />);
-    await screen.findByRole("table", { name: "Skills" });
+    render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
+    await screen.findByRole("table", { name: "Technologies" });
     await userEvent.selectOptions(screen.getByLabelText("Only"), "recording");
     await userEvent.type(
       screen.getByRole("searchbox", { name: "Search the twin" }),
@@ -437,8 +433,8 @@ describe("the record", () => {
         },
       }),
     );
-    render(<Record open={null} onSessionEnded={() => {}} />);
-    await screen.findByRole("table", { name: "Skills" });
+    render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
+    await screen.findByRole("table", { name: "Technologies" });
     await userEvent.type(
       screen.getByRole("searchbox", { name: "Search the twin" }),
       "unicycles{Enter}",
@@ -479,7 +475,7 @@ describe("the record", () => {
     );
     render(<Record open={null} onSessionEnded={() => {}} />);
     await userEvent.click(
-      await screen.findByRole("button", { name: "Recordings" }),
+      await screen.findByRole("tab", { name: "Recordings" }),
     );
     const list = await screen.findByRole("list", { name: "Recordings" });
     expect(
@@ -1094,116 +1090,244 @@ describe("what waits", () => {
   });
 });
 
-describe("the record's tables (PANT-4405)", () => {
+describe("the record's tables (PANT-4405 & rt-82)", () => {
   const names = (table: HTMLElement) =>
     within(table)
       .getAllByRole("rowheader")
       .map((h) => h.textContent);
-  const skills = () => screen.findByRole("table", { name: "Skills" });
+  const technologies = () => screen.findByRole("table", { name: "Technologies" });
 
-  it("sorts by level, most first, then the other way; a level not set stays last", async () => {
+  it("keeps sort by level possible for Technologies; a level not set stays last", async () => {
     fakeServer(opens());
-    history.replaceState(null, "", "/#/record");
+    history.replaceState(null, "", "/#/record?view=technologies");
     render(<App />);
-    let table = await skills();
-    await userEvent.click(within(table).getByRole("button", { name: "Level" }));
-    expect(location.hash).toBe("#/record?sort=-level");
-    table = await skills();
-    expect(within(table).getByRole("columnheader", { name: /Level/ }).getAttribute("aria-sort")).toBe("descending");
-    // Wheel truing is advanced; the other two have no level, which is not on file, never least.
+    await technologies();
+    await userEvent.click(screen.getByRole("button", { name: /Sort by level/i }));
+    expect(location.hash).toBe("#/record?view=technologies&sort=-level");
+    let table = await technologies();
     expect(names(table)).toEqual(["Wheel truing", "Saddle stitching", "Enamel badges"]);
-    await userEvent.click(within(table).getByRole("button", { name: "Level" }));
-    expect(location.hash).toBe("#/record?sort=level");
-    table = await skills();
-    expect(within(table).getByRole("columnheader", { name: /Level/ }).getAttribute("aria-sort")).toBe("ascending");
+    await userEvent.click(screen.getByRole("button", { name: /Sort by level/i }));
+    expect(location.hash).toBe("#/record?view=technologies&sort=level");
+    table = await technologies();
     expect(names(table)[2]).toBe("Enamel badges");
     expect(names(table)[0]).toBe("Wheel truing");
   });
 
-  it("sorts by proof, last used and the owner's yes", async () => {
-    fakeServer(opens());
+  it("sorts by sources and the owner's yes", async () => {
+    fakeServer(opens({
+      "/api/facts": page([
+        fact(1, "Wheel truing", { ...SKILLS[0], sources: 3 }),
+        fact(2, "Saddle stitching", { ...SKILLS[1], sources: 1 }),
+        fact(3, "Enamel badges", { ...SKILLS[2], sources: 2 }),
+      ]),
+    }));
     const at = (sort: string) => {
-      history.replaceState(null, "", `/${recordHref({ sort })}`);
+      history.replaceState(null, "", `/${recordHref({ view: "technologies", sort })}`);
       return render(<App />);
     };
-    let view = at("-proof");
-    expect(names(await skills())).toEqual(["Wheel truing", "Enamel badges", "Saddle stitching"]);
+    let view = at("-sources");
+    expect(names(await technologies())).toEqual(["Wheel truing", "Enamel badges", "Saddle stitching"]);
     view.unmount();
-    view = at("proof");
-    expect(names(await skills())).toEqual(["Saddle stitching", "Enamel badges", "Wheel truing"]);
-    view.unmount();
-    // Saddle stitching was never used on file: last, whichever way.
-    view = at("used");
-    expect(names(await skills())).toEqual(["Enamel badges", "Wheel truing", "Saddle stitching"]);
+    view = at("sources");
+    expect(names(await technologies())).toEqual(["Saddle stitching", "Enamel badges", "Wheel truing"]);
     view.unmount();
     view = at("-yes");
-    expect(names(await skills())).toEqual(["Wheel truing", "Saddle stitching", "Enamel badges"]);
+    expect(names(await technologies())).toEqual(["Wheel truing", "Saddle stitching", "Enamel badges"]);
     view.unmount();
   });
 
   it("review 6: Only not yet includes GigRadar-attributed facts awaiting the owner", async () => {
-    fakeServer(opens({"/api/facts":page([...SKILLS,fact(4,"Loom tuning",{saidByGigradar:true,confirmed:false,proof:0,proofMeans:"only mentioned",answer:"not proven yet",fresh:fresh(null)})])}));
-    history.replaceState(null,"","/#/record"); render(<App />); await skills();
-    await userEvent.click(screen.getByRole("button",{name:"Only not yet"}));
-    expect(names(await skills())).toEqual(["Loom tuning","Saddle stitching"]);
+    fakeServer(opens({
+      "/api/facts": (url) => {
+        const items = [...SKILLS, fact(4, "Loom tuning", { saidByGigradar: true, state: "gigradar", confirmed: false, proof: 0, proofMeans: "only mentioned", answer: "not proven yet", fresh: fresh(null) })];
+        return page(url.searchParams.get("only")?.includes("not-yet") ? items.filter((f) => !f.confirmed && !f.withdrawn) : items);
+      },
+    }));
+    history.replaceState(null, "", "/#/record?view=technologies");
+    render(<App />);
+    await technologies();
+    await userEvent.click(screen.getByRole("button", { name: "Only not yet" }));
+    expect(names(await technologies())).toEqual(["Loom tuning", "Saddle stitching"]);
   });
 
   it("review 6: Your yes sorts attributed facts with other facts awaiting the owner in both directions", async () => {
-    fakeServer(opens({"/api/facts":page([...SKILLS,fact(4,"Loom tuning",{saidByGigradar:true,confirmed:false,proof:0,proofMeans:"only mentioned",answer:"not proven yet",fresh:fresh(null)})])}));
-    history.replaceState(null,"","/#/record?sort=yes"); let view=render(<App />);
-    expect(names(await skills())).toEqual(["Enamel badges","Loom tuning","Saddle stitching","Wheel truing"]); view.unmount();
-    history.replaceState(null,"","/#/record?sort=-yes"); view=render(<App />);
-    expect(names(await skills())).toEqual(["Wheel truing","Loom tuning","Saddle stitching","Enamel badges"]);
+    fakeServer(opens({
+      "/api/facts": page([...SKILLS, fact(4, "Loom tuning", { saidByGigradar: true, state: "gigradar", confirmed: false, proof: 0, proofMeans: "only mentioned", answer: "not proven yet", fresh: fresh(null) })]),
+    }));
+    history.replaceState(null, "", "/#/record?view=technologies&sort=yes");
+    let view = render(<App />);
+    expect(names(await technologies())).toEqual(["Enamel badges", "Loom tuning", "Saddle stitching", "Wheel truing"]);
+    view.unmount();
+    history.replaceState(null, "", "/#/record?view=technologies&sort=-yes");
+    view = render(<App />);
+    expect(names(await technologies())).toEqual(["Wheel truing", "Loom tuning", "Saddle stitching", "Enamel badges"]);
   });
 
   it("shows only what has no yes yet, and keeps it in the address", async () => {
     fakeServer(opens());
-    history.replaceState(null, "", "/#/record");
+    history.replaceState(null, "", "/#/record?view=technologies");
     render(<App />);
-    await skills();
+    await technologies();
     const only = screen.getByRole("button", { name: "Only not yet" });
     expect(only.getAttribute("aria-pressed")).toBe("false");
     await userEvent.click(only);
-    expect(location.hash).toBe("#/record?only=not-yet");
-    expect(names(await skills())).toEqual(["Saddle stitching"]);
+    expect(location.hash).toBe("#/record?view=technologies&only=not-yet");
+    expect(names(await technologies())).toEqual(["Saddle stitching"]);
     expect(screen.getByRole("button", { name: "Only not yet" }).getAttribute("aria-pressed")).toBe("true");
     await userEvent.click(screen.getByRole("button", { name: "Only not yet" }));
-    expect(location.hash).toBe("#/record");
-    expect(names(await skills())).toHaveLength(3);
+    expect(location.hash).toBe("#/record?view=technologies");
+    expect(names(await technologies())).toHaveLength(3);
   });
 
-  it("opens on the view, sort and filter the address names, as after a reload", async () => {
-    const roles = [
-      fact(11, "Shop lead", { kind: "role", proof: 2, proofMeans: "you said it", answer: "not proven yet", fresh: fresh(null) }),
-      fact(12, "Courier", { kind: "role", proof: 3, proofMeans: "there is something to show", answer: "proven", confirmed: true, fresh: fresh(null) }),
-      fact(13, "Mechanic", { kind: "role", proof: 3, proofMeans: "there is something to show", answer: "not proven yet", fresh: fresh(null) }),
-    ];
-    const { calls } = fakeServer(
-      opens({
-        "/api/facts": (url) =>
-          url.searchParams.get("kind") !== "role"
-            ? page([])
-            : url.searchParams.get("after")
-              ? page(roles.slice(2))
-              : page(roles.slice(0, 2), "12"),
+  it("AC 4: view=roles, view=employers and view=skills redirect to Jobs, Jobs and Technologies and update the address", async () => {
+    const job = fact(11, "Senior engineer", { kind: "role", employers: ["Larkspur Maps"], from: "2019", to: "2023", projects: 3, technologies: 9, sources: 2, state: "yes", confirmed: true, fresh: fresh(null) });
+    fakeServer(opens({
+      "/api/facts": (url) => url.searchParams.get("group") === "jobs" ? page([job]) : page(SKILLS),
+    }));
+
+    history.replaceState(null, "", "/#/record?view=roles&only=not-yet");
+    let view = render(<App />);
+    expect(await screen.findByRole("table", { name: "Jobs" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Jobs" }).getAttribute("aria-selected")).toBe("true");
+    expect(location.hash).toBe("#/record?view=jobs&only=not-yet");
+    view.unmount();
+
+    history.replaceState(null, "", "/#/record?view=employers");
+    view = render(<App />);
+    expect(await screen.findByRole("table", { name: "Jobs" })).toBeTruthy();
+    expect(location.hash).toBe("#/record?view=jobs");
+    view.unmount();
+
+    history.replaceState(null, "", "/#/record?view=skills");
+    view = render(<App />);
+    expect(await screen.findByRole("table", { name: "Technologies" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Technologies" }).getAttribute("aria-selected")).toBe("true");
+    expect(location.hash).toBe("#/record?view=technologies");
+    view.unmount();
+  });
+
+  it("AC 1, 2, 3, 5, 6, 7, 8: Jobs, Projects, Technologies columns, 3 filters, 50-row Show more focus, opened Page and empty/error states", async () => {
+    const jobs60 = Array.from({ length: 60 }, (_, idx) =>
+      fact(100 + idx, idx === 0 ? "Senior engineer" : `Role ${idx + 1}`, {
+        kind: "role",
+        employers: [idx === 0 ? "Larkspur Maps" : `Firm ${idx + 1}`],
+        from: "2019",
+        to: "2023",
+        projects: idx === 0 ? 3 : 1,
+        technologies: idx === 0 ? 9 : 2,
+        sources: idx === 0 ? 2 : 1,
+        state: idx === 1 ? "taken_in" : "yes",
+        takenIn: idx === 1,
+        confirmed: idx !== 1,
+        fresh: fresh(null),
       }),
     );
-    history.replaceState(null, "", `/${recordHref({ view: "roles", sort: "-proof", only: "not-yet" })}`);
+    const projects = [
+      fact(201, "Print orders", { kind: "project", forWhom: ["Larkspur Maps", "Northsea Hydro"], from: "2020", to: "2022", technologies: 4, sources: 2, state: "yes", confirmed: true, fresh: fresh(null) }),
+    ];
+    const techs = [
+      fact(301, "SQLite", {
+        kind: "skill",
+        useSpans: [{ from: "2012", to: "2015" }, { from: "2018", to: "2023" }],
+        where: { names: ["Larkspur Maps", "Moorhen Press", "Gullwing Ferries"], more: 1 },
+        sources: 3,
+        state: "yes",
+        confirmed: true,
+        fresh: fresh(null),
+      }),
+    ];
+    const { calls } = fakeServer(opens({
+      "/api/facts": (url) => {
+        const group = url.searchParams.get("group");
+        const kind = url.searchParams.get("kind");
+        const only = url.searchParams.get("only")?.split(",").filter(Boolean) ?? [];
+        const after = Number(url.searchParams.get("after") ?? "0");
+        const limit = Number(url.searchParams.get("limit") ?? "50");
+        let pool = group === "jobs" ? jobs60 : kind === "project" ? projects : techs;
+        if (only.includes("taken-in")) pool = pool.filter((r) => r.state === "taken_in");
+        if (only.includes("one-source")) pool = pool.filter((r) => r.sources === 1);
+        if (only.includes("not-yet")) pool = pool.filter((r) => !r.confirmed);
+        const sliced = pool.filter((r) => Number(r.link.split("/")[1]) > after);
+        const items = sliced.slice(0, limit);
+        const next = sliced.length > limit ? items[items.length - 1]!.link.split("/")[1]! : null;
+        return page(items, next);
+      },
+      "/api/opened/201": {
+        body: {
+          fact: { id: 201, link: "sosia:fact/201", kind: "project", name: "Print orders", from: "2020", to: "2022", state: "yes", takenIn: false },
+          groups: [],
+          numbered: [{ n: 1, link: "sosia:evidence/10", name: "cv.txt", passage: "Led Print orders at Larkspur Maps.", also: [] }],
+          held: 0,
+        },
+      },
+    }));
+
+    history.replaceState(null, "", "/#/record");
     render(<App />);
-    const table = await screen.findByRole("table", { name: "Roles" });
-    expect(screen.getByRole("button", { name: "Roles" }).getAttribute("aria-pressed")).toBe("true");
-    // Every page is read before a sort or a filter, so they cover the whole list.
-    expect(names(table)).toEqual(["Mechanic", "Shop lead"]);
-    expect(
-      calls.filter((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("kind") === "role").map((c) => c.url.searchParams.get("after")),
-    ).toEqual([null, "12"]);
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
-    // Another view starts plain.
-    await userEvent.click(screen.getByRole("button", { name: "Skills" }));
-    expect(location.hash).toBe("#/record");
+    // Default is Jobs, 50 rows and Show more; AC 1 Larkspur Maps shows 3 projects, 9 technologies, 2 sources, Yes.
+    const jobsTable = await screen.findByRole("table", { name: "Jobs" });
+    expect(within(jobsTable).getAllByRole("row")).toHaveLength(51); // 1 header + 50 rows
+    const firstRow = within(jobsTable).getByRole("button", { name: /Larkspur Maps/ }).closest("tr")!;
+    expect(firstRow.textContent).toContain("Senior engineer");
+    expect(firstRow.textContent).toContain("2019 to 2023");
+    expect(within(firstRow).getAllByRole("cell").map((c) => c.textContent)).toEqual(["2019 to 2023", "3", "9", "2", "Yes"]);
+
+    // AC 5: Show more loads remaining 10 rows and focuses row 51.
+    await userEvent.click(screen.getByRole("button", { name: /Show more/i }));
+    expect(await screen.findByRole("button", { name: /Firm 51/ })).toBeTruthy();
+    expect(within(jobsTable).getAllByRole("row")).toHaveLength(61);
+    expect(document.activeElement).toBe(within(jobsTable).getByRole("button", { name: /Firm 51/ }));
+    expect(calls.some((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("limit") === "50")).toBe(true);
+
+    // AC 3: Only taken in automatically sends only=taken-in to server.
+    await userEvent.click(screen.getByRole("button", { name: "Only taken in automatically" }));
+    expect(location.hash).toBe("#/record?only=taken-in");
+    expect(await screen.findByRole("button", { name: /Firm 2/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Larkspur Maps/ })).toBeNull();
+
+    // AC 6: Projects tab & opening "Print orders" opens Page and Close restores focus.
+    await userEvent.click(screen.getByRole("tab", { name: "Projects" }));
+    const projTable = await screen.findByRole("table", { name: "Projects" });
+    const printBtn = within(projTable).getByRole("button", { name: /Print orders/ });
+    expect(printBtn.closest("tr")!.textContent).toContain("Larkspur Maps, Northsea Hydro");
+    await userEvent.click(printBtn);
+    await userEvent.click(await screen.findByRole("button", { name: /cv\.txt/ }));
+    expect(await screen.findByText("Led Print orders at Larkspur Maps.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /^Close/ }));
+    expect(screen.queryByText("Led Print orders at Larkspur Maps.")).toBeNull();
+    expect(document.activeElement).toBe(await screen.findByRole("button", { name: /Print orders/ }));
+
+    // AC 7: Empty filter names the filter and offers Clear filter.
+    await userEvent.click(screen.getByRole("button", { name: "Only taken in automatically" }));
+    const emptyRegion = await screen.findByRole("region", { name: "Nothing matches this filter" });
+    expect(emptyRegion.textContent).toContain("Only taken in automatically");
+    await userEvent.click(within(emptyRegion).getByRole("button", { name: /Clear filter/i }));
+    expect(await screen.findByRole("table", { name: "Projects" })).toBeTruthy();
+
+    // AC 8: Technologies shows "and 1 more" and years of use without "since".
+    await userEvent.click(screen.getByRole("tab", { name: "Technologies" }));
+    const techTable = await screen.findByRole("table", { name: "Technologies" });
+    const sqlRow = within(techTable).getByRole("button", { name: /SQLite/ }).closest("tr")!;
+    expect(sqlRow.textContent).toContain("Larkspur Maps, Moorhen Press, Gullwing Ferries and 1 more");
+    expect(sqlRow.textContent).toContain("2012 to 2015, 2018 to 2023");
+    expect(sqlRow.textContent).not.toMatch(/\bsince\b/i);
   });
 
-  it("browses employers, and every other kind of fact, without a search (PANT-4042)", async () => {
+  it("shows error state with Try again when facts fail to load", async () => {
+    let fail = true;
+    fakeServer(opens({
+      "/api/facts": () => (fail ? { status: 500, body: { error: { code: "internal", message: "boom" } } } : page([fact(11, "Lead engineer", { kind: "role", employers: ["Larkspur Maps"], projects: 1, technologies: 2, sources: 1, state: "yes", confirmed: true, fresh: fresh(null) })])),
+    }));
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not be read");
+    expect(alert.textContent).toContain("Nothing was changed.");
+    fail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("table", { name: "Jobs" })).toBeTruthy();
+  });
+
+  it("browses Other and All facts tabs without a search (PANT-4042)", async () => {
     const shop = fact(21, "Bramble Frames", { kind: "employer", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) });
     const course = fact(22, "Frame building course", { kind: "education", proof: 0, proofMeans: "only mentioned", answer: "not proven yet", fresh: fresh(null) });
     const way = fact(23, "Lean shop floor", { kind: "methodology", proof: 2, proofMeans: "you said it", answer: "not proven yet", fresh: fresh(null) });
@@ -1211,8 +1335,8 @@ describe("the record's tables (PANT-4405)", () => {
       opens({
         "/api/facts": (url) => {
           const kind = url.searchParams.get("kind") ?? "";
-          if (kind === "employer") return page([shop]);
-          if (kind.includes(",")) return page([course, way]);
+          if (url.searchParams.get("group") === "jobs") return page([shop]);
+          if (kind.includes(",")) return page([course]);
           if (!url.searchParams.has("kind")) return page([shop, course, way]);
           return page(kind === "skill" ? SKILLS : []);
         },
@@ -1220,45 +1344,42 @@ describe("the record's tables (PANT-4405)", () => {
     );
     history.replaceState(null, "", `/${recordHref({})}`);
     render(<App />);
-    await skills();
-    await userEvent.click(screen.getByRole("button", { name: "Employers" }));
-    expect(names(await screen.findByRole("table", { name: "Employers" }))).toEqual(["Bramble Frames"]);
-    expect(location.hash).toBe("#/record?view=employers");
-    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    await screen.findByRole("table", { name: "Jobs" });
+    await userEvent.click(screen.getByRole("tab", { name: "Other" }));
     const other = await screen.findByRole("table", { name: "Other facts" });
-    expect(names(other)).toEqual(["Frame building course", "Lean shop floor"]);
+    expect(names(other)).toEqual(["Frame building course"]);
     expect(within(other).getByText("Education")).toBeTruthy();
-    expect(within(other).getByText("Way of working")).toBeTruthy();
-    // Other asks for every kind no tab of its own shows, in one list.
-    const asked = calls.filter((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("kind")?.includes(",")).map((c) => c.url.searchParams.get("kind")!.split(","));
+    const asked = calls.filter((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("kind")?.includes(",") && !c.url.searchParams.get("kind")!.includes("skill")).map((c) => c.url.searchParams.get("kind")!.split(","));
     expect(asked[0]).not.toContain("skill");
     expect(asked[0]).not.toContain("employer");
     expect(asked[0]).toContain("client");
     expect(asked[0]).not.toContain("certification");
-    // All facts is every kind at once: what Home's count of facts counts (PANT-4401).
-    await userEvent.click(screen.getByRole("button", { name: "All facts" }));
+    await userEvent.click(screen.getByRole("tab", { name: "All facts" }));
     const every = await screen.findByRole("table", { name: "All facts" });
     expect(names(every)).toEqual(["Bramble Frames", "Frame building course", "Lean shop floor"]);
     expect(location.hash).toBe("#/record?view=facts");
   });
 
-  it("says when nothing waits for a yes, and the filter can be turned off", async () => {
-    fakeServer(opens({ "/api/facts": page([SKILLS[0]]) }));
-    history.replaceState(null, "", `/${recordHref({ only: "not-yet" })}`);
+  it("says when a filter finds nothing, and Clear filter turns it off", async () => {
+    fakeServer(opens({
+      "/api/facts": (url) => page(url.searchParams.get("only") ? [] : [SKILLS[0]]),
+    }));
+    history.replaceState(null, "", `/${recordHref({ view: "technologies", only: "not-yet" })}`);
     render(<App />);
-    expect(await screen.findByText("Nothing here waits for your yes.")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Only not yet" }));
-    expect(names(await skills())).toEqual(["Wheel truing"]);
+    const emptyRegion = await screen.findByRole("region", { name: "Nothing matches this filter" });
+    expect(emptyRegion.textContent).toContain("Only not yet");
+    await userEvent.click(within(emptyRegion).getByRole("button", { name: /Clear filter/i }));
+    expect(names(await technologies())).toEqual(["Wheel truing"]);
   });
 
-  it("keeps the view and sort when an opened record closes", async () => {
+  it("keeps the view and sort when an opened source closes", async () => {
     fakeServer(opens());
-    history.replaceState(null, "", `/${recordHref({ sort: "-level" })}`);
+    history.replaceState(null, "", `/${recordHref({ view: "technologies", sort: "-level" })}`);
     render(<App />);
-    await userEvent.click(within(await skills()).getByRole("button", { name: "Wheel truing" }));
-    await screen.findByRole("complementary", { name: "Source" });
+    await userEvent.click(within(await technologies()).getByRole("button", { name: /Wheel truing/ }));
+    await screen.findByRole("button", { name: /jig-notes/ });
     await userEvent.keyboard("{Escape}");
-    expect(location.hash).toBe("#/record?sort=-level");
+    expect(location.hash).toBe("#/record?view=technologies&sort=-level");
   });
 });
 

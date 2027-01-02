@@ -1,21 +1,23 @@
-// Everything on file: skills, roles, employers, projects, every other kind of fact, evidence, recordings and what is held,
-// with search. Read only: nothing here changes the twin. Unknown is "not on file", never "no".
-import { useCallback, useEffect, useRef, useState } from "react";
+// Everything on file: Jobs, Projects, Technologies, Certificates, every other kind of fact,
+// evidence, recordings and what is held, with search and the opened page (Brief G, rt-82).
+// Read only: nothing here changes the twin. Unknown is "Not on file", never "no".
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page, type RecordingRow, type Status } from "../api.ts";
+import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
+import { getOpened, type Opened } from "../api/opened.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
-import { Mark } from "../parts/Marks.tsx";
+import { Mark, MarkKey, SureMark, YourYes } from "../parts/Marks.tsx";
+import { Page, type PageLoadState } from "../parts/Page.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
-import { Tabs } from "../parts/Tabs.tsx";
+import { type SureState } from "../parts/states.ts";
 import { day, heldSays } from "../parts/Turns.tsx";
 import { recordHref, recordingHref, type RecordState } from "../route.ts";
 
 const VIEWS = [
-  { id: "skills", label: "Skills" },
-  { id: "roles", label: "Roles" },
-  { id: "employers", label: "Employers" },
+  { id: "jobs", label: "Jobs" },
   { id: "projects", label: "Projects" },
+  { id: "technologies", label: "Technologies" },
   { id: "certificates", label: "Certificates" },
   { id: "other", label: "Other" },
   { id: "facts", label: "All facts" },
@@ -25,8 +27,15 @@ const VIEWS = [
 ] as const;
 type ViewId = (typeof VIEWS)[number]["id"];
 
-/** Every kind of fact the graph holds without a tab of its own: the Other tab browses them all (PANT-4042). */
-const OTHER_KINDS = ["client", "domain", "deployment", "outcome", "education", "coursework", "concept", "methodology", "milestone"] as const;
+const VIEW_ALIASES: Record<string, ViewId> = {
+  roles: "jobs",
+  employers: "jobs",
+  skills: "technologies",
+};
+
+/** Every kind of fact the graph holds without a tab of its own (concept & methodology now live in Technologies). */
+const OTHER_KINDS = ["client", "domain", "deployment", "outcome", "education", "coursework", "milestone"] as const;
+const TECH_KINDS = "skill,concept,methodology";
 const KIND_WORDS: Record<string, string> = { methodology: "Way of working", certification: "Certificate" };
 
 const KINDS = [
@@ -36,25 +45,219 @@ const KINDS = [
   { value: "recording", label: "Recordings" },
 ] as const;
 
+type OnlyFilter = "not-yet" | "taken-in" | "one-source";
+const ONLY_FILTERS: ReadonlyArray<{ id: OnlyFilter; label: string }> = [
+  { id: "not-yet", label: "Only not yet" },
+  { id: "taken-in", label: "Only taken in automatically" },
+  { id: "one-source", label: "One source so far" },
+];
+const ONLY_ORDER: readonly OnlyFilter[] = ["not-yet", "taken-in", "one-source"];
+
 type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status };
 type Searched = { q: string; found: Found } | { q: string; failed: true } | null;
 type OnOpen = (link: string, button: HTMLElement) => void;
+type OpenedEntry = { id: number; link: string; name: string; fact?: FactRow };
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const kindWords = (kind: string): string => KIND_WORDS[kind] ?? upper(kind);
-/** prove()'s proof, in the record's short words. */
 const PROOF_WORDS: Record<FactRow["proof"], string> = { 0: "Only mentioned", 1: "On a profile or in a document", 2: "You said it", 3: "Something to show" };
 
-/** Only the facts still without the owner's yes: the one filter, kept in the address. */
-const NOT_YET = "not-yet";
+const factIdOf = (link: string): number | null => {
+  const m = /^sosia:fact\/(\d+)$/.exec(link);
+  return m ? Number(m[1]) : null;
+};
 
-const viewOf = (asked: string | null | undefined): ViewId => VIEWS.find((item) => item.id === asked)?.id ?? "skills";
+const viewOf = (asked: string | null | undefined): ViewId => {
+  if (!asked) return "jobs";
+  if (Object.hasOwn(VIEW_ALIASES, asked)) return VIEW_ALIASES[asked]!;
+  return VIEWS.find((item) => item.id === asked)?.id ?? "jobs";
+};
 
-export function Record({ open: asked, view: askedView = null, sort: askedSort = null, only: askedOnly = null, onSessionEnded }: { open: string | null; onSessionEnded: () => void } & Partial<RecordState>) {
+function parseOnly(raw: string | null | undefined): OnlyFilter[] {
+  if (!raw) return [];
+  const parts = new Set(raw.split(",").map((s) => s.trim()));
+  return ONLY_ORDER.filter((id) => parts.has(id));
+}
+
+function formatOnly(filters: OnlyFilter[]): string | null {
+  const ordered = ONLY_ORDER.filter((id) => filters.includes(id));
+  return ordered.length ? ordered.join(",") : null;
+}
+
+const yearPart = (value: string | null | undefined): string => (value ? value.slice(0, 7) : "");
+
+function formatSpan(from: string | null | undefined, to: string | null | undefined, end?: FactRow["end"]): string {
+  const f = from ? yearPart(from) : null;
+  const isGoing = to === "going" || end === "ongoing";
+  const t = !isGoing && to ? yearPart(to) : null;
+  if (!f && !t && !isGoing) return "Not on file";
+  if (f && isGoing) return `${f}, still going`;
+  if (f && t) return f === t ? f : `${f} to ${t}`;
+  if (f) return `from ${f}, end not on file`;
+  if (isGoing) return "still going";
+  return `to ${t}`;
+}
+
+function formatTechYears(fact: FactRow): string {
+  if (fact.useSpans && fact.useSpans.length > 0) {
+    return fact.useSpans
+      .map((s) => formatSpan(s.from, s.to, s.to === "going" ? "ongoing" : undefined))
+      .join(", ");
+  }
+  return formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end);
+}
+
+function formatWhere(where: FactRow["where"]): string {
+  if (!where || where.names.length === 0) return "Not on file";
+  const head = where.names.join(", ");
+  return where.more > 0 ? `${head} and ${where.more} more` : head;
+}
+
+function formatForWhom(forWhom: FactRow["forWhom"], employers: string[]): string {
+  const list = forWhom ?? employers;
+  return list.length > 0 ? list.join(", ") : "Not on file";
+}
+
+function jobPrimary(fact: FactRow): { main: string; sub: string | null } {
+  if (fact.kind === "role" && fact.employers.length > 0) {
+    return { main: fact.employers.join(", "), sub: fact.name };
+  }
+  return { main: fact.name, sub: null };
+}
+
+function sureStateOf(fact: FactRow): SureState | null {
+  if (fact.withdrawn || fact.answer === "withdrawn") return null;
+  if (fact.confirmed || fact.state === "yes") return "yes";
+  if (fact.answer === "denied by the owner" || fact.state === "denied") return "youno";
+  if (fact.state === "taken_in" || (fact.takenIn && fact.state !== "gigradar")) return "auto";
+  if (fact.state === "held") return "held";
+  if (fact.state === "gigradar" || fact.saidByGigradar) return null;
+  return "waiting";
+}
+
+const yesTextOf = (fact: FactRow): string => {
+  if (fact.withdrawn || fact.answer === "withdrawn") return "Withdrawn";
+  if (fact.confirmed || fact.state === "yes") return "Yes";
+  if (fact.answer === "denied by the owner" || fact.state === "denied") return "Denied by you";
+  if (fact.state === "gigradar" || fact.saidByGigradar) return "GigRadar says you confirmed this";
+  if (fact.state === "taken_in" || fact.takenIn) return "Not yet Taken in";
+  return "Not yet";
+};
+
+function YourYesCell({ fact }: { fact: FactRow }) {
+  if (fact.withdrawn || fact.answer === "withdrawn") return <span className="rec-yes-cell soft">Withdrawn</span>;
+  if (fact.confirmed || fact.state === "yes") return <span className="rec-yes-cell"><SureMark state="yes" /></span>;
+  if (fact.answer === "denied by the owner" || fact.state === "denied") return <span className="rec-yes-cell">Denied by you</span>;
+  if (fact.state === "gigradar" || fact.saidByGigradar) return <span className="rec-yes-cell">GigRadar says you confirmed this</span>;
+  if (fact.state === "taken_in" || fact.takenIn) {
+    return (
+      <span className="rec-yes-cell">
+        <YourYes piece={{ state: "auto" }} />
+      </span>
+    );
+  }
+  return (
+    <span className="rec-yes-cell">
+      <SureMark state="waiting" />
+    </span>
+  );
+}
+
+const lastUsed = (fact: FactRow): string => {
+  if (fact.fresh.score === null) return "Not on file";
+  const when = fact.lastPracticedAt ?? fact.validTo ?? "";
+  return `${when}${fact.fresh.rusty ? ", rusty" : ""}`;
+};
+
+/** Skill metadata kept on the opened page once Level, Proof and Last used leave the Technologies table (rt-82). */
+function SkillMeta({ fact }: { fact: FactRow }) {
+  return (
+    <div className="rec-skill-meta">
+      <span>
+        Level: {fact.level ? upper(fact.level) : "Not set"}
+      </span>
+      {" · "}
+      <span>
+        Proof: {PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}
+        {fact.answer === "disputed" && (
+          <>
+            {" "}
+            <Mark tone="ask">Disputed</Mark>
+          </>
+        )}
+      </span>
+      {" · "}
+      <span>Last used: {lastUsed(fact)}</span>
+      {fact.certificates && fact.certificates.length > 0 && (
+        <ul className="rec-skill-certs">
+          {fact.certificates.map((c) => (
+            <li key={c.link}>
+              {c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} ·{" "}
+              {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Tracks layout mode so exactly one Page renders at a time: split (>=1280 & >50rem), inline (1100-1279 & >50rem), or blocks (<1100 or <=50rem). */
+function useRecordLayout(rootRef: React.RefObject<HTMLDivElement | null>, ready: boolean): "split" | "inline" | "blocks" {
+  const measure = useCallback((): "split" | "inline" | "blocks" => {
+    if (typeof window === "undefined") return "split";
+    const measured = rootRef.current?.clientWidth ?? 0;
+    // Without a layout engine (e.g. happy-dom unit tests), clientWidth is 0; default to desktop split/table.
+    if (measured === 0) return "split";
+    const vw = window.innerWidth;
+    const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    if (vw < 1100 || measured <= 50 * rootFont) return "blocks";
+    if (vw >= 1280) return "split";
+    return "inline";
+  }, [rootRef]);
+
+  const [mode, setMode] = useState<"split" | "inline" | "blocks">(() => measure());
+
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const update = () => setMode(measure());
+    update();
+    window.addEventListener("resize", update);
+    const ro = typeof ResizeObserver !== "undefined" && rootRef.current ? new ResizeObserver(update) : null;
+    if (ro && rootRef.current) ro.observe(rootRef.current);
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(update) : null;
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+    return () => {
+      window.removeEventListener("resize", update);
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, [measure, rootRef, ready]);
+
+  return mode;
+}
+
+export function Record({
+  open: asked,
+  view: askedView = null,
+  sort: askedSort = null,
+  only: askedOnly = null,
+  onSessionEnded,
+}: { open: string | null; onSessionEnded: () => void } & Partial<RecordState>) {
   const [twin, setTwin] = useState<Twin>({ state: "loading" });
-  // The view, sort and filter follow the address, and a change goes into it: into the address, not the history.
   const [shown, setShown] = useState<RecordState>({ view: askedView, sort: askedSort, only: askedOnly });
   useEffect(() => setShown({ view: askedView, sort: askedSort, only: askedOnly }), [askedView, askedSort, askedOnly]);
+
+  // Redirect legacy view aliases (view=roles, view=employers -> view=jobs; view=skills -> view=technologies) in place.
+  useEffect(() => {
+    if (askedView && Object.hasOwn(VIEW_ALIASES, askedView)) {
+      const canonical = VIEW_ALIASES[askedView]!;
+      const next: RecordState = { view: canonical, sort: askedSort, only: askedOnly };
+      setShown(next);
+      history.replaceState(null, "", recordHref(next));
+    }
+  }, [askedView, askedSort, askedOnly]);
+
   const show = (next: RecordState) => {
     setShown(next);
     history.replaceState(null, "", recordHref(next));
@@ -63,13 +266,16 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
   const { sort, only } = shown;
   const view = viewOf(shown.view);
   const sorted = sortOf(sort);
-  const notYet = only === NOT_YET;
-  const [open, setOpen] = useState<string | null>(asked);
+  const onlyFilters = useMemo(() => parseOnly(only), [only]);
+  const [openSource, setOpenSource] = useState<string | null>(asked);
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState<{ q: string; kind: string | undefined } | null>(null);
   const [searched, setSearched] = useState<Searched>(null);
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const layout = useRecordLayout(rootRef, twin.state === "ready");
 
   const failed = useCallback(
     (error: unknown, fallback: () => void) => {
@@ -82,7 +288,7 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
   useEffect(() => {
     let live = true;
     getStatus()
-      .then(({ twin }) => live && setTwin(twin ? { state: "ready", twin } : { state: "none" }))
+      .then(({ twin: t }) => live && setTwin(t ? { state: "ready", twin: t } : { state: "none" }))
       .catch((error: unknown) => {
         if (!live) return;
         if (error instanceof ApiError && error.code === "newer_format") return setTwin({ state: "newer" });
@@ -96,17 +302,19 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
 
   useEffect(() => {
     opener.current = null;
-    setOpen(asked);
+    setOpenSource(asked);
   }, [asked]);
 
-  const onOpen: OnOpen = useCallback((link, button) => {
+  const onOpenSource: OnOpen = useCallback((link, button) => {
     opener.current = button;
-    setOpen(link);
+    setOpenSource(link);
   }, []);
 
-  const close = useCallback(() => {
-    setOpen(null);
-    if (location.hash.startsWith("#/record?")) history.replaceState(null, "", recordHref(shown));
+  const closeSource = useCallback(() => {
+    setOpenSource(null);
+    if (location.hash.startsWith("#/record?") && location.hash.includes("open=")) {
+      history.replaceState(null, "", recordHref(shown));
+    }
     (opener.current?.isConnected ? opener.current : heading.current)?.focus();
   }, [shown]);
 
@@ -123,7 +331,6 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
     setRevision((value) => value + 1);
   };
 
-  // Re-run the submitted search, even if the owner has since edited the form.
   useEffect(() => {
     if (!query) return;
     let live = true;
@@ -137,6 +344,28 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
       live = false;
     };
   }, [query, revision, failed]);
+
+  const onTabKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = VIEWS.length;
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") nextIdx = (index + 1) % count;
+    else if (e.key === "ArrowLeft") nextIdx = (index - 1 + count) % count;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = count - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const nextView = VIEWS[nextIdx]!.id;
+    show({ view: nextView === "jobs" ? null : nextView, sort: null, only: null });
+    tabRefs.current[nextIdx]?.focus();
+  };
+
+  const toggleFilter = (id: OnlyFilter) => {
+    const has = onlyFilters.includes(id);
+    const next = has ? onlyFilters.filter((x) => x !== id) : [...onlyFilters, id];
+    show({ ...shown, only: formatOnly(next) });
+  };
+
+  const clearFilters = () => show({ ...shown, only: null });
 
   const mirror = twin.state === "ready" && twin.twin.mode === "mirror";
   return (
@@ -153,8 +382,15 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
         </p>
       )}
       {twin.state === "ready" && (
-        <div className="record mo-appear">
-          {mirror && <State kind="mirror" />}
+        <div ref={rootRef} className="record rec-root mo-appear">
+          {mirror && (
+            <div className="rec-copy" role="note" aria-label="Copy of GigRadar">
+              This twin is a copy of what GigRadar holds. You can read everything here; to answer or change it, make the twin your own.{" "}
+              <a className="lk" href="#/settings">
+                Make it my own
+              </a>
+            </div>
+          )}
           <form
             className="find"
             role="search"
@@ -185,26 +421,55 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
             </div>
           </form>
           {query ? (
-            searched ? <Results searched={searched} onOpen={onOpen} onClear={() => setQuery(null)} /> : <p role="status">Searching…</p>
+            searched ? <Results searched={searched} onOpen={onOpenSource} onClear={() => setQuery(null)} /> : <p role="status">Searching…</p>
           ) : (
             <>
-              <Tabs label="Show" tabs={VIEWS} on={view} onPick={(id) => show({ view: id === "skills" ? null : id, sort: null, only: null })} />
-              <View
-                key={`${view}-${revision}`}
-                view={view}
-                sorted={sorted}
-                notYet={notYet}
-                onSort={(next) => show({ ...shown, sort: next })}
-                onNotYet={(on) => show({ ...shown, only: on ? NOT_YET : null })}
-                onOpen={onOpen}
-                failed={failed}
-              />
+              <div className="rec-tabs" role="tablist" aria-label="Show">
+                {VIEWS.map((tab, idx) => {
+                  const selected = tab.id === view;
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => { tabRefs.current[idx] = el; }}
+                      id={`rec-tab-${tab.id}`}
+                      type="button"
+                      role="tab"
+                      className="rec-tab mo-press"
+                      aria-selected={selected}
+                      aria-controls={`rec-panel-${tab.id}`}
+                      tabIndex={selected ? 0 : -1}
+                      onKeyDown={(e) => onTabKeyDown(e, idx)}
+                      onClick={() => show({ view: tab.id === "jobs" ? null : tab.id, sort: null, only: null })}
+                    >
+                      <span className="w" data-w={tab.label}>
+                        {tab.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div id={`rec-panel-${view}`} role="tabpanel" aria-labelledby={`rec-tab-${view}`}>
+                <View
+                  key={`${view}-${revision}`}
+                  view={view}
+                  sorted={sorted}
+                  only={onlyFilters}
+                  mirror={mirror}
+                  layout={layout}
+                  sourceOpen={openSource !== null}
+                  onSort={(next) => show({ ...shown, sort: next })}
+                  onToggleOnly={toggleFilter}
+                  onClearOnly={clearFilters}
+                  onOpenSource={onOpenSource}
+                  failed={failed}
+                />
+              </div>
             </>
           )}
-          <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
+          <p className="soft footnote rec-foot">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
-      {open && <SourcePanel link={open} onForgotten={refresh} onChanged={refresh} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {openSource && <SourcePanel link={openSource} onForgotten={refresh} onChanged={refresh} mirror={mirror} onClose={closeSource} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
@@ -217,17 +482,18 @@ function Results({ searched, onOpen, onClear }: { searched: NonNullable<Searched
   );
   if ("failed" in searched)
     return (
-      <>
-        <p role="alert">Sosia could not search just now. Nothing was changed.</p>
+      <div className="rec-err" role="alert">
+        <div className="rec-err-head">Could not search</div>
+        <p>Sosia could not search just now. Nothing was changed.</p>
         {clear}
-      </>
+      </div>
     );
   const { hits, meaning } = searched.found;
   if (hits.length === 0)
     return (
       <>
         <State kind="nothing_found" what={searched.q} />
-        {clear}
+        <div className="rec-acts">{clear}</div>
       </>
     );
   return (
@@ -250,7 +516,7 @@ function Results({ searched, onOpen, onClear }: { searched: NonNullable<Searched
           </li>
         ))}
       </ul>
-      {clear}
+      <div className="rec-acts">{clear}</div>
     </section>
   );
 }
@@ -258,16 +524,18 @@ function Results({ searched, onOpen, onClear }: { searched: NonNullable<Searched
 type Rows<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; items: T[]; next: string | null };
 type Failed = (error: unknown, fallback: () => void) => void;
 
-/** One page after another of a list route. With `all`, every page, so a sort or a filter covers the whole list. */
+/** One page of 50 after another (rt-82). With `all`, every page, so a client sort covers the whole list. */
 function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed, all = false) {
   const [rows, setRows] = useState<Rows<T>>({ state: "loading" });
+  const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify(params);
   const load = useCallback(
     (after?: string) => {
       let live = true;
+      if (!after) setRows({ state: "loading" });
       const gathered: T[] = [];
       const step = (cursor?: string): void => {
-        get<Page<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 100, after: cursor })
+        get<PageData<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 50, after: cursor })
           .then((page) => {
             if (!live) return;
             gathered.push(...page.items);
@@ -283,57 +551,89 @@ function usePages<T>(route: string, params: Record<string, string | number | und
     },
     [route, key, failed, all],
   );
-  useEffect(() => load(), [load]);
-  return { rows, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
+  useEffect(() => load(), [load, attempt]);
+  const retry = useCallback(() => setAttempt((v) => v + 1), []);
+  return { rows, retry, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
 }
 
 type Sorted = { key: SortKey; up: boolean } | null;
-type Tools = { sorted: Sorted; notYet: boolean; onSort: (sort: string | null) => void; onNotYet: (on: boolean) => void };
+type Tools = {
+  sorted: Sorted;
+  only: OnlyFilter[];
+  mirror: boolean;
+  layout: "split" | "inline" | "blocks";
+  sourceOpen: boolean;
+  onSort: (sort: string | null) => void;
+  onToggleOnly: (id: OnlyFilter) => void;
+  onClearOnly: () => void;
+};
 
-function View({ view, onOpen, failed, ...tools }: { view: ViewId; onOpen: OnOpen; failed: Failed } & Tools) {
-  if (view === "skills") return <Skills onOpen={onOpen} failed={failed} {...tools} />;
-  if (view === "roles") return <Facts kind="role" label="Roles" onOpen={onOpen} failed={failed} {...tools} />;
-  if (view === "employers") return <Facts kind="employer" label="Employers" onOpen={onOpen} failed={failed} {...tools} />;
-  if (view === "projects") return <Facts kind="project" label="Projects" onOpen={onOpen} failed={failed} {...tools} />;
-  if (view === "certificates") return <Facts kind="certification" label="Certificates" onOpen={onOpen} failed={failed} {...tools} />;
-  if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
-  // Every fact of every kind: what Home's count of facts counts, so its tile opens here (PANT-4401).
-  if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
-  if (view === "evidence") return <Evidence held={false} onOpen={onOpen} failed={failed} />;
+function View({ view, onOpenSource, failed, ...tools }: { view: ViewId; onOpenSource: OnOpen; failed: Failed } & Tools) {
+  if (view === "jobs") return <CareerTab tab="jobs" onOpenSource={onOpenSource} failed={failed} {...tools} />;
+  if (view === "projects") return <CareerTab tab="projects" onOpenSource={onOpenSource} failed={failed} {...tools} />;
+  if (view === "technologies") return <CareerTab tab="technologies" onOpenSource={onOpenSource} failed={failed} {...tools} />;
+  if (view === "certificates") return <Facts kind="certification" label="Certificates" onOpen={onOpenSource} failed={failed} {...tools} />;
+  if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
+  if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
+  if (view === "evidence") return <Evidence held={false} onOpen={onOpenSource} failed={failed} />;
   if (view === "recordings") return <Recordings held={undefined} failed={failed} />;
   return (
     <>
       <Recordings held failed={failed} />
-      <Evidence held onOpen={onOpen} failed={failed} />
+      <Evidence held onOpen={onOpenSource} failed={failed} />
     </>
   );
 }
 
-function Loading<T>({ rows, more, children }: { rows: Rows<T>; more: (() => void) | null; children: (items: T[]) => React.ReactNode }) {
+function ErrorBox({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="rec-err mo-appear" role="alert">
+      <div className="rec-err-head">Could not be read</div>
+      <p>Sosia could not read this just now. Nothing was changed.</p>
+      <button type="button" className="btn mo-press" onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
+function Loading<T>({
+  rows,
+  more,
+  retry,
+  onMore,
+  children,
+}: {
+  rows: Rows<T>;
+  more: (() => void) | null;
+  retry: () => void;
+  onMore?: () => void;
+  children: (items: T[]) => React.ReactNode;
+}) {
   if (rows.state === "loading") return <p role="status">Opening…</p>;
-  if (rows.state === "failed") return <p role="alert">Sosia could not read this just now. Nothing was changed.</p>;
+  if (rows.state === "failed") return <ErrorBox onRetry={retry} />;
   return (
     <>
       {children(rows.items)}
       {more && (
-        <button type="button" className="btn mo-press" onClick={more}>
-          Show more
-        </button>
+        <div className="rec-more-bar">
+          <button
+            type="button"
+            className="btn mo-press"
+            onClick={() => {
+              onMore?.();
+              more();
+            }}
+          >
+            Show more
+          </button>
+        </div>
       )}
     </>
   );
 }
 
-const yesOf = (fact: FactRow): string =>
-  fact.withdrawn || fact.answer === "withdrawn" ? "Withdrawn" : fact.confirmed ? "Yes" : fact.answer === "denied by the owner" ? "Denied by you" : fact.saidByGigradar ? "GigRadar says you confirmed this" : "Not yet";
-
-const lastUsed = (fact: FactRow): string => {
-  if (fact.fresh.score === null) return "Not on file";
-  const when = fact.lastPracticedAt ?? fact.validTo ?? "";
-  return `${when}${fact.fresh.rusty ? ", rusty" : ""}`;
-};
-
-/** The proof, and beside it the word when sources disagree: prove() then answers "disputed", whatever the proof. */
+/** The Proof cell, kept for Certificates, Other and All facts. */
 const ProofCell = ({ fact }: { fact: FactRow }) => (
   <td data-label="Proof">
     {PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}
@@ -343,12 +643,14 @@ const ProofCell = ({ fact }: { fact: FactRow }) => (
         <Mark tone="ask">Disputed</Mark>
       </>
     )}
-    {/* Only where there is one: a column of "None on file" would say nothing. */}
-    {fact.certificates?.map((c) => <p key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</p>)}
+    {fact.certificates?.map((c) => (
+      <p key={c.link}>
+        {c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}
+      </p>
+    ))}
   </td>
 );
 
-/** The kinds that may be work, outside work or both. */
 const LIVED = new Set(["skill", "concept", "methodology", "project"]);
 
 const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
@@ -356,32 +658,45 @@ const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
     <button type="button" className="cell-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
       {fact.name}
     </button>
-    {LIVED.has(fact.kind) && fact.lifeWords && <p className="soft">{fact.lifeWords}{fact.years != null ? ` ${fact.years} ${fact.years === 1 ? "year" : "years"}.` : ""}{fact.practiceWords ? ` ${fact.practiceWords}` : ""}</p>}
+    {LIVED.has(fact.kind) && fact.lifeWords && (
+      <p className="soft">
+        {fact.lifeWords}
+        {fact.years != null ? ` ${fact.years} ${fact.years === 1 ? "year" : "years"}.` : ""}
+        {fact.practiceWords ? ` ${fact.practiceWords}` : ""}
+      </p>
+    )}
   </th>
 );
 
 const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "expert"];
-const YES_ORDER: Record<string, number> = { Withdrawn: 0, "Denied by you": 1, "Not yet": 2, "GigRadar says you confirmed this": 2, Yes: 3 };
+const YES_ORDER: Record<string, number> = {
+  Withdrawn: 0,
+  "Denied by you": 1,
+  "Not yet": 2,
+  "Not yet Taken in": 2,
+  "GigRadar says you confirmed this": 2,
+  Yes: 3,
+};
+
 /** What a column sorts by. Null is not on file: it goes last whichever way the sort runs, never counted as least. */
 const SORTS = {
   level: (fact: FactRow) => (fact.level ? LEVEL_ORDER.indexOf(fact.level as Level) : null),
   proof: (fact: FactRow) => fact.proof,
   used: (fact: FactRow) => (fact.fresh.score === null ? null : (fact.lastPracticedAt ?? fact.validTo ?? null)),
-  yes: (fact: FactRow) => YES_ORDER[yesOf(fact)] ?? null,
+  sources: (fact: FactRow) => fact.sources ?? null,
+  yes: (fact: FactRow) => YES_ORDER[yesTextOf(fact)] ?? null,
 } satisfies Record<string, (fact: FactRow) => number | string | null>;
 type SortKey = keyof typeof SORTS;
 
-/** "level" runs up, "-level" runs down. Anything else is no sort. */
 function sortOf(sort: string | null): Sorted {
   const key = sort?.replace(/^-/, "");
   return key && Object.hasOwn(SORTS, key) ? { key: key as SortKey, up: !sort!.startsWith("-") } : null;
 }
 
-function arrange(items: FactRow[], sorted: Sorted, notYet: boolean): FactRow[] {
-  const shown = notYet ? items.filter((fact) => !fact.confirmed && !fact.withdrawn && fact.answer !== "withdrawn" && fact.answer !== "denied by the owner") : items;
-  if (!sorted) return [...shown].sort((a, b) => a.name.localeCompare(b.name));
+function arrange(items: FactRow[], sorted: Sorted): FactRow[] {
+  if (!sorted) return items;
   const by = SORTS[sorted.key];
-  return [...shown].sort((a, b) => {
+  return [...items].sort((a, b) => {
     const x = by(a);
     const y = by(b);
     if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
@@ -390,11 +705,10 @@ function arrange(items: FactRow[], sorted: Sorted, notYet: boolean): FactRow[] {
   });
 }
 
-/** A column head that sorts. The first press puts the most first; the next turns it round. */
-function SortHead({ id, label, sorted, onSort }: { id: SortKey; label: string } & Pick<Tools, "sorted" | "onSort">) {
+function SortHead({ id, label, sorted, onSort, className }: { id: SortKey; label: string; className?: string } & Pick<Tools, "sorted" | "onSort">) {
   const here = sorted?.key === id ? sorted : null;
   return (
-    <th scope="col" aria-sort={here ? (here.up ? "ascending" : "descending") : undefined}>
+    <th scope="col" className={className} aria-sort={here ? (here.up ? "ascending" : "descending") : undefined}>
       <button type="button" className="sort-button mo-press" onClick={() => onSort(here && !here.up ? id : `-${id}`)}>
         {label}
         {here && <span aria-hidden="true">{here.up ? " ↑" : " ↓"}</span>}
@@ -403,123 +717,657 @@ function SortHead({ id, label, sorted, onSort }: { id: SortKey; label: string } 
   );
 }
 
-const NotYet = ({ notYet, onNotYet }: Pick<Tools, "notYet" | "onNotYet">) => (
-  <div className="table-tools">
-    <button type="button" className="tab mo-press" aria-pressed={notYet} onClick={() => onNotYet(!notYet)}>
-      Only not yet
-    </button>
-  </div>
-);
-
-/** The facts of one kind, or of every kind, every page of them once a sort or the filter is on. */
-function useFacts(kind: string | undefined, { sorted, notYet }: Pick<Tools, "sorted" | "notYet">, failed: Failed) {
-  const { rows, more } = usePages<FactRow>("/api/facts", { kind }, failed, sorted !== null || notYet);
-  return { rows, more, arranged: (items: FactRow[]) => arrange(items, sorted, notYet) };
-}
-
-const noneWaits = <p>Nothing here waits for your yes.</p>;
-
-function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed } & Tools) {
-  const { rows, more, arranged } = useFacts("skill", tools, failed);
+/** Extended filter bar (keeps NotYet name, adds Only taken in automatically & One source so far, plus optional extra control). */
+function NotYet({
+  label,
+  only,
+  onToggleOnly,
+  onClearOnly,
+  extra,
+}: { label: string; extra?: React.ReactNode } & Pick<Tools, "only" | "onToggleOnly" | "onClearOnly">) {
   return (
-    <Loading rows={rows} more={more}>
-      {(items) =>
-        items.length === 0 ? (
-          <p>No skill is on file yet. That does not mean there are none.</p>
-        ) : (
-          <>
-            <NotYet {...tools} />
-            {arranged(items).length === 0 ? (
-              noneWaits
-            ) : (
-              <div className="table-wrap">
-                <table className="table" aria-label="Skills">
-                  <thead>
-                    <tr>
-                      <th scope="col">Skill</th>
-                      <SortHead id="level" label="Level" {...tools} />
-                      <SortHead id="proof" label="Proof" {...tools} />
-                      <SortHead id="used" label="Last used" {...tools} />
-                      <SortHead id="yes" label="Your yes" {...tools} />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {arranged(items).map((fact) => (
-                      <tr key={fact.link}>
-                        <NameCell fact={fact} onOpen={onOpen} />
-                        <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
-                        <ProofCell fact={fact} />
-                        <td data-label="Last used">{lastUsed(fact)}</td>
-                        <td data-label="Your yes">{yesOf(fact)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )
-      }
-    </Loading>
+    <div className="rec-filters" role="group" aria-label={`Filter ${label}`}>
+      <span className="rec-filter-lab" aria-hidden="true">Filter</span>
+      {ONLY_FILTERS.map((f) => (
+        <button
+          key={f.id}
+          type="button"
+          className="rec-filter mo-press"
+          aria-pressed={only.includes(f.id)}
+          onClick={() => onToggleOnly(f.id)}
+        >
+          {f.label}
+        </button>
+      ))}
+      {only.length > 0 && (
+        <button type="button" className="btn-link rec-clear" onClick={onClearOnly}>
+          {only.length > 1 ? "Clear filters" : "Clear filter"}
+        </button>
+      )}
+      {extra}
+    </div>
   );
 }
 
-const span = (fact: FactRow): string => fact.kind === "certification" ? `Earned ${fact.validFrom ?? "date not on file"}; expiry ${fact.validTo ?? "not on file"}` : (fact.validFrom || fact.validTo || fact.end === "ongoing" ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? (fact.end === "ongoing" ? "still going" : "end not on file")}` : "Not on file");
-
-function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
-  const { rows, more, arranged } = useFacts(kind, tools, failed);
+function EmptyTab({ noun, mirror }: { noun: string; mirror: boolean }) {
   return (
-    <Loading rows={rows} more={more}>
-      {(items) =>
-        items.length === 0 ? (
-          <p>Nothing of this kind is on file yet. That does not mean there is none.</p>
-        ) : (
-          <>
-            <NotYet {...tools} />
-            {arranged(items).length === 0 ? (
-              noneWaits
-            ) : (
-              <div className="table-wrap">
-                <table className="table" aria-label={label}>
-                  <thead>
-                    <tr>
-                      <th scope="col">Name</th>
-                      {showKind && <th scope="col">Kind</th>}
-                      {kind === "certification" && <><th scope="col">Giver</th><th scope="col">Number</th></>}
-                      <th scope="col">When</th>
-                      <SortHead id="proof" label="Proof" {...tools} />
-                      <SortHead id="yes" label="Your yes" {...tools} />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {arranged(items).map((fact) => (
-                      <tr key={fact.link}>
-                        <NameCell fact={fact} onOpen={onOpen} />
-                        {showKind && <td data-label="Kind">{kindWords(fact.kind)}</td>}
-                        {kind === "certification" && <><td data-label="Giver">{fact.certificate?.issuer ?? "Not on file"}</td><td data-label="Number">{fact.certificate?.credentialId ?? "Not on file"}</td></>}
-                        <td data-label="When">{span(fact)}</td>
-                        <ProofCell fact={fact} />
-                        <td data-label="Your yes">{yesOf(fact)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+    <section className="rec-state" aria-label={`No ${noun}`}>
+      <h2>No {noun} on file yet</h2>
+      <p>No {noun} on file yet. That does not mean there were none.</p>
+      {!mirror && (
+        <div className="rec-acts">
+          <a className="btn mo-press" href="#/add">
+            Add a paper
+          </a>
+          <a className="btn-link" href="#/talk">
+            Tell your twin about it
+          </a>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EmptyFilter({ noun, only, onClear }: { noun: string; only: OnlyFilter[]; onClear: () => void }) {
+  const names = ONLY_FILTERS.filter((f) => only.includes(f.id)).map((f) => `“${f.label}”`);
+  const joined = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "";
+  return (
+    <section className="rec-state" aria-label="Nothing matches this filter">
+      <h2>Nothing matches {joined}</h2>
+      <p>
+        No {noun} match {joined}.
+      </p>
+      <div className="rec-acts">
+        <button type="button" className="btn mo-press" onClick={onClear}>
+          {only.length > 1 ? "Clear filters" : "Clear filter"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+type CareerTabKind = "jobs" | "projects" | "technologies";
+
+const CAREER_META: Record<CareerTabKind, { title: string; noun: string; params: Record<string, string | undefined>; colCount: number }> = {
+  jobs: { title: "Jobs", noun: "jobs", params: { group: "jobs" }, colCount: 6 },
+  projects: { title: "Projects", noun: "projects", params: { kind: "project" }, colCount: 6 },
+  technologies: { title: "Technologies", noun: "technologies", params: { kind: TECH_KINDS }, colCount: 5 },
+};
+
+function CareerTab({
+  tab,
+  onOpenSource,
+  failed,
+  sorted,
+  only,
+  mirror,
+  layout,
+  sourceOpen,
+  onSort,
+  onToggleOnly,
+  onClearOnly,
+}: { tab: CareerTabKind; onOpenSource: OnOpen; failed: Failed } & Tools) {
+  const meta = CAREER_META[tab];
+  const onlyParam = formatOnly(only) ?? undefined;
+  const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}) }), [meta.params, onlyParam]);
+  const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+
+  // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
+  const focusIndexRef = useRef<number | null>(null);
+  const wideBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const blockBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  // Opened page stack for GET /api/opened/<id> (Brief E / Page.tsx).
+  const [stack, setStack] = useState<OpenedEntry[]>([]);
+  const [openedData, setOpenedData] = useState<Opened | null>(null);
+  const [openedState, setOpenedState] = useState<PageLoadState>("ready");
+  const [openedAttempt, setOpenedAttempt] = useState(0);
+  const [focusBackLink, setFocusBackLink] = useState<string | null>(null);
+  const openedOpenerLink = useRef<string | null>(null);
+  const openedOpenerEl = useRef<HTMLElement | null>(null);
+
+  const currentOpen = stack.length > 0 ? stack[stack.length - 1]! : null;
+  const rootOpen = stack.length > 0 ? stack[0]! : null;
+
+  // Reset opened page when filters change and root item is no longer listed.
+  useEffect(() => {
+    if (rows.state === "ready" && rootOpen && !rows.items.some((r) => r.link === rootOpen.link)) {
+      setStack([]);
+    }
+  }, [rows, rootOpen]);
+
+  // Fetch /api/opened/<id> whenever top of stack changes.
+  useEffect(() => {
+    if (!currentOpen) {
+      setOpenedData(null);
+      return;
+    }
+    let live = true;
+    setOpenedState("opening");
+    getOpened(currentOpen.id)
+      .then((data) => {
+        if (!live) return;
+        setOpenedData(data);
+        setOpenedState("ready");
+        if (!currentOpen.name && data.fact.name) {
+          setStack((prev) =>
+            prev.map((entry, idx) => (idx === prev.length - 1 && entry.id === currentOpen.id ? { ...entry, name: data.fact.name } : entry)),
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (!live) return;
+        failed(error, () => setOpenedState("failed"));
+      });
+    return () => {
+      live = false;
+    };
+  }, [currentOpen, openedAttempt, failed]);
+
+  const items = useMemo(() => {
+    if (rows.state !== "ready") return [];
+    if (sorted) return arrange(rows.items, sorted);
+    if (tab !== "jobs" && !more) return [...rows.items].sort((a, b) => a.name.localeCompare(b.name));
+    return rows.items;
+  }, [rows, sorted, tab, more]);
+
+  // After Show more appends rows, focus the first newly revealed row button.
+  useLayoutEffect(() => {
+    const idx = focusIndexRef.current;
+    if (idx === null || rows.state !== "ready" || items.length <= idx) return;
+    focusIndexRef.current = null;
+    const target = items[idx]!;
+    const btn = layout === "blocks" ? blockBtnRefs.current.get(target.link) : wideBtnRefs.current.get(target.link);
+    btn?.focus();
+  }, [items, rows.state, layout]);
+
+  const openRow = useCallback((fact: FactRow, el: HTMLElement) => {
+    const id = factIdOf(fact.link);
+    if (id === null) return;
+    openedOpenerLink.current = fact.link;
+    openedOpenerEl.current = el;
+    setFocusBackLink(null);
+    setStack([{ id, link: fact.link, name: fact.name, fact }]);
+  }, []);
+
+  const followLink = useCallback(
+    (link: string) => {
+      const id = factIdOf(link);
+      if (id === null) return;
+      const found = items.find((r) => r.link === link);
+      setFocusBackLink(null);
+      setStack((prev) => [...prev, { id, link, name: found?.name ?? "", fact: found }]);
+    },
+    [items],
+  );
+
+  const goBack = useCallback(() => {
+    setStack((prev) => {
+      if (prev.length <= 1) return prev;
+      const popped = prev[prev.length - 1]!;
+      setFocusBackLink(popped.link);
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const closePage = useCallback(() => {
+    const returnLink = openedOpenerLink.current;
+    const returnEl = openedOpenerEl.current;
+    setStack([]);
+    setOpenedData(null);
+    setFocusBackLink(null);
+    requestAnimationFrame(() => {
+      const byLink = returnLink ? (layout === "blocks" ? blockBtnRefs.current.get(returnLink) : wideBtnRefs.current.get(returnLink)) : null;
+      if (byLink && byLink.isConnected) byLink.focus();
+      else if (returnEl && returnEl.isConnected) returnEl.focus();
+    });
+  }, [layout]);
+
+  // Escape closes one layer when SourcePanel is not on top (Page handles its own open quote first).
+  useEffect(() => {
+    if (!currentOpen || sourceOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      if (stack.length > 1) goBack();
+      else closePage();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [currentOpen, sourceOpen, stack.length, goBack, closePage]);
+
+  const markStates = useMemo(() => {
+    const seen: SureState[] = [];
+    for (const item of items) {
+      const st = sureStateOf(item);
+      if (st && st !== "yes" && !seen.includes(st)) seen.push(st);
+    }
+    return seen;
+  }, [items]);
+
+  const renderPage = () => {
+    if (!currentOpen) return null;
+    const matchedFact = currentOpen.fact ?? items.find((r) => r.link === currentOpen.link);
+    const isSkill = matchedFact && (matchedFact.kind === "skill" || matchedFact.kind === "concept" || matchedFact.kind === "methodology");
+    const prevEntry = stack.length > 1 ? stack[stack.length - 2] : null;
+    return (
+      <Page
+        opened={openedData}
+        state={openedState}
+        headTitle={currentOpen.name}
+        subtitle={isSkill ? <SkillMeta fact={matchedFact} /> : undefined}
+        onOpen={(link) => followLink(link)}
+        onBack={prevEntry ? goBack : null}
+        backLabel={prevEntry ? `Back to ${prevEntry.name || "previous"}` : undefined}
+        onClose={closePage}
+        onRetry={() => setOpenedAttempt((v) => v + 1)}
+        onOpenSource={onOpenSource}
+        canAnswer={!mirror}
+        mirror={false}
+        focusLink={focusBackLink}
+      />
+    );
+  };
+
+  const levelSortBtn =
+    tab === "technologies" ? (
+      <button
+        type="button"
+        className="rec-filter mo-press"
+        aria-pressed={sorted?.key === "level"}
+        onClick={() => onSort(sorted?.key === "level" && !sorted.up ? "level" : "-level")}
+      >
+        Sort by level{sorted?.key === "level" ? (sorted.up ? " ↑" : " ↓") : ""}
+      </button>
+    ) : undefined;
+
+  const setWideBtn = (link: string, el: HTMLButtonElement | null) => {
+    if (el) wideBtnRefs.current.set(link, el);
+    else wideBtnRefs.current.delete(link);
+  };
+  const setBlockBtn = (link: string, el: HTMLButtonElement | null) => {
+    if (el) blockBtnRefs.current.set(link, el);
+    else blockBtnRefs.current.delete(link);
+  };
+
+  const renderRowCells = (fact: FactRow) => {
+    const isOpen = rootOpen?.link === fact.link;
+    if (tab === "jobs") {
+      const { main, sub } = jobPrimary(fact);
+      const years = formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end);
+      const projCount = fact.projects ?? 0;
+      const techCount = fact.technologies ?? 0;
+      return (
+        <>
+          <th scope="row">
+            <button
+              ref={(el) => setWideBtn(fact.link, el)}
+              type="button"
+              className="rec-row-btn mo-press"
+              aria-expanded={isOpen}
+              onClick={(e) => openRow(fact, e.currentTarget)}
+            >
+              <span className="rec-row-name">{main}</span>
+              {sub && <span className="rec-row-sub">{sub}</span>}
+              <span className="rec-fold">
+                {techCount} {techCount === 1 ? "technology" : "technologies"}
+              </span>
+            </button>
+          </th>
+          <td data-label="Years">{years}</td>
+          <td className="num" data-label="Projects">{projCount}</td>
+          <td className="num col-fold-1" data-label="Technologies">{techCount}</td>
+          <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
+          <td data-label="Your yes"><YourYesCell fact={fact} /></td>
+        </>
+      );
+    }
+    if (tab === "projects") {
+      const whom = formatForWhom(fact.forWhom, fact.employers);
+      const years = formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end);
+      const techCount = fact.technologies ?? 0;
+      return (
+        <>
+          <th scope="row">
+            <button
+              ref={(el) => setWideBtn(fact.link, el)}
+              type="button"
+              className="rec-row-btn mo-press"
+              aria-expanded={isOpen}
+              onClick={(e) => openRow(fact, e.currentTarget)}
+            >
+              <span className="rec-row-name">{fact.name}</span>
+              <span className="rec-fold">
+                {techCount} {techCount === 1 ? "technology" : "technologies"}
+              </span>
+            </button>
+          </th>
+          <td data-label="For whom">{whom}</td>
+          <td data-label="Years">{years}</td>
+          <td className="num col-fold-1" data-label="Technologies">{techCount}</td>
+          <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
+          <td data-label="Your yes"><YourYesCell fact={fact} /></td>
+        </>
+      );
+    }
+    return (
+      <>
+        <th scope="row">
+          <button
+            ref={(el) => setWideBtn(fact.link, el)}
+            type="button"
+            className="rec-row-btn mo-press"
+            aria-expanded={isOpen}
+            onClick={(e) => openRow(fact, e.currentTarget)}
+          >
+            <span className="rec-row-name">{fact.name}</span>
+          </button>
+        </th>
+        <td data-label="Years used">{formatTechYears(fact)}</td>
+        <td data-label="Where">{formatWhere(fact.where)}</td>
+        <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
+        <td data-label="Your yes"><YourYesCell fact={fact} /></td>
+      </>
+    );
+  };
+
+  const renderBlock = (fact: FactRow) => {
+    const isOpen = rootOpen?.link === fact.link;
+    const { main, sub } = tab === "jobs" ? jobPrimary(fact) : { main: fact.name, sub: null };
+    return (
+      <article key={fact.link} className={`rec-block${isOpen ? " is-open" : ""}`}>
+        <div className="rec-block-head">
+          <button
+            ref={(el) => setBlockBtn(fact.link, el)}
+            type="button"
+            className="rec-block-btn mo-press"
+            aria-expanded={isOpen}
+            onClick={(e) => openRow(fact, e.currentTarget)}
+          >
+            <span className="rec-row-name">{main}</span>
+            {sub && <span className="rec-row-sub">{sub}</span>}
+          </button>
+          <YourYesCell fact={fact} />
+        </div>
+        <dl className="rec-block-dl">
+          {tab === "jobs" && (
+            <>
+              <div>
+                <dt>Years</dt>
+                <dd>{formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)}</dd>
               </div>
-            )}
-          </>
-        )
-      }
-    </Loading>
+              <div>
+                <dt>Projects</dt>
+                <dd>{fact.projects ?? 0}</dd>
+              </div>
+              <div>
+                <dt>Technologies</dt>
+                <dd>{fact.technologies ?? 0}</dd>
+              </div>
+              <div>
+                <dt>Sources</dt>
+                <dd>{fact.sources ?? 0}</dd>
+              </div>
+            </>
+          )}
+          {tab === "projects" && (
+            <>
+              <div>
+                <dt>For whom</dt>
+                <dd>{formatForWhom(fact.forWhom, fact.employers)}</dd>
+              </div>
+              <div>
+                <dt>Years</dt>
+                <dd>{formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)}</dd>
+              </div>
+              <div>
+                <dt>Technologies</dt>
+                <dd>{fact.technologies ?? 0}</dd>
+              </div>
+              <div>
+                <dt>Sources</dt>
+                <dd>{fact.sources ?? 0}</dd>
+              </div>
+            </>
+          )}
+          {tab === "technologies" && (
+            <>
+              <div>
+                <dt>Years used</dt>
+                <dd>{formatTechYears(fact)}</dd>
+              </div>
+              <div>
+                <dt>Where</dt>
+                <dd>{formatWhere(fact.where)}</dd>
+              </div>
+              <div>
+                <dt>Sources</dt>
+                <dd>{fact.sources ?? 0}</dd>
+              </div>
+            </>
+          )}
+        </dl>
+        {isOpen && layout === "blocks" && <div className="rec-block-open">{renderPage()}</div>}
+      </article>
+    );
+  };
+
+  return (
+    <>
+      <NotYet label={meta.noun} only={only} onToggleOnly={onToggleOnly} onClearOnly={onClearOnly} extra={levelSortBtn} />
+      <Loading
+        rows={rows}
+        more={more}
+        retry={retry}
+        onMore={() => {
+          focusIndexRef.current = items.length;
+        }}
+      >
+        {() =>
+          items.length === 0 ? (
+            only.length > 0 ? (
+              <EmptyFilter noun={meta.noun} only={only} onClear={onClearOnly} />
+            ) : (
+              <EmptyTab noun={meta.noun} mirror={mirror} />
+            )
+          ) : (
+            <>
+              <div className="rec-meta-bar">
+                <p className="rec-count">
+                  {items.length.toLocaleString("en")} {items.length === 1 ? meta.noun.replace(/ies$/, "y").replace(/s$/, "") : meta.noun}
+                  {more ? " shown so far" : ""} · Sources counts distinct sources
+                </p>
+                {markStates.length > 0 && <MarkKey states={markStates} canAnswer={!mirror} />}
+              </div>
+
+              {layout === "split" && rootOpen ? (
+                <div className="rec-split">
+                  <div className="rec-list-col" aria-label={`${meta.title} list`}>
+                    <ul className="rec-list">
+                      {items.map((fact) => {
+                        const active = rootOpen.link === fact.link;
+                        const { main, sub } = tab === "jobs" ? jobPrimary(fact) : { main: fact.name, sub: null };
+                        const subText =
+                          tab === "jobs"
+                            ? [sub, formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)].filter(Boolean).join(" · ")
+                            : tab === "projects"
+                              ? [formatForWhom(fact.forWhom, fact.employers), formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)].join(" · ")
+                              : formatTechYears(fact);
+                        return (
+                          <li key={fact.link} className="rec-list-item">
+                            <button
+                              ref={(el) => setWideBtn(fact.link, el)}
+                              type="button"
+                              className="rec-list-btn mo-press"
+                              aria-current={active ? "true" : undefined}
+                              onClick={(e) => openRow(fact, e.currentTarget)}
+                            >
+                              <span className="rec-list-name">{main}</span>
+                              <span className="rec-list-sub">{subText}</span>
+                              <span className="rec-list-meta">
+                                <span>
+                                  {fact.sources ?? 0} {(fact.sources ?? 0) === 1 ? "source" : "sources"}
+                                </span>
+                                <YourYesCell fact={fact} />
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                  <div className="rec-page-col">{renderPage()}</div>
+                </div>
+              ) : layout !== "blocks" ? (
+                <div className="rec-wide-wrap">
+                  <table className="rec-table" aria-label={meta.title}>
+                    <thead>
+                      <tr>
+                        {tab === "jobs" && (
+                          <>
+                            <th scope="col">Employer and title</th>
+                            <th scope="col">Years</th>
+                            <th scope="col" className="num">Projects</th>
+                            <th scope="col" className="num col-fold-1">Technologies</th>
+                            <SortHead id="sources" label="Sources" className="num" sorted={sorted} onSort={onSort} />
+                            <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
+                          </>
+                        )}
+                        {tab === "projects" && (
+                          <>
+                            <th scope="col">Project</th>
+                            <th scope="col">For whom</th>
+                            <th scope="col">Years</th>
+                            <th scope="col" className="num col-fold-1">Technologies</th>
+                            <SortHead id="sources" label="Sources" className="num" sorted={sorted} onSort={onSort} />
+                            <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
+                          </>
+                        )}
+                        {tab === "technologies" && (
+                          <>
+                            <th scope="col">Name</th>
+                            <th scope="col">Years used</th>
+                            <th scope="col">Where</th>
+                            <SortHead id="sources" label="Sources" className="num" sorted={sorted} onSort={onSort} />
+                            <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
+                          </>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map((fact) => {
+                        const isOpen = rootOpen?.link === fact.link;
+                        return (
+                          <Fragment key={fact.link}>
+                            <tr aria-current={isOpen ? "true" : undefined}>{renderRowCells(fact)}</tr>
+                            {isOpen && layout === "inline" && (
+                              <tr className="rec-inline-row">
+                                <td colSpan={meta.colCount}>{renderPage()}</td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="rec-blocks-wrap is-active">
+                  <div className="rec-blocks">{items.map(renderBlock)}</div>
+                </div>
+              )}
+            </>
+          )
+        }
+      </Loading>
+    </>
+  );
+}
+
+const span = (fact: FactRow): string =>
+  fact.kind === "certification"
+    ? `Earned ${fact.validFrom ?? "date not on file"}; expiry ${fact.validTo ?? "not on file"}`
+    : fact.validFrom || fact.validTo || fact.end === "ongoing"
+      ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? (fact.end === "ongoing" ? "still going" : "end not on file")}`
+      : "Not on file";
+
+function Facts({
+  kind,
+  label,
+  showKind = false,
+  onOpen,
+  failed,
+  sorted,
+  only,
+  mirror,
+  onSort,
+  onToggleOnly,
+  onClearOnly,
+}: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
+  const onlyParam = formatOnly(only) ?? undefined;
+  const params = useMemo(() => ({ ...(kind ? { kind } : {}), ...(onlyParam ? { only: onlyParam } : {}) }), [kind, onlyParam]);
+  const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+  const noun = label.toLowerCase();
+  return (
+    <>
+      <NotYet label={noun} only={only} onToggleOnly={onToggleOnly} onClearOnly={onClearOnly} />
+      <Loading rows={rows} more={more} retry={retry}>
+        {(items) => {
+          const shownItems = sorted ? arrange(items, sorted) : [...items].sort((a, b) => a.name.localeCompare(b.name));
+          if (shownItems.length === 0) {
+            return only.length > 0 ? <EmptyFilter noun={noun} only={only} onClear={onClearOnly} /> : <EmptyTab noun={noun} mirror={mirror} />;
+          }
+          return (
+            <div className="table-wrap">
+              <table className="table" aria-label={label}>
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    {showKind && <th scope="col">Kind</th>}
+                    {kind === "certification" && (
+                      <>
+                        <th scope="col">Giver</th>
+                        <th scope="col">Number</th>
+                      </>
+                    )}
+                    <th scope="col">When</th>
+                    <SortHead id="proof" label="Proof" sorted={sorted} onSort={onSort} />
+                    <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shownItems.map((fact) => (
+                    <tr key={fact.link}>
+                      <NameCell fact={fact} onOpen={onOpen} />
+                      {showKind && <td data-label="Kind">{kindWords(fact.kind)}</td>}
+                      {kind === "certification" && (
+                        <>
+                          <td data-label="Giver">{fact.certificate?.issuer ?? "Not on file"}</td>
+                          <td data-label="Number">{fact.certificate?.credentialId ?? "Not on file"}</td>
+                        </>
+                      )}
+                      <td data-label="When">{span(fact)}</td>
+                      <ProofCell fact={fact} />
+                      <td data-label="Your yes"><YourYesCell fact={fact} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }}
+      </Loading>
+    </>
   );
 }
 
 function Evidence({ held, onOpen, failed }: { held: boolean; onOpen: OnOpen; failed: Failed }) {
-  const { rows, more } = usePages<EvidenceRow>("/api/evidence", {}, failed);
+  const { rows, retry, more } = usePages<EvidenceRow>("/api/evidence", {}, failed);
   const label = held ? "Held evidence" : "Evidence";
   return (
     <section aria-label={label}>
       {held && <h2>Held evidence</h2>}
-      <Loading rows={rows} more={more}>
+      <Loading rows={rows} more={more} retry={retry}>
         {(all) => {
           const items = held ? all.filter((row) => row.held) : all;
           if (items.length === 0) return <p>{held ? "No evidence on this page is held." : "No evidence is on file yet."}</p>;
@@ -551,12 +1399,12 @@ function Evidence({ held, onOpen, failed }: { held: boolean; onOpen: OnOpen; fai
 }
 
 function Recordings({ held, failed }: { held: boolean | undefined; failed: Failed }) {
-  const { rows, more } = usePages<RecordingRow>("/api/recordings", { held: held ? 1 : undefined }, failed);
+  const { rows, retry, more } = usePages<RecordingRow>("/api/recordings", { held: held ? 1 : undefined }, failed);
   const label = held ? "Held recordings" : "Recordings";
   return (
     <section aria-label={label}>
       {held && <h2>Held recordings</h2>}
-      <Loading rows={rows} more={more}>
+      <Loading rows={rows} more={more} retry={retry}>
         {(items) =>
           items.length === 0 ? (
             <p>{held ? "No recording is held." : "No recording is on file yet."}</p>

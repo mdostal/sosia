@@ -203,6 +203,26 @@ export interface FactRow {
   lifeWords?: string;
   years?: number | null;
   practiceWords?: string | null;
+  /** Distinct sources (rt-62). */
+  sources?: number;
+  /** Piece state from src/state.ts (rt-51). */
+  state?: PieceState;
+  /** Whether an automatic acceptance rests on this fact. */
+  takenIn?: boolean;
+  /** Start date on file, or earliest tied work year for a technology. */
+  from?: string | null;
+  /** End date on file, "going" when ongoing, or latest tied work year for a technology. */
+  to?: string | null;
+  /** Merged year spans of tied work for a technology. */
+  useSpans?: Array<{ from: string; to: string | null }>;
+  /** Number of distinct visible projects under this role or employer. */
+  projects?: number;
+  /** Number of distinct visible technologies under this role, employer or project. */
+  technologies?: number;
+  /** Visible employer and client names for a project. */
+  forWhom?: string[];
+  /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
+  where?: { names: string[]; more: number };
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */
