@@ -6,7 +6,7 @@ import { ApiError, get, send } from "../api.ts";
 import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLogPass, AutoUndo, LeftLine, LeftOut } from "../api/passes.ts";
 import { settingsAutomaticHref } from "../route.ts";
 import { MarkKey, SureMark } from "./Marks.tsx";
-import { AUTO_LOG_WORDS } from "./states.ts";
+import { AUTO_LOG_WORDS, autoKindWord } from "./states.ts";
 import { day } from "./Turns.tsx";
 
 const NARROW = "(max-width: 1099px)";
@@ -29,25 +29,7 @@ const KIND_FILTERS: Array<[string, string]> = [
   ["education", "Education"],
 ];
 
-const KIND_LABEL: Record<string, string> = {
-  role: "Role",
-  project: "Project",
-  skill: "Skill",
-  tie: "Tie",
-  client: "Client",
-  certification: "Certificate",
-  outcome: "Outcome",
-  employer: "Employer",
-  education: "Education",
-  domain: "Domain",
-  concept: "Concept",
-  methodology: "Methodology",
-  deployment: "Deployment",
-  coursework: "Coursework",
-  milestone: "Milestone",
-};
-
-const kindWord = (kind: string): string => KIND_LABEL[kind] ?? kind;
+const kindWord = autoKindWord;
 
 function useNarrow(): boolean {
   const query = () => (typeof matchMedia === "function" ? matchMedia(NARROW) : null);

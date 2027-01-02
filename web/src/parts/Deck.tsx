@@ -5,7 +5,8 @@
 // screen calls letGo (saved) or home (not saved). With less motion nothing flies: cards only fade.
 // How Settings shows cards (vt-06) and the twin's own cards (vt-23) use this same part. In a hand a
 // sideways throw swaps the two cards; on one card (both versions, or one version yes or no) it is an
-// answer like up, held until saved (swaps false), and with no card behind.
+// answer like up, held until saved (swaps false), and with no card behind. Judging what was taken in (rt-86)
+// uses it too, with its own card id and arrows only on the card itself.
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { lessMotion } from "./Opening.tsx";
@@ -52,6 +53,10 @@ interface Props {
   swaps?: boolean;
   frontLabel: string;
   frontDescribed: string;
+  /** The front card's id. Default vc-card. */
+  cardId?: string;
+  /** Arrows throw only while the card itself has the focus, not a button on it (judging, rt-86). Default false. */
+  keysOnCard?: boolean;
 }
 
 const PHONE = "(max-width: 760px)";
@@ -371,6 +376,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
     latest.current.onKeyDown?.(e);
     if (e.defaultPrevented || held.current || latest.current.still || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
     const target = e.target as Element | null;
+    if (latest.current.keysOnCard && target !== e.currentTarget) return;
     if (target?.closest("textarea, input, select, [contenteditable], [data-deck-scroll], [role='radiogroup']")) return;
     const way: Way | undefined =
       e.key === "ArrowLeft" ? "left" : e.key === "ArrowRight" ? "right" : e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : undefined;
@@ -397,7 +403,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
       )}
       <div
         ref={card}
-        id="vc-card"
+        id={props.cardId ?? "vc-card"}
         className={`vc-card vc-front${still ? " vc-still" : ""}`}
         tabIndex={0}
         role="group"

@@ -1,4 +1,5 @@
 import type { Hold, HoldReason } from "../api/papers.ts";
+import type { AutoLevel, AutoRating, AutoReason } from "../api/passes.ts";
 import type { ReadingSourceKind, ReadingStopCode, SourceKindId } from "../api/reading.ts";
 
 // The words for every shared state (ap-01, .pHive/design/app-look/11-states.html).
@@ -322,6 +323,127 @@ export const AUTO_LOG_WORDS = {
     `${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"} · ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
   jobClosedLabel: (name: string, count: number, minSources: number): string =>
     `${name}, ${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}, ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
+};
+
+// ---- Judging what was taken in (rt-86, .pHive/design/career-forms/judge.html). A hand of cards: right, wrong,
+// not sure, later. The tally is of automatic acceptance, never of the owner. Never says "round" or "score".
+
+/** What a line taken in automatically is, in words: the kind of line it is. */
+export const AUTO_KIND_LABEL: Record<string, string> = {
+  role: "Role",
+  project: "Project",
+  skill: "Skill",
+  tie: "Tie",
+  client: "Client",
+  certification: "Certificate",
+  outcome: "Outcome",
+  employer: "Employer",
+  education: "Education",
+  domain: "Domain",
+  concept: "Concept",
+  methodology: "Methodology",
+  deployment: "Deployment",
+  coursework: "Coursework",
+  milestone: "Milestone",
+};
+export const autoKindWord = (kind: string): string => AUTO_KIND_LABEL[kind] ?? kind;
+
+export const JUDGE_REASON_LABEL: Record<AutoReason, string> = {
+  wrong_date: "Wrong date",
+  wrong_employer: "Wrong employer",
+  not_me: "Not me",
+  doubled: "Doubled",
+  says_too_much: "Says too much",
+  other: "Other",
+};
+
+const lines = (n: number): string => `${n.toLocaleString("en")} ${n === 1 ? "line" : "lines"}`;
+const levelName = (level: AutoLevel): string => (level === "wide" ? "Wide" : "Careful");
+
+export const JUDGE_WORDS = {
+  open: "Judge what was taken in",
+  openSub: "A hand of up to 20 lines: right, wrong, not sure or later.",
+  heading: "Judge what was taken in",
+  back: "Back to Taken in automatically",
+  position: (at: number, of: number): string => `${at.toLocaleString("en")} of ${of.toLocaleString("en")}`,
+  positionLabel: (at: number, of: number): string => `Card ${at.toLocaleString("en")} of ${of.toLocaleString("en")}`,
+  takenIn: "Taken in automatically",
+  detail: (level: AutoLevel, pass: number): string => `Taken in at ${level} in pass ${pass.toLocaleString("en")}`,
+  sources: (n: number): string => `Sources (${n.toLocaleString("en")})`,
+  noSources: "No unheld sources are shown for this line.",
+  openPaper: (title: string): string => `Open the paper, ${title}`,
+  cardNote: "Right counts as your yes from now on. Wrong takes the line off your timeline unless you changed it since.",
+  answers: "Judge this line",
+  right: "Right",
+  wrong: "Wrong",
+  notSure: "Not sure",
+  later: "Later",
+  undo: "Undo",
+  next: "Next card",
+  keys: "Keys when card has focus:",
+  keyList: ["→ Right", "← Wrong", "↑ Not sure", "↓ Later", "Ctrl Z Undo"] as const,
+  saidRight: "Right. It counts as your yes from now on.",
+  saidNotSure: "Marked not sure. Nothing changed on your timeline.",
+  saidLater: "Put aside for later. It stays unrated and comes back in the next hand.",
+  saidUndone: "Undone. The line is back as before with no rating.",
+  saidReason: (label: string): string => `Reason noted: ${label}.`,
+  saidNoReason: "Reason cleared.",
+  wrongHeading: "Taken out.",
+  wrongBody: (claim: string): string => `“${claim}” is off your timeline and will not come back in the next pass.`,
+  changedHeading: "Kept as you changed it.",
+  changedBody: (claim: string, why: string): string =>
+    `“${claim}” stayed on your timeline: ${why}. Your rating of the automatic pick was still noted.`,
+  reasonsHint: "Say why, if you want — optional. Reasons keep no names or employers.",
+  changedHint: "Say why the automatic pick was wrong, if you want:",
+  reasonsLabel: "Why it was wrong (optional)",
+  changedReasonsLabel: "Why the automatic pick was wrong (optional)",
+  undoneBackNot: (name: string, why: string): string => `Undone. The rating is gone, but “${name}” could not be taken in again: ${why}.`,
+  fewHeading: "Too few to judge yet",
+  fewBody: (open: number): string =>
+    `Only ${lines(open)} open ${open === 1 ? "has" : "have"} been taken in automatically so far. A hand opens once there are at least 5.`,
+  fewSub: "You can still inspect each line on the Taken in automatically list.",
+  noneHeading: "Nothing taken in automatically yet",
+  noneBody: "When automatic acceptance takes lines in, a hand of up to 20 opens here so you can check how well it did.",
+  noneLink: "Open Take in automatically",
+  tallyHeading: (right: number, rated: number): string => `${right.toLocaleString("en")} of ${rated.toLocaleString("en")} right`,
+  tallyNone: "Nothing rated in this hand",
+  tallyLead: (rated: number): string =>
+    `That is how well automatic acceptance did on ${rated === 1 ? "this line" : `these ${rated.toLocaleString("en")} lines`} — not a score of you.`,
+  tallyNoneLead: "Every line was put aside for later. They stay unrated and come back in the next hand.",
+  tallyRight: (n: number): string => `${n.toLocaleString("en")} right`,
+  tallyRightSub: (n: number): string => (n === 1 ? "— it now counts as your yes." : "— each now counts as your yes."),
+  tallyWrong: (n: number): string => `${n.toLocaleString("en")} wrong`,
+  tallyWrongSub: "— taken off your timeline, and will not come back in the next pass, unless you changed it since.",
+  tallyNotSure: (n: number): string => `${n.toLocaleString("en")} not sure`,
+  tallyNotSureSub: "— nothing changed on your timeline.",
+  tallyLater: (n: number): string => `${lines(n)} put aside`,
+  tallyLaterSub: "— not counted; back in the next hand.",
+  levelSame: "Automatic level unchanged",
+  levelStays: (level: AutoLevel): string => `— stays at ${levelName(level)}. Sosia never changes the level by itself.`,
+  levelSuggest: (level: AutoLevel, suggest: AutoLevel): string =>
+    `— stays at ${levelName(level)}. Your ratings so far suggest ${levelName(suggest)}; only you can change it.`,
+  tallyKept: "Lessons keep only line kinds, source counts and your ratings — never a name, employer or word from a paper.",
+  done: "Done",
+  nextHand: "Judge another hand",
+  changeLevel: "Change level in Settings",
+  railHeading: "This hand",
+  railCounts: (rated: number, right: number, wrong: number, later: number): string =>
+    `${rated.toLocaleString("en")} rated · ${right.toLocaleString("en")} right · ${wrong.toLocaleString("en")} wrong${later ? ` · ${later.toLocaleString("en")} later` : ""}.`,
+  railRecent: "Recently judged",
+  railNothing: "Nothing judged in this hand yet.",
+  railKeptHeading: "What is kept",
+  railKept: "Only line kind, source count, level and your rating. Never a name, employer or word from a paper. Never used to train your voice.",
+  verdict: { right: "Right", wrong: "Wrong", not_sure: "Not sure" } as Record<AutoRating, string>,
+  verdictKept: "Wrong (kept yours)",
+  copyHeading: "A copy of GigRadar — read only here.",
+  copyBody: "You can read what was taken in, but ratings cannot be saved until your twin holds its own records.",
+  loadFailed: "Sosia could not read the lines to judge just now. Nothing changed.",
+  notSaved: "Not saved.",
+  notSavedBody: "Sosia could not save that rating. Nothing changed on your twin.",
+  notUndone: "Sosia could not undo that rating. Nothing changed on your twin.",
+  reasonNotSaved: "Sosia could not save that reason. The rating stands; nothing else changed.",
+  tryAgain: "Try again",
+  saving: "Saving…",
 };
 
 // ---- Automatic acceptance switch in Settings (#automatic) and first-time Home notice (rt-28b, Brief D).
