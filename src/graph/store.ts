@@ -45,6 +45,7 @@ import {
 } from "./schema.ts";
 import { inTransaction as withTransaction, resolveDb, type DbOption } from "./storage.ts";
 import { foldText, keyTokens } from "./text-key.ts";
+import { saidTwo } from "../same-name-key.ts";
 import { counted, edgeStates } from "../state.ts";
 
 export * from "./schema.ts";
@@ -232,21 +233,21 @@ export function severalEmployers(db: DatabaseSync, only?: number): (id: number) 
       if (candidates.length) {
         const links = db
           .prepare(
-            `SELECT e.id, e.from_id, e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+            `SELECT e.id, e.from_id, e.to_id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
              WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL`,
           )
-          .all(JSON.stringify(candidates.map((row) => Number(row.id)))) as Array<{ id: number; from_id: number; to_id: number }>;
+          .all(JSON.stringify(candidates.map((row) => Number(row.id)))) as Array<{ id: number; from_id: number; to_id: number; name: string }>;
         const byEdge = edgeStates(db, links.map((link) => Number(link.id)));
-        const employersByRole = new Map<number, Set<number>>();
+        // By name: two of one name are one employer until the owner says they are two (same-name.ts).
+        const employersByRole = new Map<number, Array<{ id: number; key: string }>>(), apart = saidTwo(db);
         for (const link of links) {
           const stated = byEdge.get(Number(link.id));
           if (!stated || !counted(stated)) continue;
           const role = Number(link.from_id);
-          let set = employersByRole.get(role);
-          if (!set) employersByRole.set(role, (set = new Set()));
-          set.add(Number(link.to_id));
+          const key = careerNodeKey("employer", link.name), id = Number(link.to_id), known = employersByRole.get(role) ?? [];
+          if (!known.some((one) => one.id === id || (one.key === key && !apart(one.id, id)))) employersByRole.set(role, [...known, { id, key }]);
         }
-        for (const [role, employers] of employersByRole) if (employers.size > 1) found.add(role);
+        for (const [role, employers] of employersByRole) if (employers.length > 1) found.add(role);
       }
     }
     return found.has(id);

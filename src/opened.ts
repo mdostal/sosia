@@ -10,9 +10,11 @@ import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
-import { sourceNames } from "./owner.ts";
+import { listFacts, sourceNames, type FactRow } from "./owner.ts";
+import { RELATIONS, type Presence, type Relation } from "./presence.ts";
+import { roleWorkIn, TECH_KINDS, TECH_RELATIONS, type WorkTie } from "./role-work.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
+import { edgesShown, factHidden, statesFor, type PieceState, type Stated } from "./state.ts";
 import { firstDay } from "./suggestion-identity.ts";
 import { waitingTiesByFarEnd, type WaitingTieSource, type WaitingTieTarget } from "./ties.ts";
 
@@ -27,12 +29,20 @@ export interface OpenedLine {
   sources: number[];
   conflict?: Question;
   under?: OpenedGroup[];
+  /** Tied to more than one of the role's employers: all of them, by name. The line stands under the first. */
+  ats?: string[];
+  /** Another line in the same list has this name: the kind tells the two apart. */
+  sameName?: CareerNodeKind;
 }
 
 export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks";
 
 export interface OpenedGroup {
   kind: GroupKind;
+  /** On a role's page: these are tied to this employer and to no role, so the page says so. */
+  at?: string;
+  /** That employer's id: two employers of one name are two. */
+  atId?: number;
   lines: OpenedLine[];
 }
 
@@ -51,6 +61,21 @@ export interface Opened {
   groups: OpenedGroup[];
   numbered: Array<Place & { n: number; also: Place[] }>;
   held: number;
+  head: OpenedHead;
+}
+
+/** What the page's head may say of the opened thing itself: its own row of the list, and what is tied to it at all. */
+export interface OpenedHead {
+  /** Distinct sources that name this thing: the number its row shows. */
+  sources: number;
+  /** For each thing the page can speak of: shown, held, or nothing on file (src/presence.ts). */
+  presence: Presence;
+  /** Its own sources that are held. */
+  heldSources: number;
+  /** A technology's years of use. */
+  useSpans?: NonNullable<FactRow["useSpans"]>;
+  usedAt?: NonNullable<FactRow["usedAt"]>;
+  clientOf?: NonNullable<FactRow["clientOf"]>;
 }
 
 interface NodeRow {
@@ -94,10 +119,9 @@ interface LineCandidate {
   includeNodeEvidence: boolean;
   waitingSources: WaitingTieSource[];
   underCandidates?: Map<GroupKind, Map<string, LineCandidate>>;
+  ats?: string[];
 }
 
-const TECH_KINDS = new Set<CareerNodeKind>(["skill", "concept", "methodology"]);
-const TECH_RELATIONS = new Set<CareerEdgeRelation>(["uses_skill", "practiced_in", "learned_in"]);
 const CERT_RELATIONS = new Set<CareerEdgeRelation>(["evidenced_by", "learned_in", "part_of"]);
 const RESULT_RELATIONS = new Set<CareerEdgeRelation>(["achieved", "evidenced_by", "part_of"]);
 const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
@@ -234,7 +258,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const states = statesFor(db, holds);
   const shows = edgesShown(db, "owner", undefined, states);
   const rootStated = states({ nodeId: id });
-  if (rootStated.state === "held") return null;
+  if (factHidden(states, id)) return null;
 
   const sourceKey = sourceKeyOf(db);
   const nameOf = sourceNames(db);
@@ -247,7 +271,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     let found = datesCache.get(node.id);
     if (!found) {
       const d = datesOfRow(node, several);
-      found = { from: d.from, to: d.to };
+      found = { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
       datesCache.set(node.id, found);
     }
     return found;
@@ -322,13 +346,40 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const evLinkOf = (ev: EvidenceRow): string =>
     ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`;
 
+  /** The fact's own row, and for an employer or a role what the page itself lists and what it keeps back. */
+  const headOfRoot = (groups: readonly OpenedGroup[] = [], heldLines: readonly CareerNodeKind[] = []): OpenedHead => {
+    const row = listFacts(db, { one: root.id }).items[0];
+    const presence = row?.presence ?? (Object.fromEntries(RELATIONS.map((r) => [r, "not_shown"])) as Presence);
+    const listed = (relation: Relation, ...kinds: GroupKind[]) => {
+      if (groups.some((g) => g.lines.some((l) => kinds.includes(g.kind) || l.under?.some((u) => kinds.includes(u.kind))))) presence[relation] = "there";
+    };
+    listed("employer", "employers");
+    listed("project", "projects");
+    listed("client", "clients");
+    listed("technology", "technologies");
+    listed("used", "employers", "projects");
+    listed("under", ...ROLE_GROUP_ORDER, ...EMPLOYER_GROUP_ORDER);
+    for (const kind of heldLines) {
+      const relation: Relation | null = kind === "project" ? "project" : kind === "client" ? "client" : TECH_KINDS.has(kind) ? "technology" : null;
+      for (const one of relation ? ([relation, "under"] as const) : (["under"] as const)) if (presence[one] === "none") presence[one] = "not_shown";
+    }
+    return {
+      sources: row?.sources ?? 0,
+      presence,
+      heldSources: row?.held ?? 0,
+      ...(row?.useSpans ? { useSpans: row.useSpans } : {}),
+      ...(row?.usedAt ? { usedAt: row.usedAt } : {}),
+      ...(row?.clientOf ? { clientOf: row.clientOf } : {}),
+    };
+  };
+
   // Any kind other than employer or role returns the fact with empty groups (rt-81 fills those).
   if (root.kind !== "employer" && root.kind !== "role") {
     const evMap = loadFreeEvidence([`node:${root.id}`]);
     for (const ev of evMap.get(`node:${root.id}`) ?? []) {
       registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
     }
-    return { fact: factBase, groups: [], numbered: toNumbered(), held: 0 };
+    return { fact: factBase, groups: [], numbered: toNumbered(), held: 0, head: headOfRoot() };
   }
 
   // ---- Graph traversal (every edge gated by `shows(edge.id)`) ----
@@ -394,15 +445,12 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     const targetOtherKey = `${parentId}|${other.kind}|${careerNodeKey(other.kind, other.name)}`;
 
     if (!shows(edge.id)) {
-      if (edgeStated.state === "held" && otherStated.state !== "denied") {
-        heldPairCandidates.set(pk, targetOtherKey);
-      } else if (edgeStated.state === "denied") {
+      // A no comes first. Else: not shown because the tie is held, or the far end is hidden, and either way on file.
+      if (edgeStated.state === "denied") {
         deniedPairs.add(pk);
+      } else if ((edgeStated.state === "held" || factHidden(states, other.id)) && otherStated.state !== "denied") {
+        heldPairCandidates.set(pk, targetOtherKey);
       }
-      return null;
-    }
-    if (otherStated.state === "held") {
-      heldPairCandidates.set(pk, targetOtherKey);
       return null;
     }
     if (otherStated.state === "denied") return null;
@@ -416,6 +464,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const visibleProjects: NodeRow[] = [];
   const visibleEmployers: NodeRow[] = [];
   const projectCandidates = new Map<number, LineCandidate>();
+  const employerOnly: Array<{ at: string; atId: number; bucket: Map<GroupKind, Map<string, LineCandidate>> }> = [];
   const visibleTargetOtherKeys = new Set<string>();
   const deniedTargetOtherKeys = new Set<string>();
 
@@ -548,31 +597,89 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     }
     classifyDirectMember(root.id, hop1, topGroups);
 
-    // Hop 2: projects belonging to this role's visible employer(s).
-    if (visibleEmployers.length) {
-      const hop2 = loadEdgesTouching(db, visibleEmployers.map((e) => e.id));
+    // Which piece stands where is said in one place, for the list and for this page (src/role-work.ts).
+    const standing = (nodeId: number): boolean => {
+      const node = nodeCache.get(nodeId);
+      if (!node || node.invalidated_at !== null) return false;
+      return !factHidden(states, nodeId) && states({ nodeId }).state !== "denied";
+    };
+    const tiesSeen = new Map<number, WorkTie[]>();
+    const work = roleWorkIn({
+      ties: (ids) =>
+        ids.flatMap((nodeId) => {
+          let found = tiesSeen.get(nodeId);
+          if (!found) {
+            const edges = loadEdgesTouching(db, [nodeId]);
+            loadNodes(db, edges.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+            found = edges
+              .filter((e) => shows(e.id) && standing(e.from_id) && standing(e.to_id))
+              .map((e) => ({ from: e.from_id, to: e.to_id, relation: e.relation }));
+            tiesSeen.set(nodeId, found);
+          }
+          return found;
+        }),
+      kind: (nodeId) => nodeCache.get(nodeId)?.kind,
+    })(root.id);
+
+    const addProject = (bucket: Map<GroupKind, Map<string, LineCandidate>>, parentId: number, edge: EdgeRow): void => {
+      const checked = inspectEdge(parentId, edge, (o) => o.kind === "project");
+      if (!checked) return;
+      const cand = addCandidate(bucket, "projects", checked.other, edge.id, checked.stated, true);
+      if (!cand.underCandidates) cand.underCandidates = new Map();
+      projectCandidates.set(checked.other.id, cand);
+      if (!visibleProjects.some((p) => p.id === checked.other.id)) visibleProjects.push(checked.other);
+    };
+    /** Keeps the lines on file that are placed here. A waiting line has no id yet and stays. */
+    const keepOnly = (bucket: Map<GroupKind, Map<string, LineCandidate>>, group: "technologies" | "clients", placed: ReadonlySet<number>): void => {
+      const map = bucket.get(group);
+      for (const [k, cand] of map ?? []) if (cand.nodeId !== null && !placed.has(cand.nodeId)) map!.delete(k);
+    };
+    for (const edge of hop1) {
+      if (edge.relation === "part_of" && edge.to_id === root.id) addProject(topGroups, root.id, edge);
+    }
+    keepOnly(topGroups, "technologies", work.own.technologies);
+    keepOnly(topGroups, "clients", work.own.clients);
+
+    // Hop 2: what belongs to this role's visible employer(s) and to no role there.
+    if (work.employers.length) {
+      const hop2 = loadEdgesTouching(db, work.employers.map((e) => e.id));
       loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
-      for (const emp of visibleEmployers) {
+      for (const part of work.employers) {
+        const emp = nodeCache.get(part.id)!;
+        const bucket = new Map<GroupKind, Map<string, LineCandidate>>();
         for (const edge of hop2) {
-          if (edge.relation === "part_of" && edge.to_id === emp.id) {
-            const checked = inspectEdge(emp.id, edge, (o) => o.kind === "project");
-            if (checked) {
-              const cand = addCandidate(topGroups, "projects", checked.other, edge.id, checked.stated, true);
-              if (!cand.underCandidates) cand.underCandidates = new Map();
-              projectCandidates.set(checked.other.id, cand);
-              if (!visibleProjects.some((p) => p.id === checked.other.id)) visibleProjects.push(checked.other);
-            }
+          if (edge.relation !== "part_of" || edge.to_id !== emp.id) continue;
+          // A tie that is not shown is still looked at, so that a held one is counted.
+          if (part.projects.has(edge.from_id) || !shows(edge.id)) addProject(bucket, emp.id, edge);
+        }
+        // The employer's own technologies and clients. Its certificates and results are on its own page.
+        const members = hop2.filter((e) => {
+          const other = nodeCache.get(e.from_id === emp.id ? e.to_id : e.from_id);
+          return other !== undefined && other !== null && (TECH_KINDS.has(other.kind) || other.kind === "client");
+        });
+        classifyDirectMember(emp.id, members, bucket);
+        keepOnly(bucket, "technologies", part.technologies);
+        keepOnly(bucket, "clients", part.clients);
+        for (const map of bucket.values()) {
+          for (const cand of map.values()) {
+            const at = cand.nodeId === null ? undefined : work.shared.get(cand.nodeId);
+            if (at) cand.ats = at.map((e) => nodeCache.get(e)!.name);
           }
         }
+        employerOnly.push({ at: emp.name, atId: emp.id, bucket });
       }
+    }
 
-      // Hop 3: each project's `under` (technologies, clients, results).
-      if (visibleProjects.length) {
-        const hop3 = loadEdgesTouching(db, visibleProjects.map((p) => p.id));
-        loadNodes(db, hop3.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
-        for (const proj of visibleProjects) {
-          classifyProjectUnder(proj.id, hop3, projectCandidates.get(proj.id)!.underCandidates!);
-        }
+    // Hop 3: each project's `under` (technologies, clients, results), with or without an employer.
+    if (visibleProjects.length) {
+      const hop3 = loadEdgesTouching(db, visibleProjects.map((p) => p.id));
+      loadNodes(db, hop3.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
+      for (const proj of visibleProjects) {
+        const under = projectCandidates.get(proj.id)!.underCandidates!;
+        classifyProjectUnder(proj.id, hop3, under);
+        const placed = work.under.get(proj.id);
+        keepOnly(under, "technologies", placed?.technologies ?? new Set());
+        keepOnly(under, "clients", placed?.clients ?? new Set());
       }
     }
   }
@@ -593,10 +700,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   }
 
   const waitingTies = waitingTiesByFarEnd(db, tieTargets, holds, {
-    visible: (nodeId) => {
-      const st = states({ nodeId }).state;
-      return st !== "held" && st !== "denied";
-    },
+    visible: (nodeId) => !factHidden(states, nodeId) && states({ nodeId }).state !== "denied",
     shows,
   });
   const projectIdSet = new Set(visibleProjects.map((p) => p.id));
@@ -659,26 +763,24 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   }
 
   // ---- D36 finest-end rule: technologies on a project do not repeat in top-level technologies ----
+  const projectTechIds = new Set<number>();
   const projectTechKeys = new Set<string>();
   const projectResultNodeIds = new Set<number>();
   for (const proj of visibleProjects) {
     const under = projectCandidates.get(proj.id)?.underCandidates;
     if (!under) continue;
     for (const tech of under.get("technologies")?.values() ?? []) {
+      if (tech.nodeId !== null) projectTechIds.add(tech.nodeId);
       projectTechKeys.add(`${tech.kind}|${careerNodeKey(tech.kind, tech.name)}`);
     }
     for (const res of under.get("results")?.values() ?? []) {
       if (res.nodeId !== null) projectResultNodeIds.add(res.nodeId);
     }
   }
+  const onProject = (cand: LineCandidate): boolean =>
+    cand.nodeId !== null ? projectTechIds.has(cand.nodeId) : projectTechKeys.has(`${cand.kind}|${careerNodeKey(cand.kind, cand.name)}`);
   const topTech = topGroups.get("technologies");
-  if (topTech && projectTechKeys.size) {
-    for (const [k, cand] of topTech) {
-      if (projectTechKeys.has(`${cand.kind}|${careerNodeKey(cand.kind, cand.name)}`)) {
-        topTech.delete(k);
-      }
-    }
-  }
+  for (const [k, cand] of topTech ?? []) if (onProject(cand)) topTech!.delete(k);
   const topResults = topGroups.get("results");
   if (topResults && projectResultNodeIds.size) {
     for (const [k, cand] of topResults) {
@@ -710,12 +812,14 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   // ---- Sort groups & lines BEFORE assigning source numbers (first-use order) ----
   const groupOrder = root.kind === "employer" ? EMPLOYER_GROUP_ORDER : ROLE_GROUP_ORDER;
-  const sortedGroups: Array<{ kind: GroupKind; candidates: LineCandidate[] }> = [];
-  for (const gk of groupOrder) {
-    const map = topGroups.get(gk);
-    if (!map || map.size === 0) continue;
-    const list = [...map.values()].sort(compareCandidates);
-    sortedGroups.push({ kind: gk, candidates: list });
+  const sortedGroups: Array<{ kind: GroupKind; at?: string; atId?: number; candidates: LineCandidate[] }> = [];
+  for (const { at, atId, bucket } of [{ at: undefined, atId: undefined, bucket: topGroups }, ...employerOnly]) {
+    for (const gk of groupOrder) {
+      const map = bucket.get(gk);
+      if (!map || map.size === 0) continue;
+      const list = [...map.values()].sort(compareCandidates);
+      sortedGroups.push({ kind: gk, ...(at !== undefined ? { at, atId } : {}), candidates: list });
+    }
   }
 
   // ---- Batch-load ALL evidence for the page in ONE query ----
@@ -755,6 +859,14 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
   }
 
+  /** One list's lines. Two technologies of one name get their kind. */
+  const told = (list: readonly LineCandidate[]): OpenedLine[] =>
+    list.map((cand) => {
+      const line = materializeLine(cand);
+      const twin = TECH_KINDS.has(cand.kind) && list.some((other) => other !== cand && other.name === cand.name);
+      return twin ? { ...line, sameName: cand.kind } : line;
+    });
+
   const materializeLine = (cand: LineCandidate): OpenedLine => {
     const nums = new Set<number>();
     for (const eid of cand.edgeIds) {
@@ -777,7 +889,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       for (const gk of PROJECT_UNDER_ORDER) {
         const subMap = cand.underCandidates.get(gk);
         if (!subMap || subMap.size === 0) continue;
-        const subLines = [...subMap.values()].sort(compareCandidates).map(materializeLine);
+        const subLines = told([...subMap.values()].sort(compareCandidates));
         builtUnder.push({ kind: gk, lines: subLines });
       }
       if (builtUnder.length) under = builtUnder;
@@ -795,12 +907,14 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       sources: [...nums].sort((a, b) => a - b),
       ...(conflict ? { conflict } : {}),
       ...(under ? { under } : {}),
+      ...(cand.ats ? { ats: cand.ats } : {}),
     };
   };
 
   const groups: OpenedGroup[] = sortedGroups.map((g) => ({
     kind: g.kind,
-    lines: g.candidates.map(materializeLine),
+    ...(g.at !== undefined ? { at: g.at, atId: g.atId } : {}),
+    lines: told(g.candidates),
   }));
 
   const rootConflict = conflicts.get(root.id);
@@ -811,5 +925,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     groups,
     numbered: toNumbered(),
     held: heldCount,
+    // Of the held pieces only a waiting line is not in the ties the row looked through; it says what it is.
+    head: headOfRoot(groups, [...countedWaitingHeldKeys].map((key) => key.split("|")[1] as CareerNodeKind)),
   };
 }

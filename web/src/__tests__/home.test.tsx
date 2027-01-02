@@ -93,7 +93,7 @@ describe("home", () => {
     render(<Home onSessionEnded={() => {}} />);
     const counts = await screen.findByRole("list", { name: "In your twin" });
     const tiles = within(counts).getAllByRole("link");
-    expect(tiles.map((a) => a.getAttribute("href"))).toEqual(["#/record?view=facts", "#/record", "#/record?view=evidence", "#/record?view=recordings"]);
+    expect(tiles.map((a) => a.getAttribute("href"))).toEqual(["#/record?view=facts", "#/record?view=technologies", "#/record?view=evidence", "#/record?view=recordings"]);
     expect(tiles.map((a) => a.textContent)).toEqual([
       "9 facts5 confirmed by youSee them →",
       "6 skills4 with a levelSee them →",

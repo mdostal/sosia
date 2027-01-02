@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -300,7 +300,8 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(title.compareDocumentPosition(when) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(when.compareDocumentPosition(sure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(when.textContent).toContain("2019 to 2024");
-    expect(when.textContent).toContain("14 projects");
+    // The counts stand at the headings below, not in the head.
+    expect(when.textContent).not.toMatch(/projects|clients|roles/);
     expect(sure.textContent).toContain("taken in automatically");
     expect(sure.textContent).toContain("1 held source, not shown");
 
@@ -328,7 +329,7 @@ describe("Page widened opened mode (rt-79)", () => {
     const margin = screen.getByRole("region", { name: "Where it is written (11) — Larkspur Maps" });
     expect(within(margin).getAllByRole("listitem")).toHaveLength(5);
     const heldLine = margin.querySelector(".pg-held")!;
-    expect(heldLine.textContent).toContain("1 held source, not shown.");
+    expect(heldLine.textContent).toContain("1 held piece, not shown.");
     expect(heldLine.closest("ol")).toBeNull();
     expect(within(heldLine as HTMLElement).queryByRole("button")).toBeNull();
 
@@ -859,7 +860,7 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(container.querySelectorAll(".pg-inline-src")).toHaveLength(1);
   });
 
-  it("renders empty job with no papers ('No source names a project here' + 'Only your own word') and omits empty margin", () => {
+  it("renders empty job with no papers ('No source names a project here', and your own word at the head) and omits empty margin", () => {
     const emptyJob: Opened = {
       fact: {
         id: 30,
@@ -874,11 +875,12 @@ describe("Page widened opened mode (rt-79)", () => {
       groups: [],
       numbered: [],
       held: 0,
+      head: { sources: 0, heldSources: 0, presence: seen() },
     };
 
-    render(<Page opened={emptyJob} state="ready" />);
+    const { container } = render(<Page opened={emptyJob} state="ready" />);
     expect(screen.getByText(/No source names a project here/)).toBeTruthy();
-    expect(screen.getByText(/Only your own word\./)).toBeTruthy();
+    expect(container.querySelector(".pg-sure")!.textContent).toBe("You said yes · only your own word");
     expect(screen.queryByRole("region", { name: /Where it is written/ })).toBeNull();
   });
 
@@ -935,5 +937,189 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Harbour Safety Level 2" })).toBeTruthy();
     expect(screen.getByText(/copy of what GigRadar holds/)).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: /^Given by\s+1$/ })).toBeTruthy();
+  });
+
+  it("explains the '?' mark on a project line of an opened job for pointer, keyboard focus and screen readers", () => {
+    const openedJob: Opened = {
+      fact: {
+        id: 10,
+        link: "sosia:fact/10",
+        kind: "role",
+        name: "Senior software developer",
+        from: "2019-01",
+        to: "2023-06",
+        state: "yes",
+        takenIn: false,
+      },
+      groups: [
+        {
+          kind: "projects",
+          lines: [
+            {
+              name: "Print orders",
+              link: "sosia:fact/21",
+              state: "waits",
+              takenIn: false,
+              from: "2020-02",
+              to: "2022-08",
+              sources: [1, 2],
+            },
+          ],
+        },
+      ],
+      numbered: makeOpenedSources(2),
+      held: 0,
+    };
+
+    render(<Page opened={openedJob} state="ready" canAnswer />);
+    const mark = screen.getByRole("img", { name: "that it belongs to this job waits for your yes" });
+    expect(mark.getAttribute("tabindex")).toBe("0");
+    const box = mark.querySelector<HTMLElement>(".mk-tip-box")!;
+    expect(box.hidden).toBe(true);
+    fireEvent.mouseEnter(mark);
+    expect(box.hidden).toBe(false);
+    expect(box.textContent).toBe("that it belongs to this job waits for your yes");
+    fireEvent.mouseLeave(mark);
+    fireEvent.focus(mark);
+    expect(box.hidden).toBe(false);
+    fireEvent.keyDown(mark, { key: "Escape" });
+    expect(box.hidden).toBe(true);
+  });
+});
+
+/** Nothing on file for anything, but for what is named. */
+const seen = (more: Partial<NonNullable<Opened["head"]>["presence"]> = {}): NonNullable<Opened["head"]>["presence"] => ({
+  sources: "none", employer: "none", project: "none", client: "none", technology: "none", used: "none", under: "none", start: "none", end: "none", ...more,
+});
+
+describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
+  const line = (id: number, name: string, more: Partial<OpenedLine> = {}): OpenedLine => ({
+    name,
+    link: `sosia:fact/${id}`,
+    state: "yes",
+    takenIn: false,
+    from: null,
+    to: null,
+    sources: [1],
+    ...more,
+  });
+  const job = (groups: Opened["groups"], fact: Partial<Opened["fact"]> = {}): Opened => ({
+    fact: { id: 10, link: "sosia:fact/10", kind: "role", name: "Weaver", from: "2019-01", to: "going", state: "yes", takenIn: false, ...fact },
+    groups,
+    numbered: makeOpenedSources(2),
+    held: 0,
+  });
+  const textOf = (name: string) => screen.getByText(name).closest("li")!.textContent ?? "";
+
+  it("never shows a piece that only came from GigRadar as a yes", () => {
+    const { container } = render(
+      <Page opened={job([{ kind: "technologies", lines: [line(21, "Perl", { state: "gigradar" })] }], { state: "gigradar" })} state="ready" canAnswer />,
+    );
+    expect(textOf("Perl")).not.toMatch(/\bYes\b/);
+    expect(within(screen.getByText("Perl").closest("li")!).getByRole("img", { name: "that you used it here waits for your yes" })).toBeTruthy();
+    expect(container.querySelector(".pg-sure")!.textContent).not.toMatch(/you said yes/i);
+  });
+
+  it("says nothing of a missing end on a line", () => {
+    render(
+      <Page
+        opened={job([
+          { kind: "projects", lines: [line(21, "Shuttle", { from: "2020-02" })] },
+          { kind: "results", lines: [line(22, "Won loom prize", { from: "2021-06" })] },
+          { kind: "certificates", lines: [line(23, "Loom safety", { from: "2012-05" })] },
+        ])}
+        state="ready"
+        canAnswer
+      />,
+    );
+    expect(textOf("Shuttle")).toContain("from Feb 2020");
+    expect(textOf("Won loom prize")).toContain("Jun 2021");
+    expect(textOf("Won loom prize")).not.toContain("from");
+    expect(textOf("Loom safety")).toContain("May 2012");
+    for (const name of ["Shuttle", "Won loom prize", "Loom safety"]) expect(textOf(name)).not.toMatch(/not on file|no source|own word/i);
+  });
+
+  it("puts what is tied only to the employer under its own part", () => {
+    render(
+      <Page
+        opened={job([
+          { kind: "technologies", lines: [line(21, "Warping")] },
+          { kind: "projects", at: "Loomworks", atId: 7, lines: [line(22, "Shuttle", { state: "waits" })] },
+          { kind: "technologies", at: "Loomworks", atId: 7, lines: [line(23, "Dye kit")] },
+        ])}
+        state="ready"
+        canAnswer
+      />,
+    );
+    const titles = screen.getAllByRole("heading").map((h) => h.textContent);
+    expect(titles.filter((t) => t === "Tied to Loomworks itself")).toHaveLength(1);
+    const part = screen.getByRole("region", { name: "Tied to Loomworks itself" });
+    expect(within(part).getByText("Shuttle")).toBeTruthy();
+    expect(within(part).getByText("Dye kit")).toBeTruthy();
+    expect(within(part).queryByText("Warping")).toBeNull();
+    expect(within(part).getByRole("img", { name: "that it belongs to this job waits for your yes" })).toBeTruthy();
+  });
+
+  it("gives two employers of one name a heading each, says both on a shared line, and the kind of two of one name", () => {
+    render(
+      <Page
+        opened={job([
+          { kind: "technologies", lines: [line(31, "Queues", { sameName: "skill" }), line(32, "Queues", { sameName: "concept" })] },
+          { kind: "technologies", at: "Harbor", atId: 1, lines: [line(33, "Kit", { ats: ["Harbor", "Harbor"] })] },
+          { kind: "technologies", at: "Harbor", atId: 2, lines: [line(34, "Rope")] },
+        ])}
+        state="ready"
+      />,
+    );
+    const parts = screen.getAllByRole("region", { name: "Tied to Harbor itself" });
+    expect(parts).toHaveLength(2);
+    expect(within(parts[0]!).getByText("At Harbor and Harbor")).toBeTruthy();
+    expect(within(parts[0]!).queryByText("Rope")).toBeNull();
+    expect(within(parts[1]!).getByText("Rope")).toBeTruthy();
+    expect(screen.getByText("concept")).toBeTruthy();
+    expect(screen.getByText("skill")).toBeTruthy();
+  });
+
+  it("says the row's number of sources at the head, and links where a thing was used", () => {
+    const head = { sources: 1, heldSources: 0, presence: seen({ sources: "there", under: "there" }) };
+    const { container } = render(<Page opened={{ ...job([{ kind: "technologies", lines: [line(21, "Warping")] }]), head }} state="ready" />);
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("1 source");
+    expect(container.querySelector(".pg-sure")!.textContent).not.toContain("agree");
+    cleanup();
+    const onOpen = vi.fn();
+    const skill: Opened = {
+      ...job([], { kind: "skill", name: "SQLite", from: null, to: null }),
+      head: { ...head, useSpans: [{ from: "2008-06", to: "going" }], usedAt: [{ id: 3, kind: "employer", name: "Harbor" }, { id: 4, kind: "employer", name: "Loomworks" }] },
+    };
+    const used = render(<Page opened={skill} state="ready" onOpen={onOpen} />);
+    expect(used.container.querySelector(".pg-when")!.textContent).toBe("Jun 2008, still going");
+    expect(used.container.querySelector(".pg-ties")!.textContent).toBe("Used at 2 jobs: Harbor, Loomworks");
+    expect(used.container.textContent).not.toMatch(/not tied to any work|nothing else on file/i);
+    fireEvent.click(screen.getByRole("link", { name: "Loomworks" }));
+    expect(onOpen.mock.calls[0]![0]).toBe("sosia:fact/4");
+    cleanup();
+    const client: Opened = {
+      ...job([], { kind: "client", name: "Tansy", from: null, to: null }),
+      head: { ...head, clientOf: [{ project: { id: 5, kind: "project", name: "Print orders" }, at: [{ id: 3, kind: "employer", name: "Harbor" }] }] },
+    };
+    const of = render(<Page opened={client} state="ready" />);
+    expect(of.container.querySelector(".pg-ties")!.textContent).toBe("A client of Print orders at Harbor");
+    expect(of.container.textContent).not.toMatch(/freelance/i);
+  });
+
+  it("calls nothing your own word that you have not said yes to", () => {
+    const page: Opened = { ...job([], { state: "waits" }), numbered: [], head: { sources: 0, heldSources: 0, presence: seen() } };
+    const { container } = render(<Page opened={page} state="ready" />);
+    expect(container.textContent).toContain("No source on file");
+    expect(container.textContent).not.toMatch(/only your own word/i);
+  });
+
+  it("gives the two parts of two employers of one name ids of their own", () => {
+    const { container } = render(
+      <Page opened={job([{ kind: "projects", at: "Harbor", atId: 1, lines: [line(31, "Berths")] }, { kind: "projects", at: "Harbor", atId: 2, lines: [line(32, "Cranes")] }])} state="ready" />,
+    );
+    const ids = [...container.querySelectorAll(".pg-sub-group")].map((el) => el.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
 });

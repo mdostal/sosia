@@ -8,7 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CareerEvidence } from "./graph/index.ts";
 import { getMeta } from "./home.ts";
 import { DOCUMENT_SOURCE, documentHolds } from "./paper-held.ts";
-import { CHECKED_SOURCES, holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
+import { CHECKED_SOURCES, choicesOf, isOwner, looksPrivate, NO_TRANSCRIPT, parseTranscript, reasonFor, type Turn, VOICE_NOT_NAMED } from "./recordings.ts";
 
 /** Where a piece of evidence came from, as far as can be told. */
 export type Origin =
@@ -63,11 +63,21 @@ export function recordingOf(db: DatabaseSync, row: EpisodeRow, names: () => stri
   }>;
   const checked = (CHECKED_SOURCES as readonly string[]).includes(row.source);
   if (checked) {
-    return { turns: stored.map((turn) => ({ seq: Number(turn.seq), atSeconds: turn.at_seconds, speaker: turn.speaker, text: turn.text, own: turn.own === 1 })), held: recordingHold(db, row.id) ?? (stored.length ? null : "no transcript") };
+    return { turns: stored.map((turn) => ({ seq: Number(turn.seq), atSeconds: turn.at_seconds, speaker: turn.speaker, text: turn.text, own: turn.own === 1 })), held: recordingHold(db, row.id) ?? (stored.length ? null : NO_TRANSCRIPT) };
   }
-  const owners = names();
-  const turns = parseTranscript(row.body);
-  return { turns: turns.map((turn, seq) => ({ ...turn, seq, own: isOwner(turn.speaker, owners) })), held: recordingHold(db, row.id) ?? holdReason(row.title, turns, owners) };
+  // What the owner said of it is kept with it, and counts here as for a recording Sosia took in (record.ts).
+  const choices = choicesOf(row.metadata), owners = [...names(), ...(choices.ownerSpeakers ?? [])];
+  const turns = parseTranscript(row.body), why = recordingHold(db, row.id) ?? reasonFor(row.title, turns, owners, choices);
+  // A letter or a note from another program was never spoken, so no transcript is missing; it can still look private.
+  const held = why === NO_TRANSCRIPT && !choices.notPrivate && (looksPrivate(row.title) || looksPrivate(row.body)) ? "may be private" : why;
+  return { turns: turns.map((turn, seq) => ({ ...turn, seq, own: isOwner(turn.speaker, owners) })), held };
+}
+
+/** Who speaks in a recording, in the order they begin, and which of them are the owner. Nothing here asks whether it is held. */
+export function speakersIn(db: DatabaseSync, id: number): Array<{ name: string; owner: boolean }> {
+  const row = db.prepare(`${EPISODE} WHERE id = ?`).get(id) as unknown as EpisodeRow | undefined, found = new Map<string, boolean>();
+  for (const { speaker, own } of row ? recordingOf(db, row, () => ownerNames(db)).turns : []) if (speaker) found.set(speaker, own || found.get(speaker) === true);
+  return [...found].map(([name, owner]) => ({ name, owner }));
 }
 
 /** The recording or episode a source names: its program (null for a `sosia:` link) and its id here, or null when it is not here. Null when the source names none. */
@@ -105,10 +115,9 @@ export function recordingHoldOf(db: DatabaseSync, id: number, names: () => strin
   const here = hasTable(db, "episodes") ? (db.prepare("SELECT source FROM episodes WHERE id = ?").get(id) as { source: string } | undefined) : undefined;
   if (!here) return GONE;
   // The same answer recordingOf gives, without reading every turn.
-  if ((CHECKED_SOURCES as readonly string[]).includes(here.source)) return recordingHold(db, id) ?? (db.prepare("SELECT 1 FROM passages WHERE recording_id = ? LIMIT 1").get(id) ? null : "no transcript");
-  const row = db.prepare(`${EPISODE} WHERE id = ?`).get(id) as unknown as EpisodeRow, { held } = recordingOf(db, row, names);
-  if (held !== "no transcript") return held;
-  return looksPrivate(row.title) || looksPrivate(row.body) ? "may be private" : null;
+  if ((CHECKED_SOURCES as readonly string[]).includes(here.source)) return recordingHold(db, id) ?? (db.prepare("SELECT 1 FROM passages WHERE recording_id = ? LIMIT 1").get(id) ? null : NO_TRANSCRIPT);
+  const { held } = recordingOf(db, db.prepare(`${EPISODE} WHERE id = ?`).get(id) as unknown as EpisodeRow, names);
+  return held === NO_TRANSCRIPT ? null : held;
 }
 
 /**
@@ -158,6 +167,27 @@ export function sourceHolds(db: DatabaseSync): Holds {
     cache.set(key, result);
     return result;
   };
+}
+
+/**
+ * The same question, answered only by a hold that is on record: the owner's, or the one Sosia put on a paper or a
+ * recording that may be private. That nobody in a recording is named as the owner is no matter of privacy: it keeps the
+ * words back, and hides no fact. A recording that is not here, or has no words that can be
+ * read, is no such hold: what is known from it stays as the owner last saw it. One that was held stays held when its
+ * file is gone. Only whether a whole fact is hidden asks this (`factHidden`); the words of a source ask `sourceHolds`.
+ */
+export function holdsOnRecord(db: DatabaseSync, holds: Holds): Holds {
+  const paper = hasTable(db, "paper_holds") ? db.prepare("SELECT 1 FROM paper_holds WHERE document_id = ? AND state <> 'free'") : null;
+  return memo((source: string) => {
+    const why = holds(source);
+    if (why === VOICE_NOT_NAMED) return null;
+    if (why !== null && why !== GONE && why !== NO_TRANSCRIPT) return why;
+    const document = DOCUMENT_SOURCE.exec(source);
+    if (document) return why ?? (paper?.get(Number(document[1])) ? "held by the owner" : null);
+    const link = RECORDING_SOURCE.exec(source), id = link ? Number(link[1]) : why === null ? null : episodeIdOf(db, source);
+    const stored = id !== null && why !== null && hasTable(db, "held_recordings") ? recordingHold(db, id) : null;
+    return stored === NO_TRANSCRIPT || stored === VOICE_NOT_NAMED ? null : stored;
+  });
 }
 
 /** Whether the words of one source wait. For more than one, ask `sourceHolds` once. */

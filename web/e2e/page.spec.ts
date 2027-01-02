@@ -201,7 +201,7 @@ test("full Larkspur Maps at 1440: head order, 5+All 14 left, 5+All 11 right, 3+4
   // Right: 5 sources + "All 11" + held count outside <ol>.
   const margin = article.getByRole("region", { name: "Where it is written (11) — Larkspur Maps" });
   await expect(margin.locator("li.pg-src")).toHaveCount(5);
-  await expect(margin.locator(".pg-held")).toContainText("1 held source, not shown.");
+  await expect(margin.locator(".pg-held")).toContainText("1 held piece, not shown.");
   await margin.getByRole("button", { name: "All 11" }).click();
   await expect(margin.locator("li.pg-src")).toHaveCount(11);
   await expect(margin.getByRole("button", { name: /6\s*career-notes-6\.txt/ })).toBeFocused();
@@ -350,7 +350,7 @@ test("every required state & piece kind: few, nothing under it, owner-only, wait
   await show({ open: "sosia:fact/4" });
   await expect(page.getByRole("heading", { level: 2, name: "Alder Studio" })).toBeVisible();
   await expect(page.getByText(/No source names a project here/)).toBeVisible();
-  await expect(page.getByText(/Only your own word\./)).toBeVisible();
+  await expect(page.locator(".pg-sure")).toHaveText(/only your own word/i);
   await expect(page.locator(".pg-margin")).toHaveCount(0);
 
   // 4. Waiting
@@ -372,7 +372,7 @@ test("every required state & piece kind: few, nothing under it, owner-only, wait
   // 7. Held sources, only counted
   await show({ open: "sosia:fact/8" });
   await expect(page.getByRole("heading", { level: 2, name: "River Ledger" })).toBeVisible();
-  await expect(page.locator(".pg-held")).toContainText("2 held sources, not shown.");
+  await expect(page.locator(".pg-held")).toContainText("2 held pieces, not shown.");
 
   // 8. Conflict on top (directly under head before claims & margin) — zero "undefined" and zero "0 sources say so"
   await show({ open: "sosia:fact/9" });

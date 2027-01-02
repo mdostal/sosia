@@ -29,6 +29,7 @@ import {
 } from "./card-questions.ts";
 import { certificateNameKey, certificateVersionBase, exactCertificate, sameCertificate, type CertificateIdentity } from "./certificates.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
+import { datesChosen, isDateChoice } from "./date-choice.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
@@ -3592,7 +3593,12 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
       const scopeKey = next.fact ? `node:${next.fact.row.id}` : JSON.stringify([next.kind, empGroupKey, [...titleKeys].sort()]);
       const qPrint = datesPrint(scopeKey, fromYears, toYears);
       const ans = qCtx.answers.get(qPrint);
-      if (ans?.state === "answered" && ans.answer) {
+      // A fact on file keeps what they picked, so it says it first; a line that waits says what everything of those years allows.
+      const chosen = ans?.answer && isDateChoice(ans.answer)
+        ? (next.fact && datesChosen(ans.answer, [next.fact])) ?? datesChosen(ans.answer, [...next.items.flatMap((item) => item.said), ...joinedDates])
+        : undefined;
+      // Nothing gives what they picked any more: the card asks again (card-questions.ts).
+      if (ans?.state === "answered" && ans.answer && chosen !== null) {
         appliedAnswer = `dates:${ans.answer}`;
         if (ans.answer === "unknown") {
           next.resolvedDates = {
@@ -3601,10 +3607,12 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
           };
           if (fromDisagrees) next.from = null;
           if (toDisagrees) next.to = null;
-        } else if (ans.answer.startsWith("s") || ans.answer.startsWith("node:")) {
-          let chosenFrom: string | null = null;
-          let chosenTo: string | null = null;
-          if (ans.answer.startsWith("s")) {
+        } else if (chosen || ans.answer.startsWith("s") || ans.answer.startsWith("node:")) {
+          let chosenFrom: string | null = chosen?.from ?? null;
+          let chosenTo: string | null = chosen?.to ?? null;
+          if (chosen) {
+            // As the card showed it.
+          } else if (ans.answer.startsWith("s")) {
             const id = Number(ans.answer.slice(1));
             const item = next.items.find((it) => it.id === id);
             if (item) {

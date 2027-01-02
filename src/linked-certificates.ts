@@ -7,6 +7,8 @@ export interface LinkedCertificate {
   issuer: string | null;
   validFrom: string | null;
   validTo: string | null;
+  /** A paper on the certificate is held: a date it does not show is not said to be missing. */
+  datesHeld?: boolean;
 }
 
 /**

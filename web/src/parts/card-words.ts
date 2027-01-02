@@ -40,15 +40,14 @@ export const CARD_WORDS = {
   close: "Close",
   readingWhereWritten: "Reading where it is written",
   couldNotOpenPage: "Sosia could not read this just now. Nothing was changed.",
-  noProjectNamed: "No source names a project here, or what you worked with. That does not mean there was none.",
-  nothingElseOnFile: "Nothing else on file. That does not mean there was none.",
-  onlyYourOwnWord: "Only your own word",
-  onlyYourOwnWordSentence: "Only your own word. No paper on file for this.",
   mirrorPageNotice: "This twin is a copy of what GigRadar holds, so you can open everything here and change nothing.",
   heldPieceTitle: "A held piece",
   showFewer: "Show fewer",
   withoutDates: "Without dates",
 } as const;
+
+/** What an opened page keeps back: lines and ties, not papers. */
+export const heldPiecesCount = (n: number): string => (n === 1 ? "1 held piece, not shown." : `${n} held pieces, not shown.`);
 
 export function heldSourcesCount(n: number): string {
   return n === 1 ? "1 held source, not shown." : `${n} held sources, not shown.`;

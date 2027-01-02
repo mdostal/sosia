@@ -26,6 +26,7 @@ import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
 import { documentHeld } from "./paper-held.ts";
 import { recordingHoldOf } from "./recording-hold.ts";
+import { factHidden, statesFor } from "./state.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
@@ -412,6 +413,7 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
     const interviews = source.interview ? [source.interview] : [];
     const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, chats, interviews, writingPrints };
     const mirror = getMeta(db, "mode") === "mirror";
+    const states = statesFor(db);
     // A fact that stays but loses the yes goes out of a public copy as well.
     const copies = copiesHolding(home, [...links, ...losesYes(db, p).map((node) => `sosia:fact/${node.id}`)]);
     return {
@@ -423,7 +425,10 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
         name: source.name,
         stillIn: mirror ? "GigRadar" : null,
         evidence: p.evidence.size,
-        facts: { gone: p.nodesGone.map((n) => n.name), weaker: p.weaker.map((n) => n.name) },
+        facts: {
+          gone: p.nodesGone.filter((n) => !factHidden(states, n.id)).map((n) => n.name),
+          weaker: p.weaker.filter((n) => !factHidden(states, n.id)).map((n) => n.name),
+        },
         suggestions: p.suggestions.length,
         files: files.length,
         chats: chats.length,

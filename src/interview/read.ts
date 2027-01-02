@@ -19,7 +19,9 @@ import { recordingHoldOf } from "../recording-hold.ts";
 import { endsNamed } from "../tie-heading.ts";
 import type { Tie } from "../ties.ts";
 import { keptInterview } from "./kept.ts";
+import { quietIn } from "./quiet.ts";
 import { turnLink } from "./session.ts";
+import { statesFor } from "../state.ts";
 
 export interface AnswerRead {
   /** The answers that were read. */
@@ -72,7 +74,7 @@ export function answerPrompt(item: Omit<ToRead, "turn">): string {
   const fence = fenceFor(item.answer);
   return [
     "You read one answer the owner of a personal record typed in an interview, and suggest facts about the owner that it shows. You never write anything else.",
-    `The chapter: ${line(item.chapter)}`,
+    item.chapter ? `The chapter: ${line(item.chapter)}` : "",
     item.thing ? `The question was about: ${line(item.thing.name)} (${item.thing.kind})` : "",
     item.facet ? `It asked for: ${item.facet}` : "",
     `The question: ${item.question.replace(/[\r\n<>]/g, " ").slice(0, 1000)}`,
@@ -103,12 +105,14 @@ function using<T>(home: string, work: (db: DatabaseSync) => T): T {
 function nextToRead(db: DatabaseSync, recording: number): ToRead | null {
   const kept = keptInterview(db, recording);
   if (!kept || recordingHoldOf(db, recording) !== null) return null;
+  const quiet = quietIn(db, statesFor(db));
   for (const turn of kept.progress.unread) {
     const asked = kept.progress.asked.find((one) => one.a === turn && !one.takenBack);
     const answer = (db.prepare("SELECT text FROM passages WHERE recording_id = ? AND seq = ? AND own = 1").get(recording, turn) as { text: string } | undefined)?.text;
-    if (!asked || !answer) continue;
+    // One about a held thing is not sent, and stays unread until that is let go.
+    if (!asked || !answer || quiet.question(asked)) continue;
     const node = asked.nodeId === null ? null : getCareerNode(asked.nodeId, { db });
-    return { turn, question: asked.text, chapter: kept.progress.chapters.find((one) => one.key === asked.chapter)?.title ?? "", thing: node && { kind: node.kind, name: node.name }, facet: asked.facet, answer };
+    return { turn, question: asked.text, chapter: quiet.chapter(asked.chapter) ? "" : kept.progress.chapters.find((one) => one.key === asked.chapter)?.title ?? "", thing: node && { kind: node.kind, name: node.name }, facet: asked.facet, answer };
   }
   return null;
 }

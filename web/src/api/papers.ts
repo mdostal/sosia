@@ -28,6 +28,8 @@ export interface PaperLook {
 export interface HeldPaperItem extends Hold {
   link: string;
   name: string;
+  /** How many facts show nowhere while it is held. */
+  hiddenFacts?: number;
 }
 
 /** GET /api/papers/held?after= */
