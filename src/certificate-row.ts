@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { conflictsForEmployerFacts, type Place, type ScopedConflictsShared } from "./career-cards.ts";
 import { detailsShown } from "./certificate-shown.ts";
 import { paperOf, versionIn } from "./certificates.ts";
+import { heldOnRecord } from "./evidence-held.ts";
 import type { Seen } from "./presence.ts";
 
 /** The open question which version it is: the versions, and a waiting suggestion whose card asks it. */
@@ -42,7 +43,8 @@ export function certificateSaid(
     .prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id")
     .all(`node:${fact.id}`) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
   const open = evidence.filter((e) => read.evHolds(e) === null && !read.aside.has(Number(e.id)) && e.stance !== "denies");
-  const held = evidence.some((e) => read.evHolds(e) !== null);
+  // A source that is gone is not held: what nobody says any more is not on file.
+  const held = evidence.some((e) => heldOnRecord(read.evHolds, e));
   const { issuer, credentialId, from, to } = detailsShown(db, fact, read);
 
   const link = paperOf(db, fact.id);

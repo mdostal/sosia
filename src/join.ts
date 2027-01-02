@@ -34,9 +34,10 @@ import { factIdentities } from "./suggestion-identity.ts";
 import { attributesShown } from "./held-names.ts";
 import { emptyAgain, fillFrom, lastPiece, type FillEntry, type Stood } from "./join-fill.ts";
 import { giveUpFills } from "./join-held.ts";
-import { giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
+import { dropMarks, everForgotten, giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
 import { saidTwo } from "./same-name-key.ts";
 import { standing } from "./twin.ts";
+import { dropFact, settleApart } from "./yes-went.ts";
 
 /** Kinds that may be joined. Certificates are excluded (D29: their number and date tell them apart). */
 export const JOINABLE_KINDS: readonly CareerNodeKind[] = ["skill", "employer", "role", "client", "project"];
@@ -89,6 +90,8 @@ export type MovedEntry =
   | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number; over?: 1; stood?: Stood[] }
   | FillEntry
   | ({ t: "marks"; id: number } & HadMarks)
+  /** Papers of the kept fact's own, or of a tie of it, were forgotten since, and with them its yes (yes-went.ts). */
+  | { t: "went"; node?: string; edges?: Array<[number, string]> }
   | { t: "drop"; id: number; at: string };
 
 const STATE_CODE: Readonly<Record<ConfirmationState, number>> = { inferred: 0, proposed: 1, owner_confirmed: 2 };
@@ -1045,6 +1048,9 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       }
     }
 
+    // A yes whose paper was forgotten meanwhile does not come back with the rows it was on.
+    const nothingLeft = settleApart(db, keepId, dropId, moved, () => everForgotten(db));
+
     // Restore find_index for `keep`, `drop`, and unheld, non-set-aside evidence of shown un-withdrawn edges.
     reindexFact(db, keepId, []);
     reindexFact(db, dropId, []);
@@ -1069,7 +1075,11 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       }
     }
 
-    db.prepare("UPDATE joins SET undone_at = ? WHERE id = ?").run(now, join);
+    if (nothingLeft) {
+      db.prepare("DELETE FROM joins WHERE keep_id = ? OR drop_id = ?").run(keepId, keepId);
+      dropFact(db, keepId);
+      dropMarks(db, `sosia:fact/${keepId}`);
+    } else db.prepare("UPDATE joins SET undone_at = ? WHERE id = ?").run(now, join);
     return { drop: `sosia:fact/${dropId}` };
   }));
 }

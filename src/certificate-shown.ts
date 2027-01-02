@@ -9,6 +9,7 @@ import { certificateNameKey } from "./certificates.ts";
 import { type EvidenceHolds, evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { type CareerNode, getCareerNode } from "./graph/index.ts";
+import { datesOfRow } from "./graph/store.ts";
 import { activeJoinedSources } from "./joined.ts";
 import { ownerNames } from "./recording-hold.ts";
 
@@ -216,21 +217,38 @@ export function keepWhatOwnerSaw(db: DatabaseSync, id: number, by: number, also:
  * for each detail when that detail is gone or is another one than it was, whoever changed it.
  */
 export function watchOwnerSaw(db: DatabaseSync): () => void {
-  const read = (): CareerNode[] =>
-    (db.prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND json_type(attributes, ?) IS NOT NULL").all(`$.${OWNER_SAW}`) as Array<{ id: number }>).map((row) => getCareerNode(Number(row.id), { db })!);
+  // Each step asks once for all of them, and only what changed is looked at: a twin can have hundreds, and every write comes by here.
+  interface SawRow { id: number; name: string; valid_from: string | null; valid_to: string | null; confirmation_state: string; attributes: string }
+  const rows = db.prepare("SELECT id, name, valid_from, valid_to, confirmation_state, attributes FROM career_nodes WHERE kind = 'certification' AND json_type(attributes, ?) IS NOT NULL ORDER BY id");
+  const read = (): SawRow[] => rows.all(`$.${OWNER_SAW}`) as unknown as SawRow[];
   // A yes to the fact itself has a line of its own among the sources; forgetting one of them takes that yes away too.
-  const own = db.prepare("SELECT 1 FROM career_evidence WHERE source = ? AND source_kind = 'owner' LIMIT 1"), said = (id: number): boolean => own.get(`sosia:fact/${id}`) !== undefined;
-  const before = new Map(read().flatMap((node) => entriesOf(node).map((one) => [`${node.id}:${one.mark}`, { saw: one.saw, fact: factOf(node), said: said(node.id) }] as const)));
+  const own = db.prepare("SELECT value AS id FROM json_each(?) WHERE EXISTS (SELECT 1 FROM career_evidence WHERE target = 'node:' || value AND source = 'sosia:fact/' || value AND source_kind = 'owner')");
+  const saidOf = (all: readonly SawRow[]): Set<number> => new Set(!all.length ? [] : (own.all(JSON.stringify(all.map((row) => row.id))) as Array<{ id: number }>).map((row) => row.id));
+  const coveredIn = (row: SawRow): Covered[] => { const list = parse(row.attributes)[OWNER_SAW]; return Array.isArray(list) ? (list as Covered[]) : []; };
+  const was = new Map(read().map((row) => [row.id, row])), saidThen = saidOf([...was.values()]);
   return () => {
-    for (const node of read()) {
-      const now = factOf(node), stands = standing(db, node).filter((one) => one.by !== 0 || said(node.id) || before.get(`${node.id}:${one.mark}`)?.said === false);
+    const is = read();
+    if (!is.length) return;
+    const saidNow = saidOf(is), entries = is.flatMap((row) => coveredIn(row).map(({ by }) => [row.id, by] as const)).filter(([, by]) => by !== 0);
+    const ended = new Set(!entries.length ? [] : (db.prepare("SELECT value AS id FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM suggestions WHERE id = value AND state = 'yes')").all(JSON.stringify([...new Set(entries.map(([, by]) => by))])) as Array<{ id: number }>).map((row) => row.id));
+    const touched = new Set(entries.filter(([, by]) => ended.has(by)).map(([id]) => id));
+    for (const row of is) {
+      const then = was.get(row.id);
+      if (then && !touched.has(row.id) && saidThen.has(row.id) === saidNow.has(row.id) && (["name", "valid_from", "valid_to", "confirmation_state", "attributes"] as const).every((column) => then[column] === row[column])) continue;
+      const node = getCareerNode(row.id, { db })!, now = factOf(node), had = new Map((then ? coveredIn(then) : []).map((one) => [one.mark, one])), stood = then && detailsOf(then);
+      const stands = standing(db, node).filter((one) => one.by !== 0 || saidNow.has(node.id) || (had.has(one.mark) && !saidThen.has(node.id)));
       const left = stands.map((one): Covered => {
-        const was = before.get(`${node.id}:${one.mark}`);
+        const before = had.get(one.mark);
         // A detail this write said anew, or put back with an entry from before, has nothing to be compared with.
-        const same = (field: keyof CertificateDetails): boolean => !was?.saw[field] || coveredPart(was.fact, field, one.saw[field]) === coveredPart(now, field, one.saw[field]);
+        const same = (field: keyof CertificateDetails): boolean => !before?.saw[field] || coveredPart(stood!, field, one.saw[field]) === coveredPart(now, field, one.saw[field]);
         return { ...one, saw: Object.fromEntries(FIELDS.flatMap((field) => (one.saw[field] && now[field] !== null && same(field) ? [[field, one.saw[field]]] : []))) };
       });
       if (JSON.stringify(left) !== JSON.stringify(node.attributes[OWNER_SAW])) keepEntries(db, node.id, left);
     }
   };
+}
+/** The details of a certificate by its row alone. */
+function detailsOf(row: { id: number; valid_from: string | null; valid_to: string | null; attributes: string }): CertificateDetails {
+  const { issuer, credentialId } = parse(row.attributes), { from, to } = datesOfRow({ ...row, kind: "certification" }, () => false);
+  return { issuer: text(issuer), credentialId: text(credentialId), from, to };
 }

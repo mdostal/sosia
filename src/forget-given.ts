@@ -29,7 +29,7 @@ const isDate = (cell: Cell): cell is (typeof DATES)[number] => cell === "valid_f
 
 type Row = Record<string, string | number | null>;
 type Says = Record<string, unknown>;
-interface Undone { nodeId?: number; seq?: number; node?: Row | null; change?: Says; forgotten?: boolean }
+interface Undone { nodeId?: number; seq?: number; node?: Row | null; change?: Says; filed?: string[]; forgotten?: boolean }
 /** One yes or pass on a fact. `before`: the row it found, null when it made the fact, undefined when nobody wrote it down. */
 interface Writer { id: number; seq: number; touched: boolean; pass: boolean; before: Row | null | undefined; gone: Says[]; left: Says[]; typed: Says | null; undo: Undone }
 /** An answer about dates on a card. */
@@ -149,6 +149,9 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
     if (pick.touched) ids.add(node);
   }
   const dropMark = hasMeta ? db.prepare("DELETE FROM twin_meta WHERE key = ?") : null;
+  // A pick can rest on another fact, joined into this one, that goes or loses that date: then this one is asked after it.
+  const restsOn = (id: number): number[] => (picksOn.get(id) ?? []).flatMap((pick) => pick.said.n.filter((one) => one !== id));
+  for (let had = -1; had < ids.size;) { had = ids.size; for (const id of picksOn.keys()) if (restsOn(id).some((one) => ids.has(one) || p.nodesGone.has(one))) ids.add(id); }
   for (const id of p.nodesGone) ids.delete(id);
   if (!ids.size) return none;
 
@@ -167,11 +170,12 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       const gone = touched ? changesOf(one.what, one.sources, p.going.has(one.id) ? () => true : p.isGone) : [];
       const left = !touched ? changesOf(one.what, one.sources, () => true) : kept !== undefined ? (JSON.parse(kept) as Array<{ change?: unknown }>).map((source) => source.change).filter(isFact).map(saysOf) : [];
       for (const says of [...gone, ...left]) names.add(nameKey(String(says.kind), String(says.name)));
-      // What the owner typed: the words of the yes that no source of it has. A certificate's also hold what was on file.
+      // What the owner typed: the words of the yes that no source of it has. A certificate's also hold what was on file: `filed`
+      // says which, and a yes from before that was kept cannot tell, so what was on file then counts as not typed.
       let typed: Says | null = null;
       if (isFact(undo.change)) for (const cell of GIVEN_CELLS) {
         const value = text(undo.change![FIELD[cell]]);
-        if (value === null || [...gone, ...left].some((says) => text(says[FIELD[cell]]) === value) || (row.kind === "certification" && at(undo.node, cell) === value)) continue;
+        if (value === null || [...gone, ...left].some((says) => text(says[FIELD[cell]]) === value) || (row.kind === "certification" && at(undo.node, cell) === value && undo.filed?.includes(FIELD[cell]) !== false)) continue;
         (typed ??= {})[FIELD[cell]] = value;
       }
       return { id: Number(one.id), seq: undo.seq ?? 0, touched, pass: undo.node === undefined && !undo.forgotten, before: undo.node, gone, left, typed, undo };
@@ -188,7 +192,8 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       waiting = new Map();
       for (const row of db.prepare(`SELECT id, what, ${sourcesColumn} FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'fact'`).iterate() as Iterable<{ id: number; what: string; sources: string }>) {
         if (p.going.has(row.id)) continue;
-        for (const says of changesOf(row.what, row.sources, () => true)) { const key = nameKey(String(says.kind), String(says.name)); waiting.set(key, [...(waiting.get(key) ?? []), says]); }
+        const kept = p.kept.get(row.id);
+        for (const says of kept === undefined ? changesOf(row.what, row.sources, () => true) : (JSON.parse(kept) as Array<{ change?: unknown }>).map((source) => source.change).filter(isFact).map(saysOf)) { const key = nameKey(String(says.kind), String(says.name)); waiting.set(key, [...(waiting.get(key) ?? []), says]); }
       }
     }
     return [...fact.names].flatMap((name) => waiting!.get(name) ?? []);
@@ -244,9 +249,10 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       if (had) return had;
       const says = (list: readonly Says[]): boolean => list.some((one) => { const said = text(one[FIELD[cell]]); return said !== null && gives(cell, said, value); });
       const by = saying(cell, value), picks = isDate(cell) ? fact.picks.filter((pick) => pick.picked[end(cell)] === valuePrint(value)) : [];
+      const touched = (pick: Pick): boolean => pick.touched || pick.said.n.some((id) => id !== fact.id && (p.nodesGone.has(id) || own.has(`${id}:${cell}`)));
       const marked = fact.marks.has(printOf(cell, value)), intros: Array<{ before: Row | null | undefined; seq: number }> = [];
       // The forgotten source brought it in: its yes found something else there and left this, or its pass made the fact so.
-      if (marked && (by.some((one) => says(one.gone)) || picks.some((pick) => pick.touched) || goingSays.has(sayKey(fact.row.kind, cell, value)))) intros.push({ before: undefined, seq: -1 });
+      if (marked && (by.some((one) => says(one.gone)) || picks.some(touched) || goingSays.has(sayKey(fact.row.kind, cell, value)))) intros.push({ before: undefined, seq: -1 });
       for (const one of by) {
         if (!one.touched) continue;
         const then = one.pass ? history(cell)[0]!.value : next(cell, one.seq);
@@ -255,7 +261,7 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       }
       for (const pick of picks) {
         const had = before(pick, cell);
-        if (pick.touched && (had === undefined ? !pick.said.n.includes(fact.id) : had !== value)) intros.push({ before: had === undefined ? undefined : { [cell]: had }, seq: pick.seq });
+        if (touched(pick) && (had === undefined ? !pick.said.n.includes(fact.id) : had !== value)) intros.push({ before: had === undefined ? undefined : { [cell]: had }, seq: pick.seq });
       }
       let stays: "owner" | "given" | null = null;
       if (intros.length) {
@@ -293,7 +299,9 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
     return { why, instead, marked: (cell: Cell, value: string): boolean => { const said = why(cell, value, Infinity); return !said.goes && said.marked === true; } };
   };
 
-  for (const id of [...ids]) {
+  const inOrder = new Set<number>(), after = (id: number, seen: ReadonlySet<number> = new Set()): void => { if (!ids.has(id) || seen.has(id)) return; for (const one of restsOn(id)) after(one, new Set([...seen, id])); inOrder.add(id); };
+  for (const id of ids) after(id);
+  for (const id of inOrder) {
     const fact = load(id);
     if (!fact) { ids.delete(id); continue; }
     const ask = asker(fact);

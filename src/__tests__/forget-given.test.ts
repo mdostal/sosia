@@ -16,7 +16,8 @@ import { upsertCareerNode } from "../graph/index.ts";
 import { foldText } from "../graph/text-key.ts";
 import { createTwin, setMeta, twinDbPath } from "../home.ts";
 import { joinFacts, undoJoin } from "../join.ts";
-import { keyPrint } from "../join-fill.ts";
+import { keyPrint, valuePrint } from "../join-fill.ts";
+import { holdPaper } from "../paper-hold.ts";
 import { accept, addDocument, sayYesToFact, suggest, takeBack, write, type Change } from "../record.ts";
 import { read } from "./interview-fixture.ts";
 
@@ -193,6 +194,41 @@ describe("what only the forgotten paper gave goes", () => {
     expect(read(home, (db) => JSON.stringify(["career_nodes", "suggestions", "question_answers"].map((table) => db.prepare(`SELECT * FROM ${table}`).all())))).not.toContain(YEAR);
   });
 
+  it("a date the owner picked that only the fact joined into it gave", async () => {
+    for (const more of [false, true]) {
+      const [a, b] = [paper(`a${more}`), paper(`b${more}`)], { from: _from, to: _to, ...role } = ROLE, name = more ? "Kiln" : "Glaze";
+      const keep = yes(a, { ...role, name: `${name} Maker`, from: "2011" }), drop = yes(b, { ...role, name: `${name} Lead`, from: YEAR });
+      // The joined fact stays when another paper gives it too, and only its date goes.
+      if (more) accept(home, [say(paper("c"), { ...role, name: `${name} Lead` })], { ...at, target: drop });
+      joinFacts(home, keep, drop, { now: new Date(NOW) });
+      pickDates(YEAR);
+      expect(row(keep).valid_from).toBe(YEAR);
+      await forgotten(b);
+      expect(row(keep).valid_from).toBe("2011");
+      expect(holding(YEAR)).toEqual([]);
+      expect(read(home, (db) => db.prepare("SELECT undo FROM question_answers").all())).toEqual([]);
+    }
+  });
+
+  it("the print of a picked start, while the end that was picked with it stays", async () => {
+    const [a, b, c] = [paper("a"), paper("b"), paper("c")], { from: _from, to: _to, ...role } = ROLE, ended = { ...role, to: "2013" };
+    say(a, { ...ended, from: YEAR });
+    say(b, ended);
+    say(paper("d"), ended);
+    await pass("wide");
+    const { id } = named("Glaze Maker");
+    expect(row(id)).toMatchObject({ valid_from: YEAR, valid_to: "2013" });
+    say(c, { ...role, from: "2001", to: "2015" });
+    pickDates(YEAR);
+    const picked = (): string => JSON.stringify(read(home, (db) => db.prepare("SELECT undo FROM question_answers").all()));
+    expect(picked()).toContain(valuePrint(YEAR));
+    await forgotten(a);
+    expect(row(id)).toMatchObject({ valid_to: "2013" });
+    expect(row(id).valid_from).not.toBe(YEAR);
+    expect(picked()).not.toContain(valuePrint(YEAR));
+    expect(picked()).toContain(valuePrint("2013"));
+  });
+
   it("a start that a pick wrote over, after the paper that had waited beside it is forgotten first", async () => {
     const [a, b, c] = [paper("a"), paper("b"), paper("c")], { from: _, ...role } = ROLE;
     const fact = yes(a, { ...role, from: YEAR });
@@ -309,6 +345,25 @@ describe("what somebody else gives stays", () => {
     yes(c, SKILL);
     await forgotten(a, b);
     expect(row(id)).toMatchObject({ summary: "I rebuilt kilns", valid_from: "2001" });
+  });
+
+  it("the number of a certificate they typed with a yes, when the paper that had given it is forgotten, held before or not", async () => {
+    for (const hold of [false, true]) {
+      const [a, b] = [paper(`a${hold}`), paper(`b${hold}`)], cert = { kind: "certification", name: hold ? "Reef Watch" : "Harbour Watch" } as const;
+      const id = yes(a, { ...cert, credentialId: "HW-12" });
+      accept(home, [say(b, cert)], { ...at, change: { do: "fact", ...cert, credentialId: "HW-12" } as never });
+      if (hold) holdPaper(home, Number(a.split("/")[1]));
+      await forgotten(a);
+      expect(JSON.parse(row(id).attributes)).toMatchObject({ credentialId: "HW-12" });
+    }
+  });
+
+  it("but not a number that the record filled in with that yes", async () => {
+    const [a, b] = [paper("a"), paper("b")], cert = { kind: "certification", name: "Harbour Watch" } as const, id = yes(a, { ...cert, credentialId: WORD });
+    yes(b, cert);
+    await forgotten(a);
+    expect(holding(WORD)).toEqual([]);
+    expect(row(id)).toBeTruthy();
   });
 });
 

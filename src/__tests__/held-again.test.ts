@@ -706,7 +706,7 @@ describe("what a forgotten paper gave through a join does not come back from an 
   });
 
   it("but what stood there before the join stays", () => {
-    const secret = paper("held.txt", `Long Shelf, on that page with ${WORD}`), mine = paper("mine.txt", "Long Shelf, as it says itself"), more = paper("more.txt", "Long Shelf, once more");
+    const secret = paper("held.txt", `Long Shelf, on that page with ${WORD}`), mine = paper("mine.txt", "Long Shelf, on that page, as it says itself"), more = paper("more.txt", "Long Shelf, once more");
     const own = plant(mine.link, "project", "Long Shelf", { summary: ALL.summary }), other = write(home, (db) => upsertCareerNode({ kind: "project", name: "Long Shelf two", confirmationState: "inferred", summary: ALL.summary }, { db, now: NOW }).id);
     write(home, (db) => addCareerEvidence({ nodeId: other }, { sourceKind: "document", source: secret.link, passage: "Long Shelf two" }, { db, now: NOW }));
     const yes = typed(more.link, { from: "2020-02" }, { from: "2020-02" });

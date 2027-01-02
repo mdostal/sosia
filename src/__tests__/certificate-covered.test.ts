@@ -96,6 +96,14 @@ describe("gone is not held", () => {
   });
 });
 
+describe("nothing is said to be held where nothing is", () => {
+  it("a recording that is gone leaves an empty giver and number not on file", () => {
+    const home = newTwin(), list = paper(home, "list.txt", "Kiln and wheel\nWheel throwing and much else");
+    const id = plant(home, [{ source: `${list.link}#line=2`, passage: "Wheel throwing and much else" }, { source: "sosia:recording/77", passage: "I passed it" }], {});
+    expect(inTwin(home, (db) => [rowOf(db, id)!.certificateSeen, opened(db, id)!.head.certificate!.seen])).toEqual(Array(2).fill({ version: "none", issuer: "none", number: "none", paper: "none" }));
+  });
+});
+
 describe("a held paper is never said to be not on file", () => {
   const seen = (home: string, id: number) => inTwin(home, (db) => ({ row: rowOf(db, id)!.certificateSeen!.paper, page: opened(db, id)!.head.certificate!.seen.paper, all: JSON.stringify([rowOf(db, id), opened(db, id)]) }));
   it("after it was joined in by 'are these one?' and is held again, and tells nothing of what it says", () => {
@@ -116,6 +124,10 @@ describe("a held paper is never said to be not on file", () => {
     ["its giver calls it a certificate of its own", ["Marlo Quill"], "Ember Hall Certificate\nMarlo Quill\nWheel throwing", "secret-wheel.txt", "not_shown"],
     ["a held resume is no certificate", ["Marlo Quill"], "Marlo Quill\nWork experience\nWheel throwing", "secret.txt", "none"],
     ["nor is a list of several", ["Marlo Quill"], "Marlo Quill\nCertificates: Wheel throwing, Glazing", "secret.txt", "none"],
+    ["nor is a page that only names it", ["Marlo Quill"], "Notes of Marlo Quill\nIn spring I passed Wheel throwing at last, and the glazing room was cold.", "secret.txt", "none"],
+    ["also when it calls it a certificate", ["Marlo Quill"], "Marlo Quill wrote that the certificate for Wheel throwing hangs in the hall beside the door.", "secret.txt", "none"],
+    ["nor is one without the owner's name, when that is known", ["Marlo Quill"], "Ember Hall Certificate\nWheel throwing", "secret.txt", "none"],
+    ["but a card with the two names on lines of their own can be one", ["Marlo Quill"], "Ember Hall\nWheel throwing\nMarlo Quill", "secret.txt", "not_shown"],
     ["nor one made out to somebody else", ["Marlo Quill"], "Awarded to Juno Pell\nWheel throwing", "secret.txt", "none"],
   ])("%s", (_what, owner, text, file, paperSeen) => {
     const home = newTwin("twin", owner), list = paper(home, "list.txt", "On the list: Wheel throwing"), own = paper(home, file, text);
