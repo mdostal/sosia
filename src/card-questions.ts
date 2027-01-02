@@ -1382,14 +1382,19 @@ function validateProvidedLine(db: DatabaseSync, line: CareerLine, ctx: QuestionC
   }
 }
 
-/** The facts the date of a pick rests on. What this fact shows can have come from one joined into it: then it is that one's, and not its own. */
+/**
+ * The facts the date of a pick rests on. A date asked about that a join filled in (join-held.ts) is the joined fact's and
+ * not this one's own; one it had itself stays its own, also when a joined fact says the same.
+ */
 function factsSaying(db: DatabaseSync, factId: number, said: readonly number[], shown: PaperDates, ends: ReadonlyArray<"from" | "to">): number[] {
   if (!said.includes(factId)) return [...said];
-  const own = datesOnFile(db, factId), gave = activeJoinedSources(db, factId).filter((id) => {
+  const own = datesOnFile(db, factId);
+  const filled = (): boolean => (db.prepare("SELECT moved FROM joins WHERE keep_id = ? AND undone_at IS NULL").all(factId) as Array<{ moved: string }>).some(({ moved }) => (JSON.parse(moved) as Array<{ t: string; f?: number; to?: number }>).some((entry) => entry.t === "dates" && ends.some((end) => (end === "from" ? entry.f : entry.to) === 1)));
+  const gave = activeJoinedSources(db, factId).filter((id) => {
     const dates = datesOnFile(db, id);
     return ends.some((end) => dates[end] !== null && dates[end] === own[end] && dates[end]!.slice(0, 4) === shown[end]?.slice(0, 4));
   });
-  return gave.length ? sortedUnique([...said.filter((id) => id !== factId), ...gave]) : [...said];
+  return sortedUnique([...said.filter((id) => id !== factId || !gave.length || !filled()), ...gave]);
 }
 function datesOnFile(db: DatabaseSync, id: number): PaperDates {
   const row = db.prepare("SELECT kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?").get(id) as { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;

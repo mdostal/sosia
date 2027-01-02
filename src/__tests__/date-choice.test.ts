@@ -184,3 +184,41 @@ describe("datesChosen", () => {
     expect(datesChosen("node:2", [a])).toBeNull();
   });
 });
+
+describe("a pick of a date that the fact's own paper and a joined fact both give", () => {
+  const vat: Fact = { do: "fact", kind: "project", name: "Vat Lead" };
+  const onFile = (name: string, more: Partial<Fact>): { id: number; doc: string } => {
+    const own = paper(name);
+    return { id: Number(accept(home, [say(own.doc, { ...vat, ...more })], AT)[0]!.link.split("/").at(-1)), doc: own.doc };
+  };
+  const join = (keep: number, drop: number): void => { joinFacts(home, keep, drop, { now: new Date(AT.now) }); };
+
+  it("stands on the own paper when the other one is forgotten", () => {
+    const own = onFile("own.txt", { from: "1960-02" }), other = onFile("other.txt", { name: "Vat Head", from: "1960-02" });
+    join(own.id, other.id);
+    say(paper("b.txt").doc, { ...vat, from: "1963-05" });
+    pick("1960-02");
+    forget(home, other.doc);
+    expect(fact(own.id)).toMatchObject({ valid_from: "1960-02" });
+    expect(asked()).toBeUndefined();
+  });
+
+  it("goes with the joined fact when only that one gave it", () => {
+    const own = onFile("own.txt", {}), other = onFile("other.txt", { name: "Vat Head", from: "1960-02" });
+    join(own.id, other.id);
+    say(paper("b.txt").doc, { ...vat, from: "1963-05" });
+    pick("1960-02");
+    forget(home, other.doc);
+    expect(fact(own.id).valid_from).not.toBe("1960-02");
+  });
+
+  it("goes too when it reached the fact through another one that stays", () => {
+    const own = onFile("own.txt", {}), middle = onFile("middle.txt", { name: "Vat Middle" }), other = onFile("other.txt", { name: "Vat Head", from: "1960-02" });
+    join(middle.id, other.id);
+    join(own.id, middle.id);
+    say(paper("b.txt").doc, { ...vat, from: "1963-05" });
+    pick("1960-02");
+    forget(home, other.doc);
+    expect(fact(own.id).valid_from).not.toBe("1960-02");
+  });
+});

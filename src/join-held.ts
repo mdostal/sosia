@@ -120,11 +120,16 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
   const FIELD: Record<string, string> = { summary: "summary", valid_from: "from", valid_to: "to", ".issuer": "issuer", ".credentialId": "credentialId" };
   // The dates they picked on a card (card-questions.ts). Their word as long as somebody who gave that date is not forgotten, held or not.
   const picks = hasTable(db, "question_answers") ? db.prepare("SELECT answer, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ? AND undo IS NOT NULL") : null;
+  /** Whether a fact that stays says it once the paper is gone: its own, or from one joined into it that stays too. */
+  const stillGives = (cell: Cell, value: unknown): boolean => {
+    const from = sourcesOf(cell).filter((one) => valuesAt(one.cell).some((other) => same(other, value)));
+    return valuesAt(cell).some((one) => same(one, value)) && (!from.length || from.some((one) => !one.goes));
+  };
   const picked = (cell: Cell, value: unknown): boolean => ((picks?.all(`node:${cell.id}`) ?? []) as Array<{ answer: string; undo: string }>).some(({ answer, undo }) => {
     // Only for the end the card asked about: of the other one they were told nothing.
     const { picked: dates, said } = parse(undo) as { picked?: { from?: string; to?: string }; said?: ChoiceSaid };
     if (!said || dates?.[cell.key === "valid_from" ? "from" : "to"] !== valuePrint(value)) return false;
-    return !going || said.n.some((id) => !going.nodes.has(id)) || said.s.some((id) => going.gives(id, answer));
+    return !going || said.n.some((id) => !going.nodes.has(id) && stillGives({ ...cell, id }, value)) || said.s.some((id) => going.gives(id, answer));
   });
   const saidOf = (cell: Cell, value: unknown): boolean => {
     if (cell.version) return false;
