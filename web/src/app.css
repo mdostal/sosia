@@ -2992,7 +2992,7 @@ fieldset.seen-it {
 
 .ways {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-6);
   margin: var(--space-4) 0 var(--space-6);
 }
@@ -5278,8 +5278,14 @@ html:has(.yu-axis) {
 
 .add .f > b a {
   display: inline-block;
-  padding: 9px 0;
-  margin: -9px 0;
+  min-width: var(--min-target);
+  padding: 11px 0;
+  margin: -11px 0;
+}
+
+/* A line that is one sentence, as the parts to download, has the whole width. */
+.add .f > :only-child {
+  grid-column: 1 / -1;
 }
 
 .add .f small {
@@ -7532,6 +7538,7 @@ button.pg-talk {
   border-radius: 99px;
   background: var(--lift);
   color: var(--ink);
+  font-family: inherit;
   font-size: var(--text-xs);
   white-space: normal;
   cursor: pointer;
@@ -7809,6 +7816,7 @@ button.pg-talk {
   border-radius: var(--radius-small);
   background: none;
   color: var(--ink);
+  font: inherit;
   text-align: left;
   cursor: pointer;
 }
@@ -8637,12 +8645,16 @@ html:has(.rp .take) {
 }
 
 @media (max-width: 760px) {
+  /* The button stays at the end of its line. Only where the words get no room beside it does it go under them. */
   .auto-line-row {
-    flex-direction: column;
-    gap: 8px;
+    flex-wrap: wrap;
   }
-  .auto-line-main,
-  .auto-line-act,
+  .auto-line-main {
+    flex: 1 1 8rem;
+  }
+  .auto-line-act {
+    margin-inline-start: auto;
+  }
   .auto-top-text,
   .auto-list .al-main {
     flex: 0 0 auto;
@@ -11146,9 +11158,14 @@ html:has(.tl-axis) {
   margin-top: var(--space-2);
 }
 
-@container pf (max-width: 38rem) {
+/* Year, month and day stand in one row on a phone too: each holds four digits at most. What is wrong with one stands under all three, with their whole width. */
+@container pf (max-width: 20rem) {
   .cf-parts {
-    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .cf-parts .pf-field input {
+    padding-inline: var(--space-2);
   }
 }
 
@@ -11182,4 +11199,16 @@ html:has(.tl-axis) {
 .cf-says dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* ---------- The way back from the public copy ---------- */
+.pub-back .back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+}
+
+/* ---------- The website part on Add stands apart from what was added ---------- */
+.add section[aria-labelledby="from-website"] {
+  margin-bottom: var(--space-6);
 }

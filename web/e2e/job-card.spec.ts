@@ -205,6 +205,10 @@ test("state: over 100 lines batches ends-first (100 saved, 30 fail) and recovers
 
   const card = cardNamed(page, "Bramblewick Cycles");
   await expect(card).toBeVisible();
+  // A long card stands folded, and its yes covers only what is on the screen.
+  await expect(card.getByRole("button", { name: "Yes to 10 lines" })).toBeVisible();
+  await expect(card).toContainText("120 more are not shown, and not part of this yes.");
+  await card.getByRole("button", { name: "Show all 130" }).click();
   await expect(card.getByRole("button", { name: "Yes to 130 lines" })).toBeVisible();
 
   let postCount = 0;

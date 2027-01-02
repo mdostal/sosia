@@ -68,7 +68,7 @@ export function Public({ onSessionEnded }: { onSessionEnded: () => void }) {
   return (
     <div className="settings seen public">
       <h1>Public copy</h1>
-      <p className="soft">
+      <p className="soft pub-back">
         <a className="mo-link back" href="#/settings">
           Back to settings
         </a>
@@ -92,7 +92,54 @@ function Ready({ plan, onSaveAbout, onWrite }: { plan: PublicPlan; onSaveAbout: 
   const [writing, setWriting] = useState(false);
   const changes = plan.changes;
   const same = changes !== null && !changes.about && changes.added.length + changes.removed.length + changes.changed.length + changes.skillsAdded.length + changes.skillsRemoved.length === 0;
+  // Nothing goes, and no copy out there must be replaced: then there is nothing to say yes to.
+  const empty = plan.pieces.length + plan.skills.length === 0 && !Object.values(plan.about).some(Boolean) && (changes === null || same) && !plan.copies.some((copy) => copy.state === "replace");
+  const out = (
+    [
+      [plan.out.private, "private piece", "private pieces"],
+      [plan.out.described, "piece that may only be described", "pieces that may only be described"],
+      [plan.out.unmarked, "piece you have not marked public", "pieces you have not marked public"],
+      [plan.out.changed, "piece that changed since you chose", "pieces that changed since you chose"],
+      [plan.out.held, "piece that is held", "pieces that are held"],
+      [plan.out.unnamedClient, "client you have not said may be named", "clients you have not said may be named"],
+      [plan.out.outsideWork ?? 0, "piece about life outside work", "pieces about life outside work"],
+      [plan.out.unconfirmed, "skill or fact you have not said yes to", "skills and facts you have not said yes to"],
+    ] as const
+  ).filter(([n]) => n > 0);
   const naming = plan.pieces.filter((piece) => piece.people.length > 0);
+
+  const waiting = (Heading: "h2" | "h3") =>
+    plan.waiting.length > 0 && (
+      <>
+        <Heading>Waiting for your yes</Heading>
+        <p className="soft">
+          These would go once you say yes to them in{" "}
+          <a className="mo-link" href="#/waiting">
+            Waiting
+          </a>
+          .
+        </p>
+        <ul>
+          {plan.waiting.map((item) => (
+            <li key={item.link}>
+              <a className="mo-link" href={openHref(item.link)}>
+                {item.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+
+  if (empty)
+    return (
+      <>
+        <p>Nothing would go yet: open a piece and mark it public, or fill in About you, and it stands here.</p>
+        <Copies copies={plan.copies} />
+        <AboutForm about={plan.about} onSave={onSaveAbout} />
+        {waiting("h2")}
+      </>
+    );
 
   return (
     <>
@@ -161,41 +208,18 @@ function Ready({ plan, onSaveAbout, onWrite }: { plan: PublicPlan; onSaveAbout: 
         </ul>
       </section>
 
-      <section aria-labelledby="public-out">
-        <h2 id="public-out">What stays out</h2>
-        <small className="soft">These are not in the file at all, not even hidden.</small>
-        <ul>
-          <li>{count(plan.out.private, "private piece", "private pieces")}</li>
-          <li>{count(plan.out.described, "piece that may only be described", "pieces that may only be described")}</li>
-          <li>{count(plan.out.unmarked, "piece you have not marked public", "pieces you have not marked public")}</li>
-          <li>{count(plan.out.changed, "piece that changed since you chose", "pieces that changed since you chose")}</li>
-          <li>{count(plan.out.held, "piece that is held", "pieces that are held")}</li>
-          <li>{count(plan.out.unnamedClient, "client you have not said may be named", "clients you have not said may be named")}</li>
-          {Boolean(plan.out.outsideWork) && <li>{count(plan.out.outsideWork!, "piece about life outside work", "pieces about life outside work")}</li>}
-          <li>{count(plan.out.unconfirmed, "skill or fact you have not said yes to", "skills and facts you have not said yes to")}</li>
-        </ul>
-        {plan.waiting.length > 0 && (
-          <>
-            <h3>Waiting for your yes</h3>
-            <p className="soft">
-              These would go once you say yes to them in{" "}
-              <a className="mo-link" href="#/waiting">
-                Waiting
-              </a>
-              .
-            </p>
-            <ul>
-              {plan.waiting.map((item) => (
-                <li key={item.link}>
-                  <a className="mo-link" href={openHref(item.link)}>
-                    {item.title}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </section>
+      {(out.length > 0 || plan.waiting.length > 0) && (
+        <section aria-labelledby="public-out">
+          <h2 id="public-out">What stays out</h2>
+          <small className="soft">These are not in the file at all, not even hidden.</small>
+          <ul>
+            {out.map(([n, one, many]) => (
+              <li key={one}>{count(n, one, many)}</li>
+            ))}
+          </ul>
+          {waiting("h3")}
+        </section>
+      )}
 
       <section aria-labelledby="public-write">
         <h2 id="public-write">Write it</h2>

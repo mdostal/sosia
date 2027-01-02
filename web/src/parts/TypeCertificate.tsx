@@ -1,6 +1,6 @@
 // A certificate there is no paper of, typed in as the owner's own word (rt-103, PANT-4899), on Record's Certificates tab.
 // Nothing is filled beforehand, and an empty field stays "not on file". What is typed is in certificate-form.ts.
-import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import type { FactRow } from "../api.ts";
 import { CARD_WORDS, CERT_FORM_WORDS as WORDS } from "./card-words.ts";
@@ -32,7 +32,13 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
     </button>
   );
 
-  const input = (field: Field, label: ReactNode, opts: { hint?: string; placeholder?: string; numeric?: boolean; max?: number } = {}) => {
+  const wrongWords = (field: Field) =>
+    wrong?.field === field && (
+      <p id={`${uid}-${field}-err`} className="cf-wrong">
+        {wrong.words}
+      </p>
+    );
+  const input = (field: Field, label: ReactNode, opts: { /** One of three in a row: what is wrong with it stands under the row. */ part?: boolean; hint?: string; placeholder?: string; numeric?: boolean; max?: number } = {}) => {
     const bad = wrong?.field === field;
     const id = `${uid}-${field}`;
     const described = [bad ? `${id}-err` : null, opts.hint ? `${id}-hint` : null].filter(Boolean).join(" ");
@@ -56,11 +62,7 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
           aria-describedby={described || undefined}
           onChange={(e) => keep.type(field, e.target.value)}
         />
-        {bad && (
-          <p id={`${id}-err`} className="cf-wrong">
-            {wrong.words}
-          </p>
-        )}
+        {bad && !opts.part && wrongWords(field)}
         {opts.hint && (
           <p id={`${id}-hint`} className="soft cf-hint">
             {opts.hint}
@@ -80,10 +82,13 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
         <span>{legend}</span>
       </legend>
       <div className="cf-parts">
-        {input(y, WORDS.year, { numeric: true, max: 10 })}
-        {input(m, WORDS.month, { numeric: true, max: 2, placeholder: WORDS.monthHint })}
-        {input(d, WORDS.day, { numeric: true, max: 2, placeholder: WORDS.dayHint })}
+        {input(y, WORDS.year, { part: true, numeric: true, max: 10 })}
+        {input(m, WORDS.month, { part: true, numeric: true, max: 2, placeholder: WORDS.monthHint })}
+        {input(d, WORDS.day, { part: true, numeric: true, max: 2, placeholder: WORDS.dayHint })}
       </div>
+      {[y, m, d].map((field) => (
+        <Fragment key={field}>{wrongWords(field)}</Fragment>
+      ))}
     </fieldset>
   );
 

@@ -12,6 +12,19 @@ export function formatShortDate(iso: string): string {
   return month ? `${month} ${m[1]}` : iso;
 }
 
+const LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** Written out: "31 December 2026", "December 2026" where no day is on file, a year as a year. The day as the twin wrote it down. */
+export function formatLongDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(iso);
+  const month = m && LONG_MONTHS[Number(m[2]) - 1];
+  if (!m || !month) return iso;
+  return [m[3] && Number(m[3]), month, m[1]].filter(Boolean).join(" ");
+}
+
+/** The same inside a span that came as words: "2019-03 to going" is "March 2019, still going". */
+export const writeOutDates = (span: string): string => span.replace(/ to going$/, ", still going").replace(/\d{4}-\d{2}(?:-\d{2})?/g, formatLongDate);
+
 /** A certificate's end as a phrase: "ran out Jun 2019", or "runs out Jun 2030" while that is still to come. */
 export function expiryWords(to: string, now = new Date().toISOString()): string {
   return `${to.slice(0, 7) < now.slice(0, to.slice(0, 7).length) ? "ran out" : "runs out"} ${formatShortDate(to)}`;
