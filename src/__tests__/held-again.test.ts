@@ -21,7 +21,7 @@ import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { accept, addDocument, saySince, sayYesToFact, settleAtStart, suggest, write, type Change } from "../record.ts";
+import { accept, addDocument, saySince, sayYesToFact, settleAtStart, suggest, takeBack, write, type Change } from "../record.ts";
 import { answerSameName, sameNames, takeBackSameName } from "../same-name.ts";
 import { skillsFor } from "../skills.ts";
 import { find, named, open, prove, resumeFacts } from "../twin.ts";
@@ -417,7 +417,7 @@ describe("a pick about one end of the dates", () => {
 it("a yes to the whole fact goes on counting when what a second join filled in goes and comes", () => {
   const secret = paper("held.txt", "Oak Shelf, on that page"), free = paper("free.txt", "Long Shelf, as anybody may read");
   const own = plant(free.link, "project", "Long Shelf"), other = plant(secret.link, "project", "Oak Shelf", { validFrom: "2019-04" });
-  joinFacts(home, own, other, { now: new Date(LATER) });
+  joinFacts(home, own, other, { now: new Date(LATER), sameName: true });
   sayYesToFact(home, own, later);
   const second = paper("second.txt", "Long Shelf, and its end"), end = plant(second.link, "project", "Ash Shelf", { validTo: "2021-11" });
   joinFacts(home, own, end, { now: new Date(LATER) });
@@ -611,5 +611,161 @@ describe("after the paper of the first of two that give the same is forgotten", 
     expect(row(own)).toMatchObject({ summary: GIVES.summary });
     if (before) expect(seen()).toMatchObject({ seen: "public", again: false });
     else expect(seen()).not.toMatchObject({ seen: "public", again: false });
+  });
+});
+
+describe("what a forgotten paper gave through a join does not come back from an undo", () => {
+  const ALSO = { ...ALL, fluencyTier: undefined };
+  const begin = () => {
+    const pair = pairOf("project", "Long Shelf", ALSO), words = paper("own.txt", "Long Shelf, and what it was");
+    answerSameName(home, pair.own, pair.other, true, later);
+    return { ...pair, words };
+  };
+  const undoOf = (id: number): string => read(home, (db) => String((db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(id) as { undo: string | null } | undefined)?.undo));
+  const lastYes = (): number => read(home, (db) => Number((db.prepare("SELECT MAX(id) AS id FROM suggestions WHERE state = 'yes'").get() as { id: number }).id));
+
+  it("of a yes that said some of the same", () => {
+    const { secret, own, words } = begin();
+    expect(yesTo(words.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04", summary: ALL.summary })).toBe(own);
+    const yes = lastYes();
+    expect(undoOf(yes)).toMatch(WORD);
+    forget(home, secret.doc);
+    expect(row(own)).toMatchObject({ summary: ALL.summary, valid_from: "2019-04", valid_to: null });
+    expect(undoOf(yes).replace(/"change":.*/, "")).not.toMatch(SECRET);
+    takeBack(home, yes);
+    expect(JSON.stringify(row(own))).not.toMatch(SECRET);
+  });
+
+  it("but what the owner had said before that yes does", () => {
+    const { secret, own, words } = begin(), more = paper("more.txt", "Long Shelf, once more");
+    yesTo(words.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04" });
+    yesTo(more.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04", summary: ALL.summary });
+    const yes = lastYes();
+    forget(home, secret.doc);
+    takeBack(home, yes);
+    expect(row(own)).toMatchObject({ summary: null, valid_from: "2019-04", valid_to: null });
+  });
+
+  it("nor of a date picked on a card", () => {
+    const { secret, own } = begin(), third = paper("third.txt", "Long Shelf, from 2020");
+    suggest(home, { source: third.link, change: { do: "fact", kind: "project", name: "Long Shelf", from: "2020-01" } as Change, passage: "Long Shelf" }, later);
+    const question = asked().find((one) => one.kind === "dates")!, { choice } = question.choices.find((one) => one.label.startsWith("2020"))!;
+    const answer = answerQuestion(home, { print: question.print, question: question.question, choice }, later);
+    forget(home, secret.doc);
+    expect(row(own)).toMatchObject({ valid_from: "2020-01" });
+    takeBackAnswer(home, answer.print, question.question, later);
+    expect(JSON.stringify(row(own))).not.toMatch(SECRET);
+    expect(read(home, (db) => JSON.stringify(db.prepare("SELECT * FROM question_answers").all()))).not.toMatch(SECRET);
+  });
+
+  /** Yes to a line of a free paper, in the owner's own words. */
+  const typed = (link: string, change: More, own: More): number => {
+    expect(suggest(home, { source: link, change: { do: "fact", kind: "project", name: "Long Shelf", ...change } as Change, passage: "Long Shelf" }, later)).toBe("added");
+    const id = waiting(home).at(-1)!.id;
+    accept(home, [id], { ...later, change: { do: "fact", kind: "project", name: "Long Shelf", ...own } as never });
+    return id;
+  };
+
+  it("but the words the owner typed themselves stay", () => {
+    const { secret, own, words } = begin(), more = paper("more.txt", "Long Shelf, once more");
+    typed(words.link, { summary: "A shelf" }, { summary: ALL.summary, from: "2019-04" });
+    const last = typed(more.link, { from: "2020-02" }, { from: "2020-01" });
+    forget(home, secret.doc);
+    takeBack(home, last);
+    expect(row(own)).toMatchObject({ summary: ALL.summary, valid_from: "2019-04", valid_to: null });
+  });
+
+  it("but a date the owner picked that a kept paper gives too stays", () => {
+    const { secret, own } = begin(), pick = (name: string, lines: string[], year: string) => {
+      for (const [at, from] of lines.entries()) suggest(home, { source: paper(`${name}-${at}.txt`, `Long Shelf, ${name}, ${at}`).link, change: { do: "fact", kind: "project", name: "Long Shelf", from } as Change, passage: "Long Shelf" }, later);
+      const question = asked().find((one) => one.kind === "dates")!, { choice } = question.choices.find((one) => one.label.startsWith(year))!;
+      return { question: question.question, print: answerQuestion(home, { print: question.print, question: question.question, choice }, later).print };
+    };
+    pick("first", ["2020-01", "2019-04"], "2019");
+    const second = pick("second", ["2022-05"], "2022");
+    forget(home, secret.doc);
+    expect(row(own)).toMatchObject({ valid_from: "2022-05" });
+    takeBackAnswer(home, second.print, second.question, later);
+    expect(row(own)).toMatchObject({ valid_from: "2019-04" });
+  });
+
+  it("nor of a list that was filled while a name in it was held", () => {
+    const hidden = paper("hidden.txt", "Marsh Pottery, on that page");
+    plant(hidden.link, "client", "Marsh Pottery");
+    const pair = pairOf("project", "Long Shelf", { attributes: { tools: ["spade", "Marsh Pottery", WORD], oven: { fuel: WORD, maker: "Marsh Pottery" } } }), more = paper("more.txt", "Long Shelf, once more");
+    holdPaper(home, hidden.id);
+    answerSameName(home, pair.own, pair.other, true, later);
+    expect(JSON.parse(String(row(pair.own).attributes)).tools).toEqual(["spade", WORD]);
+    const yes = typed(more.link, { from: "2020-02" }, { from: "2020-01" });
+    expect(undoOf(yes)).toMatch(WORD);
+    releasePaper(home, hidden.id);
+    forget(home, pair.secret.doc);
+    expect(undoOf(yes)).not.toMatch(WORD);
+    takeBack(home, yes);
+    expect(String(row(pair.own).attributes)).not.toMatch(/quartzfinch77|spade/);
+  });
+
+  it("but what stood there before the join stays", () => {
+    const secret = paper("held.txt", `Long Shelf, on that page with ${WORD}`), mine = paper("mine.txt", "Long Shelf, as it says itself"), more = paper("more.txt", "Long Shelf, once more");
+    const own = plant(mine.link, "project", "Long Shelf", { summary: ALL.summary }), other = write(home, (db) => upsertCareerNode({ kind: "project", name: "Long Shelf two", confirmationState: "inferred", summary: ALL.summary }, { db, now: NOW }).id);
+    write(home, (db) => addCareerEvidence({ nodeId: other }, { sourceKind: "document", source: secret.link, passage: "Long Shelf two" }, { db, now: NOW }));
+    const yes = typed(more.link, { from: "2020-02" }, { from: "2020-02" });
+    expect(row(own).summary).toBeNull();
+    joinFacts(home, own, other, { now: new Date(LATER), sameName: true });
+    expect(row(own).summary).toBe(ALL.summary);
+    forget(home, secret.doc);
+    takeBack(home, yes);
+    expect(row(own)).toMatchObject({ summary: ALL.summary, valid_from: null });
+  });
+
+  const own = (name: string, more: More): { doc: string; id: number } => {
+    const page = paper(`${name}.txt`, `Long Shelf, as ${name} has it`);
+    const id = plant(page.link, "project", "Long Shelf", { identityKey: name, summary: ALL.summary, ...more });
+    return { doc: page.doc, id };
+  };
+
+  it("nor from a yes that got the number of one taken back after the join", () => {
+    const first = paper("first.txt", "Whittling, now and then");
+    expect(suggest(home, { source: first.link, change: { do: "fact", kind: "skill", name: "Whittling" } as Change, passage: "Whittling" }, at)).toBe("added");
+    const whittling = waiting(home).at(-1)!.id, mine = own("mine", { summary: null } as never), secret = own("held", {});
+    accept(home, [whittling], at);
+    joinFacts(home, mine.id, secret.id, { now: new Date(LATER), sameName: true });
+    takeBack(home, whittling);
+    const yes = typed(paper("more.txt", "Long Shelf, once more").link, { from: "2020-02" }, { from: "2020-01", summary: "Other words" });
+    expect(undoOf(yes)).toMatch(WORD);
+    forget(home, secret.doc);
+    expect(undoOf(yes)).not.toMatch(WORD);
+    takeBack(home, yes);
+    expect(row(mine.id).summary).toBeNull();
+  });
+
+  it("nor when a second join filled the same while the first paper was held", () => {
+    const mine = own("mine", { summary: null } as never), one = own("one", {});
+    joinFacts(home, mine.id, one.id, { now: new Date(LATER), sameName: true });
+    const last = typed(paper("last.txt", "Long Shelf, at last").link, { from: "2020-03" }, { from: "2020-03" });
+    expect(undoOf(last)).toMatch(WORD);
+    const page = Number(one.doc.split("/").at(-1));
+    holdPaper(home, String(page));
+    const two = own("two", {});
+    joinFacts(home, mine.id, two.id, { now: new Date("2026-09-01T10:00:00.000Z"), sameName: true });
+    releasePaper(home, String(page));
+    forget(home, one.doc);
+    expect(undoOf(last)).toMatch(WORD);
+    forget(home, two.doc);
+    expect(undoOf(last)).not.toMatch(WORD);
+    takeBack(home, last);
+    expect(row(mine.id).summary).toBeNull();
+  });
+
+  it("but what stood there before two joins that gave the same stays", () => {
+    const mine = own("mine", {});
+    const yes = typed(paper("more.txt", "Long Shelf, once more").link, { from: "2020-02" }, { from: "2020-02" }), one = own("one", {}), two = own("two", {});
+    joinFacts(home, mine.id, one.id, { now: new Date("2026-08-02T10:00:00.000Z"), sameName: true });
+    joinFacts(home, mine.id, two.id, { now: new Date("2026-08-03T10:00:00.000Z"), sameName: true });
+    forget(home, one.doc);
+    forget(home, two.doc);
+    expect(row(mine.id).summary).toBeNull();
+    takeBack(home, yes);
+    expect(row(mine.id).summary).toBe(ALL.summary);
   });
 });

@@ -277,7 +277,7 @@ function openedToPiece(opened: Opened): Piece {
   const talks = byKind.get("talks")?.length ?? 0;
   // How many sources name this thing itself: its row's number, never the number of papers on the page.
   const own = opened.head?.sources ?? numbered.length;
-  const state = mapSureState(fact.state, fact.takenIn, fact.conflict, own);
+  const state = fact.differs || fact.endDisputed ? "conflict" : mapSureState(fact.state, fact.takenIn, fact.conflict, own);
   const normFrom = fact.from ? normalizeDateToken(fact.from, false) : null;
   const normTo = fact.to ? normalizeDateToken(fact.to, true) : null;
   const differ = questionToDiffer(fact.conflict, { kind, from: normFrom, to: normTo });
@@ -369,6 +369,7 @@ function openedToPiece(opened: Opened): Piece {
       name: fact.name,
       from: normFrom,
       to: normTo,
+      endDisputed: fact.endDisputed,
       who: firstEmployer,
       state,
       differ,
@@ -384,6 +385,7 @@ function openedToPiece(opened: Opened): Piece {
       name: fact.name,
       from: normFrom,
       to: normTo,
+      endDisputed: fact.endDisputed,
       job: firstEmployer,
       forWhom: firstClient,
       state,
