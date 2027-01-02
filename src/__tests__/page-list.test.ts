@@ -924,4 +924,169 @@ describe("security review regressions (rt-69)", () => {
     const ok = await listSite("https://marlo.example/", { home, request: fast, lookup: publicLookup });
     expect(ok.pages).toEqual([{ url: "https://marlo.example/", title: "Home" }]);
   });
+
+  it("handles a 100 KB namespace URI with 1,000 prefixed attributes in well under a second and with little memory", async () => {
+    const attrs = Array.from({ length: 1000 }, (_, i) => `p:a${i}=""`).join(" ");
+    const xml = `<urlset xmlns:p="http://e/${"a".repeat(100_000)}"><url ${attrs}><loc>https://marlo.example/p</loc></url></urlset>`;
+    const request = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") return xmlResponse(xml);
+      if (u.pathname === "/") return htmlPage("Home", "<p>Safe</p>");
+      if (u.pathname === "/p") return htmlPage("P", "<p>P</p>");
+      return new Response("Not found", { status: 404 });
+    });
+
+    const heapBefore = process.memoryUsage().heapUsed;
+    const start = performance.now();
+    const listed = await listSite("https://marlo.example/", { request, lookup: publicLookup });
+    const elapsedMs = performance.now() - start;
+    const heapDelta = process.memoryUsage().heapUsed - heapBefore;
+
+    expect(listed.pages.length).toBeGreaterThanOrEqual(1);
+    expect(elapsedMs, `elapsed ${elapsedMs.toFixed(1)} ms`).toBeLessThan(500);
+    expect(heapDelta, `heap delta ${(heapDelta / 1024 / 1024).toFixed(1)} MB`).toBeLessThan(30 * 1024 * 1024);
+  });
+
+  it("ignores foreign-namespace <loc> elements (image:loc, video:loc) and supports unusual sitemap prefixes", async () => {
+    // 1. Default sitemap namespace with image:loc and video:loc (both nested and direct children of <url>).
+    const withForeignLoc = `<?xml version="1.0" encoding="UTF-8"?>
+      <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+              xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+              xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+        <url>
+          <loc>https://marlo.example/pottery</loc>
+          <image:loc>https://marlo.example/direct-image</image:loc>
+          <video:loc>https://marlo.example/direct-video</video:loc>
+          <image:image><image:loc>https://marlo.example/nested-image</image:loc></image:image>
+          <video:video><video:loc>https://marlo.example/nested-video</video:loc></video:video>
+        </url>
+      </urlset>`;
+    const req1 = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") return xmlResponse(withForeignLoc);
+      if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+      if (u.pathname === "/pottery") return htmlPage("Pottery", "<p>Pottery</p>");
+      return htmlPage("Should Not List", "<p>Foreign</p>");
+    });
+    const res1 = await listSite("https://marlo.example/", { request: req1, lookup: publicLookup });
+    expect(res1.pages).toEqual([{ url: "https://marlo.example/pottery", title: "Pottery" }]);
+
+    // 2. Unusual prefix (sm9:) for the sitemap namespace itself, plus sitemapindex with unusual prefix (idx:).
+    const prefixedIndex = `<?xml version="1.0" encoding="UTF-8"?>
+      <idx:sitemapindex xmlns:idx="http://www.sitemaps.org/schemas/sitemap/0.9"
+                        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+        <idx:sitemap>
+          <idx:loc>https://marlo.example/child.xml</idx:loc>
+          <image:loc>https://marlo.example/not-a-sitemap.xml</image:loc>
+        </idx:sitemap>
+      </idx:sitemapindex>`;
+    const prefixedChild = `<?xml version="1.0" encoding="UTF-8"?>
+      <sm9:urlset xmlns:sm9="http://www.sitemaps.org/schemas/sitemap/0.9"
+                  xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+                  xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+        <sm9:url>
+          <sm9:loc>https://marlo.example/kilns</sm9:loc>
+          <image:loc>https://marlo.example/kiln-photo</image:loc>
+          <video:loc>https://marlo.example/kiln-clip</video:loc>
+          <loc>https://marlo.example/unprefixed-foreign</loc>
+        </sm9:url>
+      </sm9:urlset>`;
+    const req2 = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") return xmlResponse(prefixedIndex);
+      if (u.pathname === "/child.xml") return xmlResponse(prefixedChild);
+      if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+      if (u.pathname === "/kilns") return htmlPage("Kilns", "<p>Kilns</p>");
+      return htmlPage("Should Not List", "<p>Nope</p>");
+    });
+    const res2 = await listSite("https://marlo.example/", { request: req2, lookup: publicLookup });
+    expect(res2.pages).toEqual([{ url: "https://marlo.example/kilns", title: "Kilns" }]);
+
+    // 3. Bare sitemap with no xmlns declaration still lists unprefixed <loc> while ignoring prefixed foreign <loc>.
+    const bareXml = `<urlset><url><loc>https://marlo.example/bare</loc><image:loc>https://marlo.example/img</image:loc></url></urlset>`;
+    const req3 = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") return xmlResponse(bareXml);
+      if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+      if (u.pathname === "/bare") return htmlPage("Bare", "<p>Bare</p>");
+      return htmlPage("Nope", "<p>Nope</p>");
+    });
+    const res3 = await listSite("https://marlo.example/", { request: req3, lookup: publicLookup });
+    expect(res3.pages).toEqual([{ url: "https://marlo.example/bare", title: "Bare" }]);
+  });
+
+  it("bounds attribute count, attribute length, tag name length, and huge sitemap indexes without reading further", async () => {
+    const tooManyAttrs = `<urlset><url ${Array.from({ length: 200 }, (_, i) => `a${i}="1"`).join(" ")}><loc>https://marlo.example/p</loc></url>${"<url><loc>https://marlo.example/x</loc></url>".repeat(200)}</urlset>`;
+    const tooLongAttr = `<urlset a="${"x".repeat(20_000)}">${"<url><loc>https://marlo.example/x</loc></url>".repeat(200)}</urlset>`;
+    const tooLongTag = `<${"a".repeat(1000)}>${"<url><loc>https://marlo.example/x</loc></url>".repeat(200)}</${"a".repeat(1000)}>`;
+
+    for (const [label, xml] of [
+      ["too many attributes", tooManyAttrs],
+      ["oversized attribute", tooLongAttr],
+      ["oversized tag name", tooLongTag],
+    ] as const) {
+      let fedChars = 0;
+      const origWrite = SaxesParser.prototype.write;
+      const writeSpy = vi.spyOn(SaxesParser.prototype, "write").mockImplementation(function (this: SaxesParser, chunk: unknown) {
+        if (typeof chunk === "string") fedChars += chunk.length;
+        return origWrite.call(this, chunk as never);
+      });
+      try {
+        const request = answers(async (rawUrl) => {
+          const u = new URL(rawUrl);
+          if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+          if (u.pathname === "/sitemap.xml") return xmlResponse(xml);
+          if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+          return new Response("Not found", { status: 404 });
+        });
+        const listed = await listSite("https://marlo.example/", { request, lookup: publicLookup });
+        expect(listed.pages, label).toEqual([{ url: "https://marlo.example/", title: "Home" }]);
+        expect(fedChars, `${label}: fedChars`).toBeLessThan(xml.length);
+      } finally {
+        writeSpy.mockRestore();
+      }
+    }
+
+    // Index of thousands of child sitemaps stays fast and bounded in requests.
+    const hugeIndex = sitemapIndexXml(Array.from({ length: 5000 }, (_, i) => `https://marlo.example/sm-${i}.xml`));
+    let reqCount = 0;
+    const baseHuge = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") return xmlResponse(hugeIndex);
+      if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+      if (u.pathname.startsWith("/sm-")) return xmlResponse(sitemapXml([]));
+      return new Response("Not found", { status: 404 });
+    });
+    const reqHuge: PageRequest = (url, addresses, signal) => {
+      reqCount += 1;
+      return baseHuge(url, addresses, signal);
+    };
+    const hugeRes = await listSite("https://marlo.example/", { request: reqHuge, lookup: publicLookup, maxRequests: 10 });
+    expect(reqCount).toBeLessThanOrEqual(10);
+    expect(hugeRes.cut).toBe(true);
+  });
+
+  it("strips control characters and bidi overrides from titles and avoids false-positive cut on failing sitemap entries", async () => {
+    const enc = (html: string) => new TextEncoder().encode(html);
+    expect(extractHtmlTitle(enc("<title>Red &#27;[31m\u0007\u202eKiln\u007f</title>"))).toBe("Red [31mKiln");
+
+    const req = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
+      if (u.pathname === "/sitemap.xml") {
+        return xmlResponse(sitemapXml(["https://marlo.example/missing", "https://marlo.example/only-valid"]));
+      }
+      if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
+      if (u.pathname === "/only-valid") return htmlPage("Valid", "<p>Valid</p>");
+      return new Response("Not found", { status: 404 });
+    });
+    const listed = await listSite("https://marlo.example/", { request: req, lookup: publicLookup, maxPages: 1 });
+    expect(listed.pages).toEqual([{ url: "https://marlo.example/only-valid", title: "Valid" }]);
+    expect(listed.cut).toBe(false);
+  });
 });

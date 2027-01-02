@@ -42,9 +42,20 @@ export const MAX_TAKE_URLS = 60;
 
 const MAX_XML_DEPTH = 64;
 const XML_CHUNK_CHARS = 1024;
+const MAX_XML_NAME_LEN = 256;
+const MAX_XML_ATTRS = 64;
+const MAX_XML_ATTR_CHARS = 8192;
+const MAX_LOC_CHARS = 4096;
 const MAX_TITLE_CHARS = 200;
 const MAX_TITLE_STRIP_PASSES = 8;
 const MAX_SITEMAP_CANDIDATES = 5000;
+const MAX_PARSED_LOCS = MAX_SITEMAP_CANDIDATES + 1;
+const SITEMAP_NAMESPACES = new Set([
+  "http://www.sitemaps.org/schemas/sitemap/0.9",
+  "https://www.sitemaps.org/schemas/sitemap/0.9",
+  "http://www.google.com/schemas/sitemap/0.84",
+  "https://www.google.com/schemas/sitemap/0.84",
+]);
 const ASSET_EXTENSIONS = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp|tiff?|css|m?js|cjs|map|woff2?|ttf|otf|eot|mp4|webm|mov|avi|mp3|wav|ogg|m4a|flac|zip|tar|gz|tgz|bz2|xz|7z|rar|dmg|exe|bin|iso|wasm)$/i;
 
 export interface ListOptions {
@@ -148,7 +159,11 @@ export function sanitizeTitle(raw: string): string | null {
     if (next === current) break;
     current = next;
   }
-  const cleaned = current.replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
+  const cleaned = current
+    .replace(/[<>]/g, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!cleaned) return null;
   return cleaned.length > MAX_TITLE_CHARS ? cleaned.slice(0, MAX_TITLE_CHARS).trimEnd() : cleaned;
 }
@@ -236,51 +251,154 @@ function parseRobotsSitemaps(bytes: Uint8Array, canonicalHost: string, altHost: 
   return sitemaps;
 }
 
-/** Parses an XML sitemap or sitemap index safely (no DOCTYPE, bounded depth), stopping immediately on violation. */
-function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string[] } | null {
+interface XmlFrame {
+  el: string;
+  inSitemap: boolean;
+  restores: Array<[string, boolean | undefined]> | null;
+}
+
+/**
+ * Parses an XML sitemap or sitemap index safely with xmlns: false (avoiding
+ * namespace-URI × attribute amplification), tracking sitemap namespace bindings
+ * in O(1) per element, and bounding depth, tag names, attribute count/length,
+ * and <loc> length with immediate throw-and-catch abort on violation.
+ */
+function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string[]; truncated: boolean } | null {
   const xml = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   const pages: string[] = [];
   const sitemaps: string[] = [];
-  const stack: string[] = [];
+  const stack: XmlFrame[] = [];
+  const nsMap = new Map<string, boolean>();
+  let sitemapNsCount = 0;
   let locKind: "url" | "sitemap" | null = null;
   let locText = "";
+  let locTooLong = false;
+  let truncated = false;
 
-  const parser = new SaxesParser({ xmlns: true });
+  let tagAttrCount = 0;
+  let tagAttrChars = 0;
+  let pendingNs: Array<[string, boolean]> | null = null;
+
+  const setNs = (prefix: string, value: boolean): boolean | undefined => {
+    const prev = nsMap.get(prefix);
+    if (prev === true) sitemapNsCount -= 1;
+    if (value) sitemapNsCount += 1;
+    nsMap.set(prefix, value);
+    return prev;
+  };
+
+  const restoreNs = (prefix: string, prev: boolean | undefined): void => {
+    const cur = nsMap.get(prefix);
+    if (cur === true) sitemapNsCount -= 1;
+    if (prev === undefined) {
+      nsMap.delete(prefix);
+    } else {
+      if (prev) sitemapNsCount += 1;
+      nsMap.set(prefix, prev);
+    }
+  };
+
+  const parser = new SaxesParser({ xmlns: false });
   parser.on("doctype", badSitemap);
   parser.on("error", badSitemap);
-  parser.on("opentag", ({ local: localName, name }) => {
-    const el = (localName || name).toLowerCase();
-    stack.push(el);
+  parser.on("opentagstart", ({ name }) => {
+    if (stack.length >= MAX_XML_DEPTH) badSitemap();
+    if (name.length > MAX_XML_NAME_LEN) badSitemap();
+    tagAttrCount = 0;
+    tagAttrChars = 0;
+    pendingNs = null;
+  });
+  parser.on("attribute", ({ name, value }) => {
+    tagAttrCount += 1;
+    if (tagAttrCount > MAX_XML_ATTRS) badSitemap();
+    tagAttrChars += name.length + value.length;
+    if (tagAttrChars > MAX_XML_ATTR_CHARS) badSitemap();
+    if (name === "xmlns") {
+      (pendingNs ??= []).push(["", SITEMAP_NAMESPACES.has(value.trim())]);
+    } else if (name.startsWith("xmlns:")) {
+      const pfx = name.slice(6);
+      if (!pfx || pfx.includes(":")) badSitemap();
+      (pendingNs ??= []).push([pfx, SITEMAP_NAMESPACES.has(value.trim())]);
+    }
+  });
+  parser.on("opentag", ({ name }) => {
+    const colon = name.indexOf(":");
+    if (colon === 0 || colon === name.length - 1 || (colon > 0 && name.indexOf(":", colon + 1) >= 0)) {
+      badSitemap();
+    }
+    let restores: Array<[string, boolean | undefined]> | null = null;
+    if (pendingNs) {
+      restores = [];
+      for (const [pfx, isSitemap] of pendingNs) {
+        restores.push([pfx, setNs(pfx, isSitemap)]);
+      }
+      pendingNs = null;
+    }
+    const prefix = colon >= 0 ? name.slice(0, colon) : "";
+    const el = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+    const inSitemap = prefix === "" ? (nsMap.has("") ? nsMap.get("")! : sitemapNsCount === 0) : nsMap.get(prefix) === true;
+    stack.push({ el, inSitemap, restores });
     if (stack.length > MAX_XML_DEPTH) badSitemap();
-    if (el === "loc" && stack.length >= 2) {
-      const parent = stack[stack.length - 2];
-      if (parent === "url") {
-        locKind = "url";
-        locText = "";
-      } else if (parent === "sitemap") {
-        locKind = "sitemap";
-        locText = "";
+
+    if (inSitemap && el === "loc" && stack.length === 3) {
+      const root = stack[0]!;
+      const parent = stack[1]!;
+      if (root.inSitemap && parent.inSitemap) {
+        if (root.el === "urlset" && parent.el === "url") {
+          locKind = "url";
+          locText = "";
+          locTooLong = false;
+        } else if (root.el === "sitemapindex" && parent.el === "sitemap") {
+          locKind = "sitemap";
+          locText = "";
+          locTooLong = false;
+        }
       }
     }
   });
   parser.on("text", (text) => {
-    if (!locKind) return;
+    if (!locKind || locTooLong) return;
+    if (locText.length + text.length > MAX_LOC_CHARS) {
+      locTooLong = true;
+      locText = "";
+      return;
+    }
     locText += text;
   });
   parser.on("cdata", (text) => {
-    if (!locKind) return;
+    if (!locKind || locTooLong) return;
+    if (locText.length + text.length > MAX_LOC_CHARS) {
+      locTooLong = true;
+      locText = "";
+      return;
+    }
     locText += text;
   });
   parser.on("closetag", () => {
     const closed = stack.pop();
-    if (closed === "loc" && locKind) {
-      const value = locText.trim();
-      if (value) {
-        if (locKind === "url") pages.push(value);
-        else sitemaps.push(value);
+    if (!closed) return;
+    if (stack.length === 2 && closed.inSitemap && closed.el === "loc" && locKind) {
+      if (!locTooLong) {
+        const value = locText.trim();
+        if (value) {
+          if (locKind === "url") {
+            if (pages.length < MAX_PARSED_LOCS) pages.push(value);
+            else truncated = true;
+          } else {
+            if (sitemaps.length < MAX_PARSED_LOCS) sitemaps.push(value);
+            else truncated = true;
+          }
+        }
       }
       locKind = null;
       locText = "";
+      locTooLong = false;
+    }
+    if (closed.restores) {
+      for (let i = closed.restores.length - 1; i >= 0; i -= 1) {
+        const [pfx, prev] = closed.restores[i]!;
+        restoreNs(pfx, prev);
+      }
     }
   });
 
@@ -299,7 +417,7 @@ function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string
   } catch {
     return null;
   }
-  return { pages, sitemaps };
+  return { pages, sitemaps, truncated };
 }
 
 function normalizeCandidateUrl(raw: string, canonicalHost: string, altHost: string | null): string | null {
@@ -419,9 +537,14 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
     let cut = false;
     const sitemapQueue: Array<{ url: string; depth: number }> = [];
     const queuedSitemaps = new Set<string>();
+    let sitemapIdx = 0;
     const enqueueSitemap = (rawUrl: string, depth: number): void => {
       const normalized = normalizeCandidateUrl(rawUrl, canonicalHost, altHost);
       if (!normalized || queuedSitemaps.has(normalized)) return;
+      if (sitemapQueue.length >= maxRequests) {
+        cut = true;
+        return;
+      }
       queuedSitemaps.add(normalized);
       sitemapQueue.push({ url: normalized, depth });
     };
@@ -453,9 +576,9 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
     const seenSitemapKeys = new Set<string>();
     let sitemapBudgetHit = false;
 
-    while (sitemapQueue.length) {
+    while (sitemapIdx < sitemapQueue.length) {
       if (opts.signal?.aborted) throw new PagesCancelledError();
-      const next = sitemapQueue.shift()!;
+      const next = sitemapQueue[sitemapIdx++]!;
       if (visitedSitemaps.has(next.url)) continue;
       if (!budgetLeft()) {
         cut = true;
@@ -482,6 +605,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
       visitedSitemaps.add(raw.url);
       const parsed = parseSitemapXml(raw.bytes);
       if (!parsed) continue;
+      if (parsed.truncated) cut = true;
 
       for (const child of parsed.sitemaps) {
         const normalized = normalizeCandidateUrl(child, canonicalHost, altHost);
@@ -506,8 +630,8 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
         }
       }
 
-      // Stop reading more sitemaps once we already have far more candidates than maxPages.
-      if (sitemapCandidates.length > maxPages) {
+      // Stop reading more sitemaps once we already have more candidates than maxPages.
+      if (sitemapCandidates.length > maxPages && sitemapIdx < sitemapQueue.length) {
         cut = true;
         break;
       }
