@@ -5,10 +5,15 @@
 // A file is fetched once into a cache (SOSIA_VENDOR_CACHE, else
 // desktop/target/vendor), its size and SHA-256 are checked before anything
 // reads it, and an archive is unpacked into its own empty folder: no entry may
-// leave that folder, by its name or by a link. Nothing here runs when the app
+// leave that folder, by its name or by a link. The server is then built from
+// its pinned source with a pinned CMake, without what the app never uses
+// (OpenSSL, OpenMP, GPU libraries on Linux, the chat page, server tools), so
+// it needs no library a plain system lacks. Nothing here runs when the app
 // runs; the app never fetches.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 
@@ -20,9 +25,35 @@ export type VendorFile = {
   url: string;
   sha256: string;
   size: number;
+  /** An archive is what the program is built from or with, and never ships; any other file ships as it is. */
   archive: boolean;
-  /** For an archive: the entries that ship, relative to the archive, `*` within a name. Staged flat under their own names. */
-  keep?: string[];
+};
+
+/** One piece of somebody else's code inside the built program, and where its source carries its notice. */
+export type Notice = {
+  name: string;
+  licence: string;
+  /** In the source. */
+  file: string;
+  /** The first and last line of the notice, when the file holds more than that. */
+  lines?: [number, number];
+  /** The third-party folder this notice speaks for, when the file is not in it. */
+  covers?: string;
+};
+
+/** How the program is made from the archives, with CMake. Paths are relative to where an archive is unpacked. */
+export type VendorBuild = {
+  /** The source's own folder in its archive. */
+  source: string;
+  cmake: Partial<Record<Platform, string>>;
+  options: Partial<Record<Platform | "any", string[]>>;
+  targets: Partial<Record<Platform, string[]>>;
+  /** What ships of the build folder, `*` within a name. Staged flat under their own names. */
+  keep: Partial<Record<Platform, string[]>>;
+  /** The source's folder of other people's code: each folder in it needs a notice, or a place in `unused`. */
+  thirdParty: string;
+  unused: string[];
+  notices: Notice[];
 };
 
 export type VendorManifest = {
@@ -35,7 +66,11 @@ export type VendorManifest = {
   /** The staged file that carries the licence text. */
   licenceFile: string;
   files: VendorFile[];
+  build?: VendorBuild;
 };
+
+/** The staged file with the notices of the code inside a built program. */
+export const NOTICES = "NOTICES";
 
 /** A manifest and the folder name it stages into: vendor/llama-server.json stages vendor/llama-server/. */
 export type Vendored = { id: string; manifest: VendorManifest };
@@ -69,9 +104,27 @@ function checkManifest(where: string, value: unknown): VendorManifest {
     if (typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) bad(`${at}: sha256 must be 64 hex digits`);
     if (!Number.isSafeInteger(f.size) || f.size <= 0) bad(`${at}: size must be a whole number of bytes`);
     if (typeof f.archive !== "boolean") bad(`${at}: archive must be true or false`);
-    if (f.archive && (!Array.isArray(f.keep) || !f.keep.length)) bad(`${at}: an archive says which entries it keeps`);
-    if (!f.archive && f.keep !== undefined) bad(`${at}: only an archive keeps entries`);
-    for (const pattern of f.keep ?? []) if (typeof pattern !== "string" || outside(pattern)) bad(`${at}: keep ${String(pattern)} leaves the archive`);
+    if (f.archive && !m.build) bad(`${at}: an archive is only for a build`);
+  }
+  if (m.build) {
+    const b = m.build;
+    const inside = (what: string, value: unknown) => {
+      if (typeof value !== "string" || !value || outside(value)) bad(`build: ${what} ${String(value)} leaves its folder`);
+    };
+    inside("source", b.source);
+    inside("thirdParty", b.thirdParty);
+    for (const platform of new Set(m.files!.map((f) => f.platform).filter((p) => p !== "any"))) {
+      inside(`cmake for ${platform}`, b.cmake?.[platform as Platform]);
+      if (!b.targets?.[platform as Platform]?.length) bad(`build: no targets for ${platform}`);
+      if (!b.keep?.[platform as Platform]?.length) bad(`build: nothing kept for ${platform}`);
+      for (const pattern of b.keep[platform as Platform]!) inside("keep", pattern);
+    }
+    if (!Array.isArray(b.unused)) bad("build: no list of unused code");
+    if (!Array.isArray(b.notices) || !b.notices.length) bad("build: no notices");
+    for (const notice of b.notices) {
+      if (!notice.name || !notice.licence) bad("build: a notice without a name or a licence");
+      inside(`the notice of ${notice.name}`, notice.file);
+    }
   }
   return m as VendorManifest;
 }
@@ -243,10 +296,10 @@ export function unpackTarGz(bytes: Buffer, into: string): void {
   }
 }
 
-/** Entries of an unpacked archive that match one keep pattern; `*` stands for any part of one name. */
-function matching(unpacked: string, pattern: string): string[] {
+/** Files below a folder that match one pattern; `*` stands for any part of one name. */
+function matching(folder: string, pattern: string): string[] {
   const parts = path.posix.normalize(pattern).split("/");
-  const dir = path.join(unpacked, ...parts.slice(0, -1));
+  const dir = path.join(folder, ...parts.slice(0, -1));
   const last = parts.at(-1)!;
   if (!last.includes("*")) return fs.existsSync(path.join(dir, last)) ? [path.join(dir, last)] : [];
   const re = new RegExp(`^${last.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`);
@@ -254,58 +307,133 @@ function matching(unpacked: string, pattern: string): string[] {
 }
 
 /**
- * Fetches every manifest in <root>/vendor for one platform, then puts each
- * under <serverDir>/vendor/<id>/ with its licence file, and the manifests
- * beside them. Nothing is staged until every file is fetched and checked.
+ * The notices of everybody's code inside the built program, as one text. It
+ * stops at a notice that is not in the source, and at a folder of third-party
+ * code no notice speaks for, so a newer source can't bring one in unseen.
+ */
+export function noticesOf(build: VendorBuild, source: string): string {
+  const texts = build.notices.map(({ name, licence, file, lines }) => {
+    const at = path.join(source, file);
+    if (!fs.existsSync(at)) throw new Error(`the notice of ${name} is not in the source: ${file}`);
+    const all = fs.readFileSync(at, "utf8").split(/\r?\n/);
+    const text = (lines ? all.slice(lines[0] - 1, lines[1]) : all).join("\n").trim();
+    if (!text || (lines && lines[1] > all.length)) throw new Error(`the notice of ${name} is empty: ${file}`);
+    const title = `${name} (${licence})`;
+    return `${title}\n${"=".repeat(title.length)}\n\n${text}\n`;
+  });
+  const speaks = (folder: string) =>
+    build.unused.includes(folder) || build.notices.some(({ file, covers }) => covers === folder || file.startsWith(`${folder}/`));
+  const walk = (folder: string, top: boolean) => {
+    for (const entry of fs.readdirSync(path.join(source, folder), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const inner = `${folder}/${entry.name}`;
+      if (build.unused.includes(inner)) continue;
+      const licensed = fs.readdirSync(path.join(source, inner)).some((name) => /^(licen[cs]e|copying|notice)/i.test(name));
+      if ((top || licensed) && !speaks(inner)) throw new Error(`no notice speaks for ${inner}`);
+      walk(inner, false);
+    }
+  };
+  walk(build.thirdParty, true);
+  return texts.join("\n\n");
+}
+
+export type BuildJob = { cmake: string; source: string; out: string; options: string[]; targets: string[] };
+
+/** Configures and builds with CMake. No setting of this machine reaches it, and no path of this machine the program. */
+function cmakeBuild({ cmake, source, out, options, targets }: BuildJob): void {
+  const env: NodeJS.ProcessEnv = { HOME: out, LC_ALL: "C", GIT_CEILING_DIRECTORIES: path.dirname(source) };
+  for (const name of ["PATH", "TMPDIR", "DEVELOPER_DIR", "SDKROOT"]) if (process.env[name]) env[name] = process.env[name];
+  const maps = `"-ffile-prefix-map=${source}=llama.cpp" "-ffile-prefix-map=${out}=build"`;
+  const run = (args: string[]) => {
+    const done = spawnSync(cmake, args, { env, encoding: "utf8", maxBuffer: 1 << 28 });
+    if (done.status === 0) return;
+    const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`.trim().split("\n").slice(-40).join("\n");
+    throw new Error(`CMake failed (${done.error?.message ?? done.status})\n${said}`);
+  };
+  run(["-S", source, "-B", out, "-G", "Unix Makefiles", ...["C", "CXX", "OBJC", "ASM"].map((language) => `-DCMAKE_${language}_FLAGS=${maps}`), ...options]);
+  run(["--build", out, "--parallel", String(Math.max(1, Math.floor(os.availableParallelism() / 2))), "--target", ...targets]);
+}
+
+/**
+ * Fetches every manifest in <root>/vendor for one platform, builds what is
+ * built, then puts each under <serverDir>/vendor/<id>/ with its licence file
+ * and notices, and the manifests beside them. Nothing is staged until every
+ * file is fetched and checked and every build is done.
  */
 export async function stageVendor(
   root: string,
   serverDir: string,
   platform: Platform,
-  options: { cache?: string; download?: Download } = {},
+  options: { cache?: string; download?: Download; build?: (job: BuildJob) => void } = {},
 ): Promise<{ dir: string; staged: { id: string; main: string; licence: string; files: string[] }[] }> {
   const cache = options.cache ?? vendorCache(root);
   const vendored = readVendor(root);
   if (!vendored.length) throw new Error("vendor: no manifests in vendor/");
-  const fetched = [];
-  for (const { id, manifest } of vendored) fetched.push({ id, manifest, files: await fetchVendor(manifest, platform, cache, options.download) });
-
-  const dir = path.join(serverDir, "vendor");
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
-  const staged = [];
-  for (const { id, manifest, files } of fetched) {
-    const into = path.join(dir, id);
-    fs.mkdirSync(into);
-    const put: string[] = [];
-    const copy = (from: string, name: string) => {
-      const to = path.join(into, name);
-      if (fs.existsSync(to)) throw new Error(`vendor: ${manifest.name} stages ${name} twice`);
-      fs.copyFileSync(from, to);
-      fs.chmodSync(to, fs.statSync(from).mode & 0o755);
-      put.push(name);
-    };
-    for (const { file, path: at } of files) {
-      if (!file.archive) {
-        copy(at, path.basename(at));
-        continue;
-      }
-      const real = fs.realpathSync(at);
-      for (const pattern of file.keep!) {
-        const found = matching(at, pattern);
-        if (!found.length) throw new Error(`vendor: ${manifest.name} ${fileName(file.url)} has no ${pattern}`);
-        for (const entry of found) {
-          // A kept link is staged as the file it names, under the link's name; it must name a file in the same archive.
-          const resolved = fs.realpathSync(entry);
-          if (!resolved.startsWith(real + path.sep) || !fs.statSync(resolved).isFile()) throw new Error(`vendor: ${manifest.name} ${pattern} is not a file inside the archive`);
-          copy(resolved, path.basename(entry));
+  const scratch: string[] = [];
+  try {
+    const ready: { id: string; manifest: VendorManifest; files: { name: string; from: string }[]; notices: string | null }[] = [];
+    for (const { id, manifest } of vendored) {
+      const fetched = await fetchVendor(manifest, platform, cache, options.download);
+      const unpacked = fetched.filter(({ file }) => file.archive).map((f) => f.path);
+      scratch.push(...unpacked);
+      const files = fetched.filter(({ file }) => !file.archive).map((f) => ({ name: path.basename(f.path), from: f.path }));
+      let notices: string | null = null;
+      if (manifest.build) {
+        const build = manifest.build;
+        const find = (what: string) =>
+          unpacked.map((dir) => path.join(dir, what)).find((at) => fs.existsSync(at)) ??
+          (() => {
+            throw new Error(`vendor: ${manifest.name}: no archive holds ${what}`);
+          })();
+        const source = find(build.source);
+        const out = path.join(path.dirname(path.dirname(source)), "build");
+        scratch.push(out);
+        fs.rmSync(out, { recursive: true, force: true });
+        fs.mkdirSync(out);
+        try {
+          notices = noticesOf(build, source);
+          (options.build ?? cmakeBuild)({ cmake: find(build.cmake[platform]!), source, out, options: [...(build.options.any ?? []), ...(build.options[platform] ?? [])], targets: build.targets[platform]! });
+        } catch (error) {
+          throw new Error(`vendor: ${manifest.name}: ${(error as Error).message}`);
         }
+        const real = fs.realpathSync(out);
+        for (const pattern of build.keep[platform]!) {
+          const found = matching(out, pattern);
+          if (!found.length) throw new Error(`vendor: ${manifest.name}: the build made no ${pattern}`);
+          for (const entry of found) {
+            // A kept link is staged as the file it names, under the link's name.
+            const resolved = fs.realpathSync(entry);
+            if (!resolved.startsWith(real + path.sep) || !fs.statSync(resolved).isFile()) throw new Error(`vendor: ${manifest.name}: ${pattern} is not a file the build made`);
+            files.push({ name: path.basename(entry), from: resolved });
+          }
+        }
+        files.push({ name: manifest.licenceFile, from: path.join(source, manifest.licenceFile) });
       }
+      const names = files.map((file) => file.name);
+      for (const name of names) if (names.indexOf(name) !== names.lastIndexOf(name) || name === NOTICES) throw new Error(`vendor: ${manifest.name} stages ${name} twice`);
+      for (const needed of [manifest.main, manifest.licenceFile])
+        if (!files.some(({ name, from }) => name === needed && fs.existsSync(from))) throw new Error(`vendor: ${manifest.name} staged no ${needed}`);
+      ready.push({ id, manifest, files, notices });
     }
-    for (const needed of [manifest.main, manifest.licenceFile])
-      if (!put.includes(needed)) throw new Error(`vendor: ${manifest.name} staged no ${needed}`);
-    fs.copyFileSync(path.join(root, "vendor", `${id}.json`), path.join(dir, `${id}.json`));
-    staged.push({ id, main: path.join(into, manifest.main), licence: path.join(into, manifest.licenceFile), files: put.sort() });
+
+    const dir = path.join(serverDir, "vendor");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const staged = [];
+    for (const { id, manifest, files, notices } of ready) {
+      const into = path.join(dir, id);
+      fs.mkdirSync(into);
+      for (const { name, from } of files) {
+        fs.copyFileSync(from, path.join(into, name));
+        fs.chmodSync(path.join(into, name), fs.statSync(from).mode & 0o111 ? 0o755 : 0o644);
+      }
+      if (notices !== null) fs.writeFileSync(path.join(into, NOTICES), notices, { mode: 0o644 });
+      fs.copyFileSync(path.join(root, "vendor", `${id}.json`), path.join(dir, `${id}.json`));
+      staged.push({ id, main: path.join(into, manifest.main), licence: path.join(into, manifest.licenceFile), files: fs.readdirSync(into).sort() });
+    }
+    return { dir, staged };
+  } finally {
+    // Unpacked source, CMake and the build are some 600 MB; the checked archives stay.
+    for (const folder of scratch) fs.rmSync(folder, { recursive: true, force: true });
   }
-  return { dir, staged };
 }

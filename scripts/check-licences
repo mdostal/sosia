@@ -3,7 +3,8 @@
 // be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be
 // MPL-2.0; a font from @fontsource/ may also be OFL-1.1. Reads package-lock.json
 // in the current folder, and vendor/*.json (what ships beside the app), whose
-// licences follow the rule for what ships.
+// licences follow the rule for what ships; a program built from source also
+// names every piece of other people's code inside it, its licence and its notice.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -12,7 +13,7 @@ import { checkLicences, checkVendorLicences } from "./public-check.ts";
 const vendor = fs.existsSync("vendor") ? fs.readdirSync("vendor").filter((name) => name.endsWith(".json")).sort() : [];
 const problems = [
   ...checkLicences(JSON.parse(fs.readFileSync("package-lock.json", "utf8"))),
-  ...checkVendorLicences(vendor.map((name) => ({ file: `vendor/${name}`, licence: JSON.parse(fs.readFileSync(path.join("vendor", name), "utf8")).licence }))),
+  ...checkVendorLicences(vendor.map((name) => ({ ...JSON.parse(fs.readFileSync(path.join("vendor", name), "utf8")), file: `vendor/${name}` }))),
 ];
 if (problems.length) {
   console.error(problems.map((problem) => `check-licences: ${problem}`).join("\n"));

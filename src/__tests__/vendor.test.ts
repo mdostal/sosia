@@ -10,9 +10,9 @@ import { gzipSync } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { checkVendorTree, forbiddenPath } from "../../scripts/package-check.ts";
+import { checkVendorTree, foreignLibraries, forbiddenPath } from "../../scripts/package-check.ts";
 import { checkVendorLicences } from "../../scripts/public-check.ts";
-import { fetchVendor, readVendor, stageVendor, unpackTarGz, vendorCache, vendorPlatform, type VendorManifest } from "../../scripts/vendor.ts";
+import { fetchVendor, noticesOf, readVendor, stageVendor, unpackTarGz, vendorCache, vendorPlatform, type BuildJob, type VendorManifest } from "../../scripts/vendor.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const LICENCES = path.join(ROOT, "scripts/check-licences");
@@ -62,23 +62,34 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const SERVER_TGZ = tarGz([
+const SOURCE_TGZ = tarGz([
   { name: "llama-kiln/", type: "dir" },
-  { name: "llama-kiln/llama-server", body: "#!/bin/sh\necho kiln\n", mode: 0o755 },
   { name: "llama-kiln/LICENSE", body: "MIT License\nCopyright (c) Kiln Works\n" },
-  { name: "llama-kiln/libkiln.so.1.2", body: "made-up library" },
-  { name: "llama-kiln/libkiln.so.1", type: "symlink", link: "libkiln.so.1.2" },
-  { name: "llama-kiln/libkiln-net.so", body: "left out" },
+  { name: "llama-kiln/server.cpp", body: "// not ours\n// Copyright (c) Fernwick Ovens, MIT\nint main() {}\n" },
+  { name: "llama-kiln/vendor/glaze/LICENSE", body: "MIT License\nCopyright (c) Glaze Makers\n" },
+  { name: "llama-kiln/vendor/soot/soot.h", body: "// never built in" },
 ]);
+const CMAKE_TGZ = tarGz([{ name: "cmake/bin/cmake", body: "#!/bin/sh\n", mode: 0o755 }]);
+
+/** Stands in for CMake: makes what the made-up source would give. */
+function fakeBuild(job: BuildJob): void {
+  const bin = path.join(job.out, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "llama-server"), "#!/bin/sh\necho kiln\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "libkiln.so.1.2"), "made-up library");
+  fs.symlinkSync("libkiln.so.1.2", path.join(bin, "libkiln.so.1"));
+  fs.writeFileSync(path.join(bin, "libkiln-net.so"), "left out");
+}
 const MODEL = Buffer.from("GGUF made-up weights");
 const MODEL_LICENCE = Buffer.from("MIT License\nCopyright (c) Kiln Works\n");
 
 /** A repo with two manifests, and a download that answers from memory and counts its calls. */
-function repo(options: { serverBytes?: Buffer; licence?: string } = {}) {
+function repo(options: { licence?: string } = {}) {
   const root = path.join(dir, "repo");
   fs.mkdirSync(path.join(root, "vendor"), { recursive: true });
   const files: Record<string, Buffer> = {
-    "https://example.com/kiln/llama-kiln.tar.gz": options.serverBytes ?? SERVER_TGZ,
+    "https://example.com/kiln/llama-kiln.tar.gz": SOURCE_TGZ,
+    "https://example.com/kiln/cmake.tar.gz": CMAKE_TGZ,
     "https://example.com/kiln/kiln-small.gguf": MODEL,
     "https://example.com/kiln/LICENSE": MODEL_LICENCE,
   };
@@ -89,14 +100,23 @@ function repo(options: { serverBytes?: Buffer; licence?: string } = {}) {
     source: "https://example.com/kiln",
     main: "llama-server",
     licenceFile: "LICENSE",
-    files: (["linux-x64", "darwin-arm64"] as const).map((platform) => ({
-      platform,
-      url: "https://example.com/kiln/llama-kiln.tar.gz",
-      sha256: sha(SERVER_TGZ),
-      size: SERVER_TGZ.length,
-      archive: true,
-      keep: ["llama-kiln/llama-server", "llama-kiln/LICENSE", "llama-kiln/libkiln.so.*"],
-    })),
+    files: [
+      { platform: "any", url: "https://example.com/kiln/llama-kiln.tar.gz", sha256: sha(SOURCE_TGZ), size: SOURCE_TGZ.length, archive: true },
+      ...(["linux-x64", "darwin-arm64"] as const).map((platform) => ({ platform, url: "https://example.com/kiln/cmake.tar.gz", sha256: sha(CMAKE_TGZ), size: CMAKE_TGZ.length, archive: true })),
+    ],
+    build: {
+      source: "llama-kiln",
+      cmake: { "linux-x64": "cmake/bin/cmake", "darwin-arm64": "cmake/bin/cmake" },
+      options: { any: ["-DKILN=ON"], "linux-x64": ["-DSHARED=ON"] },
+      targets: { "linux-x64": ["llama-server"], "darwin-arm64": ["llama-server"] },
+      keep: { "linux-x64": ["bin/llama-server", "bin/libkiln.so.*"], "darwin-arm64": ["bin/llama-server"] },
+      thirdParty: "vendor",
+      unused: ["vendor/soot"],
+      notices: [
+        { name: "Glaze", licence: "MIT", file: "vendor/glaze/LICENSE" },
+        { name: "Fernwick Ovens", licence: "MIT", file: "server.cpp", lines: [2, 2] },
+      ],
+    },
   };
   const model: VendorManifest = {
     name: "kiln-small",
@@ -130,12 +150,20 @@ describe("the manifests in vendor/", () => {
       expect(manifest.licence).toBe("MIT");
       for (const file of manifest.files) {
         expect(file.platform).not.toMatch(/^win/);
-        for (const kept of file.keep ?? []) expect(forbiddenPath(kept)).toBeNull();
         expect(file.url).not.toMatch(/cuda|nvidia/i);
       }
     }
     const server = vendored.find((v) => v.id === "llama-server")!.manifest;
-    expect(server.files.map((f) => f.platform).sort()).toEqual(["darwin-arm64", "linux-x64"]);
+    expect(server.files.map((f) => f.platform).sort()).toEqual(["any", "darwin-arm64", "linux-x64"]);
+    for (const kept of Object.values(server.build!.keep).flat()) expect(forbiddenPath(kept)).toBeNull();
+  });
+
+  it("build llama-server without a library a plain system lacks, a page or a way to start programs", () => {
+    const { options, keep } = readVendor(ROOT).find((v) => v.id === "llama-server")!.manifest.build!;
+    for (const off of ["LLAMA_OPENSSL", "GGML_OPENMP", "LLAMA_SUBPROCESS", "LLAMA_BUILD_UI", "LLAMA_USE_PREBUILT_UI", "GGML_RPC"]) expect(options.any).toContain(`-D${off}=OFF`);
+    expect([...options.any!, ...options["linux-x64"]!].join(" ")).not.toMatch(/(VULKAN|CUDA|HIP|SYCL|OPENCL)=ON/);
+    expect(keep["linux-x64"]).toContain("bin/libggml-cpu-*.so");
+    expect(keep["linux-x64"]!.join(" ")).not.toMatch(/vulkan|rpc|\*\.so\.\*/);
   });
 
   it("refuses a manifest that is not pinned", () => {
@@ -248,36 +276,61 @@ describe("unpacking", () => {
 });
 
 describe("staging", () => {
-  it("puts llama-server and the model under <server>/vendor with licences and manifests", async () => {
+  it("builds llama-server and puts it and the model under <server>/vendor with licences, notices and manifests", async () => {
     const { root, download, cache } = repo();
     const serverDir = path.join(dir, "server");
-    const { staged } = await stageVendor(root, serverDir, "linux-x64", { cache, download });
+    const jobs: BuildJob[] = [];
+    const { staged } = await stageVendor(root, serverDir, "linux-x64", { cache, download, build: (job) => (jobs.push(job), fakeBuild(job)) });
+    expect(jobs.map((job) => [job.options, job.targets])).toEqual([[["-DKILN=ON", "-DSHARED=ON"], ["llama-server"]]]);
+    expect(path.basename(jobs[0]!.source)).toBe("llama-kiln");
     expect(staged.map((s) => s.id)).toEqual(["llama-server", "model"]);
     expect(fs.readdirSync(path.join(serverDir, "vendor")).sort()).toEqual(["llama-server", "llama-server.json", "model", "model.json"]);
-    expect(fs.readdirSync(path.join(serverDir, "vendor", "llama-server")).sort()).toEqual(["LICENSE", "libkiln.so.1", "libkiln.so.1.2", "llama-server"]);
+    expect(fs.readdirSync(path.join(serverDir, "vendor", "llama-server")).sort()).toEqual(["LICENSE", "NOTICES", "libkiln.so.1", "libkiln.so.1.2", "llama-server"]);
     expect(fs.readdirSync(path.join(serverDir, "vendor", "model")).sort()).toEqual(["LICENSE", "kiln-small.gguf"]);
     const link = path.join(serverDir, "vendor", "llama-server", "libkiln.so.1");
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(false);
     expect(fs.readFileSync(link, "utf8")).toBe("made-up library");
     if (process.platform !== "win32") expect(fs.statSync(path.join(serverDir, "vendor", "llama-server", "llama-server")).mode & 0o111).not.toBe(0);
-    expect(checkVendorTree(dir)).toEqual(["no packed server to hold vendor/"]);
+    const notices = fs.readFileSync(path.join(serverDir, "vendor", "llama-server", "NOTICES"), "utf8");
+    expect(notices).toContain("Copyright (c) Glaze Makers");
+    expect(notices).toContain("Copyright (c) Fernwick Ovens, MIT");
+    expect(notices).not.toContain("int main");
+    // Source, CMake and the build are gone; the checked archives stay.
+    expect(fs.existsSync(jobs[0]!.source) || fs.existsSync(jobs[0]!.out)).toBe(false);
+    expect(fs.existsSync(path.join(cache, sha(SOURCE_TGZ), "llama-kiln.tar.gz"))).toBe(true);
   });
 
   it("stages nothing when one file has wrong bytes", async () => {
-    const { root, cache } = repo();
+    const { root, cache, download } = repo();
     const serverDir = path.join(dir, "server");
-    const download = async (url: string) => (url.endsWith(".gguf") ? Buffer.from("GGUF other weights!!") : url.endsWith(".tar.gz") ? SERVER_TGZ : MODEL_LICENCE);
-    await expect(stageVendor(root, serverDir, "linux-x64", { cache, download })).rejects.toThrow(/kiln-small\.gguf/);
+    const wrong = async (url: string) => (url.endsWith(".gguf") ? Buffer.from("GGUF other weights!!") : download(url));
+    await expect(stageVendor(root, serverDir, "linux-x64", { cache, download: wrong, build: fakeBuild })).rejects.toThrow(/kiln-small\.gguf/);
     expect(fs.existsSync(path.join(serverDir, "vendor"))).toBe(false);
   });
 
-  it("refuses a kept entry the archive does not have", async () => {
-    const { root, download, cache } = repo();
-    const file = path.join(root, "vendor", "llama-server.json");
-    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
-    manifest.files[0].keep.push("llama-kiln/libmissing.so");
-    fs.writeFileSync(file, JSON.stringify(manifest));
-    await expect(stageVendor(root, path.join(dir, "server"), "linux-x64", { cache, download })).rejects.toThrow(/has no llama-kiln\/libmissing\.so/);
+  it("stages nothing when the build fails or makes less than is kept", async () => {
+    const { root, cache, download } = repo();
+    const serverDir = path.join(dir, "server");
+    const broken = () => {
+      throw new Error("CMake failed (1)");
+    };
+    await expect(stageVendor(root, serverDir, "linux-x64", { cache, download, build: broken })).rejects.toThrow(/llama-server: CMake failed/);
+    await expect(stageVendor(root, serverDir, "linux-x64", { cache, download, build: () => {} })).rejects.toThrow(/the build made no bin\/llama-server/);
+    expect(fs.existsSync(path.join(serverDir, "vendor"))).toBe(false);
+  });
+
+  it("refuses a source with code no notice speaks for, and a notice that is not there", async () => {
+    const { server } = repo();
+    const source = path.join(dir, "source");
+    fs.mkdirSync(source);
+    unpackTarGz(SOURCE_TGZ, source);
+    const at = path.join(source, "llama-kiln");
+    const build = server.build!;
+    expect(noticesOf(build, at)).toContain("Glaze (MIT)\n===========\n\nMIT License");
+    expect(() => noticesOf({ ...build, unused: [] }, at)).toThrow("no notice speaks for vendor/soot");
+    expect(() => noticesOf({ ...build, notices: [build.notices[1]!] }, at)).toThrow("no notice speaks for vendor/glaze");
+    expect(() => noticesOf({ ...build, notices: [...build.notices, { name: "Ash", licence: "MIT", file: "vendor/ash/LICENSE" }] }, at)).toThrow(/the notice of Ash is not in the source/);
+    expect(() => noticesOf({ ...build, notices: [...build.notices, { name: "Ash", licence: "MIT", file: "server.cpp", lines: [90, 91] }] }, at)).toThrow(/the notice of Ash is empty/);
   });
 });
 
@@ -297,6 +350,7 @@ describe("checking a package for what ships beside it", () => {
       "resources/server/vendor/model.json",
       "resources/server/vendor/llama-server/llama-server",
       "resources/server/vendor/llama-server/LICENSE",
+      "resources/server/vendor/llama-server/NOTICES",
       "resources/server/vendor/model/LICENSE",
       "resources/server/vendor/model/*.gguf",
     ]);
@@ -304,8 +358,18 @@ describe("checking a package for what ships beside it", () => {
 
   it("passes a staged server", async () => {
     const { root, download, cache } = repo();
-    await stageVendor(root, server(), "darwin-arm64", { cache, download });
+    const at = server();
+    await stageVendor(root, at, "darwin-arm64", { cache, download, build: fakeBuild });
     expect(checkVendorTree(path.join(dir, "pkg"))).toEqual([]);
+    fs.writeFileSync(path.join(at, "vendor", "llama-server", "NOTICES"), "Glaze (MIT)\n");
+    expect(checkVendorTree(path.join(dir, "pkg"))).toEqual(["resources/server/vendor/llama-server/NOTICES: Fernwick Ovens"]);
+  });
+
+  it("names a library a plain system lacks", () => {
+    const needed = ["libc.so.6", "libm.so.6", "libstdc++.so.6", "libgcc_s.so.1", "ld-linux-x86-64.so.2", "libkiln.so.1"];
+    expect(foreignLibraries(needed, ["libkiln.so.1"], "linux")).toEqual([]);
+    expect(foreignLibraries([...needed, "libgomp.so.1", "libssl.so.3", "libvulkan.so.1"], [], "linux")).toEqual(["libgomp.so.1", "libkiln.so.1", "libssl.so.3", "libvulkan.so.1"]);
+    expect(foreignLibraries(["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Versions/A/Metal", "/opt/homebrew/lib/libomp.dylib"], [], "darwin")).toEqual(["/opt/homebrew/lib/libomp.dylib"]);
   });
 
   it("forbids an NVIDIA library", () => {
@@ -321,6 +385,17 @@ describe("licences of what ships beside the app", () => {
     expect(checkVendorLicences([{ file: "vendor/llama-server.json", licence: "GPL-3.0" }, { file: "vendor/model.json" }])).toEqual([
       "vendor/llama-server.json: GPL-3.0 ships beside the app",
       "vendor/model.json: no licence ships beside the app",
+    ]);
+  });
+
+  it("holds the code inside a built program to the same rule", () => {
+    const file = "vendor/llama-server.json";
+    const notices = [{ name: "Glaze", licence: "BSD-2-Clause", file: "a" }, { name: "Ash", licence: "MIT-0", file: "b" }, { name: "Clay", licence: "LicenseRef-Public-Domain", file: "c" }];
+    expect(checkVendorLicences([{ file, licence: "MIT", build: { notices } }])).toEqual([]);
+    expect(checkVendorLicences([{ file, licence: "MIT", build: { notices: [] } }])).toEqual([`${file}: a built program without notices of the code inside it`]);
+    expect(checkVendorLicences([{ file, licence: "MIT", build: { notices: [{ name: "Soot", licence: "GPL-3.0", file: "d" }, { name: "Tar", licence: "MIT" }] } }])).toEqual([
+      `${file}: Soot: GPL-3.0 ships beside the app`,
+      `${file}: Tar: no notice`,
     ]);
   });
 
