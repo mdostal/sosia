@@ -91,7 +91,8 @@ export function OwnRecords({ holder, onHolder, onChanged, onSessionEnded }: { ho
       setRuns(null);
       setLostTouch(false);
       setView(now);
-      setBack("offer");
+      // A look that finds the same owner closes no question.
+      if (was.current !== now.mode) setBack("offer");
       if (was.current && was.current !== now.mode) onChanged();
       was.current = now.mode;
       onHolder?.(now.mode);

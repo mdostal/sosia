@@ -3,10 +3,10 @@
 import fs from "node:fs";
 
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { OwnAnswer, OwnView } from "../src/api/own.ts";
-import { OWN_REFUSALS, OWN_WORDS as W } from "../src/parts/states.ts";
+import { OWN_REFUSALS, OWN_WORDS as W, SWITCHED_OFF } from "../src/parts/states.ts";
 import { openWindow, still, test } from "./fixture.ts";
 
 const COPY: OwnView = { mode: "mirror", switchedAt: null, wayBackUntil: null, wayBack: false, here: true };
@@ -53,6 +53,15 @@ for (const { width, scheme, text } of SIZES) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
     let answer: OwnAnswer = COPY;
     await page.route("**/api/own", (route) => route.fulfill({ json: answer }));
+    // One owner of the records: the window's own look at the twin says the same as the button's part.
+    let holder: OwnView["mode"] = COPY.mode;
+    await page.route("**/api/status", async (route) => {
+      const real = await route.fetch();
+      const body = (await real.json()) as { twin: { mode: string } | null };
+      if ("mode" in answer) holder = answer.mode;
+      if (body.twin) body.twin.mode = holder;
+      await route.fulfill({ response: real, json: body });
+    });
     await page.route("**/api/own/back", (route) => route.fulfill({ json: { writtenSince: [{ kind: "fact", n: 5, names: ["Glazing", "Soldering", "Kiln building"] }, { kind: "document", n: 1, names: ["Raku notes"] }, { kind: "removed", n: 1, names: [] }] } }));
     await openWindow(page, await serve("mirror"));
     await page.getByRole("list", { name: "In your twin" }).waitFor();
@@ -187,6 +196,93 @@ test("two windows and a double press: one switch, and the other window follows i
   await expect(other.locator("#own-records")).toHaveText(W.ownTitle, { timeout: 20_000 });
   await expect(page.locator("#own-records")).toHaveText(W.ownTitle, { timeout: 20_000 });
   expect(fs.readdirSync(`${made.home}/backups`).filter((name) => name.startsWith("before-own-"))).toHaveLength(1);
+});
+
+test("what is typed in other windows stays when the records change hands, go back, and after a refused try", async ({ page, context, serve }) => {
+  test.slow();
+  const served = await serve("own");
+  const made = served.gigradar!;
+  await openWindow(page, served);
+  await page.getByRole("list", { name: "In your twin" }).waitFor();
+  const key = await page.evaluate(() => sessionStorage.getItem("sosia-key"));
+  const beside = async (hash: string): Promise<Page> => {
+    const other = await context.newPage();
+    await other.addInitScript((value) => sessionStorage.setItem("sosia-key", value!), key);
+    // The made-up twin has no open question: one is given, the rest is the real server.
+    await other.route("**/api/career-cards/questions*", (route) => route.fulfill({ json: { total: 1, said: [], questions: [{ question: "q1", print: "p1", kind: "dates", ends: "start", choices: [{ choice: "a", label: "2014", sources: [] }, { choice: "b", label: "2015", sources: [] }], about: { link: "sosia:fact/1", name: "Larkspur Maps", at: null } }] } }));
+    await other.goto(new URL(`/${hash}`, served.url).href);
+    return other;
+  };
+  /** Types, and marks the field itself: a field made anew with the same words is not the same field. */
+  const type = async (field: Locator, words: string) => {
+    await field.fill(words);
+    await field.evaluate((e) => void ((e as HTMLElement & { kept?: boolean }).kept = true));
+  };
+  const stands = async (field: Locator, words: string, what: string) => {
+    await expect(field, what).toHaveValue(words);
+    await expect(field, what).toBeFocused();
+    expect(await field.evaluate((e) => (e as HTMLElement & { kept?: boolean }).kept), `${what}: the same field`).toBe(true);
+  };
+  const status = (at: Page) => at.evaluate(async () => ((await (await fetch("/api/status", { headers: { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}` } })).json()) as { twin: { mode: string } | null }).twin?.mode);
+  /** The other windows look every few seconds: each has looked again since. */
+  const looked = (pages: Page[]) => Promise.all(pages.map(async (one) => { for (let i = 0; i < 2; i += 1) await one.waitForResponse((r) => new URL(r.url()).pathname === "/api/status" && r.ok(), { timeout: 15_000 }); }));
+
+  await go(page, "#/settings#own-records");
+  const sides = await beside("#/sides"), add = await beside("#/add");
+  const name = sides.getByLabel("Name", { exact: true });
+  await type(name, "Pottery");
+  await add.getByRole("button", { name: /^Paste text/ }).click();
+  const text = add.locator("form textarea");
+  await type(text, "Glazed three bowls.");
+  const addIt = add.getByRole("button", { name: "Add it" });
+  await expect(addIt).toBeDisabled();
+
+  // Refused: nothing moves in any window.
+  await page.getByLabel(W.file).fill(made.source);
+  await page.getByLabel(W.folder).fill(made.home);
+  await own(page).getByRole("button", { name: W.go }).click();
+  await expect(own(page).locator('[data-own="refused"]')).toBeVisible({ timeout: 20_000 });
+  await looked([sides, add]);
+  await stands(name, "Pottery", "Your sides, refused");
+  await stands(text, "Glazed three bowls.", "Add, refused");
+  await expect(addIt).toBeDisabled();
+
+  await page.getByLabel(W.folder).fill(made.gigradar);
+  await own(page).getByRole("button", { name: W.again }).click();
+  await expect(page.locator("#own-records")).toHaveText(W.ownTitle, { timeout: 20_000 });
+  await expect(addIt).toBeEnabled({ timeout: 15_000 });
+  await looked([sides]);
+  await stands(name, "Pottery", "Your sides, own");
+  await stands(text, "Glazed three bowls.", "Add, own");
+
+  const home = await beside("#/");
+  await home.getByRole("button", { name: /^Something else/ }).click();
+  const year = home.getByLabel(/dates/i);
+  await type(year, "2013");
+  const save = home.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeEnabled();
+
+  await own(page).getByRole("button", { name: W.goBack }).click();
+  await own(page).getByRole("button", { name: W.keep }).press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#own-records")).toHaveText(W.copyTitle, { timeout: 20_000 });
+  expect(await status(page)).toBe("mirror");
+  await expect(save).toBeDisabled({ timeout: 15_000 });
+  await expect(home.getByText(SWITCHED_OFF)).toBeVisible();
+  await expect(addIt).toBeDisabled({ timeout: 15_000 });
+  await looked([sides]);
+  await stands(name, "Pottery", "Your sides, back");
+  await stands(text, "Glazed three bowls.", "Add, back");
+  await stands(year, "2013", "Home, back");
+  for (const [what, one] of [["home", home], ["add", add]] as const) {
+    for (const [width, scheme] of [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"], [320, "light"]] as const) {
+      await one.setViewportSize({ width, height: 900 });
+      await one.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await fine(one, `${what} switched off, ${width} ${scheme}`);
+      await shot(one, `off-${what}-${width}-${scheme}`);
+    }
+  }
+  await stands(year, "2013", "Home, at every size");
 });
 
 test("refused on a made-up GigRadar that asked before: the twin is byte for byte the same and the choice stays", async ({ page, serve }) => {

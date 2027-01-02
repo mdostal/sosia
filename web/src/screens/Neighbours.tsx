@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type Neighbour, type NeighbourRead, type NeighboursView, type Side, type SidesView } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import { State } from "../parts/State.tsx";
 import { DraftPairs } from "../parts/DraftPairs.tsx";
 import { AppConnections } from "./AppConnections.tsx";
@@ -49,24 +50,30 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
     [onSessionEnded],
   );
 
-  const load = useCallback(() => {
+  const load = useCallback((quiet = false) => {
     get<NeighboursView>("/api/neighbours")
       .then((view) => setLoaded({ state: "ready", view }))
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.code === "newer_format") return setLoaded({ state: "newer" });
-        setLoaded({ state: "error", message: ended(e) });
+        const message = ended(e);
+        setLoaded((was) => (quiet && was.state === "ready" ? was : { state: "error", message }));
       });
   }, [ended]);
 
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
 
   // The sides a neighbour may be given. Without any, there is nothing to choose and nothing is missing.
   const [sides, setSides] = useState<Side[]>([]);
-  useEffect(() => {
+  const loadSides = useCallback(() => {
     get<SidesView>("/api/sides")
       .then((view) => setSides(view.sides))
-      .catch(() => setSides([]));
+      .catch(() => undefined);
   }, []);
+  useEffect(loadSides, [loadSides]);
+  useFollow(() => {
+    load(true);
+    loadSides();
+  }, loaded.state !== "ready");
 
   const change: Change = async (doing, done) => {
     setError(null);

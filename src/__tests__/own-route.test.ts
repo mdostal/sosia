@@ -95,6 +95,18 @@ const until = async (ready: () => boolean | Promise<boolean>) => {
 };
 const END = (told: Told) => told.lines.at(-1)!;
 
+it("forget names a copy that is damaged, and has taken nothing out", async () => {
+  copy();
+  const name = "twin.db.after-switch-2026-12-01T10-00-00Z";
+  fs.writeFileSync(path.join(home, name), fs.readFileSync(twinDbPath(home)).subarray(0, 131_072));
+  const was = bytes();
+  const { here } = await started();
+  const told = await here("POST", "/api/forget", { body: { link: "sosia:recording/1" } });
+  expect(told.status).toBe(409);
+  expect(told.json.error.message).toContain(`The copy ${name}`);
+  expect(bytes()).toBe(was);
+});
+
 describe("making a copy the owner's own", () => {
   it("has the same checks as the window, in the same order", () => expect(STEPS).toEqual(OWN_STEPS));
 

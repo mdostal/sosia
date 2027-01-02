@@ -14,6 +14,7 @@ import {
   type LineResult,
   type Question as QuestionData,
 } from "../api.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 import {
   batchProgressWords,
   batchStoppedWords,
@@ -216,6 +217,10 @@ export function JobCard({
   storagePrefix = DEFAULT_STORAGE_PREFIX,
 }: JobCardProps) {
   const uid = useId();
+  // A copy shows a card to read only. One that stood here before stays as it was left, switched off (rt-87).
+  const begun = useRef(!mirror);
+  if (!mirror) begun.current = true;
+  const readOnly = mirror && !begun.current;
   const sKey = cardStorageKey(card, storagePrefix);
   const localHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const receiptHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -505,7 +510,7 @@ export function JobCard({
         under: line.under,
         year,
         disputed,
-        dimmed: !mirror && (selfUnticked || parentUnticked) && !savedKeys.has(line.key),
+        dimmed: !readOnly && (selfUnticked || parentUnticked) && !savedKeys.has(line.key),
         changed: Boolean(changedLines[line.key]),
       };
     };
@@ -525,7 +530,7 @@ export function JobCard({
       groups.push({ id: kind, label: SECTION_LABEL[kind], lines: flat });
     }
     return { pageSources: srcList, pageGroups: groups };
-  }, [card.lines, childrenByParent, dependentsByKey, lineByKey, ticks, savedKeys, changedLines, mirror]);
+  }, [card.lines, childrenByParent, dependentsByKey, lineByKey, ticks, savedKeys, changedLines, readOnly]);
 
   const tickableLines = useMemo(() => card.lines.filter((l) => isTickable(l) && !savedKeys.has(l.key)), [card.lines, savedKeys]);
   const tickedLines = useMemo(() => tickableLines.filter((l) => ticks[l.key]), [tickableLines, ticks]);
@@ -802,7 +807,7 @@ export function JobCard({
   const summaryId = `${uid}-sum`;
   const orphanedChanged = Object.entries(changedLines).filter(([k]) => !lineByKey.has(k));
 
-  const footer = !mirror ? (
+  const footer = !readOnly ? (
     <div className="jc-foot">
       {unmatchedReceipts.map((r) => (
         <div key={r.questionId} className="jc-unmatched-receipt">
@@ -838,7 +843,7 @@ export function JobCard({
               <button
                 type="button"
                 className="btn mo-press"
-                disabled={undoing}
+                disabled={mirror || undoing}
                 onClick={() =>
                   void runUndo(phase.takeBack, {
                     returnTo: "partial",
@@ -860,7 +865,7 @@ export function JobCard({
           <button
             type="button"
             className="btn mo-press"
-            disabled={undoing}
+            disabled={mirror || undoing}
             onClick={() =>
               void runUndo(phase.remainingTakeBack, {
                 returnTo: "partial",
@@ -890,6 +895,7 @@ export function JobCard({
           <button
             type="button"
             className="btn btn-yes mo-press"
+            disabled={mirror}
             onClick={() => void runSave(phase.remaining, phase.savedKeys, phase.takeBack, phase.total)}
           >
             {goOnLabel(phase.remaining.length)}
@@ -900,7 +906,7 @@ export function JobCard({
       {phase.state === "error" && (
         <div className="jc-err" role="alert">
           <p>{phase.message}</p>
-          <button type="button" className="btn mo-press" onClick={() => void runSave(tickedLines)}>
+          <button type="button" className="btn mo-press" disabled={mirror} onClick={() => void runSave(tickedLines)}>
             {CARD_WORDS.tryAgain}
           </button>
         </div>
@@ -911,7 +917,7 @@ export function JobCard({
           <button
             type="button"
             className="btn btn-yes mo-press jc-yes"
-            disabled={tickedLines.length === 0 || phase.state === "saving"}
+            disabled={mirror || tickedLines.length === 0 || phase.state === "saving"}
             aria-disabled={tickedLines.length === 0 || phase.state === "saving" ? "true" : undefined}
             aria-describedby={summaryId}
             onClick={() =>
@@ -929,6 +935,7 @@ export function JobCard({
           </p>
         </div>
       )}
+      <SwitchedOff off={mirror} />
     </div>
   ) : undefined;
 
@@ -945,7 +952,7 @@ export function JobCard({
       onOpenSource={onOpenSource}
       className="jc-card"
       renderPrefix={
-        mirror
+        readOnly
           ? undefined
           : (pageLine) => {
               const line = lineByKey.get(pageLine.key);
@@ -958,7 +965,7 @@ export function JobCard({
                     type="checkbox"
                     className="jc-cb"
                     checked={checked}
-                    disabled={isDone || phase.state === "saving"}
+                    disabled={mirror || isDone || phase.state === "saving"}
                     aria-label={line.name}
                     onChange={() => toggleLine(line)}
                   />

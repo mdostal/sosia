@@ -11,6 +11,7 @@ import { Brand, Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
 import { Update } from "./parts/Update.tsx";
 import { GoneBack } from "./parts/WayBack.tsx";
+import { HandsContext, useHands } from "./follow.ts";
 import { useRoute, type Route } from "./route.ts";
 import { Add } from "./screens/Add.tsx";
 import { Chat } from "./screens/Chat.tsx";
@@ -78,27 +79,38 @@ export function App() {
       .catch(() => undefined);
   }, [phase]);
 
-  // Who holds the records can change while another page is open: the switch and the way back (rt-87) go on without the
-  // page that started them, and another window may start them. Busy asks the server on every page, so it is told here.
-  const [holder, setHolder] = useState<Status["mode"] | null>(null);
-  const [follows, setFollows] = useState(0);
-  const held = useRef<{ mode: Status["mode"] | null; running: boolean }>({ mode: null, running: false });
-  const seenHolder = useCallback((mode: Status["mode"] | null, switching = false) => {
-    const was = held.current;
-    if (switching) return void (held.current = { ...was, running: true });
-    if (!mode) return;
-    held.current = { mode, running: false };
-    setHolder(mode);
-    // Also after one that changed nothing: a page opened while it ran could not read the twin.
-    if (was.running || (was.mode && was.mode !== mode)) setFollows((n) => n + 1);
+  // Who holds the records can change while a page is open: the switch and the way back (rt-87) go on without the page that
+  // started them, and another window may start them. Busy asks the server on every page; the pages read it in follow.ts.
+  const { hands, heard, forget } = useHands();
+  // Settings saw a run end before Busy asked again.
+  const settled = useCallback((mode: Status["mode"]) => heard(mode), [heard]);
+
+  // A page reads again in place. When that takes away what had the focus, the focus goes to the title; else it stays.
+  const hadFocus = useRef<Element | null>(null);
+  useEffect(() => {
+    const into = (event: FocusEvent) => void (hadFocus.current = event.target instanceof Element ? event.target.closest("#main") && event.target : null);
+    // Nothing took it, and it still stands there: the owner pressed beside it.
+    const out = (event: FocusEvent) => void setTimeout(() => event.target === hadFocus.current && hadFocus.current?.isConnected && document.activeElement !== hadFocus.current && (hadFocus.current = null));
+    document.addEventListener("focusin", into);
+    document.addEventListener("focusout", out);
+    return () => {
+      document.removeEventListener("focusin", into);
+      document.removeEventListener("focusout", out);
+    };
   }, []);
-  const settled = useCallback((mode: Status["mode"]) => {
-    // Settings saw it end itself, and no page that is open now shows what was before.
-    held.current = { mode, running: false };
-    setHolder(mode);
-  }, []);
-  // The focus that stood in the page is gone with it; one in the menu stays where it is.
-  useEffect(() => void (follows > 0 && follow(route) && (!document.activeElement || document.activeElement === document.body) && focusTitle()), [follows]);
+  useEffect(() => {
+    const at = hadFocus.current;
+    if (!hands.changes || !at) return;
+    const gone = () => !at.isConnected && (seen.disconnect(), focusTitle(true));
+    const seen = new MutationObserver(gone);
+    seen.observe(document.body, { childList: true, subtree: true });
+    gone();
+    const stop = setTimeout(() => seen.disconnect(), 3000);
+    return () => {
+      seen.disconnect();
+      clearTimeout(stop);
+    };
+  }, [hands.changes]);
 
   // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
   const [voice, setVoice] = useState(false);
@@ -130,7 +142,7 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [phase, goneBack, round, route.screen, follows]);
+  }, [phase, goneBack, round, route.screen, hands.changes]);
 
   const ended = useCallback(() => setPhase("ended"), []);
   const started = useCallback(() => {
@@ -139,10 +151,10 @@ export function App() {
   }, []);
   // The twin the window shows is another now (the made-up one looked at, or left): start over at Home.
   const changed = useCallback(() => {
-    held.current = { mode: null, running: false };
+    forget();
     if (location.hash.startsWith("#/")) location.hash = "#/";
     started();
-  }, [started]);
+  }, [forget, started]);
 
   // The owner took the update back (rt-44): every route says so, and the window is one page until the update is asked for.
   const wentBack = useCallback(() => setGoneBack(true), []);
@@ -168,9 +180,13 @@ export function App() {
   }
   return (
     <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
-      {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} onHolder={seenHolder} />}
+      {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} onHolder={heard} />}
       {phase === "ready" && <Update />}
-      {phase === "ready" && <Screen key={follow(route) ? `${round}-${follows}` : round} route={route} holder={holder} onHolder={settled} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />}
+      {phase === "ready" && (
+        <HandsContext.Provider value={hands}>
+          <Screen key={round} route={route} holder={hands.mode} onHolder={settled} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />
+        </HandsContext.Provider>
+      )}
       {(phase === "ended" || phase === "code_needed" || phase === "code_used") && (
         <>
           <h1>Your twin</h1>
@@ -184,7 +200,7 @@ export function App() {
 }
 
 /** The focus on the title of the page that opens. A screen that is still being read has its title made again: then once more. */
-function focusTitle(): void {
+function focusTitle(now = false): void {
   const put = () => {
     if (document.activeElement && document.activeElement !== document.body) return;
     const title = document.querySelector<HTMLElement>("#main h1");
@@ -192,15 +208,13 @@ function focusTitle(): void {
     title.tabIndex = -1;
     title.focus({ focusVisible: false } as FocusOptions);
   };
+  if (now) put();
   const seen = new MutationObserver(put);
   seen.observe(document.body, { childList: true, subtree: true });
   setTimeout(() => seen.disconnect(), 3000);
 }
 
 const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "public" || route.screen === "neighbours" ? "settings" : route.screen);
-
-/** Read anew when the records changed hands. Talk may hold a question half written, and Settings follows by itself. */
-const follow = (route: Route): boolean => route.screen !== "talk" && route.screen !== "settings";
 
 function Screen({ route, holder, onHolder, onSessionEnded, onChanged, onGoneBack: wentBack }: { route: Route; holder: Status["mode"] | null; onHolder: (mode: Status["mode"]) => void; onSessionEnded: () => void; onChanged: () => void; onGoneBack: () => void }) {
   if (route.screen === "record") return <Record open={route.open} view={route.view} sort={route.sort} only={route.only} onSessionEnded={onSessionEnded} />;

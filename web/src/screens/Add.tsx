@@ -11,7 +11,9 @@ import { addForWords } from "../parts/card-words.ts";
 import { Folders } from "../parts/Folders.tsx";
 import { NotesFolder } from "../parts/NotesFolder.tsx";
 import { SpeechSetup } from "../parts/SpeechSetup.tsx";
+import { useCopy, useFollow } from "../follow.ts";
 import { Mark } from "../parts/Marks.tsx";
+import { SwitchedOff } from "../parts/SwitchedOff.tsx";
 import { notShown } from "../parts/RecordingHold.tsx";
 import { HeldPapers, holdOfAdded, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, PaperLiveRegions, usePaperHolds, type PaperHoldStore } from "../parts/PaperHold.tsx";
 import { ReadPapers } from "../parts/ReadPapers.tsx";
@@ -49,7 +51,8 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
   const [pasting, setPasting] = useState(false);
   const [addingPage, setAddingPage] = useState(false);
   const [over, setOver] = useState(false);
-  const [mirror, setMirror] = useState(false);
+  const [read, setRead] = useState(false);
+  const mirror = useCopy(read);
   const [openLink, setOpenLink] = useState<string | null>(open);
   const [readingTick, setReadingTick] = useState(0);
   const [narrow, setNarrow] = useState(() => (typeof matchMedia === "function" ? matchMedia("(max-width: 1099px)").matches : false));
@@ -84,7 +87,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
   useEffect(() => {
     let live = true;
     get<{ twin: { mode?: "own" | "mirror" } | null }>("/api/status")
-      .then((res) => live && setMirror(res.twin?.mode === "mirror"))
+      .then((res) => live && setRead(res.twin?.mode === "mirror"))
       .catch(() => undefined);
     return () => {
       live = false;
@@ -108,7 +111,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
   const load = useCallback(() => {
     get<{ items: AddedItem[] }>("/api/added", { limit: 50 })
       .then(({ items }) => setList({ state: "ready", items }))
-      .catch((error: unknown) => ended(error) || setList({ state: "failed", why: said(error, "Sosia could not list what was added.") }));
+      .catch((error: unknown) => ended(error) || setList((was) => (was.state === "ready" ? was : { state: "failed", why: said(error, "Sosia could not list what was added.") })));
   }, [ended]);
   useEffect(load, [load]);
 
@@ -160,6 +163,9 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
     holds.refresh();
     bumpReading();
   }, [holds, load, bumpReading]);
+
+  // A paper that lies open stays too, and so does everything typed below.
+  useFollow(reloadAll, list.state === "failed");
 
   /** Sends the files one after another: a failure is that file's own. */
   const take = async (files: File[]) => {
@@ -214,6 +220,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
         onDrop={(event) => {
           event.preventDefault();
           setOver(false);
+          if (mirror) return;
           void take([...event.dataTransfer.files]);
         }}
       >
@@ -228,6 +235,8 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
             className="visually-hidden"
             type="file"
             multiple
+            disabled={mirror}
+            aria-describedby={mirror ? "add-off" : undefined}
             accept=".pdf,.docx,.doc,.odt,.pptx,.odp,.rtf,.html,.htm,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
             onChange={(event) => {
               const files = [...(event.target.files ?? [])];
@@ -239,6 +248,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
             Choose files
           </label>
         </span>
+        <SwitchedOff id="add-off" field={false} off={mirror} />
       </div>
 
       {sent.length > 0 && (
@@ -290,16 +300,16 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
           <span>Other programs, if you have them.</span>
         </a>
       </div>
-      {pasting && <Paste onAdded={reloadAll} ended={ended} />}
-      {addingPage && <AddPageForm onAdded={reloadAll} ended={ended} />}
+      {pasting && <Paste mirror={mirror} onAdded={reloadAll} ended={ended} />}
+      {addingPage && <AddPageForm mirror={mirror} onAdded={reloadAll} ended={ended} />}
 
       <ReadPapers holds={holds} mirror={mirror} focusReading={focusReading} refreshKey={readingTick} onOpenPaper={openPaper} onChooseFiles={() => document.getElementById("add-files")?.click()} onAddPage={() => setAddingPage(true)} onChanged={reloadAll} ended={ended} />
 
       <HeldPapers store={holds} mirror={mirror} onOpenPaper={openPaper} />
 
       <SpeechSetup ended={ended} />
-      <Folders onRead={reloadAll} ended={ended} />
-      <NotesFolder onRead={reloadAll} ended={ended} />
+      <Folders mirror={mirror} onRead={reloadAll} ended={ended} />
+      <NotesFolder mirror={mirror} onRead={reloadAll} ended={ended} />
 
       <h2 ref={latelyHeadingRef} tabIndex={-1}>
         Added lately
@@ -309,6 +319,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
           {HOLD_DOES_ADDED}
         </p>
       )}
+      <SwitchedOff id="added-off" field={false} off={mirror && list.state === "ready" && list.items.length > 0} />
       {list.state === "loading" && <p role="status">Opening…</p>}
       {list.state === "failed" && <p role="alert">{list.why}</p>}
       {list.state === "ready" && list.items.length === 0 && <p className="soft">Nothing added yet.</p>}
@@ -327,7 +338,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
                 ended={ended}
               />
             ) : (
-              <RecordingRow key={item.link} item={item} onChanged={load} ended={ended} />
+              <RecordingRow key={item.link} item={item} mirror={mirror} onChanged={load} ended={ended} />
             ),
           )}
         </ul>
@@ -338,7 +349,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
   );
 }
 
-function Paste({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown) => boolean }) {
+function Paste({ mirror, onAdded, ended }: { mirror: boolean; onAdded: () => void; ended: (error: unknown) => boolean }) {
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [as, setAs] = useState<AddAs>("document");
@@ -378,16 +389,17 @@ function Paste({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown
         The text
         <textarea value={text} onChange={(event) => setText(event.target.value)} rows={8} required />
       </label>
-      <button type="submit" className="btn mo-press" disabled={state.busy || !text.trim()}>
+      <button type="submit" className="btn mo-press" disabled={mirror || state.busy || !text.trim()} aria-describedby={mirror ? "paste-off" : undefined}>
         Add it
       </button>
+      <SwitchedOff id="paste-off" off={mirror} />
       {state.said && <p role={state.failed ? "alert" : "status"}>{state.said}</p>}
     </form>
   );
 }
 
 /** Fetches one public https page by the address the owner typed, showing its text before anything is suggested. */
-function AddPageForm({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown) => boolean }) {
+function AddPageForm({ mirror, onAdded, ended }: { mirror: boolean; onAdded: () => void; ended: (error: unknown) => boolean }) {
   const [url, setUrl] = useState("");
   const [state, setState] = useState<{ busy: boolean; said: string | null; failed: boolean; fetched: AddedPage | null }>({ busy: false, said: null, failed: false, fetched: null });
 
@@ -414,9 +426,10 @@ function AddPageForm({ onAdded, ended }: { onAdded: () => void; ended: (error: u
         <input type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://..." maxLength={2048} required />
       </label>
       <p className="soft">Sosia fetches only this address over https, never local addresses, and follows no links.</p>
-      <button type="submit" className="btn mo-press" disabled={state.busy || !url.trim()}>
+      <button type="submit" className="btn mo-press" disabled={mirror || state.busy || !url.trim()} aria-describedby={mirror ? "page-off" : undefined}>
         {state.busy ? "Fetching…" : "Fetch page"}
       </button>
+      <SwitchedOff id="page-off" off={mirror} />
       {state.said && <p role={state.failed ? "alert" : "status"}>{state.said}</p>}
       {state.fetched && (
         <FetchedText page={state.fetched} />
@@ -562,12 +575,12 @@ function DocumentRow({
           </button>
         )}
         {!item.note && isFree && (
-          <button type="button" className="lk" disabled={reading.busy} onClick={readIt}>
+          <button type="button" className="lk" disabled={mirror || reading.busy} aria-describedby={mirror ? "added-off" : undefined} onClick={readIt}>
             {reading.busy ? "Reading…" : "Read it for me"}
           </button>
         )}
         {!item.note && isFree && item.url && (
-          <button type="button" className="lk" disabled={fetching} onClick={fetchAgain}>
+          <button type="button" className="lk" disabled={mirror || fetching} aria-describedby={mirror ? "added-off" : undefined} onClick={fetchAgain}>
             {fetching ? "Fetching…" : "Fetch again"}
           </button>
         )}
@@ -577,7 +590,7 @@ function DocumentRow({
       )}
       {reading.said && <p className="spare" role={reading.failed ? "alert" : "status"}>{reading.said}</p>}
       {fetched && <FetchedText page={fetched} />}
-      {open && !isHeld && <Lines id={item.id} name={displayName} ended={ended} />}
+      {open && !isHeld && <Lines id={item.id} name={displayName} mirror={mirror} ended={ended} />}
     </li>
   );
 }
@@ -585,7 +598,7 @@ function DocumentRow({
 type Whole = { state: "loading" } | { state: "failed" } | { state: "open"; doc: OpenedDocument };
 
 /** The whole document. The owner marks lines and says what they show: a suggestion, not a fact. */
-function Lines({ id, name, ended }: { id: number; name: string; ended: (error: unknown) => boolean }) {
+function Lines({ id, name, mirror, ended }: { id: number; name: string; mirror: boolean; ended: (error: unknown) => boolean }) {
   const [whole, setWhole] = useState<Whole>({ state: "loading" });
   const [from, setFrom] = useState<number | null>(null);
   const [to, setTo] = useState<number | null>(null);
@@ -650,12 +663,13 @@ function Lines({ id, name, ended }: { id: number; name: string; ended: (error: u
             {to !== null && to !== from ? `Lines ${from} to ${to} show the skill` : `Line ${from} shows the skill`}
             <input value={skill} onChange={(event) => setSkill(event.target.value)} maxLength={200} required />
           </label>
-          <button type="submit" className="btn mo-press" disabled={!skill.trim()}>
+          <button type="submit" className="btn mo-press" disabled={mirror || !skill.trim()} aria-describedby={mirror ? "lines-off" : undefined}>
             Suggest it
           </button>
           <a className="mo-link" href={openHref(first?.link ?? `sosia:document/${id}#line=${from}`)}>
             Open at {first?.slide ? `slide ${first.slide}` : `line ${from}`}
           </a>
+          <SwitchedOff id="lines-off" off={mirror} />
         </form>
       )}
       {result && <p role={result.failed ? "alert" : "status"}>{result.said}</p>}
@@ -663,9 +677,10 @@ function Lines({ id, name, ended }: { id: number; name: string; ended: (error: u
   );
 }
 
-function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChanged: () => void; ended: (error: unknown) => boolean }) {
+function RecordingRow({ item, mirror, onChanged, ended }: { item: AddedRecording; mirror: boolean; onChanged: () => void; ended: (error: unknown) => boolean }) {
   const [failed, setFailed] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = mirror || working;
   const choose = async (route: string, body?: unknown) => {
     setBusy(true);
     setFailed(null);

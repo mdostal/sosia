@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App.tsx";
+import { OWN_WORDS } from "../parts/states.ts";
 import { fakeServer, STATUS } from "./fake-server.ts";
 
 afterEach(() => {
@@ -53,10 +54,20 @@ describe("who holds the records changes while another page is open (rt-87)", () 
     expect(document.activeElement).toBe(menu);
   });
 
-  it("the focus that stood in the page goes to its title", async () => {
+  it("the focus that stands in the page stays there", async () => {
     const now = open("");
     await later(3100);
-    screen.getByRole("list", { name: "First steps" }).querySelector("a")!.focus();
+    const step = screen.getByRole("list", { name: "First steps" }).querySelector("a")!;
+    step.focus();
+    now.status = at("own");
+    await later(3100);
+    expect(document.activeElement).toBe(step);
+  });
+
+  it("the focus goes to the title only when what had it is gone", async () => {
+    const now = open("");
+    await later(3100);
+    screen.getByRole("link", { name: OWN_WORDS.go }).focus();
     now.status = at("own");
     await later(3100);
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));

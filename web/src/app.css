@@ -52,6 +52,15 @@ p {
   color: var(--soft);
 }
 
+/* Under a form that is off on a copy. In the drop zone the ground is darker, so the words are too. */
+.switched-off {
+  margin-top: var(--space-2);
+}
+
+.dz .switched-off {
+  color: inherit;
+}
+
 /* ---------- the frame ---------- */
 .frame {
   display: grid;

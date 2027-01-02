@@ -20,7 +20,7 @@ export function makeGigradar(root: string, { slow = 0, sign = true }: { slow?: n
     addCareerEvidence({ nodeId: skill.id }, { sourceKind: "repo", source: "drone-board", passage: `${name}, done by hand`, ownerConfirmed: confirmed }, { db });
   }
   db.exec(`CREATE TABLE episodes (id INTEGER PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, occurred_at TEXT NOT NULL, body TEXT NOT NULL, metadata TEXT NOT NULL,
-      external_id TEXT NOT NULL DEFAULT 'call-1', content_hash TEXT NOT NULL DEFAULT 'made-up-kiln-hash', file_path TEXT);
+      external_id TEXT NOT NULL DEFAULT 'call-1', content_hash TEXT NOT NULL DEFAULT 'made-up-kiln-hash', file_path TEXT, ingested_at TEXT NOT NULL DEFAULT '2026-10-02T16:00:00Z');
     INSERT INTO episodes (id, source, title, occurred_at, body, metadata) VALUES(1,'circleback','Kiln project','2026-10-02T15:00:00Z','# Call\n\n## Transcript\n\n- [0:05] **Robin Vale:** I rebuilt the kiln controller.\n','{}');`);
   db.close();
   fs.mkdirSync(gigradar);

@@ -6,6 +6,7 @@ import type { OpenQuestionsReply } from "../api/card-questions.ts";
 import { HomeQuestions, readQuestions } from "../parts/AskedQuestions.tsx";
 import { AutoNotice } from "../parts/AutoNotice.tsx";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
+import { useCopy, useFollow } from "../follow.ts";
 import { Mark, Shape } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { HomeReadingLine } from "../parts/ReadPapers.tsx";
@@ -51,11 +52,13 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   const [again, setAgain] = useState(0);
   const papersChanged = useCallback(() => setAgain((n) => n + 1), []);
 
-  useEffect(() => {
-    let live = true;
+  const reads = useRef(0);
+  const read = useCallback((quiet: boolean) => {
+    const mine = ++reads.current;
+    const live = () => reads.current === mine;
     (async () => {
       const { twin, opening } = await getStatus<Said>();
-      if (!twin) return live && setLoaded({ state: "none", film: opening === "new" });
+      if (!twin) return live() && setLoaded({ state: "none", film: opening === "new" });
       // Every waiting suggestion is read, so the ones ready to decide come first whatever their place (PANT-4401).
       const [facts, suggestions, questions] = await Promise.all([
         twin.facts > twin.factsConfirmed + twin.factsDenied ? get<Page<FactRow>>("/api/facts", { waiting: 1, limit: SHORT }).then((page) => page.items) : [],
@@ -68,24 +71,29 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
             })
           : NONE_ASKED,
       ]);
-      if (live) setLoaded({ state: "ready", twin, waiting: { facts, suggestions }, questions });
+      if (live()) setLoaded({ state: "ready", twin, waiting: { facts, suggestions }, questions });
     })().catch((error: unknown) => {
-      if (!live) return;
+      if (!live()) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-      if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
-      if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none", film: false });
-      setLoaded({ state: "failed", why: whyNotOpen(error) });
+      const show = (next: Loaded) => setLoaded((was) => (quiet && was.state === "ready" ? was : next));
+      if (error instanceof ApiError && error.code === "newer_format") return show({ state: "newer" });
+      if (error instanceof ApiError && error.code === "no_twin") return show({ state: "none", film: false });
+      show({ state: "failed", why: whyNotOpen(error) });
     });
-    return () => {
-      live = false;
-    };
   }, [onSessionEnded]);
+  useEffect(() => {
+    read(false);
+    return () => void (reads.current += 1);
+  }, [read]);
+  useFollow(() => read(true), loaded.state === "failed" || loaded.state === "loading");
 
   const close = useCallback(() => {
     setOpen(null);
     // A paper that was held may have taken the question it was opened from with it.
     (opener.current?.isConnected ? opener.current : document.getElementById("home-h"))?.focus();
   }, []);
+
+  const mirror = useCopy(loaded.state === "ready" && loaded.twin.mode === "mirror");
 
   if (loaded.state === "none") {
     return <FirstRun film={loaded.film} onMade={(twin) => setLoaded({ state: "ready", twin, waiting: NONE_WAIT, questions: NONE_ASKED, made: true })} onLooking={onChanged} onSessionEnded={onSessionEnded} />;
@@ -118,7 +126,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
           }}
         />
       )}
-      {open && <SourcePanel link={open} mirror={loaded.state === "ready" && loaded.twin.mode === "mirror"} onChanged={papersChanged} onForgotten={papersChanged} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={mirror} onChanged={papersChanged} onForgotten={papersChanged} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
@@ -129,7 +137,7 @@ type Opener = (link: string, button: HTMLElement) => void;
  * Whether the two columns of the drawing have their room (rt-87): a wide window, its text not very large. Measured, as
  * the size of the text counts and the parts also stand in another order then, for the eye and for the Tab key alike.
  */
-function useTwoColumns(page: React.RefObject<HTMLElement | null>): boolean {
+function useTwoColumns(page: React.RefObject<HTMLElement | null>, drawn: boolean): boolean {
   const [two, setTwo] = useState(false);
   useLayoutEffect(() => {
     if (!page.current) return;
@@ -142,20 +150,28 @@ function useTwoColumns(page: React.RefObject<HTMLElement | null>): boolean {
     const seen = new ResizeObserver(look);
     seen.observe(page.current);
     return () => seen.disconnect();
-  }, [page]);
+  }, [page, drawn]);
   return two;
 }
 
 function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, onSessionEnded }: { twin: Status; waiting: Waits; questions: OpenQuestionsReply | null; again: number; made: boolean; /** A paper lies open beside it. */ beside: boolean; onOpen: Opener; onSessionEnded: () => void }) {
   // A yes or a no said here changes the counts: they are read again after each one.
   const [twin, setTwin] = useState(first);
+  const mirror = useCopy(twin.mode === "mirror");
   /** How many questions are open now, as the block that asks them last read it. */
   const [asked, setAsked] = useState(questions?.total ?? 0);
   const page = useRef<HTMLDivElement>(null);
-  const two = useTwoColumns(page) && !beside;
-  // What Home's list counts against: the one count of what waits when it opened (PANT-4039).
-  const [waits] = useState(first.facts - first.factsConfirmed - first.factsDenied + first.suggestionsWaiting);
-  if (twin.facts === 0 && twin.evidence === 0 && twin.ownPassages === 0) {
+  const empty = twin.facts === 0 && twin.evidence === 0 && twin.ownPassages === 0;
+  const two = useTwoColumns(page, !empty) && !beside;
+  // What Home's list counts against: the one count of what waits when it was read (PANT-4039).
+  const waits = first.facts - first.factsConfirmed - first.factsDenied + first.suggestionsWaiting;
+  // Read again as the records changed hands.
+  useEffect(() => setTwin(first), [first]);
+  const refreshTwin = useCallback(
+    () => get<{ twin: Status | null }>("/api/status").then(({ twin: now }) => now && setTwin(now), () => undefined),
+    [],
+  );
+  if (empty) {
     // Just made: the twin comes to the door once (`first-run` in motion.yaml), with a small 1.
     if (made) {
       return (
@@ -195,11 +211,6 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
   const noLevel = twin.skills - twin.skillsWithLevel;
   const held = twin.heldEvidence + Object.values(twin.held).reduce((a, b) => a + b, 0);
   const hidden = twin.hiddenFacts ?? 0;
-  const refreshTwin = useCallback(
-    () => get<{ twin: Status | null }>("/api/status").then(({ twin: now }) => now && setTwin(now), () => undefined),
-    [],
-  );
-  const mirror = twin.mode === "mirror";
   const tryIt = (
     <div key="try" className="home-first">
       <TryAQuestion />
@@ -344,6 +355,15 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
   const [news, setNews] = useState("");
   const [focusOn, setFocusOn] = useState<string | "top" | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
+  // Read again as the records changed hands: what waits there has no answer yet, whatever was said here before.
+  const listed = useRef(waiting);
+  useEffect(() => {
+    if (listed.current === waiting) return;
+    listed.current = waiting;
+    setSaid({});
+    setFresh({});
+    setFailed(null);
+  }, [waiting]);
 
   const all: Ask[] = [...waiting.suggestions.map((row): Ask => ({ type: "suggestion", row })), ...waiting.facts.map((fact): Ask => ({ type: "fact", fact }))];
   // Each keeps the place it had when Home opened, so one that changed under a yes stays, with why nothing was stored.

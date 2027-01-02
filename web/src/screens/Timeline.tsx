@@ -10,6 +10,7 @@ import { getOpened, type Opened as FactOpened } from "../api/opened.ts";
 import type { SpansAnswer } from "../api/spans.ts";
 import type { AskedKeep } from "../parts/asked.ts";
 import { FormsKeep } from "../parts/piece-forms.ts";
+import { useCopy, useFollow } from "../follow.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts";
 import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
@@ -497,7 +498,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     return (t: Theme) => links.has(t.link) || names.has(t.name.toLowerCase());
   }, []);
 
-  const loadAll = useCallback(async () => {
+  /** `quietly`: what is on the screen stays until the new one is there, also when that does not come. */
+  const loadAll = useCallback(async (quietly = false) => {
     const seq = ++loadSeq.current;
     try {
       const { twin } = await getStatus();
@@ -518,7 +520,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       const themes = rawThemes.filter((t) => t.answer !== "denied by the owner" && t.answer !== "withdrawn");
       const facts = did.flat().filter((f) => !isExcludedFact(f)).map(withEmployerRefs);
       const isTied = tiedCheck(spansRes);
-      setSpansLoaded(spansRes);
+      setSpansLoaded((was) => (quietly && spansRes.state !== "ready" && was.state === "ready" ? was : spansRes));
       setShown((current) => {
         const kept = current.filter((link) => {
           const found = themes.find((t) => t.link === link);
@@ -535,9 +537,10 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     } catch (error: unknown) {
       if (!mounted.current || loadSeq.current !== seq) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-      if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
-      if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none" });
-      setLoaded({ state: "failed", why: whyNotOpen(error) });
+      const show = (next: Loaded) => setLoaded((was) => (quietly && was.state === "ready" ? was : next));
+      if (error instanceof ApiError && error.code === "newer_format") return show({ state: "newer" });
+      if (error instanceof ApiError && error.code === "no_twin") return show({ state: "none" });
+      show({ state: "failed", why: whyNotOpen(error) });
     }
   }, [fetchSpans, onSessionEnded, tiedCheck]);
 
@@ -798,6 +801,14 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     if (top) void loadOpenedPage(top, true, undefined, true);
   }, [loadAll, loadOpenedPage]);
 
+  // The records changed hands: the open page stays, with its forms and what is typed in them, and says what is true now.
+  useFollow(() => {
+    openedCache.current.clear();
+    void loadAll(true);
+    const top = openNow.current;
+    if (top) void loadOpenedPage(top, true, undefined, true);
+  }, loaded.state === "failed" || spansLoaded.state === "error" || pageState?.state === "failed");
+
   /** The open piece was joined into another: that one stands in its place, also on the way back. Its receipt takes the focus. */
   const onReplaced = useCallback(
     (from: string, to: string) => {
@@ -909,7 +920,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     setOpenSourceState({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar, suggestion: req.suggestion });
   }, []);
 
-  const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
+  const mirror = useCopy(loaded.state === "ready" && loaded.twin.mode === "mirror");
 
   return (
     <>

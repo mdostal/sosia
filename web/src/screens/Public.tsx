@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type PublicAbout, type PublicCopyState, type PublicItem, type PublicPlan } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import { State } from "../parts/State.tsx";
 import { openHref } from "../route.ts";
 
@@ -25,16 +26,18 @@ export function Public({ onSessionEnded }: { onSessionEnded: () => void }) {
     [onSessionEnded],
   );
 
-  const load = useCallback(() => {
+  const load = useCallback((quiet = false) => {
     get<PublicPlan>("/api/public")
       .then((plan) => setLoaded({ state: "ready", plan }))
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.code === "newer_format") return setLoaded({ state: "newer" });
-        setLoaded({ state: "error", message: ended(e) });
+        const message = ended(e);
+        setLoaded((was) => (quiet && was.state === "ready" ? was : { state: "error", message }));
       });
   }, [ended]);
 
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
+  useFollow(() => load(true), loaded.state !== "ready");
 
   const saveAbout = async (about: PublicAbout) => {
     setError(null);
@@ -43,8 +46,10 @@ export function Public({ onSessionEnded }: { onSessionEnded: () => void }) {
       const plan = await send<PublicPlan>("PUT", "/api/public/about", about);
       setLoaded({ state: "ready", plan });
       setSaid("Saved. Look at the copy again before you write it.");
+      return true;
     } catch (e) {
       setError(ended(e));
+      return false;
     }
   };
 
@@ -79,7 +84,7 @@ export function Public({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "error" && <p role="alert">{loaded.message}</p>}
-      {loaded.state === "ready" && <Ready key={loaded.plan.print} plan={loaded.plan} onSaveAbout={saveAbout} onWrite={write} />}
+      {loaded.state === "ready" && <Ready plan={loaded.plan} onSaveAbout={saveAbout} onWrite={write} />}
       {error && <p role="alert">{error}</p>}
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {said}
@@ -88,7 +93,7 @@ export function Public({ onSessionEnded }: { onSessionEnded: () => void }) {
   );
 }
 
-function Ready({ plan, onSaveAbout, onWrite }: { plan: PublicPlan; onSaveAbout: (about: PublicAbout) => Promise<void>; onWrite: (print: string) => Promise<void> }) {
+function Ready({ plan, onSaveAbout, onWrite }: { plan: PublicPlan; onSaveAbout: (about: PublicAbout) => Promise<boolean>; onWrite: (print: string) => Promise<void> }) {
   const [writing, setWriting] = useState(false);
   const changes = plan.changes;
   const same = changes !== null && !changes.about && changes.added.length + changes.removed.length + changes.changed.length + changes.skillsAdded.length + changes.skillsRemoved.length === 0;
@@ -268,10 +273,12 @@ function ChangeList({ title, items }: { title: string; items: PublicItem[] }) {
   );
 }
 
-function AboutForm({ about, onSave }: { about: PublicAbout; onSave: (about: PublicAbout) => Promise<void> }) {
+function AboutForm({ about, onSave }: { about: PublicAbout; onSave: (about: PublicAbout) => Promise<boolean> }) {
   const ids = { name: useId(), offers: useId(), reach: useId() };
-  const [draft, setDraft] = useState(about);
-  const set = (key: keyof PublicAbout) => (event: { target: { value: string } }) => setDraft({ ...draft, [key]: event.target.value });
+  // What was typed stays until it is saved, whatever else of the copy is read again meanwhile.
+  const [typed, setTyped] = useState<Partial<PublicAbout>>({});
+  const draft = { ...about, ...typed };
+  const set = (key: keyof PublicAbout) => (event: { target: { value: string } }) => setTyped({ ...typed, [key]: event.target.value });
   return (
     <section aria-labelledby="public-about">
       <h2 id="public-about">About you</h2>
@@ -280,7 +287,8 @@ function AboutForm({ about, onSave }: { about: PublicAbout; onSave: (about: Publ
         aria-label="About you"
         onSubmit={(event) => {
           event.preventDefault();
-          void onSave(draft);
+          const sent = typed;
+          void onSave(draft).then((saved) => saved && setTyped((now) => (now === sent ? {} : now)));
         }}
       >
         <label htmlFor={ids.name}>The name to show</label>

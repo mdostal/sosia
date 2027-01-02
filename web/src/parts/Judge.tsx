@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 import { flushSync } from "react-dom";
 
 import { ApiError, get, send } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import type { AutoLevel, AutoRated, AutoRatedBack, AutoRating, AutoReason, JudgeHand, JudgeLine, JudgeRest } from "../api/passes.ts";
 import { settingsAutomaticHref, waitingAutoHref } from "../route.ts";
 import { Deck, type DeckHandle, type Way } from "./Deck.tsx";
@@ -142,6 +143,10 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
   useEffect(() => {
     void load();
   }, [load]);
+  // A hand that lies here stays.
+  useFollow(() => {
+    if (loadError !== null) void load();
+  }, loadError !== null);
 
   // At the end it looks once more: whether another hand is open, and whether careful is worth a word. Never by itself a new hand.
   useEffect(() => {

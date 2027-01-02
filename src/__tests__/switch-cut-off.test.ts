@@ -152,3 +152,37 @@ it("forget reaches the twin that was kept when the owner went back", async () =>
   forget(home, "sosia:recording/1");
   expect(holding("rebuilt the kiln controller")).toEqual([]);
 });
+
+describe("forget with a copy that is damaged", () => {
+  /** A whole copy of the twin, broken far behind its first page: it opens, and only reading it all finds out. */
+  const broken = (name: string): void => {
+    const bytes = fs.readFileSync(twinDbPath(home));
+    bytes.fill(0xff, 4096 * 3, bytes.length - 4096);
+    fs.writeFileSync(path.join(home, name), bytes);
+  };
+  const all = () => Object.fromEntries((fs.readdirSync(home, { recursive: true }) as string[]).sort().filter((name) => fs.statSync(path.join(home, name)).isFile()).map((name) => [name, fs.readFileSync(path.join(home, name)).toString("base64")]));
+
+  it.each(["twin.db.after-switch-2026-12-01T10-00-00Z", "twin.db.before-format-3-2026-06-30T10-00-00Z"])("%s: nothing is forgotten yet, its name is said, and without it all of it goes", async (name) => {
+    await now();
+    const { link } = addText(home, { name: "Raku", text: WORDS });
+    await makeBackup({ home });
+    broken(name);
+    const before = all();
+    expect(() => forget(home, link)).toThrow(new RegExp(`${name}.*nothing was forgotten`, "i"));
+    expect(all()).toEqual(before);
+    fs.rmSync(path.join(home, name));
+    forget(home, link);
+    expect(holding(WORDS)).toEqual([]);
+  });
+
+  it("the same for a backup in the folder", async () => {
+    await now();
+    const { link } = addText(home, { name: "Raku", text: WORDS });
+    const { file } = await makeBackup({ home });
+    const bytes = fs.readFileSync(file);
+    fs.writeFileSync(file, bytes.subarray(0, Math.floor(bytes.length / 2)));
+    const before = all();
+    expect(() => forget(home, link)).toThrow(new RegExp(`${path.basename(file)}.*nothing was forgotten`, "i"));
+    expect(all()).toEqual(before);
+  });
+});

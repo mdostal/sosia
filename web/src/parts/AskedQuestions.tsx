@@ -7,7 +7,8 @@ import { ApiError, type Question as QuestionData } from "../api.ts";
 import type { AskedQuestion, OpenQuestionsReply, QuestionAbout } from "../api/card-questions.ts";
 import { getOpenQuestions } from "../api/open-questions.ts";
 import { openOnTimelineHref, waitingCardHref } from "../route.ts";
-import { askedOf, marked, readAgain, type Asked, type AskedKeep } from "./asked.ts";
+import { useFollow } from "../follow.ts";
+import { askedOf, marked, readAgain, typedIn, type Asked, type AskedKeep } from "./asked.ts";
 import { CARD_WORDS, questionAboutWords, tooLateWords } from "./card-words.ts";
 import { Question, type QuestionProps, type QuestionSavedPhase } from "./Question.tsx";
 
@@ -15,7 +16,7 @@ type Is = (is: Asked["is"], more?: Pick<Asked, "message" | "saved">) => void;
 type Shared = Pick<QuestionProps, "level" | "heading" | "about" | "numberOf" | "lineName" | "readOnly" | "focusOnMount" | "onOpenSource" | "onSessionEnded">;
 
 /** One question; `name` is what it is about, `onIs` says what became of it, and `onRead` that the server holds something else now. */
-function AskedOne({ item, name, onIs, onRead, ...shown }: { item: Asked; name: string; onIs: Is; onRead: () => void } & Shared) {
+function AskedOne({ item, name, onIs, onRead, onTyped, ...shown }: { item: Asked; name: string; onIs: Is; onRead: () => void; onTyped: (typed: boolean) => void } & Shared) {
   const note = useRef<HTMLParagraphElement>(null);
   const late = item.message !== undefined, gone = item.is === "gone";
   useEffect(() => {
@@ -30,6 +31,7 @@ function AskedOne({ item, name, onIs, onRead, ...shown }: { item: Asked; name: s
       {...shown}
       question={item.q}
       onSaving={() => onIs("saving")}
+      onTyped={onTyped}
       initialSaved={item.is === "done" ? item.saved : undefined}
       onAnswered={(_reply, choice, label) => done(choice === "unknown" || choice === "later" ? { kind: "saved_quiet", choice } : { kind: "saved_factual", choice, label })}
       onUndone={() => {
@@ -101,6 +103,7 @@ export function PageQuestion({ link, name, keep, conflict, readAs, onChanged, ..
           item={item}
           name={name}
           onIs={(is, more) => setItems((now) => marked(now.some((one) => one.q.question === item.q.question) ? now : [...now, item], item.q.question, is, more))}
+          onTyped={(typed) => setItems((now) => [...typedIn(now.some((one) => one.q.question === item.q.question) ? now : [...now, item], item.q.question, typed)])}
           onRead={() => onChanged?.()}
         />
       ))}
@@ -198,7 +201,9 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
           const kept = readAgain(was, now.questions, now.total <= now.questions.length, now.said);
           // Nothing was said yet: the first three as they are now, so one whose paper was let go is back in its place.
           if (next !== "three" && kept.every((item) => item.is === "open")) {
-            return now.questions.slice(0, THREE).map((q) => kept.find((item) => item.q.question === q.question) ?? { q, is: "open", deal });
+            const three = now.questions.slice(0, THREE);
+            const shown = three.map((q): Asked<AskedQuestion> => kept.find((item) => item.q.question === q.question) ?? { q, is: "open", deal });
+            return [...shown, ...kept.filter((item) => item.typed && !three.some((q) => q.question === item.q.question))];
           }
           if (next !== "three") return kept;
           // What was put off and comes up again is asked once: its old receipt goes.
@@ -217,6 +222,8 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
     [onSessionEnded, onTotal],
   );
 
+  // The records changed hands: other questions may be open there. What the owner typed and the receipts stay.
+  useFollow(() => void reread(), failed);
   // Another window may have answered one meanwhile, or a paper here was held.
   useEffect(() => {
     const back = () => void reread();
@@ -308,6 +315,10 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
                   // Not once more when it is saved: the owner may have opened another meanwhile.
                   if (is !== "done") setChosen(item.q.question);
                   setItems((now) => marked(now, item.q.question, is, more));
+                }}
+                onTyped={(typed) => {
+                  if (typed) setChosen(item.q.question);
+                  setItems((now) => typedIn(now, item.q.question, typed) as Asked<AskedQuestion>[]);
                 }}
                 onRead={() => {
                   void reread();

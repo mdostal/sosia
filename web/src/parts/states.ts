@@ -737,6 +737,10 @@ export const SERVER_SCRIPT_ONLY = "This page shows nothing without scripts. Save
 export const SERVER_FORGOTTEN = "This document was forgotten, so it is not taken back";
 export const SERVER_NOT_REACHED = ["Sosia could not reach that address.", "That address could not be found."];
 
+/** At a field or a button that writes into the twin, while the twin is a copy (rt-87). */
+export const SWITCHED_OFF_HERE = "This twin is a copy of what GigRadar holds, so this is switched off.";
+export const SWITCHED_OFF = `${SWITCHED_OFF_HERE} What you typed stays here.`;
+
 export const SITE_WORDS = {
   findItsPages: "Find its pages",
   findMorePages: "Find more pages",

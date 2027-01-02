@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { ApiError, get, send, type ReadByModel } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import type { Hold } from "../api/papers.ts";
 import type { ReadingPaperItem, ReadingStateAnswer, ReadingView } from "../api/reading.ts";
 import { addOpenHref, addReadHref, recordHref, waitingAutoHref } from "../route.ts";
@@ -237,10 +238,10 @@ export function ReadPapers({
         setLoaded({ state: "unavailable" });
         return null;
       }
-      setLoaded({
-        state: "failed",
-        message: error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED,
-      });
+      const message = error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED;
+      // While something holds the twin, as the switch does, what was read last stays, and a list that is open with it.
+      const busy = error instanceof ApiError && error.code === "busy";
+      setLoaded((was) => (busy && was.state === "ready" ? was : { state: "failed", message }));
       return null;
     }
   }, [ended]);
@@ -1717,6 +1718,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
   useEffect(() => {
     void load();
   }, [load]);
+  useFollow(() => void load());
 
   const polling = Boolean(view && (view.state === "going" || view.followOn));
   useEffect(() => {

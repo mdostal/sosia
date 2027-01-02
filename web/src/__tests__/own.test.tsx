@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OwnLine, OwnRefusal, OwnView } from "../api/own.ts";
 import { OWN_REFUSALS, OWN_WORDS as W } from "../parts/states.ts";
+import { HandsContext, useHands } from "../follow.ts";
 import { Settings } from "../screens/Settings.tsx";
 import { fakeServer, type Reply, type Routes } from "./fake-server.ts";
 
@@ -29,9 +30,19 @@ function stream() {
     end: () => act(async () => feed.close()),
   };
 }
+/** Settings as the window holds it: what one part hears of who holds the records, the others follow. */
+const nothing = () => {};
+function Window() {
+  const { hands, heard } = useHands();
+  return (
+    <HandsContext.Provider value={hands}>
+      <Settings section="own-records" onHolder={heard} onSessionEnded={nothing} />
+    </HandsContext.Provider>
+  );
+}
 const open = (routes: Routes) => {
   const server = fakeServer({ "/api/backup/automatic": { body: automatic }, ...routes });
-  render(<Settings section="own-records" onSessionEnded={() => {}} />);
+  render(<Window />);
   return server;
 };
 /** Only of this part: the one beside it has a Try again of its own. */
@@ -149,7 +160,7 @@ describe("left while it runs", () => {
     let now: OwnView = COPY;
     fakeServer({ "/api/backup/automatic": { body: automatic }, "/api/own": (_url, init) => (init.method === "POST" ? line.reply : { body: now }) });
     const heard = vi.fn();
-    const shown = render(<Settings section="own-records" onHolder={heard} onSessionEnded={() => {}} />);
+    const shown = render(<Settings section="own-records" onHolder={heard} onSessionEnded={nothing} />);
     await fill();
     await userEvent.click(button(W.go));
     expect(heard.mock.calls).toEqual([["mirror"]]);

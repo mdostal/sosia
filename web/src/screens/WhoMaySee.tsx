@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, get, send, type Seen, type SeenView } from "../api.ts";
 import { SEEN_LEVELS, seenLabel } from "../parts/seen.ts";
+import { useFollow } from "../follow.ts";
 import { State } from "../parts/State.tsx";
 import { openHref } from "../route.ts";
 
@@ -27,16 +28,18 @@ export function WhoMaySee({ onSessionEnded }: { onSessionEnded: () => void }) {
     [onSessionEnded],
   );
 
-  const load = useCallback(() => {
+  const load = useCallback((quiet = false) => {
     get<SeenView>("/api/seen/sources")
       .then((view) => setLoaded({ state: "ready", view }))
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.code === "newer_format") return setLoaded({ state: "newer" });
-        setLoaded({ state: "error", message: ended(e) });
+        const message = ended(e);
+        setLoaded((was) => (quiet && was.state === "ready" ? was : { state: "error", message }));
       });
   }, [ended]);
 
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
+  useFollow(() => load(true), loaded.state !== "ready");
 
   const change = async (doing: () => Promise<unknown>, done: string) => {
     setError(null);

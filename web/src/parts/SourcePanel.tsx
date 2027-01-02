@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
+import { useFollow } from "../follow.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 import type { Hold, PaperHoldAnswer, ShownPaper } from "../api/papers.ts";
 import { openHref, recordingHref, waitingCardHref } from "../route.ts";
 import { usePhone } from "./Frame.tsx";
@@ -45,10 +47,11 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
         if (!live) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         const code = error instanceof ApiError ? error.code : "";
-        setLoaded({
+        const next: Loaded = {
           state: "failed",
           message: code === "not_found" ? "That is not on file. That does not mean no." : code === "bad_request" ? "That is not a link to the twin." : "Sosia could not open this source.",
-        });
+        };
+        setLoaded((was) => (reloadCount > 0 && was.state === "open" && code !== "not_found" ? was : next));
       });
     return () => {
       live = false;
@@ -58,6 +61,8 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
   useEffect(() => {
     setReloadCount(0);
   }, [link]);
+  // The records changed hands while it lies open.
+  useFollow(() => loaded.state !== "forgotten" && setReloadCount((n) => n + 1), loaded.state === "failed");
 
   /** Marking a fact changes which sides may see it, so that part reads again. */
   const [marks, setMarks] = useState(0);
@@ -203,9 +208,10 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
           onShowHeld={() => void paperHold.showHeld()}
         />
       )}
-      {loaded.state === "open" && !mirror && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
+      {loaded.state === "open" && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
         <LifeMark
           key={`life ${link}`}
+          mirror={mirror}
           id={loaded.found.fact.node.id}
           life={loaded.found.fact.node.attributes?.life}
           sinceWords={loaded.found.fact.node.attributes?.sinceWords}
@@ -248,7 +254,7 @@ const LIVES: Array<{ life: Life; label: string }> = [
  * (rt-21). Only the owner says it. Marked outside work, it stays out of
  * resumes, job answers and every side about work.
  */
-function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: number; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
+function LifeMark({ id, mirror, life, sinceWords, onChanged, onSessionEnded }: { id: number; mirror: boolean; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
   const [mark, setMark] = useState<Life>(LIVES.find((one) => one.life === life)?.life ?? null);
   const [said, setSaid] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -266,6 +272,10 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
       setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that.");
     }
   };
+  // A copy has none of this, unless it stood here already: then it stays, switched off, with what was typed.
+  const begun = useRef(!mirror);
+  if (!mirror) begun.current = true;
+  if (!begun.current) return null;
   return (
     <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
       <h3 id={`${name}-h`}>Work or outside work</h3>
@@ -273,7 +283,7 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
         <legend className="soft">Outside work stays out of resumes, job answers and your sides about work.</legend>
         {LIVES.map((one) => (
           <label key={one.label} className="seen-level">
-            <input type="radio" name={name} checked={mark === one.life} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
+            <input type="radio" name={name} checked={mark === one.life} disabled={mirror} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
             <span>{one.label}</span>
           </label>
         ))}
@@ -289,11 +299,12 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
         <label htmlFor={`${name}-since`}>Since when</label>
         <input id={`${name}-since`} name="since" defaultValue={typeof sinceWords === "string" ? sinceWords : ""} maxLength={200} placeholder="since 2009" autoComplete="off" />
         <span className="rw-do">
-          <button type="submit" className="btn mo-press">
+          <button type="submit" className="btn mo-press" disabled={mirror}>
             Save since when
           </button>
         </span>
       </form>
+      <SwitchedOff off={mirror} />
       {problem && <p role="alert">{problem}</p>}
       <p aria-live="polite" aria-atomic="true" className="soft">
         {said}

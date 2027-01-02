@@ -33,7 +33,7 @@ import { checkedDate, LIFE_MARKS } from "../graph/life.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
-import { prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
+import { DamagedCopyError, prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
@@ -1126,6 +1126,7 @@ async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     return json(res, 200, whatGoes(opts.home, input.data.link));
   } catch (error) {
     if (error instanceof ForgetError) return error.code === "not_found" ? fail(res, 404, "not_found", `${error.message}.`) : fail(res, 400, "bad_request", "Forget takes a document, a recording or a piece of writing.");
+    if (error instanceof DamagedCopyError) return fail(res, 409, "bad_request", error.message);
     throw decisionError(error);
   }
 }
@@ -2223,6 +2224,7 @@ async function handle(
       forget(opts.home, `sosia:draft/${draftPair[1]}`);
     } catch (error) {
       if (error instanceof ForgetError) throw notFound("That draft pair is no longer there.");
+      if (error instanceof DamagedCopyError) return fail(res, 409, "bad_request", error.message);
       throw decisionError(error);
     }
     return json(res, 200, { pairs: draftPairs(opts.home) });

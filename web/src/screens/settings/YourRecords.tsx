@@ -1,26 +1,22 @@
 // Settings, Your records: what is taken in by itself, the copies that are kept, and the way back.
-import { useCallback, useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, backUp, get, restore, send } from "../../api.ts";
 import type { OwnView } from "../../api/own.ts";
+import { useFollow } from "../../follow.ts";
 import { AutoSwitch } from "../../parts/AutoSwitch.tsx";
 import { OwnRecords } from "../../parts/OwnRecords.tsx";
 import { WayBack } from "../../parts/WayBack.tsx";
 
 export function YourRecords({ section, onSessionEnded, onGoneBack, onOwnChanged, holder, onHolder }: { section: string | null; onSessionEnded: () => void; onGoneBack: () => void; onOwnChanged: () => void; holder: OwnView["mode"] | null; onHolder?: (mode: OwnView["mode"]) => void }) {
-  // Another owner of the records is another twin for the parts beside it: they are read again.
-  const [round, setRound] = useState(0);
-  const changed = useCallback(() => {
-    setRound((was) => was + 1);
-    onOwnChanged();
-  }, [onOwnChanged]);
+  // Another owner of the records is another twin for the parts beside it: each reads again in place (follow.ts).
   return (
     <div className="set-cols">
       <div className="set-stack">
-        <OwnRecords holder={holder} onHolder={onHolder} onChanged={changed} onSessionEnded={onSessionEnded} />
-        <AutoSwitch key={round} focusNow={section === "automatic" && round === 0} onSessionEnded={onSessionEnded} />
+        <OwnRecords holder={holder} onHolder={onHolder} onChanged={onOwnChanged} onSessionEnded={onSessionEnded} />
+        <AutoSwitch focusNow={section === "automatic"} onSessionEnded={onSessionEnded} />
       </div>
-      <div className="set-stack" key={round}>
+      <div className="set-stack">
         <AutomaticBackups onSessionEnded={onSessionEnded} />
         <BackUp onSessionEnded={onSessionEnded} />
         <WayBack onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} />
@@ -156,6 +152,9 @@ export function AutomaticBackups({ onSessionEnded }: { onSessionEnded: () => voi
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const id = useId();
+  const again = useRef<() => void>(() => undefined);
+  // The switch makes a copy of its own. The folder that is typed here stays.
+  useFollow(() => again.current(), view === null);
   useEffect(() => {
     let live = true;
     let first = true;
@@ -168,6 +167,7 @@ export function AutomaticBackups({ onSessionEnded }: { onSessionEnded: () => voi
       if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
       setProblem(error instanceof ApiError ? error.message : "The backup settings could not be read.");
     });
+    again.current = () => void refresh();
     void refresh();
     const timer = setInterval(() => void refresh(), 60_000);
     return () => { live = false; clearInterval(timer); };

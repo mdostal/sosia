@@ -49,6 +49,9 @@ export class ForgetError extends Error {
   }
 }
 
+/** A copy in the folder that cannot be read, found before anything was taken out. Its message may be shown as it is. */
+export class DamagedCopyError extends Error {}
+
 /** Progress reported while scrubbing backups during forget(). */
 export interface ForgetProgress {
   step: "backup";
@@ -260,6 +263,28 @@ function backupsIn(home: string): string[] {
     .filter(entry => entry.isFile() && entry.name.endsWith(".sosia"))
     .map(entry => path.join(folder, entry.name)))
     .filter(isSqlite);
+}
+
+/**
+ * Reads every copy forget will work in, from end to end, before anything is taken out. One that is damaged would stop it half
+ * way: the twin clean, and the source still in a copy that was not reached.
+ */
+function assertCopiesWhole(home: string): void {
+  for (const file of [...snapshotsIn(home), ...backupsIn(home)]) {
+    let whole: boolean;
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
+      whole = db.prepare("PRAGMA quick_check(1)").get()?.quick_check === "ok";
+    } catch (error) {
+      // In use is not damaged. SQLITE_CORRUPT and SQLITE_NOTADB are.
+      if (![11, 26].includes(((error as { errcode?: number }).errcode ?? 0) & 0xff)) throw error;
+      whole = false;
+    } finally {
+      db?.close();
+    }
+    if (!whole) throw new DamagedCopyError(`The copy ${path.relative(home, file)} in your twin's folder is damaged and cannot be read, so nothing was forgotten. Move it out of the folder, then forget again. It may still hold what you forget.`);
+  }
 }
 
 interface Work {
@@ -489,6 +514,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       dropCutOffSwitch(home);
       const { goes, work, kind, livePlan } = survey(home, link);
       assertSoundIdle(home, new Set(work.prints));
+      assertCopiesWhole(home);
       cleanSoundScratch(home);
       for (const name of fs.readdirSync(home)) {
         const match = /^\.speech-([a-f0-9]{64})\.json$/.exec(name);
