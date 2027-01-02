@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { factsShown } from "./fact-shown.ts";
 import { choicesPath, crossing, crossings, getSide, listSides, openChoices, pieceSide, pieceSides, setCrossing, setPieceSide, sourceSides, ChoiceError, type Side } from "./choices.ts";
 import { lifeOf, shownOn, type LifeMark } from "./graph/life.ts";
 import { evidenceHolds, evidenceSetAside, originalOf, originOf } from "./held.ts";
@@ -114,7 +115,15 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
  */
 export function heldBack(db: DatabaseSync): (piece: string, info: PieceInfo) => PieceInfo {
   const held = pieceHeld(db);
-  return (piece, info) => (held(piece) ? { ...info, title: "Held until you let it in", text: "" } : info);
+  let told: ReturnType<typeof factsShown> | undefined;
+  /** What only a held paper says of a fact that is shown for another reason is kept back too. */
+  const words = (piece: string, info: PieceInfo): PieceInfo => {
+    const id = Number(/^sosia:fact\/(\d+)$/.exec(piece)?.[1] ?? 0);
+    if (!id || !(told ??= factsShown(db)).touched(id)) return info;
+    const row = db.prepare("SELECT id, summary FROM career_nodes WHERE id = ?").get(id) as { id: number; summary: string | null };
+    return { ...info, text: clip(told.row(row).summary ?? "") };
+  };
+  return (piece, info) => (held(piece) ? { ...info, title: "Held until you let it in", text: "" } : words(piece, info));
 }
 /** Whether a fact, evidence, recording, paper or suggestion waits (or hangs on a held, denied, or set-aside edge). */
 function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
@@ -341,7 +350,10 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
     const answer = resolve(origInfo, pieceSide(choices, orig), bySource);
     if (answer.side !== null || answer.crosses) continue;
     waiting += 1;
-    if (waitingPieces.length < list) waitingPieces.push({ link: piece, title: found.title, text: found.text, source: SOURCES[narrow] });
+    if (waitingPieces.length < list) {
+      const { title, text } = back(piece, found);
+      waitingPieces.push({ link: piece, title, text, source: SOURCES[narrow] });
+    }
   }
   if (gigradarCount > 0) counts.set("gigradar", gigradarCount);
   const sources = (Object.keys(SOURCES) as Source[]).filter((source) => counts.get(source)).map((source) => ({ source, label: SOURCES[source], side: bySource.get(source) ?? null, count: counts.get(source)! }));
@@ -449,7 +461,7 @@ export function sourcePieces(db: DatabaseSync, choices: DatabaseSync, source: So
   const mirror = fromGigradar(db);
   const bySource = sourceSides(choices);
   const crossed = crossings(choices);
-  const sides = listSides(choices);
+  const sides = listSides(choices), back = heldBack(db);
   const page: PieceSide[] = [];
   let count = 0;
   for (const piece of pieces(db)) {
@@ -459,7 +471,7 @@ export function sourcePieces(db: DatabaseSync, choices: DatabaseSync, source: So
     if (count >= from && page.length < list) {
       const orig = originalOf(db, piece);
       const origInfo = orig === piece ? found : infoOf(db, orig, mirror);
-      page.push(pieceSideOf(choices, piece, found, bySource, crossed, sides, orig, origInfo));
+      page.push(pieceSideOf(choices, piece, back(piece, found), bySource, crossed, sides, orig, origInfo));
     }
     count += 1;
   }

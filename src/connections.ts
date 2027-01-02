@@ -8,6 +8,7 @@
 // mention, never proof: proof stays what the evidence says (src/twin.ts).
 import type { DatabaseSync } from "node:sqlite";
 
+import { factsShown } from "./fact-shown.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
@@ -186,8 +187,8 @@ export function talksNaming(db: DatabaseSync, node: { id: number; name: string }
 /** Every mention of every current theme, from what may be shown. */
 function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number>; holds: Holds; states: ReturnType<typeof statesFor> } {
   const holds = sourceHolds(db), states = statesFor(db, holds), evidenceHeld = evidenceHolds(db, holds);
-  const nodes = new Map<number, CareerNode>();
-  for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind] && !factHidden(states, node.id)) nodes.set(node.id, node);
+  const nodes = new Map<number, CareerNode>(), told = factsShown(db, { evHolds: evidenceHeld });
+  for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind] && !factHidden(states, node.id)) nodes.set(node.id, told.node(node));
   const matcher = new NameMatcher(nodes.values());
   const mentions: Mention[] = [];
   /** How many mentions each (theme, source) holds. */
@@ -485,8 +486,8 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
   };
 
   // Edges between two current themes. An edge that needs a rationale shows it.
-  const until = opts.until === undefined ? null : endOfPeriod(opts.until);
-  const eligible = edges.filter((edge) => {
+  const until = opts.until === undefined ? null : endOfPeriod(opts.until), told = factsShown(db);
+  const eligible = edges.map((edge) => ({ ...edge, ...(({ rationale, validFrom }) => ({ rationale, valid_from: validFrom }))(told.edge({ id: edge.id, rationale: edge.rationale, validFrom: edge.valid_from })) })).filter((edge) => {
     if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) return false;
     if (of !== null && edge.from_id !== of && edge.to_id !== of) return false;
     // Unknown is never "no": an edge without a readable date stays.

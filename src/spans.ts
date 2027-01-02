@@ -6,6 +6,7 @@
 // stay it names. docs/ARCHITECTURE.md, "Where a skill was used, as spans".
 import type { DatabaseSync } from "node:sqlite";
 
+import { factsShown } from "./fact-shown.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { type FactDates, readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, datesOfRow, severalEmployers } from "./graph/index.ts";
@@ -43,6 +44,8 @@ export interface Span {
   sources: number;
   /** Where it is written. */
   paper: string | null;
+  /** A date of this work is on file and not shown: a paper of it is held. */
+  datesHeld?: true;
 }
 
 interface NodeRow {
@@ -232,7 +235,12 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   const needWaiting = mode !== "spans";
 
   // Load nodes without reading raw `confirmation_state`: all state decisions come from src/state.ts.
-  const allNodes = db.prepare("SELECT id, kind, name, attributes, valid_from, valid_to, invalidated_at FROM career_nodes").all() as unknown as NodeRow[];
+  const shown = factsShown(db), unsaid = new Set<number>();
+  const allNodes = (db.prepare("SELECT id, kind, name, attributes, valid_from, valid_to, invalidated_at FROM career_nodes").all() as unknown as NodeRow[]).map((node) => {
+    const held = shown.datesHeld(node);
+    if (held.from || held.to) unsaid.add(node.id);
+    return shown.dates(node);
+  });
   const byId = new Map<number, NodeRow>();
   for (const node of allNodes) byId.set(node.id, node);
 
@@ -366,6 +374,13 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
     times.set(work.id, time);
     return time;
   }
+  /** Whether a date that timeOf() would have read is on file and not shown. */
+  const datesKept = (work: NodeRow): boolean =>
+    unsaid.size > 0 &&
+    (unsaid.has(work.id) ||
+      (work.kind === "employer"
+        ? (rolesAt().get(work.id) ?? []).some((role) => unsaid.has(role.id))
+        : work.kind !== "role" && timeOf(work).draw !== "filled" && [...(at().get(work.id) ?? [])].some((id) => unsaid.has(id) || (rolesAt().get(id) ?? []).some((role) => unsaid.has(role.id)))));
 
   // ---- what is on file ----
   type Pair = { skill: NodeRow; work: NodeRow; edges: Array<{ id: number; stated: Stated }>; suggestion: number | null };
@@ -831,6 +846,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         suggestion: oldestLine.minId,
         sources: t.sources,
         paper: t.paper,
+        ...(workFact && datesKept(workFact) ? { datesHeld: true as const } : {}),
       });
     }
   }
@@ -872,6 +888,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         suggestion,
         sources: t.sources,
         paper: t.paper,
+        ...(datesKept(work) ? { datesHeld: true as const } : {}),
       });
     }
   }

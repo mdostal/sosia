@@ -19,8 +19,8 @@ export interface CertificateDetails {
   from: string | null;
   to: string | null;
 }
-type Says = { [field in keyof CertificateDetails]?: string | null | undefined };
-type Fact = CertificateDetails & { id: number; name: string };
+export type Says = { [field in keyof CertificateDetails]?: string | null | undefined };
+export type Fact = CertificateDetails & { id: number; name: string };
 
 /**
  * The attribute with what the owner's yeses covered, one entry for each yes: WHICH details were shown to them or typed by
@@ -48,7 +48,7 @@ const written = (value: unknown): string | null => {
 };
 
 /** What is on file of a detail, as far as `said` says it too: a year alone gives no month. */
-function agreed(field: keyof CertificateDetails, onFile: string, said: string | null | undefined): string | null {
+export function agreed(field: keyof CertificateDetails, onFile: string, said: string | null | undefined): string | null {
   if (!said) return null;
   if (field === "issuer") return certificateNameKey(onFile) === certificateNameKey(said) ? onFile : null;
   if (field === "credentialId") return onFile.normalize("NFKC").trim().toLowerCase() === said.normalize("NFKC").trim().toLowerCase() ? onFile : null;
@@ -68,7 +68,7 @@ const ENTRY_WORDS = new Set(
 const NUMBER_WORDS = new Set(["number", "no", "id", "credential", "license", "licence"]);
 
 /** Takes every run of these words out of a text, whatever stands between them; null when it has none. */
-function without(part: string, value: string | null): string | null {
+export function without(part: string, value: string | null): string | null {
   const wanted = value ? certificateNameKey(value).split(" ").filter(Boolean) : [];
   if (!wanted.length) return null;
   const tokens = [...part.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ key: certificateNameKey(m[0]), at: m.index, end: m.index + m[0].length }));
@@ -83,7 +83,7 @@ function without(part: string, value: string | null): string | null {
 }
 
 /** What a passage says of this certificate: only when it, or a line of it, names this one and has no word that could be about anything else. */
-function entrySays(passage: string, fact: Fact, owners: readonly string[]): Says[] {
+export function entrySays(passage: string, fact: Fact, owners: readonly string[]): Says[] {
   return [...new Set([passage, ...passage.split(/[\r\n;•|]+/)])].flatMap((part): Says[] => {
     let rest = without(part, fact.name);
     if (rest === null) return [];
@@ -121,13 +121,17 @@ function entrySays(passage: string, fact: Fact, owners: readonly string[]): Says
  * What each source was read to say in the yeses that stand on these facts, each by itself: never what several said
  * together. `undo`: what the yes wrote, and the row it found.
  */
-export function saidOf(db: DatabaseSync, ids: readonly number[]): Array<{ undo: Record<string, unknown>; each: Array<{ source: string; change?: unknown }> }> {
-  if (!hasTable(db, "suggestions")) return [];
-  const rows = db.prepare("SELECT from_source, what, sources, undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ from_source: string; what: string; sources: string | null; undo: string }>;
-  return rows.map((row) => {
+export const saidOf = (db: DatabaseSync, ids: readonly number[]): Said[] => saidBy(db)(ids);
+/** One yes, with what each of its sources said. */
+export type Said = { undo: Record<string, unknown>; /** A machine's yes, not the owner's. */ auto: boolean; each: Array<{ source: string; change?: unknown }> };
+/** The same, for one reader that asks about many facts. */
+export function saidBy(db: DatabaseSync): (ids: readonly number[]) => Said[] {
+  if (!hasTable(db, "suggestions")) return () => [];
+  const yeses = db.prepare("SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') IN (SELECT value FROM json_each(?))");
+  return (ids) => (yeses.all(JSON.stringify(ids)) as Array<{ from_source: string; what: string; sources: string | null; undo: string; accepted_by?: string | null }>).map((row) => {
     const stored = JSON.parse(row.sources ?? "[]") as Array<{ source: string; change?: unknown }>, what = parse(row.what);
     const each = stored.length > 1 ? stored : [{ source: stored[0]?.source ?? row.from_source, change: stored[0]?.change ?? what }];
-    return { undo: parse(row.undo), each };
+    return { undo: parse(row.undo), auto: row.accepted_by === "auto", each };
   });
 }
 

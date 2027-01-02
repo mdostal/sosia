@@ -9,6 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
+import { factsShown } from "../fact-shown.ts";
 import { getCareerNode, listAllCareerEvidence, listCareerEdges, listCareerFacets, listCareerNodes, type CareerNodeKind } from "../graph/index.ts";
 import { DEPTH_PACING, detectCareerDepth, planChapters, probeKey, type CareerDepth, type CareerDepthProfile, type GapProbe, type GraphSnapshot, rankGapProbes } from "../graph/interviewer.ts";
 import { hasColumn, hasTable } from "../forget-twin.ts";
@@ -52,9 +53,9 @@ export function snapshotOf(db: DatabaseSync): GraphSnapshot {
   const interviews = new Set(keptInterviews(db).map((kept) => kept.recording));
   // A yes to words about one side of a thing does not say the whole of it is right (record.ts), so it may still be asked.
   const oneSide = (target: string, source: string): boolean => !confirmed.has(target) && interviews.has(Number(TURN.exec(source)?.[1]));
-  const aside = evidenceSetAside(db);
+  const aside = evidenceSetAside(db), told = factsShown(db, { aside });
   return {
-    nodes: nodes.map((node) => ({ id: node.id, kind: node.kind, name: node.name, summary: node.summary, attributes: node.attributes as Record<string, unknown>, validFrom: node.validFrom, validTo: node.validTo, lengthUnknown: node.datesRead && node.end === "unknown", confirmationState: node.confirmationState, fluencyTier: node.fluencyTier, lastPracticedAt: node.lastPracticedAt })),
+    nodes: nodes.map((node) => told.node(node)).map((node) => ({ id: node.id, kind: node.kind, name: node.name, summary: node.summary, attributes: node.attributes as Record<string, unknown>, validFrom: node.validFrom, validTo: node.validTo, lengthUnknown: node.datesRead && node.end === "unknown", confirmationState: node.confirmationState, fluencyTier: node.fluencyTier, lastPracticedAt: node.lastPracticedAt })),
     edges: listCareerEdges({ current: true }, { db })
       .filter((edge) => ids.has(edge.fromId) && ids.has(edge.toId) && shows(edge.id))
       .map((edge) => ({ id: edge.id, fromId: edge.fromId, toId: edge.toId, relation: edge.relation, confirmationState: edge.confirmationState })),
@@ -83,7 +84,8 @@ function withoutQuotes(db: DatabaseSync, question: Question): Question {
     const about = question.facet === "dates" ? "the dates for " : "";
     return { ...rest, text: `Two of your sources disagree about ${about}${question.nodeName}. Which is right, and what's the accurate version?` };
   }
-  return getCareerNode(question.nodeId, { db })?.summary ? { ...rest, text: `Is what I have on file about ${question.nodeName} right? Correct it or add who it was for.` } : question;
+  const about = getCareerNode(question.nodeId, { db });
+  return about && factsShown(db).node(about).summary ? { ...rest, text: `Is what I have on file about ${question.nodeName} right? Correct it or add who it was for.` } : question;
 }
 
 /** The question that waits, with the words it is about as they stand now; as kept when there are none to show. */

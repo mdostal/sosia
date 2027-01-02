@@ -10,6 +10,7 @@
 // so does one whose words changed since the owner chose. Unnamed clients are
 // put as "a client" in every word that goes. Nothing is written without the
 // owner's yes to the plan as it is now, and nothing is sent anywhere.
+import { factsShown } from "./fact-shown.ts";
 import { certificateDetails } from "./linked-certificates.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -264,7 +265,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
     else out[mark] += 1;
   }
 
-  const states = statesFor(db);
+  const states = statesFor(db), told = factsShown(db);
   const visible = seenLimit(db, choices, states);
   const showsEdge = edgesShown(
     db,
@@ -316,7 +317,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
       const date = /^\d{4}-\d{2}-\d{2}/.test(row.occurred_at ?? "") ? row.occurred_at!.slice(0, 10) : null;
       found.push({ link, kind: "recording", title, words, date, from: FROM.recordings!, where: null, skills: [], people: peopleIn([title, words, ...participantsOf(db, id)], [...participantsOf(db, id), ...clientNames], owner, things) });
     } else {
-      const row = db.prepare("SELECT kind, name, summary, confirmation_state AS state FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null; state: string };
+      const row = told.row(db.prepare("SELECT id, kind, name, summary, confirmation_state AS state FROM career_nodes WHERE id = ?").get(id) as { id: number; kind: string; name: string; summary: string | null; state: string });
       const title = scrub(`${row.kind}: ${row.name}`);
       if (row.kind === "client" && title !== `${row.kind}: ${row.name}`) {
         out.unnamedClient += 1;

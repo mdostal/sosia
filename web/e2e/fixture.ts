@@ -20,7 +20,7 @@ export interface Served {
   /** The website scenarios only: the server, for a test that stops it, and what it then leaves behind. */
   pid?: number;
   folders?: string[];
-  /** "pieces" only: each piece's address by its name. */
+  /** Each piece's address: by its name for "pieces", by its kind and case for "held-everywhere". */
   links?: Record<string, string>;
 }
 

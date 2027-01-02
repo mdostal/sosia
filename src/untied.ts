@@ -3,6 +3,7 @@
 // never appear. Every fact on file stands in the years, in one tray, or in both with `alsoInYears: true` (counted once).
 import type { DatabaseSync } from "node:sqlite";
 
+import { factsShown } from "./fact-shown.ts";
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { themes } from "./connections.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
@@ -304,9 +305,10 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
   const aside = evidenceSetAside(db);
   const evHeld = evidenceHolds(db, snapshot.holds);
 
-  const allNodes = db
+  const told = factsShown(db, { evHolds: evHeld, aside });
+  const allNodes = (db
     .prepare("SELECT id, kind, name, attributes, valid_from, valid_to, invalidated_at FROM career_nodes ORDER BY id")
-    .all() as unknown as NodeRow[];
+    .all() as unknown as NodeRow[]).map((node) => told.dates(node));
 
   const byId = new Map<number, NodeRow>();
   const visibleNodes: NodeRow[] = [];
@@ -794,7 +796,7 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
       link: rowLink,
       kind: "tie",
       name: skillName,
-      why: `used at ${span.viaName}, years not on file`,
+      why: `used at ${span.viaName}, ${span.datesHeld ? "years not shown" : "years not on file"}`,
       ...(span.state === "waits" ? { waiting: true as const } : {}),
     };
   });

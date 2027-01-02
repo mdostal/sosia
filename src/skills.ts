@@ -2,6 +2,7 @@
 // opaque handles are persisted; every page is rebuilt under today's choices.
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { factsShown } from "./fact-shown.ts";
 import { backsDirectly, getCareerNode, getCareerNodeDetail, listCareerNodes } from "./graph/index.ts";
 import { proveFor, withinSide, seenLimit, scrubText, unnamedClients } from "./for-others.ts";
 import { proveNode } from "./twin.ts";
@@ -68,8 +69,9 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
   const aside = evidenceSetAside(db);
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
   const sources = sourceHolds(db), holds = evidenceHolds(db, sources), shows = edgesShown(db, "neighbour", visible, states);
-  for (const node of nodes) {
-    const link = `sosia:fact/${node.id}`;
+  const told = factsShown(db, { evHolds: holds, aside });
+  for (const onFile of nodes) {
+    const node = told.node(onFile), link = `sosia:fact/${node.id}`;
     if (!visible(link)) continue;
     const raw = proveNode(db, node.name, node, { mentions: false });
     // A denied skill is absent, never a claim a learner should keep.

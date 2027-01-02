@@ -311,6 +311,17 @@ interface PanelPaperHold {
   onShowWords: () => void;
 }
 
+/** A detail that is missing while a paper of it is held is not shown. That is not the same as not on file. */
+function certificateLine(of: { issuer: string | null; credentialId?: string | null; validFrom: string | null; validTo: string | null }, held: boolean | undefined): string {
+  const missing = held ? "not shown" : "not on file", first = held ? "Not shown" : "Not on file";
+  return [
+    `Giver: ${of.issuer ?? first}`,
+    ...(of.credentialId === undefined ? [] : [`Number: ${of.credentialId ?? first}`]),
+    `Earned ${of.validFrom ?? `date ${missing}`}`,
+    of.validTo ? `ran out in ${of.validTo}` : `Expiry ${missing}`,
+  ].join(" · ");
+}
+
 function Body({ link, found, paperHold, onSessionEnded }: { link: string; found: Opened; paperHold: PanelPaperHold | null; onSessionEnded: () => void }) {
   const [, kind, id, unit, place] = LINK.exec(link) ?? [];
   const isDocLink = /^sosia:document\/\d+/.test(link);
@@ -321,8 +332,9 @@ function Body({ link, found, paperHold, onSessionEnded }: { link: string; found:
         <p className="soft">{node.kind}</p>
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
-        {node.kind === "certification" && <p>Giver: {typeof node.attributes?.issuer === "string" ? node.attributes.issuer : "Not on file"} · Number: {found.fact.certificate?.credentialId ?? "Not on file"} · Earned {node.validFrom ?? "date not on file"} · {node.validTo ? `ran out in ${node.validTo}` : "Expiry not on file"}</p>}
-        {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</li>)}</ul>}
+        {node.kind === "certification" && <p>{certificateLine({ issuer: typeof node.attributes?.issuer === "string" ? node.attributes.issuer : null, credentialId: found.fact.certificate?.credentialId ?? null, validFrom: node.validFrom ?? null, validTo: node.validTo ?? null }, found.fact.notShown)}</p>}
+        {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · {certificateLine(c, c.datesHeld)}</li>)}</ul>}
+        {found.fact.notShown && <p className="soft">One of its sources is held. What only that source says is not shown.</p>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
         {found.answer === "disputed" && (
           <>

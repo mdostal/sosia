@@ -3,7 +3,7 @@
 // the owner, who typed them. It is also shown when every held paper was read and gave no summary. Else it is not shown.
 import type { DatabaseSync } from "node:sqlite";
 
-import { saidOf, type ShownReading } from "./certificate-shown.ts";
+import { type Said, saidOf, type ShownReading } from "./certificate-shown.ts";
 import { heldOnRecord } from "./evidence-held.ts";
 import { foldText } from "./graph/text-key.ts";
 import { activeJoinedSources } from "./joined.ts";
@@ -11,11 +11,14 @@ import { activeJoinedSources } from "./joined.ts";
 /** What Sosia wrote down about a yes: it repeats the words of every source of that yes, held ones too. */
 const OWN_NOTE = /^sosia:(?:suggestion|fact)\//;
 
+/** A piece of a fact's evidence, as the rules for what may be shown read it. */
+export interface ShownPiece { id: number; source: string; passage: string; stance: string | null }
+
 /** What may be said of a fact's summary: the words, "held" where there are some that may not be shown, or null for none on file. */
-export function summaryShown(db: DatabaseSync, fact: { id: number; summary: string | null }, read: ShownReading): { words: string } | "held" | null {
+export function summaryShown(db: DatabaseSync, fact: { id: number; summary: string | null }, read: ShownReading, given?: { pieces: readonly ShownPiece[]; yeses: readonly Said[] }): { words: string } | "held" | null {
   const words = fact.summary?.trim();
   if (!words) return null;
-  const evidence = db.prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ?").all(`node:${fact.id}`) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
+  const evidence = given?.pieces ?? (db.prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ?").all(`node:${fact.id}`) as unknown as ShownPiece[]);
   const held = evidence.filter((e) => heldOnRecord(read.evHolds, e) && !OWN_NOTE.test(e.source));
   if (!held.length && !evidence.some((e) => heldOnRecord(read.evHolds, e))) return { words };
 
@@ -24,7 +27,7 @@ export function summaryShown(db: DatabaseSync, fact: { id: number; summary: stri
   if (open.some((e) => foldText(e.passage).includes(these))) return { words };
 
   const shown = new Set(open.map((e) => e.source));
-  const yeses = saidOf(db, [fact.id, ...activeJoinedSources(db, fact.id)]);
+  const yeses = given?.yeses ?? saidOf(db, [fact.id, ...activeJoinedSources(db, fact.id)]);
   const summaryOf = (change: unknown): unknown => (change as { summary?: unknown } | null | undefined)?.summary;
   for (const { undo, each } of yeses) {
     if (each.some((one) => shown.has(one.source) && same(summaryOf(one.change)))) return { words };

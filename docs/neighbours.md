@@ -114,14 +114,14 @@ It was not given `suggest`, so it has no tool for that, and asking anyway gets n
 
 ### A coach: what is known, how fresh, and a test result
 
-Suada asks what is known about a skill and how fresh it is. `fresh.score` is between 0 and 1; a null score is unknown.
+Suada asks what is known about a skill and how fresh it is. `fresh.score` is between 0 and 1; a null score is unknown. It is null, and so is `rusty`, when only a source the owner holds says when the skill was last used, as here: one note about brazing is held.
 
 ```json example
 {
   "as": "Suada",
   "call": "twin_prove",
   "arguments": { "skill": "Brazing" },
-  "answer": { "answer": { "skill": "Brazing", "level": "intermediate", "proof": 0, "proofMeans": "only mentioned", "fresh": { "rusty": false } } }
+  "answer": { "answer": { "skill": "Brazing", "level": "intermediate", "proof": 0, "proofMeans": "only mentioned", "fresh": { "score": null, "rusty": null } } }
 }
 ```
 
@@ -276,7 +276,8 @@ an unknown list is empty:
 
 Level, proof and confirmation are what `twin_prove` says, from the evidence this
 neighbour may see. `lastUsed` is the stored last-practiced date, or the end date
-freshness uses, never one estimated from a score. `how` reads recorded values and
+freshness uses, never one estimated from a score, and null when only a source
+the owner holds gives it. `how` reads recorded values and
 visible practice and learning links; nothing is guessed from a skill's name. A
 suggestion awaiting the owner's yes is not a skill, and neither is one the owner
 denied.

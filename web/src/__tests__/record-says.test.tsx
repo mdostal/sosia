@@ -124,12 +124,18 @@ const lines = (page: Opened): Line[] => {
 const uses = (c: Ctx) => near(c.career, c.node.id).filter((x) => WORK.includes(x.o.kind));
 const dated = (x: Near) => Boolean(x.o.from || x.o.to);
 
-/** A date of the thing itself that is missing: "none" only with no paper of its own held. */
-const noDate = (held: boolean, ...which: Array<"from" | "to">) => (c: Ctx) => which.every((w) => !c.node[w]) && sealed(c) === held;
+/** Its paper is held and the yes says nothing of who gave its dates: none of them is shown (PANT-5088). */
+const kept = (o: MadeNode) => o.fate === "sealed" || Boolean(o.alsoSealed);
+/** The roles at an employer that has no years of its own: its years are theirs. */
+const roleYears = (c: Ctx) => (c.node.kind === "employer" && !c.node.from && !c.node.to ? near(c.career, c.node.id).filter((x) => x.o.kind === "role") : []);
+/** A date of the thing itself that is missing: "none" only with no paper of its own held, and with one nothing tells which date is on file. */
+const noDate = (held: boolean, ...which: Array<"from" | "to">) => (c: Ctx) => (held ? sealed(c) || roleYears(c).some((x) => (x.hidden || kept(x.o)) && which.some((w) => x.o[w])) : which.every((w) => !c.node[w]) && !sealed(c));
+/** A date of its own that may be shown. Of a certificate Sosia keeps what the owner saw when they said yes. */
+const ownDate = (c: Ctx, ...which: Array<"from" | "to">) => (!kept(c.node) || c.node.kind === "certification") && which.some((w) => c.node[w]);
 /** The dates a piece of work gives a technology: its own, and for an employer those of the roles there. */
 const times = (c: Ctx, x: Near): Array<{ from: string | null; to: string | null; hidden: boolean }> => [
-  { from: x.o.from, to: x.o.to && !unsure(c, x.o) ? x.o.to : null, hidden: x.hidden },
-  ...(x.o.kind === "employer" ? near(c.career, x.o.id).filter((r) => r.o.kind === "role").map((r) => ({ from: r.o.from, to: unsure(c, r.o) ? null : r.o.to, hidden: x.hidden || r.hidden })) : []),
+  { from: x.o.from, to: x.o.to && !unsure(c, x.o) ? x.o.to : null, hidden: x.hidden || kept(x.o) },
+  ...(x.o.kind === "employer" ? near(c.career, x.o.id).filter((r) => r.o.kind === "role").map((r) => ({ from: r.o.from, to: unsure(c, r.o) ? null : r.o.to, hidden: x.hidden || r.hidden || kept(r.o) })) : []),
 ];
 const YES: readonly Fate[] = ["plain", "paper", "sealed"];
 /** The work a technology is seen to be tied to, each once, and whether the owner's yes stands on it. */
@@ -163,7 +169,7 @@ function perhapsIn(c: Ctx, text: string): boolean {
 const perhapsTimes = (c: Ctx): Array<{ from: string | null; to: string | null; hidden: boolean }> =>
   !isTech(c.node.kind) || seenUses(c).some((x) => x.yes) ? [] : c.career.waiting.filter((w) => w.kind === c.node.kind && w.name === c.node.name && !tiedTo(c, w.at)).flatMap((w) => times(c, { o: c.career.nodes.get(w.at)!, hidden: false } as Near));
 /** A technology's years come from where it was used. */
-const heldUse = (c: Ctx, has: (o: MadeNode) => unknown) => uses(c).some((x) => x.hidden && Boolean(has(x.o)));
+const heldUse = (c: Ctx, has: (o: MadeNode) => unknown) => uses(c).some((x) => ((x.hidden || kept(x.o)) && Boolean(has(x.o))) || (x.o.kind === "employer" && !x.o.from && !x.o.to && near(c.career, x.o.id).some((r) => r.o.kind === "role" && kept(r.o) && Boolean(has(r.o)))));
 /** "years not on file" looks at every use, shown or held: a date on one side only is still a date. */
 const noUseYears = (held: boolean) => (c: Ctx) => (held ? sealed(c) || heldUse(c, (o) => o.from || o.to) : !uses(c).some((x) => x.hidden ? dated(x) : YES.includes(x.tie.fate) && dated(x)) && !c.node.from && !c.node.to);
 /** Every place a technology or a client is tied to, or was said not to be. */
@@ -185,7 +191,7 @@ function waitingAt(c: Ctx, what: "technology" | "client" | "used", named = ""): 
   return new Set(all.filter((l) => l.suggestion && ofClass(kindOf(l)) && !stored.has(l.name)).map((l) => l.name)).size;
 }
 const noUseEnd = (held: boolean) => (c: Ctx) =>
-  held ? sealed(c) || heldUse(c, (o) => o.to) : uses(c).some((x) => !x.hidden && times(c, x).some((t) => !t.hidden && t.from && !t.to)) || perhapsTimes(c).some((t) => t.from && !t.to) || Boolean(c.node.from && !c.node.to);
+  held ? sealed(c) || heldUse(c, (o) => o.to) : uses(c).some((x) => !x.hidden && times(c, x).some((t) => !t.hidden && t.from && !t.to)) || perhapsTimes(c).some((t) => t.from && !t.to) || Boolean(c.node.from && !c.node.to && !kept(c.node));
 /** A written end of a role at two jobs may be either job's, so it is not taken (datesOf). */
 const unsure = (c: Ctx, node: MadeNode) =>
   node.to === "going" && node.kind === "role" && c.career.ties.filter((t) => t.from === node.id && t.relation === "role_at" && t.fate !== "gone").length > 1;
@@ -193,9 +199,9 @@ const unsureEnd = (c: Ctx) => unsure(c, c.node);
 
 const USED_IN = /^(?:perhaps )?used in (?:\d+ (?:jobs?|projects?|clients?)(?: and )?)+$/i;
 type Rule = [RegExp, (c: Ctx) => boolean];
-const going = (c: Ctx) => c.node.to === "going" || uses(c).some((x) => times(c, x).some((t) => !t.hidden && t.to === "going"));
+const going = (c: Ctx) => (c.node.to === "going" && !kept(c.node)) || uses(c).some((x) => times(c, x).some((t) => !t.hidden && t.to === "going"));
 const DATE = String.raw`(?:[A-Z][a-z]{2} )?\d{4}`;
-const dateSaid: Rule = [new RegExp(`^(?:some time in |since |from |until |earned |ran out |runs out |expiry )?${DATE}(?: to ${DATE})?(?:, rusty)?$`, "i"), (c) => Boolean(c.node.from || c.node.to) || uses(c).some((x) => times(c, x).some((t) => !t.hidden && Boolean(t.from || t.to))) || perhapsTimes(c).some((t) => t.from || t.to)];
+const dateSaid: Rule = [new RegExp(`^(?:some time in |since |from |until |earned |ran out |runs out |expiry )?${DATE}(?: to ${DATE})?(?:, rusty)?$`, "i"), (c) => ownDate(c, "from", "to") || uses(c).some((x) => times(c, x).some((t) => !t.hidden && Boolean(t.from || t.to))) || perhapsTimes(c).some((t) => !t.hidden && (t.from || t.to))];
 
 const HEAD: Record<string, Rule[]> = {
   "pg-when": [
@@ -215,7 +221,8 @@ const HEAD: Record<string, Rule[]> = {
     [/^earned date not on file$/i, noDate(false, "from")],
     [/^earned date is not shown$/i, noDate(true, "from")],
     [USED_IN, (c) => (/^perhaps/i.test(c.said!) ? perhapsIn : usedIn)(c, c.said!)],
-    [/^some years not on file$/i, (c) => seenUses(c).some((x) => x.yes && !(x.o.from || x.o.to)) && !uses(c).some((x) => x.hidden)],
+    [/^some years not on file$/i, (c) => seenUses(c).some((x) => x.yes && !(x.o.from || x.o.to)) && !uses(c).some((x) => x.hidden || kept(x.o))],
+    [/^some years are not shown$/i, (c) => seenUses(c).some((x) => x.yes) && heldUse(c, (o) => o.from || o.to)],
     // The made-up certificates have no giver, and their paper may be held.
     [/^giver not on file$/i, (c) => c.node.kind === "certification" && !sealed(c)],
     [/^giver is not shown$/i, (c) => c.node.kind === "certification" && sealed(c)],
@@ -273,11 +280,11 @@ const ROWS: Record<string, Rule[]> = {
   "tech years": [dateSaid, [/^still going$/, going], [/^Not on file$/, (c) => noUseYears(false)(c) && !waitingAt(c, "used")], [/^Waits for your yes$/, (c) => waitingAt(c, "used") > 0 && !uses(c).some((x) => !x.hidden && dated(x))], [/^Not shown$/, noUseYears(true)], [/^end not on file$/, noUseEnd(false)], [/^end is not shown$/, noUseEnd(true)]],
   "tech meta": [
     [/^Proof: (?:On a profile or in a document|Only mentioned|You said it)$/, () => true],
-    [/^Last used: (?:\w{3} )?\d{4}(?:, rusty)?$/, (c) => Boolean(c.node.from || c.node.to) || uses(c).some((x) => !x.hidden && dated(x))],
+    [/^Last used: (?:\w{3} )?\d{4}(?:, rusty)?$/, (c) => ownDate(c, "from", "to") || uses(c).some((x) => !x.hidden && !kept(x.o) && dated(x))],
   ],
   "cert version": [[/^\d+$/, (c) => c.node.name.endsWith(` ${c.n}`)], [/^Not on file$/, (c) => !sealed(c)], [/^Not shown$/, sealed]],
   "cert earned": [dateSaid, [/^Not on file$/, noDate(false, "from")], [/^Not shown$/, noDate(true, "from")]],
-  "cert runs out": [[/^Ran out (?:\w{3} )?\d{4}$/, (c) => Boolean(c.node.to)], dateSaid, [/^Not on file$/, (c) => c.node.to === "going" || noDate(false, "to")(c)], [/^Not shown$/, (c) => (c.node.to === "going" && heldPaper(c)) || noDate(true, "to")(c)]],
+  "cert runs out": [[/^Ran out (?:\w{3} )?\d{4}$/, (c) => ownDate(c, "to")], dateSaid, [/^Not on file$/, (c) => c.node.to === "going" || noDate(false, "to")(c)], [/^Not shown$/, (c) => (c.node.to === "going" && heldPaper(c)) || noDate(true, "to")(c)]],
   "cert sources": [
     [/^1(?: The certificate itself is not on file\.)?$/, openPaper],
     [/^Your own word The certificate itself is not on file\.$/, (c) => !openPaper(c) && !heldPaper(c) && confirmed(c)],
@@ -409,7 +416,10 @@ describe("every sentence of Record, against the record that was written (rt-82)"
     expect([...drawn].sort()).toEqual(["certification", "client", "concept", "coursework", "deployment", "domain", "education", "employer", "methodology", "milestone", "outcome", "project", "role", "skill"]);
     const table = [...Object.entries(HEAD), ...Object.entries(ROWS)].flatMap(([where, rules]) => rules.map(([shape]) => `${where} ${String(shape)}`));
     const missingSaid = table.filter((row) => /not on file|is not shown|are not shown|Not shown|no source|own word|Not on file|not tied/i.test(row));
-    expect(missingSaid.filter((row) => !used.has(row))).toEqual([]);
+    // A start that is shown beside an end that is not needs an open paper that gives only the start; these careers have
+    // none such. src/__tests__/fact-shown.test.ts has one.
+    const startOnly = ["job years", "project years", "when"].map((where) => `${where} /^end is not shown$/`);
+    expect(missingSaid.filter((row) => !used.has(row) && !startOnly.includes(row))).toEqual([]);
     // And a number of waiting things in every kind of cell that can have one.
     expect(["job work", "job tech", "project tech", "for whom", "tech where"].filter((where) => !used.has(`${where} waiting`))).toEqual([]);
   });

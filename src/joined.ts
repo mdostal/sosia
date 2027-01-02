@@ -36,6 +36,10 @@ export function joinedInto(db: DatabaseSync, id: number): number | null {
   return joinedTrail(db, id)?.target ?? null;
 }
 
+/** Every fact that was joined into another one, and still is. */
+export const joinedAway = (db: DatabaseSync): Set<number> =>
+  new Set(hasJoinsTable(db) ? (db.prepare("SELECT DISTINCT drop_id AS id FROM joins WHERE undone_at IS NULL").all() as Array<{ id: number }>).map((row) => Number(row.id)) : []);
+
 /** The columns "one" fills when the kept fact has none (join-fill.ts). A join keeps the number of the column, so the order stays. */
 export const FILL_COLUMNS = ["summary", "fluency_tier", "last_practiced_at", "confidence", "evidence_refs"] as const;
 

@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { factsShown } from "./fact-shown.ts";
 import { find, readHit, type FindKind, type Hit } from "./twin.ts";
 
 export const WRITER = "sosia";
@@ -214,11 +215,11 @@ function parseLink(link: unknown): { kind: FindKind; id: number; turn: number | 
 }
 
 /** The words of one piece as the record has them now, or null when it may not be searched. */
-function pieceText(db: DatabaseSync, link: string): string | null {
+function pieceText(db: DatabaseSync, link: string, told = factsShown(db)): string | null {
   const piece = parseLink(link);
   if (!piece || !readHit(db, link, piece.kind)) return null;
   if (piece.kind === "fact") {
-    const row = db.prepare("SELECT name, summary FROM career_nodes WHERE id = ?").get(piece.id) as { name: string; summary: string | null } | undefined;
+    const onFile = db.prepare("SELECT id, name, summary FROM career_nodes WHERE id = ?").get(piece.id) as { id: number; name: string; summary: string | null } | undefined, row = onFile && told.row(onFile);
     return row ? `${row.name} ${row.summary ?? ""}`.trim() : null;
   }
   if (piece.kind === "evidence") {
@@ -242,8 +243,9 @@ export interface Piece {
 /** What may be searched now: what the word index holds, read again from the record. Nothing held or withdrawn. */
 export function searchablePieces(db: DatabaseSync): Piece[] {
   const rows = db.prepare("SELECT DISTINCT link, kind FROM find_index ORDER BY link").all() as Array<{ link: string; kind: FindKind }>;
+  const told = factsShown(db);
   return rows.flatMap((row) => {
-    const text = pieceText(db, row.link);
+    const text = pieceText(db, row.link, told);
     return text ? [{ link: row.link, kind: row.kind, text }] : [];
   });
 }

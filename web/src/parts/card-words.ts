@@ -104,7 +104,7 @@ export function closeVersionsWords(n: number): string {
 export function certificateChoiceWords(choices: readonly CertificateChoice[], lineName: string): string[] {
   const said = choices.map((one) => {
     const on = (at: string | null): DateCount[] => (at ? [{ at, sources: 1 }] : []);
-    return [...(one.name === lineName ? [] : [one.name]), one.issuer ?? "no giver on file", ...(one.credentialId ? [`number ${one.credentialId}`] : []), formatLineDates(on(one.from), on(one.to)) ?? "no dates"].join(", ");
+    return [...(one.name === lineName ? [] : [one.name]), one.issuer ?? (one.notShown ? "giver not shown" : "no giver on file"), ...(one.credentialId ? [`number ${one.credentialId}`] : []), formatLineDates(on(one.from), on(one.to)) ?? (one.notShown ? "dates not shown" : "no dates")].join(", ");
   });
   return said.map((words, at) => {
     const alike = said.filter((other) => other === words).length;

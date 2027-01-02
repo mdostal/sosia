@@ -7,9 +7,8 @@
 // says beside its query why it does not.
 import type { DatabaseSync } from "node:sqlite";
 
-import { CHECKED_SOURCES } from "./recordings.ts";
 
-import { evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
+import { type EvidenceHolds, evidenceHolds, evidenceSetAside, heldOnRecord, targetsHeld } from "./evidence-held.ts";
 import { backsDirectly, type CareerEvidenceStance } from "./graph/schema.ts";
 import { type Holds, holdsOnRecord, sourceHolds } from "./recording-hold.ts";
 
@@ -139,6 +138,7 @@ function readYeses(db: DatabaseSync): { edges: Map<number, Yes[]>; autoFacts: Se
 
 /** Shared lazy lookup tables for one read or one transaction. */
 interface SharedContext {
+  evHolds: EvidenceHolds;
   source: (source: string) => string | null;
   mirror: boolean;
   aside: () => Set<number>;
@@ -162,7 +162,7 @@ function sharedContext(db: DatabaseSync, holds?: Holds): SharedContext {
       : new Set<string>(),
   );
   const recorded = once(() => holdsOnRecord(db, source));
-  return { source, mirror, aside, isHeld, onRecord: (item) => heldOnRecord(evHolds, item), sourceOnRecord: (one) => recorded()(one) !== null, yeses, autoTargets };
+  return { evHolds, source, mirror, aside, isHeld, onRecord: (item) => heldOnRecord(evHolds, item), sourceOnRecord: (one) => recorded()(one) !== null, yeses, autoTargets };
 }
 
 const STATED_HELD: Stated = Object.freeze({ state: "held", takenIn: false });
@@ -262,23 +262,9 @@ function computeHidden(ctx: SharedContext, kind: "edge" | "fact", id: number, no
   return held;
 }
 
-/** Whether any paper or recording could be held by a hold on record: a paper that is not free, a recording stored as held, or one from another program, which is asked on reading. */
-const anyHold = (db: DatabaseSync): boolean =>
-  ["paper_holds WHERE state <> 'free'", "held_recordings", `episodes WHERE source NOT IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`].some((from) => hasTable(db, from.split(" ")[0]!) && !!db.prepare(`SELECT 1 FROM ${from} LIMIT 1`).get());
-
 /** The facts with at least one piece, of their own or of a version, that a hold on record keeps back: only these can be hidden. */
 function heldTargets(db: DatabaseSync, ctx: SharedContext): Set<number> {
-  // One question for each paper and recording, not for each line of it.
-  const asked = new Map<string, boolean>(), onRecord = (source: string): boolean => {
-    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1, whole = cut < 0 ? source : source.slice(0, cut);
-    if (!asked.has(whole)) asked.set(whole, ctx.sourceOnRecord(whole));
-    return asked.get(whole)!;
-  };
-  const sources = !anyHold(db) ? [] : (db.prepare("SELECT DISTINCT source FROM career_evidence").all() as Array<{ source: string }>).map((row) => row.source).filter(onRecord);
-  const targets = new Set(sources.length ? (db.prepare("SELECT DISTINCT target FROM career_evidence WHERE source IN (SELECT value FROM json_each(?))").all(JSON.stringify(sources)) as Array<{ target: string }>).map((row) => row.target) : []);
-  // What is held for what it quotes, or is a copy of, is not told by its source.
-  const apart = ["SELECT evidence_id AS id FROM held_evidence", "SELECT copy_id AS id FROM piece_copy"].filter((sql) => hasTable(db, sql.split(" ").at(-1)!));
-  if (apart.length) for (const item of db.prepare(`SELECT id, target, source, stance FROM career_evidence WHERE id IN (${apart.join(" UNION ")})`).all() as unknown as Array<Rest & { target: string }>) if (!targets.has(item.target) && ctx.onRecord(item)) targets.add(item.target);
+  const targets = targetsHeld(db, ctx.evHolds, ctx.sourceOnRecord);
   const found = new Set<number>(), skill = db.prepare("SELECT skill_id FROM career_skill_versions WHERE id = ?");
   for (const target of targets) {
     const id = Number(target.slice(target.indexOf(":") + 1));

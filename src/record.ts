@@ -26,6 +26,7 @@ import { saidSince } from "./join-fill.ts";
 import { carriedLife, carryMarks, dropCarried, everForgotten, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
+import { factsShown } from "./fact-shown.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
 import { idsIn } from "./gone-pieces.ts";
 import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, invalidateCareerEdge, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
@@ -1590,7 +1591,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
       if (value) merged[field] = value; else delete merged[field];
     }
     if (firm && employerOf(Number(before.id), identities)) delete merged.employer;
-    if (backwards(merged)) throw new DecisionError("decided", `That fact is on file from ${filed.from ?? "unknown"} to ${filed.to ?? "unknown"}, which does not fit these dates. Change the dates first`);
+    if (backwards(merged)) throw new DecisionError("decided", factsShown(db).touched(Number(before.id)) ? "That fact is on file with dates that do not fit these. Change the dates first" : `That fact is on file from ${filed.from ?? "unknown"} to ${filed.to ?? "unknown"}, which does not fit these dates. Change the dates first`);
     change = merged;
   }
   let certificate = change.do === "fact" && change.kind === "certification" ? change : null;

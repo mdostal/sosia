@@ -22,6 +22,8 @@ export interface Span {
   sources: number;
   /** Where it is written: a paper at its line, or the evidence. */
   paper: string | null;
+  /** A date of the work is on file and not shown: a paper of it is held. */
+  datesHeld?: true;
 }
 
 /** One row in a timeline tray (src/untied.ts). */

@@ -31,6 +31,7 @@ export { activeJoinedSources, joinedInto, joinedTrail };
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { factIdentities } from "./suggestion-identity.ts";
+import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { attributesShown } from "./held-names.ts";
 import { emptyAgain, fillFrom, lastPiece, type FillEntry, type Stood } from "./join-fill.ts";
 import { giveUpFills } from "./join-held.ts";
@@ -280,9 +281,10 @@ function buildSide(
   aside: ReadonlySet<number>,
   sourceKey: ReturnType<typeof sourceKeyOf>,
   states: ReturnType<typeof statesFor>,
+  details: FactsShown,
 ): { side: Side; visibleEdges: Array<{ id: number; from_id: number; to_id: number; relation: string; other_id: number; other_name: string; other_kind: CareerNodeKind }> } {
   const rowDatesHeld = datesHeldForNode(db, row.id, holds, evHolds, aside, states);
-  const { from, to } = rowDatesHeld ? { from: null, to: null } : datesOfRow(row, several);
+  const { from, to } = rowDatesHeld ? { from: null, to: null } : datesOfRow(details.row(row), several);
   const edgeRows = db
     .prepare(
       `SELECT e.id, e.from_id, e.to_id, e.relation,
@@ -317,7 +319,7 @@ function buildSide(
     }
   }
   if (!employer && !hasHiddenEmployerEdge && !rowDatesHeld && (row.kind === "role" || row.kind === "project" || row.kind === "outcome")) {
-    const attr = attributesShown(db, row.name, parseAttr(row.attributes), states, holds);
+    const attr = attributesShown(db, row.name, parseAttr(details.row(row).attributes), states, holds);
     if (typeof attr.suggestionEmployer === "string" && attr.suggestionEmployer.trim()) {
       employer = attr.suggestionEmployer.trim();
     }
@@ -368,10 +370,10 @@ export function joinLook(db: DatabaseSync, keep: number, drop: number): JoinLook
   const states = statesFor(db, holds);
   const shows = edgesShown(db, "owner", undefined, states);
   const sourceKey = sourceKeyOf(db);
-  const several = severalEmployers(db);
+  const several = severalEmployers(db), details = factsShown(db, { evHolds, aside });
 
-  const keepBuilt = buildSide(db, keepRow, several, shows, holds, evHolds, aside, sourceKey, states);
-  const dropBuilt = buildSide(db, dropRow, several, shows, holds, evHolds, aside, sourceKey, states);
+  const keepBuilt = buildSide(db, keepRow, several, shows, holds, evHolds, aside, sourceKey, states, details);
+  const dropBuilt = buildSide(db, dropRow, several, shows, holds, evHolds, aside, sourceKey, states, details);
   const refused = refusalReason(db, keepRow, dropRow, keepNode, dropNode);
 
   let doubled = 0;

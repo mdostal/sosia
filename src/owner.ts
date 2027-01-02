@@ -8,6 +8,7 @@ import { certificateIdentity, employerOf, factChoices, factIdentities, factMatch
 // back only when the owner asks for them on purpose (`show`).
 import type { DatabaseSync } from "node:sqlite";
 
+import { factsShown } from "./fact-shown.ts";
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey, type CareerEdgeRelation, computeFreshness, datesOfRow, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
@@ -139,6 +140,8 @@ export interface FactRow {
   clientOf?: Array<{ project?: NamedFact; at: NamedFact[] }>;
   /** Merged year spans of tied work for a technology (skill, concept, methodology). */
   useSpans?: UseSpan[];
+  /** Some work in `useSpans`, or beside it, has a date on file that is not shown. */
+  useDatesHeld?: { from: boolean; to: boolean };
   /** What waits for the owner's yes around this row (src/row-waiting.ts). Absent where nothing does. */
   waiting?: Waiting;
   /** Distinct visible projects under this role or employer. */
@@ -213,6 +216,8 @@ interface LightNode {
   validTo: string | null;
   attributes: string;
   invalidatedAt: string | null;
+  /** Which dates on file are not shown (src/fact-shown.ts). Only on a fact with a held paper. */
+  datesHeld?: () => { from: boolean; to: boolean };
 }
 
 function yearOf(date: string | null): number | null {
@@ -443,6 +448,8 @@ export function listFacts(
   const holds = evidenceHolds(db, source);
   const aside = evidenceSetAside(db);
   const keyOf = sourceKeyOf(db);
+  // What only a held paper says of a fact is in no field of its row, and neither finds nor sorts it.
+  const told = factsShown(db, { evHolds: holds, aside });
 
   // Fast lookup of live nodes for visibility checks and graph projections.
   const allNodeRows = (() => {
@@ -456,6 +463,13 @@ export function listFacts(
     const r = allNodeRows[i]!;
     const id = Number(r[0]);
     const ln: LightNode = { id, kind: r[1], name: r[2], validFrom: r[3], validTo: r[4], attributes: r[5], invalidatedAt: r[6] };
+    if (told.touched(id)) {
+      // Worked out for the facts this page is about, not for every one on file.
+      let as: { valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
+      const shown = () => (as ??= told.dates({ id, valid_from: r[3], valid_to: r[4], attributes: r[5] }));
+      Object.defineProperties(ln, { validFrom: { get: () => shown().valid_from }, validTo: { get: () => shown().valid_to }, attributes: { get: () => shown().attributes } });
+      ln.datesHeld = () => told.datesHeld({ id, kind: r[1], valid_from: r[3], valid_to: r[4], attributes: r[5] });
+    }
     lightById.set(id, ln);
     if (ln.invalidatedAt === null) liveNodeIds.add(id);
   }
@@ -545,6 +559,11 @@ export function listFacts(
     const all = (db.prepare(sql).all(...args) as RawFact[]).sort(compare);
     return cursor ? all.filter((row) => compare(row, cursor) > 0) : all;
   };
+  /** The text filter above, asked of what is shown: LIKE takes A and a for one letter, and no others. */
+  const saidIn = (row: RawFact, text: string): boolean => {
+    const issuer = row.kind === "certification" ? told.node(getCareerNode(row.id, { db })!).attributes.issuer : null, small = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    return [row.name, row.summary, issuer].some((value) => typeof value === "string" && small(value).includes(small(text)));
+  };
   const sql = `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
                FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`;
 
@@ -558,7 +577,8 @@ export function listFacts(
     if (factHidden(states, id) || (row.invalidated_at !== null && (away ??= heldDrops(db, source)).has(id))) continue;
     const st = states({ nodeId: id });
     if (wantNotYet && (st.state === "yes" || st.state === "denied")) continue;
-    picked.push(row);
+    if (told.touched(id) && opts.text?.trim() && !saidIn(told.row(row), opts.text.trim())) continue;
+    picked.push(told.row(row));
     if (picked.length > limit) break;
   }
 
@@ -569,7 +589,7 @@ export function listFacts(
 
   const pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
   const nodes = getCareerNodes(pageIds, { db });
-  const nodeOf = new Map(nodes.map((node) => [node.id, node]));
+  const nodeOf = new Map(nodes.map((node) => [node.id, told.node(node)])), rawOf = new Map(nodes.map((node) => [node.id, node]));
   const standing = standings(db, nodes, source);
   const now = new Date();
   const shows = edgesShown(db, "owner", undefined, states);
@@ -588,7 +608,7 @@ export function listFacts(
     for (const row of dated) {
       if (!shows(row.edge) || !isVisibleNode(row.other)) continue;
       const { state } = states({ edgeId: row.edge });
-      if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
+      if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), ((at) => ({ from: at.valid_from, to: at.valid_to }))(told.row({ id: row.other, valid_from: row.from_at, valid_to: row.to_at }))]);
     }
   }
 
@@ -749,11 +769,12 @@ export function listFacts(
     return { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
   };
 
-  /** What a role's words say of its time, where it is left out for an employer that nobody is shown (src/presence.ts). */
+  /** The dates on file that are left out: those only a held paper gives, and a role's own where an employer that nobody is shown may be meant (src/presence.ts). */
   const datesHeldOf = (ln: LightNode, read: { from: string | null; to: string | null }): { datesHeld?: { from: boolean; to: boolean } } => {
-    if (ln.kind !== "role" || (read.from !== null && read.to !== null) || !several(ln.id) || employersOfVisibleNode(ln.id).length > 1) return {};
+    const only = ln.datesHeld?.();
+    if (ln.kind !== "role" || (read.from !== null && read.to !== null) || !several(ln.id) || employersOfVisibleNode(ln.id).length > 1) return only?.from || only?.to ? { datesHeld: only } : {};
     const written = datesOfRow({ id: ln.id, kind: ln.kind, valid_from: ln.validFrom, valid_to: ln.validTo, attributes: ln.attributes }, () => false);
-    return { datesHeld: { from: read.from === null && written.from !== null, to: read.to === null && (written.to !== null || written.end === "ongoing") } };
+    return { datesHeld: { from: only?.from || (read.from === null && written.from !== null), to: only?.to || (read.to === null && (written.to !== null || written.end === "ongoing")) } };
   };
 
   /** The pieces a row counts or names: none of them is also counted as waiting. */
@@ -767,9 +788,10 @@ export function listFacts(
     const id = Number(row.id);
     const stands = standing.get(id);
     let node = nodeOf.get(id);
+    const onFile = rawOf.get(id);
     const said =
-      row.kind === "certification" && node
-        ? certificateSaid(db, { id, name: row.name, issuer: text(node.attributes.issuer), credentialId: text(node.attributes.credentialId), from: node.validFrom, to: node.validTo, quiet: row.invalidated_at !== null || states({ nodeId: id }).state === "denied" }, reading)
+      row.kind === "certification" && onFile
+        ? certificateSaid(db, { id, name: row.name, issuer: text(onFile.attributes.issuer), credentialId: text(onFile.attributes.credentialId), from: onFile.validFrom, to: onFile.validTo, quiet: row.invalidated_at !== null || states({ nodeId: id }).state === "denied" }, reading)
         : null;
     // What only a held paper says of a certificate is in no field of its row.
     if (said && node) node = { ...node, validFrom: said.from, validTo: said.to };
@@ -788,7 +810,7 @@ export function listFacts(
     let forWhom: string[] | undefined;
     let whereField: { names: string[]; more: number } | undefined;
     let technologyList: FactRow["technologyList"];
-    let useSpans: UseSpan[] | undefined;
+    let useSpans: UseSpan[] | undefined, useDatesHeld: FactRow["useDatesHeld"];
     let usedAt: FactRow["usedAt"];
     let clientOf: FactRow["clientOf"];
 
@@ -850,6 +872,9 @@ export function listFacts(
       for (const [wid, workWaits] of workIds) {
         const w = lightById.get(wid)!;
         const d = datesOfLight(w);
+        // An employer with no years of its own has those of the roles there.
+        const roles = w.kind === "employer" && !d.from && !d.to ? (visibleIn.get(wid) ?? []).filter((e) => e.relation === "role_at").map((e) => lightById.get(e.from)!) : [];
+        for (const kept of [w, ...roles].map((one) => one.datesHeld?.())) if (kept?.from || kept?.to) useDatesHeld = { from: kept.from || useDatesHeld?.from === true, to: kept.to || useDatesHeld?.to === true };
         span = d.from || d.to ? { from: d.from, to: d.to } : null;
         waits = workWaits;
         if (span) rawSpans.push(span);
@@ -932,6 +957,7 @@ export function listFacts(
       from,
       to,
       ...(useSpans !== undefined ? { useSpans } : {}),
+      ...(useDatesHeld ? { useDatesHeld } : {}),
       ...(usedAt !== undefined ? { usedAt } : {}),
       ...(clientOf !== undefined ? { clientOf } : {}),
       ...(projects !== undefined ? { projects } : {}),
@@ -1200,8 +1226,9 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
-  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
-  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null };
+  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean;notShown?:true}>;
+  /** `notShown`: a paper of it is held, so a detail that is null is not shown, which is not the same as not on file. */
+  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null; notShown?: true };
   sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner can say yes or no here. "proposal": it came with an import, and only waits. */
@@ -1371,7 +1398,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     const from = after === undefined ? 0 : Number(after.slice(1));
     const where = waitingListWhere(db, holds);
     const rows = db.prepare(`SELECT * FROM suggestions WHERE ${where.sql} AND id > ? ORDER BY id LIMIT ?`).all(...where.args, from, limit + 1) as unknown as SuggestionRow[];
-    const states = statesFor(db, holds), facts = factIdentities(db, edgesShown(db, "owner", undefined, states), states), page = rows.map((row) => waitsAs(row, holds));
+    const states = statesFor(db, holds), facts = factIdentities(db, edgesShown(db, "owner", undefined, states), states), told = factsShown(db, { evHolds: evidenceHeld }), page = rows.map((row) => waitsAs(row, holds));
     const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {
       for (const row of couldOppose(db, page)) {
@@ -1384,15 +1411,16 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
       const key = changeKey(change, db, facts);
       const knownRaw = change.kind === "certification" ? matchingFact(change, facts) : undefined;
       const known = knownRaw && !factHidden(states, knownRaw.id) ? knownRaw : undefined;
-      const matches = factChoices(change, facts).filter((n) => !factHidden(states, n.id));
+      const matches = factChoices(change, facts).filter((n) => !factHidden(states, n.id)).map((n) => told.row(n));
       const existingRow = matches.length || key === null ? undefined : db.prepare("SELECT id, name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as ({ id: number } & NonNullable<WaitingRow["existing"]>) | undefined;
-      const existing: WaitingRow["existing"] = existingRow && !factHidden(states, Number(existingRow.id))
-        ? { name: existingRow.name, summary: existingRow.summary, confirmed: existingRow.confirmed, from: existingRow.from, to: existingRow.to }
+      const onFile = existingRow && told.row({ id: Number(existingRow.id), summary: existingRow.summary, valid_from: existingRow.from, valid_to: existingRow.to });
+      const existing: WaitingRow["existing"] = existingRow && onFile && !factHidden(states, onFile.id)
+        ? { name: existingRow.name, summary: onFile.summary, confirmed: existingRow.confirmed, from: onFile.valid_from, to: onFile.valid_to, ...(told.touched(onFile.id) ? { notShown: true as const } : {}) }
         : undefined;
-      if (existing && !known && existingRow) existing.employer = employerOf(Number(existingRow.id), facts);
-      if (existing && known) { const dates = certificateIdentity(known); existing.from = dates.from ?? null; existing.to = dates.to ?? null; }
+      if (existing && !known && existingRow) existing.employer = told.employer(Number(existingRow.id), employerOf(Number(existingRow.id), facts));
+      if (existing && known) { const dates = certificateIdentity(told.row(known)); existing.from = dates.from ?? null; existing.to = dates.to ?? null; }
       items.push({
-        ...(!held && matches.length ? {matches:matches.map(n=>({link:`sosia:fact/${n.id}`,name:n.name,employer:employerOf(n.id,facts),from:n.valid_from,to:n.valid_to,summary:n.summary,confirmed:n.confirmation_state==='owner_confirmed'}))} : {}),
+        ...(!held && matches.length ? {matches:matches.map(n=>({link:`sosia:fact/${n.id}`,name:n.name,employer:told.employer(n.id,employerOf(n.id,facts)),from:n.valid_from,to:n.valid_to,summary:n.summary,confirmed:n.confirmation_state==='owner_confirmed',...(told.touched(n.id)?{notShown:true as const}:{})}))} : {}),
         ...(held || !existing ? {} : { existing: {...existing,confirmed:!!existing.confirmed} }),
         id: row.id,
         type: "suggestion",
@@ -1545,10 +1573,13 @@ export function openSource(db: DatabaseSync, link: string) {
     const target = (db.prepare("SELECT target FROM career_evidence WHERE id = ?").get(Number(link.split('/')[1])) as { target: string }).target;
     return { ...result, context: target.startsWith('node:') ? context(result.evidence.source, Number(target.slice(5))) : [] };
   }
-  if (result && "fact" in result && result.fact && result.fact.node.kind !== "certification") return { ...result, fact: { ...result.fact, evidence: result.fact.evidence.map(e => ({ ...e, context: context(e.source, result.fact.node.id) })) } };
+  const told = result && "fact" in result && result.fact ? factsShown(db) : undefined;
+  // A paper of it is held: what is missing here is not shown, and the panel does not say that it is not on file.
+  const notShown = told && result && "fact" in result && result.fact && told.touched(result.fact.node.id) ? { notShown: true as const } : {};
+  if (result && "fact" in result && result.fact && result.fact.node.kind !== "certification") return { ...result, fact: { ...result.fact, ...notShown, evidence: result.fact.evidence.map(e => ({ ...e, context: context(e.source, result.fact.node.id) })) } };
   if (!result || !("fact" in result) || !result.fact || result.fact.node.kind !== "certification") return result;
-  const node = getCareerNode(result.fact.node.id, { db });
-  return { ...result, fact: { ...result.fact, evidence: result.fact.evidence.map(e => ({ ...e, context: context(e.source, result.fact.node.id) })), certificate: {
+  const onFile = getCareerNode(result.fact.node.id, { db }), node = onFile && told!.node(onFile);
+  return { ...result, fact: { ...result.fact, ...notShown, evidence: result.fact.evidence.map(e => ({ ...e, context: context(e.source, result.fact.node.id) })), certificate: {
     issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null,
     credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null,
   } } };

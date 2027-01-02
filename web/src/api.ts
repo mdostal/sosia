@@ -230,6 +230,8 @@ export interface FactRow {
   to?: string | null;
   /** Merged year spans of tied work for a technology. */
   useSpans?: Array<{ from: string | null; to: string | null }>;
+  /** Some of that work has a date on file that is not shown. */
+  useDatesHeld?: { from: boolean; to: boolean };
   /** How many different things wait for the owner's yes around this row. Absent where nothing does. */
   waiting?: Record<"technology" | "client" | "used", number>;
   /** Number of distinct visible projects under this role or employer. */
@@ -390,8 +392,9 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
-  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
-  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null };
+  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean;notShown?:true}>;
+  /** `notShown`: a paper of it is held, so a detail that is null is not shown, which is not the same as not on file. */
+  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null; notShown?: true };
   sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
@@ -448,6 +451,8 @@ export interface Opened {
   answer?: Answer;
   held?: string | null;
   fact?: {
+    /** A paper of it is held: what is missing is not shown, which is not the same as not on file. */
+    notShown?: true;
     certificate?: { issuer: string | null; credentialId: string | null };
     node: { id: number; kind: string; name: string; summary: string | null; validFrom?: string | null; validTo?: string | null; attributes?: Record<string, unknown> };
     certificates?: LinkedCertificate[];
@@ -1084,7 +1089,7 @@ export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | 
 export interface DateCount { at: string; sources: number }
 export interface Place { link: string; name: string | null; passage: string; against?: true }
 /** A certificate on file that a waiting line could be. */
-export interface CertificateChoice { id: number; link: string; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null }
+export interface CertificateChoice { id: number; link: string; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null; /** A paper of it is held: what is null is not shown. */ notShown?: true }
 export interface CareerLine {
   key: string;
   kind: LineKind;
