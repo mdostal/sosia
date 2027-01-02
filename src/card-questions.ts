@@ -40,6 +40,7 @@ import { edgesShown, factHidden, statesFor, type Piece, type Stated } from "./st
 import { type Asked, type ChoiceSaid, dateChoice, datesChosen, datesTogether, isDateChoice, isOwnDates, type OwnDates, ownDatesAnswer, ownDatesIn, type PaperDates, yearsAsked } from "./date-choice.ts";
 import { valuePrint } from "./join-fill.ts";
 import { type FactsShown, factsShown } from "./fact-shown.ts";
+import { type Covered, giveSawBack, sawOf } from "./owner-saw.ts";
 import { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versionPrint, whichStayPrint } from "./question-prints.ts";
 import { ANSWER, nameValue, type Sides, sidesOf } from "./question-sides.ts";
 import { keepName, keepNamesOf } from "./kept-names.ts";
@@ -151,6 +152,8 @@ interface QuestionUndo {
   /** Of "dates": who gave the years that stood beside each other, in ids. Forgetting leaves those that stay: what they gave is nothing new. */
   seen?: ChoiceSaid;
   prevUpdatedAt?: string | null;
+  /** What the owner's yeses covered of the details this answer changes: which ones and how much of them, never a word (owner-saw.ts). */
+  saw?: Covered[];
   oldNameFrom?: number | null;
   renamed?: true;
   aliasCountBefore?: number;
@@ -973,7 +976,7 @@ export function openDateAlternatives(db: DatabaseSync, factId: number, onFile: P
 export function openBetween(db: DatabaseSync, factId: number): boolean {
   const open = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get() ? (db.prepare("SELECT open_dates FROM auto_accepts WHERE target = ? AND state = 'active' AND open_dates <> '[]'").all(`node:${factId}`) as Array<{ open_dates: string }>).flatMap((row) => JSON.parse(row.open_dates) as End[]) : [];
   if (!open.length) return false;
-  const holds = sourceHolds(db), onFile = datesOnFile(db, factId);
+  const holds = sourceHolds(db), onFile = datesOnFile(db, factId, factsShown(db, { evHolds: evidenceHolds(db, holds) }));
   const said = (db.prepare("SELECT s.* FROM suggestions s JOIN auto_accept_suggestions l ON l.suggestion_id = s.id JOIN auto_accepts a ON a.id = l.accept_id WHERE a.target = ? AND a.state = 'active'").all(`node:${factId}`) as unknown as SuggestionRow[]).flatMap((row) => {
     const free = saidFreely(row, holds);
     return free ? free.sources.map((one) => normalizedDates(one.change ?? free.change)) : [];
@@ -1652,8 +1655,9 @@ function factsSaying(db: DatabaseSync, factId: number, said: readonly number[], 
   });
   return sortedUnique([...said.filter((id) => id !== factId || !gave.length || !filled()), ...gave]);
 }
-function datesOnFile(db: DatabaseSync, id: number): PaperDates {
-  const row = db.prepare("SELECT kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?").get(id) as { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
+/** `shown`: only as far as they may be shown. */
+function datesOnFile(db: DatabaseSync, id: number, shown?: FactsShown): PaperDates {
+  const onFile = db.prepare("SELECT id, kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?").get(id) as { id: number; kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string } | undefined, row = onFile && shown ? shown.dates(onFile) : onFile;
   return row ? datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) }) : { from: null, to: null };
 }
 
@@ -1817,6 +1821,8 @@ export function answerQuestion(
             undo.prevFrom = row.valid_from;
             undo.prevTo = row.valid_to;
             undo.prevUpdatedAt = row.updated_at;
+            const saw = sawOf(db, target.fact.id, undo.ends);
+            if (saw) undo.saw = saw;
             const nextFrom = q.datesMeta?.fromDisagrees ? picked.from : row.valid_from;
             const nextTo = q.datesMeta?.toDisagrees ? picked.to : row.valid_to;
             db.prepare("UPDATE career_nodes SET valid_from = ?, valid_to = ?, updated_at = ? WHERE id = ?").run(
@@ -1882,6 +1888,8 @@ export function answerQuestion(
                 undo.aliasCountBefore = prevAliases.length;
                 undo.aliasCountAfter = nextAliases.length;
                 undo.prevUpdatedAt = nodeRow.updated_at;
+                const saw = sawOf(db, nodeId, ["attr.aliases"]);
+                if (saw) undo.saw = saw;
                 if (renamedFromAliasIndex !== undefined) undo.renamedFromAliasIndex = renamedFromAliasIndex;
                 const nextAttr = { ...attr, aliases: nextAliases };
                 db.prepare("UPDATE career_nodes SET name = ?, key = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
@@ -2248,6 +2256,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           undo.prevUpdatedAt ?? now,
           undo.factId,
         );
+        giveSawBack(db, undo.factId, undo.saw);
         // Taken in by a pass, and without their word its papers differ again: it is asked on the job itself.
         if (undo.open?.length) {
           const line = db.prepare("SELECT id, open_dates FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY made DESC, id LIMIT 1").get(`node:${undo.factId}`) as { id: number; open_dates: string } | undefined;
@@ -2313,6 +2322,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           undo.prevUpdatedAt ?? now,
           nodeRow.id,
         );
+        giveSawBack(db, nodeRow.id, undo.saw);
         if (didRename) {
           const evIds = (
             db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>

@@ -15,6 +15,7 @@ import { agreed, type Brought, detailsOf, type Details, filledBy, hadBefore, isD
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
 import { episodeIdOf, ownerNames } from "./recording-hold.ts";
 import { containsText, datesIn, type Known, levelIn, levelWords, paperText, summaryFrom } from "./said-in.ts";
+import { type AnsweredFact, answersOn, spellingsAnswered, stepsOfAnswers, stepsOfJoins, type WrittenStep, writtenAt, yearsAnswered } from "./written.ts";
 
 export interface ShownReading {
   evHolds: EvidenceHolds;
@@ -97,23 +98,25 @@ export interface Judged {
   seen(field: string, onFile: string): boolean;
   /** Whether it was there before every held paper: of what no owner ever reads, as the sources a fact was made from. */
   before(field: string, onFile: string): boolean;
+  /** Other names of it that the owner said are one firm with it. */
+  spellings(): string[];
 }
 export type Judge = (node: CareerNode, also?: readonly Says[], pieces?: readonly Piece[]) => Judged;
 
 /** For one read, as `evidenceHolds`: never keep it longer. */
 export function judging(db: DatabaseSync, read: () => ShownReading): Judge {
-  const evHolds = read().evHolds, onNode = db.prepare("SELECT id, source, passage, stance, created_at FROM career_evidence WHERE target = ? ORDER BY id"), yesesOf = saidBy(db);
+  const evHolds = read().evHolds, onNode = db.prepare("SELECT id, source, passage, stance, created_at FROM career_evidence WHERE target = ? ORDER BY id"), yesesOf = saidBy(db), answered = answersOn(db);
   const brought = hasTable(db, "joins") ? db.prepare("SELECT joined_at AS at, moved FROM joins WHERE keep_id = ? AND undone_at IS NULL ORDER BY id") : null;
   let owners: string[] | undefined, tied: ReturnType<DatabaseSync["prepare"]> | undefined;
   const besides = (id: number): string[] =>
     ((tied ??= db.prepare("SELECT n.name FROM career_edges e JOIN career_nodes n ON n.id = CASE WHEN e.from_id = ?1 THEN e.to_id ELSE e.from_id END WHERE (e.from_id = ?1 OR e.to_id = ?1) AND e.invalidated_at IS NULL AND n.kind IN ('employer', 'client')")).all(id) as Array<{ name: string }>).map((row) => row.name);
   let says: ReturnType<typeof heldTexts> | undefined;
-  let away: ReadonlySet<number> | undefined, writtenAt: ReturnType<DatabaseSync["prepare"]> | undefined;
+  let away: ReadonlySet<number> | undefined, rowOf: ReturnType<DatabaseSync["prepare"]> | undefined;
   const dates = new Map<string, ReturnType<typeof datesIn>>(), datesOfPassage = (passage: string): ReturnType<typeof datesIn> => { let found = dates.get(passage); if (!found) dates.set(passage, (found = datesIn(passage))); return found; };
 
   return (node, also = [], given) => {
     const pieces = given ?? (onNode.all(`node:${node.id}`) as unknown as Piece[]), heldPieces = pieces.filter((e) => heldOnRecord(evHolds, e));
-    if (!heldPieces.length) return { held: false, free: [...pieces], changes: [], detail: (_field, onFile) => onFile, seen: () => true, before: () => true };
+    if (!heldPieces.length) return { held: false, free: [...pieces], changes: [], detail: (_field, onFile) => onFile, seen: () => true, before: () => true, spellings: () => [] };
     const of = detailsOf(node), free = pieces.filter((e) => evHolds(e) === null && !read().aside.has(Number(e.id)) && e.stance !== "denies" && !OWN_NOTE.test(e.source)), sources = new Set(free.map((e) => e.source));
     const joined = (away ??= joinedAway(db)).size ? activeJoinedSources(db, node.id) : [], yeses = yesesOf([node.id, ...joined]);
     const joinsOf = (id: number): Brought[] => (!joined.length || !brought ? [] : (brought.all(id) as Array<{ at: string; moved: string }>).map((row) => ({ at: row.at, moved: JSON.parse(row.moved) as Brought["moved"] })));
@@ -123,23 +126,30 @@ export function judging(db: DatabaseSync, read: () => ShownReading): Judge {
     const names = (): string[] => (called ??= [node.name, ...joined.flatMap((id) => getCareerNode(id, { db })?.name ?? [])]);
     const papers = heldPieces.filter((e) => !OWN_NOTE.test(e.source));
 
+    const rows = new Map<number, AnsweredFact | undefined>();
+    const row = (id: number): AnsweredFact | undefined => { if (!rows.has(id)) rows.set(id, (rowOf ??= db.prepare("SELECT id, created_at, updated_at FROM career_nodes WHERE id = ?")).get(id) as AnsweredFact | undefined); return rows.get(id); };
+    /** What an answer of the owner's to a question of Home or of a card gave this fact. */
+    const answersOf = (id: number): ReturnType<typeof answered> => { const on = row(id); return on ? answered(on) : []; };
+
     let saw: Says[] | undefined;
     /** b. A fact that was joined into this one brought its sources along, and a yes of its own. */
-    const covers = (): Says[] => (saw ??= [...also, ...[node, ...joined.flatMap((id) => getCareerNode(id, { db }) ?? [])].flatMap((one) => ownerCovers(db, one, () => ({ yeses, joins: joinsOf(one.id), keyPrint }))), ...typed()]);
+    const covers = (): Says[] => (saw ??= [...also, ...[node, ...joined.flatMap((id) => getCareerNode(id, { db }) ?? [])].flatMap((one) => ownerCovers(db, one, () => ({ yeses, joins: joinsOf(one.id), keyPrint })).concat(yearsAnswered(answersOf(one.id), row(one.id)!, detailsOf(one)))), ...typed()]);
     /** What the owner typed with a yes: no source of it has it, it was not on file before, and nothing was filled up from the record. */
     const typed = (): Says[] => yeses.flatMap((one) => {
       const change = one.undo.change as Record<string, unknown> | undefined, filed = Array.isArray(one.undo.filed) ? one.undo.filed : [], had = hadBefore(one, node.kind);
       if (one.auto || !change || had === undefined || !one.each.every((each) => Boolean(each.change))) return [];
       return [Object.fromEntries(["from", "to", "summary"].map((field) => { const value = inChange(change, field, node.kind); return [field, value && !filed.includes(field) && had[field] !== value && one.each.every((each) => inChange(each.change, field, node.kind) !== value) ? value : null]; }))];
     });
-    let joins: Brought[] | undefined, written: string | undefined | null = null;
+    let joins: Brought[] | undefined, steps: WrittenStep[] | undefined;
+    /** When this detail was written: an answer or a join after it that wrote another one does not count. */
+    const writtenOf = (field: string): string | undefined => writtenAt(row(node.id)?.updated_at, (steps ??= [...stepsOfAnswers(answersOf(node.id), node.id), ...stepsOfJoins((joins ??= joinsOf(node.id)), node.id)]), field);
     /** c. It was on file before each of the held papers was attached. */
     const before = (field: string, onFile: string): boolean => papers.length > 0 && papers.every((paper) => {
       const join = (joins ??= joinsOf(node.id)).find((one) => one.moved.some((entry) => entry.t === "ev_node" && Number(entry.id) === Number(paper.id)));
       if (join) return !filledBy(join, field, keyPrint);
       const mine = yeses.filter((one) => Number(one.undo.nodeId) === node.id), by = mine.find((one) => Array.isArray(one.undo.added) && one.undo.added.some((id) => Number(id) === Number(paper.id))) ?? mine.find((one) => !Array.isArray(one.undo.added) && one.each.some((each) => each.source === paper.source));
       if (by) return hadBefore(by, node.kind)?.[field] === onFile;
-      if (written === null) written = ((writtenAt ??= db.prepare("SELECT updated_at FROM career_nodes WHERE id = ?")).get(node.id) as { updated_at: string } | undefined)?.updated_at;
+      const written = writtenOf(field);
       if (wasThere(written, paper.created_at)) return true;
       // An import keeps no order of its details, only of the papers: an open one came first, and the held one has nothing of it.
       if ((field === "summary" || field === "level") && oneWrite(written, paper.created_at)) return false;
@@ -167,6 +177,7 @@ export function judging(db: DatabaseSync, read: () => ShownReading): Judge {
     const known = new Map<string, string | null>();
     return {
       held: true, free, changes, seen, before,
+      spellings: () => [node, ...joined.flatMap((id) => getCareerNode(id, { db }) ?? [])].flatMap((one) => spellingsAnswered(answersOf(one.id), one.attributes.aliases)),
       detail(field, onFile) {
         if (onFile === null) return null;
         const key = `${field} ${onFile}`, was = known.get(key);

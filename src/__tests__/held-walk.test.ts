@@ -18,13 +18,14 @@ import { addSide, openChoices } from "../choices.ts";
 import { chooseSourceSeen } from "../for-others.ts";
 import { CAREER_NODE_KINDS } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
+import { JOINABLE_KINDS } from "../join.ts";
 import { buildServer, readForApp } from "../mcp.ts";
 import type { Engine } from "../model/chat.ts";
 import { addNeighbour, openNeighbours, READS as NEIGHBOUR_READS } from "../neighbours.ts";
 import { releasePaper } from "../paper-hold.ts";
 import { makeCopy, planCopy, publicPath } from "../public-copy.ts";
 import { frontDoorStandIn, type FrontDoorStandIn } from "./front-door-stand-in.ts";
-import { makeWalkTwin, nameOf, SECRET, SECRET_WORDS, type WalkTwin } from "./held-walk-twin.ts";
+import { makeQuestionTwin, makeWalkTwin, nameOf, SECRET, SECRET_WORDS, type WalkTwin } from "./held-walk-twin.ts";
 
 const src = path.resolve(import.meta.dirname, "..");
 let dir: string, home: string, twin: WalkTwin, doors: Array<{ server: AppServer; front: FrontDoorStandIn }> = [], copies = 0;
@@ -112,6 +113,7 @@ const READ: Record<string, () => string[]> = {
   "/api/auto": () => ["/api/auto"],
   "/api/auto/judge": () => ["/api/auto/judge"],
   "/api/backup/automatic": () => ["/api/backup/automatic"],
+  "/api/career-cards/questions": () => ["/api/career-cards/questions?limit=10"],
   "/api/career-cards": () => ["/api/career-cards", ...twin.suggestions.map((id) => `/api/career-cards?suggestion=${id}`)],
   "/api/chats": () => ["/api/chats"],
   "/api/connections": () => ["/api/connections", ...shownFacts().map((fact) => `/api/connections?of=${fact.id}`)],
@@ -125,6 +127,8 @@ const READ: Record<string, () => string[]> = {
   "/api/hardly-shown": () => ["/api/hardly-shown"],
   "/api/intake": () => ["/api/intake"],
   "/api/intake/status": () => ["/api/intake/status"],
+  "/api/join": () => shownFacts().flatMap((fact) => shownFacts().filter((other) => other.kind === fact.kind && other.id !== fact.id).map((other) => `/api/join?keep=${fact.id}&drop=${other.id}`)),
+  "/api/join/others": () => shownFacts().map((fact) => `/api/join/others?fact=${fact.id}`),
   "/api/model": () => ["/api/model"],
   "/api/model/keys": () => ["/api/model/keys"],
   "/api/model/state": () => ["/api/model/state"],
@@ -141,6 +145,7 @@ const READ: Record<string, () => string[]> = {
   "/api/reading": () => ["/api/reading"],
   "/api/recordings": () => ["/api/recordings"],
   "/api/review": () => [0, 1, 2, 3, 4].map((skip) => `/api/review?skip=${skip * 8}`),
+  "/api/say-where": () => shownFacts().map((fact) => `/api/say-where?fact=${fact.id}`),
   "/api/search": () => [...CAREER_NODE_KINDS, "north", "east"].map((word) => `/api/search?q=${q(word)}&limit=50`),
   "/api/seen": () => shownFacts().map((fact) => `/api/seen?link=sosia:fact/${fact.id}`),
   "/api/seen/sources": () => ["/api/seen/sources"],
@@ -160,6 +165,10 @@ const READ: Record<string, () => string[]> = {
   "/healthz": () => ["/healthz"],
 };
 type Step = [method: string, route: string, body?: unknown];
+/** "These two are one" for each kind that can be joined, and the page each of the two opens then. */
+const joins = (): Step[] => JOINABLE_KINDS.flatMap((kind): Step[] => [["POST", "/api/join", { keep: factOf(kind, "mixed"), drop: factOf(kind, "mixedyes") }], ["GET", `/api/opened/${factOf(kind, "mixed")}`], ["GET", `/api/opened/${factOf(kind, "mixedyes")}`]]);
+/** "Say where", for a skill and a project that nothing ties. */
+const placed = (): Step[] => [["POST", "/api/say-where", { fact: factOf("skill", "mixed"), to: factOf("project", "mixedyes") }], ["GET", `/api/opened/${factOf("skill", "mixed")}`], ["GET", `/api/opened/${factOf("project", "mixedyes")}`]];
 /** What is asked of each route that writes, on a copy of the twin. */
 const WRITE: Record<string, () => Step[]> = {
   "/api/auto/again": () => [["POST", "/api/auto/again", { all: true }]],
@@ -187,6 +196,8 @@ const WRITE: Record<string, () => Step[]> = {
   "/api/hardly-shown/refuse": () => [["POST", "/api/hardly-shown/refuse", { word: "ropework" }]],
   "/api/hardly-shown/shown": () => [["POST", "/api/hardly-shown/shown", { link: `sosia:fact/${factOf("skill", "mixed")}` }]],
   "/api/hardly-shown/suggest": () => [["POST", "/api/hardly-shown/suggest", { word: "ropework" }]],
+  "/api/join": () => joins(),
+  "/api/join/undo": () => [...joins(), ...JOINABLE_KINDS.map((_, i): Step => ["POST", "/api/join/undo", { join: 2 * JOINABLE_KINDS.length - i }]), ...JOINABLE_KINDS.map((kind): Step => ["GET", `/api/opened/${factOf(kind, "mixed")}`])],
   "/api/model/try": () => [["POST", "/api/model/try", {}]],
   "/api/papers/release": () => [["POST", "/api/papers/release", { document: `sosia:document/${twin.open}` }]],
   "/api/public/about": () => [["PUT", "/api/public/about", { name: "Marlo Quill" }]],
@@ -203,6 +214,8 @@ const WRITE: Record<string, () => Step[]> = {
   "/api/reading/start": () => [["POST", "/api/reading/start", {}], ["GET", "/api/reading"]],
   "/api/reading/stop": () => [["POST", "/api/reading/stop", {}]],
   "/api/same-name": () => [["POST", "/api/same-name", { own: factOf("project", "mixed"), other: factOf("project", "mixedyes"), same: true }]],
+  "/api/say-where": () => placed(),
+  "/api/say-where/undo": () => [...placed(), ["POST", "/api/say-where/undo", { suggestions: [Math.max(...twin.suggestions) + 1] }], ["GET", `/api/opened/${factOf("skill", "mixed")}`]],
   "/api/seen/pieces": () => [["PUT", "/api/seen/pieces", { link: `sosia:fact/${factOf("certification", "mixed")}`, seen: "public" }]],
   "/api/seen/clients": () => [["PUT", "/api/seen/clients", { link: `sosia:fact/${factOf("client", "mixedyes")}`, yes: true }]],
   "/api/sides/:id": () => [["POST", "/api/sides", { name: "Work" }], ["PUT", "/api/sides/1", { name: "Jobs" }]],
@@ -282,6 +295,18 @@ async function readAll(ask: Ask, where = ""): Promise<string[]> {
   return out;
 }
 
+/** What a paired neighbour that may read everything gets of these facts. */
+async function toNeighbour(at: string): Promise<string[]> {
+  const neighbours = openNeighbours(at), name = `finch-${(copies += 1)}`, { token } = addNeighbour(neighbours, { name, reads: NEIGHBOUR_READS });
+  neighbours.close();
+  const [a, b] = InMemoryTransport.createLinkedPair(), client = new Client({ name, version: "1" }), out: string[] = [];
+  await Promise.all([buildServer(at, undefined, { as: name, token }).connect(a), client.connect(b)]);
+  const ask: Array<[string, Record<string, unknown>]> = [...twin.facts.flatMap(({ id, name }): Array<[string, Record<string, unknown>]> => [["twin_open", { link: `sosia:fact/${id}` }], ...(SECRET.test(name) ? [] : [["twin_find", { query: name, limit: 50 }], ["twin_prove", { skill: name }]] as Array<[string, Record<string, unknown>]>)]), ["twin_skills", {}], ["twin_hardly_shown", {}]];
+  for (const [tool, input] of ask) out.push(...leaks(`a neighbour, ${tool} ${JSON.stringify(input)}`, await client.callTool({ name: tool, arguments: input }).catch((error: unknown) => String(error))));
+  await client.close();
+  return out;
+}
+
 describe("what only a held paper says", () => {
   it("is said by no route that reads", async () => {
     const ask = await door(home);
@@ -318,6 +343,74 @@ describe("what only a held paper says", () => {
     await closeLast();
     expect(out).toEqual([]);
   }, 120_000);
+
+  it("is not said after joins, ties said by the owner and their Undo, on the screen or to a neighbour", async () => {
+    const { at, ask } = await copyDoor(), out: string[] = [], undo: Step[] = [];
+    for (const [method, route, body] of [...joins(), ...placed()]) {
+      const reply = await ask(method, route, body);
+      expect(reply.status, `${route} ${reply.text.slice(0, 200)}`).toBeLessThan(500);
+      if (method === "POST" && reply.status === 200) undo.unshift(route === "/api/join" ? ["POST", "/api/join/undo", { join: reply.json.join }] : ["POST", "/api/say-where/undo", { suggestions: reply.json.suggestions }]);
+      out.push(...leaks(`${method} ${route}`, reply.text));
+    }
+    expect(undo.length).toBeGreaterThan(JOINABLE_KINDS.length - 1);
+    out.push(...(await readAll(ask, "after joins, ")), ...(await toNeighbour(at)));
+    for (const [method, route, body] of undo) {
+      const reply = await ask(method, route, body);
+      expect(reply.status, `${route} ${reply.text.slice(0, 200)}`).toBe(200);
+      out.push(...leaks(`${method} ${route}`, reply.text));
+    }
+    out.push(...(await readAll(ask, "after joins undone, ")), ...(await toNeighbour(at)));
+    await closeLast();
+    expect([...new Set(out)]).toEqual([]);
+  }, 240_000);
+
+  describe("nor by a question, its answer, its receipt, its refusal and its Undo", () => {
+    const KINDS = ["dates", "employer_spelling", "one_or_two", "source_no", "version", "which_stay"];
+    /** The owner answers while every paper is open, and then holds one: the last choice each question has, which no held paper gives alone. */
+    const WAYS: Record<string, (kind: string, labels: Array<{ choice: string; label: string }>) => object> = {
+      "a choice": (kind, choices) => ({ choice: kind === "one_or_two" ? "two" : kind === "employer_spelling" ? "same" : kind === "source_no" ? "stays" : choices.findLast((one) => !SECRET.test(one.label))?.choice ?? "unknown" }),
+      "typed dates": (kind) => (kind === "dates" ? { dates: { from: "1962" } } : { choice: "unknown" }),
+      later: () => ({ choice: "later" }),
+      unknown: () => ({ choice: "unknown" }),
+    };
+    it.each(Object.keys(WAYS))("%s", async (way) => {
+      const whole = twin, asker = path.join(dir, `asks-${(copies += 1)}`);
+      twin = makeQuestionTwin(asker);
+      try {
+        const ask = await door(asker), out: string[] = [];
+        interface Asked { kind: string; print: string; question: string; choices: Array<{ choice: string; label: string }> }
+        const list = async () => (await ask("GET", "/api/career-cards/questions?limit=10")).json.questions as Asked[];
+        const all = await list(), given: Array<{ asked: Asked; said: object }> = [];
+        expect([...new Set(all.map((one) => one.kind))].sort(), "a question of every kind").toEqual(KINDS);
+        expect(JSON.stringify(all), "and they name what is held later").toMatch(/1951/);
+        for (const one of all) {
+          // One answer can change what the next one shows.
+          const asked = (await list()).find((other) => other.question === one.question);
+          if (!asked) continue;
+          const said = WAYS[way]!(asked.kind, asked.choices), reply = await ask("POST", "/api/career-cards/answer-question", { print: asked.print, question: asked.question, ...said });
+          expect(reply.status, `${asked.kind} ${reply.text.slice(0, 200)}`).toBe(200);
+          given.push({ asked, said });
+        }
+        expect(given.length).toBeGreaterThanOrEqual(KINDS.length);
+        expect((await ask("POST", "/api/papers/hold", { document: `sosia:document/${twin.held}` })).status).toBe(200);
+        // From now on nothing says it. An answer to a question that stood on the screen before the hold is refused without a word of it.
+        for (const { asked } of given) for (const said of [{ choice: asked.choices[0]!.choice }, { choice: "later" }]) out.push(...leaks(`a late answer, ${asked.kind}`, (await ask("POST", "/api/career-cards/answer-question", { print: asked.print, question: asked.question, ...said })).text));
+        out.push(...(await readAll(ask, `after ${way}, `)), ...(await toNeighbour(asker)));
+        let undone = 0;
+        for (const { asked } of given.reverse()) {
+          const reply = await ask("POST", "/api/career-cards/answer-question", { print: asked.print, question: asked.question, takeBack: true });
+          if (reply.status === 200) undone += 1;
+          out.push(...leaks(`Undo, ${asked.kind}`, reply.text));
+        }
+        expect(undone).toBeGreaterThan(0);
+        out.push(...(await readAll(ask, `after ${way} undone, `)), ...(await toNeighbour(asker)));
+        await closeLast();
+        expect([...new Set(out)]).toEqual([]);
+      } finally {
+        twin = whole;
+      }
+    }, 240_000);
+  });
 
   it("is not said by a career card, its lines and its questions, whatever the owner answers", async () => {
     const { ask } = await copyDoor();

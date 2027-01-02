@@ -8,7 +8,7 @@ import { lifeOf } from "./graph/life.ts";
 import { listCareerFacets, type FluencyTier } from "./graph/index.ts";
 import { attributesShown, versionsShown } from "./held-names.ts";
 import { facetsShown } from "./held.ts";
-import { FILL_COLUMNS as COLUMNS, keyPrint } from "./joined.ts"; // What says something of a fact. Its dates are filled by the join itself; the rest is its identity and its own history.
+import { FILL_COLUMNS as COLUMNS, keyPrint, valuePrint, VERSION_COLUMNS } from "./joined.ts"; // What says something of a fact. Its dates are filled by the join itself; the rest is its identity and its own history.
 import { narrowerLife } from "./own-marks.ts";
 import type { Holds } from "./recording-hold.ts";
 import type { statesFor } from "./state.ts";
@@ -22,7 +22,7 @@ const EMPTY = (column: string, value: unknown): boolean => value === null || val
 const NO_VALUE = new Set(["start", "end", "autoMadeEmployer", "ownerSaw"]);
 /** What the owner said about since when, and the year read from it, are one value. */
 export const SINCE = ["since", "sinceOwn", "sinceWords"];
-export const VERSION = ["start", "end", "note"] as const;
+export const VERSION = VERSION_COLUMNS;
 
 type NodeRow = Record<(typeof COLUMNS)[number] | "name" | "attributes", string | null> & { id: number };
 type VersionRow = Record<(typeof VERSION)[number], string | null> & { id: number; version: string; updated_at: string; evidence: Array<{ id: number; source: string }> };
@@ -36,9 +36,7 @@ type VersionRow = Record<(typeof VERSION)[number], string | null> & { id: number
 export type Stood = [print: string, seq: number, at: string];
 export type FillEntry = { t: "fill"; id: number; c: number[]; k: Array<[print: string, empty: 0 | 1, value?: string]>; v: Array<[id: number, at: string, columns: number[]]>; at: string; y?: number; over?: 1; stood?: Stood[]; out?: { was: string; rows: string[] } };
 
-export { keyPrint };
-/** So what was filled is known again when the other fact shows it differently by then: a name in it can be held since. */
-export const valuePrint = (value: unknown): string => keyPrint(JSON.stringify(value));
+export { keyPrint, valuePrint };
 /** The newest piece of evidence: a yes to the whole fact that comes later was given with the filled values there. */
 export const lastPiece = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM career_evidence").get() as { id: number }).id);
 const parse = (raw: string | null): Record<string, unknown> => JSON.parse(raw ?? "{}") as Record<string, unknown>;

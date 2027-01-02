@@ -14,6 +14,7 @@ import { foldText } from "./graph/text-key.ts";
 import { activeJoinedSources, hasTable, joinedAway, originalPieces } from "./joined.ts";
 import { OWNER_SAW, OWNERS } from "./owner-saw.ts";
 import { containsText, datesIn, summaryFrom } from "./said-in.ts";
+import { partWritten } from "./written.ts";
 
 /** What Sosia wrote down about a yes: it repeats the words of every source of that yes, held ones too. */
 const OWN_NOTE = /^sosia:(?:suggestion|fact)\//;
@@ -146,7 +147,7 @@ export function factsShown(db: DatabaseSync, given: Partial<ShownReading> = {}):
     const reading = read(), judged = (given.evHolds ? judgeOf(db, reading) : (own ??= judging(db, read)))(node, [], evidence(`node:${node.id}`));
     // A name the owner put together with this one is theirs to see; the fact's own name is what the page is called.
     const joined = (away ??= joinedAway(db)).size ? activeJoinedSources(db, node.id) : [];
-    const names = [node.name, ...joined.flatMap((id) => { const one = getCareerNode(id, { db }); return one?.confirmationState === "owner_confirmed" ? [one.name] : []; })];
+    const names = [node.name, ...joined.flatMap((id) => { const one = getCareerNode(id, { db }); return one?.confirmationState === "owner_confirmed" ? [one.name] : []; }), ...judged.spellings()];
     const said = saysIn(judged.free.map((e) => e.passage), judged.changes), allowed = (text: string): boolean => names.some((name) => same(name, text)) || said(text);
 
     const raw = datesOf({ kind: node.kind, validFrom: node.validFrom, validTo: node.validTo, attributes: node.attributes });
@@ -176,13 +177,12 @@ export function factsShown(db: DatabaseSync, given: Partial<ShownReading> = {}):
   let tiesTo: ReturnType<DatabaseSync["prepare"]> | undefined, own: ReturnType<typeof judging> | undefined, inPapers: ReturnType<typeof heldTexts> | undefined;
 
   /** What may be shown of a tie or a version: an open passage of it has it, or it was there before every held paper of it. */
-  const partOf = (target: string, table: "career_edges" | "career_skill_versions", yes: (value: string) => boolean, ref = false): ((value: string | null | undefined) => string | null) => {
+  const partOf = (target: string, table: "career_edges" | "career_skill_versions", yes: (value: string) => boolean, ref = false): ((value: string | null | undefined, column?: string) => string | null) => {
     const pieces = evidence(target), free = open(pieces).map((e) => e.passage), heldPieces = pieces.filter((e) => heldOnRecord(evHolds, e) && !OWN_NOTE.test(e.source));
-    const row = db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`).get(Number(target.split(":")[1])) as { updated_at: string } | undefined;
-    const there = heldPieces.length > 0 && heldPieces.every((e) => wasThere(row?.updated_at, e.created_at)), opened = open(pieces);
-    const before = (value: string): boolean => there || (!ref && heldPieces.length > 0 && heldPieces.every((e) => { const field = /^\d{4}(?:-\d\d){0,2}$/.test(value) ? "from" : value.trim().split(/\s+/).length > 2 ? "summary" : "issuer"; return !(field === "summary" && oneWrite(row?.updated_at, e.created_at)) && opened.some((one) => wasThere(one.created_at, e.created_at)) && !(inPapers ??= heldTexts(db))(e)(field, value, { names: [], open: free }); }));
+    const written = partWritten(db, table, Number(target.split(":")[1])), opened = open(pieces);
+    const before = (value: string, column: string): boolean => (heldPieces.length > 0 && (heldPieces.every((e) => wasThere(written(column, false), e.created_at)) || heldPieces.every((e) => wasThere(written(column), e.created_at)))) || (!ref && heldPieces.length > 0 && heldPieces.every((e) => { const field = /^\d{4}(?:-\d\d){0,2}$/.test(value) ? "from" : value.trim().split(/\s+/).length > 2 ? "summary" : "issuer"; return !(field === "summary" && oneWrite(written(column), e.created_at)) && opened.some((one) => wasThere(one.created_at, e.created_at)) && !(inPapers ??= heldTexts(db))(e)(field, value, { names: [], open: free }); }));
     const dates = (): string[] => free.flatMap((passage) => datesIn(passage).dates);
-    return (value) => (value && (before(value) || yes(value) || (/^\d{4}(?:-\d\d){0,2}$/.test(value) ? dates().some((one) => one.startsWith(value)) : free.some((passage) => containsText(passage, value) || value.trim().split(/\s+/).length > 2 && summaryFrom(passage, value))) || (/^\d{4}$/.test(value) && dates().some((one) => one.slice(0, 4) === value))) ? value : null);
+    return (value, column = "") => (value && (before(value, column) || yes(value) || (/^\d{4}(?:-\d\d){0,2}$/.test(value) ? dates().some((one) => one.startsWith(value)) : free.some((passage) => containsText(passage, value) || value.trim().split(/\s+/).length > 2 && summaryFrom(passage, value))) || (/^\d{4}$/.test(value) && dates().some((one) => one.slice(0, 4) === value))) ? value : null);
   };
   /** The owner's yes to a tie covers the reason that stood on its card; one that came without a card is an older yes, and covers what there is. */
   const tieYes = (id: number): ((value: string) => boolean) => {
@@ -251,7 +251,7 @@ export function factsShown(db: DatabaseSync, given: Partial<ShownReading> = {}):
         const said = (db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(Number(on.skill)) as { said_at: string } | undefined)?.said_at;
         return skill?.confirmationState === "owner_confirmed" && skill.attributes[OWNER_SAW] === undefined && (said === undefined || on.at <= said);
       });
-      return { ...version, start: keep(version.start), end: keep(version.end), ...(version.note === undefined ? {} : { note: keep(version.note) }) };
+      return { ...version, start: keep(version.start, "start"), end: keep(version.end, "end"), ...(version.note === undefined ? {} : { note: keep(version.note, "note") }) };
     },
     edge(edge) {
       if (!held(`edge:${edge.id}`)) return edge;

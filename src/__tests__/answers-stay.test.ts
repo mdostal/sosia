@@ -45,7 +45,7 @@ const answer = (kind: string, choice: string, from: string): { print: string; qu
   if (from === "before") write(home, (db) => void db.prepare("UPDATE question_answers SET undo = json_remove(undo, '$.sides')").run());
   return { print: done.print, question: q!.question };
 };
-/** Every file of the folder that has this in it, and every file in a backup. */
+/** Every file of the folder that has this in it, and every file in a backup. Look for a word that no print can have by chance: with letters outside a to f. */
 const traces = (value: string): string[] => fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).flatMap((one) => {
   const file = path.join(one.parentPath, one.name), own = fs.readFileSync(file).includes(value) ? [one.name] : [];
   if (!one.name.endsWith(".sosia")) return own;
@@ -139,7 +139,7 @@ describe("a window that was open during a forget", () => {
 
 describe("a forget that stopped at a backup", () => {
   it("is finished by forgetting the same paper again", async () => {
-    const words = "Long Shelf, code 4471.", a = waits(SHELF, words);
+    const words = "Long Shelf, code qwintzolk.", a = waits(SHELF, words);
     accept(home, [a.id], at());
     const { file } = await makeBackup({ home, now: new Date(at().now) });
     fs.chmodSync(file, 0o400);
@@ -147,22 +147,22 @@ describe("a forget that stopped at a backup", () => {
     expect(all("SELECT id FROM documents")).toEqual([]);
     fs.chmodSync(file, 0o600);
     // Nothing of its words is kept meanwhile, and a backup made now does not take the note along.
-    expect(fs.readdirSync(home).filter((name) => !name.endsWith("backups") && fs.statSync(path.join(home, name)).isFile() && fs.readFileSync(path.join(home, name)).includes("4471"))).toEqual([]);
+    expect(fs.readdirSync(home).filter((name) => !name.endsWith("backups") && fs.statSync(path.join(home, name)).isFile() && fs.readFileSync(path.join(home, name)).includes("qwintzolk"))).toEqual([]);
     expect(forget(home, a.link, at()).name).not.toContain("sheet");
-    expect(traces("4471")).toEqual([]);
+    expect(traces("qwintzolk")).toEqual([]);
     expect(fs.readdirSync(home).filter((name) => name.includes("unfinished"))).toEqual([]);
     expect(() => forget(home, a.link, at())).toThrow("No document 1");
   });
 
   it("is finished as well by forgetting another one, that has its number by now", async () => {
-    const a = waits(SHELF, "Long Shelf, code 4471.");
+    const a = waits(SHELF, "Long Shelf, code qwintzolk.");
     const { file } = await makeBackup({ home, now: new Date(at().now) });
     fs.chmodSync(file, 0o400);
     expect(() => forget(home, a.link, at())).toThrow();
     fs.chmodSync(file, 0o600);
-    const b = waits({ ...SHELF, name: "Wide Shelf" }, "Wide Shelf, code 5582.");
+    const b = waits({ ...SHELF, name: "Wide Shelf" }, "Wide Shelf, code vosprumly.");
     expect(b.link).toBe(a.link);
     forget(home, b.link, at());
-    expect([traces("4471"), traces("5582")]).toEqual([[], []]);
+    expect([traces("qwintzolk"), traces("vosprumly")]).toEqual([[], []]);
   });
 });

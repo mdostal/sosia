@@ -27,7 +27,7 @@ export const OWNER_SAW = "ownerSaw";
 /** The attributes without it: nobody reads it, and no answer has it. */
 export const withoutSaw = (attributes: object): Record<string, unknown> => { const { [OWNER_SAW]: _saw, ...rest } = attributes as Record<string, unknown>; return rest; };
 type Saw = Record<string, number>;
-interface Covered { by: number; mark: string; saw: Saw }
+export interface Covered { by: number; mark: string; saw: Saw }
 
 /** What the owner marked on the fact itself, and what Sosia keeps of how it was made: no paper's words. */
 export const OWNERS: ReadonlySet<string> = new Set(["life", "since", "sinceOwn", "sinceWords", "how", "autoMadeEmployer", "suggestionEmployerId"]);
@@ -185,6 +185,22 @@ export function keepSaw(db: DatabaseSync, node: CareerNode, by: number, shown: D
   const saw: Saw = Object.fromEntries(Object.entries(shown).flatMap(([field, value]) => (value ? [[field, isDate(field) ? value.length : 1]] : [])));
   const now = detailsOf(node), entries = !was ? entriesOf(node) : entriesOf(node).map((one) => ({ ...one, saw: Object.fromEntries(Object.entries(one.saw).filter(([field, upTo]) => coveredPart(was, field, upTo) === coveredPart(now, field, upTo))) })), mark = keyPrint(JSON.stringify([node.id, by, entries.map((one) => one.mark)])).slice(0, 12);
   keepEntries(db, node.id, [...entries.filter((one) => one.by !== by), { by, mark, saw }]);
+}
+
+/** What the entries covered of these details, for an answer that changes them for as long as it stands (card-questions.ts). Undefined when nothing. */
+export function sawOf(db: DatabaseSync, id: number, fields: readonly string[]): Covered[] | undefined {
+  const node = getCareerNode(id, { db });
+  const kept = (node ? entriesOf(node) : []).map((one) => ({ ...one, saw: Object.fromEntries(Object.entries(one.saw).filter(([field]) => fields.includes(field))) })).filter((one) => Object.keys(one.saw).length);
+  return kept.length ? kept : undefined;
+}
+/** The answer is taken back and the details are what they were: what the yeses that still stand covered of them is covered again. */
+export function giveSawBack(db: DatabaseSync, id: number, kept: readonly Covered[] | undefined): void {
+  const node = kept && getCareerNode(id, { db });
+  if (!node || node.confirmationState !== "owner_confirmed" || node.attributes[OWNER_SAW] === undefined) return;
+  const entries = entriesOf(node), back = (one: Covered): Covered => ({ ...one, saw: { ...kept.find((other) => other.mark === one.mark)?.saw, ...one.saw } });
+  // In the order they came: an entry that covered nothing else had gone.
+  const gone = kept.filter((one) => !entries.some((other) => other.mark === one.mark));
+  keepEntries(db, id, [...gone, ...entries.map(back)]);
 }
 
 /**

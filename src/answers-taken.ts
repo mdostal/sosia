@@ -83,10 +83,12 @@ export function yearsSaidSince(db: DatabaseSync, fact: number, seq: number, befo
   if (!now || !hasAnswers(db)) return before;
   const said = new Set<End>(), keep = db.prepare("UPDATE question_answers SET undo = ? WHERE question = ?");
   for (const row of db.prepare("SELECT question, answer, answered_at, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ? AND undo IS NOT NULL ORDER BY rowid").all(`node:${fact}`) as unknown as Array<Row & { answered_at: string }>) {
-    const undo = JSON.parse(row.undo!) as Kept & { seqBefore?: number };
+    const undo = JSON.parse(row.undo!) as Kept & { seqBefore?: number; saw?: unknown };
     if ((undo.seqBefore ?? -1) < seq || !isAbout({ answered_at: row.answered_at, undo }, now)) continue;
     // One that lost a part to a forget puts nothing back any more, but what it said still stands.
     if (undo.prevFrom !== undefined && undo.prevTo !== undefined) {
+      // What the yeses covered of it was about another date then.
+      if ((!said.has("from") && undo.prevFrom !== before.from) || (!said.has("to") && undo.prevTo !== before.to)) delete undo.saw;
       if (!said.has("from")) undo.prevFrom = before.from;
       if (!said.has("to")) undo.prevTo = before.to;
       keep.run(JSON.stringify(undo), row.question);

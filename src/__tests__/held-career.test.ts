@@ -8,10 +8,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { listFacts, type FactRow } from "../owner.ts";
+import { piecesShown } from "../pieces-shown.ts";
 import { allSpans } from "../spans.ts";
 import { makeCareerTwin, type CareerTwin } from "./career-twin.ts";
 
-interface Count { rows: Map<string, FactRow>; bars: number; held: number; /** With years on file, shown or not. */ dated: Set<string>; summed: Set<string> }
+interface Count { rows: Map<string, FactRow>; bars: number; held: number; /** With years on file, shown or not. */ dated: Set<string>; summed: Set<string>; /** With a start in "Say where" and "These two are one". */ placed: Set<string> }
 let dir: string;
 beforeAll(() => void (dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-held-career-"))));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -26,7 +27,8 @@ function look(talks: number, held: number, again = false): { twin: CareerTwin; c
       if (!page.next) break;
       after = page.next;
     }
-    return { twin, count: { rows, bars: allSpans(db).spans.filter((one) => one.draw !== "none").length, held: (db.prepare("SELECT COUNT(*) AS n FROM held_recordings").get() as { n: number }).n, summed: new Set((db.prepare("SELECT name FROM career_nodes WHERE summary IS NOT NULL").all() as Array<{ name: string }>).map((row) => row.name)), dated: new Set((db.prepare("SELECT name FROM career_nodes WHERE valid_from IS NOT NULL").all() as Array<{ name: string }>).map((row) => row.name)) } };
+    const pieces = piecesShown(db);
+    return { twin, count: { rows, bars: allSpans(db).spans.filter((one) => one.draw !== "none").length, held: (db.prepare("SELECT COUNT(*) AS n FROM held_recordings").get() as { n: number }).n, placed: new Set((db.prepare("SELECT id, name FROM career_nodes WHERE valid_from IS NOT NULL").all() as Array<{ id: number; name: string }>).flatMap((row) => (pieces.piece(Number(row.id))?.from ? [row.name] : []))), summed: new Set((db.prepare("SELECT name FROM career_nodes WHERE summary IS NOT NULL").all() as Array<{ name: string }>).map((row) => row.name)), dated: new Set((db.prepare("SELECT name FROM career_nodes WHERE valid_from IS NOT NULL").all() as Array<{ name: string }>).map((row) => row.name)) } };
   } finally { db.close(); }
 }
 const many = (count: Count, kind: string, has: (row: FactRow) => unknown): number => [...count.rows.values()].filter((row) => row.kind === kind && has(row)).length;
@@ -50,6 +52,8 @@ it.each([[200, 10, false], [1000, 50, false], [200, 10, true], [1000, 50, true]]
   const more = quiet.filter((one) => !sure.includes(one));
   expect(more.filter((one) => !twin.facts.some((fact) => !fact.yes && (again ? fact.kind === "project" : fact.withHeld) && one === `${fact.name}: summary`))).toEqual([]);
   expect(more.length).toBeLessThanOrEqual(4);
+  // The two forms of a page leave out the same years and no other.
+  expect([...count.dated].filter((name) => !count.placed.has(name)).map((name) => `${name}: years`).sort()).toEqual(quiet.filter((one) => one.endsWith(": years")).sort());
   // Nothing of the timeline is lost that stood there without the held talks.
   expect(many(count, "project", years)).toBeGreaterThanOrEqual(many(open, "project", years));
   expect(count.bars).toBeGreaterThanOrEqual(open.bars);

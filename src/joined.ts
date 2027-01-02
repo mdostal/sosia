@@ -46,6 +46,10 @@ export const FILL_COLUMNS = ["summary", "fluency_tier", "last_practiced_at", "co
 
 /** A join keeps the name of an attribute it filled only as this print (join-fill.ts). */
 export const keyPrint = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 16);
+/** So what was filled is known again when the other fact shows it differently by then: a name in it can be held since. */
+export const valuePrint = (value: unknown): string => keyPrint(JSON.stringify(value));
+/** The columns of a version a join fills; it keeps the number of each, so the order stays. */
+export const VERSION_COLUMNS = ["start", "end", "note"] as const;
 
 /** The facts that got their level from the one joined into them. The owner's yes does not cover it. */
 export function levelsFromJoins(db: DatabaseSync): Set<number> {

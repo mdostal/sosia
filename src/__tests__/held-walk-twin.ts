@@ -127,3 +127,58 @@ export function makeWalkTwin(home: string, opts: { hold?: boolean } = {}): WalkT
   try { for (const source of ["facts", "recordings", "document"] as const) chooseSourceSeen(choices, source, "public"); } finally { choices.close(); }
   return { facts, open: papers.open.id, held: papers.held.id, suggestions };
 }
+
+/**
+ * A twin that asks a question of every kind (card-questions.ts), for the walk: nothing is held yet, and the paper that is
+ * held later says each secret. It gives the year on file of one firm, a reason or a year of every other thing asked
+ * about, one of two titles, a no, and the years of two stays. What the open paper says has no secret.
+ */
+export function makeQuestionTwin(home: string): WalkTwin {
+  fs.mkdirSync(home, { recursive: true });
+  const db = createTwin(twinDbPath(home), "own");
+  setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+  db.close();
+  const at = { now: WALK_NOW }, texts = { open: [] as string[], held: [] as string[] };
+  // Each open line its own paper: two sides of a question are never from one.
+  const facts: WalkTwin["facts"] = [], waits: Array<{ which: "open" | "held"; change: Change; passage: string }> = [], on: Array<{ id: number; which: "open" | "held"; passage: string }> = [], ties: Array<[number, number]> = [];
+  const say = (which: "open" | "held", passage: string): string => { texts[which].push(passage); return passage; };
+  const why = "Zorvani Guild, March 1951 to August 1957, number ZZ-4417, the quibblewax one";
+  const fact = (kind: CareerNodeKind, name: string, details: object = {}): number => {
+    const id = write(home, (into) => upsertCareerNode({ kind, name, summary: "The quibblewax one", ...details } as never, { db: into, ...at }).id);
+    on.push({ id, which: "open", passage: say("open", `${name} is in the register`) }, { id, which: "held", passage: say("held", `${name}: ${why}`) });
+    facts.push({ id, kind, case: "mixed", name });
+    return id;
+  };
+  const waiting = (which: "open" | "held", change: Change, passage: string): void => void waits.push({ which, change, passage: say(which, passage) });
+  // dates: the year on file is the held paper's.
+  fact("employer", "Larkspur Maps", { validFrom: "1951-03", attributes: { title: "Zorvani hand" } });
+  waiting("open", { do: "fact", kind: "employer", name: "Larkspur Maps", from: "1961" }, "Larkspur Maps, since 1961");
+  // employer_spelling
+  fact("employer", "Gullwing Ferries", { attributes: { title: "Zorvani hand" } });
+  waiting("open", { do: "fact", kind: "employer", name: "Gullwing Ferry Co" }, "Gullwing Ferry Co on the envelope");
+  // one_or_two: the other title is the held paper's.
+  waiting("open", { do: "fact", kind: "role", name: "Mechanical engineer", employer: "Twin Forge", from: "1971", to: "1973" }, "Mechanical engineer at Twin Forge, 1971 to 1973");
+  waiting("held", { do: "fact", kind: "role", name: "Quibblewax engineer", employer: "Twin Forge", from: "1971", to: "1973" }, "Quibblewax engineer at Twin Forge, 1971 to 1973");
+  // source_no
+  waiting("open", { do: "fact", kind: "role", name: "Kiln master", employer: "Kiln House", from: "1981", to: "1983" }, "Kiln master at Kiln House, 1981 to 1983");
+  waiting("held", { do: "evidence", kind: "role", name: "Kiln master", stance: "denies" } as Change, "Never a kiln master, says the Zorvani Guild");
+  // version
+  fact("certification", "Safe mooring 4", { validFrom: "1951-03", attributes: { issuer: "Zorvani Guild", credentialId: "ZZ-4417" } });
+  waiting("open", { do: "fact", kind: "certification", name: "Safe mooring 5" }, "Safe mooring 5");
+  // which_stay: the years that tell the stays apart are the held paper's.
+  const galley = fact("employer", "Old Galley");
+  for (const [validFrom, validTo] of [["1951", "1952"], ["1957", "1958"]] as const) ties.push([fact("role", "Cook", { validFrom, validTo, identityKey: `cook-${validFrom}` }), galley]);
+  waiting("open", { do: "tie", kind: "skill", name: "Bread", to: { kind: "role", name: "Cook", employer: "Old Galley" } } as Change, "Bread as a cook at Old Galley");
+
+  const held = addDocument(home, { name: "closed.txt", text: texts.held.join("\n") }, at), open = texts.open.map((text, i) => addDocument(home, { name: `open-${i}.txt`, text: `${text}\nSheet ${i}` }, at));
+  const sourceOf = (which: "open" | "held", passage: string): string => (which === "open" ? `${open[texts.open.indexOf(passage)]!.link}#line=1` : `${held.link}#line=${texts.held.indexOf(passage) + 1}`);
+  write(home, (into) => {
+    for (const { id, which, passage } of on) addCareerEvidence({ nodeId: id }, { sourceKind: "document", source: sourceOf(which, passage), passage }, { db: into, ...at });
+    for (const [fromId, toId] of ties) linkCareerNodes({ fromId, toId, relation: "role_at", confirmationState: "owner_confirmed" }, { db: into, ...at });
+    for (const { which, change, passage } of waits) suggestIn(into, { source: sourceOf(which, passage), change, passage }, at);
+    indexFacts(into);
+  });
+  const choices = openChoices(home);
+  try { for (const source of ["facts", "recordings", "document"] as const) chooseSourceSeen(choices, source, "public"); } finally { choices.close(); }
+  return { facts, open: open[0]!.id, held: held.id, suggestions: Array.from({ length: 20 }, (_, i) => i + 1) };
+}

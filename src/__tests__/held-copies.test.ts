@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
-import { createTwin, setMeta, twinDbPath } from "../home.ts";
+import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
+import { takeLock } from "../lock.ts";
 import { buildServer } from "../mcp.ts";
 import { addNeighbour, openNeighbours, READS } from "../neighbours.ts";
 import { holdPaper } from "../paper-hold.ts";
@@ -125,5 +126,26 @@ describe("two versions of a resume, one of them held", () => {
     expect(secrets(await told(facts)).neighbour).toContain("1951");
     await api("PUT", "/api/hardly-shown/public", { document: links.open, as: null });
     expect(secrets(await told(facts))).toEqual(NOTHING);
+  });
+  it.each(["the twin is busy", "the write fails half way"])("the mark and what waits change together or not at all: %s", async (how) => {
+    const { facts, links } = await career(...both(HELD_AT, LATER), ["held", "open"]), file = path.join(home, "hardly-shown.json");
+    const kept = () => { const db = openTwin(home); try { return [fs.readFileSync(file, "utf8"), db.prepare("SELECT * FROM held_evidence ORDER BY evidence_id").all()]; } finally { db.close(); } };
+    const put = async (as: "resume" | null) => { const origin = `http://127.0.0.1:${server.port}`, reply = await fetch(`${origin}/api/hardly-shown/public`, { method: "PUT", headers: { origin, authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ document: links.open, as }) }); return { status: reply.status, text: await reply.text() }; };
+    /** Nothing can be written until this is called. */
+    const stop = (): (() => void) => {
+      if (how === "the twin is busy") return takeLock(home, "record");
+      write(home, (db) => db.exec("CREATE TRIGGER no_hold BEFORE INSERT ON held_evidence BEGIN SELECT RAISE(ABORT, 'disk is full'); END; CREATE TRIGGER no_free BEFORE DELETE ON held_evidence BEGIN SELECT RAISE(ABORT, 'disk is full'); END"));
+      return () => write(home, (db) => db.exec("DROP TRIGGER no_hold; DROP TRIGGER no_free"));
+    };
+    for (const as of [null, "resume"] as const) {
+      const was = kept(), goOn = stop(), { status, text } = await put(as);
+      goOn();
+      expect(status, text).toBe(how === "the twin is busy" ? 409 : 500);
+      if (status === 500) expect(text).toContain("Nothing was changed.");
+      expect(kept()).toEqual(was);
+      expect(secrets(await told(facts)).neighbour.length > 0).toBe(as === null);
+      expect((await put(as)).status).toBe(200);
+    }
+    expect(secrets(await told(facts)).neighbour).toContain("1951");
   });
 });
