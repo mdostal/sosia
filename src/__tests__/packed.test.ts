@@ -32,7 +32,9 @@ const sosia = (...args: string[]): string => execFileSync(process.execPath, [bin
 describe("the npm package", () => {
   it("names a compiled bin that the package carries, built when it is packed", () => {
     expect(PKG.bin.sosia).toMatch(/^dist\/.+\.js$/);
-    expect(PKG.files).toContain("dist");
+    // The compiled program and the built window, and no source beside them.
+    expect(PKG.files).toEqual(["dist/src", "web/dist", "CHANGELOG.md"]);
+    expect(PKG.scripts.prepack).toContain("build:web");
     expect(PKG.scripts.prepack).toContain("scripts/build");
     expect(fs.readFileSync(bin(), "utf8")).toMatch(/^#!\/usr\/bin\/env node\n/);
   });

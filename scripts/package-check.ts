@@ -1,9 +1,10 @@
 // What goes into the desktop package (ap-08), and the check that it holds
 // nothing it must not. Used by scripts/package and its tests.
 //
-// The server the shell starts is exactly what `npm pack` takes (package.json's
-// "files": src without its tests, site, the tokens), the window's built files,
-// the production node_modules and one Node binary. The check then walks the
+// The server the shell starts is the TypeScript source (SERVER_FILES: src without
+// its tests, site, the tokens), the window's built files, the production
+// node_modules and one Node binary. The npm package is another thing: it holds
+// compiled JavaScript (package.json's "files"). The check then walks the
 // unpacked package: no plans (.pHive), no tests, no repo files that have no
 // business there, and no path of the machine it was built on.
 import { execFileSync } from "node:child_process";
@@ -201,6 +202,17 @@ function copyDependencies(root: string, dest: string): void {
   }
 }
 
+/** What the packaged app takes from the repo: files, and folders without their tests. */
+const SERVER_FILES = ["package.json", "README.md", "LICENSE", "src", "site", "web/src/tokens.css"];
+
+function serverFiles(root: string): string[] {
+  const walk = (rel: string): string[] => {
+    if (!fs.statSync(path.join(root, rel)).isDirectory()) return [rel];
+    return fs.readdirSync(path.join(root, rel)).filter((name) => name !== "__tests__").flatMap((name) => walk(`${rel}/${name}`));
+  };
+  return SERVER_FILES.flatMap(walk).sort();
+}
+
 /**
  * Puts the server and Node where Tauri takes them from:
  * `<out>/resources/server` (bundle.resources) and `<out>/binaries/sosia-node-<triple>` (bundle.externalBin).
@@ -214,8 +226,7 @@ export function stageServer(input: { root: string; out: string; node: string; re
   fs.mkdirSync(serverDir, { recursive: true });
   fs.mkdirSync(binaries, { recursive: true });
 
-  const packed = JSON.parse(execFileSync(...npmCommand("pack", "--dry-run", "--json", "--ignore-scripts"), { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) as { files: { path: string }[] }[];
-  const files = packed[0]!.files.map((f) => f.path).sort();
+  const files = serverFiles(root);
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(serverDir, file)), { recursive: true });
     fs.copyFileSync(path.join(root, file), path.join(serverDir, file));
