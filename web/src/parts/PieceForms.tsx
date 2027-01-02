@@ -31,8 +31,11 @@ export interface PieceFormsProps extends FormsTell {
 export function PieceForms({ fact, offered, empty, tied, readOnly, level, keep: given, onChanged, onReplaced, onSessionEnded }: PieceFormsProps) {
   const [own] = useState(() => new FormsKeep());
   const keep = given ?? own, { link } = fact;
-  const { open, receipt, undoing, error } = useSyncExternalStore(useCallback((tell) => keep.hear(link, tell), [keep, link]), () => keep.of(link));
+  const { open, receipt, undoing, error } = useSyncExternalStore(useCallback((tell) => keep.hear(link, tell), [keep, link]), () => keep.of(link), () => keep.of(link));
   const root = useRef<HTMLDivElement>(null);
+  /** What stood here already when the page was drawn anew does not come in a second time. */
+  const came = useRef({ form: open?.form, receipt });
+  const again = (open !== null || receipt !== null) && came.current.form === open?.form && came.current.receipt === receipt;
   useEffect(() => {
     keep.tell(link, { onChanged, onReplaced, onSessionEnded });
     if (root.current) keep.settle(link, root.current);
@@ -54,7 +57,7 @@ export function PieceForms({ fact, offered, empty, tied, readOnly, level, keep: 
       const after = receipt.kind === "said" ? afterSaying({ drawn: said.drawn, years: years !== null, leftTray: said.untiedBefore }) : said.fresh ? (said.untiedBefore ? WHERE_WORDS.nothingLeftUntied : WHERE_WORDS.nothingLeft) : WHERE_WORDS.asBefore;
       return (
         <FormBox level={level} title={receipt.kind === "said" ? saidWhereWords(fact, said.place, years) : untiedWords(fact.name, said.place.name, said.fresh)}>
-          {after && <p className="soft mo-appear">{after}</p>}
+          {after && <p className={again ? "soft" : "soft mo-appear"}>{after}</p>}
           {problem}
           <div className="pf-acts">
             {receipt.kind === "said" && undoButton}
@@ -66,7 +69,7 @@ export function PieceForms({ fact, offered, empty, tied, readOnly, level, keep: 
     const joined = receipt.kind === "joined";
     return (
       <FormBox level={level} title={joined ? joinedWords(receipt.drop.name, receipt.keep.name) : apartWords(receipt.keep.name, receipt.drop.name)}>
-        <p className="soft mo-appear">{joined ? joinedStands(receipt.drop.name, receipt.keep.name, receipt.staysAt) : JOIN_WORDS.apart}</p>
+        <p className={again ? "soft" : "soft mo-appear"}>{joined ? joinedStands(receipt.drop.name, receipt.keep.name, receipt.staysAt) : JOIN_WORDS.apart}</p>
         {problem}
         <div className="pf-acts">{joined ? undoButton : <button type="button" data-pf="again" className="btn mo-press" onClick={() => keep.press(link, "join")}>{JOIN_WORDS.open}</button>}</div>
       </FormBox>
@@ -74,7 +77,7 @@ export function PieceForms({ fact, offered, empty, tied, readOnly, level, keep: 
   };
 
   if (!offered) return empty ? <p className="pg-none">{empty}</p> : null;
-  const form = { link, fact, readOnly, level, keep };
+  const form = { link, fact, readOnly, level, keep, again };
   return (
     <div
       ref={root}

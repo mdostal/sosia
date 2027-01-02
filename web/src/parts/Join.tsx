@@ -16,7 +16,7 @@ export function Join(props: Props) {
   return props.form.other ? <Compare {...props} /> : <Find {...props} />;
 }
 
-function Find({ link, fact, readOnly, level, keep, form: { others: got, typed } }: Props) {
+function Find({ link, fact, readOnly, level, keep, again, form: { others: got, typed } }: Props) {
   const uid = useId();
   const onClose = () => keep.close(link);
   const others = got.state === "ready" ? got.value : [];
@@ -27,7 +27,7 @@ function Find({ link, fact, readOnly, level, keep, form: { others: got, typed } 
       {got.state === "failed" && <FormError head={null} body={JOIN_WORDS.notRead} onAgain={() => keep.read(link)} />}
       {got.state === "ready" && !others.length && <p>{noOther(fact.kind)}</p>}
       {others.length > 0 && (
-        <div className="mo-appear">
+        <div className={again ? undefined : "mo-appear"}>
           <div className="pf-field">
             <label htmlFor={`${uid}-f`}>{findOther(fact.kind)}</label>
             <input id={`${uid}-f`} data-pf="search" type="search" autoComplete="off" value={typed} placeholder={JOIN_WORDS.example} onChange={(e) => keep.type(link, e.target.value)} />
@@ -80,7 +80,7 @@ function Side({ side, level }: { side: JoinSide; level: FormHeading }) {
   );
 }
 
-function Compare({ link, readOnly, level, keep, form: { look: got, stays, saving: joining, error } }: Props) {
+function Compare({ link, readOnly, level, keep, again, form: { look: got, stays, saving: joining, error } }: Props) {
   const uid = useId();
   const onClose = () => keep.close(link);
   const sides = got.state === "ready" ? [got.value.keep, got.value.drop] : [];
@@ -102,7 +102,7 @@ function Compare({ link, readOnly, level, keep, form: { look: got, stays, saving
         }}
       >
         {got.state === "ready" && (
-          <div className="mo-appear">
+          <div className={again ? undefined : "mo-appear"}>
             <div className="pf-two">{sides.map((side) => <Side key={side.link} side={side} level={level} />)}</div>
             {got.value.doubled > 0 && <p className="soft pf-hint">{sameTiesWords(got.value.doubled)}</p>}
             {!(refused && !readOnly) && (

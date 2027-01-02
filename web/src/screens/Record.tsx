@@ -1008,15 +1008,17 @@ function CareerTab({
       const id = factIdOf(to);
       if (id === null) return;
       if (openedOpenerLink.current === from) openedOpenerLink.current = to;
+      // With its name at once: a name that comes later reads the page a second time.
+      const { receipt } = formsKeep.of(to), name = receipt?.kind === "joined" ? receipt.keep.name : "";
       // Another page may be open by now: that one stays, and only the way back leads to the kept one.
       if (factIdOf(from) === openId.current) {
         setFocusBackLink(null);
         setPresses((n) => n + 1);
       } else onAnswered();
-      setStack((prev) => prev.map((entry) => (entry.link === from ? { id, link: to, name: "" } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
+      setStack((prev) => prev.map((entry) => (entry.link === from ? { id, link: to, name } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
       void reread();
     },
-    [onAnswered, reread],
+    [formsKeep, onAnswered, reread],
   );
 
   const items = useMemo(() => {

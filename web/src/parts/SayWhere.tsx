@@ -25,9 +25,11 @@ export interface FormProps<F> {
   level: FormHeading;
   keep: FormsKeep;
   form: F;
+  /** It stood open already when the page was drawn anew: it does not come in a second time. */
+  again: boolean;
 }
 
-export function SayWhere({ link, fact, readOnly, level, keep, form }: FormProps<WhereForm>) {
+export function SayWhere({ link, fact, readOnly, level, keep, form, again }: FormProps<WhereForm>) {
   const uid = useId();
   const words = whereWords(fact.kind, fact.name);
   const { got, typed, picked, saving, error } = form;
@@ -46,7 +48,7 @@ export function SayWhere({ link, fact, readOnly, level, keep, form }: FormProps<
         </div>
       ) : (
         <form
-          className="mo-appear"
+          className={again ? undefined : "mo-appear"}
           onSubmit={(e) => {
             e.preventDefault();
             if (!readOnly) void keep.save(link);

@@ -267,7 +267,8 @@ export class FormsKeep {
     const wanted = this.next?.link === link ? this.next.on : null;
     if (wanted) this.next = null;
     const now = document.activeElement, lost = !now || now === document.body;
-    if (!lost && !(wanted && root.contains(now))) return;
+    // A page that has just opened puts the focus on its own title: that is no place the owner went to.
+    if (!lost && !(wanted && (root.contains(now) || now.matches(".pg-title")))) return;
     const on = wanted ?? (this.at?.link === link ? this.at.on : null);
     if (on === null) return;
     const find = (name: string) => root.querySelector<HTMLElement>(`[data-pf="${CSS.escape(name)}"]`);

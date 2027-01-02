@@ -228,15 +228,17 @@ const rowOf = (here: Locator) => here.evaluate((el) => el.closest("[data-row-key
 
 test("the next form opened from a receipt stays when the Timeline has been read again and the page moves", async ({ page, serve }) => {
   const here = await openPage(page, await serve("places"), "Press tools");
-  await slow(page, 600);
+  const first = await rowOf(here);
   await sayLarkspur(here);
+  await expect.poll(() => rowOf(here)).not.toBe(first);
+  await slow(page, 600);
   await button(here, "Undo").click();
   await expect(here.getByRole("heading", { name: /^Removed\./ })).toBeFocused();
   const again = page.waitForResponse((r) => r.url().includes("/api/spans"));
-  await here.locator('[data-pf="again"]').click();
+  await here.locator(".pf-acts").getByRole("button", { name: /^Say / }).click();
   await here.getByRole("radio", { name: /^Tide charts/ }).check();
   await again;
-  await page.waitForTimeout(1_500);
+  await expect.poll(() => rowOf(here)).toBe(first);
   await expect(here.getByRole("radio", { name: /^Tide charts/ })).toBeChecked();
   await expect(here.getByRole("radio", { name: /^Tide charts/ })).toBeFocused();
   await button(here, "Save").click();
@@ -248,7 +250,7 @@ test("a second save that answers after the page moved still gives its receipt an
   const first = await rowOf(here);
   await slow(page, 700);
   await sayLarkspur(here);
-  await here.locator('[data-pf="again"]').click();
+  await here.locator(".pf-acts").getByRole("button", { name: /^Say / }).click();
   await here.getByRole("radio", { name: /^Tide charts/ }).check();
   await slow(page, 700, 1_500);
   await button(here, "Save").click();
@@ -268,7 +270,7 @@ for (const [from, to] of [[1440, 390], [390, 1440]] as const) {
     await page.goto(`${page.url().replace(/#.*$/, "")}#/timeline`);
     await page.getByRole("button", { name: /^PressTools\b/ }).first().click();
     const here = page.getByRole("article", { name: "PressTools", exact: true });
-    await here.locator('[data-pf="open-where"]').click();
+    await here.locator(".pf-row").getByRole("button", { name: /^Say / }).click();
     await here.getByRole("radio", { name: /^Larkspur Maps/ }).check();
     await page.setViewportSize({ width: to, height: 900 });
     await expect(here.getByRole("radio", { name: /^Larkspur Maps/ })).toBeChecked();
