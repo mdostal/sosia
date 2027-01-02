@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Span, SpanRow } from "../api/spans.ts";
-import { sourcesWords, stripLanes } from "../parts/row-holds.ts";
+import { sourcesSaid } from "../parts/head-words.ts";
+import { stripLanes } from "../parts/row-holds.ts";
 import { groupName, groupTechs, techRowKeys } from "../parts/tech-groups.ts";
 
 const span = (over: Partial<Span> = {}): Span => ({
@@ -51,6 +52,10 @@ describe("lanes of the thin line", () => {
   it("have room for one even with nothing in them", () => expect(stripLanes([], now).lanes).toBe(1));
 });
 
-it("counts sources, says an own word for none, and nothing for unknown", () => {
-  expect([sourcesWords(1), sourcesWords(3), sourcesWords(0), sourcesWords(null)]).toEqual(["1 source", "3 sources", "only your own word", ""]);
+it("says how many sources name a thing, and never counts the owner's own word as one", () => {
+  expect([sourcesSaid(1, "there", true), sourcesSaid(3, "there", true)]).toEqual(["1 source", "3 sources"]);
+  expect(sourcesSaid(0, "none", true)).toBe("only your own word");
+  expect(sourcesSaid(0, "none", false)).toBe("no source on file");
+  // Unknown is not none.
+  expect(sourcesSaid(0, undefined, true)).toBeNull();
 });

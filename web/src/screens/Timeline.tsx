@@ -15,10 +15,10 @@ import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts
 import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
 import { Explain, Explained, YearsLines, focusQuietly } from "../parts/Explain.tsx";
 import { SureMark } from "../parts/Marks.tsx";
-import { mapSureState } from "../parts/head-words.ts";
+import { mapSureState, sourcesSaid } from "../parts/head-words.ts";
 import { CopyNote } from "../parts/CopyNote.tsx";
 import { Page } from "../parts/Page.tsx";
-import { NAMED, rowHolds, sourcesWords, stripLanes, techsByWork, type RowHolds } from "../parts/row-holds.ts";
+import { NAMED, rowFact, rowHolds, stripLanes, techsByWork, type RowHolds } from "../parts/row-holds.ts";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { SURE, type SureState } from "../parts/states.ts";
@@ -138,7 +138,7 @@ function factSureState(fact: FactRow | null | undefined): SureState {
 function rowToPiece(row: EmployerRow<FactRow>): Piece {
   // Work with no employer stands by itself, and says what it is.
   if (row.key.startsWith("solo:")) return factToPiece(row.datedItems[0] ?? row.roles[0] ?? row.projects[0]!, row);
-  const basis = row.employerFact ?? row.datedItems[0] ?? row.roles[0] ?? row.projects[0];
+  const basis = rowFact(row);
   return {
     kind: "job",
     name: row.name,
@@ -155,6 +155,13 @@ function rowToPiece(row: EmployerRow<FactRow>): Piece {
       sources: sourcesOf(r),
     })),
   };
+}
+
+/** How many sources say a job, in the words of its page's head. That one is held is told on the page only. */
+function rowSources(row: EmployerRow<FactRow>): string {
+  const fact = rowFact(row);
+  const seen = fact?.presence?.sources;
+  return fact ? sourcesSaid(sourcesOf(fact), seen === "not_shown" ? undefined : seen, factSureState(fact) === "yes") ?? "" : "";
 }
 
 function isPastCertification(fact: FactRow, nowMs: number): boolean {
@@ -397,10 +404,15 @@ interface PageRequest {
 /** A name in a job's row, and the same name in another job's are two buttons. */
 const heldId = (rowKey: string, link: string) => `in:${rowKey}:${link}`;
 /** The name of the open piece in the row its page stands under, for when nothing else tells where the focus goes. */
-const nameOfOpen = (link: string, from: string | null = null): string | null => {
-  const row = from ? document.querySelector<HTMLElement>(`[data-row-key]:is([data-employer="${CSS.escape(from)}"], [data-works~="${CSS.escape(from)}"])`) : null;
-  const key = (row ?? document.getElementById("tl-opened-page")?.closest<HTMLElement>("[data-row-key]"))?.dataset.rowKey;
+const nameOfOpen = (link: string): string | null => {
+  const key = document.getElementById("tl-opened-page")?.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
   return key ? heldId(key, link) : null;
+};
+
+/** What was pressed to open the page of this entry of the browser's history. It is kept there, so that Back, Forward and a reload know it. */
+const pressedHere = (): string | null => {
+  const state: unknown = window.history.state;
+  return state !== null && typeof state === "object" && "pressed" in state && typeof state.pressed === "string" ? state.pressed : null;
 };
 
 /** What was pressed, so that closing goes back to it. Which row holds the page is never kept: the address says. */
@@ -434,6 +446,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const pageReqSeq = useRef(0);
   /** The addresses this screen wrote whose change has not been heard yet, oldest first. */
   const written = useRef<string[]>([]);
+  /** What was pressed for the page that is open now; after a Back the history tells only that of the entry it came to. */
+  const pressed = useRef<string | null>(pressedHere());
   // The one place that moves the focus for the opened page: every open, close, Back and Forward says what it wants here.
   const wantFocus = useRef<WantFocus | null>(null);
   /** Whether a piece has a row by itself. One that has none keeps, in the address, the piece it was followed from. */
@@ -595,11 +609,13 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const isTied = useMemo(() => tiedCheck(spansLoaded), [spansLoaded, tiedCheck]);
 
   const writeHash = useCallback(
-    (nextOpen: string | null, from: string | null = null) => {
+    (nextOpen: string | null, from: string | null = null, by: string | null = null) => {
       const next = buildTimelineHash(at, nextOpen, from);
       if (window.location.hash !== next) {
         written.current.push(next);
         window.location.hash = next;
+        window.history.replaceState(by ? { pressed: by } : null, "");
+        pressed.current = by;
       }
     },
     [at],
@@ -654,9 +670,9 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
 
   // Sync from URL prop (`openProp` from App.tsx) and browser Back/Forward (`hashchange`).
   const syncFromOpenLink = useCallback(
-    (targetLink: string | null, wasFrom: string | null = null) => {
+    (targetLink: string | null, by: string | null = null) => {
       const was = openNow.current;
-      wantFocus.current = targetLink ? { kind: "title", link: targetLink } : was ? { kind: "button", link: was, triggerId: nameOfOpen(was, wasFrom) } : null;
+      wantFocus.current = targetLink ? { kind: "title", link: targetLink } : was ? { kind: "button", link: was, triggerId: by ?? nameOfOpen(was) } : null;
       if (!targetLink) {
         setPageStack([]);
         setPageAnchor(null);
@@ -704,9 +720,9 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       written.current = [];
       const route = readRoute(window.location.hash);
       if (route.screen !== "timeline") return;
-      // The address that was left names the job a technology was opened from; the window's own no longer does.
-      const left = event.oldURL ? readRoute(new URL(event.oldURL).hash) : null;
-      syncFromOpenLink(route.open, left?.screen === "timeline" ? left.from ?? null : null);
+      const by = pressed.current;
+      pressed.current = pressedHere();
+      syncFromOpenLink(route.open, by);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -739,7 +755,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       setFreshPageLink(req.link);
       setPageAnchor({ link: req.link, triggerId: req.triggerId, opener: req.opener });
       setPageStack([{ link: req.link, title: req.title }]);
-      writeHash(req.link, req.from);
+      writeHash(req.link, req.from, req.triggerId);
       void loadOpenedPage(req.link);
     },
     [loadOpenedPage, pageStack, writeHash],
@@ -780,8 +796,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   /** `to`: what was pressed, where that is not the page's own Close. */
   const closePage = useCallback((to?: HTMLElement | null) => {
     const link = pageStack[0]?.link ?? "";
-    const pressed = pageAnchor?.link === link ? pageAnchor : null;
-    wantFocus.current = link ? { kind: "button", link, opener: to ?? pressed?.opener, triggerId: pressed?.triggerId ?? nameOfOpen(link) } : null;
+    const anchor = pageAnchor?.link === link ? pageAnchor : null;
+    wantFocus.current = link ? { kind: "button", link, opener: to ?? anchor?.opener, triggerId: anchor?.triggerId ?? pressed.current ?? nameOfOpen(link) } : null;
     askedKeep.current.clear();
     formsKeep.clear();
     setPageStack([]);
@@ -2325,7 +2341,7 @@ function Chart(props: ChartProps) {
                     const subParts = [
                       rowYears(row),
                       noEmployer(row),
-                      sourcesWords(holds.get(row.key)?.sources ?? null),
+                      rowSources(row),
                       row.differs ? DIFFER_WORDS : "",
                     ].filter(Boolean);
                     const hasVisibleBars = layout.bars.length > 0 || layout.offWindowOpen.length > 0;
@@ -2583,9 +2599,11 @@ interface HeldName {
 function namesHeld(row: EmployerRow<FactRow>, holds: RowHolds | undefined, workKinds: ReadonlyMap<string, string>, workPlaces: ReadonlyMap<string, WorkPlace>, on: keyof typeof NAMED = "chart"): HeldName[] {
   if (!holds) return [];
   const named = (link: string, what: HeldName["what"], piece: Piece): HeldName => ({ id: heldId(row.key, link), link, name: piece.name, piece, state: drawn(piece, "chart") ?? "waiting", what });
+  // Those with a mark after those without one: no name without a mark follows one, and seems to have it too.
+  const markedLast = (names: HeldName[]) => [...names].sort((a, b) => Number(Boolean(SURE[a.state].shape)) - Number(Boolean(SURE[b.state].shape)));
   return [
-    ...holds.projects.slice(0, NAMED[on].project).map((p) => named(p.link, "project", factToPiece(p, row))),
-    ...holds.techs.slice(0, NAMED[on].technology).map((t) => named(t.link, "technology", spanToPiece(t.name, t.span, workKinds, workPlaces))),
+    ...markedLast(holds.projects.slice(0, NAMED[on].project).map((p) => named(p.link, "project", factToPiece(p, row)))),
+    ...markedLast(holds.techs.slice(0, NAMED[on].technology).map((t) => named(t.link, "technology", spanToPiece(t.name, t.span, workKinds, workPlaces)))),
   ];
 }
 
@@ -2616,18 +2634,16 @@ const Holds = memo(function Holds({
     const all = names.filter((one) => one.what === what);
     if (all.length === 0) return null;
     const more = total - all.length;
-    // One mark for the whole line where every name in it has the same one.
-    const same = all.length > 1 && SURE[all[0]!.state].shape && all.every((one) => one.state === all[0]!.state) ? all[0]!.state : null;
     return (
       <p className={`tl-holds-${what}`}>
-        <span className="tl-holds-what">{label}</span> {same && <SureMark state={same} alone quiet />}{" "}
+        <span className="tl-holds-what">{label}</span>{" "}
         {all.map((one, i) => {
           const open = openLink === one.link;
           const press = (opener: HTMLElement | null) =>
             onOpen({ link: one.link, rowKey, triggerId: one.id, opener, title: one.name, ...(what === "technology" ? { from: rowLink } : {}) });
           const inside = (
             <>
-              {!same && SURE[one.state].shape && <SureMark state={one.state} alone quiet />}
+              {SURE[one.state].shape && <SureMark state={one.state} alone quiet />}
               <span>{one.name}</span>
             </>
           );
@@ -2649,7 +2665,7 @@ const Holds = memo(function Holds({
                 ) : (
                   <button type="button" className="tl-held" data-explain={one.id} aria-expanded={open} aria-controls={open ? "tl-opened-page" : undefined} onClick={(e) => press(e.currentTarget)}>
                     {inside}
-                    {SURE[one.state].shape && <span className="visually-hidden">, {SURE[one.state].word}</span>}
+                    {SURE[one.state].shape && <span className="visually-hidden">, {SURE[one.state].spoken ?? SURE[one.state].word}</span>}
                   </button>
                 )}
                 {i < all.length - 1 && ","}
@@ -2749,7 +2765,7 @@ function EmployerList({
                       </button>
                     </h3>
                     <span className="soft">
-                      {[years, noEmployer(row), sourcesWords(holds.get(row.key)?.sources ?? null)].filter(Boolean).join(" · ")}
+                      {[years, noEmployer(row), rowSources(row)].filter(Boolean).join(" · ")}
                       {alone && (
                         <>
                           {" · "}

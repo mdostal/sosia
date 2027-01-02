@@ -22,8 +22,6 @@ export interface RowHolds {
   projects: FactRow[];
   /** All of them, the most used first. */
   techs: TechUse[];
-  /** null: nothing may be said of it. */
-  sources: number | null;
 }
 
 /** Every technology on file, by the work it was used at. Made once for all rows. */
@@ -68,22 +66,12 @@ export function rowHolds(row: EmployerRow<FactRow>, byWork: TechsByWork): RowHol
   return {
     projects,
     techs: used,
-    sources: sourcesSaying(row),
   };
 }
 
-/** How many sources say this job: those of the piece its name opens, so that the page says the same; where it has none, those of the role there that has most. */
-function sourcesSaying(row: EmployerRow<FactRow>): number | null {
-  const own = [row.employerFact, ...row.roles, ...(row.roles.length || row.employerFact ? [] : row.projects)].filter((f): f is FactRow => f !== null);
-  const count = (f: FactRow | undefined) => (f ? (f.sources ?? f.evidence) : 0);
-  const most = count(own.find((f) => f.link === row.openLink)) || Math.max(0, ...own.map(count));
-  if (most > 0) return most;
-  // None to count. That there is none is said only where that is known, and a yes of the owner stands for it.
-  const known = own.length > 0 && own.every((f) => f.presence?.sources === "none") && own.some((f) => f.confirmed);
-  return known ? 0 : null;
-}
-
-export const sourcesWords = (n: number | null): string => (n === null ? "" : n === 0 ? "only your own word" : `${n.toLocaleString("en")} ${n === 1 ? "source" : "sources"}`);
+/** The piece a row's name opens: what is said of the row is said of this one, on its page, in the chart and in the list. */
+export const rowFact = (row: EmployerRow<FactRow>): FactRow | null =>
+  [row.employerFact, ...row.datedItems, ...row.roles, ...row.projects].find((fact) => fact?.link === row.openLink) ?? null;
 
 /** Lanes of the thin line in the list: work at the same time stands on a line of its own, the earliest on the first. */
 export function stripLanes(items: readonly TimelineSpanInput[], nowMs: number): { lane: Map<string, number>; lanes: number } {

@@ -48,6 +48,82 @@ for (const width of [1440, 390]) {
     await expect(row.locator("#tl-opened-page .pg-title")).toContainText("Docklog");
   });
 
+  for (const scenario of ["drawn-timeline", "long-life"] as const) {
+    test(`${width}: each name that waits has its own mark, to the eye and when read out, and stands after the confirmed ones (${scenario})`, async ({ page, serve }) => {
+      await open(page, serve, scenario, width);
+      const lines = await page.locator(".tl-holds > p").evaluateAll((all) =>
+        all.map((line) => ({
+          loose: [...line.querySelectorAll(".mk, svg")].filter((mark) => !mark.closest(".tl-held")).length,
+          names: [...line.querySelectorAll<HTMLElement>(".tl-held")].map((one) => ({
+            marked: one.querySelector(".mk, svg") !== null,
+            heard: /waits for your yes|not yet|taken in automatically|which one|disagree|one source/i.test(one.getAttribute("aria-label") ?? one.textContent ?? ""),
+          })),
+        })),
+      );
+      expect(lines.length).toBeGreaterThan(1);
+      expect(lines.some((line) => line.names.some((one) => one.marked))).toBe(true);
+      for (const { loose, names } of lines) {
+        expect(loose).toBe(0);
+        expect(names.map((one) => one.heard)).toEqual(names.map((one) => one.marked));
+        expect(names.map((one) => one.marked)).toEqual([...names.map((one) => one.marked)].sort());
+      }
+    });
+  }
+
+  test(`${width}: a job's row says the same number of sources as the page it opens`, async ({ page, serve }) => {
+    await open(page, serve, "drawn-timeline", width);
+    const said = (text: string) => (/only your own word/i.test(text) ? "own word" : (/(\d+) sources?\b/.exec(text)?.[0] ?? "nothing"));
+    const names = page.locator('[data-explain^="emp:"]');
+    const count = await names.count();
+    expect(count).toBe(5);
+    for (let i = 0; i < count; i++) {
+      const row = page.locator("li[data-row-key]").filter({ has: page.locator('[data-explain^="emp:"]') }).nth(i);
+      const head = said(await row.locator(width === 1440 ? ".tl-emp small" : ".tl-emh").innerText());
+      expect(head).not.toBe("nothing");
+      await names.nth(i).press("Enter");
+      const opened = row.locator("#tl-opened-page");
+      await expect(opened.locator(".pg-cols")).toBeVisible();
+      expect(said(await opened.locator(".pg-head").innerText()), await names.nth(i).innerText()).toBe(head);
+      await page.keyboard.press("Escape");
+    }
+  });
+
+  test(`${width}: from a shared bar, Back, Escape and Close return to that bar`, async ({ page, serve }) => {
+    await open(page, serve, "drawn-timeline", width);
+    const row = page.locator("section.yu li[data-row-key]", { has: page.getByRole("button", { name: /^Bindery/ }) });
+    const bar = row.locator('[data-explain^="use:"]');
+    const title = page.locator("#tl-opened-page .pg-title");
+    const isBack = async () => {
+      await expect(page.locator("#tl-opened-page")).toHaveCount(0);
+      await expect(bar).toBeFocused();
+      await expect(bar).toBeInViewport();
+    };
+    await bar.press("Enter");
+    await expect(title).toBeFocused();
+    await page.goBack();
+    await isBack();
+    await page.goForward();
+    await expect(title).toBeFocused();
+    await page.keyboard.press("Escape");
+    await isBack();
+    await bar.press("Enter");
+    await expect(title).toBeFocused();
+    await page.locator("#tl-opened-page").getByRole("button", { name: "Close" }).first().click();
+    await isBack();
+    await bar.press("Enter");
+    await expect(title).toBeFocused();
+    await page.reload();
+    await expect(title).toBeFocused();
+    await page.goBack();
+    await isBack();
+    // The same job opened by its own name goes back to that name.
+    const name = page.locator('[data-explain^="emp:"]', { hasText: "Larkspur Maps" });
+    await name.press("Enter");
+    await expect(title).toBeFocused();
+    await page.goBack();
+    await expect(name).toBeFocused();
+  });
+
   test(`${width}: a copy of GigRadar says so once`, async ({ page, serve }) => {
     await open(page, serve, "drawn-copy", width);
     await expect(page.getByRole("note", { name: "Copy of GigRadar" })).toHaveCount(1);
