@@ -153,3 +153,14 @@ export function checkLicences(lock: Lock): string[] {
   }
   return problems;
 }
+
+/**
+ * Every manifest in vendor/ whose licence may not ship with an MIT app (what
+ * ships beside the app, rt-89). Same rule as a dependency that ships.
+ */
+export function checkVendorLicences(manifests: { file: string; licence?: unknown }[]): string[] {
+  return manifests.flatMap(({ file, licence }) => {
+    const id = typeof licence === "string" ? licence.trim() : "";
+    return id && allowed(id, SHIPS) ? [] : [`${file}: ${id || "no licence"} ships beside the app`];
+  });
+}

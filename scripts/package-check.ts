@@ -22,6 +22,7 @@ export function forbiddenPath(file: string): string | null {
   if (has("training")) return "training data";
   if (/^\.env/.test(name)) return "an environment file";
   if (/\.db(-wal|-shm)?$/.test(name)) return "a database";
+  if (/(^|[-_.])(lib)?(cuda|cublas|cudart|cudnn|nvrtc|nvidia)/i.test(name) && /\.(so|dylib|dll)(\.|$)/i.test(name)) return "an NVIDIA library";
   if (!has("node_modules") && /^(tsconfig.*\.json|vitest\.config\.ts|playwright\.config\.ts|vite\.config\.ts|package-lock\.json|hive\.config\.yaml)$/.test(name)) return "a build or test file";
   return null;
 }
@@ -68,6 +69,36 @@ export function checkTree(tree: string, machine: Machine): Finding[] {
   };
   walk(tree);
   return found;
+}
+
+/**
+ * What ships beside the app (rt-89), on Linux and macOS: llama-server and the
+ * model, each with its licence, and both manifests, beside every packed
+ * server. Says what is missing, relative to the package.
+ */
+export function checkVendorTree(tree: string): string[] {
+  const servers: string[] = [];
+  const walk = (at: string) => {
+    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+      const file = path.join(at, entry.name);
+      if (entry.isDirectory() && entry.name !== "node_modules") walk(file);
+      else if (entry.isFile() && entry.name === "cli.ts" && path.basename(at) === "src" && fs.existsSync(path.join(at, "..", "package.json"))) servers.push(path.dirname(at));
+    }
+  };
+  walk(tree);
+  if (!servers.length) return ["no packed server to hold vendor/"];
+  const missing: string[] = [];
+  for (const server of servers) {
+    const vendor = path.join(server, "vendor");
+    const rel = (file: string) => path.relative(tree, path.join(vendor, file)).split(path.sep).join("/");
+    const need = (file: string) => {
+      if (!fs.existsSync(path.join(vendor, file))) missing.push(rel(file));
+    };
+    for (const file of ["llama-server.json", "model.json", "llama-server/llama-server", "llama-server/LICENSE", "model/LICENSE"]) need(file);
+    const models = fs.existsSync(path.join(vendor, "model")) ? fs.readdirSync(path.join(vendor, "model")).filter((name) => name.endsWith(".gguf")) : [];
+    if (!models.length) missing.push(rel("model/*.gguf"));
+  }
+  return missing;
 }
 
 /** Rust's name for this computer, as Tauri wants it on the bundled Node. */
