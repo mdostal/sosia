@@ -212,8 +212,8 @@ export function mapSureState(
   sourceCount: number,
 ): SureState {
   // What only came from GigRadar has not had the owner's yes: it waits, or stands as taken in (as on the Timeline).
-  if (state === "gigradar") return mapSureState(takenIn ? "taken_in" : "waits", takenIn, conflict, sourceCount);
-  if (state === "held") return "held";
+  // What is held shows nowhere here. A piece that does, and is still called held, is one whose words cannot be looked up: nothing is kept out, and it waits.
+  if (state === "gigradar" || state === "held") return mapSureState(takenIn ? "taken_in" : "waits", takenIn, conflict, sourceCount);
   if (state === "denied") return "youno";
   if (conflict && state !== "yes") {
     return conflict.kind === "source_no" ? "disagree" : "conflict";
@@ -532,7 +532,7 @@ export function headOf(opened: Opened, canAnswer: boolean): Head {
   const ties = tieWordsOf(opened);
   let parts = sureWords(opened, piece, canAnswer);
   const { fact } = opened;
-  const onTop = fact.conflict && fact.state !== "yes" && fact.state !== "held" && fact.state !== "denied" ? fact.conflict : undefined;
+  const onTop = fact.conflict && fact.state !== "yes" && fact.state !== "denied" ? fact.conflict : undefined;
   if (onTop && !piece.differ) {
     const detail = conflictHeadDetail(onTop);
     parts = parts[0]?.state === "conflict" ? [parts[0], { text: detail }, ...parts.slice(2)] : [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];

@@ -168,7 +168,6 @@ function sureStateOf(fact: FactRow): SureState | null {
   if (fact.withdrawn || fact.answer === "withdrawn") return null;
   if (fact.confirmed || fact.state === "yes") return "yes";
   if (fact.answer === "denied by the owner" || fact.state === "denied") return "youno";
-  if (fact.state === "held") return "held";
   if (fact.saidByGigradar) return null;
   if (fact.state === "taken_in" || fact.takenIn) return "auto";
   if (fact.state === "gigradar") return null;

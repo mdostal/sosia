@@ -530,7 +530,11 @@ export function Page({
         return;
       }
     }
-    localHeadingRef.current?.focus({ preventScroll: true });
+    const title = localHeadingRef.current;
+    title?.focus({ preventScroll: true });
+    // On a phone the page stands under the list: without this nothing seems to happen.
+    const top = title?.getBoundingClientRect().top ?? 0;
+    if (top < 0 || top > window.innerHeight * 0.8) title?.scrollIntoView?.({ block: "start" });
   }, [activeFactLink, focusLink, isOpenedMode, pageState]);
 
   useEffect(() => {
