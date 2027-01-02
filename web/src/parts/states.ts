@@ -405,6 +405,8 @@ export const JUDGE_WORDS = {
   noneHeading: "Nothing taken in automatically yet",
   noneBody: "When automatic acceptance takes lines in, a hand of up to 20 opens here so you can check how well it did.",
   noneLink: "Open Take in automatically",
+  allHeading: "Every line taken in is judged",
+  allBody: "Lines from the next pass open a new hand. Lines put aside for later come back here too.",
   tallyHeading: (right: number, rated: number): string => `${right.toLocaleString("en")} of ${rated.toLocaleString("en")} right`,
   tallyNone: "Nothing rated in this hand",
   tallyLead: (rated: number): string =>
