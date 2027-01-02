@@ -7,7 +7,7 @@
 import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { listSite, parseSitemapXml, type ListOptions } from "../material/page-list.ts";
+import { isCut, listSite, parseSitemapXml, type ListOptions } from "../material/page-list.ts";
 import { MAX_SITEMAP_BYTES, type PageAnswer, type PageLookup, type PageRequest } from "../material/page.ts";
 
 const SM = "http://www.sitemaps.org/schemas/sitemap/0.9";
@@ -134,14 +134,14 @@ describe("a list is whole only when every sitemap was read to its end", () => {
     it.each(rows)("$name, in the root: cut $cut", async ({ reply, cut, kept, opts }) => {
       const { request } = site({ "/sitemap.xml": reply });
       const listed = await listSite(`${SITE}/`, { request, lookup, ...opts });
-      // With nothing found, the given page itself is listed.
-      expect({ cut: listed.cut, pages: paths(listed.pages) }).toEqual({ cut, pages: kept.length ? kept : ["/"] });
+      // The given page itself is always listed.
+      expect({ cut: listed.cut, pages: paths(listed.pages) }).toEqual({ cut, pages: [...kept, "/"] });
     });
 
     it.each(rows)("$name, in a child: cut $cut", async ({ reply, cut, kept, opts }) => {
       const { request } = site({ "/sitemap.xml": { body: index("/a.xml", "/b.xml", "/c.xml") }, "/a.xml": { body: urlset(urls("/a")) }, "/b.xml": reply, "/c.xml": { body: urlset(urls("/c")) } });
       const listed = await listSite(`${SITE}/`, { request, lookup, ...opts });
-      expect({ cut: listed.cut, pages: paths(listed.pages) }).toEqual({ cut, pages: ["/a", ...kept, "/c"] });
+      expect({ cut: listed.cut, pages: paths(listed.pages) }).toEqual({ cut, pages: ["/a", ...kept, "/c", "/"] });
     });
   });
 
@@ -179,7 +179,7 @@ describe("a list is whole only when every sitemap was read to its end", () => {
   ] as const)("the bytes for the whole list end %s: what came is kept", async (_where, replies, kept) => {
     const { request } = site(replies);
     const listed = await listSite(`${SITE}/`, { request, lookup, maxTotalBytes: 2000 });
-    expect(listed).toEqual({ cut: true, pages: kept.map((p) => ({ url: SITE + p, title: null })) });
+    expect(listed).toMatchObject({ cut: true, pages: [...kept.map((p) => ({ url: SITE + p, title: null })), { url: `${SITE}/`, title: "/" }] });
   });
 
   it.each([
@@ -187,7 +187,7 @@ describe("a list is whole only when every sitemap was read to its end", () => {
     ["in a child", { "/sitemap.xml": { body: index("/a.xml") }, "/a.xml": { body: hanging(`<urlset xmlns="${SM}">${urls("/p1")}`) } }],
   ] as const)("the time for the whole list ends %s: what came is kept", async (_where, replies) => {
     const { request } = site(replies);
-    expect(await listSite(`${SITE}/`, { request, lookup, totalTimeoutMs: 80 })).toEqual({ cut: true, pages: [{ url: `${SITE}/p1`, title: null }] });
+    expect(await listSite(`${SITE}/`, { request, lookup, totalTimeoutMs: 80 })).toMatchObject({ cut: true, leftOut: { time: 2 }, pages: [{ url: `${SITE}/p1`, title: null }, { url: `${SITE}/`, title: "/" }] });
   });
 
   it.each<[string, Record<string, Reply>, boolean]>([
@@ -207,11 +207,11 @@ describe("a list is whole only when every sitemap was read to its end", () => {
   it.each<[string, Reply, boolean]>([
     ["is gone", missing, false],
     ["is a picture", { type: "image/png", body: "x" }, false],
-    ["leads to another host", { status: 302, headers: { location: "https://other.example/" } }, false],
+    ["leads to another host", { status: 302, headers: { location: "https://other.example/" } }, true],
     ["fails on the site's side", { status: 500 }, true],
     ["is too large", { type: "text/html", body: "x".repeat(2 * 1024 * 1024 + 1) }, true],
     ["takes too long", { type: "text/html", body: hanging("") }, true],
-  ])("a page that %s is left out; cut only when that says nothing about it", async (_name, reply, cut) => {
+  ])("a page that %s is left out; cut unless no page stands there", async (_name, reply, cut) => {
     for (const replies of [{ "/sitemap.xml": { body: whole }, "/p2": reply }, { "/": { type: "text/html", body: `<title>/</title><a href="/p1">1</a><a href="/p2">2</a>` }, "/p2": reply }] as Array<Record<string, Reply>>) {
       const { request } = site(replies);
       const listed = await listSite(`${SITE}/`, { request, lookup, timeoutMs: 80 });
@@ -279,6 +279,78 @@ describe("an element counts by its own namespace", () => {
     ["a prefix nobody declared", `<sm:urlset><url>${loc("no")}</url></sm:urlset>`],
     ["another name", `<feed${ns("", SM)}><url>${loc("no")}</url></feed>`],
   ])("a root with %s is no sitemap Sosia can read: nothing found, and not whole", (_name, text) => {
-    expect(parseSitemapXml(Buffer.from(text))).toEqual({ entries: [], complete: false });
+    expect(parseSitemapXml(Buffer.from(text))).toEqual({ entries: [], complete: false, left: "unreadable" });
+  });
+});
+
+// `cut: false` means that Sosia knows of no page it left out. Each reason alone is enough for true.
+describe("every address that was seen and not taken is told with its reason", () => {
+  const map = (...locs: string[]): Reply => ({ body: urlset(locs.map((l) => `<url><loc>${l}</loc></url>`).join("")) });
+  const page = (body: string): Reply => ({ type: "text/html", body: `<title>t</title><p>Words.</p>${body}` });
+  const robotsTxt = (body: string): Reply => ({ type: "text/plain", body });
+  const moved = (location: string): Reply => ({ status: 302, headers: { location } });
+  const in16 = (text: string, big = false) => {
+    const bytes = Buffer.from(`\uFEFF${text}`, "utf16le");
+    return big ? bytes.swap16() : bytes;
+  };
+  const cafe = (encoding: string) => `<?xml version="1.0" encoding="${encoding}"?>${urlset(urls("/caf\u00e9"))}`;
+  const CAFE = "/caf%C3%A9";
+
+  const rows: Array<[name: string, replies: Record<string, Reply>, leftOut: Record<string, number>, pages: string[], opts?: ListOptions]> = [
+    // Nothing left out
+    ["no sitemap, and every link taken", { "/": page('<a href="/a">a</a>'), "/a": page('<a href="/">home</a><a href="/b">b</a>'), "/b": page('<a href="/a">a</a><a href="#top">top</a>') }, {}, ["/", "/a", "/b"]],
+    ["no sitemap, links to elsewhere, pictures and mail", { "/": page('<a href="https://other.example/">o</a><a href="/a.png">p</a><a href="mailto:marlo@marlo.example">m</a><a href="javascript:void(0)">j</a><a href="tel:1">t</a>') }, {}, ["/"]],
+    ["http:// on the same host", { "/sitemap.xml": map("http://marlo.example/a", `${SITE}/b`) }, {}, ["/a", "/b", "/"]],
+    ["relative addresses", { "/robots.txt": robotsTxt("Sitemap: /maps/m.xml"), "/maps/m.xml": map("/a", "b") }, {}, ["/a", "/maps/b", "/"]],
+    ["a link written http://, and one by <base>", { "/": page('<base href="/in/"><a href="http://marlo.example/a">a</a><a href="b">b</a>') }, {}, ["/", "/a", "/in/b"]],
+    ["an index with http:// and relative addresses", { "/sitemap.xml": { body: `<sitemapindex xmlns="${SM}"><sitemap><loc>http://marlo.example/1.xml</loc></sitemap><sitemap><loc>2.xml</loc></sitemap></sitemapindex>` }, "/1.xml": map(`${SITE}/a`), "/2.xml": map(`${SITE}/b`) }, {}, ["/a", "/b", "/"]],
+    ["lines of robots.txt end with \\r", { "/robots.txt": robotsTxt(`User-agent: *\rSitemap: ${SITE}/m.xml\rAllow: /`), "/m.xml": map(`${SITE}/a`) }, {}, ["/a", "/"]],
+    ["lines of robots.txt end in three ways", { "/robots.txt": robotsTxt(`#x\r\nSitemap : ${SITE}/1.xml # one\nsitemap:${SITE}/2.xml\r\rSITEMAP:\t/3.xml`), "/1.xml": map(`${SITE}/a`), "/2.xml": map(`${SITE}/b`), "/3.xml": map(`${SITE}/c`) }, {}, ["/a", "/b", "/c", "/"]],
+    ["ISO-8859-1", { "/sitemap.xml": { body: Buffer.from(cafe("ISO-8859-1"), "latin1") } }, {}, [CAFE, "/"]],
+    ["windows-1252", { "/sitemap.xml": { body: Buffer.from(cafe("windows-1252").replace('"?>', `" ?>`), "latin1") } }, {}, [CAFE, "/"]],
+    ["UTF-16, little end first", { "/sitemap.xml": { body: in16(cafe("UTF-16")) } }, {}, [CAFE, "/"]],
+    ["UTF-16, big end first", { "/sitemap.xml": { body: in16(cafe("UTF-16"), true) } }, {}, [CAFE, "/"]],
+    ["UTF-16 without a mark", { "/sitemap.xml": { body: in16(cafe("UTF-16LE")).subarray(2) } }, {}, [CAFE, "/"]],
+    ["UTF-8 with a mark", { "/sitemap.xml": { body: `\uFEFF${cafe("utf-8")}` } }, {}, [CAFE, "/"]],
+    ["a page that is gone, and one that is no page", { "/sitemap.xml": map(`${SITE}/gone`, `${SITE}/x`), "/gone": missing, "/x": { type: "image/png", body: "x" } }, {}, ["/"]],
+    // One reason each
+    ["not followed", { "/": page('<a href="/a">a</a>'), "/a": page('<a href="/b">b</a>'), "/b": page('<a href="/c">c</a>') }, { "not followed": 1 }, ["/", "/a", "/b"]],
+    ["www twin, in a sitemap", { "/sitemap.xml": map("https://www.marlo.example/a", `${SITE}/b`) }, { "www twin": 1 }, ["/b", "/"]],
+    ["www twin, as a link", { "/": page('<a href="https://www.marlo.example/a">a</a>') }, { "www twin": 1 }, ["/"]],
+    ["other host, in a sitemap", { "/sitemap.xml": map("https://other.example/a", `${SITE}/b`) }, { "other host": 1 }, ["/b", "/"]],
+    ["other host, by a redirect", { "/": page('<a href="/a">a</a>'), "/a": moved("https://other.example/") }, { "other host": 1 }, ["/"]],
+    ["refused: a port", { "/sitemap.xml": map(`${SITE}:8443/a`, `${SITE}/b`) }, { refused: 1 }, ["/b", "/"]],
+    ["refused: a sign-in, as a link", { "/": page('<a href="https://a:b@marlo.example/a">a</a>') }, { refused: 1 }, ["/"]],
+    ["refused: a redirect to http://", { "/sitemap.xml": map(`${SITE}/a`), "/a": moved("http://marlo.example/b") }, { refused: 1 }, ["/"]],
+    ["unreadable: an address", { "/sitemap.xml": map("https://[", `${SITE}/b`) }, { unreadable: 1 }, ["/b", "/"]],
+    ["unreadable: broken XML", { "/sitemap.xml": { body: `<urlset xmlns="${SM}">${urls("/b")}` } }, { unreadable: 1 }, ["/b", "/"]],
+    ["unreadable: names nothing Sosia knows", { "/sitemap.xml": { body: `<sm:urlset xmlns:sm="${SM}">${urls("/b")}</sm:urlset>` } }, { unreadable: 1 }, ["/"]],
+    ["unreadable: not the UTF-8 it should be", { "/sitemap.xml": { body: Buffer.from(urlset(urls("/b", "/caf\u00e9")), "latin1") } }, { unreadable: 1 }, ["/"]],
+    ["unreadable: not the encoding it declares", { "/sitemap.xml": { body: Buffer.from(cafe("UTF-8"), "latin1") } }, { unreadable: 1 }, ["/"]],
+    ["unreadable: an encoding nobody knows", { "/sitemap.xml": { body: cafe("x-marlo") } }, { unreadable: 1 }, ["/"]],
+    ["unreadable: says UTF-16 and is not", { "/sitemap.xml": { body: cafe("UTF-16") } }, { unreadable: 1 }, ["/"]],
+    ["failed: a page", { "/sitemap.xml": map(`${SITE}/a`), "/a": { status: 500 } }, { failed: 1 }, ["/"]],
+    ["failed: a named sitemap that is not there", { "/robots.txt": robotsTxt(`Sitemap: ${SITE}/m.xml`) }, { failed: 1 }, ["/"]],
+    ["failed: http:// that is not there on https://", { "/sitemap.xml": map("http://marlo.example/a"), "/a": missing }, { failed: 1 }, ["/"]],
+    ["failed: the line breaks", { "/sitemap.xml": { body: broken(`<urlset xmlns="${SM}">${urls("/b")}`) } }, { failed: 1 }, ["/b", "/"]],
+    ["time: a page", { "/sitemap.xml": map(`${SITE}/a`), "/a": { type: "text/html", body: hanging("") } }, { time: 1 }, ["/"], { timeoutMs: 60 }],
+    ["limit: pages", { "/sitemap.xml": map(`${SITE}/a`, `${SITE}/b`, `${SITE}/c`) }, { limit: 2 }, ["/a", "/b"], { maxPages: 2 }],
+    ["limit: pages, as links", { "/": page('<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a>') }, { limit: 2 }, ["/", "/a"], { maxPages: 2 }],
+    ["limit: room for the given page", { "/sitemap.xml": map(`${SITE}/a`) }, { limit: 1 }, ["/a"], { maxPages: 1 }],
+    ["limit: requests", { "/sitemap.xml": map(`${SITE}/a`, `${SITE}/b`) }, { limit: 1 }, ["/a", "/b", "/"], { maxRequests: 4 }],
+    ["limit: a page too large", { "/sitemap.xml": map(`${SITE}/a`), "/a": { type: "text/html", body: "x".repeat(2 * 1024 * 1024 + 1) } }, { limit: 1 }, ["/"]],
+    ["limit: links deeper than a page is read", { "/": page(`${"<i>".repeat(70)}<a href="/a">a</a>`) }, { limit: 1 }, ["/"]],
+    ["limit: an address too long, as a link", { "/": page(`<a href="/${"a".repeat(4096)}">a</a>`) }, { limit: 1 }, ["/"]],
+    ["limit: a line of robots.txt", { "/robots.txt": robotsTxt(`Sitemap:${" ".repeat(5000)}/m.xml`) }, { limit: 1 }, ["/"]],
+  ];
+  it.each(rows)("%s", async (_name, replies, leftOut, pages, opts) => {
+    const { request } = site(replies);
+    const listed = await listSite(`${SITE}/`, { request, lookup, ...opts });
+    expect({ leftOut: listed.leftOut, cut: listed.cut, pages: paths(listed.pages) }).toEqual({ leftOut, cut: Object.keys(leftOut).length > 0, pages });
+  });
+
+  it("isCut is true for each reason alone, and false for none", () => {
+    for (const reason of ["limit", "time", "failed", "unreadable", "not followed", "www twin", "other host", "refused"] as const) expect(isCut({ [reason]: 1 })).toBe(true);
+    expect(isCut({})).toBe(false);
   });
 });

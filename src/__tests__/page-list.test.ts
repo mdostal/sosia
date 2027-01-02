@@ -157,7 +157,9 @@ describe("listSite: sitemaps, crawl, limits, and safety", () => {
     });
 
     const result = await listSite("https://marlo.example/", { request, lookup: publicLookup });
-    expect(result.cut).toBe(false);
+    // /work/kilns/deep and the address with "www." were seen and not taken.
+    expect(result.leftOut).toEqual({ "not followed": 1, "www twin": 1 });
+    expect(result.cut).toBe(true);
     expect(result.pages).toEqual([
       { url: "https://marlo.example/", title: "Marlo Home" },
       { url: "https://marlo.example/work", title: "Work" },
@@ -254,6 +256,7 @@ describe("listSite: sitemaps, crawl, limits, and safety", () => {
     expect(requests).toBeLessThanOrEqual(60);
     expect(result.pages.length).toBeLessThanOrEqual(60);
     expect(result.pages[0]?.url).toBe("https://marlo.example/day/1");
+    expect(result.cut).toBe(true);
   });
 
   it("reads a self-listing or cyclic sitemap only once", async () => {
@@ -297,7 +300,7 @@ describe("listSite: sitemaps, crawl, limits, and safety", () => {
       });
 
       const result = await listSite("https://marlo.example/", { request, lookup: publicLookup });
-      expect(result.pages).toEqual([{ url: "https://marlo.example/ok", title: "Good Page" }]);
+      expect(result.pages).toEqual([{ url: "https://marlo.example/ok", title: "Good Page" }, { url: "https://marlo.example/", title: "Good Page" }]);
       expect(touched).not.toContain(target);
     }
   });
@@ -321,7 +324,7 @@ describe("listSite: sitemaps, crawl, limits, and safety", () => {
     });
 
     const listed = await listSite("https://marlo.example/", { home, request, lookup: rebindingLookup });
-    expect(listed.pages).toEqual([{ url: "https://marlo.example/bio", title: "Bio" }]);
+    expect(listed.pages).toEqual([{ url: "https://marlo.example/bio", title: "Bio" }, { url: "https://marlo.example/", title: "Home" }]);
 
     const taken = await takePages(home, listed.list, ["https://marlo.example/bio"], { request, lookup: rebindingLookup });
     expect(taken.added).toEqual([]);
@@ -407,6 +410,7 @@ describe("listSite: sitemaps, crawl, limits, and safety", () => {
     expect(result.pages).toEqual([
       { url: "https://marlo.example/work?a=1", title: "Marlo Work" },
       { url: "https://marlo.example/about", title: "Marlo & Co" },
+      { url: "https://marlo.example/", title: "Home" },
     ]);
   });
 
@@ -522,7 +526,7 @@ describe("takePages, PDFs, distinctSources, and forget", () => {
     });
 
     const listed = await listSite("https://marlo.example/", { home, request, lookup: publicLookup });
-    expect(listed.pages).toEqual([{ url: "https://marlo.example/cv.pdf", title: null }]);
+    expect(listed.pages).toEqual([{ url: "https://marlo.example/cv.pdf", title: null }, { url: "https://marlo.example/", title: "Home" }]);
 
     const taken = await takePages(home, listed.list, ["https://marlo.example/cv.pdf"], { request, lookup: publicLookup });
     expect(taken.failed).toEqual([]);
@@ -577,7 +581,7 @@ describe("takePages, PDFs, distinctSources, and forget", () => {
       return new Response("Not found", { status: 404 });
     });
 
-    const listed = await listSite("https://marlo.example/", { home, request, lookup: publicLookup });
+    const listed = await listSite("https://marlo.example/keep-me", { home, request, lookup: publicLookup });
     const taken = await takePages(
       home,
       listed.list,
@@ -750,6 +754,7 @@ describe("security review regressions (rt-69)", () => {
     expect(byteSitemap.pages).toEqual([
       { url: "https://marlo.example/p1", title: null },
       { url: "https://marlo.example/p2", title: null },
+      { url: "https://marlo.example/", title: "Home" },
     ]);
 
     // 4a-crawl: Content-Length exceeds remaining byteBudget in crawl mode -> cut: true.
@@ -803,6 +808,7 @@ describe("security review regressions (rt-69)", () => {
       { url: "https://marlo.example/p1", title: "Title /p1" },
       { url: "https://marlo.example/p2", title: null },
       { url: "https://marlo.example/p3", title: null },
+      { url: "https://marlo.example/", title: "Title /" },
     ]);
 
     // 4d: crawl hitting request cap, page cap, and totalTimeoutMs -> cut: true.
@@ -865,6 +871,7 @@ describe("security review regressions (rt-69)", () => {
     expect(listed.pages).toEqual([
       { url: "https://marlo.example/keep", title: "Keep" },
       { url: "https://marlo.example/old-secret", title: null },
+      { url: "https://marlo.example/", title: "Home" },
     ]);
 
     const taken = await takePages(home, listed.list, ["https://marlo.example/old-secret"], { request, lookup: publicLookup });
@@ -874,7 +881,7 @@ describe("security review regressions (rt-69)", () => {
 
     forget(home, taken.added[0]!.link);
     const after = readPageList(home);
-    expect(after?.pages).toEqual([{ url: "https://marlo.example/keep", title: "Keep" }]);
+    expect(after?.pages).toEqual([{ url: "https://marlo.example/keep", title: "Keep" }, { url: "https://marlo.example/", title: "Home" }]);
     expect(fs.readFileSync(path.join(home, PAGE_LIST_FILE), "utf8")).not.toContain("old-secret");
   });
 
@@ -943,7 +950,7 @@ describe("security review regressions (rt-69)", () => {
     const elapsedMs = performance.now() - start;
     const heapDelta = process.memoryUsage().heapUsed - heapBefore;
 
-    expect(listed).toEqual({ pages: [{ url: "https://marlo.example/", title: "Home" }], cut: true });
+    expect(listed).toEqual({ pages: [{ url: "https://marlo.example/", title: "Home" }], cut: true, leftOut: { limit: 1 } });
     expect(elapsedMs, `elapsed ${elapsedMs.toFixed(1)} ms`).toBeLessThan(500);
     expect(heapDelta, `heap delta ${(heapDelta / 1024 / 1024).toFixed(1)} MB`).toBeLessThan(30 * 1024 * 1024);
   });
@@ -971,7 +978,7 @@ describe("security review regressions (rt-69)", () => {
       return htmlPage("Should Not List", "<p>Foreign</p>");
     });
     const res1 = await listSite("https://marlo.example/", { request: req1, lookup: publicLookup });
-    expect(res1.pages).toEqual([{ url: "https://marlo.example/pottery", title: "Pottery" }]);
+    expect(res1.pages).toEqual([{ url: "https://marlo.example/pottery", title: "Pottery" }, { url: "https://marlo.example/", title: "Home" }]);
 
     // 2. Unusual prefix (sm9:) for the sitemap namespace itself, plus sitemapindex with unusual prefix (idx:).
     const prefixedIndex = `<?xml version="1.0" encoding="UTF-8"?>
@@ -1003,7 +1010,7 @@ describe("security review regressions (rt-69)", () => {
       return htmlPage("Should Not List", "<p>Nope</p>");
     });
     const res2 = await listSite("https://marlo.example/", { request: req2, lookup: publicLookup });
-    expect(res2.pages).toEqual([{ url: "https://marlo.example/kilns", title: "Kilns" }]);
+    expect(res2.pages).toEqual([{ url: "https://marlo.example/kilns", title: "Kilns" }, { url: "https://marlo.example/", title: "Home" }]);
 
     // 3. Bare sitemap with no xmlns declaration still lists unprefixed <loc> while ignoring prefixed foreign <loc>.
     const bareXml = `<urlset><url><loc>https://marlo.example/bare</loc><image:loc>https://marlo.example/img</image:loc></url></urlset>`;
@@ -1016,7 +1023,7 @@ describe("security review regressions (rt-69)", () => {
       return htmlPage("Nope", "<p>Nope</p>");
     });
     const res3 = await listSite("https://marlo.example/", { request: req3, lookup: publicLookup });
-    expect(res3.pages).toEqual([{ url: "https://marlo.example/bare", title: "Bare" }]);
+    expect(res3.pages).toEqual([{ url: "https://marlo.example/bare", title: "Bare" }, { url: "https://marlo.example/", title: "Home" }]);
   });
 
   it("bounds attribute count, attribute length, tag name length, and huge sitemap indexes without reading further", async () => {
@@ -1079,14 +1086,14 @@ describe("security review regressions (rt-69)", () => {
       const u = new URL(rawUrl);
       if (u.pathname === "/robots.txt") return new Response("", { status: 404 });
       if (u.pathname === "/sitemap.xml") {
-        return xmlResponse(sitemapXml(["https://marlo.example/missing", "https://marlo.example/only-valid"]));
+        return xmlResponse(sitemapXml(["https://marlo.example/missing", "https://marlo.example/gone", "https://marlo.example/only-valid"]));
       }
       if (u.pathname === "/") return htmlPage("Home", "<p>Home</p>");
       if (u.pathname === "/only-valid") return htmlPage("Valid", "<p>Valid</p>");
       return new Response("Not found", { status: 404 });
     });
-    const listed = await listSite("https://marlo.example/", { request: req, lookup: publicLookup, maxPages: 1 });
-    expect(listed.pages).toEqual([{ url: "https://marlo.example/only-valid", title: "Valid" }]);
+    const listed = await listSite("https://marlo.example/", { request: req, lookup: publicLookup, maxPages: 2 });
+    expect(listed.pages).toEqual([{ url: "https://marlo.example/only-valid", title: "Valid" }, { url: "https://marlo.example/", title: "Home" }]);
     expect(listed.cut).toBe(false);
   });
 });

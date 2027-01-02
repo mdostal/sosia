@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { renameLocked } from "../private-folder.ts";
+import { plainHost } from "./steps.ts";
 
 export const PAGE_LIST_FILE = "page-list.json";
 
@@ -35,9 +36,10 @@ export function pageUrlKey(raw: string, canonicalHost?: string, altHost?: string
     return null;
   }
   if (url.protocol !== "https:") return null;
-  const rawHost = url.hostname.toLowerCase().replace(/\.+$/, "");
-  const canonical = canonicalHost?.toLowerCase().replace(/\.+$/, "");
-  const alt = altHost?.toLowerCase().replace(/\.+$/, "");
+  const rawHost = plainHost(url.hostname);
+  if (!rawHost) return null;
+  const canonical = canonicalHost && plainHost(canonicalHost);
+  const alt = altHost && plainHost(altHost);
   const host = canonical && alt && rawHost === alt ? canonical : rawHost;
   return `https://${host}${url.pathname}`;
 }

@@ -19,8 +19,9 @@ import { Parser } from "htmlparser2";
 import { getMeta, openTwin } from "../home.ts";
 import { checkPaperIn } from "../paper-hold.ts";
 import { keptOut, MirrorError, write } from "../record.ts";
-import { htmlText, MAX_TEXT } from "./legacy.ts";
+import { htmlTextSteps, MAX_TEXT } from "./legacy.ts";
 import { ReadError, readFile, tidy } from "./read.ts";
+import { feedHtml, Pace, plainHost, runSteps, type Steps } from "./steps.ts";
 
 /** Largest response body Sosia will read from a web page (2 MB). */
 export const MAX_PAGE_BYTES = 2 * 1024 * 1024;
@@ -31,6 +32,10 @@ export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 /** Shown when an HTML page has no visible text without running scripts. */
 export const SCRIPT_ONLY_PAGE = "This page shows nothing without scripts. Save it and add the file.";
 
+/** How deep tags may stand in each other; the same as for the text of a page (legacy.ts). */
+export const MAX_HTML_DEPTH = 64;
+/** The longest address Sosia asks for. */
+const MAX_URL_CHARS = 16 * 1024;
 const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TOO_SLOW = "The page took too long to answer.";
@@ -106,11 +111,11 @@ export class ByteBudgetError extends ReadError {
 /**
  * An answer that settles what stands at an address: nothing ("missing"), a web page where
  * something else was asked for ("web page"), another kind of file ("other type"), or a
- * place Sosia does not ask ("refused"). Every other ReadError of a fetch (a limit, a
+ * place Sosia does not ask ("other host", "refused"). Every other ReadError of a fetch (a limit, a
  * failure of the site or of the line) leaves it unknown.
  */
 export class SettledError extends ReadError {
-  readonly why: "missing" | "web page" | "other type" | "refused";
+  readonly why: "missing" | "web page" | "other type" | "other host" | "refused";
   constructor(message: string, why: SettledError["why"]) {
     super(message);
     this.why = why;
@@ -118,18 +123,24 @@ export class SettledError extends ReadError {
 }
 const refused = (message: string): SettledError => new SettledError(message, "refused");
 
+/** Thrown when the time for one page is over. */
+export class SlowError extends ReadError {
+  constructor() {
+    super(TOO_SLOW);
+  }
+}
+
+/** Thrown when an answer is larger than one page may be. */
+export class TooLargeError extends ReadError {}
+
 /** True when two hostnames are the bare/www. pair for the same domain (exactly one leading www.). */
 export function isWwwPair(a: string, b: string): boolean {
-  const left = normalizeHost(a);
-  const right = normalizeHost(b);
+  const left = plainHost(a);
+  const right = plainHost(b);
   if (!left || !right || left === right) return false;
   if (!left.startsWith("www.") && right === `www.${left}`) return true;
   if (!right.startsWith("www.") && left === `www.${right}`) return true;
   return false;
-}
-
-function normalizeHost(host: string): string {
-  return host.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
 }
 
 /** True when an IPv4 address is loopback, private, link-local, CGNAT, multicast or reserved. */
@@ -170,6 +181,7 @@ function ipv6Groups(ip: string): number[] | null {
 
 /** True unless the address is an ordinary public one. IPv6 is public only inside 2000::/3, without the parts of it that carry another address or are kept for special use. */
 export function isPrivateIp(raw: string): boolean {
+  if (raw.length > 100) return true; // Longer than any address can be
   const ip = raw.trim().replace(/^\[|\]$/g, "").split("%")[0]!;
   const kind = net.isIP(ip);
   if (kind === 4) return isPrivateIpv4(ip);
@@ -186,12 +198,13 @@ export function isPrivateIp(raw: string): boolean {
 const LOCAL_ENDINGS = ["localhost", "local", "internal", "home.arpa", "ts.net", "lan"];
 /** A name that never means a public site: one word alone, or an ending kept for local and private networks. */
 function isLocalHostname(hostname: string): boolean {
-  const name = hostname.toLowerCase().replace(/\.+$/, "");
+  const name = plainHost(hostname);
   return !name.includes(".") || LOCAL_ENDINGS.some((ending) => name === ending || name.endsWith(`.${ending}`));
 }
 
 /** Parses and checks the address syntax and local/private name rules, before any DNS lookup. */
 export function parsePageUrl(raw: string): { url: URL; host: string; family: number } {
+  if (raw.length > MAX_URL_CHARS) throw new ReadError("That web address is too long.");
   const trimmed = raw.trim();
   if (!trimmed) throw new ReadError("Type a web address starting with https://.");
   let url: URL;
@@ -203,6 +216,7 @@ export function parsePageUrl(raw: string): { url: URL; host: string; family: num
   if (url.protocol !== "https:") throw refused("Only https:// addresses can be fetched.");
   if (url.username || url.password) throw refused("Addresses with a username or password are not allowed.");
   if (url.port) throw refused("Addresses with a port number cannot be fetched.");
+  if (!plainHost(url.hostname)) throw refused("That is not a valid web address.");
   url.hash = "";
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const family = net.isIP(host);
@@ -293,7 +307,7 @@ async function readBody(
   opts: { unpackGzipBody?: boolean; forceGzipBody?: boolean; onBytes?: (bytes: number) => void; baseCap?: number; byteBudget?: number; partial?: Uint8Array[] } = {},
 ): Promise<Buffer> {
   const limitMb = Math.max(1, Math.round(maxBytes / 1024 / 1024));
-  const tooLarge = () => new ReadError(`This page is too large to fetch (limit is ${limitMb} MB).`);
+  const tooLarge = () => new TooLargeError(`This page is too large to fetch (limit is ${limitMb} MB).`);
   const overLimit = (size: number): ReadError =>
     opts.byteBudget !== undefined && size > opts.byteBudget && size <= (opts.baseCap ?? maxBytes)
       ? new ByteBudgetError()
@@ -382,16 +396,25 @@ async function readBody(
   }
 }
 
-/** True when an HTML document contains any <script> element. */
+/** True when an HTML document contains any <script> element, as deep as its text is read. */
 export function hasScriptTag(bytes: Uint8Array): boolean {
+  return runSteps(hasScriptSteps(bytes));
+}
+
+function* hasScriptSteps(bytes: Uint8Array): Steps<boolean> {
   let found = false;
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  let depth = 0;
   const parser = new Parser({
     onopentag(name) {
+      depth += 1;
       if (name === "script") found = true;
     },
+    onclosetag() {
+      depth -= 1;
+    },
   });
-  parser.end(text);
+  yield* feedHtml(parser, text, () => found || depth > MAX_HTML_DEPTH);
   return found;
 }
 
@@ -404,6 +427,10 @@ export interface RawFetchedPage {
   wwwRedirectHost: string | null;
   /** True when the body did not come to its end: `bytes` is what came before a limit or a break. Only with `keepPartial`. */
   cutOff: boolean;
+  /** What ended it early. */
+  cutBy?: unknown;
+  /** When the time for this page is over (by performance.now()). Reading its text counts too. */
+  until: number;
 }
 
 export interface FetchRawOptions extends FetchPageOptions {
@@ -415,7 +442,7 @@ export interface FetchRawOptions extends FetchPageOptions {
 
 /** A body on its way in, for `keepPartial`. */
 interface PartialPage {
-  page: Omit<RawFetchedPage, "bytes" | "cutOff">;
+  page: Omit<RawFetchedPage, "bytes" | "cutOff" | "cutBy" | "until">;
   chunks: Uint8Array[];
 }
 
@@ -451,16 +478,16 @@ function classifyType(contentType: string, pathname: string, allowed: readonly P
   throw new SettledError("That address did not return an allowed type.", isHtml ? "web page" : "other type");
 }
 
-async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: AbortSignal, onBody: (partial: PartialPage) => void): Promise<RawFetchedPage> {
+async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: AbortSignal, onBody: (partial: PartialPage) => void): Promise<Omit<RawFetchedPage, "until">> {
   const request = opts.request ?? ((url, addresses, stop) => requestPage(url, addresses, stop));
-  const sameHost = opts.sameHost ? normalizeHost(opts.sameHost) : null;
-  let sameHostAlt = opts.sameHostAlt && sameHost && isWwwPair(sameHost, opts.sameHostAlt) ? normalizeHost(opts.sameHostAlt) : null;
+  const sameHost = opts.sameHost ? plainHost(opts.sameHost) : null;
+  let sameHostAlt = opts.sameHostAlt && sameHost && isWwwPair(sameHost, opts.sameHostAlt) ? plainHost(opts.sameHostAlt) : null;
   let wwwRedirectHost: string | null = null;
 
   let next = rawUrl;
   for (let redirects = 0; ; redirects += 1) {
     const parsed = parsePageUrl(next);
-    const currentHost = normalizeHost(parsed.host);
+    const currentHost = plainHost(parsed.host);
     if (sameHost !== null) {
       const allowedHost = currentHost === sameHost || (sameHostAlt !== null && currentHost === sameHostAlt);
       if (!allowedHost) {
@@ -468,7 +495,7 @@ async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: Abo
           sameHostAlt = currentHost;
           wwwRedirectHost = currentHost;
         } else {
-          throw refused(OTHER_HOST);
+          throw new SettledError(OTHER_HOST, "other host");
         }
       }
     }
@@ -511,21 +538,23 @@ async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: Abo
 
 /** Internal helper shared by fetchPage and page-list.ts: enforces all SSRF, redirect, sameHost, size and timeout checks. */
 export async function fetchRawPage(rawUrl: string, opts: FetchRawOptions = {}): Promise<RawFetchedPage> {
-  if (opts.signal?.aborted) throw new ReadError(TOO_SLOW);
+  if (opts.signal?.aborted) throw new SlowError();
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const until = performance.now() + timeoutMs;
   const limit = new AbortController();
   const onParentAbort = () => limit.abort();
   opts.signal?.addEventListener("abort", onParentAbort, { once: true });
-  const late = new Promise<never>((_, reject) => limit.signal.addEventListener("abort", () => reject(new ReadError(TOO_SLOW)), { once: true }));
-  const timer = setTimeout(() => limit.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const late = new Promise<never>((_, reject) => limit.signal.addEventListener("abort", () => reject(new SlowError()), { once: true }));
+  const timer = setTimeout(() => limit.abort(), timeoutMs);
   let begun: PartialPage | null = null;
   const onBody = (partial: PartialPage): void => void (begun = partial);
   try {
     // A name lookup cannot be stopped, so the wait for it is.
-    return await Promise.race([fetchRawWithin(rawUrl, opts, limit.signal, onBody), late]);
+    return { ...(await Promise.race([fetchRawWithin(rawUrl, opts, limit.signal, onBody), late])), until };
   } catch (error) {
     const came = begun as PartialPage | null;
-    if (came) return { ...came.page, bytes: Buffer.concat(came.chunks), cutOff: true };
-    if (limit.signal.aborted) throw new ReadError(TOO_SLOW);
+    if (came) return { ...came.page, bytes: Buffer.concat(came.chunks), cutOff: true, cutBy: limit.signal.aborted ? new SlowError() : error, until };
+    if (limit.signal.aborted) throw new SlowError();
     throw error instanceof ReadError ? error : new ReadError(NOT_REACHED);
   } finally {
     clearTimeout(timer);
@@ -533,14 +562,37 @@ export async function fetchRawPage(rawUrl: string, opts: FetchRawOptions = {}): 
   }
 }
 
-/** Fetches one public https page. One time limit covers looking up, every redirect and the page itself. */
+/** Ends the reading of a page's text when its time is over or its caller stopped. */
+function paceOf(raw: RawFetchedPage, signal?: AbortSignal): Pace {
+  return new Pace(() => (signal?.aborted || performance.now() > raw.until ? new SlowError() : null));
+}
+
+/** Waits for work that cannot be stopped, no longer than the page's time. */
+async function inTime<T>(raw: RawFetchedPage, signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
+  let end = (): void => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const over = new Promise<never>((_, reject) => {
+    end = () => reject(new SlowError());
+    if (signal?.aborted) end();
+    signal?.addEventListener("abort", end, { once: true });
+    timer = setTimeout(end, Math.max(0, raw.until - performance.now()));
+  });
+  try {
+    return await Promise.race([work, over]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", end);
+  }
+}
+
+/** Fetches one public https page. One time limit covers looking up, every redirect the page itself and reading it. */
 export async function fetchPage(rawUrl: string, opts: FetchPageOptions = {}): Promise<FetchedPage> {
   const raw = await fetchRawPage(rawUrl, opts);
   const fetchedAt = opts.now ?? new Date().toISOString();
   if (!raw.bytes.length) throw new ReadError("This page had no text to read.");
 
   if (raw.kind === "pdf") {
-    const read = await readFile("page.pdf", raw.bytes);
+    const read = await inTime(raw, opts.signal, readFile("page.pdf", raw.bytes));
     if (read.text.length > MAX_TEXT) throw new ReadError("This page has too much text to read.");
     const rawHash = createHash("sha256").update(raw.bytes).digest("hex");
     return {
@@ -553,18 +605,20 @@ export async function fetchPage(rawUrl: string, opts: FetchPageOptions = {}): Pr
     };
   }
 
+  const pace = paceOf(raw, opts.signal);
   let text: string;
   try {
     if (raw.kind === "text" || raw.kind === "xml") {
       text = tidy(new TextDecoder("utf-8", { fatal: true }).decode(raw.bytes));
     } else {
-      text = tidy(htmlText(raw.bytes));
+      text = tidy(await pace.run(htmlTextSteps(raw.bytes)));
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof SlowError) throw error;
     throw new ReadError("This page could not be read as text.");
   }
   if (!text) {
-    if (raw.kind === "html" && hasScriptTag(raw.bytes)) throw new ReadError(SCRIPT_ONLY_PAGE);
+    if (raw.kind === "html" && (await pace.run(hasScriptSteps(raw.bytes)))) throw new ReadError(SCRIPT_ONLY_PAGE);
     throw new ReadError("This page had no readable text.");
   }
   if (text.length > MAX_TEXT) throw new ReadError("This page has too much text to read.");

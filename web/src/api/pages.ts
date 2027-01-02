@@ -6,12 +6,17 @@ export interface ListedPage {
   title: string | null;
 }
 
+/** Why an address was left out; explained in src/material/page-list.ts. */
+export type LeftOutReason = "limit" | "time" | "failed" | "unreadable" | "not followed" | "www twin" | "other host" | "refused";
+
 /** POST /api/pages/list { url } */
 export interface PagesListAnswer {
   list: string;
   pages: ListedPage[];
-  /** True when there are, or may be, more pages than these: a limit was reached, or a sitemap could not be read to its end. */
+  /** False means: Sosia knows of no page it left out. */
   cut: boolean;
+  /** What it left out or did not look at, counted by reason. Empty when `cut` is false. */
+  leftOut: Partial<Record<LeftOutReason, number>>;
 }
 
 export interface AddedPage {
