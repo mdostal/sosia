@@ -429,3 +429,25 @@ it("a yes to the whole fact goes on counting when what a second join filled in g
   holdPaper(home, second.id);
   expect(row(own)).toMatchObject({ valid_from: "2019-04", valid_to: null });
 });
+
+it("a yes to the whole fact while the paper is held covers what it showed then, and not what is held", () => {
+  const { secret, free, own, other } = pairOf("project", "Long Shelf", { validFrom: "2019-04", summary: `${WORD} summary` });
+  answerSameName(home, own, other, true, later);
+  const second = paper("second.txt", "Oak Shelf, as the second has it"), third = plant(second.link, "project", "Oak Shelf");
+  joinFacts(home, own, third, { now: new Date(LATER) });
+  const full = row(own);
+  expect(full).toMatchObject({ valid_from: "2019-04", summary: `${WORD} summary` });
+  // Without its own paper the fact waits for a yes again, and the second paper keeps it showing.
+  forget(home, free.doc);
+  holdPaper(home, secret.id);
+  sayYesToFact(home, own, later);
+  for (const more of [() => {}, () => write(home, () => undefined)]) {
+    more();
+    expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+    expect(telling([own], "Long Shelf")).toEqual([]);
+  }
+  releasePaper(home, secret.id);
+  expect(row(own)).toMatchObject({ valid_from: "2019-04", summary: `${WORD} summary` });
+  holdPaper(home, secret.id);
+  expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+});
