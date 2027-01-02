@@ -1459,7 +1459,14 @@ function indexYeses(db: DatabaseSync, ids: readonly number[]): void {
   reindexFacts(db, nodeIds, []);
 }
 
-export const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
+/** Above every yes that stands, and above what a join saw: a yes that is taken back gives its number free, and a later one must not look older than the join. */
+export const nextSeq = (db: DatabaseSync): number => {
+  const yes = Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) AS seq FROM suggestions").get() as { seq: number }).seq);
+  const join = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get()
+    ? Number((db.prepare("SELECT COALESCE(MAX(json_extract(moved, '$[0].seq')), 0) AS seq FROM joins WHERE undone_at IS NULL").get() as { seq: number }).seq)
+    : 0;
+  return Math.max(yes, join) + 1;
+};
 
 /** Whether a fact would end before it starts, compared at the precision both dates have. */
 function backwards(change: Change): boolean {
