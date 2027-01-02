@@ -802,8 +802,10 @@ test("rt-104: 320 wide, less motion: the opened page fits and the group chevron 
   await page.getByRole("button", { name: /^Orderbase Basics/ }).click();
   await expect(openedPage(page).getByRole("link", { name: /^Add it/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  // axe reads colours mid-fade as too faint, so it waits for the page to stand still.
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
   const serious = (await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(serious.map((v) => v.id)).toEqual([]);
+  expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 });
 
 test("rt-104: no certificates, and a load error with Try again", async ({ page, serve }) => {
