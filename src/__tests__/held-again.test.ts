@@ -472,3 +472,87 @@ it("what the owner said yes to stays when a paper that has nothing to do with it
   forget(home, secret.doc);
   expect(row(own)).toMatchObject({ valid_from: null, summary: null });
 });
+
+describe.each(KINDS)("two joined facts of a %s that give the same, and the paper of the first is forgotten", (kind, name) => {
+  /** Both say all of it, so only the first join fills anything in. */
+  const both = () => {
+    const first = pairOf(kind, name), second = paper("second.txt", `Ash ${name}, as the second has it`), same = plant(second.link, kind, `Ash ${name}`, ALL);
+    answerSameName(home, first.own, first.other, true, later);
+    const { join } = joinFacts(home, first.own, same, { now: new Date(LATER), sameName: true });
+    return { ...first, second, same, join };
+  };
+
+  it("what both gave is the second one's from then on: it goes and comes with it", () => {
+    const { secret, second, own, same } = both(), full = row(own);
+    forget(home, secret.doc);
+    expect(row(own)).toEqual(full);
+    for (let round = 0; round < 2; round += 1) {
+      holdPaper(home, second.id);
+      expect(telling([own, same], name)).toEqual([]);
+      releasePaper(home, second.id);
+      expect(row(own)).toEqual(full);
+    }
+    forget(home, second.doc);
+    expect(telling([own], name)).toEqual([]);
+  });
+
+  it("held at the time, it comes back when it is let go, whether or not the first was held too", () => {
+    const { secret, second, own, same } = both(), full = row(own);
+    for (const paperHeld of [second, secret]) holdPaper(home, paperHeld.id);
+    forget(home, secret.doc);
+    expect(telling([own, same], name)).toEqual([]);
+    releasePaper(home, second.id);
+    expect(row(own)).toEqual(full);
+  });
+
+  it("the second join can still be taken back, and takes it along", () => {
+    const { secret, own, join } = both();
+    forget(home, secret.doc);
+    undoJoin(home, join, { now: new Date(LATER) });
+    expect(row(own)).toMatchObject({ summary: null, valid_from: null, valid_to: null });
+    expect(JSON.stringify(row(own))).not.toMatch(SECRET);
+  });
+});
+
+it("a third one is next in line, also through a fact that was joined on", () => {
+  const { secret, free, own, other } = pairOf("project", "Long Shelf", { validFrom: "2019-04", summary: `${WORD} summary` });
+  const papers = ["one", "two"].map((each) => paper(`${each}.txt`, `Ash Shelf ${each}, as it has it`));
+  const [one, two] = papers.map((each, at) => plant(each.link, "project", `Ash Shelf ${at}`, { validFrom: "2019-04", summary: `${WORD} summary` })) as [number, number];
+  // The first two meet in a fact of their own, which then goes into the owner's.
+  const middle = plant(free.link, "project", "Ash Middle"), when = { now: new Date(LATER), sameName: true } as const;
+  for (const [keep, drop] of [[middle, other], [middle, one], [own, middle], [own, two]] as const) joinFacts(home, keep, drop, when);
+  const full = row(own);
+  expect(full).toMatchObject({ valid_from: "2019-04", summary: `${WORD} summary` });
+  for (const gone of [secret, papers[0]!]) {
+    forget(home, gone.doc);
+    expect(row(own)).toEqual(full);
+  }
+  holdPaper(home, papers[1]!.id);
+  expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+  releasePaper(home, papers[1]!.id);
+  expect(row(own)).toEqual(full);
+  forget(home, papers[1]!.doc);
+  expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+});
+
+it("the notes and dates of a version that two joined facts give are the second one's once the first is forgotten", () => {
+  const { secret, own, other, free } = pairOf("skill", "Ash Glazing", {}), second = paper("second.txt", "Ash Firing, as the second has it"), same = plant(second.link, "skill", "Ash Firing");
+  write(home, (db) => {
+    const said = { start: "2019-04", end: "2021-11", note: `${WORD} fired` };
+    for (const [skillId, source, more] of [[own, free.link, {}], [other, secret.link, said], [same, second.link, said]] as const) {
+      const { id } = upsertSkillVersion({ skillId, version: "2", ...more }, { db, now: NOW });
+      addCareerEvidence({ versionId: id }, { sourceKind: "document", source, passage: "two" }, { db, now: NOW });
+    }
+  });
+  for (const drop of [other, same]) joinFacts(home, own, drop, { now: new Date(LATER), sameName: true });
+  const versions = () => read(home, (db) => JSON.stringify(db.prepare("SELECT start, end, note FROM career_skill_versions WHERE skill_id = ?").all(own))), filled = versions();
+  expect(filled).toContain(WORD);
+  forget(home, secret.doc);
+  expect(versions()).toBe(filled);
+  holdPaper(home, second.id);
+  expect(versions()).not.toMatch(SECRET);
+  releasePaper(home, second.id);
+  expect(versions()).toBe(filled);
+  forget(home, second.doc);
+  expect(versions()).not.toMatch(SECRET);
+});
