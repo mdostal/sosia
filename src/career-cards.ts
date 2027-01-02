@@ -3012,11 +3012,12 @@ export interface LineResult {
  * what was answered. A line that is not named stays waiting: not ticked is not a no.
  */
 export function answerCard(home: string, input: { lines: readonly LineAnswer[] }, opts: { now?: string } = {}): { lines: LineResult[] } {
-  // Single pass over input.lines reading ONLY `key` so lazy/throwing getters on `yes` run only when that line is answered.
+  // Single pass over input.lines reading ONLY `key` and `target` so lazy/throwing getters on `yes` run only when that line is answered.
   const indexOfKey = new Map<string, number>();
-  const keys: string[] = [];
+  const keys: string[] = [], turns: number[] = [];
   for (let i = 0; i < input.lines.length; i++) {
-    const key = input.lines[i]!.key;
+    const { key, target } = input.lines[i]!;
+    turns.push(target === "new" ? 0 : target !== undefined ? 1 : 2);
     if (indexOfKey.has(key)) throw new DecisionError("decided", "One line was answered twice");
     indexOfKey.set(key, i);
     keys.push(key);
@@ -3093,8 +3094,12 @@ export function answerCard(home: string, input: { lines: readonly LineAnswer[] }
     return ordered;
   };
 
+  // "Another one" first, then the lines with a certificate chosen: a line saved before them can change which ones they fit,
+  // and the choice was made for the lines as they were shown.
+  const order = keys.map((_, at) => at).sort((a, b) => turns[a]! - turns[b]! || a - b);
+
   try {
-    for (let i = 0; i < input.lines.length; i++) {
+    for (const i of order) {
       if (results[i] !== undefined) continue;
       const answer = input.lines[i]!;
       let bundleMeta: Array<{ key: string; index: number; answer: LineAnswer; yes: boolean; found: { group: Group; line: Line } }> | null = null;

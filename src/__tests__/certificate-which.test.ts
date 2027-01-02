@@ -88,6 +88,19 @@ it("keeps the dates of the chosen certificate, and takes the ones the owner type
   expect(certs().find((one) => one.id === first)).toMatchObject({ from: "2019", to: "2020" });
 });
 
+it("keeps the choice of a line when the line beside it is saved in the same yes", () => {
+  const first = own();
+  paper({ from: "2020" }); paper({ from: "2023" });
+  const lines = read((db) => careerCards(db).cards.flatMap((card) => card.lines).filter((line) => line.kind === "certification" && line.ids.length));
+  expect(lines).toHaveLength(2);
+  const picked = lines.find((line) => line.which)!, beside = lines.find((line) => line !== picked)!;
+  const { lines: replies } = answerCard(home, { lines: [{ key: beside.key, yes: true, ...(beside.which ? { target: first } : {}) }, { key: picked.key, yes: true, target: "new" }] });
+  expect(replies.map((one) => one.state)).toEqual(["saved", "saved"]);
+  expect(replies[0]!.fact).toBe(first);
+  expect(replies[1]!.fact).not.toBe(first);
+  expect(certs()).toHaveLength(2);
+});
+
 it("joins the only one that fits the dates the owner typed", () => {
   own({ from: "2019", to: "2021" });
   const second = own({ from: "2022", to: "2024" });

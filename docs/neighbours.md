@@ -459,6 +459,8 @@ both records in Waiting and cannot enter a bulk yes or silently merge. The owner
 can choose “Yes, for” one displayed record, say that it is a new one, or change it
 first, employer included; the server checks that a chosen record still matches
 before attaching the source. Withdrawn facts are never offered as a choice.
+A certificate asks the same on its giver's card: one of those on file, another
+one, or leave it waiting.
 
 Internal keys never become display names. Explicit edits rename the same node
 and update its key; links retain the node ID. Conflicting edits are refused with
