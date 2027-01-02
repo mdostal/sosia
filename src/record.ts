@@ -20,6 +20,7 @@ import { certificateNameKey, certificateKey, certificateCovers, sameCertificate,
 import { unfinishedRestores } from "./backup-leftovers.ts";
 import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
+import { sweepGiven } from "./forget-given.ts";
 import { anyFill, settleFills } from "./join-held.ts";
 import { saidSince } from "./join-fill.ts";
 import { carriedLife, carryMarks, dropCarried, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
@@ -427,6 +428,7 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
         const result = work(db);
         settleFills(db);
         settleOwnerSaw();
+        sweepGiven(db);
         db.exec("COMMIT");
         // Read under the lock, kept only now: work that stopped half way may not have read what somebody else changed.
         if (on) on.version = version!;
