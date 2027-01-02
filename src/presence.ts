@@ -13,8 +13,11 @@ export interface Unfiltered {
   /** Every tie touching this piece that is not withdrawn, held and unconfirmed ones too. */
   touching(id: number): ReadonlyArray<{ id: number; a: number; b: number; relation: string }>;
   edgeState(id: number): string;
-  /** Null for a withdrawn or unknown piece. */
-  node(id: number): { kind: CareerNodeKind; state: string; hidden: boolean; from: boolean; to: boolean } | null;
+  /**
+   * Null for a withdrawn or unknown piece. `datesHeld`: the dates a role's words give, left out only because a second
+   * employer that is held may be the one they speak of. They are on file.
+   */
+  node(id: number): { kind: CareerNodeKind; state: string; hidden: boolean; from: boolean; to: boolean; datesHeld?: { from: boolean; to: boolean } } | null;
   /** Whether there is any paper on this tie at all, held or not. */
   hasPaper(target: string): boolean;
   /** Whether a paper on this piece or one of its ties is held. */
@@ -38,8 +41,13 @@ const FOLLOW: Partial<Record<CareerNodeKind, Partial<Record<CareerNodeKind, Care
 export function lookAround(graph: Unfiltered, root: number): Around {
   const around = Object.fromEntries(RELATIONS.map((r) => [r, { shown: false, held: false }])) as Around;
   const mark = (relation: Relation, hidden: boolean) => void (around[relation][hidden ? "held" : "shown"] = true);
-  const rootKind = graph.node(root)?.kind;
+  const rootNode = graph.node(root), rootKind = rootNode?.kind;
   if (!rootKind) return around;
+  const markDates = (held: { from: boolean; to: boolean } | undefined): void => {
+    if (held?.from) mark("start", true);
+    if (held?.to) mark("end", true);
+  };
+  markDates(rootNode.datesHeld);
   const queue: Array<{ id: number; kind: CareerNodeKind; hidden: boolean }> = [{ id: root, kind: rootKind, hidden: false }];
   const visited = new Set<number>([root]);
   for (let at = 0; at < queue.length; at += 1) {
@@ -68,10 +76,9 @@ export function lookAround(graph: Unfiltered, root: number): Around {
       // A tie's paper is a source of both ends. A held far end without one hides no source.
       if (direct && (graph.heldPaper(`edge:${tie.id}`) || (hidden && graph.hasPaper(`edge:${tie.id}`)))) mark("sources", true);
       // A technology's years are those of its work: where work with a date is held, so is the date.
-      if (direct && hidden && TECH.has(rootKind) && WORK.has(other.kind)) {
-        if (other.from) mark("start", true);
-        if (other.to) mark("end", true);
-      }
+      if (direct && hidden && TECH.has(rootKind) && WORK.has(other.kind)) markDates(other);
+      // So are those of an employer and a technology where a role's dates are.
+      if (direct && (TECH.has(rootKind) || rootKind === "employer")) markDates(other.datesHeld);
       if (!visited.has(otherId) && FOLLOW[rootKind]?.[from.kind]?.includes(other.kind)) {
         visited.add(otherId);
         queue.push({ id: otherId, kind: other.kind, hidden });

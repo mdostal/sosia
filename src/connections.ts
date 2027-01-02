@@ -146,6 +146,43 @@ class NameMatcher {
   }
 }
 
+export interface NamingTalk {
+  title: string;
+  /** The first turn of the owner's that names it. */
+  link: string;
+  /** The day, or null: never guessed. */
+  date: string | null;
+}
+
+/**
+ * The recordings in which the owner's own words name one thing, newest first, and how many more are held. By the same
+ * rule as a theme's moments found by name: a mention, never proof. Of a held one nothing is given but the number.
+ */
+export function talksNaming(db: DatabaseSync, node: { id: number; name: string }, holds: Holds): { shown: NamingTalk[]; held: number } {
+  if (!hasTable(db, "passages") || !hasTable(db, "episodes")) return { shown: [], held: 0 };
+  const matcher = new NameMatcher([node]), first = new Map<number, number>();
+  const word = keyTokens(foldText(node.name))[0];
+  if (!word) return { shown: [], held: 0 };
+  for (const row of db.prepare("SELECT recording_id, seq, text FROM passages WHERE own = 1 ORDER BY recording_id, seq").iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
+    if (first.has(row.recording_id)) continue;
+    // Plain letters need no folding: most turns do not hold the word at all.
+    if (/^[\x00-\x7f]*$/.test(row.text) && !row.text.toLowerCase().includes(word)) continue;
+    if (matcher.find(row.text).size) first.set(row.recording_id, row.seq);
+  }
+  const read = db.prepare("SELECT title, occurred_at FROM episodes WHERE id = ?");
+  const shown: NamingTalk[] = [];
+  let held = 0;
+  for (const [id, seq] of first) {
+    if (holds(`sosia:recording/${id}`) !== null) {
+      held += 1;
+      continue;
+    }
+    const row = read.get(id) as { title: string; occurred_at: string | null } | undefined;
+    if (row) shown.push({ title: row.title, link: `sosia:recording/${id}#turn=${seq}`, date: dateOf(row.occurred_at)?.slice(0, 10) ?? null });
+  }
+  return { shown: shown.sort((a, b) => plain(b.date ?? "", a.date ?? "") || plain(a.link, b.link)), held };
+}
+
 /** Every mention of every current theme, from what may be shown. */
 function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number>; holds: Holds; states: ReturnType<typeof statesFor> } {
   const holds = sourceHolds(db), states = statesFor(db, holds), evidenceHeld = evidenceHolds(db, holds);

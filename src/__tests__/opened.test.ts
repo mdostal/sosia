@@ -14,11 +14,13 @@ import { startServer, type AppServer } from "../app/server.ts";
 import { answerQuestion } from "../card-questions.ts";
 import { careerCards } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
-import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
+import { addCareerEvidence, linkCareerNodes, upsertCareerNode, type CareerEdgeRelation, type CareerNodeKind } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
-import { opened, type Opened } from "../opened.ts";
+import { opened, type GroupKind, type Opened, type OpenedLine } from "../opened.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { addDocument, noteProgram, suggest, write } from "../record.ts";
+import { sourceHolds } from "../recording-hold.ts";
+import { talksNaming } from "../connections.ts";
 import { frontDoorStandIn, TAILNET_HOST } from "./front-door-stand-in.ts";
 import { putTie } from "./tie-rows.ts";
 
@@ -446,7 +448,7 @@ describe("opened(db, id)", () => {
     expect(freeTree.groups.find((g) => g.kind === "projects")!.lines[0]!.under![0]!.lines.map((l) => l.name)).toEqual(["Flux"]);
   });
 
-  it("returns empty groups without throwing for an unread kind (skill), and null for unknown or withdrawn ids", () => {
+  it("returns empty groups for a technology tied to nothing, and null for unknown or withdrawn ids", () => {
     const home = freshTwin();
     const doc = addDocument(home, { name: "cv.txt", text: "Skill: Copper Brazing" }, AT);
     const ids = write(home, (db) => {
@@ -831,6 +833,356 @@ describe("opened(db, id)", () => {
       console.log(`rt-78 perf: opened() took ${best.ms.toFixed(1)} ms CPU (${best.wallMs.toFixed(1)} ms wall) on 14 projects, 11 sources, 400 ties, 30,000 waiting`);
       expect(best.ms, `opened() took ${best.ms.toFixed(1)} ms CPU (${best.wallMs.toFixed(1)} ms wall)`).toBeLessThan(500);
       expect(best.value).not.toBeNull();
+    } finally {
+      db.close();
+    }
+  }, 60_000);
+});
+
+/** A small made-up twin in few words: pieces by name, ties between them, and the papers that say so. */
+type Piece = { kind: CareerNodeKind; from?: string; to?: string; attributes?: Record<string, string>; proof?: Array<[source: string, passage: string]> };
+type Tied = [from: string, to: string, relation: CareerEdgeRelation, ...sources: string[]];
+function made(pieces: Record<string, Piece>, ties: Tied[]): { home: string; ids: Record<string, number>; edges: number[]; look: (name: string) => Opened } {
+  const home = freshTwin(`made-${fs.readdirSync(dir).length}`);
+  const ids: Record<string, number> = {}, edges: number[] = [];
+  write(home, (db) => {
+    const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+    for (const [name, { kind, from, to, attributes, proof }] of Object.entries(pieces)) {
+      ids[name] = upsertCareerNode({ kind, name, validFrom: from ?? null, validTo: to ?? null, ...(attributes ? { attributes } : {}), ...yes }, on).id;
+      for (const [source, passage] of proof ?? []) addCareerEvidence({ nodeId: ids[name]! }, { sourceKind: "document", source, passage }, on);
+    }
+    for (const [from, to, relation, ...sources] of ties) {
+      const edge = linkCareerNodes({ fromId: ids[from]!, toId: ids[to]!, relation, ...yes }, on);
+      edges.push(edge.id);
+      for (const source of sources) addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source, passage: `${from}, ${to}` }, on);
+    }
+  });
+  return { home, ids, edges, look: (name) => readTwin(home, (db) => opened(db, ids[name]!))! };
+}
+const linesOf = (tree: Opened, kind: GroupKind): OpenedLine[] => tree.groups.find((g) => g.kind === kind)?.lines ?? [];
+const underOf = (line: OpenedLine, kind: GroupKind): OpenedLine[] => line.under?.find((g) => g.kind === kind)?.lines ?? [];
+const brief = (lines: readonly OpenedLine[]) => lines.map((l) => [l.name, l.from, l.to, l.state]);
+const addTalks = (home: string, talks: Array<{ title: string; date: string; turns: Array<[own: 0 | 1, text: string]>; held?: boolean }>): number[] =>
+  write(home, (db) =>
+    talks.map(({ title, date, turns, held }, index) => {
+      const id = Number(
+        db
+          .prepare("INSERT INTO episodes (source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at) VALUES ('circleback', ?, ?, ?, '[]', ?, '{}', ?, ?, ?)")
+          .run(`t${index}-${title}`, date, title, title, `${index}-${title}`, NOW, NOW).lastInsertRowid,
+      );
+      turns.forEach(([own, text], seq) => db.prepare("INSERT INTO passages (recording_id, seq, speaker, text, own) VALUES (?, ?, ?, ?, ?)").run(id, seq + 1, own ? "Wren Talbot" : "Ilse Marrow", text, own));
+      if (held) db.prepare("INSERT INTO held_recordings (recording_id, reason) VALUES (?, 'others speak in it')").run(id);
+      return id;
+    }),
+  );
+
+/** Orderbase at a press by its own tie, and in a project at a second job. */
+const orderbase = () =>
+  made(
+    {
+      "Corrigan & Vale Print": { kind: "employer", from: "2009", to: "2012" },
+      "Larkspur Maps": { kind: "employer" },
+      "Map developer": { kind: "role", from: "2012-09", to: "2018-02" },
+      "Print orders": { kind: "project", from: "2016", to: "2017" },
+      "Tansy & Rook": { kind: "client" },
+      "Half the turnaround": { kind: "outcome" },
+      Orderbase: { kind: "skill", proof: [["resume.txt", "Skills: Orderbase"]] },
+      Fennelscript: { kind: "skill" },
+      "Press tools": { kind: "skill" },
+      "Map Guild Certificate": { kind: "certification", from: "2014", attributes: { issuer: "Map Guild", credentialId: "MG-77" }, proof: [["certificate.txt", "Map Guild Certificate, number MG-77, by Map Guild"]] },
+    },
+    [
+      ["Corrigan & Vale Print", "Orderbase", "uses_skill", "resume.txt"],
+      ["Map developer", "Larkspur Maps", "role_at"],
+      ["Print orders", "Larkspur Maps", "part_of", "notes.txt"],
+      ["Print orders", "Tansy & Rook", "part_of", "notes.txt"],
+      ["Print orders", "Orderbase", "uses_skill", "notes.txt"],
+      ["Print orders", "Fennelscript", "uses_skill"],
+      ["Print orders", "Half the turnaround", "achieved"],
+      ["Orderbase", "Map Guild Certificate", "evidenced_by"],
+    ],
+  );
+
+describe("opened from the other end (rt-81)", () => {
+  it("lists a technology once per stay, oldest first, each with its years, and its certificate after them", () => {
+    const { look, ids } = orderbase();
+    const tree = look("Orderbase");
+    expect(tree.groups.map((g) => g.kind)).toEqual(["employers", "certificates"]);
+    const [corrigan, larkspur, ...rest] = linesOf(tree, "employers");
+    expect(rest).toEqual([]);
+    expect(corrigan).toMatchObject({ name: "Corrigan & Vale Print", from: "2009", to: "2012", state: "yes", sources: [1] });
+    expect(corrigan!.under).toBeUndefined();
+    // The project's own years, not those of the whole stay.
+    expect(larkspur).toMatchObject({ name: "Larkspur Maps", link: `sosia:fact/${ids["Larkspur Maps"]}`, from: "2016", to: "2017", state: "yes", sources: [] });
+    const [project] = underOf(larkspur!, "projects");
+    expect(project).toMatchObject({ name: "Print orders", from: "2016", to: "2017", sources: [2] });
+    expect(underOf(project!, "clients").map((l) => l.name)).toEqual(["Tansy & Rook"]);
+    expect(underOf(project!, "results").map((l) => l.name)).toEqual(["Half the turnaround"]);
+    // Other technologies of the project are on the project's page.
+    expect(underOf(project!, "technologies")).toEqual([]);
+    expect(tree.numbered.map((p) => p.link)).toHaveLength(2 + 1);
+    expect(tree.held).toBe(0);
+  });
+
+  it("keeps one line for a stay that is named by its employer and by a project there", () => {
+    const { look } = made(
+      { "Larkspur Maps": { kind: "employer", from: "2012", to: "2018" }, "Print orders": { kind: "project", from: "2016", to: "2017" }, Orderbase: { kind: "skill" } },
+      [["Larkspur Maps", "Orderbase", "uses_skill", "a.txt"], ["Print orders", "Larkspur Maps", "part_of"], ["Print orders", "Orderbase", "uses_skill", "b.txt"]],
+    );
+    const lines = linesOf(look("Orderbase"), "employers");
+    expect(brief(lines)).toEqual([["Larkspur Maps", "2012", "2018", "yes"]]);
+    expect(underOf(lines[0]!, "projects").map((l) => l.name)).toEqual(["Print orders"]);
+  });
+
+  it("keeps two stays at one employer apart, and says no stay where nothing on file says which", () => {
+    const { look } = made(
+      {
+        "Larkspur Maps": { kind: "employer" },
+        Draughtsperson: { kind: "role", from: "2003", to: "2006" },
+        "Map lead": { kind: "role", from: "2012", to: "2018" },
+        "First atlas": { kind: "project", from: "2004", to: "2005" },
+        Orderbase: { kind: "skill" },
+        Fennelscript: { kind: "skill" },
+      },
+      [
+        ["Draughtsperson", "Larkspur Maps", "role_at"],
+        ["Map lead", "Larkspur Maps", "role_at"],
+        ["First atlas", "Larkspur Maps", "part_of"],
+        ["First atlas", "Orderbase", "uses_skill"],
+        ["Map lead", "Orderbase", "uses_skill"],
+        ["Larkspur Maps", "Fennelscript", "uses_skill"],
+      ],
+    );
+    const stays = linesOf(look("Orderbase"), "employers");
+    expect(brief(stays)).toEqual([["Larkspur Maps", "2004", "2005", "yes"], ["Larkspur Maps", "2012", "2018", "yes"]]);
+    expect(underOf(stays[1]!, "roles").map((l) => l.name)).toEqual(["Map lead"]);
+    expect(brief(linesOf(look("Fennelscript"), "employers"))).toEqual([["Larkspur Maps", null, null, "yes"]]);
+  });
+
+  it("lists a place that waits with its suggestion, and gives a stay that counts no date from it", () => {
+    const { home, look } = orderbase();
+    write(home, (db) => {
+      upsertCareerNode({ kind: "employer", name: "Harrow & Finch", validFrom: "2020", validTo: "2021", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      upsertCareerNode({ kind: "employer", name: "Gull Atlas", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      putTie(db, "note.txt", { kind: "skill", name: "Orderbase", to: { kind: "employer", name: "Harrow & Finch" } });
+      putTie(db, "note.txt", { kind: "skill", name: "Orderbase", to: { kind: "employer", name: "Corrigan & Vale Print" } });
+    });
+    const lines = linesOf(look("Orderbase"), "employers");
+    expect(brief(lines)).toEqual([
+      ["Corrigan & Vale Print", "2009", "2012", "yes"],
+      ["Larkspur Maps", "2016", "2017", "yes"],
+      ["Harrow & Finch", "2020", "2021", "waits"],
+    ]);
+    expect(lines[2]!.suggestion).toMatch(/^s\d+$/);
+    expect(lines[0]!.suggestion).toBeUndefined();
+  });
+
+  it("shows a project's employer, client, technologies and result", () => {
+    const { look } = orderbase();
+    const tree = look("Print orders");
+    expect(tree.groups.map((g) => [g.kind, g.lines.map((l) => l.name)])).toEqual([
+      ["employers", ["Larkspur Maps"]],
+      ["clients", ["Tansy & Rook"]],
+      ["technologies", ["Fennelscript", "Orderbase"]],
+      ["results", ["Half the turnaround"]],
+    ]);
+    // The years in the head are the project's. The employer's line says none that are not.
+    expect(linesOf(tree, "employers")[0]).toMatchObject({ from: null, to: null, sources: [1] });
+  });
+
+  it("shows a client's projects with where they were, what they used and what came of them", () => {
+    const { look } = orderbase();
+    const tree = look("Tansy & Rook");
+    expect(tree.groups.map((g) => g.kind)).toEqual(["employers", "projects"]);
+    expect(linesOf(tree, "employers").map((l) => l.name)).toEqual(["Larkspur Maps"]);
+    const [project] = linesOf(tree, "projects");
+    expect(project).toMatchObject({ name: "Print orders", ats: ["Larkspur Maps"], from: "2016", to: "2017" });
+    expect(underOf(project!, "technologies").map((l) => l.name)).toEqual(["Fennelscript", "Orderbase"]);
+    expect(underOf(project!, "results").map((l) => l.name)).toEqual(["Half the turnaround"]);
+  });
+
+  it("shows what a certificate says and for what, its own paper first", () => {
+    const { look } = orderbase();
+    const tree = look("Map Guild Certificate");
+    expect(tree.groups.map((g) => [g.kind, g.lines.map((l) => l.name)])).toEqual([["technologies", ["Orderbase"]]]);
+    expect(tree.head.certificate).toEqual({ issuer: "Map Guild", credentialId: "MG-77" });
+    expect(tree.numbered[0]).toMatchObject({ n: 1, passage: "Map Guild Certificate, number MG-77, by Map Guild" });
+  });
+
+  it("gives every other kind its ties by the kind of the other end", () => {
+    const { look, ids } = made(
+      {
+        "Drew two atlases": { kind: "milestone" },
+        "Larkspur Maps": { kind: "employer", from: "2012", to: "2018" },
+        "Press night": { kind: "coursework" },
+        Lettering: { kind: "skill" },
+        "Type school": { kind: "education" },
+      },
+      [["Drew two atlases", "Larkspur Maps", "part_of", "a.txt"], ["Drew two atlases", "Lettering", "evidenced_by"], ["Press night", "Drew two atlases", "related_to"], ["Lettering", "Type school", "learned_in"]],
+    );
+    const tree = look("Drew two atlases");
+    expect(tree.groups.map((g) => [g.kind, g.lines.map((l) => [l.name, l.sameName])])).toEqual([
+      ["employers", [["Larkspur Maps", undefined]]],
+      ["technologies", [["Lettering", undefined]]],
+      ["others", [["Press night", "coursework"]]],
+    ]);
+    expect(linesOf(look("Lettering"), "others").map((l) => [l.name, l.link, l.sameName])).toEqual(
+      [["Drew two atlases", `sosia:fact/${ids["Drew two atlases"]}`, "milestone"], ["Type school", `sosia:fact/${ids["Type school"]}`, "education"]],
+    );
+  });
+
+  it("only counts a held place, and lets no name, date or giver of it out, also not through a talk", () => {
+    const { home, look, ids } = made(
+      {
+        "Gull Atlas": { kind: "employer", from: "2001", to: "2002" },
+        "Secret survey": { kind: "project", from: "1999", to: "2000" },
+        "Quiet client": { kind: "client" },
+        Orderbase: { kind: "skill" },
+        "Map Guild Certificate": { kind: "certification", attributes: { issuer: "Quiet Guild", credentialId: "QG-9" } },
+      },
+      [["Gull Atlas", "Orderbase", "uses_skill", "a.txt"], ["Secret survey", "Gull Atlas", "part_of"], ["Secret survey", "Quiet client", "part_of"], ["Orderbase", "Map Guild Certificate", "evidenced_by", "b.txt"]],
+    );
+    const paper = addDocument(home, { name: "quiet-paper.txt", text: "Secret survey for Quiet client with Orderbase, Quiet Guild QG-9" }, AT);
+    write(home, (db) => {
+      const on = { db, now: NOW };
+      const edge = linkCareerNodes({ fromId: ids["Secret survey"]!, toId: ids["Orderbase"]!, relation: "uses_skill" }, on);
+      const proof = { sourceKind: "document" as const, source: `${paper.link}#line=1`, passage: "Secret survey for Quiet client with Orderbase, Quiet Guild QG-9" };
+      for (const target of [{ edgeId: edge.id }, { nodeId: ids["Secret survey"]! }, { nodeId: ids["Map Guild Certificate"]! }, { nodeId: ids["Quiet client"]! }]) addCareerEvidence(target, proof, on);
+      addCareerEvidence({ nodeId: ids["Map Guild Certificate"]! }, { sourceKind: "document", source: "b.txt", passage: "Map Guild Certificate" }, on);
+      db.prepare("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id IN (?, ?)").run(ids["Secret survey"]!, ids["Quiet client"]!);
+    });
+    addTalks(home, [
+      { title: "Open talk", date: "2024-03-01T09:00:00Z", turns: [[1, "We moved it to Orderbase."]] },
+      { title: "Hush talk", date: "2023-03-01T09:00:00Z", turns: [[1, "Orderbase, but keep it quiet."]], held: true },
+    ]);
+    holdPaper(home, paper.id);
+
+    const tree = look("Orderbase");
+    expect(tree.held).toBe(2);
+    expect(brief(linesOf(tree, "employers"))).toEqual([["Gull Atlas", "2001", "2002", "yes"]]);
+    expect(linesOf(tree, "talks").map((l) => l.name)).toEqual(["Open talk"]);
+    const certificate = look("Map Guild Certificate");
+    expect(certificate.head.certificate).toEqual({ issuer: null, credentialId: null, held: ["issuer", "credentialId"] });
+    for (const page of [tree, certificate, look("Gull Atlas")]) expect(JSON.stringify(page)).not.toMatch(/Secret|Quiet|QG-9|Hush|1999|2023/);
+
+    releasePaper(home, paper.id);
+    expect(linesOf(look("Orderbase"), "employers").flatMap((l) => underOf(l, "projects")).map((l) => l.name)).toEqual(["Secret survey"]);
+    expect(look("Map Guild Certificate").head.certificate).toEqual({ issuer: "Quiet Guild", credentialId: "QG-9" });
+  });
+
+  it("does not show a place the owner said no to, nor its waiting tie again", () => {
+    const { home, look, edges } = orderbase();
+    write(home, (db) => {
+      db.prepare("DELETE FROM career_evidence WHERE target = ?").run(`edge:${edges[0]!}`);
+      addCareerEvidence({ edgeId: edges[0]! }, { sourceKind: "document", source: "b.txt", passage: "Never used Orderbase there", stance: "denies" }, { db, now: NOW });
+      putTie(db, "note.txt", { kind: "skill", name: "Orderbase", to: { kind: "employer", name: "Corrigan & Vale Print" } });
+    });
+    const tree = look("Orderbase");
+    expect(linesOf(tree, "employers").map((l) => l.name)).toEqual(["Larkspur Maps"]);
+    expect(tree.held).toBe(0);
+  });
+
+  it("says that a role's years are not shown where a held second employer keeps them back, for the technology used there too", () => {
+    const { home, look, ids } = made(
+      {
+        "Larkspur Maps": { kind: "employer" },
+        "Quiet Atlas": { kind: "employer" },
+        "Map developer": { kind: "role", attributes: { start: "May 2012", end: "June 2018" } },
+        "Map keeper": { kind: "role" },
+        Orderbase: { kind: "skill" },
+        Fennelscript: { kind: "skill" },
+      },
+      [["Map developer", "Larkspur Maps", "role_at"], ["Map developer", "Orderbase", "uses_skill"], ["Map keeper", "Larkspur Maps", "role_at"], ["Map keeper", "Fennelscript", "uses_skill"]],
+    );
+    expect(look("Map developer").fact).toMatchObject({ from: "2012-05", to: "2018-06" });
+    const paper = addDocument(home, { name: "quiet.txt", text: "Map developer at Quiet Atlas" }, AT);
+    write(home, (db) => {
+      const on = { db, now: NOW };
+      linkCareerNodes({ fromId: ids["Map developer"]!, toId: ids["Quiet Atlas"]!, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      addCareerEvidence({ nodeId: ids["Quiet Atlas"]! }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Map developer at Quiet Atlas" }, on);
+      db.prepare("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id = ?").run(ids["Quiet Atlas"]!);
+    });
+    // Two employers that are both shown: nothing on file says of which the years are.
+    expect(look("Map developer")).toMatchObject({ fact: { from: null, to: null }, head: { presence: { start: "none", end: "none" } } });
+    holdPaper(home, paper.id);
+    for (const name of ["Map developer", "Orderbase", "Larkspur Maps"]) {
+      const page = look(name);
+      expect([name, page.head.presence.start, page.head.presence.end]).toEqual([name, "not_shown", "not_shown"]);
+      expect(JSON.stringify(page)).not.toMatch(/Quiet/);
+    }
+    // A role that has no date at all has none to hold back.
+    for (const name of ["Map keeper", "Fennelscript"]) expect(look(name).head.presence.start).toBe("none");
+  });
+
+  it("names the talks that name a technology, newest first, 50 at most, and counts the held ones", () => {
+    const { home, look, ids } = orderbase();
+    const talks = Array.from({ length: 13 }, (_, i) => ({
+      title: `Talk ${i + 1}`,
+      date: `2024-01-${String(i + 1).padStart(2, "0")}T09:00:00Z`,
+      turns: [[0, "Do you know Orderbase?"], [1, i % 2 ? "Yes, orderbase." : "I used Orderbase, Orderbase!"]] as Array<[0 | 1, string]>,
+      held: i < 2,
+    }));
+    const made = addTalks(home, [
+      ...talks,
+      { title: "Only a guest said it", date: "2024-02-01T09:00:00Z", turns: [[0, "Orderbase is fine."], [1, "Is it?"]] },
+      { title: "Another word", date: "2024-02-02T09:00:00Z", turns: [[1, "We kept an Orderbaseline."]] },
+    ]);
+    const tree = look("Orderbase");
+    const listed = linesOf(tree, "talks");
+    expect(listed).toHaveLength(11);
+    expect(listed[0]).toEqual({ name: "Talk 13", link: `sosia:recording/${made[12]}#turn=2`, state: "waits", takenIn: false, from: "2024-01-13", to: null, sources: [] });
+    expect(tree.held).toBe(2);
+    expect(tree.groups.at(-1)!.kind).toBe("talks");
+    // Talking about it is not using it.
+    expect(linesOf(tree, "employers")).toHaveLength(2);
+    // Talks are about a technology only: the page of a project has none.
+    expect(linesOf(look("Print orders"), "talks")).toEqual([]);
+
+    addTalks(home, Array.from({ length: 45 }, (_, i) => ({ title: `More ${i}`, date: "2025-05-05T09:00:00Z", turns: [[1, "Orderbase"]] as Array<[0 | 1, string]> })));
+    expect(linesOf(look("Orderbase"), "talks")).toHaveLength(50);
+    const all = readTwin(home, (db) => talksNaming(db, { id: ids["Orderbase"]!, name: "Orderbase" }, sourceHolds(db)));
+    expect([all.shown.length, all.held]).toEqual([56, 2]);
+  });
+
+  it("answers for a technology within 0.5 s CPU time with 400 places, 30,000 waiting suggestions and 40,000 turns", () => {
+    const home = freshTwin("perf-other");
+    const id = write(home, (db) => {
+      const on = { db, now: NOW };
+      const skill = upsertCareerNode({ kind: "skill", name: "Orderbase", confirmationState: "owner_confirmed" }, on).id;
+      for (let e = 0; e < 20; e += 1) {
+        const employer = upsertCareerNode({ kind: "employer", name: `Firm ${e}`, validFrom: String(1990 + e), validTo: String(1991 + e), confirmationState: "owner_confirmed" }, on).id;
+        for (let p = 0; p < 20; p += 1) {
+          const project = upsertCareerNode({ kind: "project", name: `Work ${e}-${p}`, validFrom: String(1990 + e), confirmationState: "owner_confirmed" }, on).id;
+          linkCareerNodes({ fromId: project, toId: employer, relation: "part_of", confirmationState: "owner_confirmed" }, on);
+          linkCareerNodes({ fromId: project, toId: skill, relation: "uses_skill", confirmationState: "owner_confirmed" }, on);
+        }
+      }
+      const insert = db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, '[]', ?, ?)");
+      for (let i = 0; i < 30_000; i += 1) {
+        const what = i % 3 === 0
+          ? { do: "tie", kind: "skill", name: `Other ${i % 500}`, to: { kind: "employer", name: `Firm ${i % 20}` } }
+          : { do: "fact", kind: "role", name: `Role ${i % 100}`, employer: `Firm ${i % 200}`, from: "2018", to: "2020" };
+        insert.run("paper.txt", JSON.stringify(what), `Line ${i}`, `perf-${i}`, NOW);
+      }
+      return skill;
+    });
+    addTalks(home, Array.from({ length: 200 }, (_, t) => ({
+      title: `Talk ${t}`,
+      date: "2024-01-01T09:00:00Z",
+      turns: Array.from({ length: 200 }, (_, i) => [1, i === 150 ? "So Orderbase it was." : `Turn ${i}: we spoke about the week, the plan, and who would bring the maps along to the next one.`] as [1, string]),
+    })));
+    const db = openTwin(home);
+    try {
+      expect(linesOf(opened(db, id)!, "employers")).toHaveLength(20);
+      let best = Infinity;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const before = process.threadCpuUsage();
+        opened(db, id);
+        const used = process.threadCpuUsage(before);
+        best = Math.min(best, (used.user + used.system) / 1000);
+      }
+      console.log(`rt-81 perf: a technology's page took ${best.toFixed(1)} ms CPU`);
+      expect(best).toBeLessThan(500);
     } finally {
       db.close();
     }
