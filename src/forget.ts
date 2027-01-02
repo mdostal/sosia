@@ -129,6 +129,11 @@ function withChoices<T>(home: string, work: (choices: DatabaseSync) => T): T | u
   try { return work(choices); } finally { choices.close(); }
 }
 
+function clearFree(file: string): void {
+  const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+  try { db.exec("VACUUM"); } finally { db.close(); }
+}
+
 /** Scrubs one twin-shaped file on disk. The links it took out, or null when it held nothing of the source. */
 function scrubTwinFile(file: string, prints: ReadonlySet<string>, { preplanned, said }: { preplanned?: Plan | undefined; said?: SaidToo | undefined } = {}): { links: string[]; plan: Plan } | null {
   const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
@@ -705,7 +710,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       const asked = survey(home, link);
       // Before anything is changed or noted: a recording that is being worked on is refused.
       assertSoundIdle(home, new Set(asked.work.prints));
-      const before = unfinished(home).filter((one) => !sameSource(one, asked));
+      const stopped = unfinished(home), before = stopped.filter((one) => !sameSource(one, asked));
       // The lessons of automatic acceptance (rt-86) name lines by id. They go first and are written anew at the end.
       const lessons = fs.existsSync(path.join(home, LESSONS_FILE));
       const all = [...before, asked], ends = (): void => keepUnfinished(home, all);
@@ -719,6 +724,8 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         }
         dropSkillMarks(home);
         for (const file of snapshotsIn(home)) for (const one of all) scrubTwinFile(file, one.work.prints, { said: one.work.said });
+        // The one that stopped can have taken its rows out and not cleared the free space, where an undone pass leaves words too.
+        if (stopped.length) for (const file of [twinDbPath(home), ...snapshotsIn(home)]) clearFree(file);
         const done = new Set<string>();
         // One can be made while this runs.
         for (let left = backupsIn(home); left.length; left = backupsIn(home).filter((file) => !done.has(file))) for (const file of left) {

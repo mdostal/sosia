@@ -301,7 +301,12 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       const coarser = [...fact.writers.flatMap((one) => one.left), ...waitingFor(fact)].flatMap((says) => text(says[FIELD[cell]]) ?? []).filter((said) => value.startsWith(said)).sort((a, b) => b.length - a.length)[0];
       return coarser === undefined ? null : { row: null, value: coarser };
     };
-    return { why, instead, marked: (cell: Cell, value: string): boolean => { const said = why(cell, value, Infinity); return !said.goes && said.marked === true; } };
+    /** Whether the owner or a source that stays says it. */
+    const given = (cell: Cell, value: string): boolean => {
+      const says = (one: Says): boolean => { const said = text(one[FIELD[cell]]); return said !== null && gives(cell, said, value); };
+      return fact.writers.some((one) => one.left.some(says) || (one.typed !== null && says(one.typed))) || waitingFor(fact).some(says) || (cell === ".suggestionEmployer" && standsAt(fact, value));
+    };
+    return { why, instead, given, marked: (cell: Cell, value: string): boolean => { const said = why(cell, value, Infinity); return !said.goes && said.marked === true; } };
   };
 
   const inOrder = new Set<number>(), after = (id: number, seen: ReadonlySet<number> = new Set()): void => { if (!ids.has(id) || seen.has(id)) return; for (const one of restsOn(id)) after(one, new Set([...seen, id])); inOrder.add(id); };
@@ -366,7 +371,8 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
           const parts = inKey(key);
           if (!parts) return false;
           const { name, employer, start } = parts;
-          const next = (cell: Cell, value: string | null): string | null => (value === null || !ask.why(cell, value, seq).goes || (text(kept.get(`${id}:${cell}`)) === value && own.get(`${id}:${cell}`) === value) ? value : at(row, cell));
+          // An answer that is taken back leaves its year here and nowhere else: then it stays only while somebody gives it.
+          const next = (cell: Cell, value: string | null): string | null => (value === null || ((gives(cell, at(row, cell) ?? "", value) || ask.given(cell, value)) && !ask.why(cell, value, seq).goes || (text(kept.get(`${id}:${cell}`)) === value && own.get(`${id}:${cell}`) === value)) ? value : at(row, cell));
           const nextEmployer = next(".suggestionEmployer", employer), nextStart = next("valid_from", start);
           if (nextEmployer === employer && nextStart === start) return false;
           const scope = { do: "fact", kind: row.kind, name: String(row.name), ...(nextEmployer ? { employer: nextEmployer } : {}), ...(nextStart ? { from: nextStart } : {}) } as Change;
