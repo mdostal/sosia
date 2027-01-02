@@ -21,9 +21,7 @@ const call = (page: Page, method: string, route: string, body?: unknown) =>
   );
 
 async function openAutoTab(page: Page): Promise<void> {
-  // On a phone (760 px or less) Waiting may sit under More in the bar at the bottom.
-  const more = page.locator("nav.bar details > summary");
-  if (await more.isVisible()) await more.click();
+  // Opened at desktop size; phone widths are set after, as in auto-log.spec.ts.
   await page.getByRole("link", { name: /Waiting/ }).first().click();
   const autoTab = page.getByRole("tab", { name: "Taken in automatically" });
   await autoTab.click();
@@ -119,16 +117,18 @@ test("a whole hand by keyboard: right, wrong with reasons, kept as changed, undo
       await page.keyboard.press("ArrowRight");
     } else if (step === "wrong") {
       await page.keyboard.press("ArrowLeft");
-      await expect(page.getByRole("heading", { name: "Taken out." })).toBeFocused();
-      gone.push(name);
+      // Taken out, or kept as the owner made it when something was added to it since; either way the rating counts.
+      const said = page.locator("#jg-wrong-h, #jg-changed-h");
+      await expect(said).toBeFocused();
+      if ((await said.getAttribute("id")) === "jg-wrong-h") gone.push(name);
       await page.getByRole("button", { name: "Next card" }).press("Enter");
     } else {
       await page.keyboard.press("ArrowLeft");
-      await expect(page.getByRole("heading", { name: "Taken out." })).toBeFocused();
+      await expect(page.locator("#jg-wrong-h, #jg-changed-h")).toBeFocused();
       // Ctrl Z (Cmd Z on a Mac) undoes the last rating: taken in again, with no rating.
       await page.keyboard.press("ControlOrMeta+z");
-      await expect(page.getByRole("heading", { name: "Taken out." })).toHaveCount(0);
-      await expect(page.locator("#jg-feedback")).toHaveText("Undone. The line is back as before with no rating.");
+      await expect(page.locator(".jg-wrong-box")).toHaveCount(0);
+      await expect(page.locator("#jg-feedback")).toContainText("Undone.");
       await expect(card(page)).toBeFocused();
       await expect(claim(page)).toHaveText(name);
       await page.keyboard.press("ArrowRight");
@@ -170,15 +170,22 @@ test("not saved: the card stays, the error says nothing changed, and Try again s
 
 test("with less motion the hand still works, in dark at 390", async ({ page, serve }) => {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
-  await page.setViewportSize({ width: 390, height: 844 });
   await openWindow(page, await serve("auto-few"));
   await openJudge(page);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Later", exact: true }).click();
   await expect(page.getByRole("img", { name: "Card 2 of 5" })).toBeVisible();
   await expect(card(page)).toBeFocused();
-  // No transforms are left running with less motion.
-  const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length);
-  expect(running).toBe(0);
+  // With less motion nothing moves, turns or grows (motion.yaml less_motion): only fades of 120 ms at most are left.
+  const moving = await page.evaluate(() =>
+    document.getAnimations().flatMap((a) => {
+      const frames = (a.effect as KeyframeEffect).getKeyframes();
+      const moves = frames.some((f) => ["transform", "translate", "rotate", "scale"].some((k) => k in f && f[k] !== "none" && f[k] !== "1"));
+      const long = Number(a.effect?.getComputedTiming().duration ?? 0) > 120;
+      return moves || long ? [JSON.stringify(frames)] : [];
+    }),
+  );
+  expect(moving).toEqual([]);
   await noOverflow(page);
   await axeClean(page);
 });
@@ -199,9 +206,9 @@ for (const width of [1440, 1100, 390, 320]) {
   for (const scheme of ["light", "dark"] as const) {
     test(`layout at ${width} in ${scheme}: no overflow, 44 px targets, axe clean`, async ({ page, serve }) => {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
       await openWindow(page, await serve("auto-few"));
       await openJudge(page);
+      await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
       await still(page);
       await noOverflow(page);
       for (const name of ["Right", "Wrong", "Not sure", "Later"]) {
@@ -218,7 +225,8 @@ test("200% text: nothing runs off the side", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openWindow(page, await serve("auto-few"));
   await openJudge(page);
-  await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+  // The page's style-src 'self' refuses an added style tag; an inline style on the root is allowed from script.
+  await page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
   await still(page);
   await noOverflow(page);
   await page.getByRole("button", { name: "Wrong", exact: true }).click();

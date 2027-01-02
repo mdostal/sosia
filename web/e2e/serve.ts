@@ -553,7 +553,7 @@ if (scenario === "auto-few" || scenario === "auto-mirror" || scenario === "auto-
     // One line undone leaves 4 open: too few for a hand (rt-86).
     const jdb = new DatabaseSync(twinDbPath(home));
     const spar = jdb
-      .prepare("SELECT a.id FROM auto_accepts a JOIN career_nodes n ON a.target = ('sosia:fact/' || n.id) WHERE n.name = 'Spar lamination'")
+      .prepare("SELECT a.id FROM auto_accepts a JOIN career_nodes n ON a.target = ('node:' || n.id) WHERE n.name = 'Spar lamination'")
       .get() as { id: number } | undefined;
     jdb.close();
     if (spar) await undoAuto(home, { line: spar.id });
