@@ -163,7 +163,8 @@ const QUERIES = {
     only: z.string().max(100).transform((v) => v.split(",")).pipe(z.array(z.enum(["not-yet", "taken-in", "one-source"])).min(1)).optional(),
     waiting: flag,
     text: z.string().max(200).optional(),
-    after: cursor,
+    // By id; with order=name, the last id and name together.
+    after: z.string().regex(/^\d+(~[A-Za-z0-9_-]*)?$/).optional(),
     limit,
   }),
   evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),

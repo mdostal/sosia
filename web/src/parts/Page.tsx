@@ -75,12 +75,17 @@ export interface OpenedLine {
   sources: number[];
   conflict?: Question;
   under?: OpenedGroup[];
+  /** Tied to more than one of the role's employers: all of them, by name. */
+  ats?: string[];
+  /** Another line in the same list has this name. */
+  sameName?: string;
 }
 
 export interface OpenedGroup {
   kind: GroupKind;
   /** On a role's page: tied to this employer and to no role. */
   at?: string;
+  atId?: number;
   lines: OpenedLine[];
 }
 
@@ -126,6 +131,8 @@ export interface PageLine {
   suggestion?: string;
   dates?: string | null;
   note?: string | null;
+  /** Quiet words that tell this line apart: its kind, or the employers it belongs to. */
+  aside?: string;
   /** How-sure state rendered on opened-page lines. */
   sureState?: SureState | null;
   /** What the mark is about, where that is not the line itself. */
@@ -158,6 +165,7 @@ export interface PageGroup {
   kind?: GroupKind;
   /** These are tied to this employer and to no role: one part of the page, under one heading. */
   at?: string;
+  atId?: number;
   label: string;
   lines: PageLine[];
 }
@@ -1027,6 +1035,7 @@ export function Page({
         link: line.link,
         suggestion: line.suggestion,
         dates: formatDates(line.from, line.to, LASTING.has(kind)),
+        ...(line.sameName || line.ats ? { aside: [line.sameName, line.ats && `At ${line.ats.join(" and ")}`].filter(Boolean).join(" · ") } : {}),
         sureState,
         ...(sureState === "waiting" && keyPrefix === "projects" && (opened.fact.kind === "role" || opened.fact.kind === "employer")
           ? { markSays: tieWords(effectiveCanAnswer) }
@@ -1040,9 +1049,9 @@ export function Page({
     const grps: PageGroup[] = opened.groups
       .filter((g) => g.lines.length > 0)
       .map((g) => ({
-        id: g.at === undefined ? g.kind : `at-${g.kind}-${g.at}`,
+        id: g.at === undefined ? g.kind : `at-${g.kind}-${g.atId}`,
         kind: g.kind,
-        ...(g.at === undefined ? {} : { at: g.at }),
+        ...(g.at === undefined ? {} : { at: g.at, atId: g.atId }),
         label: g.at === undefined ? groupHeading(opened.fact.kind, g.kind) : (ELSEWHERE_HEADINGS[g.kind] ?? groupHeading(opened.fact.kind, g.kind)),
         lines: g.lines.map((line, idx) => convertLine(line, g.kind, idx, g.kind)),
       }));
@@ -1416,6 +1425,7 @@ export function Page({
                 {line.name}
               </span>
             )}
+            {line.aside && <span className="pg-note"> {line.aside}</span>}
             {line.dates && <span className="pg-dates"> {line.dates}</span>}
             {openedNote && <span className="pg-note"> {openedNote}</span>}
             <span className="pg-line-end">
@@ -1799,7 +1809,8 @@ export function Page({
               className="lk mo-press"
               onClick={() => jumpToSection(`${uid}-sec-${g.id}`)}
             >
-              {g.label} ({g.lines.length})
+              {g.label}
+              {g.at === undefined ? "" : ` at ${g.at}`} ({g.lines.length})
             </button>
           ))}
           {sources.length > 0 && (
@@ -1849,13 +1860,13 @@ export function Page({
                     {renderGroupLines(g)}
                   </section>
                 ))}
-              {[...new Set(groups.flatMap((g) => (g.at === undefined ? [] : [g.at])))].map((at, n) => (
-                <section key={at} className="pg-sec" aria-labelledby={`${uid}-at-${n}`}>
+              {[...new Map(groups.flatMap((g) => (g.at === undefined ? [] : [[g.atId, g.at] as const])))].map(([atId, at], n) => (
+                <section key={atId} className="pg-sec" aria-labelledby={`${uid}-at-${n}`}>
                   <SectionHeading id={`${uid}-at-${n}`} className="pg-sec-h">
                     At {at}, role not named
                   </SectionHeading>
                   {groups
-                    .filter((g) => g.at === at)
+                    .filter((g) => g.at !== undefined && g.atId === atId)
                     .map((g) => (
                       <div key={g.id} id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sub-group">
                         <span className="pg-sub-k">

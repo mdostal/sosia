@@ -31,6 +31,10 @@ export interface OpenedLine {
   sources: number[];
   conflict?: Question;
   under?: OpenedGroup[];
+  /** Tied to more than one of the role's employers: all of them, by name. */
+  ats?: string[];
+  /** Another line in the same list has this name. */
+  sameName?: string;
 }
 
 export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks";
@@ -39,6 +43,7 @@ export interface OpenedGroup {
   kind: GroupKind;
   /** On a role's page: tied to this employer and to no role. */
   at?: string;
+  atId?: number;
   lines: OpenedLine[];
 }
 

@@ -114,7 +114,13 @@ function TechList({ fact }: { fact: FactRow }) {
   if (!list || list.names.length === 0) return <>Not on file</>;
   return (
     <>
-      {list.names.join(", ")}
+      {list.names.map((name, i) => (
+        <Fragment key={i}>
+          {i > 0 && ", "}
+          {name}
+          {list.kinds?.[i] && <span className="soft"> ({list.kinds[i]})</span>}
+        </Fragment>
+      ))}
       {list.more > 0 && <span aria-hidden="true"> +{list.more}</span>}
       <span className="visually-hidden">, {counted(fact.technologies ?? 0, "technology", "technologies")}</span>
     </>
@@ -1020,6 +1026,12 @@ function CareerTab({
     else blockBtnRefs.current.delete(link);
   };
 
+  /** On the Technologies tab, two rows of one name are told apart by their kind, in quiet words. */
+  const kindWords = (fact: FactRow) =>
+    tab === "technologies" && items.some((other) => other.link !== fact.link && other.name === fact.name) ? (
+      <span className="soft"> ({fact.kind})</span>
+    ) : null;
+
   const renderRowCells = (fact: FactRow) => {
     const isOpen = rootOpen?.link === fact.link;
     if (tab === "jobs") {
@@ -1089,7 +1101,7 @@ function CareerTab({
             aria-expanded={isOpen}
             onClick={(e) => openRow(fact, e.currentTarget)}
           >
-            <span className="rec-row-name">{fact.name}</span>
+            <span className="rec-row-name">{fact.name}{kindWords(fact)}</span>
           </button>
         </th>
         <td data-label="Years used">{formatTechYears(fact)}</td>
@@ -1113,7 +1125,7 @@ function CareerTab({
             aria-expanded={isOpen}
             onClick={(e) => openRow(fact, e.currentTarget)}
           >
-            <span className="rec-row-name">{main}</span>
+            <span className="rec-row-name">{main}{kindWords(fact)}</span>
             {sub && <span className="rec-row-sub">{sub}</span>}
           </button>
         </div>
@@ -1236,7 +1248,7 @@ function CareerTab({
                               aria-current={active ? "true" : undefined}
                               onClick={(e) => openRow(fact, e.currentTarget)}
                             >
-                              <span className="rec-list-name">{main}</span>
+                              <span className="rec-list-name">{main}{kindWords(fact)}</span>
                               <span className="rec-list-sub">{subText}</span>
                               <span className="rec-list-meta">
                                 <span>

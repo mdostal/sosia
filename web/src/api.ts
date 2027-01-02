@@ -226,7 +226,7 @@ export interface FactRow {
   /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
   where?: { names: string[]; more: number };
   /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
-  technologyList?: { names: string[]; more: number };
+  technologyList?: { names: string[]; more: number; kinds?: Array<string | null> };
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */

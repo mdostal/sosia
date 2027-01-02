@@ -8,7 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
-import { careerNodeKey, computeFreshness, datesOfRow, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
+import { careerNodeKey, type CareerEdgeRelation, computeFreshness, datesOfRow, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
 import { evidenceHolds, evidenceSetAside, originOf, type EvidenceHolds, type Origin } from "./held.ts";
 import { getMeta, WAITING_NOT_TIED } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
@@ -16,6 +16,7 @@ import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, sai
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
 import { careerStateSnapshot, edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
+import { roleWorkIn } from "./role-work.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
 export interface Page<T> {
@@ -34,6 +35,14 @@ function afterOf(after: string | undefined): number {
   if (after === undefined) return 0;
   if (!/^\d+$/.test(after)) throw new Error(`Not a cursor from this list: ${after}`);
   return Number(after);
+}
+/** A page by name goes on after the last row's name and id, which the cursor carries itself. */
+const nameCursor = (id: number, name: string): string => `${id}~${Buffer.from(name, "utf8").toString("base64url")}`;
+function nameCursorOf(after: string | undefined): { id: number; name: string } | undefined {
+  if (after === undefined) return undefined;
+  const parts = /^(\d+)~([A-Za-z0-9_-]*)$/.exec(after);
+  if (!parts) throw new Error(`Not a cursor from this list: ${after}`);
+  return { id: Number(parts[1]), name: Buffer.from(parts[2]!, "base64url").toString("utf8") };
 }
 function page<T>(rows: T[], limit: number, idOf: (row: T) => number): Page<T> {
   const items = rows.slice(0, limit);
@@ -113,7 +122,7 @@ export interface FactRow {
   /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
   where?: { names: string[]; more: number };
   /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
-  technologyList?: { names: string[]; more: number };
+  technologyList?: { names: string[]; more: number; kinds?: Array<CareerNodeKind | null> };
 }
 
 const EMPLOYER_STATE_RANK: Record<PieceState, number> = { yes: 4, gigradar: 3, taken_in: 2, waits: 1, denied: 0, held: 0 };
@@ -370,7 +379,9 @@ export function listFacts(
   } = {},
 ): Page<FactRow> {
   const limit = limitOf(opts.limit);
-  const after = afterOf(opts.after);
+  const byName = opts.order === "name";
+  const cursor = byName ? nameCursorOf(opts.after) : undefined;
+  const after = byName ? 0 : afterOf(opts.after);
   const onlyList: FactOnly[] = opts.only === undefined ? [] : [...new Set([opts.only].flat())];
   const wantNotYet = onlyList.includes("not-yet");
   const wantTakenIn = onlyList.includes("taken-in");
@@ -405,8 +416,8 @@ export function listFacts(
   };
 
   // Build visible adjacency once when needed for jobs/projects/technologies or group=jobs.
-  const visibleOut = new Map<number, Array<{ to: number; relation: string }>>();
-  const visibleIn = new Map<number, Array<{ from: number; relation: string }>>();
+  const visibleOut = new Map<number, Array<{ to: number; relation: CareerEdgeRelation }>>();
+  const visibleIn = new Map<number, Array<{ from: number; relation: CareerEdgeRelation }>>();
   const employersWithRole = new Set<number>();
   for (let i = 0; i < snap.edges.length; i += 1) {
     const edge = snap.edges[i]!;
@@ -415,18 +426,17 @@ export function listFacts(
     if (!isVisibleNode(edge.a) || !isVisibleNode(edge.b)) continue;
     let outList = visibleOut.get(edge.a);
     if (!outList) { outList = []; visibleOut.set(edge.a, outList); }
-    outList.push({ to: edge.b, relation: edge.relation });
+    outList.push({ to: edge.b, relation: edge.relation as CareerEdgeRelation });
     let inList = visibleIn.get(edge.b);
     if (!inList) { inList = []; visibleIn.set(edge.b, inList); }
-    inList.push({ from: edge.a, relation: edge.relation });
+    inList.push({ from: edge.a, relation: edge.relation as CareerEdgeRelation });
     if (edge.relation === "role_at" && lightById.get(edge.a)?.kind === "role" && lightById.get(edge.b)?.kind === "employer") {
       employersWithRole.add(edge.b);
     }
   }
 
-  const byName = opts.order === "name";
   const where = ["n.id > ?"];
-  const args: Array<string | number> = [byName ? 0 : after];
+  const args: Array<string | number> = [after];
   const kinds = opts.kind === undefined ? [] : [opts.kind].flat();
   if (opts.group === "jobs") {
     where.push("n.invalidated_at IS NULL");
@@ -476,12 +486,11 @@ export function listFacts(
     invalidated_at: string | null;
     last_practiced_at: string | null;
   };
-  /** Every match in name order, starting after the row the cursor names. */
+  /** Every match in name order, starting after the name and id the cursor carries: that row may be gone or renamed by now. */
   const namedRows = (): RawFact[] => {
     const collator = new Intl.Collator("en");
     const compare = (a: { id: number; name: string }, b: { id: number; name: string }) => collator.compare(a.name, b.name) || a.id - b.id;
     const all = (db.prepare(sql).all(...args) as RawFact[]).sort(compare);
-    const cursor = after > 0 ? (db.prepare("SELECT id, name FROM career_nodes WHERE id = ?").get(after) as { id: number; name: string } | undefined) : undefined;
     return cursor ? all.filter((row) => compare(row, cursor) > 0) : all;
   };
   const needsPostFilter = opts.group === "jobs" || wantNotYet || wantOneSource || kinds.length > 0 || opts.only !== undefined;
@@ -559,6 +568,14 @@ export function listFacts(
       if (src?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) into.add(e.from);
     }
   };
+  const roleWork = roleWorkIn({
+    ties: (ids) =>
+      ids.flatMap((id) => [
+        ...(visibleOut.get(id) ?? []).map((e) => ({ from: id, to: e.to, relation: e.relation })),
+        ...(visibleIn.get(id) ?? []).map((e) => ({ from: e.from, to: id, relation: e.relation })),
+      ]),
+    kind: (id) => lightById.get(id)?.kind,
+  });
   // Count how many distinct visible work pieces use each referenced technology, cached once per listFacts call.
   const techUsageCache = new Map<number, number>();
   const techUseCount = (techId: number): number => {
@@ -574,12 +591,15 @@ export function listFacts(
     techUsageCache.set(techId, work.size);
     return work.size;
   };
-  const summarizeTechs = (techIds: Set<number>): { names: string[]; more: number } => {
+  const summarizeTechs = (techIds: Set<number>): NonNullable<FactRow["technologyList"]> => {
     if (techIds.size === 0) return { names: [], more: 0 };
     const ordered = [...techIds]
       .map((tid) => ({ id: tid, name: lightById.get(tid)!.name, uses: techUseCount(tid) }))
       .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name, "en") || a.id - b.id);
-    return { names: ordered.slice(0, 3).map((t) => t.name), more: Math.max(0, ordered.length - 3) };
+    const shown = ordered.slice(0, 3);
+    // Two of one name in this list are told apart by their kind.
+    const kinds = shown.map((t) => (ordered.some((o) => o.id !== t.id && o.name === t.name) ? lightById.get(t.id)!.kind : null));
+    return { names: shown.map((t) => t.name), more: Math.max(0, ordered.length - 3), ...(kinds.some(Boolean) ? { kinds } : {}) };
   };
   const employersOfVisibleNode = (nodeId: number): LightNode[] => {
     const out: LightNode[] = [];
@@ -615,26 +635,24 @@ export function listFacts(
     let technologies: number | undefined;
     let forWhom: string[] | undefined;
     let whereField: { names: string[]; more: number } | undefined;
-    let technologyList: { names: string[]; more: number } | undefined;
+    let technologyList: FactRow["technologyList"];
     let useSpans: Array<{ from: string; to: string | null }> | undefined;
 
     if (row.kind === "role" || row.kind === "employer") {
-      const projIds = new Set<number>();
-      const clientIds = new Set<number>();
-      const techIds = new Set<number>();
-      projectsOfNode(id, projIds);
-      clientsOfNode(id, clientIds);
-      techsOfNode(id, techIds);
+      let projIds = new Set<number>();
+      let clientIds = new Set<number>();
+      let techIds = new Set<number>();
       if (row.kind === "role") {
-        for (const emp of employersOfVisibleNode(id)) {
-          projectsOfNode(emp.id, projIds);
-          clientsOfNode(emp.id, clientIds);
-          techsOfNode(emp.id, techIds);
+        // The same placement the opened page uses (src/role-work.ts), so the counts are its lines.
+        ({ projects: projIds, clients: clientIds, technologies: techIds } = roleWork(id).all);
+      } else {
+        projectsOfNode(id, projIds);
+        clientsOfNode(id, clientIds);
+        techsOfNode(id, techIds);
+        for (const pid of projIds) {
+          clientsOfNode(pid, clientIds);
+          techsOfNode(pid, techIds);
         }
-      }
-      for (const pid of projIds) {
-        clientsOfNode(pid, clientIds);
-        techsOfNode(pid, techIds);
       }
       projects = projIds.size;
       clients = clientIds.size;
@@ -741,7 +759,7 @@ export function listFacts(
   });
   return {
     items: facts,
-    next: picked.length > limit ? String(pageIds[pageIds.length - 1]!) : null,
+    next: picked.length > limit ? (byName ? nameCursor(pageIds[pageIds.length - 1]!, pageSlice[pageSlice.length - 1]!.name) : String(pageIds[pageIds.length - 1]!)) : null,
   };
 }
 

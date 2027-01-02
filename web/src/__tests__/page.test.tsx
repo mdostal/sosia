@@ -1037,8 +1037,8 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
       <Page
         opened={job([
           { kind: "technologies", lines: [line(21, "Warping")] },
-          { kind: "projects", at: "Loomworks", lines: [line(22, "Shuttle", { state: "waits" })] },
-          { kind: "technologies", at: "Loomworks", lines: [line(23, "Dye kit")] },
+          { kind: "projects", at: "Loomworks", atId: 7, lines: [line(22, "Shuttle", { state: "waits" })] },
+          { kind: "technologies", at: "Loomworks", atId: 7, lines: [line(23, "Dye kit")] },
         ])}
         state="ready"
         canAnswer
@@ -1051,5 +1051,25 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
     expect(within(part).getByText("Dye kit")).toBeTruthy();
     expect(within(part).queryByText("Warping")).toBeNull();
     expect(within(part).getByRole("img", { name: "that it belongs to this job waits for your yes" })).toBeTruthy();
+  });
+
+  it("gives two employers of one name a heading each, says both on a shared line, and the kind of two of one name", () => {
+    render(
+      <Page
+        opened={job([
+          { kind: "technologies", lines: [line(31, "Queues", { sameName: "skill" }), line(32, "Queues", { sameName: "concept" })] },
+          { kind: "technologies", at: "Harbor", atId: 1, lines: [line(33, "Kit", { ats: ["Harbor", "Harbor"] })] },
+          { kind: "technologies", at: "Harbor", atId: 2, lines: [line(34, "Rope")] },
+        ])}
+        state="ready"
+      />,
+    );
+    const parts = screen.getAllByRole("region", { name: "At Harbor, role not named" });
+    expect(parts).toHaveLength(2);
+    expect(within(parts[0]!).getByText("At Harbor and Harbor")).toBeTruthy();
+    expect(within(parts[0]!).queryByText("Rope")).toBeNull();
+    expect(within(parts[1]!).getByText("Rope")).toBeTruthy();
+    expect(screen.getByText("concept")).toBeTruthy();
+    expect(screen.getByText("skill")).toBeTruthy();
   });
 });

@@ -834,7 +834,7 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
         (db, ids) => {
           const first = listFacts(db, { group: "jobs" }).items.find((r) => r.link === `sosia:fact/${ids.first}`)!;
           expect(first.technologies).toBe(3);
-          expect(first.technologyList).toEqual({ names: ["Queues", "Queues", "Rust"], more: 0 });
+          expect(first.technologyList).toEqual({ names: ["Queues", "Queues", "Rust"], more: 0, kinds: ["skill", "concept", null] });
           const techs = listFacts(db, { kind: "skill" }).items;
           expect(techs.find((r) => r.link === `sosia:fact/${ids.skill}`)!.where).toEqual({ names: ["Harbor", "Harbor"], more: 0 });
           const project = listFacts(db, { kind: "project" }).items.find((r) => r.link === `sosia:fact/${ids.proj}`)!;

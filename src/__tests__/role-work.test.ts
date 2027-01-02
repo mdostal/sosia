@@ -1,0 +1,308 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { addCareerEvidence, invalidateCareerEdge, linkCareerNodes, upsertCareerNode } from "../graph/store.ts";
+import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
+import { opened, type Opened, type OpenedLine } from "../opened.ts";
+import { listFacts, type FactRow } from "../owner.ts";
+import { holdPaper } from "../paper-hold.ts";
+import { addDocument } from "../record.ts";
+
+let dir: string;
+beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-role-work-"));
+});
+afterAll(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+type Kind = Parameters<typeof upsertCareerNode>[0]["kind"];
+type Relation = "role_at" | "part_of" | "uses_skill" | "client_of";
+const yes = { confirmationState: "owner_confirmed" as const };
+
+function twin(name: string): { home: string; db: DatabaseSync } {
+  const home = path.join(dir, name);
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
+  setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+  return { home, db };
+}
+
+let serial = 0;
+const node = (db: DatabaseSync, kind: Kind, name: string) => upsertCareerNode({ kind, name, identityKey: `k${++serial}`, ...yes }, { db }).id;
+const tie = (db: DatabaseSync, fromId: number, toId: number, relation: Relation) => linkCareerNodes({ fromId, toId, relation, ...yes }, { db }).id;
+
+const idOf = (line: OpenedLine) => Number(line.link.split("/")[1]);
+/** Every id on the page by group kind: at the top, under an employer, and under a project. */
+function onPage(page: Opened) {
+  const outer = (kind: string) => page.groups.filter((g) => g.kind === kind).flatMap((g) => g.lines.map(idOf));
+  const inner = (kind: string) => page.groups.flatMap((g) => g.lines.flatMap((l) => (l.under ?? []).filter((u) => u.kind === kind).flatMap((u) => u.lines.map(idOf))));
+  return { outer, inner, all: (kind: string) => new Set([...outer(kind), ...inner(kind)]) };
+}
+const rowOf = (rows: FactRow[], id: number) => rows.find((r) => r.link === `sosia:fact/${id}`)!;
+function allRows(db: DatabaseSync): FactRow[] {
+  const rows: FactRow[] = [];
+  let after: string | undefined;
+  do {
+    const page = listFacts(db, { kind: "role", limit: 100, ...(after ? { after } : {}) });
+    rows.push(...page.items);
+    after = page.next ?? undefined;
+  } while (after);
+  return rows;
+}
+
+function read<T>(name: string, write: (db: DatabaseSync, home: string) => T, check: (db: DatabaseSync, ids: T) => void): void {
+  const { home, db } = twin(name);
+  let ids: T;
+  try {
+    ids = write(db, home);
+  } finally {
+    db.close();
+  }
+  const r = openTwin(home);
+  try {
+    check(r, ids);
+  } finally {
+    r.close();
+  }
+}
+
+describe("a role's work, the same in the list and on its page (rt-82, review of 569e987b)", () => {
+  it("shows what a role's own project used also where no employer is on file", () => {
+    read(
+      "no-employer",
+      (db) => {
+        const role = node(db, "role", "Consultant");
+        const project = node(db, "project", "Shuttle");
+        const rust = node(db, "skill", "Rust");
+        const client = node(db, "client", "Tansy");
+        tie(db, project, role, "part_of");
+        tie(db, project, rust, "uses_skill");
+        tie(db, project, client, "part_of");
+        return { role, project, rust, client };
+      },
+      (db, ids) => {
+        const page = onPage(opened(db, ids.role)!);
+        expect(page.inner("technologies")).toEqual([ids.rust]);
+        expect(page.inner("clients")).toEqual([ids.client]);
+        expect(rowOf(allRows(db), ids.role)).toMatchObject({ projects: 1, technologies: 1, clients: 1 });
+      },
+    );
+  });
+
+  it("neither shows nor counts at the employer what another role there has", () => {
+    read(
+      "colleague",
+      (db) => {
+        const emp = node(db, "employer", "Loomworks");
+        const weaver = node(db, "role", "Weaver");
+        const dyer = node(db, "role", "Dyer");
+        tie(db, weaver, emp, "role_at");
+        tie(db, dyer, emp, "role_at");
+        const shuttle = node(db, "project", "Shuttle");
+        tie(db, shuttle, emp, "part_of");
+        tie(db, shuttle, dyer, "part_of");
+        const rust = node(db, "skill", "Rust");
+        tie(db, emp, rust, "uses_skill");
+        tie(db, dyer, rust, "uses_skill");
+        return { weaver, dyer };
+      },
+      (db, ids) => {
+        expect(opened(db, ids.weaver)!.groups.map((g) => g.kind)).toEqual(["employers"]);
+        const rows = allRows(db);
+        expect(rowOf(rows, ids.weaver)).toMatchObject({ projects: 0, technologies: 0 });
+        expect(rowOf(rows, ids.dyer)).toMatchObject({ projects: 1, technologies: 1 });
+      },
+    );
+  });
+
+  it("says a piece of two employers once, under the first, with both named", () => {
+    read(
+      "two-employers",
+      (db) => {
+        const first = node(db, "employer", "Harbor");
+        const second = node(db, "employer", "Harbor");
+        const role = node(db, "role", "Mate");
+        const berths = node(db, "project", "Berths");
+        const zig = node(db, "skill", "Zig");
+        const kit = node(db, "skill", "Kit");
+        const tansy = node(db, "client", "Tansy");
+        const rope = node(db, "skill", "Rope");
+        for (const emp of [first, second]) {
+          tie(db, role, emp, "role_at");
+          tie(db, berths, emp, "part_of");
+          tie(db, emp, kit, "uses_skill");
+          tie(db, emp, tansy, "client_of");
+        }
+        tie(db, berths, zig, "uses_skill");
+        tie(db, second, rope, "uses_skill");
+        return { first, second, role, berths, zig, kit, tansy, rope };
+      },
+      (db, ids) => {
+        const tree = opened(db, ids.role)!;
+        const page = onPage(tree);
+        expect(page.outer("projects")).toEqual([ids.berths]);
+        expect(page.inner("technologies")).toEqual([ids.zig]);
+        expect(page.outer("technologies")).toEqual([ids.kit, ids.rope]);
+        expect(page.outer("clients")).toEqual([ids.tansy]);
+        const parts = tree.groups.filter((g) => g.at !== undefined);
+        expect([...new Set(parts.map((g) => g.atId))]).toEqual([ids.first, ids.second]);
+        for (const line of parts.filter((g) => g.atId === ids.first).flatMap((g) => g.lines)) expect(line.ats).toEqual(["Harbor", "Harbor"]);
+        expect(parts.filter((g) => g.atId === ids.second).flatMap((g) => g.lines).map((l) => l.ats)).toEqual([undefined]);
+        expect(rowOf(allRows(db), ids.role)).toMatchObject({ projects: 1, technologies: 3, clients: 1 });
+      },
+    );
+  });
+
+  it("says the kind where two technologies of one name stand in one list", () => {
+    read(
+      "one-name",
+      (db) => {
+        const role = node(db, "role", "Mate");
+        const skill = node(db, "skill", "Queues");
+        const concept = node(db, "concept", "Queues");
+        const rust = node(db, "skill", "Rust");
+        for (const t of [skill, concept, rust]) tie(db, role, t, "uses_skill");
+        return { role, skill, concept };
+      },
+      (db, ids) => {
+        const lines = opened(db, ids.role)!.groups.find((g) => g.kind === "technologies")!.lines;
+        expect(Object.fromEntries(lines.map((l) => [idOf(l), l.sameName]))).toMatchObject({ [ids.skill]: "skill", [ids.concept]: "concept" });
+        expect(lines.find((l) => l.name === "Rust")!.sameName).toBeUndefined();
+        const list = rowOf(allRows(db), ids.role).technologyList!;
+        expect(list.kinds!.filter(Boolean).sort()).toEqual(["concept", "skill"]);
+      },
+    );
+  });
+
+  it("agrees with its own record of the ties on 200 made-up careers", { timeout: 10_000 }, () => {
+    // A small seeded generator: the same careers on every run.
+    let seed = 20270101;
+    const roll = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    type Made = { from: number; to: number; relation: Relation; shown: boolean };
+    type Career = { roles: number[]; ties: Made[]; kinds: Map<number, Kind> };
+    // Ten twins of twenty: a page reads its whole twin, so one large one would only be slow.
+    let checked = 0;
+    for (let batch = 0; batch < 10; batch += 1) read(
+      `generated-${batch}`,
+      (db, home) => {
+        const paper = addDocument(home, { name: "sealed.txt", text: "Nothing to see." });
+        const careers: Career[] = [];
+        db.exec("BEGIN");
+        for (let c = batch * 20; c < batch * 20 + 20; c += 1) {
+          const kinds = new Map<number, Kind>();
+          const ties: Made[] = [];
+          const make = (kind: Kind, name: string) => {
+            const id = node(db, kind, name);
+            kinds.set(id, kind);
+            return id;
+          };
+          const join = (from: number, to: number, relation: Relation) => {
+            if (ties.some((t) => t.from === from && t.to === to && t.relation === relation)) return;
+            const fate = roll(12);
+            // 0: withdrawn. 1: not confirmed, and its only paper is held. The others are shown.
+            const id = fate === 1 ? linkCareerNodes({ fromId: from, toId: to, relation }, { db }).id : tie(db, from, to, relation);
+            if (fate === 0) invalidateCareerEdge(id, { db });
+            if (fate === 1) addCareerEvidence({ edgeId: id }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Nothing to see." }, { db });
+            ties.push({ from, to, relation, shown: fate > 1 });
+          };
+          const employers = Array.from({ length: roll(3) }, () => make("employer", roll(3) ? `Firm ${c}` : "Harbor"));
+          const role = make("role", "Mate");
+          const colleague = roll(2) ? make("role", "Mate") : undefined;
+          const roles = colleague === undefined ? [role] : [role, colleague];
+          for (const r of roles) for (const e of employers) if (r === role || roll(3)) join(r, e, "role_at");
+          const parents = [...roles, ...employers];
+          const projects = Array.from({ length: roll(4) }, () => make("project", "Berths"));
+          for (const p of projects) {
+            for (const parent of parents) if (!roll(3)) join(p, parent, "part_of");
+          }
+          for (const [kind, relation] of [["skill", "uses_skill"], ["skill", "uses_skill"], ["concept", "uses_skill"], ["skill", "uses_skill"], ["client", "client_of"], ["client", "client_of"]] as const) {
+            if (!roll(5)) continue;
+            const piece = make(kind, kind === "client" ? "Tansy" : roll(2) ? "Queues" : "Rust");
+            for (const holder of [...parents, ...projects]) if (!roll(4)) join(holder, piece, relation);
+          }
+          careers.push({ roles, ties, kinds });
+        }
+        db.exec("COMMIT");
+        holdPaper(home, paper.id);
+        return careers;
+      },
+      (db, careers) => {
+        const rows = new Map(allRows(db).map((row) => [Number(row.link.split("/")[1]), row]));
+        for (const { roles, ties, kinds } of careers) {
+          const shown = ties.filter((t) => t.shown);
+          const isA = (id: number, ...k: string[]) => k.includes(kinds.get(id)!);
+          const TECH = ["skill", "concept"];
+          const held = (id: number) => shown.filter((t) => (t.from === id || t.to === id) && t.relation !== "part_of" && t.relation !== "role_at").map((t) => (t.from === id ? t.to : t.from));
+          const heldOf = (id: number) => [...held(id), ...shown.filter((t) => t.relation === "part_of" && t.from === id && isA(t.to, "client")).map((t) => t.to)];
+          const projectsAt = (id: number) => shown.filter((t) => t.relation === "part_of" && t.to === id && isA(t.from, "project")).map((t) => t.from);
+          const employersOf = (role: number) => shown.filter((t) => t.relation === "role_at" && t.from === role).map((t) => t.to);
+          const own = (role: number) => {
+            const projects = projectsAt(role);
+            return new Set([...projects, ...heldOf(role), ...projects.flatMap(heldOf)]);
+          };
+          for (const role of roles) {
+            const mine = own(role);
+            const expected = new Set(mine);
+            for (const emp of employersOf(role)) {
+              const theirs = new Set(roles.filter((r) => r !== role && employersOf(r).includes(emp)).flatMap((r) => [...own(r)]));
+              const projects = projectsAt(emp).filter((p) => !mine.has(p) && !theirs.has(p));
+              for (const id of [...projects, ...heldOf(emp), ...projects.flatMap(heldOf)]) if (!theirs.has(id)) expected.add(id);
+            }
+            const tree = opened(db, role)!;
+            const page = onPage(tree);
+            const label = `role ${role}`;
+            const got = [...page.all("projects"), ...page.all("technologies"), ...page.all("clients")];
+            expect(got.sort((a, b) => a - b), label).toEqual([...expected].sort((a, b) => a - b));
+            const row = rows.get(role)!;
+            expect([row.projects, row.technologies, row.clients], label).toEqual([page.all("projects").size, page.all("technologies").size, page.all("clients").size]);
+            expect([...expected].filter((id) => isA(id, ...TECH)).length, label).toBe(row.technologies);
+            // Nothing stands twice: once in the role's and employers' lists, and then not under a project too.
+            for (const kind of ["projects", "technologies", "clients"]) {
+              const outer = page.outer(kind);
+              expect(new Set(outer).size, `${label} ${kind}`).toBe(outer.length);
+              const inner = new Set(page.inner(kind));
+              expect(outer.filter((id) => inner.has(id)), `${label} ${kind}`).toEqual([]);
+            }
+            checked += 1;
+          }
+        }
+      },
+    );
+    expect(checked).toBeGreaterThan(250);
+  });
+});
+
+describe("pages by name keep their place (rt-82, review of 569e987b)", () => {
+  for (const change of ["delete", "rename"] as const) {
+    it(`loses and repeats nothing when the last row of a page is ${change}d before the next`, () => {
+      const { home, db } = twin(`cursor-${change}`);
+      try {
+        const ids = Array.from({ length: 57 }, (_, i) => node(db, "skill", `Skill ${String(i).padStart(2, "0")}`));
+        const first = listFacts(db, { kind: "skill", order: "name", limit: 10 });
+        const last = Number(first.items.at(-1)!.link.split("/")[1]);
+        if (change === "delete") db.prepare("DELETE FROM career_nodes WHERE id = ?").run(last);
+        else db.prepare("UPDATE career_nodes SET name = 'zzz' WHERE id = ?").run(last);
+        const rest: number[] = [];
+        let after = first.next ?? undefined;
+        while (after) {
+          const page = listFacts(db, { kind: "skill", order: "name", limit: 10, after });
+          rest.push(...page.items.map((r) => Number(r.link.split("/")[1])));
+          after = page.next ?? undefined;
+        }
+        // A renamed row may come again at its new place; every other row comes exactly once.
+        expect(rest.filter((id) => id !== last)).toEqual(ids.slice(10));
+        expect(home).toBeTruthy();
+      } finally {
+        db.close();
+      }
+    });
+  }
+});
