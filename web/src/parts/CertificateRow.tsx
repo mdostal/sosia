@@ -1,8 +1,9 @@
 // What only a certificate has in Record (rt-104): its version, when it runs out, whether the certificate itself is on
 // file, and the group of one giver. Whatever is said to be missing comes from missing.ts.
 import type { FactRow } from "../api.ts";
-import { addForHref, waitingCardHref } from "../route.ts";
-import { CARD_WORDS, versionWords, whichVersionWords } from "./card-words.ts";
+import { addForHref, recordHref, waitingCardHref } from "../route.ts";
+import { CARD_WORDS, CERT_FORM_WORDS, versionWords, whichVersionWords } from "./card-words.ts";
+import { certificateKeep } from "./certificate-form.ts";
 import { expiryWords, formatShortDate } from "./dates.ts";
 import { missing } from "./missing.ts";
 import type { Opened } from "./Page.tsx";
@@ -122,7 +123,17 @@ export function CertificatePaper({ opened, canAnswer }: { opened: Opened; canAns
           {" "}
           <a className="lk mo-press" href={addForHref(opened.fact.id)} aria-label={`${CARD_WORDS.addIt}: ${opened.fact.name}`}>
             {CARD_WORDS.addIt}
-          </a>
+          </a>{" "}
+          <button
+            type="button"
+            className="lk mo-press pg-nopaper"
+            onClick={() => {
+              certificateKeep.open();
+              location.hash = recordHref({ view: "certificates" });
+            }}
+          >
+            {CERT_FORM_WORDS.noPaper}
+          </button>
         </>
       )}
     </p>

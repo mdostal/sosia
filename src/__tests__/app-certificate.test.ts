@@ -808,6 +808,30 @@ describe("POST /api/certificate", () => {
     expect(again.status).toBe(200);
   });
 
+  it("answers the same whatever is guessed of a number or a date that only a held paper gives (rt-103)", async () => {
+    const app = await started();
+    const open = addText(app.home, { name: "badge.txt", text: "Beacon Safety" }, { now: NOW });
+    const paper = addText(app.home, { name: "scan.txt", text: "Beacon Safety\nCredential ID: SHB-99\nIssued 2021" }, { now: NOW });
+    const id = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        { kind: "certification", name: "Beacon Safety", identityKey: certificateKey({ name: "Beacon Safety", credentialId: "SHB-99", from: "2021" }), validFrom: "2021", attributes: { credentialId: "SHB-99" }, confirmationState: "proposed" },
+        { db, now: NOW },
+      );
+      for (const doc of [open, paper]) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Beacon Safety" }, { db, now: NOW });
+      return node.id;
+    });
+    holdPaper(app.home, paper.id);
+    const before = hashDb(app.home);
+    const replies = [];
+    for (const guess of [{ credentialId: "SHB-99" }, { credentialId: "SHB-00" }, { from: "2021" }, { from: "1999" }, {}]) {
+      const res = await app.here("POST", "/api/certificate", { key: app.key, body: { name: "Beacon Safety", ...guess } });
+      replies.push({ status: res.status, json: res.json });
+    }
+    expect(new Set(replies.map((one) => JSON.stringify(one))).size).toBe(1);
+    expect(replies[0]).toMatchObject({ status: 409, json: { link: `sosia:fact/${id}` } });
+    expect(hashDb(app.home)).toBe(before);
+  });
+
   it("answers as if new for a certificate matching a held one, revealing nothing in text, count, or status", async () => {
     const app = await started();
     const secretIssuer = "Secret Harbour Board";

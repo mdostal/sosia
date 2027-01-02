@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import { CARD_WORDS } from "./card-words.ts";
 
-export type FormHeading = 3 | 4 | 5;
+export type FormHeading = 2 | 3 | 4 | 5;
 
 export function FormError({ head, body, onAgain }: { head: string | null; body: string; onAgain?: () => void }) {
   return (

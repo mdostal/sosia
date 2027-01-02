@@ -259,7 +259,7 @@ const HEAD: Record<string, Rule[]> = {
   ],
   "pg-built-line": [[/^Words about .+\.$/, (c) => [...c.career.nodes.values()].some((o) => o.kind === "project" && o.built && !kept(o) && c.said === `Words about ${o.name}.`)]],
   // rt-104: none of the made-up papers is the certificate itself, held or not.
-  "pg-paper": [[/^The certificate itself is not on file\. ?Add it$/, (c) => c.node.kind === "certification"]],
+  "pg-paper": [[/^The certificate itself is not on file\. ?Add it(?: I have no paper of it)?$/, (c) => c.node.kind === "certification"]],
   "pg-held": [[/^(\d+) held pieces?, not shown\.$/, (c) => related(c.career, c.node, true).some((x) => x.hidden)]],
 };
 

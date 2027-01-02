@@ -4,7 +4,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
+import { detailsShown } from "../../certificate-shown.ts";
 import { nameWithVersion, sameCertificate, type CertificateIdentity } from "../../certificates.ts";
+import { evidenceHolds, evidenceSetAside } from "../../evidence-held.ts";
 import { readWrittenDate } from "../../graph/dates.ts";
 import { twinDbPath } from "../../home.ts";
 import { addOwnFact, type Change } from "../../record.ts";
@@ -96,7 +98,7 @@ export async function certificateRoute(
       ...(another ? { another: true } : {}),
       check: (db) => {
         if (another) return "new";
-        const states = statesFor(db);
+        const states = statesFor(db), read = { evHolds: evidenceHolds(db), aside: evidenceSetAside(db) };
         const rows = db
           .prepare(
             "SELECT id, name, attributes, valid_from, valid_to FROM career_nodes WHERE kind = 'certification' AND invalidated_at IS NULL ORDER BY id",
@@ -109,7 +111,12 @@ export async function certificateRoute(
           valid_to: string | null;
         }>;
         for (const row of rows) {
-          if (!sameCertificate(certificateIdentity(row), incoming)) continue;
+          // Only what may be shown of it is compared: else the answer would tell whether a guess is what a held paper says.
+          const { name: onFile, ...all } = certificateIdentity(row);
+          const shown = detailsShown(db, { id: Number(row.id), name: onFile, issuer: all.issuer ?? null, credentialId: all.credentialId ?? null, from: all.from ?? null, to: all.to ?? null }, read);
+          const known: CertificateIdentity = { name: onFile };
+          for (const field of ["issuer", "credentialId", "from", "to"] as const) if (shown[field]) known[field] = shown[field];
+          if (!sameCertificate(known, incoming)) continue;
           const st = states({ nodeId: Number(row.id) }).state;
           if (st === "denied" || st === "held") continue;
           throw new CertificateExistsError(`sosia:fact/${Number(row.id)}`);
