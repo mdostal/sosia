@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
+import { useFollow } from "../follow.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 import type { Hold, PaperHoldAnswer, ShownPaper } from "../api/papers.ts";
 import { openHref, recordingHref, waitingCardHref } from "../route.ts";
 import { usePhone } from "./Frame.tsx";
@@ -16,10 +18,12 @@ import { docIdOf, PaperHoldPanel, PaperLiveRegions, PaperWordsBox, usePaperHoldF
 import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
 import { SEEN_LEVELS, seenFrom } from "./seen.ts";
 import { RecordingWhy } from "./RecordingHold.tsx";
+import { DamagedCopies, damagedIn } from "./DamagedCopies.tsx";
 import { State } from "./State.tsx";
+import { DAMAGED_COPY } from "./states.ts";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"]; marksStay?: string | undefined } | { state: "failed"; message: string };
+type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"]; marksStay?: string | undefined; copiesLeft?: string[] | undefined } | { state: "failed"; message: string };
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
@@ -45,10 +49,11 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
         if (!live) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         const code = error instanceof ApiError ? error.code : "";
-        setLoaded({
+        const next: Loaded = {
           state: "failed",
           message: code === "not_found" ? "That is not on file. That does not mean no." : code === "bad_request" ? "That is not a link to the twin." : "Sosia could not open this source.",
-        });
+        };
+        setLoaded((was) => (reloadCount > 0 && was.state === "open" && code !== "not_found" ? was : next));
       });
     return () => {
       live = false;
@@ -58,6 +63,8 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
   useEffect(() => {
     setReloadCount(0);
   }, [link]);
+  // The records changed hands while it lies open.
+  useFollow(() => loaded.state !== "forgotten" && setReloadCount((n) => n + 1), loaded.state === "failed");
 
   /** Marking a fact changes which sides may see it, so that part reads again. */
   const [marks, setMarks] = useState(0);
@@ -136,7 +143,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
 
   const forgotten = (goes: WhatGoes) => {
     // A late response must refresh the record without replacing a different source.
-    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn, marksStay: goes.marksStay } : current);
+    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn, marksStay: goes.marksStay, copiesLeft: goes.copiesLeft } : current);
     onForgotten?.();
   };
 
@@ -178,7 +185,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "forgotten" && (
         <p ref={confirmation} tabIndex={-1} role="status" className="source-body">
-          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.{loaded.marksStay ? ` ${loaded.marksStay}` : ""}
+          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.{loaded.marksStay ? ` ${loaded.marksStay}` : ""}{loaded.copiesLeft?.length ? ` ${DAMAGED_COPY.left(loaded.copiesLeft)}` : ""}
         </p>
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
@@ -203,9 +210,10 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
           onShowHeld={() => void paperHold.showHeld()}
         />
       )}
-      {loaded.state === "open" && !mirror && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
+      {loaded.state === "open" && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
         <LifeMark
           key={`life ${link}`}
+          mirror={mirror}
           id={loaded.found.fact.node.id}
           life={loaded.found.fact.node.attributes?.life}
           sinceWords={loaded.found.fact.node.attributes?.sinceWords}
@@ -248,7 +256,7 @@ const LIVES: Array<{ life: Life; label: string }> = [
  * (rt-21). Only the owner says it. Marked outside work, it stays out of
  * resumes, job answers and every side about work.
  */
-function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: number; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
+function LifeMark({ id, mirror, life, sinceWords, onChanged, onSessionEnded }: { id: number; mirror: boolean; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
   const [mark, setMark] = useState<Life>(LIVES.find((one) => one.life === life)?.life ?? null);
   const [said, setSaid] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -266,6 +274,10 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
       setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that.");
     }
   };
+  // A copy has none of this, unless it stood here already: then it stays, switched off, with what was typed.
+  const begun = useRef(!mirror);
+  if (!mirror) begun.current = true;
+  if (!begun.current) return null;
   return (
     <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
       <h3 id={`${name}-h`}>Work or outside work</h3>
@@ -273,7 +285,7 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
         <legend className="soft">Outside work stays out of resumes, job answers and your sides about work.</legend>
         {LIVES.map((one) => (
           <label key={one.label} className="seen-level">
-            <input type="radio" name={name} checked={mark === one.life} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
+            <input type="radio" name={name} checked={mark === one.life} disabled={mirror} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
             <span>{one.label}</span>
           </label>
         ))}
@@ -289,11 +301,12 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
         <label htmlFor={`${name}-since`}>Since when</label>
         <input id={`${name}-since`} name="since" defaultValue={typeof sinceWords === "string" ? sinceWords : ""} maxLength={200} placeholder="since 2009" autoComplete="off" />
         <span className="rw-do">
-          <button type="submit" className="btn mo-press">
+          <button type="submit" className="btn mo-press" disabled={mirror}>
             Save since when
           </button>
         </span>
       </form>
+      <SwitchedOff off={mirror} />
       {problem && <p role="alert">{problem}</p>}
       <p aria-live="polite" aria-atomic="true" className="soft">
         {said}
@@ -724,12 +737,14 @@ type Forgetting = { state: "idle" } | { state: "asking" } | { state: "shown"; go
 function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onForgotten: (goes: WhatGoes) => void; onSessionEnded: () => void }) {
   const [step, setStep] = useState<Forgetting>({ state: "idle" });
   const [problem, setProblem] = useState<string | null>(null);
+  const [damaged, setDamaged] = useState<string[] | null>(null);
   const name = useId();
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    if (step.state === "shown") heading.current?.focus();
-  }, [step.state]);
+    // A damaged copy that stopped it has the focus itself.
+    if (step.state === "shown" && !damaged) heading.current?.focus();
+  }, [step.state, damaged]);
 
   const failed = (error: unknown, fallback: string) => {
     if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -747,13 +762,16 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
       });
   };
 
-  const forget = (goes: WhatGoes) => {
+  const forget = (goes: WhatGoes, leave?: string[]) => {
     setProblem(null);
+    setDamaged(null);
     setStep({ state: "forgetting", goes });
-    send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source })
+    send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source, ...(leave ? { leave } : {}) })
       .then((done) => onForgotten(done.goes))
       .catch((error: unknown) => {
         setStep({ state: "shown", goes });
+        const files = damagedIn(error);
+        if (files) return setDamaged(files);
         failed(error, "Sosia could not forget it. Nothing was forgotten.");
       });
   };
@@ -801,10 +819,11 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
         <button type="button" className="btn mo-press" onClick={() => forget(goes)} disabled={step.state === "forgetting"}>
           Forget it
         </button>{" "}
-        <button type="button" className="btn mo-press" onClick={() => setStep({ state: "idle" })} disabled={step.state === "forgetting"}>
+        <button type="button" className="btn mo-press" onClick={() => { setDamaged(null); setStep({ state: "idle" }); }} disabled={step.state === "forgetting"}>
           Keep it
         </button>
       </p>
+      {damaged && <DamagedCopies files={damaged} busy={step.state === "forgetting"} onLeave={() => forget(goes, damaged)} />}
       {problem && <p role="alert">{problem}</p>}
     </section>
   );

@@ -61,7 +61,7 @@ describe("sides", () => {
     expect(first.parentElement!.children).toHaveLength(2);
     expect(screen.getByText("No tone rules yet")).toBeTruthy();
     sides.unmount();
-    render(<Settings onSessionEnded={() => {}} />);
+    render(<Settings section="your-sides" onSessionEnded={() => {}} />);
     expect(await screen.findByText("Short and plain.")).toBeTruthy();
     expect(screen.getByText("At most 20 words a sentence.")).toBeTruthy();
   });
@@ -327,7 +327,7 @@ describe("sides", () => {
 
   it("shows the sides in settings, and settings still open when sides cannot be read", async () => {
     fakeServer({ "/api/model": { body: { model: null, here: { claude: { installed: false, signedIn: false }, ollama: { running: false, address: "http://127.0.0.1:11434", models: [] } } } }, "/api/sides": { body: VIEW } });
-    render(<Settings onSessionEnded={() => {}} />);
+    render(<Settings section="your-sides" onSessionEnded={() => {}} />);
     expect(await screen.findByRole("heading", { level: 2, name: "Your sides" })).toBeTruthy();
     expect(await screen.findByText("Short, plain, no jokes")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Change your sides" }).getAttribute("href")).toBe("#/sides");

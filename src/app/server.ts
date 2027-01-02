@@ -33,7 +33,7 @@ import { checkedDate, LIFE_MARKS } from "../graph/life.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
-import { prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
+import { DamagedCopyError, prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
@@ -115,6 +115,7 @@ import { readingRoute } from "./routes/reading.ts";
 import { sayWhereRoute } from "./routes/say-where.ts";
 import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
+import { ownRoute } from "./routes/own.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
@@ -1105,26 +1106,30 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   }
 }
 
-const ForgetInput = z.object({ link: z.string().trim().min(1).max(200) }).strict();
+/** Copies that are damaged and that the owner leaves as they are, as the refusal names them. */
+const LeaveCopies = z.array(z.string().min(1).max(400)).max(200);
+const ForgetInput = z.object({ link: z.string().trim().min(1).max(200), leave: LeaveCopies.optional() }).strict();
+const damagedCopy = (res: ServerResponse, error: DamagedCopyError): void => json(res, 409, { error: { code: "damaged_copy", message: error.message }, files: error.files });
 
 /**
  * Story so-16, forget by link:
  * - GET /api/forget?link=: what goes with it, said before anything is removed.
- * - POST /api/forget {link}: removes it from the record, the index, the files, the chats,
+ * - POST /api/forget {link, leave?}: removes it from the record, the index, the files, the chats,
  *   the training set and this folder's backups, and keeps it out. A mirror hides it here; GigRadar keeps it.
  */
 async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 4096, "a link") : { link: searchParams.get("link") ?? "" });
+  const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 100_000, "a link") : { link: searchParams.get("link") ?? "" });
   if (!input.success) return fail(res, 400, "bad_request", "Say which document, recording or piece of writing to forget.");
   try {
     if (req.method === "POST") {
       await prepareSoundForget(opts.home, input.data.link);
-      return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link) });
+      return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link, { leave: input.data.leave ?? [] }) });
     }
     return json(res, 200, whatGoes(opts.home, input.data.link));
   } catch (error) {
     if (error instanceof ForgetError) return error.code === "not_found" ? fail(res, 404, "not_found", `${error.message}.`) : fail(res, 400, "bad_request", "Forget takes a document, a recording or a piece of writing.");
+    if (error instanceof DamagedCopyError) return damagedCopy(res, error);
     throw decisionError(error);
   }
 }
@@ -1695,6 +1700,29 @@ async function restoreRoute(
   }
 }
 
+/** Ends what this app itself does with the twin's folder, before the twin in it becomes another one (rt-87). Gives what begins it again. */
+async function restOwnWork(opts: ServerOptions, paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> }, closingSignal: AbortSignal): Promise<(changed: boolean) => Promise<void>> {
+  const { home } = opts;
+  letKeyGo();
+  await stopIntakeRead(home);
+  await shutdownReading(home);
+  await paperLook.stop();
+  return async (changed) => {
+    if (changed) {
+      try { followHolds(home); } catch { /* the twin opens all the same */ }
+      try { closeStoppedPasses(home); } catch { /* the twin opens all the same */ }
+    }
+    await paperLook.restart(home);
+    if (closingSignal.aborted || process.env.SOSIA_UPDATE_PROBE === "1" || !needsResume(home)) return;
+    try {
+      const { setting } = savedModel(home);
+      resumeReading(home, setting ? clientFor(opts, setting) : null);
+    } catch {
+      /* reading stays stopped; Add says so */
+    }
+  };
+}
+
 const DraftInput = z.object({ text: z.string().min(1).max(20_000), side: sideId.optional(), meanIt: z.boolean().optional() });
 
 /**
@@ -2146,6 +2174,8 @@ async function handle(
     }
     return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
   }
+  // Before the folder's lock is looked at: while a switch runs this says how far it is.
+  if (pathname === "/api/own" || pathname === "/api/own/back") return ownRoute(req, res, { home: opts.home, demo: looking.on, rest: () => restOwnWork(opts, paperLook, closingSignal) }, pathname, Boolean(remote));
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
   if (pathname.startsWith("/api/upgrade/")) return upgradeRoute(req, res, opts, pathname, Boolean(remote));
@@ -2197,6 +2227,7 @@ async function handle(
       forget(opts.home, `sosia:draft/${draftPair[1]}`);
     } catch (error) {
       if (error instanceof ForgetError) throw notFound("That draft pair is no longer there.");
+      if (error instanceof DamagedCopyError) return damagedCopy(res, error);
       throw decisionError(error);
     }
     return json(res, 200, { pairs: draftPairs(opts.home) });

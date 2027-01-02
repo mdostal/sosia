@@ -2,7 +2,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AutomaticBackups } from "../screens/Settings.tsx";
+import { AutomaticBackups } from "../screens/settings/YourRecords.tsx";
 import { fakeServer } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));

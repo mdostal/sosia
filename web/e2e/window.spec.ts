@@ -218,9 +218,11 @@ test("movement comes from motion.css, and with less motion asked for nothing tra
   expect(moving.every((rule) => /mo-|prefers-reduced-motion|data-motion/.test(rule))).toBe(true);
 });
 
-async function openSettings(page: Page) {
+/** Settings, and in it the group of that name; without one it is Who thinks. */
+async function openSettings(page: Page, group?: string) {
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  if (group) await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: new RegExp(`^${group} `) }).click();
 }
 
 test("settings with nothing set up say what can be used and how to get it", async ({ page, serve }) => {
@@ -295,7 +297,7 @@ test("dark chosen in Settings is there again after the window reloads, and syste
   await page.emulateMedia({ colorScheme: "light" });
   await openWindow(page, await serve("demo"));
   await counts(page);
-  await openSettings(page);
+  await openSettings(page, "This app");
   const themes = page.getByRole("group", { name: "Light and dark" });
   await themes.getByRole("button", { name: /^Dark/ }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -314,7 +316,7 @@ test("dark chosen in Settings is there again after the window reloads, and syste
 
 // Sides of one life (so-17): made on the demo twin, kept in choices.db, read back.
 async function openSides(page: Page) {
-  await openSettings(page);
+  await openSettings(page, "You");
   await expect(page.getByRole("heading", { level: 2, name: "Your sides" })).toBeVisible();
   await page.getByRole("link", { name: "Change your sides" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Your sides" })).toBeVisible();
@@ -375,7 +377,7 @@ for (const scheme of ["light", "dark"] as const) {
 
 // Who may see each piece (so-03): chosen on the demo twin, kept in choices.db, read back.
 async function openSeen(page: Page) {
-  await openSettings(page);
+  await openSettings(page, "Who may see it");
   await page.getByRole("link", { name: "Choose who may see what" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Who may see it" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Whole sources" })).toBeVisible();

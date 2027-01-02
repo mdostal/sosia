@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { ApiError, get, send, type ReadByModel } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import type { Hold } from "../api/papers.ts";
 import type { ReadingPaperItem, ReadingStateAnswer, ReadingView } from "../api/reading.ts";
 import { addOpenHref, addReadHref, recordHref, waitingAutoHref } from "../route.ts";
@@ -237,10 +238,10 @@ export function ReadPapers({
         setLoaded({ state: "unavailable" });
         return null;
       }
-      setLoaded({
-        state: "failed",
-        message: error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED,
-      });
+      const message = error instanceof ApiError && error.code !== "internal" ? error.message : READ_LOAD_FAILED;
+      // While something holds the twin, as the switch does, what was read last stays, and a list that is open with it.
+      const busy = error instanceof ApiError && error.code === "busy";
+      setLoaded((was) => (busy && was.state === "ready" ? was : { state: "failed", message }));
       return null;
     }
   }, [ended]);
@@ -841,7 +842,7 @@ function ReadingCard({
           </h3>
           <p>{READ_MIRROR_BODY}</p>
           <div className="do1">
-            <a href="#/settings" className="btn mo-press">
+            <a href="#/settings#own-records" className="btn mo-press">
               Settings
             </a>
           </div>
@@ -877,7 +878,7 @@ function ReadingCard({
           </p>
           {renderCountsLinks()}
           <div className="do1">
-            <a href="#/settings" className="btn rp-btn-go mo-press">
+            <a href="#/settings#who" className="btn rp-btn-go mo-press">
               Choose a model
             </a>
           </div>
@@ -930,7 +931,7 @@ function ReadingCard({
                 {busyAction === "start" ? "Starting…" : view.left === 1 ? "Read it" : `Read these ${view.left.toLocaleString("en")}`}
               </button>
             ) : (
-              <a href="#/settings" className="btn rp-btn-go mo-press">
+              <a href="#/settings#who" className="btn rp-btn-go mo-press">
                 Choose a model
               </a>
             )}
@@ -1060,7 +1061,7 @@ function ReadingCard({
           {done > 0 && renderProgress()}
           <div className="do1">
             {view.stopCode === "no_model" ? (
-              <a href="#/settings" className="btn rp-btn-go mo-press">
+              <a href="#/settings#who" className="btn rp-btn-go mo-press">
                 Choose a model
               </a>
             ) : (
@@ -1076,7 +1077,7 @@ function ReadingCard({
                   {busyAction === "start" ? "Starting…" : "Go on"}
                 </button>
                 {(view.stopCode === "bad_key" || view.stopCode === "not_signed_in" || view.stopCode === "model_not_running" || view.stopCode === "unknown_model") && (
-                  <a href="#/settings" className="btn mo-press">
+                  <a href="#/settings#who" className="btn mo-press">
                     Settings
                   </a>
                 )}
@@ -1717,6 +1718,7 @@ export function HomeReadingLine({ onSessionEnded }: { onSessionEnded: () => void
   useEffect(() => {
     void load();
   }, [load]);
+  useFollow(() => void load());
 
   const polling = Boolean(view && (view.state === "going" || view.followOn));
   useEffect(() => {

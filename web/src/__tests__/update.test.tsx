@@ -54,7 +54,7 @@ it("says so when the restart is refused, or did not happen", async () => {
 it("sends a breaking release and a .deb to Settings", async () => {
   serve({ state: "asks", version: "9.0.0" });
   render(<Update />);
-  expect((await screen.findByRole("link", { name: "See what changes" })).getAttribute("href")).toBe("#/settings");
+  expect((await screen.findByRole("link", { name: "See what changes" })).getAttribute("href")).toBe("#/settings#updates");
   cleanup();
   serve({ state: "shown", version: "9.0.0" });
   render(<Update />);

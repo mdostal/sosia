@@ -1,5 +1,5 @@
 // Settings: who thinks with your twin (story ap-04). Every model and key is made up.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -98,7 +98,7 @@ describe("settings", () => {
     expect(flow.textContent).toMatch(/On this computer/);
     expect(flow.textContent).toMatch(/Held pieces never/);
     expect(flow.textContent).toMatch(/None chosen yet, so nothing is sent/);
-    expect(flow.textContent).toContain("Chosen under Who may see it, below.");
+    expect(flow.textContent).toContain("Chosen under Who may see it.");
     expect(within(flow).queryAllByRole("link")).toHaveLength(0);
     unmount();
 
@@ -391,7 +391,7 @@ describe("settings: how cards are shown (vt-06)", () => {
 
   it("offers four ways, hand of cards first and in use, and saves a new one for the next round", async () => {
     const { calls } = voice({ round: null, waiting: 5 });
-    render(<Settings onSessionEnded={() => {}} />);
+    render(<Settings section="cards-shown" onSessionEnded={() => {}} />);
     const group = await screen.findByRole("group", { name: "How cards are shown" });
     const names = within(group).getAllByRole("button").map((b) => b.querySelector("b")!.textContent);
     expect(names).toEqual(["Hand of cards", "Both on one card", "One card yes or no", "Mix it up"]);
@@ -407,14 +407,14 @@ describe("settings: how cards are shown (vt-06)", () => {
 
   it("is there after every card is answered, so the way can still change", async () => {
     voice({ round: null, waiting: 0 }, [{ card: 1 }]);
-    render(<Settings onSessionEnded={() => {}} />);
+    render(<Settings section="cards-shown" onSessionEnded={() => {}} />);
     expect(await screen.findByRole("group", { name: "How cards are shown" })).toBeTruthy();
   });
 
   it("with no cards, says nothing about cards", async () => {
     const { calls } = voice({ round: null, waiting: 0 });
-    render(<Settings onSessionEnded={() => {}} />);
-    await screen.findByRole("heading", { level: 2, name: "Who thinks with your twin" });
+    render(<Settings section="cards-shown" onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "Your sides" });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByRole("heading", { name: "How cards are shown" })).toBeNull();
     expect(calls.some((c) => c.url.pathname === "/api/voice/style")).toBe(false);
@@ -439,7 +439,7 @@ describe("settings: light and dark (PANT-4406)", () => {
 
   it("offers system, light and dark, shows the one kept in the twin, and switches the window at once", async () => {
     const { calls } = themed("light");
-    render(<Settings onSessionEnded={() => {}} />);
+    render(<Settings section="light-and-dark" onSessionEnded={() => {}} />);
     const group = await screen.findByRole("group", { name: "Light and dark" });
     const names = within(group).getAllByRole("button").map((b) => b.querySelector("b")!.textContent);
     expect(names).toEqual(["System", "Light", "Dark"]);
@@ -455,7 +455,7 @@ describe("settings: light and dark (PANT-4406)", () => {
 
   it("says when the choice could not be kept, and leaves the window as it was", async () => {
     themed("system", true);
-    render(<Settings onSessionEnded={() => {}} />);
+    render(<Settings section="light-and-dark" onSessionEnded={() => {}} />);
     const group = await screen.findByRole("group", { name: "Light and dark" });
     await userEvent.click(within(group).getByRole("button", { name: /^Dark/ }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/system, light or dark/);
@@ -475,7 +475,7 @@ it("shows the breaking change and agrees to the displayed version only", async (
       },
     } }),
   });
-  render(<Settings onSessionEnded={() => {}} />);
+  render(<Settings section="updates" onSessionEnded={() => {}} />);
   await screen.findByText("New format");
   const updates = within(screen.getByRole("region", { name: "Updates" }));
   expect(updates.getByText("9.0.0, breaking. Demo check.")).toBeTruthy();
@@ -494,7 +494,7 @@ it("shows a summary-only update without an empty list", async () => {
       version: "9.0.0", kind: "easy", summary: "Demo check.", changes: ["Demo check."], breaks: [],
     } } },
   });
-  render(<Settings onSessionEnded={() => {}} />);
+  render(<Settings section="updates" onSessionEnded={() => {}} />);
   await screen.findByText("9.0.0, easy. Demo check.");
   expect(within(screen.getByRole("region", { name: "Updates" })).queryByRole("list")).toBeNull();
 });
@@ -508,7 +508,7 @@ it("looks now and offers a restart only for a supported installed release", asyn
       offer: { version: "9.0.0", kind: "easy", summary: "Demo check.", changes: [], breaks: [] },
     } : { on: true, say: "Up to date." } }),
   });
-  render(<Settings onSessionEnded={() => {}} />);
+  render(<Settings section="updates" onSessionEnded={() => {}} />);
   await userEvent.click(await screen.findByRole("button", { name: "Look now" }));
   expect(JSON.parse(String(calls.find(c => c.init.method === "POST")?.init.body))).toEqual({ look: true });
   await userEvent.click(await screen.findByRole("button", { name: "Restart to use 9.0.0" }));
@@ -528,9 +528,125 @@ it("says within two seconds that a restart did not happen, and why", async () =>
       return { body: pressed ? { ...ready, how: "Sosia did not restart: its file is not where it was when it started." } : ready };
     },
   });
-  render(<Settings onSessionEnded={() => {}} />);
+  render(<Settings section="updates" onSessionEnded={() => {}} />);
   await userEvent.click(await screen.findByRole("button", { name: "Restart to use 9.0.0" }));
   expect(await screen.findByText("Restarting Sosia…")).toBeTruthy();
   expect(await screen.findByText(/did not restart/, {}, { timeout: 2000 })).toBeTruthy();
   expect(looks).toBe(1);
+});
+
+describe("settings in groups (rt-87)", () => {
+  const routes = {
+    "/api/model": { body: nothing },
+    "/api/sides": { body: { sides: [], waiting: 0 } },
+    "/api/voice/round": { body: { round: null, waiting: 1 } },
+    "/api/voice/earlier": { body: { items: [] } },
+    "/api/voice/style": { body: { style: "hand" } },
+    "/api/theme": { body: { theme: "system" } },
+    "/api/update": { body: { on: true, looked: true, say: "Sosia is up to date.", package: "none" } },
+    "/api/desktop": { body: { home: "/made-up/twin", override: false } },
+    "/api/devices": { body: { on: false, address: null, devices: [] } },
+    "/api/backup/automatic": { body: { destination: "/made-up/backups", lastSuccess: null, lastFile: null, error: null, warning: null } },
+    "/api/upgrade/back": { body: { goneBack: null, report: { to: 8, snapshot: "twin.db.before-format-8-2027-01-04T12-00-00Z", installVersion: "0.13.0", lost: { yeses: 1, automatic: 0, ties: 0, noes: 0, added: 0, recordings: 0, heldRecordings: 0, holds: 0 } }, version: "0.14.0" } },
+    "/api/status": { body: { twin: { mode: "own" } } },
+    "/api/auto": { body: { enabled: true, level: "careful", offSince: null, passes: [], lines: [], total: 0 } },
+    "/api/auto/look": { body: { enabled: true, level: "careful", open: true, counts: { take: 0, conflicts: 0, oneSource: 0, undone: 0, other: 0, openDates: 0 }, countsByKind: {}, wideWouldAdd: 0, examples: [] } },
+  };
+  const phone = (is: boolean) => vi.stubGlobal("matchMedia", () => ({ matches: is, addEventListener: () => {}, removeEventListener: () => {} }));
+  /** Each part: its heading, and the sentence that said what it is for before the groups. */
+  const PARTS: Array<[string, string, string | RegExp]> = [
+    ["who", "Who thinks with your twin", "What the twin finds for a question is sent to the one you pick. Held pieces never are."],
+    ["your-sides", "Your sides", "Skills cross between them. Pieces only with your yes."],
+    ["cards-shown", "How cards are shown", "For the cards about how you sound. A round in progress keeps its way."],
+    ["who-may-see", "Who may see it", "What a neighbour, an agent or anybody but you may see. New pieces are private."],
+    ["public-copy", "Public copy", "A file with only what you made public, for a website. Your twin stays here."],
+    ["neighbours", "Neighbours", "Other programs that may ask your twin, such as a job finder or a receptionist. None is needed."],
+    ["automatic-backups", "Automatic backups", /^Sosia makes a copy of a twin of its own once a day/],
+    ["back-up", "Back up and move", /^Everything your twin holds goes in one file/],
+    ["light-and-dark", "Light and dark", "Kept with your twin, so it stays the same at every start."],
+    ["updates", "Updates", "Sosia is up to date."],
+    ["desktop", "On this computer", /made-up\/twin/],
+    ["opening-again", "The opening film", "The short film Sosia opened with the first time. It plays only when you ask."],
+  ];
+
+  for (const small of [false, true]) {
+    it.each(PARTS)(`#%s opens its group with the focus on its heading, ${small ? "on a phone" : "on a wide window"}`, async (id, name, says) => {
+      phone(small);
+      fakeServer(routes);
+      render(<Settings section={id} onSessionEnded={() => {}} />);
+      await waitFor(() => expect(document.activeElement?.textContent).toBe(name));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name }));
+      expect((await screen.findAllByText(says)).length).toBeGreaterThan(0);
+      // One group at a time; on a phone the other groups are one press away.
+      expect(screen.queryAllByRole("navigation", { name: "Settings" })).toHaveLength(small ? 0 : 1);
+    });
+  }
+
+  it("a part that is not here leaves the focus on the title", async () => {
+    fakeServer({ ...routes, "/api/voice/round": { body: { round: null, waiting: 0 } } });
+    render(<Settings section="cards-shown" onSessionEnded={() => {}} />);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Settings"), { timeout: 3000 });
+  });
+
+  it("takes the focus from nobody who has moved on", async () => {
+    let answer: (reply: Reply) => void = () => {};
+    fakeServer({ ...routes, "/api/theme": () => new Promise<Reply>((done) => (answer = done)) });
+    render(<Settings section="light-and-dark" onSessionEnded={() => {}} />);
+    const film = await screen.findByRole("button", { name: "Play the opening again" });
+    film.focus();
+    await act(async () => answer({ body: { theme: "dark" } }));
+    await screen.findByRole("heading", { name: "Light and dark" });
+    expect(document.activeElement).toBe(film);
+  });
+
+  it("on a phone the groups are the page, a group is opened with the focus on its name, and Back returns to its line", async () => {
+    phone(true);
+    fakeServer(routes);
+    const at = (props: object) => <Settings onSessionEnded={() => {}} {...props} />;
+    const { rerender } = render(at({}));
+    const groups = within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("link");
+    expect(groups.map((link) => link.querySelector("b")!.textContent)).toEqual(["Who thinks", "You", "Who may see it", "Your records", "This app"]);
+    expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
+    expect(groups[1]!.getAttribute("href")).toBe("#/settings?group=you");
+    rerender(at({ group: "you" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "You" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Your sides" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+    rerender(at({}));
+    expect(document.activeElement?.getAttribute("data-group")).toBe("you");
+  });
+
+  it("on a phone Escape closes the group, and on a wide window it does nothing", async () => {
+    fakeServer(routes);
+    for (const small of [true, false]) {
+      phone(small);
+      location.hash = "#/settings?group=see";
+      const { unmount } = render(<Settings group="see" onSessionEnded={() => {}} />);
+      screen.getByRole("link", { name: "Choose who may see what" }).focus();
+      await userEvent.keyboard("{Escape}");
+      expect(location.hash).toBe(small ? "#/settings" : "#/settings?group=see");
+      unmount();
+    }
+    location.hash = "";
+  });
+
+  it("on a wide window the open group is marked, and keeps the focus on its line", () => {
+    fakeServer(routes);
+    const { rerender } = render(<Settings onSessionEnded={() => {}} />);
+    const current = () => document.querySelector('.set-groups [aria-current="page"]')?.getAttribute("data-group");
+    expect(current()).toBe("who");
+    const link = screen.getByRole("link", { name: /This app/ });
+    link.focus();
+    rerender(<Settings group="app" onSessionEnded={() => {}} />);
+    expect(current()).toBe("app");
+    expect(document.activeElement).toBe(link);
+  });
+
+  it("opens the other groups when who thinks cannot be read", async () => {
+    fakeServer({ ...routes, "/api/model": { status: 500, body: { error: { code: "internal", message: "Something went wrong in Sosia." } } } });
+    const { rerender } = render(<Settings onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Something went wrong in Sosia.");
+    rerender(<Settings group="you" onSessionEnded={() => {}} />);
+    expect(await screen.findByText("No side yet. Work, a hobby and private life can each be one.")).toBeTruthy();
+  });
 });

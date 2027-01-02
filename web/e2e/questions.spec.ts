@@ -14,7 +14,12 @@ const SIZES = [
 ] as const;
 
 const block = (page: Page): Locator => page.getByRole("region", { name: "Your sources disagree" });
-const question = (page: Page, about: string): Locator => page.locator("section.qb", { has: page.getByRole("heading", { name: `Which one is right? — ${about}` }) });
+const question = (page: Page, about: string): Locator => page.locator("section.qb:visible", { has: page.getByRole("heading", { name: `Which one is right? — ${about}` }) });
+
+/** One stands whole and the others are a line each (rt-87): this one is opened. */
+async function opened(page: Page, line: string | RegExp): Promise<void> {
+  await block(page).locator(".home-q-line").getByRole("button", { name: line }).click();
+}
 
 async function openHome(page: Page, served: Served): Promise<void> {
   await openWindow(page, served);
@@ -54,7 +59,7 @@ async function fits(page: Page, where: string): Promise<void> {
 
 /** Every control of the questions is big enough for the window it is in. */
 async function bigEnough(page: Page, least: number, where: string): Promise<void> {
-  const small = await page.locator(".home-q, .pg-conflict").locator("button, a").evaluateAll((all, min) => all.map((el) => ({ says: el.textContent, height: el.getBoundingClientRect().height })).filter((one) => one.height < min - 0.5), least);
+  const small = await page.locator(".home-q, .pg-conflict").locator("button:visible, a:visible").evaluateAll((all, min) => all.map((el) => ({ says: el.textContent, height: el.getBoundingClientRect().height })).filter((one) => one.height < min - 0.5), least);
   expect(small, where).toEqual([]);
 }
 
@@ -112,7 +117,14 @@ test("three: in the right column on a wide window, after Try a question on a pho
   // The reference letter names the job and no year: it does not count for 2018.
   await expect(larkspur.getByText("1 source says so")).toHaveCount(2);
   await expect(larkspur.getByRole("button", { name: "Open the paper" })).toHaveCount(2);
+  await expect(here.locator(".home-q-line")).toContainText(["End of Lead printer at Corrigan & Vale Print", "Gullwing Ferries"]);
+  // One that is pressed opens in its place; the one that stood whole is a line now, and nothing is picked by it.
+  await opened(page, /Lead printer/);
+  await expect(question(page, "Lead printer").getByRole("heading")).toBeFocused();
   await expect(question(page, "Lead printer")).toContainText("End of Lead printer at Corrigan & Vale Print");
+  await expect(larkspur).toHaveCount(0);
+  await everySize(page, "home-opened");
+  await opened(page, /Larkspur Maps/);
   await expect(here.locator(".btn-yes, [aria-pressed=true], :checked")).toHaveCount(0);
   await expect(page.getByText("Harbour safety")).toHaveCount(0);
 
@@ -211,7 +223,8 @@ test("answered, later, and after three: enough for now, then the next ones when 
   await everySize(page, "home-done");
   await page.getByRole("button", { name: "Next three" }).click();
   await expect(page.getByRole("heading", { level: 3, name: /Which one is right\?/ }).first()).toBeFocused();
-  await expect(question(page, "Harbour safety 4")).toBeVisible();
+  await expect(block(page).locator(".home-q-line").first()).toBeVisible();
+  await expect(block(page).getByText("Harbour safety 4").locator("visible=true").first()).toBeVisible();
   // What was put off comes after the others.
   await expect(block(page).locator("section.qb").last()).toContainText("Lead printer");
   await expect(page.getByText("That is enough for now")).toHaveCount(0);
@@ -259,8 +272,10 @@ test("a paper of it is held from Home: the question goes, and comes back when th
 
 test("after a paper is held no receipt stands that could still say what it said", async ({ page, serve }) => {
   await openHome(page, await serve("questions"));
+  await opened(page, /Lead printer/);
   await question(page, "Lead printer").getByRole("button", { name: "Choose 2014" }).click();
   await expect(page.getByText("Saved: 2014")).toBeFocused();
+  await opened(page, /Larkspur Maps/);
   await question(page, "Larkspur Maps").getByRole("button", { name: "Open the paper" }).first().click();
   await page.locator(".source").getByRole("button", { name: /^Hold this paper/ }).click();
   await expect(question(page, "Larkspur Maps")).toHaveCount(0);
@@ -282,6 +297,7 @@ test("a year they type answers the question of a job that only waits, and says y
   test.slow();
   await openHome(page, await serve("questions"));
   const before = await told(page, "/api/status");
+  await opened(page, /Lead printer/);
   const printer = question(page, "Lead printer");
   await printer.getByRole("button", { name: "Something else" }).click();
   await printer.getByRole("textbox").fill("2007");
@@ -309,6 +325,7 @@ const press = (page: Page, path: string, body: unknown): Promise<unknown> =>
 
 test("a pass takes the job in with the year they typed: it is not asked again, nothing agrees, and undoing the pass asks nothing either", async ({ page, serve }) => {
   await openHome(page, await serve("questions"));
+  await opened(page, /Lead printer/);
   const printer = question(page, "Lead printer");
   await printer.getByRole("button", { name: "Something else" }).click();
   await printer.getByRole("textbox").fill("2013");
@@ -336,6 +353,7 @@ test("a pass takes the job in with the year they typed: it is not asked again, n
 
 test("their receipt still undoes the year after a pass took the job in", async ({ page, serve }) => {
   await openHome(page, await serve("questions"));
+  await opened(page, /Lead printer/);
   const printer = question(page, "Lead printer");
   await printer.getByRole("button", { name: "Something else" }).click();
   await printer.getByRole("textbox").fill("2013");
@@ -350,6 +368,7 @@ test("their receipt still undoes the year after a pass took the job in", async (
 
 test("an Undo that the owner's own yes stands against says so, and changes nothing", async ({ page, serve }) => {
   await openHome(page, await serve("questions"));
+  await opened(page, /Lead printer/);
   await question(page, "Lead printer").getByRole("button", { name: "Choose 2014" }).click();
   await expect(page.getByText("Saved: 2014")).toBeFocused();
   await press(page, "/api/auto/run", { level: "careful" });
@@ -365,6 +384,7 @@ test("an Undo that the owner's own yes stands against says so, and changes nothi
 test("a paper with another year: it is asked again, with the year they gave as their answer", async ({ page, serve }) => {
   test.slow();
   await openHome(page, await serve("questions-again"));
+  await opened(page, /Lead printer/);
   const printer = question(page, "Lead printer");
   const side = printer.locator(".qb-side", { hasText: "Your answer" });
   await expect(side.locator(".qb-side-label")).toHaveText("2013");
@@ -384,6 +404,7 @@ test("the same firm: the button says so, and both names stay with their papers",
   test.slow();
   await openHome(page, await serve("questions"));
   await question(page, "Larkspur Maps").getByRole("button", { name: "Later" }).click();
+  await opened(page, "Gullwing Ferries");
   const firm = block(page).locator("section.qb", { hasText: "the same firm" });
   for (const name of ["Gullwing Ferries", "Gullwing Ferry Co"]) {
     await expect(firm.getByText(name, { exact: true }).first()).toBeVisible();
@@ -457,11 +478,13 @@ test("keys alone: reading order, Escape closes one layer, Enter answers and undo
   const larkspur = question(page, "Larkspur Maps");
   await page.getByRole("link", { name: /What am I best at/ }).focus();
   const said: string[] = [];
-  for (let i = 0; i < 8; i += 1) {
+  // The left column first (rt-87): the four counts stand between the question to try and these.
+  for (let i = 0; i < 12; i += 1) {
     await page.keyboard.press("Tab");
     said.push(await page.evaluate(() => document.activeElement!.textContent!.trim()));
   }
-  expect(said).toEqual(["Larkspur Maps", "Open the paper", "Choose 2018", "Open the paper", "Choose 2019", "Something else", "I don't know", "Later"]);
+  expect(said.slice(0, 4).every((name) => name.endsWith("→"))).toBe(true);
+  expect(said.slice(4)).toEqual(["Larkspur Maps", "Open the paper", "Choose 2018", "Open the paper", "Choose 2019", "Something else", "I don't know", "Later"]);
   // A paper opens over it and gives the focus back.
   await larkspur.getByRole("button", { name: "Open the paper" }).first().focus();
   await page.keyboard.press("Enter");

@@ -32,7 +32,9 @@ import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SameNames } from "../parts/SameName.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
+import { useCopy, useFollow } from "../follow.ts";
 import { State } from "../parts/State.tsx";
+import { SwitchedOff } from "../parts/SwitchedOff.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
@@ -213,6 +215,11 @@ export function Waiting({
   const [open, setOpen] = useState<string | null>(null);
   const [decided, setDecided] = useState<Record<number, Decided>>({});
   const [editing, setEditing] = useState<number | null>(null);
+  /** The suggestion that is being changed, as it was listed. */
+  const editingNow = useRef<WaitingRow | null>(null);
+  // While "Are these one?" is open, its name does not stand below it as a card as well. An answer of two gives the cards
+  // back; after one there is only the one fact, and what else waits about that name waits again.
+  const [paired, setPaired] = useState<Record<string, "one" | "two">>({});
   const [working, setWorking] = useState<number | null>(null);
   const [failed, setFailed] = useState<{ id: number; message: string } | null>(null);
   const [focusOn, setFocusOn] = useState<number | "top" | null>(null);
@@ -251,11 +258,14 @@ export function Waiting({
       knownIds: [...new Set(c.lines.flatMap((l) => l.ids))],
     }));
 
-  useEffect(() => {
-    let live = true;
+  const reads = useRef(0);
+  /** `quiet`: the records changed hands. What lies here stays: the cards with their ticks, and a suggestion that is being changed. */
+  const read = useCallback((quiet: boolean) => {
+    const mine = ++reads.current;
+    const live = () => reads.current === mine;
     (async () => {
       const { twin, demo } = await getStatus<{ demo?: boolean }>();
-      if (!twin) return live && setLoaded({ state: "none" });
+      if (!twin) return live() && setLoaded({ state: "none" });
       const fetchInitialCards = async (): Promise<CareerCards> => {
         if (twin.mode !== "own") return { cards: [], more: false };
         try {
@@ -266,10 +276,10 @@ export function Waiting({
             return { cards: [], more: false };
           }
           if (error instanceof ApiError && error.status === 403 && error.message) {
-            if (live) setCareerError(error.message);
+            if (live()) setCareerError(error.message);
             return { cards: [], more: false };
           }
-          if (live) setCareerError("Sosia could not read your job cards just now.");
+          if (live()) setCareerError("Sosia could not read your job cards just now.");
           return { cards: [], more: false };
         }
       };
@@ -305,10 +315,38 @@ export function Waiting({
         fetchSingleCard(),
         fetchAutoLog(),
       ]);
-      if (!live) return;
+      if (!live()) return;
 
       setHasAutoTab(autoRes.available || tab === "auto");
       setAutoInitial(autoRes.data);
+
+      if (quiet) {
+        const same = (slot: CardSlot, c: CareerCard) => c.of === slot.card.of && c.seen.some((key) => slot.card.seen.includes(key));
+        setCareerCards((was) => {
+          const kept = was.map((slot) => {
+            const now = initialCards.cards.find((c) => same(slot, c));
+            return now ? { ...slot, card: now, knownIds: [...new Set([...slot.knownIds, ...now.lines.flatMap((l) => l.ids)])] } : slot;
+          });
+          const others = initialCards.cards.filter((c) => !was.some((slot) => same(slot, c)));
+          return [...kept, ...toSlots(others.slice(0, Math.max(0, 3 - kept.length)))];
+        });
+        setSeenKeys((was) => [...new Set([...was, ...initialCards.cards.slice(0, 3).flatMap((c) => c.seen)])]);
+        setCareerMore(initialCards.more || initialCards.cards.length > 3);
+        setOneSourceCount(initialCards.oneSource ?? 0);
+        // What was answered was answered in the other twin: what waits in this one has no answer yet.
+        setDecided({});
+        setFactDecided({});
+        setPaired({});
+        setFailed(null);
+        setFactFailed(null);
+        setCareerError("");
+        const edited = editingNow.current;
+        const here = suggestions.items.find((row) => row.id === edited?.id);
+        // The same number for something else: a yes to what is typed would go to that.
+        if (edited && here && (here.label !== edited.label || here.kind !== edited.kind)) setEditing(null);
+        const items = edited && !here ? [edited, ...suggestions.items] : suggestions.items;
+        return setLoaded({ state: "ready", twin, demo: Boolean(demo), facts, suggestions: { ...suggestions, items } });
+      }
 
       let shownCards = initialCards.cards.slice(0, 3);
       let hasMore = initialCards.more || initialCards.cards.length > 3;
@@ -336,16 +374,19 @@ export function Waiting({
       setStoppedForNow(false);
       setLoaded({ state: "ready", twin, demo: Boolean(demo), facts, suggestions });
     })().catch((error: unknown) => {
-      if (!live) return;
+      if (!live()) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-      if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
-      if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none" });
-      setLoaded({ state: "failed", why: whyNotOpen(error) });
+      const show = (next: Loaded) => setLoaded((was) => (quiet && was.state === "ready" ? was : next));
+      if (error instanceof ApiError && error.code === "newer_format") return show({ state: "newer" });
+      if (error instanceof ApiError && error.code === "no_twin") return show({ state: "none" });
+      show({ state: "failed", why: whyNotOpen(error) });
     });
-    return () => {
-      live = false;
-    };
   }, [card, onSessionEnded]);
+  useEffect(() => {
+    read(false);
+    return () => void (reads.current += 1);
+  }, [read]);
+  useFollow(() => read(loaded.state === "ready"), loaded.state === "failed");
 
   useEffect(() => {
     if (prevTabProp.current === tab) return;
@@ -546,14 +587,12 @@ export function Waiting({
     opener.current?.focus();
   }, []);
 
-  // While "Are these one?" is open, its name does not stand below it as a card as well. An answer of two gives the cards
-  // back; after one there is only the one fact, and what else waits about that name waits again.
-  const [paired, setPaired] = useState<Record<string, "one" | "two">>({});
   const same = loaded.state === "ready" ? (loaded.suggestions.same ?? []) : [];
   const openPairs = same.filter((pair) => !paired[pairKey(pair)]), notTwo = same.filter((pair) => paired[pairKey(pair)] !== "two");
   const inPair = (kind: string | undefined, name: string | undefined) => openPairs.some((pair) => pair.kind === kind && name !== undefined && [pair.own.name, pair.other.name].some((one) => one.toLowerCase() === name.toLowerCase()));
   const rows = loaded.state === "ready" ? loaded.suggestions.items.filter((row) => !(row.change && "name" in row.change && inPair(row.change.kind, row.change.name))) : [];
-  const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
+  const mirror = useCopy(loaded.state === "ready" && loaded.twin.mode === "mirror");
+  editingNow.current = editing === null ? null : (rows.find((row) => row.id === editing) ?? null);
   /** The other waiting suggestions on the far side of a dispute: they get a no with this one's yes. */
   const othersOf = (row: WaitingRow, now = decided): number[] => row.against.flatMap((side) => (side.suggestion !== null && !now[side.suggestion] ? [side.suggestion] : []));
 
@@ -677,7 +716,7 @@ export function Waiting({
           {mirror && activeTab === "auto" && (
             <div className="auto-copy" role="note">
               This twin is a copy of what GigRadar holds, so nothing can be {judging ? "judged" : "undone"} here. Make it your own first, in{" "}
-              <a className="lk" href="#/settings">
+              <a className="lk" href="#/settings#own-records">
                 Settings
               </a>
               .
@@ -898,8 +937,9 @@ export function Waiting({
                       )}
                     </div>
                   )}
-                  {canDecide && !done && editing === row.id && row.change && (
+                  {!done && editing === row.id && row.change && (
                     <ChangeForm
+                      off={mirror}
                       change={row.change}
                       existing={row.existing}
                       busy={busy}
@@ -1092,7 +1132,7 @@ function sameAsk(a: Change | null | undefined, b: Change | null | undefined): bo
   return (a.employer ?? null) === (b.employer ?? null) && (a.kind !== "role" || (a.from ?? null) === (b.from ?? null));
 }
 
-function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Change; existing?: WaitingRow["existing"]; busy: boolean; onSave: (change: Change) => void; onCancel: () => void }) {
+function ChangeForm({ change, off, existing, busy, onSave, onCancel }: { change: Change; /** The twin is a copy now: what was typed stays. */ off: boolean; existing?: WaitingRow["existing"]; busy: boolean; onSave: (change: Change) => void; onCancel: () => void }) {
   const [name, setName] = useState(existing?.name ?? change.name);
   const [level, setLevel] = useState<Level>(change.do === "level" || change.do === "test" ? change.level : "intermediate");
   const [summary, setSummary] = useState(existing ? existing.summary ?? "" : change.do === "fact" ? (change.summary ?? "") : "");
@@ -1148,13 +1188,14 @@ function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Chan
         <label>To<input value={to} onChange={e => setTo(e.target.value)} placeholder="YYYY, YYYY-MM or YYYY-MM-DD" /></label>
       </>}
       <div className="ask-buttons">
-        <button type="submit" className="btn btn-yes mo-press" disabled={busy || !name.trim()}>
+        <button type="submit" className="btn btn-yes mo-press" disabled={off || busy || !name.trim()} aria-describedby={off ? "change-off" : undefined}>
           Yes, as changed
         </button>
         <button type="button" className="btn mo-press" onClick={onCancel}>
           Cancel
         </button>
       </div>
+      <SwitchedOff id="change-off" off={off} />
     </form>
   );
 }

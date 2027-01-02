@@ -52,6 +52,29 @@ p {
   color: var(--soft);
 }
 
+/* Under a form that is off on a copy. In the drop zone the ground is darker, so the words are too. */
+.switched-off {
+  margin-top: var(--space-2);
+}
+
+/* The names of damaged copies are long and have no spaces. */
+.forget-damaged {
+  margin-top: var(--space-4);
+}
+
+.forget-damaged ul {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
+}
+
+.forget-damaged code {
+  overflow-wrap: anywhere;
+}
+
+.dz .switched-off {
+  color: inherit;
+}
+
 /* ---------- the frame ---------- */
 .frame {
   display: grid;
@@ -643,6 +666,50 @@ svg [data-lit]:not(:focus-visible) {
   font-size: var(--text-sm);
 }
 
+.home-q-one {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.home-q-one[hidden] {
+  display: none;
+}
+
+.home-q-line {
+  margin: 0;
+  font: inherit;
+}
+
+.home-q-line + .home-q-one[hidden] + .home-q-line {
+  margin-top: calc(-1 * var(--space-4) - 1px);
+}
+
+.home-q-line button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--min-target);
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.home-q-line b {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
 .home-q-end {
   padding: var(--space-4) var(--space-6);
   border: 1.5px solid var(--edge);
@@ -659,21 +726,50 @@ svg [data-lit]:not(:focus-visible) {
   margin: var(--space-1) 0 var(--space-3);
 }
 
-@media (min-width: 1100px) {
-  main:has(.home-q):not(:has(.source)) {
-    max-width: 1280px;
-  }
+/* Two columns (rt-87): what you can do and what is in it at the left, what needs you at the right. The left parts float,
+   so each column has its own height and the parts stay one list, in the order they are read. */
+main:has(> .home-two) {
+  max-width: 1272px;
+}
 
-  main:not(:has(.source)) .home:has(> .home-q) {
-    display: grid;
-    grid-template: auto 1fr / minmax(0, 1fr) 380px;
-    column-gap: var(--space-10);
-  }
+.home-two {
+  display: flow-root;
+}
 
-  main:not(:has(.source)) .home > .home-q {
-    grid-area: 1 / 2 / span 2;
-    align-self: start;
-  }
+.home-two > * {
+  margin-left: calc(100% - 380px);
+}
+
+.home-two > :is(.home-first, .home-rest) {
+  float: left;
+  clear: left;
+  width: calc(100% - 380px - var(--space-10));
+  margin-left: 0;
+}
+
+.home-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  gap: var(--space-4);
+}
+
+.home-pair:not(:empty) {
+  margin-bottom: var(--space-6);
+}
+
+.home .home-pair > section,
+.home-two > .home-first > section {
+  margin-bottom: 0;
+}
+
+.home-two > .home-first {
+  margin-bottom: var(--space-4);
+}
+
+.home h2 {
+  margin-top: 0;
+  font-size: var(--text-base);
+  line-height: 1.25;
 }
 
 /* Five cards about how you sound (vt-06, voice-cards/v2.html homecard). */
@@ -697,12 +793,29 @@ svg [data-lit]:not(:focus-visible) {
 }
 
 .first-steps {
-  margin: var(--space-3) 0 0;
-  padding-left: var(--space-6);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .first-steps li {
-  min-height: var(--min-target);
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+}
+
+.first-steps .mark-shape {
+  color: var(--done);
+}
+
+.first-steps .to-do {
+  width: 14px;
+  height: 14px;
+  margin-left: 1px;
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
 }
 
 .first-steps li a {
@@ -716,27 +829,30 @@ svg [data-lit]:not(:focus-visible) {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1.5px solid var(--edge);
 }
 
+.home-two .counts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* A count opens the record of what it counts (PANT-4401). */
 .count-card {
-  background: var(--lift);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-large);
-  padding: var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-}
-
-/* A count opens the record of what it counts (PANT-4401): it opens something, so its outline is edge, not line. */
-a.count-card {
-  height: 100%;
+  gap: 2px;
   box-sizing: border-box;
-  border-color: var(--edge);
+  height: 100%;
+  padding: 10px var(--space-4) 10px 0;
+  border-bottom: 1px solid var(--line);
   color: var(--ink);
   text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+main a.count-card {
+  color: var(--ink);
 }
 
 .count-go {
@@ -744,13 +860,14 @@ a.count-card {
   padding-top: var(--space-1);
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
+  color: var(--twin-text);
 }
 
 .count-card .big strong {
-  display: block;
   font-family: var(--font-heading);
-  font-size: var(--text-xl);
-  line-height: var(--leading-heading);
+  font-size: var(--text-lg);
+  line-height: 1.2;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .missing,
@@ -764,11 +881,30 @@ a.count-card {
 .missing li {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-height: var(--min-target);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.miss-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--you-pale);
+  font-size: 15px;
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.miss-mark.held {
+  border: 1.5px dashed var(--soft);
+  border-radius: 4px;
+  background: none;
 }
 
 .missing + p {
@@ -800,6 +936,35 @@ a.count-card {
 .home-ask > p {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* What waits stands in plain rows on Home, its name underlined, its Yes and No beside it. */
+.home .waiting > li {
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.home-ask > :is(.row-button, .row-text) {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.home-ask .fact-name {
+  overflow-wrap: anywhere;
+}
+
+.home-ask > .row-button .fact-name {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.home-ask .soft {
+  overflow-wrap: anywhere;
 }
 
 /* Links in a sentence on Home still get a full tap target. */
@@ -1945,9 +2110,6 @@ select {
     font-size: var(--text-lg);
   }
 
-  .counts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* ---------- the phone's bar ---------- */
@@ -2056,14 +2218,306 @@ html:has(.frame-phone) {
 }
 
 /* ---------- settings ---------- */
-.settings section {
-  max-width: 36rem;
+/* Five groups (rt-87, design career-forms): the groups at the left and one open beside them; on a phone, and with very
+   large text, above each other. Each part stands on a card of its own. */
+.settings {
+  container-type: inline-size;
+  container-name: settings;
 }
 
-.settings section > small {
+@media (min-width: 1100px) {
+  main:has(> .settings) {
+    max-width: 1272px;
+  }
+}
+
+/* A copy, or a paired device: what cannot be done here stands first. */
+.set-notes {
+  display: grid;
+  gap: 12px;
+  max-width: 792px;
+  margin-bottom: 18px;
+}
+
+.set-note {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--edge);
+  border-left-width: 4px;
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+
+.set-note.paired {
+  border-left-color: var(--twin);
+}
+
+.set-note .lk {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--twin-text);
+}
+
+@media (max-width: 1099px) {
+  .set-note .lk {
+    display: flex;
+    width: fit-content;
+    min-height: var(--min-target);
+    margin-left: 0;
+  }
+}
+
+/* The own button (parts/OwnRecords.tsx). */
+.own-lines {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.own-lines:empty {
+  display: none;
+}
+
+.own-lines li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.own-lines .mark-shape {
+  margin-top: 5px;
+}
+
+.own-lines .stops {
+  color: var(--stopped);
+  font-weight: var(--weight-bold);
+}
+
+.own h3 {
+  margin: 20px 0 var(--space-1);
+  font: var(--weight-bold) var(--text-sm) / 1.3 var(--font-body);
+}
+
+.own .way-asked h3 {
+  margin-top: 0;
+}
+
+.own form label:not(.tick) {
+  display: block;
+  margin-top: 10px;
+  font-weight: var(--weight-bold);
+}
+
+.own form input:not([type="checkbox"]) {
+  width: 100%;
+}
+
+.own form input:disabled {
+  border-style: dashed;
+  background: var(--paper);
+  color: var(--soft);
+}
+
+.own form .btn {
+  margin-top: 12px;
+}
+
+.own .btn-yes:disabled {
+  border-style: dashed;
+  background: var(--paper);
+}
+
+.own .way-failed {
+  overflow-wrap: anywhere;
+}
+
+.own .way-failed p + p {
+  margin-top: var(--space-2);
+}
+
+.own-whole {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-medium);
+  background: var(--done-pale);
+  color: var(--done);
+}
+
+.own-whole .mark-shape {
+  vertical-align: -3px;
+}
+
+.set {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 0 40px;
+  align-items: start;
+}
+
+.set-groups {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.set-groups a {
+  display: block;
+  padding: 10px 12px;
+  min-height: var(--min-target);
+  border-left: 4px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.set-groups b {
+  display: block;
+  font-weight: 400;
+}
+
+.set-groups small {
+  display: block;
+  margin-top: 2px;
+  color: var(--soft);
+}
+
+.set-groups [aria-current="page"] {
+  border-left-color: var(--ink);
+  background: var(--lift);
+}
+
+.set-groups [aria-current="page"] b {
+  font-weight: var(--weight-bold);
+}
+
+@media (hover: hover) {
+  .set-groups a:hover:not([aria-current="page"]) {
+    border-left-color: var(--edge);
+    background: var(--lift);
+  }
+}
+
+.set-open {
+  min-width: 0;
+}
+
+.set-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+  gap: 24px 32px;
+  align-items: start;
+}
+
+.set-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  min-width: 0;
+}
+
+.set-stack:empty {
+  display: none;
+}
+
+.set-cols > section,
+.set-stack > section {
+  min-width: 0;
+  max-width: 44rem;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  scroll-margin-top: var(--space-6);
+}
+
+/* The part an address named. */
+.set-open section[data-landed] {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.set-open h2 {
+  margin: 0 0 var(--space-1);
+  font: var(--weight-bold) var(--text-base) / 1.25 var(--font-heading);
+}
+
+.settings :is(h1, h2):focus:not(:focus-visible) {
+  outline: none;
+}
+
+.set-open section > small {
   display: block;
   font-size: var(--text-sm);
   margin-bottom: var(--space-3);
+}
+
+.set-open section > :last-child {
+  margin-bottom: 0;
+}
+
+/* Buttons of one part stand beside each other where there is room. */
+.set-open section > p:has(> :is(.btn, .file-pick):only-child) {
+  display: inline-block;
+  max-width: 100%;
+  margin-right: 10px;
+}
+
+.set-open .file-pick label {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.set-open section > label[for] {
+  display: block;
+  font-weight: var(--weight-bold);
+}
+
+.set-open section > label[for] + input {
+  width: 100%;
+}
+
+.set-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+  font-weight: var(--weight-bold);
+}
+
+@container settings (max-width: 44rem) {
+  .set {
+    display: block;
+  }
+
+  .set-groups {
+    margin-bottom: 20px;
+  }
+
+  .set-groups a {
+    min-height: 60px;
+    padding: 10px 8px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .set-groups a:last-child {
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* The bar at the left is gone here; the open one is marked by its weight and its edge at the top. */
+  .set-groups [aria-current="page"] {
+    border-top: 3px solid var(--ink);
+  }
+
+  .set-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
 }
 
 .options {
@@ -8993,6 +9447,7 @@ html:has(.rp .take) {
 .sw-level {
   display: block;
   width: 100%;
+  font-family: inherit;
   padding: 14px 16px;
   border: 1.5px solid var(--edge);
   border-radius: var(--radius-medium);

@@ -29,7 +29,7 @@ const call = (page: Page, method: string, route: string, body?: unknown) =>
 /** Chooses the way in Settings, as the owner would, then opens How you sound. */
 async function voiceAs(page: Page, style: Style): Promise<void> {
   await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
-  await page.goto(`${new URL(page.url()).origin}/#/settings`);
+  await page.goto(`${new URL(page.url()).origin}/#/settings#cards-shown`);
   const group = page.getByRole("group", { name: "How cards are shown" });
   const names = { hand: "Hand of cards", both: "Both on one card", one: "One card yes or no", mix: "Mix it up" };
   await group.getByRole("button", { name: names[style] }).click();
@@ -345,8 +345,8 @@ test("with no cards, neither Home nor Settings says anything about cards", async
   await openWindow(page, await serve("voice-none"));
   await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
   await expect(page.getByRole("region", { name: "How you sound" })).toHaveCount(0);
-  await page.goto(`${new URL(page.url()).origin}/#/settings`);
-  await expect(page.getByRole("heading", { name: "Who thinks with your twin" })).toBeVisible();
+  await page.goto(`${new URL(page.url()).origin}/#/settings#cards-shown`);
+  await expect(page.getByRole("heading", { name: "Your sides" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "How cards are shown" })).toHaveCount(0);
 });
 

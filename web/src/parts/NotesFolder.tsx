@@ -5,11 +5,12 @@
 import { useState } from "react";
 
 import { ApiError, send, type NotesFolderList, type ReadNotesOutcome } from "../api.ts";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const said = (error: unknown, fallback: string) => (error instanceof ApiError && error.code !== "internal" ? error.message : fallback);
 
-export function NotesFolder({ onRead, ended }: { onRead: () => void; ended: (error: unknown) => boolean }) {
+export function NotesFolder({ onRead, ended, mirror = false }: { onRead: () => void; mirror?: boolean; ended: (error: unknown) => boolean }) {
   const [folder, setFolder] = useState("");
   const [listedFolder, setListedFolder] = useState<string | null>(null);
   const [program, setProgram] = useState("mnemosyne");
@@ -109,9 +110,10 @@ export function NotesFolder({ onRead, ended }: { onRead: () => void; ended: (err
               </li>
             ))}
           </ul>
-          <button type="button" className="btn mo-press" disabled={busy !== null || ticked.size === 0} onClick={() => void readTicked()}>
+          <button type="button" className="btn mo-press" disabled={mirror || busy !== null || ticked.size === 0} aria-describedby={mirror ? "notes-off" : undefined} onClick={() => void readTicked()}>
             {busy === "reading" ? "Reading…" : `Read ${plural(ticked.size, "ticked note")}`}
           </button>
+          <SwitchedOff id="notes-off" off={mirror} />
         </>
       )}
 

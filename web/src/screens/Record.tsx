@@ -9,6 +9,7 @@ import type { AskedKeep } from "../parts/asked.ts";
 import { certificateKeep } from "../parts/certificate-form.ts";
 import { FormsKeep } from "../parts/piece-forms.ts";
 import { byGiver, CertificateSources, certificateSub, closedGivers, earnedWords, GiverHead, type GiverGroup, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
+import { useCopy, useFollow } from "../follow.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
@@ -383,20 +384,24 @@ export function Record({
     [onSessionEnded],
   );
 
+  const [again, setAgain] = useState(0);
+  useFollow(() => setAgain((n) => n + 1), twin.state === "failed");
   useEffect(() => {
     let live = true;
+    // What is on the page stays when it cannot be read again.
+    const show = (next: Twin) => setTwin((was) => (was.state === "ready" ? was : next));
     getStatus()
       .then(({ twin: t }) => live && setTwin(t ? { state: "ready", twin: t } : { state: "none" }))
       .catch((error: unknown) => {
         if (!live) return;
-        if (error instanceof ApiError && error.code === "newer_format") return setTwin({ state: "newer" });
-        if (error instanceof ApiError && error.code === "no_twin") return setTwin({ state: "none" });
-        failed(error, () => setTwin({ state: "failed", why: whyNotOpen(error) }));
+        if (error instanceof ApiError && error.code === "newer_format") return show({ state: "newer" });
+        if (error instanceof ApiError && error.code === "no_twin") return show({ state: "none" });
+        failed(error, () => show({ state: "failed", why: whyNotOpen(error) }));
       });
     return () => {
       live = false;
     };
-  }, [failed]);
+  }, [failed, again]);
 
   useEffect(() => {
     opener.current = null;
@@ -437,12 +442,12 @@ export function Record({
     get<Found>("/api/search", { q, kind, limit: 50 })
       .then((found) => live && setSearched({ q, found }))
       .catch((error: unknown) => {
-        if (live) failed(error, () => setSearched({ q, failed: true }));
+        if (live) failed(error, () => setSearched((was) => was ?? { q, failed: true }));
       });
     return () => {
       live = false;
     };
-  }, [query, revision, failed]);
+  }, [query, revision, again, failed]);
 
   const toggleFilter = (id: OnlyFilter) => {
     const has = onlyFilters.includes(id);
@@ -452,7 +457,7 @@ export function Record({
 
   const clearFilters = () => show({ ...shown, only: null });
 
-  const mirror = twin.state === "ready" && twin.twin.mode === "mirror";
+  const mirror = useCopy(twin.state === "ready" && twin.twin.mode === "mirror");
   const phone = usePhone();
   const kindChoice = (
     <span key="kind" className="find-kind">
@@ -491,7 +496,7 @@ export function Record({
           {mirror && (
             <div className="rec-copy" role="note" aria-label="Copy of GigRadar">
               This twin is a copy of what GigRadar holds. You can read everything here; to answer or change it, make the twin your own.{" "}
-              <a className="lk" href="#/settings">
+              <a className="lk" href="#/settings#own-records">
                 Make it my own
               </a>
             </div>
@@ -595,7 +600,7 @@ type Rows<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; it
 type Failed = (error: unknown, fallback: () => void) => void;
 
 /** One page of 50 after another (rt-82). With `all`, every page, so a client sort covers the whole list. */
-function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed, all = false) {
+function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed, all = false, open?: { readonly current: string | null }) {
   const [rows, setRows] = useState<Rows<T>>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify(params);
@@ -623,9 +628,9 @@ function usePages<T>(route: string, params: Record<string, string | number | und
   );
   useEffect(() => load(), [load, attempt]);
   const retry = useCallback(() => setAttempt((v) => v + 1), []);
-  /** The rows on the screen with what they say now. None comes or goes: an open page stands under its row. */
+  /** The rows on the screen with what they say now. None comes or goes, unless the `whole` list is another: then only the row of an open page stays. */
   const shownCount = rows.state === "ready" ? rows.items.length : 0;
-  const reread = useCallback(async () => {
+  const reread = useCallback(async (whole = false) => {
     const now = new Map<string, T>();
     let after: string | undefined;
     try {
@@ -637,8 +642,16 @@ function usePages<T>(route: string, params: Record<string, string | number | und
     } catch {
       return; // What is on the screen stays; the next opening of the list reads it.
     }
+    if (whole)
+      return setRows((was) => {
+        const items = [...now.values()];
+        const at = was.state === "ready" && open?.current && !now.has(open.current) ? was.items.findIndex((item) => (item as { link: string }).link === open.current) : -1;
+        if (was.state === "ready" && at >= 0) items.splice(Math.min(at, items.length), 0, was.items[at]!);
+        return { state: "ready", items, next: after ?? null };
+      });
     setRows((was) => (was.state === "ready" ? { ...was, items: was.items.map((item) => now.get((item as { link: string }).link) ?? item) } : was));
-  }, [key, route, shownCount]);
+  }, [key, route, shownCount, open]);
+  useFollow(() => (rows.state === "ready" ? void reread(true) : retry()), rows.state === "failed");
   /** All of them once more, rows that came since included, without the list going away meanwhile. */
   const renew = useCallback(async () => {
     const items: T[] = [];
@@ -940,7 +953,9 @@ function CareerTab({
   const meta = CAREER_META[tab];
   const onlyParam = formatOnly(only) ?? undefined;
   const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}) }), [meta.params, onlyParam]);
-  const { rows, retry, reread, renew, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates");
+  /** The row an open page stands under. */
+  const openRowLink = useRef<string | null>(null);
+  const { rows, retry, reread, renew, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates", openRowLink);
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
@@ -962,6 +977,7 @@ function CareerTab({
 
   const currentOpen = stack.length > 0 ? stack[stack.length - 1]! : null;
   const rootOpen = stack.length > 0 ? stack[0]! : null;
+  openRowLink.current = rootOpen?.link ?? null;
 
   // Reset opened page when filters change and root item is no longer listed.
   useEffect(() => {
@@ -1006,9 +1022,10 @@ function CareerTab({
   const rereadSeq = useRef(0);
   const askedKeep = useRef<AskedKeep>(new Map());
   const [formsKeep] = useState(() => new FormsKeep());
+  useFollow(() => formsKeep.moved());
   const openId = useRef<number | null>(null);
   openId.current = currentOpen?.id ?? null;
-  const onAnswered = useCallback(() => {
+  const readOpen = useCallback(() => {
     const id = openId.current;
     if (id === null) return;
     const mine = ++rereadSeq.current;
@@ -1018,8 +1035,14 @@ function CareerTab({
       },
       (error: unknown) => failed(error, () => undefined),
     );
+  }, [failed]);
+  const onAnswered = useCallback(() => {
+    if (openId.current === null) return;
+    readOpen();
     void reread();
-  }, [failed, reread]);
+  }, [readOpen, reread]);
+  // The records changed hands: the page that is open stays, with its forms and what is typed in them.
+  useFollow(() => (openedState === "failed" ? setOpenedAttempt((v) => v + 1) : readOpen()), openedState === "failed");
 
   /** The open piece was joined into another: that one stands in its place, also on the way back. */
   const onReplaced = useCallback(

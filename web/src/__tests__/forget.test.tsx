@@ -55,6 +55,27 @@ describe("forget this source", () => {
     expect(await screen.findByText(/is forgotten/)).toBeTruthy();
   });
 
+  it("names a damaged copy, forgets everywhere else only when told to, and says that the copy is still there", async () => {
+    const file = "twin.db.after-switch-2026-12-01T10-00-00Z";
+    const { calls } = fakeServer({
+      "/api/open": { body: OPENED_DOC },
+      "/api/forget": (_url, init): Reply => {
+        if (init.method !== "POST") return { body: GOES };
+        return JSON.parse(String(init.body)).leave ? { body: { forgotten: true, goes: { ...GOES, copiesLeft: [file] } } } : { status: 409, body: { error: { code: "damaged_copy", message: "no" }, files: [file] } };
+      },
+    });
+    render(<SourcePanel link="sosia:document/3#line=2" onClose={() => {}} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Forget this source" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Forget it" }));
+    const said = await screen.findByRole("alert");
+    expect(document.activeElement).toBe(said);
+    expect(said.textContent).toContain("Nothing was forgotten yet.");
+    expect(said.textContent).toContain(file);
+    await userEvent.click(within(said).getByRole("button", { name: "Forget it everywhere else, leave that copy" }));
+    expect((await screen.findByText(/is forgotten here/)).textContent).toContain(`Not forgotten in ${file}`);
+    expect(calls.filter((c) => c.init.method === "POST").map((c) => JSON.parse(String(c.init.body)))).toEqual([{ link: "sosia:document/3" }, { link: "sosia:document/3", leave: [file] }]);
+  });
+
   it("names a public copy elsewhere before the yes", async () => {
     const copy = { file: "/made-up/site/public.db", madeAt: "2026-12-01T10:00:00Z", state: "replace", goes: 2, new: 0, missing: false };
     fakeServer({ "/api/open": { body: OPENED_DOC }, "/api/forget": { body: { ...GOES, publicCopies: [copy] } } });

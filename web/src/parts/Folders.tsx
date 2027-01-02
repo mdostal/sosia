@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useState, useRef } from "react";
 
 import { ApiError, get, send, type FolderKind, type IntakeLists, type SyncReport, type IntakeStatus } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import { Mark } from "./Marks.tsx";
+import { SwitchedOff } from "./SwitchedOff.tsx";
 import { heldSays } from "./Turns.tsx";
 
 const KINDS: Array<{ as: FolderKind; says: string }> = [
@@ -35,7 +37,7 @@ export function reportSays(report: SyncReport): string[] {
 
 type Lists = { state: "loading" } | { state: "failed" } | { state: "ready"; lists: IntakeLists };
 
-export function Folders({ onRead, ended }: { onRead: () => void; ended: (error: unknown) => boolean }) {
+export function Folders({ onRead, ended, mirror = false }: { onRead: () => void; mirror?: boolean; ended: (error: unknown) => boolean }) {
   const handlers = useRef({ onRead, ended });
   handlers.current = { onRead, ended };
   const [lists, setLists] = useState<Lists>({ state: "loading" });
@@ -47,11 +49,13 @@ export function Folders({ onRead, ended }: { onRead: () => void; ended: (error: 
   const [current, setCurrent] = useState<string | null>(null);
   const [report, setReport] = useState<SyncReport | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     get<IntakeLists>("/api/intake")
       .then((got) => setLists({ state: "ready", lists: got }))
-      .catch((error: unknown) => ended(error) || setLists({ state: "failed" }));
+      .catch((error: unknown) => ended(error) || setLists((was) => (was.state === "ready" ? was : { state: "failed" })));
   }, [ended]);
+  useEffect(load, [load]);
+  useFollow(load, lists.state !== "ready");
 
   /** Keeps the whole new lists; the server says when a path is not a whole one. */
   const keep = useCallback(
@@ -193,9 +197,10 @@ export function Folders({ onRead, ended }: { onRead: () => void; ended: (error: 
         </button>
       </form>
 
-      <button type="button" className="btn mo-press" disabled={reading || folders.length === 0} onClick={() => void read()}>
+      <button type="button" className="btn mo-press" disabled={mirror || reading || folders.length === 0} aria-describedby={mirror ? "folders-off" : undefined} onClick={() => void read()}>
         Read now
       </button>
+      <SwitchedOff id="folders-off" off={mirror} />
       {reading && <p role="status">{current ?? "Reading the folders…"}</p>}
       {problem && <p role="alert">{problem}</p>}
       {report && (

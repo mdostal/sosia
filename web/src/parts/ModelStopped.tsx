@@ -29,7 +29,7 @@ export function ModelStopped({ again = 0 }: { again?: number }) {
   return (
     <p className="model-stopped mo-appear" role="status">
       Your model is not running, so answers wait.{" "}
-      <a className="mo-link" href="#/settings">
+      <a className="mo-link" href="#/settings#who">
         Settings
       </a>
     </p>

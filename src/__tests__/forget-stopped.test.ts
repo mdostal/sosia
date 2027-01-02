@@ -12,12 +12,13 @@ import { openChats, saveChat } from "../app/chats.ts";
 import { makeBackup } from "../backup.ts";
 import { openChoices } from "../choices.ts";
 import { chooseSeen, chooseSourceSeen, seenOf } from "../for-others.ts";
-import { forget, ForgetError } from "../forget.ts";
+import { DamagedCopyError, forget, ForgetError } from "../forget.ts";
 import { createTwin, setMeta, twinDbPath, UNFINISHED_FORGET_FILE } from "../home.ts";
 import { accept, addDocument, suggest, type Change } from "../record.ts";
 import { addWriting, listWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { stopAt } from "./stop-at.ts";
 
+const KEPT = "twin.db.after-switch-2026-06-01T10-00-00Z";
 let root: string, start: string, n = 0;
 const A = { chat: "00000000-0000-4000-8000-0000000000aa", name: "Long Shelf", code: "code 4471" }, B = { chat: "00000000-0000-4000-8000-0000000000bb", name: "Wide Shelf", code: "code 5582" };
 const at = (): { now: string } => ({ now: new Date(Date.parse("2026-07-01T10:00:00.000Z") + 60_000 * (n += 1)).toISOString() });
@@ -56,6 +57,8 @@ beforeAll(async () => {
   for (const [who, had] of [[A, a], [B, b]] as const) withChat(start, who, [had.link, `sosia:fact/${had.fact}`]);
   await makeBackup({ home: start, now: new Date(at().now) });
   fs.copyFileSync(twinDbPath(start), `${twinDbPath(start)}.before-upgrade`);
+  // And the twin that is kept when the owner goes back to GigRadar's copy.
+  fs.copyFileSync(twinDbPath(start), path.join(start, KEPT));
 });
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -101,6 +104,75 @@ describe("a forget that is stopped at any write", () => {
       if (done) expect(stop).toBeGreaterThan(20);
     }
   }, 120_000);
+
+  it("is done to the end when a copy got damaged meanwhile and the owner leaves that one", () => {
+    const home = path.join(root, "broke");
+    fs.cpSync(start, home, { recursive: true });
+    const other = new DatabaseSync(path.join(home, "chats.db"));
+    other.exec("BEGIN IMMEDIATE");
+    try { expect(() => forget(home, a.link, at())).toThrow(/stopped half way/); } finally { other.exec("ROLLBACK"); other.close(); }
+    const bytes = fs.readFileSync(path.join(home, KEPT));
+    fs.writeFileSync(path.join(home, KEPT), bytes.subarray(0, bytes.length / 2));
+    expect(() => forget(home, b.link, at())).toThrow(DamagedCopyError);
+    expect(fs.existsSync(path.join(home, UNFINISHED_FORGET_FILE))).toBe(true);
+    expect(forget(home, b.link, { ...at(), leave: [KEPT] }).copiesLeft).toEqual([KEPT]);
+    expect([...traces(home, A.code), ...traces(home, B.code)].filter((name) => name !== KEPT)).toEqual([]);
+    expect(fs.existsSync(path.join(home, UNFINISHED_FORGET_FILE))).toBe(false);
+  }, 30_000);
+
+  it("takes away what a killed forget was working on, and no backup takes that in", async () => {
+    const home = path.join(root, "killed");
+    fs.cpSync(start, home, { recursive: true });
+    const left = [".forget-4242-0a1b2c3d.tmp", ".forget-4242-0a1b2c3d.tmp-twin", ".forget-4242-0a1b2c3d.tmp-journal"];
+    for (const name of left) fs.copyFileSync(twinDbPath(home), path.join(home, name));
+    const made = await makeBackup({ home, now: new Date(at().now) });
+    const db = new DatabaseSync(made.file, { readOnly: true });
+    try { expect(db.prepare("SELECT path FROM files WHERE path LIKE '.forget-%'").all()).toEqual([]); } finally { db.close(); }
+    forget(home, a.link, at());
+    expect(fs.readdirSync(home).filter((name) => name.startsWith(".forget-"))).toEqual([]);
+    expect(traces(home, A.code)).toEqual([]);
+  }, 30_000);
+
+  it.each(["a snapshot", "a backup"])("goes on when a kill left a journal beside %s", (which) => {
+    const home = path.join(root, `journal-${which.slice(2)}`);
+    fs.cpSync(start, home, { recursive: true });
+    const snapshot = which === "a snapshot", name = snapshot ? "twin.db.before-upgrade" : path.join("backups", fs.readdirSync(path.join(home, "backups")).find((file) => file.endsWith(".sosia"))!);
+    const file = path.join(home, name), db = new DatabaseSync(file);
+    // The file half written, with its journal beside it: what is on the disk when the process is killed here.
+    db.exec("PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; BEGIN IMMEDIATE");
+    db.exec(snapshot ? "UPDATE documents SET text = text || hex(zeroblob(20000))" : "UPDATE files SET data = zeroblob(length(data)) WHERE data IS NOT NULL");
+    for (const end of ["", "-journal"]) fs.copyFileSync(`${file}${end}`, path.join(root, `half${end}`));
+    db.exec("ROLLBACK");
+    db.close();
+    for (const end of ["", "-journal"]) fs.renameSync(path.join(root, `half${end}`), `${file}${end}`);
+    expect(forget(home, a.link, at()).copiesLeft).toBeUndefined();
+    expect(traces(home, A.code)).toEqual([]);
+    expect(traces(home, B.code)).not.toEqual([]);
+  }, 30_000);
+
+  it("is not stopped by what macOS writes beside a file, or by a folder with a name like its own", () => {
+    const home = path.join(root, "beside");
+    fs.cpSync(start, home, { recursive: true });
+    fs.writeFileSync(path.join(home, "backups", "._one.sosia"), "Mac OS X        attributes");
+    fs.mkdirSync(path.join(home, ".forget-1-0a1b2c3d.tmp"));
+    expect(forget(home, a.link, at()).copiesLeft).toBeUndefined();
+    fs.rmSync(path.join(home, "backups", "._one.sosia"));
+    expect(traces(home, A.code)).toEqual([]);
+  }, 30_000);
+
+  it.each(["a snapshot", "a backup"])("names %s whose first page is gone: the words can still be in it", (which) => {
+    const home = path.join(root, `no-head-${which.slice(2)}`);
+    fs.cpSync(start, home, { recursive: true });
+    const name = which === "a snapshot" ? "twin.db.before-upgrade" : path.join("backups", fs.readdirSync(path.join(home, "backups")).find((file) => file.endsWith(".sosia"))!);
+    const bytes = fs.readFileSync(path.join(home, name));
+    fs.writeFileSync(path.join(home, name), bytes.fill(0, 0, 4096));
+    expect(bytes.includes(A.code)).toBe(true);
+    expect(() => forget(home, a.link, at())).toThrow(DamagedCopyError);
+    expect(read(home, (db) => db.prepare("SELECT 1 FROM documents WHERE id = ?").get(Number(a.link.split("/")[1])))).toBeDefined();
+    expect(forget(home, a.link, { ...at(), leave: [name] }).copiesLeft).toEqual([name]);
+    fs.rmSync(path.join(home, name));
+    expect(traces(home, A.code)).toEqual([]);
+  }, 30_000);
 
   it("says so, and leaves the chats of a source that is not done to the next one", () => {
     const home = path.join(root, "held");

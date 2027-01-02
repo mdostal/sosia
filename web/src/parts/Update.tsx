@@ -65,7 +65,7 @@ export function Update() {
         </button>
       )}
       {(notice.state === "asks" || notice.state === "shown") && (
-        <a className="mo-link" href="#/settings">
+        <a className="mo-link" href="#/settings#updates">
           {notice.state === "asks" ? "See what changes" : "How to install it"}
         </a>
       )}

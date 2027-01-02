@@ -11,6 +11,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type Side, type SidesView, type SourcePieces } from "../api.ts";
 import { PieceSideChoice, pieceWhere } from "../parts/PieceSides.tsx";
+import { useFollow } from "../follow.ts";
 import { State } from "../parts/State.tsx";
 import { ToneRules } from "../parts/ToneRules.tsx";
 
@@ -77,16 +78,18 @@ export function Sides({ onSessionEnded }: { onSessionEnded: () => void }) {
     [onSessionEnded],
   );
 
-  const load = useCallback(() => {
+  const load = useCallback((quiet = false) => {
     get<SidesView>("/api/sides")
       .then((view) => setLoaded({ state: "ready", view }))
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.code === "newer_format") return setLoaded({ state: "newer" });
-        setLoaded({ state: "error", message: ended(e) });
+        const message = ended(e);
+        setLoaded((was) => (quiet && was.state === "ready" ? was : { state: "error", message }));
       });
   }, [ended]);
 
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
+  useFollow(() => load(true), loaded.state !== "ready");
 
   /** Runs one change. A change that answers with the whole view shows it; a side's own change loads it again. */
   const change = async (doing: () => Promise<SidesView | unknown>, done: string) => {
@@ -108,7 +111,7 @@ export function Sides({ onSessionEnded }: { onSessionEnded: () => void }) {
     <div className="settings sides">
       <h1>Your sides</h1>
       <p className="soft">
-        <a className="mo-link back" href="#/settings">
+        <a className="mo-link back" href="#/settings#your-sides">
           Back to settings
         </a>
       </p>

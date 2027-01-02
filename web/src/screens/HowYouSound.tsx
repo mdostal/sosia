@@ -22,6 +22,7 @@ import {
   type VoiceRound,
   type VoiceWay,
 } from "../api.ts";
+import { useFollow } from "../follow.ts";
 import { Deck, type DeckHandle, type Way } from "../parts/Deck.tsx";
 
 const ICON = {
@@ -119,6 +120,12 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
       .catch((e: unknown) => void trouble(e));
   }, [trouble]);
 
+  // The cards are not the records: a card and what is written on it stay. Only what could not be read is read again.
+  const [again, setAgain] = useState(0);
+  useFollow(() => {
+    if (loadError !== null) setAgain((n) => n + 1);
+  }, loadError !== null);
+
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -129,6 +136,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         if (!alive) return;
         setRound(view);
         setNone(!view);
+        setLoadError(null);
       } catch (e) {
         if (alive && !trouble(e)) setLoadError(e instanceof Error ? e.message : "Something went wrong in Sosia.");
       }
@@ -137,7 +145,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     return () => {
       alive = false;
     };
-  }, [loadEarlier, trouble]);
+  }, [loadEarlier, trouble, again]);
 
   // A key or a press since the screen opened: the owner is somewhere, maybe in the menu, and stays there.
   const moved = useRef(false);

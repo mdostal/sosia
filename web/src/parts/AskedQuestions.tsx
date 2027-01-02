@@ -1,12 +1,14 @@
-// Where the owner's sources disagree, asked on Home three at a time and at the top of an opened page (rt-83, PANT-4879).
+// Where the owner's sources disagree, asked on Home three at a time, one of them whole (rt-87), and at the top of an opened
+// page (rt-83, PANT-4879).
 // Each is the same Question as on a job card: nothing is picked beforehand, and the receipt keeps its Undo until they leave.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, type Question as QuestionData } from "../api.ts";
 import type { AskedQuestion, OpenQuestionsReply, QuestionAbout } from "../api/card-questions.ts";
 import { getOpenQuestions } from "../api/open-questions.ts";
 import { openOnTimelineHref, waitingCardHref } from "../route.ts";
-import { askedOf, marked, readAgain, type Asked, type AskedKeep } from "./asked.ts";
+import { useFollow } from "../follow.ts";
+import { askedOf, marked, readAgain, typedIn, type Asked, type AskedKeep } from "./asked.ts";
 import { CARD_WORDS, questionAboutWords, tooLateWords } from "./card-words.ts";
 import { Question, type QuestionProps, type QuestionSavedPhase } from "./Question.tsx";
 
@@ -14,7 +16,7 @@ type Is = (is: Asked["is"], more?: Pick<Asked, "message" | "saved">) => void;
 type Shared = Pick<QuestionProps, "level" | "heading" | "about" | "numberOf" | "lineName" | "readOnly" | "focusOnMount" | "onOpenSource" | "onSessionEnded">;
 
 /** One question; `name` is what it is about, `onIs` says what became of it, and `onRead` that the server holds something else now. */
-function AskedOne({ item, name, onIs, onRead, ...shown }: { item: Asked; name: string; onIs: Is; onRead: () => void } & Shared) {
+function AskedOne({ item, name, onIs, onRead, onTyped, ...shown }: { item: Asked; name: string; onIs: Is; onRead: () => void; onTyped: (typed: boolean) => void } & Shared) {
   const note = useRef<HTMLParagraphElement>(null);
   const late = item.message !== undefined, gone = item.is === "gone";
   useEffect(() => {
@@ -29,6 +31,7 @@ function AskedOne({ item, name, onIs, onRead, ...shown }: { item: Asked; name: s
       {...shown}
       question={item.q}
       onSaving={() => onIs("saving")}
+      onTyped={onTyped}
       initialSaved={item.is === "done" ? item.saved : undefined}
       onAnswered={(_reply, choice, label) => done(choice === "unknown" || choice === "later" ? { kind: "saved_quiet", choice } : { kind: "saved_factual", choice, label })}
       onUndone={() => {
@@ -100,6 +103,7 @@ export function PageQuestion({ link, name, keep, conflict, readAs, onChanged, ..
           item={item}
           name={name}
           onIs={(is, more) => setItems((now) => marked(now.some((one) => one.q.question === item.q.question) ? now : [...now, item], item.q.question, is, more))}
+          onTyped={(typed) => setItems((now) => [...typedIn(now.some((one) => one.q.question === item.q.question) ? now : [...now, item], item.q.question, typed)])}
           onRead={() => onChanged?.()}
         />
       ))}
@@ -120,6 +124,21 @@ function AboutLine({ about, ends }: { about: QuestionAbout; ends: QuestionData["
       </a>
       {about.at ? ` at ${about.at}` : ""}
     </>
+  );
+}
+
+/** What a question is about, in one line: Home stays short (rt-87), and a press opens it in its place. */
+function AboutButton({ about, ends, onOpen }: { about: QuestionAbout; ends: QuestionData["ends"]; onOpen: () => void }) {
+  return (
+    <h3 className="home-q-line">
+      <button type="button" className="mo-press" aria-expanded={false} onClick={onOpen}>
+        <span>
+          {questionAboutWords(ends, !about.at)} <b>{about.name}</b>
+          {about.at ? ` at ${about.at}` : ""}
+        </span>
+        <span aria-hidden="true">＋</span>
+      </button>
+    </h3>
   );
 }
 
@@ -149,6 +168,9 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
   const [dealing, setDealing] = useState(false);
   /** The helping whose first heading takes the focus as it comes. */
   const [focusOn, setFocusOn] = useState<number | null>(null);
+  /** The one the owner opened last, or took back: it stands whole. */
+  const [chosen, setChosen] = useState<string | null>(null);
+  const pressed = useRef(false);
   const block = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const seq = useRef(0);
@@ -179,7 +201,9 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
           const kept = readAgain(was, now.questions, now.total <= now.questions.length, now.said);
           // Nothing was said yet: the first three as they are now, so one whose paper was let go is back in its place.
           if (next !== "three" && kept.every((item) => item.is === "open")) {
-            return now.questions.slice(0, THREE).map((q) => kept.find((item) => item.q.question === q.question) ?? { q, is: "open", deal });
+            const three = now.questions.slice(0, THREE);
+            const shown = three.map((q): Asked<AskedQuestion> => kept.find((item) => item.q.question === q.question) ?? { q, is: "open", deal });
+            return [...shown, ...kept.filter((item) => item.typed && !three.some((q) => q.question === item.q.question))];
           }
           if (next !== "three") return kept;
           // What was put off and comes up again is asked once: its old receipt goes.
@@ -198,6 +222,8 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
     [onSessionEnded, onTotal],
   );
 
+  // The records changed hands: other questions may be open there. What the owner typed and the receipts stay.
+  useFollow(() => void reread(), failed);
   // Another window may have answered one meanwhile, or a paper here was held.
   useEffect(() => {
     const back = () => void reread();
@@ -231,6 +257,17 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
     if (enough && block.current?.contains(document.activeElement)) end.current?.focus();
   }, [enough]);
 
+  // One question stands whole: the chosen one while it waits; else the next after it that waits, or the first.
+  const waits = (item: Asked) => item.is !== "done" && item.is !== "gone";
+  const at = items.findIndex((item) => item.q.question === chosen);
+  const whole = [...items.slice(Math.max(at, 0)), ...items].find(waits);
+  const opens = whole?.q.question;
+  useEffect(() => {
+    if (!pressed.current) return;
+    pressed.current = false;
+    block.current?.querySelector<HTMLElement>(".home-q-one:not([hidden])[data-whole] .qb-h")?.focus();
+  }, [opens]);
+
   if (items.length === 0 && !failed) return null;
   const retry = failed && (
     <div className="qb-err" role="alert">
@@ -248,25 +285,51 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
         {CARD_WORDS.sourcesDisagree}
       </h2>
       {!allSaid && <p className="home-q-sub soft">{(read?.total ?? 0) > ASKED_AT_MOST ? CARD_WORDS.tenMatterMost : CARD_WORDS.threeAtATime}</p>}
-      {items.map((item) => (
-        <AskedOne
-          key={`${item.deal}:${item.q.question}`}
-          item={item}
-          name={item.q.about.name}
-          level={3}
-          lineName={item.q.about.name}
-          about={<AboutLine about={item.q.about} ends={item.q.ends} />}
-          readOnly={mirror}
-          focusOnMount={focusOn === item.deal && items.find((one) => one.deal === item.deal) === item}
-          onOpenSource={onOpenSource}
-          onIs={(is, more) => setItems((now) => marked(now, item.q.question, is, more))}
-          onRead={() => {
-            void reread();
-            onChanged?.();
-          }}
-          onSessionEnded={onSessionEnded}
-        />
-      ))}
+      {items.map((item) => {
+        // What was touched stays on the screen whatever is open. A question that is shut keeps what was typed in it.
+        const shut = item.is === "open" && item !== whole;
+        return (
+          <Fragment key={`${item.deal}:${item.q.question}`}>
+            {shut && (
+              <AboutButton
+                about={item.q.about}
+                ends={item.q.ends}
+                onOpen={() => {
+                  pressed.current = true;
+                  setChosen(item.q.question);
+                }}
+              />
+            )}
+            <div className="home-q-one" hidden={shut} data-whole={item === whole ? "" : undefined}>
+              <AskedOne
+                item={item}
+                name={item.q.about.name}
+                level={3}
+                lineName={item.q.about.name}
+                about={<AboutLine about={item.q.about} ends={item.q.ends} />}
+                readOnly={mirror}
+                focusOnMount={focusOn === item.deal && items.find((one) => one.deal === item.deal) === item}
+                onOpenSource={onOpenSource}
+                onIs={(is, more) => {
+                  // The one that is answered is where the next is counted from; one taken back, or not saved, stands whole.
+                  // Not once more when it is saved: the owner may have opened another meanwhile.
+                  if (is !== "done") setChosen(item.q.question);
+                  setItems((now) => marked(now, item.q.question, is, more));
+                }}
+                onTyped={(typed) => {
+                  if (typed) setChosen(item.q.question);
+                  setItems((now) => typedIn(now, item.q.question, typed) as Asked<AskedQuestion>[]);
+                }}
+                onRead={() => {
+                  void reread();
+                  onChanged?.();
+                }}
+                onSessionEnded={onSessionEnded}
+              />
+            </div>
+          </Fragment>
+        );
+      })}
       {enough && (
         <div className="home-q-end mo-appear">
           <h3 ref={end} tabIndex={-1}>
@@ -274,7 +337,11 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
           </h3>
           <p className="soft">{CARD_WORDS.moreIfYouGoOn}</p>
           {retry || (
-            <button type="button" className="btn btn-yes mo-press" disabled={dealing} onClick={() => void reread("three")}>
+            <button type="button" className="btn btn-yes mo-press" disabled={dealing} onClick={() => {
+                // Counted anew: one put off comes back at the end, and would else be the one that stands whole.
+                setChosen(null);
+                void reread("three");
+              }}>
               {CARD_WORDS.nextThree}
             </button>
           )}

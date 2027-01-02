@@ -14,6 +14,8 @@ export interface Asked<Q extends Question = Question> {
   message?: string;
   /** Which helping of three it came with: one put off and asked again is a new one. */
   deal?: number;
+  /** Dates are typed in it and not sent: it stays, text and all, also when it is not asked any more. */
+  typed?: boolean;
   /** What the receipt of a "done" one says, for a page that is drawn anew in another place. */
   saved?: QuestionSavedPhase;
 }
@@ -35,11 +37,15 @@ export function readAgain<Q extends Question>(items: readonly Asked<Q>[], fresh:
     }
     if (item.is === "done" || item.is === "gone" || item.is === "saving") return [item];
     const now = fresh.find((q) => q.question === item.q.question);
-    if (now) return [{ q: now, is: "open", deal: item.deal, ...(item.is === "stale" ? { message: item.message } : {}) }];
-    if (!all) return [item];
+    if (now) return [{ q: now, is: "open", deal: item.deal, ...(item.typed ? { typed: true } : {}), ...(item.is === "stale" ? { message: item.message } : {}) }];
+    if (!all || item.typed) return [item];
     return item.is === "stale" ? [{ ...item, is: "gone" }] : [];
   });
 }
 
 export const marked = <Q extends Question>(items: readonly Asked<Q>[], question: string, is: Asked["is"], more: Pick<Asked, "message" | "saved"> = {}): Asked<Q>[] =>
-  items.map((item) => (item.q.question === question ? { q: item.q, is, deal: item.deal, ...more } : item));
+  items.map((item) => (item.q.question === question ? { q: item.q, is, deal: item.deal, ...(item.typed && is !== "done" ? { typed: true } : {}), ...more } : item));
+
+/** The same questions, one of them with or without dates typed in it. */
+export const typedIn = <Q extends Question>(items: readonly Asked<Q>[], question: string, typed: boolean): readonly Asked<Q>[] =>
+  items.some((item) => item.q.question === question && Boolean(item.typed) !== typed) ? items.map((item) => (item.q.question === question ? { ...item, typed } : item)) : items;

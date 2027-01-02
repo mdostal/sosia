@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DemoBar } from "../parts/Busy.tsx";
 import { Home } from "../screens/Home.tsx";
-import { OpeningAgain } from "../screens/Settings.tsx";
+import { OpeningAgain } from "../screens/settings/ThisApp.tsx";
 import { fakeServer, STATUS } from "./fake-server.ts";
 
 /** The fake server answers by path; this lets "POST /api/twin" and "/api/status" be written as one table. */

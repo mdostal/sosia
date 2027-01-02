@@ -34,7 +34,8 @@ async function layout(page: Page) {
   return page.evaluate(() => {
     const top = document.querySelector("header.side")!.getBoundingClientRect();
     const barBox = document.querySelector("nav.bar")!.getBoundingClientRect();
-    const navs = [...document.querySelectorAll("nav")].filter((n) => n.getBoundingClientRect().height > 0).length;
+    // The app's own menus; Settings has a list of its groups inside the page.
+    const navs = [...document.querySelectorAll("nav")].filter((n) => !n.closest("main") && n.getBoundingClientRect().height > 0).length;
     return { top: top.height, barTop: barBox.top, barHeight: barBox.height, navs, sideList: document.querySelectorAll("ul.nav").length };
   });
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Recording as Whole } from "../api.ts";
+import { useCopy, useFollow } from "../follow.ts";
 import { whyNotOpen } from "../parts/cannot-open.ts";
 import { RecordingChoices, RecordingWhy } from "../parts/RecordingHold.tsx";
 import { day, Turn } from "../parts/Turns.tsx";
@@ -31,7 +32,7 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
 
   const current = useRef(id);
   current.current = id;
-  const read = (show: boolean) => {
+  const read = (show: boolean, quiet = false) => {
     let live = true;
     get<Whole>(`/api/recordings/${id}`, show ? { show: 1 } : {})
       .then((recording) => {
@@ -42,7 +43,8 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
       .catch((error: unknown) => {
         if (!live || current.current !== id) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-        setLoaded({ state: "failed", message: error instanceof ApiError && error.code === "not_found" ? "That recording is not on file. That does not mean no." : whyNotOpen(error) });
+        const next: Loaded = { state: "failed", message: error instanceof ApiError && error.code === "not_found" ? "That recording is not on file. That does not mean no." : whyNotOpen(error) };
+        setLoaded((was) => (quiet && (was.state === "open" || was.state === "held") ? was : next));
       });
     return () => {
       live = false;
@@ -55,6 +57,10 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
     setVisible(Math.max(20, (turn ?? 0) + 1));
     return read(false);
   }, [id]);
+
+  // The records changed hands: its words stay open, and it says what is true now.
+  useFollow(() => void read(loaded.state === "open", true), loaded.state === "failed");
+  const copy = useCopy(false);
 
   useEffect(() => {
     if (turn !== null) setVisible(n => Math.max(n, turn + 1));
@@ -137,7 +143,7 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
         <ol className="turns" aria-label="What was said">
           {(recording.localMedia ? recording.turns.slice(0, visible) : recording.turns).map((line, i) => (
             <Turn key={line.link} ref={i === turn ? here : undefined} turn={line} here={i === turn}>
-              {recording.localMedia && recording.canChange !== false && line.speaker && <button type="button" className="btn mo-press" disabled={busy} onClick={() => void choose(line.speaker!, line.owner)}>
+              {recording.localMedia && recording.canChange !== false && line.speaker && <button type="button" className="btn mo-press" disabled={copy || busy} onClick={() => void choose(line.speaker!, line.owner)}>
                 {line.owner ? "That is not me" : "That is me"}
               </button>}
             </Turn>
