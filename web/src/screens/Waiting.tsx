@@ -17,6 +17,7 @@ import {
   type FactRow,
   type Level,
   type Page,
+  type SameName,
   type Status,
   type WaitingRow,
 } from "../api.ts";
@@ -28,12 +29,15 @@ import { AutoLog } from "../parts/AutoLog.tsx";
 import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
+import { SameNames } from "../parts/SameName.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; demo: boolean; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
+type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; demo: boolean; facts: Page<FactRow>; suggestions: WaitingPage };
+/** `same` comes with the first page, when two facts of one name are to be asked about. */
+type WaitingPage = Page<WaitingRow> & { same?: SameName[] };
 interface CardSlot {
   id: string;
   card: CareerCard;
@@ -274,7 +278,7 @@ export function Waiting({
 
       const [facts, suggestions, initialCards, linked, autoRes] = await Promise.all([
         get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT }),
-        get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT }),
+        get<WaitingPage>("/api/waiting", { limit: LIMIT }),
         fetchInitialCards(),
         fetchSingleCard(),
         fetchAutoLog(),
@@ -488,7 +492,7 @@ export function Waiting({
       ]);
       setLoaded(old => old.state !== "ready" ? old : { ...old,
         facts: facts ? { items: [...old.facts.items, ...facts.items], next: facts.next } : old.facts,
-        suggestions: suggestions ? { items: [...old.suggestions.items, ...suggestions.items], next: suggestions.next } : old.suggestions,
+        suggestions: suggestions ? { ...old.suggestions, items: [...old.suggestions.items, ...suggestions.items], next: suggestions.next } : old.suggestions,
       });
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
@@ -620,7 +624,8 @@ export function Waiting({
   const hasJobCardsSection = careerCards.length > 0 || answeredMeanwhile || Boolean(careerError);
   const hasLegacyWaiting =
     loaded.state === "ready" && (rows.length > 0 || facts.length > 0 || Boolean(loaded.facts.next) || Boolean(loaded.suggestions.next));
-  const nothingToAsk = loaded.state === "ready" && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
+  const same = loaded.state === "ready" ? (loaded.suggestions.same ?? []) : [];
+  const nothingToAsk = loaded.state === "ready" && !same.length && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
   const twinScope = loaded.state === "ready" ? (loaded.twin.twinId ?? (loaded.demo ? "demo" : loaded.twin.mode)) : "own";
   const cardStoragePrefix = `sosia-card-ticks:${twinScope}:`;
   const forYouCount = left > 0 ? left : careerCards.reduce((sum, slot) => sum + slot.card.lines.length, 0);
@@ -628,7 +633,7 @@ export function Waiting({
   return (
     <>
       <h1 ref={top} tabIndex={-1}>
-        {loaded.state === "ready" && activeTab === "auto" ? "Waiting" : title(loaded, left, careerCards.length)}
+        {loaded.state === "ready" && activeTab === "auto" ? "Waiting" : title(loaded, left, careerCards.length + same.length)}
       </h1>
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "none" && <State kind="no_twin" />}
@@ -764,6 +769,7 @@ export function Waiting({
               )}
             </section>
           )}
+          {same.length > 0 && <SameNames pairs={same} mirror={mirror} onSessionEnded={onSessionEnded} />}
           {nothingToAsk && (
             <p className="soft wait-none">
               {CARD_WORDS.nothingAsks}

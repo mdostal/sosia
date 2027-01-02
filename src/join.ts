@@ -30,7 +30,9 @@ import { reindexFact, write } from "./record.ts";
 export { activeJoinedSources, joinedInto, joinedTrail };
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor } from "./state.ts";
-import { factIdentities } from "./suggestion-identity.ts";
+import { certificateIdentity, factIdentities } from "./suggestion-identity.ts";
+import { sameCertificate } from "./certificates.ts";
+import { attributesShown } from "./held-names.ts";
 import { standing } from "./twin.ts";
 
 /** Kinds that may be joined. Certificates are excluded (D29: their number and date tell them apart). */
@@ -166,11 +168,12 @@ function roleEmployerKeys(db: DatabaseSync, row: RawNodeRow, employerKeyMap: Rea
   const keys = new Set<string>();
   const edgeRows = db
     .prepare(
-      `SELECT e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+      `SELECT e.to_id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
        WHERE e.from_id = ? AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL`,
     )
-    .all(row.id) as Array<{ to_id: number }>;
-  for (const e of edgeRows) keys.add(`node:${e.to_id}`);
+    .all(row.id) as Array<{ to_id: number; name: string }>;
+  // Two employers of one name are not two employers that differ (same-name.ts asks about them).
+  for (const e of edgeRows) keys.add(employerKeyMap.get(careerNodeKey("employer", e.name)) ?? `node:${e.to_id}`);
   if (keys.size) return keys;
   const attr = parseAttr(row.attributes);
   if (typeof attr.suggestionEmployerId === "number" && Number.isInteger(attr.suggestionEmployerId)) {
@@ -194,7 +197,7 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-function refusalReason(db: DatabaseSync, keepRow: RawNodeRow, dropRow: RawNodeRow, keepNode: CareerNode, dropNode: CareerNode): string | null {
+function refusalReason(db: DatabaseSync, keepRow: RawNodeRow, dropRow: RawNodeRow, keepNode: CareerNode, dropNode: CareerNode, sameName = false): string | null {
   if (getMeta(db, "mode") === "mirror") {
     return "This twin is a mirror: another program owns its records, so nothing is written to it here";
   }
@@ -204,13 +207,15 @@ function refusalReason(db: DatabaseSync, keepRow: RawNodeRow, dropRow: RawNodeRo
   if (keepRow.invalidated_at !== null || dropRow.invalidated_at !== null) {
     return "A withdrawn fact cannot be joined";
   }
-  if (keepRow.kind === "certification" && dropRow.kind === "certification") {
+  // The owner's answer to "are these one?" (same-name.ts): a certificate only when no number, giver or date of the two differs.
+  const certificates = keepRow.kind === "certification" && dropRow.kind === "certification";
+  if (certificates && !(sameName && sameCertificate(certificateIdentity(keepRow), certificateIdentity(dropRow)))) {
     return "Certificates are not joined; their number and date tell them apart";
   }
   if (keepRow.kind !== dropRow.kind) {
     return "Two facts of different kinds cannot be joined";
   }
-  if (!JOINABLE_SET.has(keepRow.kind)) {
+  if (!sameName && !JOINABLE_SET.has(keepRow.kind)) {
     return "Only skills, employers, roles, clients and projects can be joined";
   }
   const keepDenied = keepNode.confirmationState !== "owner_confirmed" && standing(db, keepNode).answer === "denied by the owner";
@@ -300,7 +305,7 @@ function buildSide(
     }
   }
   if (!employer && !hasHiddenEmployerEdge && !rowDatesHeld && (row.kind === "role" || row.kind === "project" || row.kind === "outcome")) {
-    const attr = parseAttr(row.attributes);
+    const attr = attributesShown(db, row.name, parseAttr(row.attributes), states, holds);
     if (typeof attr.suggestionEmployer === "string" && attr.suggestionEmployer.trim()) {
       employer = attr.suggestionEmployer.trim();
     }
@@ -460,7 +465,7 @@ function findWithdrawnMatchingEdge(
  * Moves edges, evidence, versions and facets to `keep`, fills missing dates on `keep`,
  * withdraws `drop` without deleting it, and records id-only undo steps in `joins`.
  */
-export function joinFacts(home: string, keep: number, drop: number, opts?: { now?: Date }): { join: number; keep: string } {
+export function joinFacts(home: string, keep: number, drop: number, opts?: { now?: Date; sameName?: true }): { join: number; keep: string } {
   const now = (opts?.now ?? new Date()).toISOString();
   return write(home, (db) => {
     const keepRow = db.prepare("SELECT * FROM career_nodes WHERE id = ?").get(keep) as RawNodeRow | undefined;
@@ -470,7 +475,7 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
     const keepNode = getCareerNode(keep, { db })!;
     const dropNode = getCareerNode(drop, { db })!;
 
-    const refused = refusalReason(db, keepRow, dropRow, keepNode, dropNode);
+    const refused = refusalReason(db, keepRow, dropRow, keepNode, dropNode, opts?.sameName);
     if (refused) throw new JoinError("refused", refused);
 
     const moved: MovedEntry[] = [];

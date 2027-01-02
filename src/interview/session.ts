@@ -11,7 +11,6 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { getCareerNode, listAllCareerEvidence, listCareerEdges, listCareerFacets, listCareerNodes, type CareerNodeKind } from "../graph/index.ts";
 import { DEPTH_PACING, detectCareerDepth, planChapters, probeKey, type CareerDepth, type CareerDepthProfile, type GapProbe, type GraphSnapshot, rankGapProbes } from "../graph/interviewer.ts";
-import { careerNodeKey } from "../graph/store.ts";
 import { hasColumn, hasTable } from "../forget-twin.ts";
 import { evidenceHolds, evidenceSetAside, facetsShown, recordingHold, shown } from "../held.ts";
 import { getMeta } from "../home.ts";
@@ -20,10 +19,13 @@ import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, sugges
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
 import { edgesShown, statesFor } from "../state.ts";
+import { factIdentities, factMatches } from "../suggestion-identity.ts";
+import { facetsOfHeld } from "../waiting-facets.ts";
 import { followHolds } from "../writing-holds.ts";
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
 import { chooseFollowUp, probesAsked } from "./follow-up.ts";
 import { ASKER, INTERVIEW, keptInterview, keptInterviews, type Asked, type Kept, type Progress } from "./kept.ts";
+import { quietIn } from "./quiet.ts";
 import { nextQuestion, openKey, OUTSIDE_QUESTIONS, type Question } from "./next.ts";
 
 /** The most one answer may hold. */
@@ -90,12 +92,12 @@ function inFull(db: DatabaseSync, kept: Kept, asked: Asked): Pick<GapProbe, "tex
   return rankGapProbes(snapshotOf(db), { profile: kept.depth, nodeIds: [asked.nodeId], facets: ["summary"] }).find((probe) => probe.facet === asked.facet && (probe.probe === asked.probe || asked.facet === "summary")) ?? asked;
 }
 
-const live = (progress: Progress): Asked[] => progress.asked.filter((one) => !one.takenBack);
+const live = (progress: { asked: Asked[] } | Asked[]): Asked[] => (Array.isArray(progress) ? progress : progress.asked).filter((one) => !one.takenBack);
 
 /** Everything that is not asked: what this interview asked, what the owner ever skipped, what waits, and what GigRadar's interviews asked. */
 function notAsked(db: DatabaseSync, kept: Kept): Set<string> {
   const keys = new Set<string>();
-  for (const one of live(kept.progress)) if (one.nodeId !== null) keys.add(probeKey(one.nodeId, one.probe, one.facet));
+  for (const one of live(kept.progress)) if (one.nodeId !== null && !one.passed) keys.add(probeKey(one.nodeId, one.probe, one.facet));
   for (const other of keptInterviews(db)) {
     for (const key of other.progress.skipped) keys.add(key);
     if (other.recording === kept.recording) continue;
@@ -103,20 +105,18 @@ function notAsked(db: DatabaseSync, kept: Kept): Set<string> {
     for (const one of live(other.progress)) if (one.nodeId !== null && one.facet === null && one.how === "answered") keys.add(probeKey(one.nodeId, one.probe, null));
   }
   for (const key of kept.progress.skipped) keys.add(key);
-  for (const row of db.prepare("SELECT what FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'facet'").all() as Array<{ what: string }>) {
+  const facets = db.prepare("SELECT what FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'facet'").all() as Array<{ what: string }>;
+  const facts = facets.length ? factIdentities(db) : null;
+  for (const row of facets) {
     const change = KeptChangeSchema.parse(JSON.parse(row.what));
     if (change.do !== "facet") continue;
-    const node = nodeUnder(db, change.kind, change.name);
-    if (node !== null) keys.add(probeKey(node, "gap", change.facet));
+    for (const node of factMatches(change, facts!).sure) keys.add(probeKey(node.id, "gap", change.facet));
   }
   if (hasTable(db, "interview_turns") && ["role", "node_id", "facet", "probe", "retracted_at"].every((column) => hasColumn(db, "interview_turns", column))) {
     for (const row of db.prepare("SELECT node_id, facet, probe FROM interview_turns WHERE role = 'interviewer' AND node_id IS NOT NULL AND retracted_at IS NULL").all() as Array<{ node_id: number; facet: string | null; probe: string | null }>) keys.add(probeKey(Number(row.node_id), row.probe ?? "gap", row.facet as never));
   }
   return keys;
 }
-
-const nodeUnder = (db: DatabaseSync, kind: CareerNodeKind, name: string): number | null =>
-  (db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(kind, careerNodeKey(kind, name)) as { id: number } | undefined)?.id ?? null;
 
 /** A thing the owner said yes to, from an answer about nothing on file, joins the chapter it was said in. That chapter opens again while it has questions left. */
 function joinChapters(db: DatabaseSync, kept: Kept): void {
@@ -173,11 +173,36 @@ function post(db: DatabaseSync, kept: Kept, full: Question, now: string): void {
   kept.progress.asked.push({ ...question, q, a: null, how: "waiting", before: kept.progress.chapters.map((chapter) => [chapter.asked, chapter.status, chapter.nodeIds.length]) });
 }
 
-function askNext(db: DatabaseSync, kept: Kept, now: string): void {
+/** The next question, with the chapters as it leaves them. The time at a held employer is passed by, and waits. */
+function pickNext(db: DatabaseSync, kept: Kept, now: string): ReturnType<typeof nextQuestion> {
   joinChapters(db, kept);
-  const next = nextQuestion({ snapshot: snapshotOf(db), depth: kept.depth, chapters: kept.progress.chapters, asked: notAsked(db, kept), opened: new Set(live(kept.progress).map((one) => one.chapter)), now });
+  const quiet = quietIn(db, statesFor(db)), { chapters } = kept.progress;
+  const waits = new Set(chapters.filter((one) => one.status === "pending" && quiet.chapter(one.key)).map((one) => one.key));
+  const next = nextQuestion({ snapshot: snapshotOf(db), depth: kept.depth, chapters: chapters.map((one) => (waits.has(one.key) ? { ...one, status: "done" } : one)), asked: notAsked(db, kept), opened: new Set(live(kept.progress).filter((one) => !one.passed).map((one) => one.chapter)), now });
+  return { ...next, chapters: next.chapters.map((one) => (waits.has(one.key) ? { ...one, status: "pending" } : one)) };
+}
+
+function askNext(db: DatabaseSync, kept: Kept, now: string): void {
+  const next = pickNext(db, kept, now);
   kept.progress.chapters = next.chapters;
   if (next.question) post(db, kept, next.question, now);
+}
+
+/** Whether the question that waits names something that became held since it was asked. */
+function namesHeld(db: DatabaseSync, pending: Asked | null): pending is Asked {
+  if (!pending) return false;
+  const quiet = quietIn(db, statesFor(db));
+  return quiet.question(pending) || quiet.chapter(pending.chapter);
+}
+
+/** Goes on to the next question when the one that waits names something held. It is not skipped: it can come back. */
+function passHeld(db: DatabaseSync, kept: Kept, now: string): boolean {
+  const pending = waitingQuestion(kept);
+  if (!namesHeld(db, pending)) return false;
+  pending.how = "moved on";
+  pending.passed = true;
+  askNext(db, kept, now);
+  return true;
 }
 
 const waitingQuestion = (kept: Kept): Asked | null => {
@@ -189,12 +214,14 @@ const waitingQuestion = (kept: Kept): Asked | null => {
 export const openInterview = (db: DatabaseSync): Kept | null => keptInterviews(db).find((kept) => kept.state !== "done") ?? null;
 
 /** Runs one step of the interview that is open, and keeps what it changed. A paused one goes on. */
-function step<T>(home: string, now: string, work: (db: DatabaseSync, kept: Kept) => T): T {
+function step<T>(home: string, now: string, work: (db: DatabaseSync, kept: Kept, passed: boolean) => T, opts: { last?: true } = {}): T {
   return write(home, (db) => {
     const kept = openInterview(db);
     if (!kept) throw new DecisionError("not_found", "No interview is going");
     kept.state = "going";
-    const result = work(db, kept);
+    // What was shown is the question after a held one (viewInterview), so that is the one this step is about.
+    const passed = !opts.last && passHeld(db, kept, now);
+    const result = work(db, kept, passed);
     save(db, kept, now);
     index(db, kept);
     return result;
@@ -290,13 +317,16 @@ export interface Answered {
  * once; what it shows waits for a yes. `about` names the thing an answer is
  * about when the question was about none. `moveOn`: no follow-up.
  */
-export function answerQuestion(home: string, input: { text: string; pasted?: boolean; about?: Named; moveOn?: boolean }, opts: { now?: string } = {}): Answered {
+export function answerQuestion(home: string, input: { text: string; pasted?: boolean; about?: Named; moveOn?: boolean; /** The turn of the question it answers, as shown. */ turn?: number }, opts: { now?: string } = {}): Answered {
   const now = opts.now ?? new Date().toISOString();
   const text = input.text.trim().slice(0, ANSWER_MAX_CHARS);
   if (!text) throw new Error("An answer needs words");
-  return step(home, now, (db, kept) => {
+  return step(home, now, (db, kept, passed) => {
     const pending = waitingQuestion(kept);
+    // Words meant for the question before never become the answer to this one.
+    if (passed && input.turn === undefined) throw new DecisionError("decided", "Another question waits now. Look at it first, and say its turn with the answer");
     if (!pending) throw new DecisionError("decided", "No question waits for an answer");
+    if (input.turn !== undefined && input.turn !== pending.q) throw new DecisionError("decided", "Another question waits now. Look at it first");
     const turn = addTurn(db, kept.recording, "owner", text, now);
     pending.a = turn;
     pending.how = "answered";
@@ -331,7 +361,7 @@ function followUpOn(db: DatabaseSync, kept: Kept, answered: Asked): Question | n
   const chapter = kept.progress.chapters.find((item) => item.key === answered.chapter)!;
   if (nodeId === null || !facet || chapter.status !== "pending" || chapter.asked >= chapter.budget) return null;
   const node = getCareerNode(nodeId, { db });
-  if (!node) return null;
+  if (!node || quietIn(db, statesFor(db)).question(answered)) return null;
   const turns = parseTranscript(episodeOf(db, kept.recording).body);
   const said = live(kept.progress).filter((one) => one.nodeId === nodeId && one.facet === facet && one.a !== null).map((one) => turns[one.a!]!.text);
   const onFile = facetsShown(db, nodeId, listCareerFacets(nodeId, { db })).find((item) => item.facet === facet)?.value;
@@ -381,8 +411,9 @@ export function wrapUp(home: string, opts: { now?: string } = {}): { waiting: nu
     const pending = waitingQuestion(kept);
     if (pending) pending.how = "moved on";
     kept.state = "done";
-    return { waiting: Number((db.prepare("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting' AND from_source LIKE ?").get(`sosia:recording/${kept.recording}#%`) as { n: number }).n) };
-  });
+    const quiet = facetsOfHeld(db);
+    return { waiting: (db.prepare("SELECT id FROM suggestions WHERE state = 'waiting' AND from_source LIKE ?").all(`sosia:recording/${kept.recording}#%`) as Array<{ id: number }>).filter((row) => !quiet.has(Number(row.id))).length };
+  }, { last: true });
 }
 
 /** Stops for now. The question that waits is kept, and is asked when the owner goes on. */
@@ -408,10 +439,12 @@ export function takeBackAnswer(home: string, opts: { now?: string } = {}): { tur
   const now = opts.now ?? new Date().toISOString();
   const taken = step(home, now, (db, kept) => {
     const { progress } = kept;
-    const last = live(progress).filter((one) => one.a !== null).at(-1);
+    const quiet = quietIn(db, statesFor(db));
+    // The last one that is shown. An answer about a held thing is not, so it is not taken back unseen.
+    const last = live(progress).filter((one) => one.a !== null && !quiet.question(one)).at(-1);
     if (!last) throw new DecisionError("decided", "There is no answer to take back");
     const turn = last.a!;
-    for (const one of progress.asked) if (one.q >= last.q) one.takenBack = true;
+    for (const one of progress.asked) if (one.q >= last.q && !(one.a !== null && quiet.question(one))) one.takenBack = true;
     progress.chapters = progress.chapters.map((chapter, i) => {
       const [asked, status, things] = last.before[i]!;
       return { ...chapter, asked, status, nodeIds: chapter.nodeIds.slice(0, things) };
@@ -483,6 +516,17 @@ export interface InterviewView {
   answers: number;
 }
 
+/** The question that waits. When it names something that became held, the one after it, under the turn it gets with the next step: looking writes nothing. */
+function shownQuestion(db: DatabaseSync, kept: Kept, turns: number): Asked | null {
+  const pending = waitingQuestion(kept);
+  if (!namesHeld(db, pending)) return pending;
+  const then = structuredClone(kept), last = waitingQuestion(then)!;
+  last.how = "moved on";
+  last.passed = true;
+  const { question } = pickNext(db, then, new Date().toISOString());
+  return question && { ...withoutQuotes(db, question), q: turns, a: null, how: "waiting", before: [] };
+}
+
 /**
  * One interview as the owner sees it. A held one shows no turns, and so no suggestions, until it is let go: it says that
  * it is held, how far it got in numbers, and the question that waits, which code worded and which quotes nothing held.
@@ -493,7 +537,8 @@ export function viewInterview(db: DatabaseSync, recording: number): InterviewVie
   const { progress } = kept;
   const said = parseTranscript(episodeOf(db, recording).body);
   const link = `sosia:recording/${recording}`, holds = sourceHolds(db), held = holds(link);
-  const rows = db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ? ORDER BY id").all(`${link}#%`) as unknown as SuggestionRow[];
+  const states = statesFor(db, holds), quiet = quietIn(db, states), unseen = facetsOfHeld(db, states);
+  const rows = (db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ? ORDER BY id").all(`${link}#%`) as unknown as SuggestionRow[]).filter((row) => !unseen.has(Number(row.id)));
   const from = (turn: number): AnswerSuggestion[] =>
     rows
       .filter((row) => row.from_source === turnLink(recording, turn))
@@ -504,13 +549,15 @@ export function viewInterview(db: DatabaseSync, recording: number): InterviewVie
         const own = change.do === "facet" || (change.do === "fact" && named?.name === change.name && named.kind === change.kind);
         return { id: Number(row.id), state: row.state, change, passage: row.passage, by: own ? "you" : "model" };
       });
-  const turns = held !== null ? [] : progress.asked.flatMap((one): InterviewTurn[] => {
+  // What is about a held thing is left out whole, its answer too: that stays in the recording, in the owner's own words.
+  const seen = progress.asked.filter((one) => !quiet.question(one) && !one.passed);
+  const turns = held !== null ? [] : seen.flatMap((one): InterviewTurn[] => {
     const base = { facet: one.facet, about: one.nodeName, followUp: Boolean(one.followUp), takenBack: Boolean(one.takenBack), skipped: one.how === "skipped" };
-    const asked: InterviewTurn = { ...base, turn: one.q, link: turnLink(recording, one.q), by: "sosia", text: one.text, intro: one.intro, suggestions: [] };
+    const asked: InterviewTurn = { ...base, turn: one.q, link: turnLink(recording, one.q), by: "sosia", text: one.text, intro: quiet.chapter(one.chapter) ? null : one.intro, suggestions: [] };
     if (one.a === null) return [asked];
     return [asked, { ...base, turn: one.a, link: turnLink(recording, one.a), by: "you", text: said[one.a]!.text, intro: null, suggestions: from(one.a) }];
   });
-  const pending = kept.state === "done" ? null : waitingQuestion(kept);
+  const pending = kept.state === "done" ? null : shownQuestion(db, kept, said.length);
   const now = pending?.chapter ?? null;
   const full = pending && inFull(db, kept, pending);
   return {
@@ -522,12 +569,12 @@ export function viewInterview(db: DatabaseSync, recording: number): InterviewVie
     startedAt: kept.startedAt,
     updatedAt: kept.updatedAt,
     held,
-    chapters: progress.chapters.map(({ key, title, status, asked, budget }) => ({ key, title, status: key === now ? "now" : status === "pending" ? "next" : status, asked, budget })),
+    chapters: progress.chapters.filter(({ key }) => !quiet.chapter(key)).map(({ key, title, status, asked, budget }) => ({ key, title, status: key === now ? "now" : status === "pending" ? "next" : status, asked, budget })),
     question: pending && full && { turn: pending.q, intro: pending.intro, text: full.text, followUp: Boolean(pending.followUp), facet: pending.facet, about: pending.nodeName, choices: full.choices ?? [], chapter: pending.chapter, names: pending.nodeId === null ? (progress.chapters.find((chapter) => chapter.key === pending.chapter)?.attachKind ?? null) : null },
     turns,
     waiting: rows.filter((row) => row.state === "waiting").length,
-    unread: progress.unread.length,
-    answers: live(progress).filter((one) => one.a !== null).length,
+    unread: progress.unread.filter((turn) => !progress.asked.some((one) => one.a === turn && quiet.question(one))).length,
+    answers: live(seen).filter((one) => one.a !== null).length,
   };
 }
 
@@ -550,13 +597,13 @@ export interface Questions {
 
 /** What the Questions screen opens with. */
 export function questionsView(db: DatabaseSync, opts: { now?: string } = {}): Questions {
-  const open = openInterview(db);
+  const open = openInterview(db), quiet = quietIn(db, statesFor(db));
   return {
     mirror: getMeta(db, "mode") !== "own",
     guess: detectCareerDepth(snapshotOf(db), opts.now ?? new Date()),
     depths: (["early_career", "mid_career", "staff_exec"] as const).map((depth) => ({ depth, minutes: DEPTH_PACING[depth].targetMinutes })),
     open: open && viewInterview(db, open.recording),
-    past: keptInterviews(db).filter((kept) => kept.state === "done").map((kept) => ({ id: kept.recording, title: "Sosia's questions", at: kept.startedAt, answers: live(kept.progress).filter((one) => one.a !== null).length })),
+    past: keptInterviews(db).filter((kept) => kept.state === "done").map((kept) => ({ id: kept.recording, title: "Sosia's questions", at: kept.startedAt, answers: live(kept.progress).filter((one) => one.a !== null && !quiet.question(one)).length })),
     gigradar: gigradarInterviews(db),
   };
 }

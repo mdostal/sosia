@@ -286,7 +286,8 @@ links of visible skills sharing a visible piece that supports both; a relationsh
 a denial, evidence the owner set aside or a common private source does not qualify. Explicitly private skills stay out of
 all neighbour reads, including find, open, prove and counts.
 
-A removed, refused, joined or newly private skill returns only
+A removed, refused, joined or newly private skill, or one now known only from
+something the owner holds, returns only
 `{ "link": "sosia:fact/1", "state": "withdrawn" }`. No name or reason leaves.
 A join may additionally carry `joinedInto`, only when its survivor is visible and
 the owner had not made the joined skill private.

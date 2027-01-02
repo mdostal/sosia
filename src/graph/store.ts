@@ -220,19 +220,20 @@ export function severalEmployers(db: DatabaseSync, only?: number): (id: number) 
       if (candidates.length) {
         const links = db
           .prepare(
-            `SELECT e.id, e.from_id, e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+            `SELECT e.id, e.from_id, e.to_id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
              WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL`,
           )
-          .all(JSON.stringify(candidates.map((row) => Number(row.id)))) as Array<{ id: number; from_id: number; to_id: number }>;
+          .all(JSON.stringify(candidates.map((row) => Number(row.id)))) as Array<{ id: number; from_id: number; to_id: number; name: string }>;
         const byEdge = edgeStates(db, links.map((link) => Number(link.id)));
-        const employersByRole = new Map<number, Set<number>>();
+        // By name: two of one name are one employer until the owner says they are two (same-name.ts).
+        const employersByRole = new Map<number, Set<string>>();
         for (const link of links) {
           const stated = byEdge.get(Number(link.id));
           if (!stated || !counted(stated)) continue;
           const role = Number(link.from_id);
           let set = employersByRole.get(role);
           if (!set) employersByRole.set(role, (set = new Set()));
-          set.add(Number(link.to_id));
+          set.add(careerNodeKey("employer", link.name));
         }
         for (const [role, employers] of employersByRole) if (employers.size > 1) found.add(role);
       }

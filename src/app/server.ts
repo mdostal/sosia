@@ -56,6 +56,8 @@ import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../materia
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readAnswers } from "../interview/read.ts";
+import { JoinError } from "../join.ts";
+import { answerSameName, sameNames, takeBackSameName } from "../same-name.ts";
 import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInterview, openInterview, pauseInterview, questionsView, resumeInterview, skipChapter, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
@@ -197,7 +199,12 @@ const READS: Record<string, Read> = {
   "/api/evidence": (db, p) => listEvidence(db, defined(parse(QUERIES.evidence, p))),
   "/api/recordings": (db, p) => listRecordings(db, defined(parse(QUERIES.recordings, p))),
   "/api/added": (db, p) => listAdded(db, defined(parse(QUERIES.added, p))),
-  "/api/waiting": (db, p) => listWaiting(db, defined(parse(QUERIES.waiting, p))),
+  "/api/waiting": (db, p) => {
+    const asked = defined(parse(QUERIES.waiting, p)), page = listWaiting(db, asked);
+    // "Are these one?" comes with the first page, and only when there is one to ask.
+    const same = "after" in asked ? [] : sameNames(db);
+    return { ...page, ...(same.length ? { same } : {}) };
+  },
   "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
   "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
 };
@@ -965,6 +972,27 @@ async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts:
 }
 
 const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+const SameNameAnswer = z.union([
+  z.object({ own: z.number().int().positive(), other: z.number().int().positive(), same: z.boolean() }).strict(),
+  z.object({ takeBack: z.union([z.object({ join: z.number().int().positive() }).strict(), z.object({ own: z.number().int().positive(), other: z.number().int().positive() }).strict()]) }).strict(),
+]);
+
+/** POST /api/same-name: the owner's answer to "are these one?" for two facts of one name (same-name.ts), or takes it back. */
+async function sameNameRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const parsed = SameNameAnswer.safeParse(await readJson(req, 4096, "an answer"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "Say which two, and whether they are the same.");
+  try {
+    if (!("takeBack" in parsed.data)) return json(res, 200, answerSameName(opts.home, parsed.data.own, parsed.data.other, parsed.data.same));
+    takeBackSameName(opts.home, parsed.data.takeBack);
+    return json(res, 200, {});
+  } catch (error) {
+    if (error instanceof JoinError) return fail(res, error.code === "not_found" ? 404 : 409, error.code === "not_found" ? "not_found" : "decided", error.message);
+    throw decisionError(error);
+  }
+}
+
 /** What is left out stays as it is; null takes it back to not said. */
 const FactMark = z.object({ id: z.number().int().positive(), life: z.enum(LIFE_MARKS).nullable().optional(), since: z.string().trim().min(1).max(200).nullable().optional() }).strict();
 
@@ -1192,7 +1220,7 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
 
 const QUESTION_STEPS = {
   start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional(), topic: z.enum(["outside"]).optional() }).strict(),
-  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
+  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), turn: z.number().int().min(0).optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
   skip: z.object({}).strict(),
   "skip-chapter": z.object({}).strict(),
   "keep-going": z.object({}).strict(),
@@ -1260,8 +1288,8 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
     const recording = current();
     let also: { yes?: number[]; waiting?: number } = {};
     if (which === "answer") {
-      const { text, pasted, moveOn, about } = input.data as z.infer<typeof QUESTION_STEPS.answer>;
-      answerQuestion(opts.home, { text, ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
+      const { text, pasted, moveOn, about, turn } = input.data as z.infer<typeof QUESTION_STEPS.answer>;
+      answerQuestion(opts.home, { text, ...(turn === undefined ? {} : { turn }), ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
     } else if (which === "skip") skipQuestion(opts.home);
     else if (which === "skip-chapter") skipChapter(opts.home);
     else if (which === "keep-going") keepGoing(opts.home);
@@ -2159,6 +2187,7 @@ async function handle(
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
   if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
   if (pathname === "/api/career-cards/answer-question") return cardQuestionsRoute(req, res, opts);
+  if (pathname === "/api/same-name") return sameNameRoute(req, res, opts);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);

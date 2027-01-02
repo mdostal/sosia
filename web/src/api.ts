@@ -239,6 +239,24 @@ export interface Page<T> {
   next: string | null;
 }
 
+/** One of two facts of one name. */
+export interface SameSide {
+  id: number;
+  link: string;
+  name: string;
+  employer: string | null;
+  from: string | null;
+  to: string | null;
+  sources: number;
+}
+/** Two facts of one name that the owner is asked about (src/same-name.ts). `denied`: the first has the owner's no. */
+export interface SameName {
+  kind: string;
+  own: SameSide;
+  other: SameSide;
+  denied: boolean;
+}
+
 export interface Hit {
   link: string;
   kind: "fact" | "evidence" | "recording";

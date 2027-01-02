@@ -595,7 +595,7 @@ export function buildQuestionContext(db: DatabaseSync, preloaded?: PreloadedQues
   const sourceKey = preloaded?.sourceKey ?? sourceKeyOf(db);
   const states = statesFor(db, holds);
   const shows = edgesShown(db, "owner", undefined, states);
-  const facts = factIdentities(db, shows);
+  const facts = factIdentities(db, shows, states);
   const answers = readQuestionAnswers(db);
   const evidenceStmt = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
 
@@ -1449,6 +1449,15 @@ function readNameFromChoice(db: DatabaseSync, choice: string, holds: Holds): str
   throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
 }
 
+/** A fact the owner is not shown never stands in the way of a name, and is never spoken of: the key is numbered beside it. */
+const knownOnlyFromHeld = (db: DatabaseSync, nodeId: number): boolean => statesFor(db)({ nodeId }).state === "held";
+function keyBeside(db: DatabaseSync, kind: "employer" | "certification", base: string, nodeId: number): string {
+  const taken = db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ? AND id <> ?");
+  let key = base;
+  for (let n = 2; taken.get(kind, key, nodeId); n += 1) key = `${base}:${n}`;
+  return key;
+}
+
 function readEmployerFromSuggestion(db: DatabaseSync, sugId: number, holds: Holds): string | null {
   const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(sugId) as SuggestionRow | undefined;
   const free = row ? saidFreely(row, holds) : null;
@@ -1573,10 +1582,10 @@ export function answerQuestion(
                       const clash = db
                         .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
                         .get(candidateKey, nodeId) as { id: number } | undefined;
-                      if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+                      if (clash && !knownOnlyFromHeld(db, clash.id)) throw new CardQuestionError("decided", "Another employer on file already has that name.");
                     }
                     nextName = chosenSpelling;
-                    nextKey = candidateKey;
+                    nextKey = keyBeside(db, "employer", candidateKey, nodeId);
                     didRename = true;
                   }
                 }
@@ -1724,8 +1733,8 @@ export function answerQuestion(
               const clash = db
                 .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
                 .get(newKey, nodeRow.id) as { id: number } | undefined;
-              if (clash) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
-              db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, newKey, now, nodeRow.id);
+              if (clash && !knownOnlyFromHeld(db, clash.id)) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
+              db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, keyBeside(db, "certification", newKey, nodeRow.id), now, nodeRow.id);
               const evIds = (
                 db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
               ).map((r) => r.id);
@@ -1947,10 +1956,10 @@ export function takeBackAnswer(home: string, print: string, question: string, op
             const clash = db
               .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
               .get(oldKey, nodeRow.id) as { id: number } | undefined;
-            if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+            if (clash && !knownOnlyFromHeld(db, clash.id)) throw new CardQuestionError("decided", "Another employer on file already has that name.");
           }
           restoredName = oldName;
-          restoredKey = oldKey;
+          restoredKey = keyBeside(db, "employer", oldKey, nodeRow.id);
           didRename = true;
         } else if (undo.oldNameFrom !== undefined && undo.oldNameFrom !== null) {
           const holds = sourceHolds(db);
@@ -1961,10 +1970,10 @@ export function takeBackAnswer(home: string, print: string, question: string, op
             const clash = db
               .prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND key = ? AND id <> ?")
               .get(oldKey, nodeRow.id) as { id: number } | undefined;
-            if (clash) throw new CardQuestionError("decided", "Another employer on file already has that name.");
+            if (clash && !knownOnlyFromHeld(db, clash.id)) throw new CardQuestionError("decided", "Another employer on file already has that name.");
           }
           restoredName = oldEmp;
-          restoredKey = oldKey;
+          restoredKey = keyBeside(db, "employer", oldKey, nodeRow.id);
           didRename = true;
         }
         const aliases = curAliases.slice(0, undo.aliasCountBefore);
@@ -2016,10 +2025,10 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         const clash = db
           .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
           .get(oldKey, nodeRow.id) as { id: number } | undefined;
-        if (clash) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
+        if (clash && !knownOnlyFromHeld(db, clash.id)) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
         db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(
           oldName,
-          oldKey,
+          keyBeside(db, "certification", oldKey, nodeRow.id),
           undo.prevUpdatedAt ?? now,
           nodeRow.id,
         );

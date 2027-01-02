@@ -33,7 +33,7 @@ import { opened } from "../opened.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, openSource } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { planCopy } from "../public-copy.ts";
-import { accept, addDocument, addTranscript, decide, DecisionError, holdRecording, listSuggestions, releaseRecording, refuse, saidFreely, sayYesToFact, suggest, takeBack, write, type Change, type SuggestionRow } from "../record.ts";
+import { accept, addDocument, addTranscript, decide, DecisionError, holdRecording, listSuggestions, releaseRecording, refuse, reindexFact, saidFreely, sayYesToFact, suggest, takeBack, write, type Change, type SuggestionRow } from "../record.ts";
 import { sourceHeld, sourceHolds } from "../recording-hold.ts";
 import { CHECKED_SOURCES } from "../recordings.ts";
 import { nextTalk, readBack } from "../review.ts";
@@ -42,6 +42,7 @@ import { skillsFor } from "../skills.ts";
 import { allSpans, spans, waitingSpans } from "../spans.ts";
 import { bears, find, named, open, prove, resumeFacts, status } from "../twin.ts";
 import { trays } from "../untied.ts";
+import { sayYes } from "../yes.ts";
 import { read, waiting, weaver } from "./interview-fixture.ts";
 
 let root: string, home: string;
@@ -103,6 +104,7 @@ const filed = (source: string): number => write(home, (db) => {
   addCareerEvidence({ nodeId: made.id }, { sourceKind: "document", source, passage: WORDS }, { db, now: NOW });
   return made.id;
 });
+const evidenceOf = (db: DatabaseSync, fact: number): number[] => (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${fact}`) as Array<{ id: number }>).map(({ id }) => id);
 /** A waiting role suggestion (shown on career cards) from this source. */
 const waits = (source: string): number => write(home, (db) => Number(db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(
   source, JSON.stringify({ do: "fact", kind: "role", name: `${SECRET} Smith`, employer: "Quill Kilns" }), WORDS, `print-${source}`, NOW).lastInsertRowid));
@@ -135,8 +137,8 @@ describe.each(states)("a source %s", (_what, make) => {
     const { link, why, free } = make();
     expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
     const fact = filed(link), _id = waits(link), skillId = waitsSkill(link);
-    // A yes to the fact indexes its evidence again: not this one.
-    sayYesToFact(home, fact, at);
+    // Indexing the fact again does not bring its evidence back: not this one. (Its number takes no yes now: held-yes.test.ts.)
+    write(home, (db) => { sayYes(db, fact, { now: NOW }); reindexFact(db, fact, evidenceOf(db, fact)); });
     write(home, (db) => { db.prepare("UPDATE career_nodes SET confirmation_state = 'proposed' WHERE id = ?").run(fact); });
     const choices = openChoices(home);
     try { read(home, (db) => { const piece = `sosia:evidence/${(db.prepare("SELECT id FROM career_evidence WHERE target = ?").get(`node:${fact}`) as { id: number }).id}`; chooseSeen(db, choices, piece, "public"); }); } finally { choices.close(); }
@@ -982,7 +984,8 @@ describe("a fact whose own name is the secret, known only from a held source", (
     const { ids } = plantHeldNamedFacts(link);
 
     // Owner's own yes makes the fact's state "yes" per src/state.ts, even while its only evidence stays held.
-    for (const kind of HELD_KINDS) sayYesToFact(home, ids[kind], at);
+    // One given before the source was held: while it is, a held fact takes none (held-yes.test.ts).
+    write(home, (db) => { for (const kind of HELD_KINDS) { sayYes(db, ids[kind], { now: NOW }); reindexFact(db, ids[kind], evidenceOf(db, ids[kind])); } });
     expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
     const seen = read(home, (db) => ({
       themes: themes(db).map((t) => t.name),

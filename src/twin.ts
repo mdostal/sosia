@@ -29,6 +29,9 @@ import {
 import type { SideOf } from "./model/for-model.ts";
 import { factsHiddenFromWork } from "./sides.ts";
 import { edgesShown, stateOf, statesFor, type Stated } from "./state.ts";
+import { attributesShown, versionsShown } from "./held-names.ts";
+import { quietTurns } from "./interview/quiet.ts";
+import { isKeyOf } from "./suggestion-identity.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, evidenceHolds, evidenceSetAside, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -211,8 +214,8 @@ export function open(db: DatabaseSync, link: string) {
       }
     }
     const resolvedLink = `sosia:fact/${targetId}`;
-    // Old certificate keys can contain the number; identity is internal to the graph.
-    const { key: _key, ...certificateNode } = detail.node;
+    // Identity is internal to the graph: a key can have a certificate's number in it, an employer's name, or the number freeKey gives beside a held fact.
+    const { key: _key, ...node } = detail.node;
     // Held evidence stays out of the fact too, wherever it hangs: on the fact, a version or an edge.
     const source = sourceHolds(db), holds = evidenceHolds(db, source);
     // As the owner sees them. A door that passes this on leaves out what only waits, by its state.
@@ -221,11 +224,11 @@ export function open(db: DatabaseSync, link: string) {
     if (nodeState.state === "held") return null;
     const fact = {
       ...detail,
-      node: detail.node.kind === "certification" ? { ...certificateNode, attributes: { issuer: typeof detail.node.attributes.issuer === "string" ? detail.node.attributes.issuer : null } } : detail.node,
+      node: detail.node.kind === "certification" ? { ...node, attributes: { issuer: typeof node.attributes.issuer === "string" ? node.attributes.issuer : null } } : { ...node, attributes: attributesShown(db, node.name, node.attributes, states, source) },
       certificates: linkedCertificates(db, targetId),
       evidence: shown(db, detail.evidence, holds),
       facets: facetsShown(db, targetId, detail.facets, source),
-      versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence, holds) })),
+      versions: versionsShown(db, detail.versions, holds).map((version) => ({ ...version, evidence: shown(db, version.evidence, holds) })),
       edges: detail.edges.filter((edge) => shows(edge.id)).map((edge) => {
         const state = states({ edgeId: edge.id }).state;
         const confirmationState: ConfirmationState = state === "yes" ? "owner_confirmed" : edge.confirmationState === "owner_confirmed" ? "proposed" : edge.confirmationState;
@@ -252,14 +255,16 @@ export function open(db: DatabaseSync, link: string) {
   // A held recording says that it exists, when, and why it waits. Its title alone can be the private part.
   if (held) return { link, visibility: "private" as const, date: recording.occurred_at, held };
   const base = { link, visibility: "private" as const, title: recording.title, date: recording.occurred_at, url: (JSON.parse(recording.metadata) as { url?: string }).url ?? null };
+  const quiet = quietTurns(db, id);
   let seq = 0;
   if (unit === "turn") seq = Number(place);
   else if (unit === "t") seq = (db.prepare("SELECT max(seq) AS seq FROM passages WHERE recording_id = ? AND at_seconds <= ?").get(id, Number(place)) as { seq: number | null }).seq ?? 0;
-  // The first turn that is there: an interview can begin with one the owner took back.
-  else seq = Number((db.prepare("SELECT min(seq) AS seq FROM passages WHERE recording_id = ?").get(id) as { seq: number | null }).seq ?? 0);
+  // The first turn that is there: an interview can begin with one the owner took back, or one about a held thing.
+  else seq = Number((db.prepare("SELECT min(seq) AS seq FROM passages WHERE recording_id = ? AND seq NOT IN (SELECT value FROM json_each(?))").get(id, JSON.stringify([...quiet])) as { seq: number | null }).seq ?? 0);
   const turns = db.prepare(`${PASSAGE} WHERE p.recording_id = ? AND p.seq BETWEEN ? AND ? ORDER BY p.seq`).all(id, seq - 2, seq + 2) as unknown as PassageRow[];
   if (!turns.some((turn) => turn.seq === seq)) return null;
-  return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
+  if (quiet.has(seq)) return null;
+  return { ...base, held: null, turns: turns.filter((turn) => !quiet.has(turn.seq)).map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
 }
 
 /** A document the owner added, at one line or slide (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
@@ -338,10 +343,11 @@ export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin:
 const SKILL_KINDS = ["skill", "methodology", "concept"] as const;
 /** The skill under this name, a current one before a withdrawn one. One hidden from the side never stands before one it may see. Follows active joins to the kept fact. */
 function findSkill(db: DatabaseSync, name: string, side?: SideOf, states = statesFor(db)): { node: CareerNode; joinedFrom?: string; joinedTrail?: string[] } | null {
-  const all = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => node.key === careerNodeKey(kind, name) && states({ nodeId: node.id }).state !== "held"));
+  const all = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => isKeyOf(node.key, careerNodeKey(kind, name)) && states({ nodeId: node.id }).state !== "held"));
   const seen = side ? all.filter((node) => side(`sosia:fact/${node.id}`) !== "hidden") : all;
   const hits = seen.length ? seen : all;
-  const live = hits.find((node) => !node.invalidatedAt);
+  // Two of one name stand while same-name.ts asks whether they are one: the owner's yes speaks first.
+  const current = hits.filter((node) => !node.invalidatedAt), live = current.find((node) => node.confirmationState === "owner_confirmed") ?? current[0];
   if (live) return { node: live };
   const first = hits[0];
   if (!first) return null;
@@ -606,7 +612,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
         start: plain(node.attributes.start),
         end: plain(node.attributes.end),
         url: plain(node.attributes.url),
-        versions: node.kind === "skill" ? listSkillVersions(node.id, { db }).map(({ version, start, end }) => ({ version, start, end })) : [],
+        versions: node.kind === "skill" ? versionsShown(db, listSkillVersions(node.id, { db }).map((version) => ({ ...version, evidence: listCareerEvidence({ versionId: version.id }, { db }) })), holds).map(({ version, start, end }) => ({ version, start, end })) : [],
         evidence: evidence.get(node.id)!.map((item) => ({
           link: `sosia:evidence/${item.id}`,
           from: item.sourceKind,
@@ -693,7 +699,7 @@ const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
 export function bears(db: DatabaseSync, name: string) {
   const outside = factsHiddenFromWork(db);
   const held = 0, source = sourceHolds(db), states = statesFor(db, source), shows = edgesShown(db, "program", undefined, states), holds = evidenceHolds(db, source);
-  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name) && !outside.has(node.id) && states({ nodeId: node.id }).state !== "held"));
+  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => isKeyOf(node.key, careerNodeKey(kind, name)) && !outside.has(node.id) && states({ nodeId: node.id }).state !== "held"));
   const transfers: Array<{ from: string; fromKind: CareerNode["kind"]; link: string; fromAnswer: Standing["answer"]; to: string; edge: number; relation: string; rationale: string; confirmed: boolean; takenIn?: true }> = [];
   for (const target of targets) {
     for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {

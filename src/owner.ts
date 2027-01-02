@@ -13,7 +13,9 @@ import { getMeta, WAITING_NOT_TIED } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
+import { quietTurns } from "./interview/quiet.ts";
 import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
+import { facetsOfHeld } from "./waiting-facets.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -381,6 +383,7 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
   const { turns, held } = recordingOf(db, row, () => ownerNames(db));
   const link = `sosia:recording/${row.id}`;
   if (held && !opts.show) return { link, source: row.source, date: row.occurred_at, held, turns: null };
+  const quiet = quietTurns(db, Number(row.id));
   return {
     link,
     source: row.source,
@@ -388,7 +391,7 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
     held,
     title: row.title,
     url: urlOf(row.metadata),
-    turns: turns.map((turn) => ({ link: `${link}#turn=${turn.seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
+    turns: turns.filter((turn) => !quiet.has(turn.seq)).map((turn) => ({ link: `${link}#turn=${turn.seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
     ...(turns.length ? {} : { text: row.body }),
     ...(metadataOf(row.metadata).localMedia === true ? { localMedia: true } : {}),
   };
@@ -532,10 +535,11 @@ function freeWaitingTieNearKeys(db: DatabaseSync, holds: Holds): string[] {
 }
 
 function waitingListWhere(db: DatabaseSync, holds: Holds): { sql: string; args: string[] } {
-  const tiedKeys = freeWaitingTieNearKeys(db, holds);
-  if (!tiedKeys.length) return { sql: WAITING_FOR_LIST, args: [] };
+  const tiedKeys = freeWaitingTieNearKeys(db, holds), quiet = [...facetsOfHeld(db)];
+  const list = quiet.length ? `${WAITING_FOR_LIST}\n  AND id NOT IN (${quiet.join(", ")})` : WAITING_FOR_LIST;
+  if (!tiedKeys.length) return { sql: list, args: [] };
   return {
-    sql: `${WAITING_FOR_LIST}
+    sql: `${list}
   AND NOT (
     json_extract(what, '$.do') = 'fact'
     AND json_extract(what, '$.kind') IN (${TIE_NEAR_KINDS})
@@ -580,7 +584,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     const from = after === undefined ? 0 : Number(after.slice(1));
     const where = waitingListWhere(db, holds);
     const rows = db.prepare(`SELECT * FROM suggestions WHERE ${where.sql} AND id > ? ORDER BY id LIMIT ?`).all(...where.args, from, limit + 1) as unknown as SuggestionRow[];
-    const states = statesFor(db, holds), facts = factIdentities(db, edgesShown(db, "owner", undefined, states)), page = rows.map((row) => waitsAs(row, holds));
+    const states = statesFor(db, holds), facts = factIdentities(db, edgesShown(db, "owner", undefined, states), states), page = rows.map((row) => waitsAs(row, holds));
     const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {
       for (const row of couldOppose(db, page)) {
@@ -675,8 +679,8 @@ function waitsAs(row: SuggestionRow, holds: Holds): Waits {
 /** What each waiting suggestion says that may speak, oldest first, for who needs only that and not a row of the window. */
 export function waitingSaid(db: DatabaseSync): Waits[] {
   if (!hasTable(db, "suggestions")) return [];
-  const holds = sourceHolds(db);
-  return (db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} ORDER BY id`).all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
+  const holds = sourceHolds(db), quiet = facetsOfHeld(db);
+  return (db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} ORDER BY id`).all() as unknown as SuggestionRow[]).filter((row) => !quiet.has(Number(row.id))).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
 }
 
 /** The words of a fact, without its employer and start. A certificate's giver and number stay part of it; a tie names both ends. */
@@ -711,7 +715,7 @@ function couldOppose(db: DatabaseSync, page: readonly Waits[]): SuggestionRow[] 
 const scopeless = (change: Change): boolean => change.do === "evidence" && change.kind !== "certification";
 function nodesOf(db: DatabaseSync, change: Change, key: string, facts: ReturnType<typeof factIdentities>): number[] {
   const node = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ?").get(change.kind, key) as { id: number } | undefined;
-  return [...new Set([...(node ? [node.id] : []), ...(change.kind === "certification" ? [] : factMatches(change, facts).maybe.map((row) => row.id))])];
+  return [...new Set([...(node && !facts.hidden(node.id) ? [node.id] : []), ...(change.kind === "certification" ? [] : factMatches(change, facts).maybe.map((row) => row.id))])];
 }
 
 /** What says the opposite of one suggestion, on file and waiting. Set-aside evidence no longer counts, so it is left out. */
