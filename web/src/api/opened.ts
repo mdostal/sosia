@@ -37,6 +37,8 @@ export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "cer
 
 export interface OpenedGroup {
   kind: GroupKind;
+  /** On a role's page: tied to this employer and to no role. */
+  at?: string;
   lines: OpenedLine[];
 }
 

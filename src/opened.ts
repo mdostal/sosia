@@ -33,6 +33,8 @@ export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "cer
 
 export interface OpenedGroup {
   kind: GroupKind;
+  /** On a role's page: these are tied to this employer and to no role, so the page says so. */
+  at?: string;
   lines: OpenedLine[];
 }
 
@@ -247,7 +249,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     let found = datesCache.get(node.id);
     if (!found) {
       const d = datesOfRow(node, several);
-      found = { from: d.from, to: d.to };
+      found = { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
       datesCache.set(node.id, found);
     }
     return found;
@@ -416,6 +418,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const visibleProjects: NodeRow[] = [];
   const visibleEmployers: NodeRow[] = [];
   const projectCandidates = new Map<number, LineCandidate>();
+  const employerOnly: Array<{ at: string; bucket: Map<GroupKind, Map<string, LineCandidate>> }> = [];
   const visibleTargetOtherKeys = new Set<string>();
   const deniedTargetOtherKeys = new Set<string>();
 
@@ -548,22 +551,36 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     }
     classifyDirectMember(root.id, hop1, topGroups);
 
+    const addProject = (bucket: Map<GroupKind, Map<string, LineCandidate>>, parentId: number, edge: EdgeRow): void => {
+      const checked = inspectEdge(parentId, edge, (o) => o.kind === "project");
+      if (!checked) return;
+      const cand = addCandidate(bucket, "projects", checked.other, edge.id, checked.stated, true);
+      if (!cand.underCandidates) cand.underCandidates = new Map();
+      projectCandidates.set(checked.other.id, cand);
+      if (!visibleProjects.some((p) => p.id === checked.other.id)) visibleProjects.push(checked.other);
+    };
+    for (const edge of hop1) {
+      if (edge.relation === "part_of" && edge.to_id === root.id) addProject(topGroups, root.id, edge);
+    }
+    const ownProjects = new Set(visibleProjects.map((p) => p.id));
+
     // Hop 2: projects belonging to this role's visible employer(s).
     if (visibleEmployers.length) {
       const hop2 = loadEdgesTouching(db, visibleEmployers.map((e) => e.id));
       loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache);
       for (const emp of visibleEmployers) {
+        const bucket = new Map<GroupKind, Map<string, LineCandidate>>();
         for (const edge of hop2) {
-          if (edge.relation === "part_of" && edge.to_id === emp.id) {
-            const checked = inspectEdge(emp.id, edge, (o) => o.kind === "project");
-            if (checked) {
-              const cand = addCandidate(topGroups, "projects", checked.other, edge.id, checked.stated, true);
-              if (!cand.underCandidates) cand.underCandidates = new Map();
-              projectCandidates.set(checked.other.id, cand);
-              if (!visibleProjects.some((p) => p.id === checked.other.id)) visibleProjects.push(checked.other);
-            }
-          }
+          // A project of the role itself already stands among the role's own.
+          if (edge.relation === "part_of" && edge.to_id === emp.id && !ownProjects.has(edge.from_id)) addProject(bucket, emp.id, edge);
         }
+        // The employer's own technologies and clients. Its certificates and results are on its own page.
+        const members = hop2.filter((e) => {
+          const other = nodeCache.get(e.from_id === emp.id ? e.to_id : e.from_id);
+          return other !== undefined && other !== null && (TECH_KINDS.has(other.kind) || other.kind === "client");
+        });
+        classifyDirectMember(emp.id, members, bucket);
+        employerOnly.push({ at: emp.name, bucket });
       }
 
       // Hop 3: each project's `under` (technologies, clients, results).
@@ -659,23 +676,30 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   }
 
   // ---- D36 finest-end rule: technologies on a project do not repeat in top-level technologies ----
+  const projectTechIds = new Set<number>();
   const projectTechKeys = new Set<string>();
   const projectResultNodeIds = new Set<number>();
   for (const proj of visibleProjects) {
     const under = projectCandidates.get(proj.id)?.underCandidates;
     if (!under) continue;
     for (const tech of under.get("technologies")?.values() ?? []) {
+      if (tech.nodeId !== null) projectTechIds.add(tech.nodeId);
       projectTechKeys.add(`${tech.kind}|${careerNodeKey(tech.kind, tech.name)}`);
     }
     for (const res of under.get("results")?.values() ?? []) {
       if (res.nodeId !== null) projectResultNodeIds.add(res.nodeId);
     }
   }
+  const onProject = (cand: LineCandidate): boolean =>
+    cand.nodeId !== null ? projectTechIds.has(cand.nodeId) : projectTechKeys.has(`${cand.kind}|${careerNodeKey(cand.kind, cand.name)}`);
   const topTech = topGroups.get("technologies");
-  if (topTech && projectTechKeys.size) {
-    for (const [k, cand] of topTech) {
-      if (projectTechKeys.has(`${cand.kind}|${careerNodeKey(cand.kind, cand.name)}`)) {
-        topTech.delete(k);
+  for (const [k, cand] of topTech ?? []) if (onProject(cand)) topTech!.delete(k);
+  // What the role has itself, and what a project shows, is not said a second time under the employer.
+  for (const { bucket } of employerOnly) {
+    for (const gk of ["technologies", "clients"] as const) {
+      const map = bucket.get(gk);
+      for (const [k, cand] of map ?? []) {
+        if (topGroups.get(gk)?.has(k) || (gk === "technologies" && onProject(cand))) map!.delete(k);
       }
     }
   }
@@ -710,12 +734,14 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   // ---- Sort groups & lines BEFORE assigning source numbers (first-use order) ----
   const groupOrder = root.kind === "employer" ? EMPLOYER_GROUP_ORDER : ROLE_GROUP_ORDER;
-  const sortedGroups: Array<{ kind: GroupKind; candidates: LineCandidate[] }> = [];
-  for (const gk of groupOrder) {
-    const map = topGroups.get(gk);
-    if (!map || map.size === 0) continue;
-    const list = [...map.values()].sort(compareCandidates);
-    sortedGroups.push({ kind: gk, candidates: list });
+  const sortedGroups: Array<{ kind: GroupKind; at?: string; candidates: LineCandidate[] }> = [];
+  for (const { at, bucket } of [{ at: undefined, bucket: topGroups }, ...employerOnly]) {
+    for (const gk of groupOrder) {
+      const map = bucket.get(gk);
+      if (!map || map.size === 0) continue;
+      const list = [...map.values()].sort(compareCandidates);
+      sortedGroups.push({ kind: gk, ...(at !== undefined ? { at } : {}), candidates: list });
+    }
   }
 
   // ---- Batch-load ALL evidence for the page in ONE query ----
@@ -800,6 +826,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   const groups: OpenedGroup[] = sortedGroups.map((g) => ({
     kind: g.kind,
+    ...(g.at !== undefined ? { at: g.at } : {}),
     lines: g.candidates.map(materializeLine),
   }));
 

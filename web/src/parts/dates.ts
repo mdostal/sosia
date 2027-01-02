@@ -12,8 +12,11 @@ export function formatShortDate(iso: string): string {
   return month ? `${month} ${m[1]}` : iso;
 }
 
-/** From one date to another. `to` is "going" only where a source says so. Null when neither is on file. */
-export function formatDates(from: string | null, to: string | null): string | null {
+/**
+ * From one date to another. `to` is "going" only where a source says so. Null when neither is on file.
+ * `lasts`: a job, a role, a project or a client has an end to miss; a result or a certificate has only its date.
+ */
+export function formatDates(from: string | null, to: string | null, lasts = true): string | null {
   if (from && to === "going") return `${formatShortDate(from)}, still going`;
   if (from && to) {
     const f = formatShortDate(from);
@@ -21,7 +24,7 @@ export function formatDates(from: string | null, to: string | null): string | nu
     if (f === t) return from.length === 4 ? `some time in ${f}` : f;
     return `${f} to ${t}`;
   }
-  if (from) return `${formatShortDate(from)}, end not on file`;
+  if (from) return lasts ? `${formatShortDate(from)}, end not on file` : formatShortDate(from);
   if (!to) return null;
   return to === "going" ? "still going" : `until ${formatShortDate(to)}`;
 }

@@ -15,6 +15,7 @@ import { runAuto, setAuto } from "../auto-accept.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/store.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
+import { opened, type OpenedLine } from "../opened.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
@@ -746,6 +747,166 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
     }
   });
 
+  describe("the list and the opened page say the same (rt-82, review of b983e743)", () => {
+    const yes = { confirmationState: "owner_confirmed" as const };
+    type At = { db: DatabaseSync };
+    const node = (at: At, kind: Parameters<typeof upsertCareerNode>[0]["kind"], name: string, more: Partial<Parameters<typeof upsertCareerNode>[0]> = {}) => upsertCareerNode({ kind, name, ...yes, ...more }, at).id;
+    const tie = (at: At, fromId: number, toId: number, relation: "role_at" | "part_of" | "uses_skill" | "client_of") => void linkCareerNodes({ fromId, toId, relation, ...yes }, at);
+    const made = <T>(name: string, write: (at: At) => T, read: (db: DatabaseSync, ids: T) => void): void => {
+      const { home, db } = makeCareerTwin(name);
+      let ids: T;
+      try {
+        ids = write({ db });
+      } finally {
+        db.close();
+      }
+      const r = openTwin(home);
+      try {
+        read(r, ids);
+      } finally {
+        r.close();
+      }
+    };
+    const idsOf = (lines: OpenedLine[]): number[] => lines.map((l) => Number(l.link.split("/")[1]));
+
+    it("shows on a role's page what is tied only to its employer, under that employer's name", () => {
+      made(
+        "only-employer",
+        (at) => {
+          const emp = node(at, "employer", "Loomworks");
+          const weaver = node(at, "role", "Weaver");
+          const dyer = node(at, "role", "Dyer");
+          tie(at, weaver, emp, "role_at");
+          tie(at, dyer, emp, "role_at");
+          const kit = node(at, "skill", "Dye kit");
+          const warp = node(at, "skill", "Warping");
+          tie(at, emp, kit, "uses_skill");
+          tie(at, weaver, warp, "uses_skill");
+          const shared = node(at, "project", "Shuttle");
+          tie(at, shared, emp, "part_of");
+          const own = node(at, "project", "Loom frame");
+          tie(at, own, weaver, "part_of");
+          const client = node(at, "client", "Tansy & Rook");
+          tie(at, emp, client, "client_of");
+          return { weaver, dyer, kit, warp, shared, own, client };
+        },
+        (db, ids) => {
+          const rows = listFacts(db, { group: "jobs" }).items;
+          for (const role of [ids.weaver, ids.dyer]) {
+            const row = rows.find((r) => r.link === `sosia:fact/${role}`)!;
+            const page = opened(db, role)!;
+            const lines = page.groups.flatMap((g) => g.lines);
+            const all = [...lines, ...lines.flatMap((l) => l.under?.flatMap((u) => u.lines) ?? [])];
+            expect(new Set(idsOf(all.filter((l) => [ids.kit, ids.warp].includes(Number(l.link.split("/")[1]))))).size).toBe(row.technologies);
+            expect(idsOf(page.groups.filter((g) => g.kind === "projects").flatMap((g) => g.lines)).length).toBe(row.projects);
+            const elsewhere = page.groups.filter((g) => g.at === "Loomworks");
+            expect(elsewhere.map((g) => [g.kind, idsOf(g.lines)])).toEqual([
+              ["projects", [ids.shared]],
+              ["technologies", [ids.kit]],
+              ["clients", [ids.client]],
+            ]);
+          }
+          const weaving = opened(db, ids.weaver)!.groups.filter((g) => g.at === undefined);
+          expect(weaving.find((g) => g.kind === "projects")!.lines.map((l) => l.name)).toEqual(["Loom frame"]);
+          expect(weaving.find((g) => g.kind === "technologies")!.lines.map((l) => l.name)).toEqual(["Warping"]);
+        },
+      );
+    });
+
+    it("counts by id: two of one name are two", () => {
+      made(
+        "two-of-a-name",
+        (at) => {
+          const first = node(at, "employer", "Harbor", { identityKey: "harbor-one" });
+          const second = node(at, "employer", "Harbor", { identityKey: "harbor-two" });
+          const skill = node(at, "skill", "Queues");
+          const concept = node(at, "concept", "Queues");
+          const rust = node(at, "skill", "Rust");
+          const proj = node(at, "project", "Berths");
+          for (const emp of [first, second]) {
+            tie(at, emp, skill, "uses_skill");
+            tie(at, proj, emp, "part_of");
+          }
+          tie(at, first, concept, "uses_skill");
+          tie(at, first, rust, "uses_skill");
+          return { first, skill, proj };
+        },
+        (db, ids) => {
+          const first = listFacts(db, { group: "jobs" }).items.find((r) => r.link === `sosia:fact/${ids.first}`)!;
+          expect(first.technologies).toBe(3);
+          expect(first.technologyList).toEqual({ names: ["Queues", "Queues", "Rust"], more: 0 });
+          const techs = listFacts(db, { kind: "skill" }).items;
+          expect(techs.find((r) => r.link === `sosia:fact/${ids.skill}`)!.where).toEqual({ names: ["Harbor", "Harbor"], more: 0 });
+          const project = listFacts(db, { kind: "project" }).items.find((r) => r.link === `sosia:fact/${ids.proj}`)!;
+          expect(project.forWhom).toEqual(["Harbor", "Harbor"]);
+        },
+      );
+    });
+
+    it("gives pages by name in one order, each page adding only at the end", () => {
+      made(
+        "by-name",
+        (at) => {
+          for (const name of ["Rust", "Zig", "ada", "Élan", "Bash", "Bash", "Git"]) node(at, "skill", name, { identityKey: `${name}-${Math.random()}` });
+        },
+        (db) => {
+          const seen: string[] = [];
+          let after: string | undefined;
+          do {
+            const page = listFacts(db, { kind: "skill", order: "name", limit: 3, ...(after ? { after } : {}) });
+            seen.push(...page.items.map((r) => r.name));
+            after = page.next ?? undefined;
+          } while (after);
+          expect(seen).toEqual(["ada", "Bash", "Bash", "Élan", "Git", "Rust", "Zig"]);
+        },
+      );
+    });
+
+    it("joins years of use only where two spans touch or overlap", () => {
+      made(
+        "spans",
+        (at) => {
+          const spans = (skill: string, ...all: Array<[string, string | null]>) => {
+            const id = node(at, "skill", skill);
+            all.forEach(([from, to], i) => {
+              const p = node(at, "project", `${skill} ${i}`, { validFrom: from, validTo: to });
+              tie(at, p, id, "uses_skill");
+            });
+          };
+          spans("Gap", ["2015-01", "2016-01"], ["2017-12", "2018-06"]);
+          spans("Touch", ["2015-01", "2015-06"], ["2015-07", "2016-02"], ["2016-01", "2016-03"]);
+          spans("Years", ["2013", "2014"], ["2015", "2016"]);
+          spans("Open", ["2013", "2016"], ["2015", null]);
+        },
+        (db) => {
+          const of = (name: string) => listFacts(db, { kind: "skill" }).items.find((r) => r.name === name)!.useSpans;
+          expect(of("Gap")).toEqual([{ from: "2015-01", to: "2016-01" }, { from: "2017-12", to: "2018-06" }]);
+          expect(of("Touch")).toEqual([{ from: "2015-01", to: "2016-03" }]);
+          expect(of("Years")).toEqual([{ from: "2013", to: "2016" }]);
+          expect(of("Open")).toEqual([{ from: "2013", to: "2016" }, { from: "2015", to: null }]);
+        },
+      );
+    });
+
+    it("says a job goes on, on its page as in the list", () => {
+      made(
+        "going",
+        (at) => {
+          const emp = node(at, "employer", "Loomworks", { validFrom: "2019-01", attributes: { end: "Present" } });
+          const role = node(at, "role", "Weaver", { validFrom: "2019-01", attributes: { end: "Present" } });
+          tie(at, role, emp, "role_at");
+          return { role };
+        },
+        (db, ids) => {
+          expect(listFacts(db, { group: "jobs" }).items[0]!.to).toBe("going");
+          const page = opened(db, ids.role)!;
+          expect(page.fact.to).toBe("going");
+          expect(page.groups[0]!.lines[0]!.to).toBe("going");
+        },
+      );
+    });
+  });
+
   it("AC 9: 5,000 facts and 30,000 waiting suggestions read a filtered page of 50 under 0.5 s CPU", () => {
     const { home, db } = makeCareerTwin("ac9-perf");
     try {
@@ -808,6 +969,13 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
         const p = listFacts(db, { group: "jobs", only: "taken-in", limit: 50 });
         expect(p.items).toEqual([]);
       });
+      const tByName = measureCpuSec(() => {
+        const p = listFacts(db, { kind: ["skill", "concept", "methodology"], order: "name", only: "not-yet", limit: 50 });
+        expect(p.items).toHaveLength(50);
+        const q = listFacts(db, { kind: ["skill", "concept", "methodology"], order: "name", only: "not-yet", after: p.next!, limit: 50 });
+        expect(q.items).toHaveLength(50);
+      });
+      expect(tByName).toBeLessThan(1); // two pages
       expect(tNotYet).toBeLessThan(0.5);
       expect(tOneSource).toBeLessThan(0.5);
       expect(tTakenIn).toBeLessThan(0.5);

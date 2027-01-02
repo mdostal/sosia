@@ -1,5 +1,5 @@
 // Every record in view (ap-06): the record, a recording, what waits, the source panel. All names are made up.
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1147,7 +1147,8 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     render(<App />);
     await technologies();
     await userEvent.click(screen.getByRole("button", { name: "Only not yet" }));
-    expect(names(await technologies())).toEqual(["Loom tuning", "Saddle stitching"]);
+    // In the order the server gave them.
+    expect(names(await technologies())).toEqual(["Saddle stitching", "Loom tuning"]);
   });
 
   it("review 6: Your yes sorts attributed facts with other facts awaiting the owner in both directions", async () => {
@@ -1323,7 +1324,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     expect(row2.textContent).toContain("3 clients");
     const row3 = within(jobsTable).getByRole("button", { name: /Firm 3(?!\d)/ }).closest("tr")!;
     expect(row3.textContent).toContain("May 2012, end not on file");
-    expect(within(row3).getAllByRole("cell")[1]!.textContent).toBe("0");
+    expect(within(row3).getAllByRole("cell")[1]!.textContent).toBe("Not on file");
     expect(within(row3).getAllByRole("cell")[2]!.textContent).toContain("Not on file");
     // Row 4: 1 project (singular).
     const row4 = within(jobsTable).getByRole("button", { name: /Firm 4(?!\d)/ }).closest("tr")!;
@@ -1376,7 +1377,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     const techTable = await screen.findByRole("table", { name: "Technologies" });
     const sqlRow = within(techTable).getByRole("button", { name: /SQLite/ }).closest("tr")!;
     expect(sqlRow.textContent).toContain("Larkspur Maps, Moorhen Press, Gullwing Ferries and 1 more");
-    expect(sqlRow.textContent).toContain("2012 to 2015; 2018, still going");
+    expect(sqlRow.textContent).toContain("2012 to 2015, 2018, still going");
     expect(sqlRow.textContent).not.toMatch(/\bsince\b/i);
     const rustRow = within(techTable).getByRole("button", { name: /Rust/ }).closest("tr")!;
     expect(rustRow.textContent).toContain("some time in 2024");
@@ -1475,5 +1476,71 @@ describe("the window's screens", () => {
         name: /wait for your yes|waits for your yes/,
       }),
     ).toBeTruthy();
+  });
+});
+
+describe("Record says only what is so (rt-82, review of b983e743)", () => {
+  const show = (view: string, items: unknown[], more: Routes = {}) => {
+    const server = fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": page(items), ...more });
+    render(<Record open={null} view={view} onSessionEnded={() => {}} />);
+    return server;
+  };
+  const rowOf = (table: HTMLElement, name: RegExp) => within(table).getByRole("button", { name }).closest("tr")!;
+
+  it("says GigRadar says you confirmed only where its own record says so", async () => {
+    const row = (id: number, name: string, extra: Record<string, unknown>) => fact(id, name, { kind: "skill", proof: 0, proofMeans: "only mentioned", confirmed: false, state: "gigradar", saidByGigradar: false, ...extra });
+    for (const view of ["technologies", "facts"]) {
+      show(view, [row(1, "Perl", {}), row(2, "Kubernetes", { saidByGigradar: true }), row(3, "TIG welding", { takenIn: true })]);
+      const table = await screen.findByRole("table");
+      expect(rowOf(table, /Perl/).textContent).toContain("From GigRadar, not confirmed by you");
+      expect(rowOf(table, /Perl/).textContent).not.toContain("you confirmed this");
+      expect(rowOf(table, /Kubernetes/).textContent).toContain("GigRadar says you confirmed this");
+      expect(rowOf(table, /TIG welding/).textContent).toContain("Taken in");
+      expect(rowOf(table, /TIG welding/).textContent).not.toContain("you confirmed this");
+      cleanup();
+    }
+  });
+
+  it("says Not on file, never 0, where no project is on file", async () => {
+    show("jobs", [fact(1, "Weaver", { kind: "role", employers: ["Loomworks"], projects: 0, clients: 0, technologies: 0, technologyList: { names: [], more: 0 } })]);
+    const table = await screen.findByRole("table", { name: "Jobs" });
+    const cells = within(rowOf(table, /Loomworks/)).getAllByRole("cell");
+    expect(cells[1]!.textContent).toBe("Not on file");
+    expect(table.textContent).not.toMatch(/\b0 (projects|technologies)/);
+  });
+
+  it("shows more than three spans of use as the first, the last and how many more, all of them on the page", async () => {
+    const useSpans = [
+      { from: "2010-01", to: "2010-02" },
+      { from: "2012-03", to: "2012-04" },
+      { from: "2015-05", to: "2015-06" },
+      { from: "2018-07", to: "2018-08" },
+    ];
+    show("technologies", [fact(1, "Rust", { kind: "skill", proof: 0, proofMeans: "only mentioned", fresh: fresh(null), useSpans })], {
+      "/api/opened/1": { body: { fact: { id: 1, link: "sosia:fact/1", kind: "skill", name: "Rust", from: null, to: null, state: "yes", takenIn: false }, groups: [], numbered: [], held: 0 } },
+    });
+    const table = await screen.findByRole("table", { name: "Technologies" });
+    expect(rowOf(table, /Rust/).textContent).toContain("Jan 2010 to Feb 2010, Jul 2018 to Aug 2018 and 2 more");
+    await userEvent.click(within(table).getByRole("button", { name: /Rust/ }));
+    expect(await screen.findByText(/Years used: Jan 2010 to Feb 2010, Mar 2012 to Apr 2012, May 2015 to Jun 2015, Jul 2018 to Aug 2018/)).toBeTruthy();
+  });
+
+  it.each([
+    ["projects", "Projects", "project"],
+    ["technologies", "Technologies", "skill"],
+    ["facts", "All facts", "skill"],
+  ])("Show more on %s only adds rows at the end, in the server's order, and focuses the first new one", async (view, label, kind) => {
+    const row = (id: number, name: string) => fact(id, name, { kind, proof: 0, proofMeans: "only mentioned" });
+    const first = [row(9, "Anvil"), row(3, "bellows")];
+    const next = [row(1, "Crucible"), row(2, "Aardvark")];
+    const { calls } = fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": (url) => (url.searchParams.get("after") ? page(next) : page(first, "3")) });
+    render(<Record open={null} view={view} onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: label });
+    const names = () => within(table).getAllByRole("rowheader").map((h) => h.textContent!.replace(/\d+ technolog.*|Not on file.*/, ""));
+    await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await within(table).findByRole("button", { name: /Crucible/ });
+    expect(names().map((n) => n.match(/Anvil|bellows|Crucible|Aardvark/)![0])).toEqual(["Anvil", "bellows", "Crucible", "Aardvark"]);
+    expect(document.activeElement?.textContent).toContain("Crucible");
+    expect(calls.map((c) => String(c.url)).filter((u) => u.includes("/api/facts")).every((u) => u.includes("order=name"))).toBe(true);
   });
 });

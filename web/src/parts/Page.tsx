@@ -79,6 +79,8 @@ export interface OpenedLine {
 
 export interface OpenedGroup {
   kind: GroupKind;
+  /** On a role's page: tied to this employer and to no role. */
+  at?: string;
   lines: OpenedLine[];
 }
 
@@ -154,6 +156,8 @@ export interface PageSubGroup {
 export interface PageGroup {
   id: string;
   kind?: GroupKind;
+  /** These are tied to this employer and to no role: one part of the page, under one heading. */
+  at?: string;
   label: string;
   lines: PageLine[];
 }
@@ -209,6 +213,8 @@ export interface PageProps {
   jumpThreshold?: number;
 }
 
+const LASTING = new Set<GroupKind>(["roles", "employers", "projects", "clients"]);
+const ELSEWHERE_HEADINGS: Partial<Record<GroupKind, string>> = { projects: "Projects", technologies: "Technologies", clients: "For whom" };
 const SOURCE_COLLAPSE_AT = 6;
 const SOURCE_SHOWN_FIRST = 5;
 const PROJECT_COLLAPSE_AT = 6;
@@ -419,13 +425,15 @@ function mapSureState(
   conflict: Question | undefined,
   sourceCount: number,
 ): SureState {
+  // What only came from GigRadar has not had the owner's yes: it waits, or stands as taken in (as on the Timeline).
+  if (state === "gigradar") return mapSureState(takenIn ? "taken_in" : "waits", takenIn, conflict, sourceCount);
   if (state === "held") return "held";
   if (state === "denied") return "youno";
-  if (conflict && state !== "yes" && state !== "gigradar") {
+  if (conflict && state !== "yes") {
     return conflict.kind === "source_no" ? "disagree" : "conflict";
   }
-  if (state === "taken_in" || (takenIn && state !== "yes" && state !== "gigradar")) return "auto";
-  if (state === "yes" || state === "gigradar") return "yes";
+  if (state === "taken_in" || (takenIn && state !== "yes")) return "auto";
+  if (state === "yes") return "yes";
   if (state === "waits") return "waiting";
   return sourceCount === 1 ? "one" : "waiting";
 }
@@ -474,7 +482,9 @@ function openedLineToPart(line: OpenedLine, groupKind: GroupKind): Part {
 function openedToPiece(opened: Opened): Piece {
   const { fact, groups, numbered } = opened;
   const kind = mapNodeKind(fact.kind);
-  const byKind = new Map(groups.map((g) => [g.kind, g.lines]));
+  // A kind may stand twice: once for the role, once for what is tied only to its employer.
+  const byKind = new Map<GroupKind, OpenedLine[]>();
+  for (const g of groups) byKind.set(g.kind, [...(byKind.get(g.kind) ?? []), ...g.lines]);
   const firstEmployer = byKind.get("employers")?.[0]?.name ?? null;
   const firstClient = byKind.get("clients")?.[0]?.name ?? null;
   const firstProject = byKind.get("projects")?.[0]?.name ?? null;
@@ -997,7 +1007,7 @@ export function Page({
       for (const n of new Set(l.sources)) counts.set(n, (counts.get(n) ?? 0) + 1);
     }
 
-    const convertLine = (line: OpenedLine, keyPrefix: string, idx: number): PageLine => {
+    const convertLine = (line: OpenedLine, keyPrefix: string, idx: number, kind: GroupKind): PageLine => {
       const sureState = mapSureState(line.state, line.takenIn, line.conflict, line.sources.length);
       const nested: PageSubGroup[] | undefined =
         line.under && line.under.length > 0
@@ -1007,7 +1017,7 @@ export function Page({
                 id: `${keyPrefix}-${idx}-${sub.kind}`,
                 kind: sub.kind,
                 label: subGroupLabel(sub.kind),
-                lines: sub.lines.map((subLine, sIdx) => convertLine(subLine, `${keyPrefix}-${idx}-${sub.kind}`, sIdx)),
+                lines: sub.lines.map((subLine, sIdx) => convertLine(subLine, `${keyPrefix}-${idx}-${sub.kind}`, sIdx, sub.kind)),
               }))
           : undefined;
       return {
@@ -1016,24 +1026,25 @@ export function Page({
         name: line.name ?? CARD_WORDS.heldPieceTitle,
         link: line.link,
         suggestion: line.suggestion,
-        dates: formatDates(line.from, line.to),
+        dates: formatDates(line.from, line.to, LASTING.has(kind)),
         sureState,
         ...(sureState === "waiting" && keyPrefix === "projects" && (opened.fact.kind === "role" || opened.fact.kind === "employer")
           ? { markSays: tieWords(effectiveCanAnswer) }
           : {}),
         refs: line.sources,
         nested,
-        disputed: Boolean(line.conflict && line.state !== "yes" && line.state !== "gigradar"),
+        disputed: Boolean(line.conflict && line.state !== "yes"),
       };
     };
 
     const grps: PageGroup[] = opened.groups
       .filter((g) => g.lines.length > 0)
       .map((g) => ({
-        id: g.kind,
+        id: g.at === undefined ? g.kind : `at-${g.kind}-${g.at}`,
         kind: g.kind,
-        label: groupHeading(opened.fact.kind, g.kind),
-        lines: g.lines.map((line, idx) => convertLine(line, g.kind, idx)),
+        ...(g.at === undefined ? {} : { at: g.at }),
+        label: g.at === undefined ? groupHeading(opened.fact.kind, g.kind) : (ELSEWHERE_HEADINGS[g.kind] ?? groupHeading(opened.fact.kind, g.kind)),
+        lines: g.lines.map((line, idx) => convertLine(line, g.kind, idx, g.kind)),
       }));
 
     return {
@@ -1827,13 +1838,32 @@ export function Page({
             className={`pg-cols${showMargin ? "" : " is-single"}${isOpenedMode ? " mo-appear" : ""}`}
           >
             <div className="pg-claims">
-              {groups.map((g) => (
-                <section key={g.id} className="pg-sec">
-                  <SectionHeading id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sec-h">
-                    {g.label}
-                    {isOpenedMode && <span className="pg-c"> {g.lines.length}</span>}
+              {groups
+                .filter((g) => g.at === undefined)
+                .map((g) => (
+                  <section key={g.id} className="pg-sec">
+                    <SectionHeading id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sec-h">
+                      {g.label}
+                      {isOpenedMode && <span className="pg-c"> {g.lines.length}</span>}
+                    </SectionHeading>
+                    {renderGroupLines(g)}
+                  </section>
+                ))}
+              {[...new Set(groups.flatMap((g) => (g.at === undefined ? [] : [g.at])))].map((at, n) => (
+                <section key={at} className="pg-sec" aria-labelledby={`${uid}-at-${n}`}>
+                  <SectionHeading id={`${uid}-at-${n}`} className="pg-sec-h">
+                    At {at}, role not named
                   </SectionHeading>
-                  {renderGroupLines(g)}
+                  {groups
+                    .filter((g) => g.at === at)
+                    .map((g) => (
+                      <div key={g.id} id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sub-group">
+                        <span className="pg-sub-k">
+                          {g.label} <span className="pg-c">{g.lines.length}</span>
+                        </span>
+                        {renderGroupLines(g)}
+                      </div>
+                    ))}
                 </section>
               ))}
 

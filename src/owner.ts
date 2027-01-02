@@ -125,26 +125,26 @@ function employersOf(
   shows: (edgeId: number) => boolean,
   states: (piece: { edgeId: number }) => Stated,
 ): Map<number, Array<{ name: string; state: PieceState }>> {
-  const found = new Map<number, Array<{ name: string; state: PieceState }>>();
+  const found = new Map<number, Array<{ name: string; state: PieceState; employer: number }>>();
   if (!ids.length) return found;
   const rows = db
     .prepare(
-      `SELECT e.id AS edge, e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+      `SELECT e.id AS edge, e.from_id AS id, n.id AS employer, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL
        ORDER BY e.id`,
     )
-    .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; name: string }>;
-  for (const { edge, id, name } of rows) {
+    .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; employer: number; name: string }>;
+  for (const { edge, id, employer, name } of rows) {
     if (!shows(edge)) continue;
     const { state } = states({ edgeId: edge });
     const list = found.get(id);
-    const existing = list?.find((entry) => entry.name === name);
+    const existing = list?.find((entry) => entry.employer === employer);
     if (existing) {
       if (EMPLOYER_STATE_RANK[state] > EMPLOYER_STATE_RANK[existing.state]) existing.state = state;
       continue;
     }
-    if (list) list.push({ name, state });
-    else found.set(id, [{ name, state }]);
+    if (list) list.push({ name, state, employer });
+    else found.set(id, [{ name, state, employer }]);
   }
   return found;
 }
@@ -169,34 +169,32 @@ function yearOf(date: string | null): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** The month a date is in, counted from year 0. A year alone begins in its January and ends with its December. */
+function monthOf(date: string, end: boolean): number | null {
+  const m = /^(\d{4})(?:-(\d{2}))?/.exec(date);
+  return m ? Number(m[1]) * 12 + (m[2] ? Number(m[2]) - 1 : end ? 11 : 0) : null;
+}
+
+/**
+ * Joins only the spans that touch or overlap, so that no month with nothing on file is filled in. A span whose end is
+ * not on file stands by itself: it says neither where it stops nor that another covers it.
+ */
 function mergeUseSpans(spans: Array<{ from: string; to: string | null }>): Array<{ from: string; to: string | null }> {
-  if (spans.length <= 1) return spans;
-  const sorted = [...spans].sort((a, b) => {
-    const ya = yearOf(a.from) ?? 0;
-    const yb = yearOf(b.from) ?? 0;
-    if (ya !== yb) return ya - yb;
-    if (a.from !== b.from) return a.from.localeCompare(b.from);
-    if (a.to === b.to) return 0;
-    if (a.to === "going") return 1;
-    if (b.to === "going") return -1;
-    if (a.to === null) return 1;
-    if (b.to === null) return -1;
-    return a.to.localeCompare(b.to);
-  });
-  const out: Array<{ from: string; to: string | null }> = [{ ...sorted[0]! }];
-  for (let i = 1; i < sorted.length; i += 1) {
-    const cur = sorted[i]!;
-    const prev = out[out.length - 1]!;
-    const prevEnd = prev.to === "going" ? 9999 : prev.to === null ? yearOf(prev.from) : yearOf(prev.to);
-    const curStart = yearOf(cur.from);
-    if (prevEnd !== null && curStart !== null && curStart <= prevEnd + 1) {
-      if (prev.to === "going" || cur.to === "going") {
-        prev.to = "going";
-      } else if (cur.to !== null) {
-        if (prev.to === null || cur.to > prev.to) prev.to = cur.to;
-      }
+  const sorted = [...spans].sort((a, b) => (monthOf(a.from, false) ?? 0) - (monthOf(b.from, false) ?? 0) || a.from.localeCompare(b.from));
+  const out: Array<{ from: string; to: string | null }> = [];
+  let last: { from: string; to: string | null } | undefined; // the latest span with an end, or still going
+  for (const cur of sorted) {
+    if (cur.to === null) {
+      if (!out.some((s) => s.to === null && s.from === cur.from)) out.push({ ...cur });
+      continue;
+    }
+    const until = last === undefined ? null : last.to === "going" ? Number.POSITIVE_INFINITY : monthOf(last.to!, true);
+    const begins = monthOf(cur.from, false);
+    if (until !== null && begins !== null && begins <= until + 1) {
+      if (cur.to === "going" || (until !== Number.POSITIVE_INFINITY && (monthOf(cur.to, true) ?? 0) > until)) last!.to = cur.to;
     } else {
-      out.push({ ...cur });
+      last = { ...cur };
+      out.push(last);
     }
   }
   return out;
@@ -364,6 +362,8 @@ export function listFacts(
   opts: Paging & {
     kind?: CareerNodeKind | CareerNodeKind[];
     group?: FactGroup;
+    /** "name": by name, then id, across all pages. Without it, by id. */
+    order?: "name";
     waiting?: boolean;
     only?: FactOnly | FactOnly[];
     text?: string;
@@ -424,8 +424,9 @@ export function listFacts(
     }
   }
 
+  const byName = opts.order === "name";
   const where = ["n.id > ?"];
-  const args: Array<string | number> = [after];
+  const args: Array<string | number> = [byName ? 0 : after];
   const kinds = opts.kind === undefined ? [] : [opts.kind].flat();
   if (opts.group === "jobs") {
     where.push("n.invalidated_at IS NULL");
@@ -475,17 +476,25 @@ export function listFacts(
     invalidated_at: string | null;
     last_practiced_at: string | null;
   };
+  /** Every match in name order, starting after the row the cursor names. */
+  const namedRows = (): RawFact[] => {
+    const collator = new Intl.Collator("en");
+    const compare = (a: { id: number; name: string }, b: { id: number; name: string }) => collator.compare(a.name, b.name) || a.id - b.id;
+    const all = (db.prepare(sql).all(...args) as RawFact[]).sort(compare);
+    const cursor = after > 0 ? (db.prepare("SELECT id, name FROM career_nodes WHERE id = ?").get(after) as { id: number; name: string } | undefined) : undefined;
+    return cursor ? all.filter((row) => compare(row, cursor) > 0) : all;
+  };
   const needsPostFilter = opts.group === "jobs" || wantNotYet || wantOneSource || kinds.length > 0 || opts.only !== undefined;
   const sql = `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
                FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`;
 
   const picked: RawFact[] = [];
-  if (!needsPostFilter) {
+  if (!needsPostFilter && !byName) {
     for (const row of db.prepare(`${sql} LIMIT ?`).all(...args, limit + 1) as RawFact[]) {
       picked.push(row);
     }
   } else {
-    for (const row of db.prepare(sql).iterate(...args) as Iterable<RawFact>) {
+    for (const row of byName ? namedRows() : (db.prepare(sql).iterate(...args) as Iterable<RawFact>)) {
       const id = Number(row.id);
       if (opts.group === "jobs" && row.kind === "employer" && employersWithRole.has(id)) continue;
       if (oneSourceIds !== null && !oneSourceIds.has(id)) continue;
@@ -568,17 +577,9 @@ export function listFacts(
   const summarizeTechs = (techIds: Set<number>): { names: string[]; more: number } => {
     if (techIds.size === 0) return { names: [], more: 0 };
     const ordered = [...techIds]
-      .map((tid) => ({ name: lightById.get(tid)!.name, uses: techUseCount(tid) }))
-      .sort((a, b) => (b.uses !== a.uses ? b.uses - a.uses : a.name.localeCompare(b.name, "en")));
-    const uniqueNames: string[] = [];
-    const seen = new Set<string>();
-    for (const entry of ordered) {
-      if (!seen.has(entry.name)) {
-        seen.add(entry.name);
-        uniqueNames.push(entry.name);
-      }
-    }
-    return { names: uniqueNames.slice(0, 3), more: Math.max(0, uniqueNames.length - 3) };
+      .map((tid) => ({ id: tid, name: lightById.get(tid)!.name, uses: techUseCount(tid) }))
+      .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name, "en") || a.id - b.id);
+    return { names: ordered.slice(0, 3).map((t) => t.name), more: Math.max(0, ordered.length - 3) };
   };
   const employersOfVisibleNode = (nodeId: number): LightNode[] => {
     const out: LightNode[] = [];
@@ -640,24 +641,17 @@ export function listFacts(
       technologies = techIds.size;
       technologyList = summarizeTechs(techIds);
     } else if (row.kind === "project") {
-      const namesSeen = new Set<string>();
-      const whom: string[] = [];
-      for (const emp of employersOfVisibleNode(id)) {
-        if (!namesSeen.has(emp.name)) { namesSeen.add(emp.name); whom.push(emp.name); }
-      }
+      const named = new Map<number, string>();
+      for (const emp of employersOfVisibleNode(id)) named.set(emp.id, emp.name);
       for (const e of visibleOut.get(id) ?? []) {
         const target = lightById.get(e.to);
-        if (target?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) {
-          if (!namesSeen.has(target.name)) { namesSeen.add(target.name); whom.push(target.name); }
-        }
+        if (target?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) named.set(target.id, target.name);
       }
       for (const e of visibleIn.get(id) ?? []) {
         const src = lightById.get(e.from);
-        if (src?.kind === "client" && e.relation === "client_of") {
-          if (!namesSeen.has(src.name)) { namesSeen.add(src.name); whom.push(src.name); }
-        }
+        if (src?.kind === "client" && e.relation === "client_of") named.set(src.id, src.name);
       }
-      forWhom = whom;
+      forWhom = [...named.values()];
       const techIds = new Set<number>();
       techsOfNode(id, techIds);
       technologies = techIds.size;
@@ -689,14 +683,9 @@ export function listFacts(
         }
       }
       jobEntries.sort((a, b) => (b.sortKey !== a.sortKey ? b.sortKey - a.sortKey : a.id - b.id));
-      const uniqueJobs: string[] = [];
-      const seenJobs = new Set<string>();
-      for (const entry of jobEntries) {
-        if (!seenJobs.has(entry.name)) {
-          seenJobs.add(entry.name);
-          uniqueJobs.push(entry.name);
-        }
-      }
+      const jobs = new Map<number, string>();
+      for (const entry of jobEntries) if (!jobs.has(entry.id)) jobs.set(entry.id, entry.name);
+      const uniqueJobs = [...jobs.values()];
       whereField = { names: uniqueJobs.slice(0, 3), more: Math.max(0, uniqueJobs.length - 3) };
       useSpans = mergeUseSpans(rawSpans);
       if (useSpans.length > 0) {

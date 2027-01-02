@@ -155,10 +155,11 @@ const QUERIES = {
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
-  // kind=role, or kind=client,domain for several; group=jobs for Jobs; only=not-yet,taken-in,one-source.
+  // kind=role, or kind=client,domain for several; group=jobs for Jobs; order=name; only=not-yet,taken-in,one-source.
   facts: z.object({
     kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(),
     group: z.enum(["jobs"]).optional(),
+    order: z.enum(["name"]).optional(),
     only: z.string().max(100).transform((v) => v.split(",")).pipe(z.array(z.enum(["not-yet", "taken-in", "one-source"])).min(1)).optional(),
     waiting: flag,
     text: z.string().max(200).optional(),

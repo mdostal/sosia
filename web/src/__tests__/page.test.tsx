@@ -984,3 +984,72 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(box.hidden).toBe(true);
   });
 });
+
+describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
+  const line = (id: number, name: string, more: Partial<OpenedLine> = {}): OpenedLine => ({
+    name,
+    link: `sosia:fact/${id}`,
+    state: "yes",
+    takenIn: false,
+    from: null,
+    to: null,
+    sources: [1],
+    ...more,
+  });
+  const job = (groups: Opened["groups"], fact: Partial<Opened["fact"]> = {}): Opened => ({
+    fact: { id: 10, link: "sosia:fact/10", kind: "role", name: "Weaver", from: "2019-01", to: "going", state: "yes", takenIn: false, ...fact },
+    groups,
+    numbered: makeOpenedSources(2),
+    held: 0,
+  });
+  const textOf = (name: string) => screen.getByText(name).closest("li")!.textContent ?? "";
+
+  it("never shows a piece that only came from GigRadar as a yes", () => {
+    const { container } = render(
+      <Page opened={job([{ kind: "technologies", lines: [line(21, "Perl", { state: "gigradar" })] }], { state: "gigradar" })} state="ready" canAnswer />,
+    );
+    expect(textOf("Perl")).not.toMatch(/\bYes\b/);
+    expect(within(screen.getByText("Perl").closest("li")!).getByRole("img", { name: "Not yet" })).toBeTruthy();
+    expect(container.querySelector(".pg-sure")!.textContent).not.toMatch(/you said yes/i);
+  });
+
+  it("says end not on file only of what lasts", () => {
+    render(
+      <Page
+        opened={job([
+          { kind: "projects", lines: [line(21, "Shuttle", { from: "2020-02" })] },
+          { kind: "results", lines: [line(22, "Won loom prize", { from: "2021-06" })] },
+          { kind: "certificates", lines: [line(23, "Loom safety", { from: "2012-05" })] },
+        ])}
+        state="ready"
+        canAnswer
+      />,
+    );
+    expect(textOf("Shuttle")).toContain("Feb 2020, end not on file");
+    expect(textOf("Won loom prize")).toContain("Jun 2021");
+    expect(textOf("Won loom prize")).not.toContain("end not on file");
+    expect(textOf("Loom safety")).toContain("May 2012");
+    expect(textOf("Loom safety")).not.toContain("end not on file");
+  });
+
+  it("puts what is tied only to the employer under its own part", () => {
+    render(
+      <Page
+        opened={job([
+          { kind: "technologies", lines: [line(21, "Warping")] },
+          { kind: "projects", at: "Loomworks", lines: [line(22, "Shuttle", { state: "waits" })] },
+          { kind: "technologies", at: "Loomworks", lines: [line(23, "Dye kit")] },
+        ])}
+        state="ready"
+        canAnswer
+      />,
+    );
+    const titles = screen.getAllByRole("heading").map((h) => h.textContent);
+    expect(titles.filter((t) => t === "At Loomworks, role not named")).toHaveLength(1);
+    const part = screen.getByRole("region", { name: "At Loomworks, role not named" });
+    expect(within(part).getByText("Shuttle")).toBeTruthy();
+    expect(within(part).getByText("Dye kit")).toBeTruthy();
+    expect(within(part).queryByText("Warping")).toBeNull();
+    expect(within(part).getByRole("img", { name: "that it belongs to this job waits for your yes" })).toBeTruthy();
+  });
+});

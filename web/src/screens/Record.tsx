@@ -86,20 +86,27 @@ function formatOnly(filters: OnlyFilter[]): string | null {
   return ordered.length ? ordered.join(",") : null;
 }
 
-const spanWords = (from: string | null | undefined, to: string | null | undefined): string => formatDates(from ?? null, to ?? null) ?? "Not on file";
+const spanWords = (from: string | null | undefined, to: string | null | undefined, lasts = true): string =>
+  formatDates(from ?? null, to ?? null, lasts) ?? "Not on file";
 
 /** A job's or a project's years: `to` is "going" when the source says it is. */
 const yearsOf = (fact: FactRow): string =>
   spanWords(fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
 
-const formatTechYears = (fact: FactRow): string =>
-  fact.useSpans && fact.useSpans.length > 0 ? fact.useSpans.map((s) => spanWords(s.from, s.to)).join("; ") : yearsOf(fact);
+const allSpans = (spans: NonNullable<FactRow["useSpans"]>): string[] => spans.map((s) => spanWords(s.from, s.to));
+
+/** The spans of use as they are. More than three: the first, the last and how many more; the page has them all. */
+function formatTechYears(fact: FactRow): string {
+  if (!fact.useSpans || fact.useSpans.length === 0) return yearsOf(fact);
+  const said = allSpans(fact.useSpans);
+  return said.length > 3 ? `${said[0]}, ${said.at(-1)} and ${said.length - 2} more` : said.join(", ");
+}
 
 const counted = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
 /** What stands under "Projects" on a job: its projects, or its clients where no project is on file. */
 const jobWork = (fact: FactRow): string =>
-  fact.projects ? counted(fact.projects, "project") : fact.clients ? counted(fact.clients, "client") : "0";
+  fact.projects ? counted(fact.projects, "project") : fact.clients ? counted(fact.clients, "client") : "Not on file";
 
 /** The first names and how many more, with the whole number said to a screen reader. */
 function TechList({ fact }: { fact: FactRow }) {
@@ -136,18 +143,23 @@ function sureStateOf(fact: FactRow): SureState | null {
   if (fact.withdrawn || fact.answer === "withdrawn") return null;
   if (fact.confirmed || fact.state === "yes") return "yes";
   if (fact.answer === "denied by the owner" || fact.state === "denied") return "youno";
-  if (fact.state === "taken_in" || (fact.takenIn && fact.state !== "gigradar")) return "auto";
   if (fact.state === "held") return "held";
-  if (fact.state === "gigradar" || fact.saidByGigradar) return null;
+  if (fact.saidByGigradar) return null;
+  if (fact.state === "taken_in" || fact.takenIn) return "auto";
+  if (fact.state === "gigradar") return null;
   return "waiting";
 }
+
+const SAID_BY_GIGRADAR = "GigRadar says you confirmed this";
+const FROM_GIGRADAR = "From GigRadar, not confirmed by you";
 
 const yesTextOf = (fact: FactRow): string => {
   if (fact.withdrawn || fact.answer === "withdrawn") return "Withdrawn";
   if (fact.confirmed || fact.state === "yes") return "Yes";
   if (fact.answer === "denied by the owner" || fact.state === "denied") return "Denied by you";
-  if (fact.state === "gigradar" || fact.saidByGigradar) return "GigRadar says you confirmed this";
+  if (fact.saidByGigradar) return SAID_BY_GIGRADAR;
   if (fact.state === "taken_in" || fact.takenIn) return "Not yet Taken in";
+  if (fact.state === "gigradar") return FROM_GIGRADAR;
   return "Not yet";
 };
 
@@ -155,7 +167,8 @@ function YourYesCell({ fact }: { fact: FactRow }) {
   if (fact.withdrawn || fact.answer === "withdrawn") return <span className="rec-yes-cell soft">Withdrawn</span>;
   if (fact.confirmed || fact.state === "yes") return <span className="rec-yes-cell"><SureMark state="yes" /></span>;
   if (fact.answer === "denied by the owner" || fact.state === "denied") return <span className="rec-yes-cell">Denied by you</span>;
-  if (fact.state === "gigradar" || fact.saidByGigradar) return <span className="rec-yes-cell">GigRadar says you confirmed this</span>;
+  // Only GigRadar's own record of a yes is said as one (`saidByGigradar`); its state alone says where the piece came from.
+  if (fact.saidByGigradar) return <span className="rec-yes-cell">{SAID_BY_GIGRADAR}</span>;
   if (fact.state === "taken_in" || fact.takenIn) {
     return (
       <span className="rec-yes-cell">
@@ -163,6 +176,7 @@ function YourYesCell({ fact }: { fact: FactRow }) {
       </span>
     );
   }
+  if (fact.state === "gigradar") return <span className="rec-yes-cell soft">{FROM_GIGRADAR}</span>;
   return (
     <span className="rec-yes-cell">
       <SureMark state="waiting" />
@@ -198,6 +212,7 @@ function SkillMeta({ fact }: { fact: FactRow }) {
       </span>
       {" · "}
       <span>Last used: {lastUsed(fact)}</span>
+      {fact.useSpans && fact.useSpans.length > 0 && <p>Years used: {allSpans(fact.useSpans).join(", ")}</p>}
       {fact.certificates && fact.certificates.length > 0 && (
         <ul className="rec-skill-certs">
           {fact.certificates.map((c) => (
@@ -606,10 +621,21 @@ function Loading<T>({
   onMore?: () => void;
   children: (items: T[]) => React.ReactNode;
 }) {
+  // Where the caller does not say otherwise, the focus goes to the first row that "Show more" added.
+  const box = useRef<HTMLDivElement>(null);
+  const before = useRef<number | null>(null);
+  const rowsIn = () => box.current?.querySelectorAll<HTMLElement>(":is(tbody th > button, ul.found > li > :is(button, a))") ?? [];
+  useLayoutEffect(() => {
+    const at = before.current;
+    const all = at === null ? [] : rowsIn();
+    if (at === null || all.length <= at) return;
+    before.current = null;
+    all[at]!.focus();
+  });
   if (rows.state === "loading") return <p role="status">Opening…</p>;
   if (rows.state === "failed") return <ErrorBox onRetry={retry} />;
   return (
-    <>
+    <div ref={box}>
       {children(rows.items)}
       {more && (
         <div className="rec-more-bar">
@@ -617,7 +643,8 @@ function Loading<T>({
             type="button"
             className="btn mo-press"
             onClick={() => {
-              onMore?.();
+              if (onMore) onMore();
+              else before.current = rowsIn().length;
               more();
             }}
           >
@@ -625,7 +652,7 @@ function Loading<T>({
           </button>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -647,6 +674,7 @@ const ProofCell = ({ fact }: { fact: FactRow }) => (
   </td>
 );
 
+const LASTING = new Set(["role", "employer", "project", "client"]);
 const LIVED = new Set(["skill", "concept", "methodology", "project"]);
 
 const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
@@ -670,7 +698,8 @@ const YES_ORDER: Record<string, number> = {
   "Denied by you": 1,
   "Not yet": 2,
   "Not yet Taken in": 2,
-  "GigRadar says you confirmed this": 2,
+  [SAID_BY_GIGRADAR]: 2,
+  [FROM_GIGRADAR]: 2,
   Yes: 3,
 };
 
@@ -786,8 +815,8 @@ type CareerTabKind = "jobs" | "projects" | "technologies";
 
 const CAREER_META: Record<CareerTabKind, { title: string; noun: string; params: Record<string, string | undefined>; colCount: number }> = {
   jobs: { title: "Jobs", noun: "jobs", params: { group: "jobs" }, colCount: 6 },
-  projects: { title: "Projects", noun: "projects", params: { kind: "project" }, colCount: 6 },
-  technologies: { title: "Technologies", noun: "technologies", params: { kind: TECH_KINDS }, colCount: 5 },
+  projects: { title: "Projects", noun: "projects", params: { kind: "project", order: "name" }, colCount: 6 },
+  technologies: { title: "Technologies", noun: "technologies", params: { kind: TECH_KINDS, order: "name" }, colCount: 5 },
 };
 
 function CareerTab({
@@ -864,10 +893,9 @@ function CareerTab({
 
   const items = useMemo(() => {
     if (rows.state !== "ready") return [];
-    if (sorted) return arrange(rows.items, sorted);
-    if (tab !== "jobs" && !more) return [...rows.items].sort((a, b) => a.name.localeCompare(b.name));
-    return rows.items;
-  }, [rows, sorted, tab, more]);
+    // The server gives the order. Only a column the owner picked is sorted here, and then every page is in.
+    return sorted ? arrange(rows.items, sorted) : rows.items;
+  }, [rows, sorted]);
 
   // After Show more appends rows, focus the first newly revealed row button.
   useLayoutEffect(() => {
@@ -1011,7 +1039,7 @@ function CareerTab({
               <span className="rec-row-name">{main}</span>
               {sub && <span className="rec-row-sub">{sub}</span>}
               <span className="rec-fold">
-                {counted(techCount, "technology", "technologies")}
+                {techCount ? counted(techCount, "technology", "technologies") : "Technologies not on file"}
               </span>
             </button>
           </th>
@@ -1039,7 +1067,7 @@ function CareerTab({
             >
               <span className="rec-row-name">{fact.name}</span>
               <span className="rec-fold">
-                {counted(techCount, "technology", "technologies")}
+                {techCount ? counted(techCount, "technology", "technologies") : "Technologies not on file"}
               </span>
             </button>
           </th>
@@ -1294,7 +1322,7 @@ function CareerTab({
 const span = (fact: FactRow): string =>
   fact.kind === "certification"
     ? `Earned ${fact.validFrom ? formatShortDate(fact.validFrom) : "date not on file"}; expiry ${fact.validTo ? formatShortDate(fact.validTo) : "not on file"}`
-    : spanWords(fact.validFrom, fact.end === "ongoing" ? "going" : fact.validTo);
+    : spanWords(fact.validFrom, fact.end === "ongoing" ? "going" : fact.validTo, LASTING.has(fact.kind));
 
 function Facts({
   kind,
@@ -1310,7 +1338,7 @@ function Facts({
   onClearOnly,
 }: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
   const onlyParam = formatOnly(only) ?? undefined;
-  const params = useMemo(() => ({ ...(kind ? { kind } : {}), ...(onlyParam ? { only: onlyParam } : {}) }), [kind, onlyParam]);
+  const params = useMemo(() => ({ order: "name", ...(kind ? { kind } : {}), ...(onlyParam ? { only: onlyParam } : {}) }), [kind, onlyParam]);
   const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
   const noun = label.toLowerCase();
   return (
@@ -1318,7 +1346,7 @@ function Facts({
       <NotYet label={noun} only={only} onToggleOnly={onToggleOnly} onClearOnly={onClearOnly} />
       <Loading rows={rows} more={more} retry={retry}>
         {(items) => {
-          const shownItems = sorted ? arrange(items, sorted) : [...items].sort((a, b) => a.name.localeCompare(b.name));
+          const shownItems = sorted ? arrange(items, sorted) : items;
           if (shownItems.length === 0) {
             return only.length > 0 ? <EmptyFilter noun={noun} only={only} onClear={onClearOnly} /> : <EmptyTab noun={noun} mirror={mirror} />;
           }
