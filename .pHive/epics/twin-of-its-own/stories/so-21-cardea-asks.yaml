@@ -1,7 +1,7 @@
 id: so-21-cardea-asks
 epic: twin-of-its-own
 title: Cardea asks Sosia
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W6
