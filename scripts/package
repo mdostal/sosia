@@ -228,7 +228,9 @@ async function llamaSmoke(tree) {
   const pid = server.pid;
   await stop();
   if (alive(pid)) fail("llama-server was still there after it was stopped");
-  console.log(`llama-server: port ${port} printed, /health ok, a ${vector.length}-number vector, gone after stop`);
+  // On Linux, say which case this was: the Vulkan build has to start on a machine without a Vulkan loader too.
+  const vulkan = process.platform === "linux" ? (spawnSync("ldconfig", ["-p"], { encoding: "utf8" }).stdout ?? "").includes("libvulkan.so.1") ? ", with a Vulkan loader" : ", with no Vulkan loader" : "";
+  console.log(`llama-server: port ${port} printed, /health ok, a ${vector.length}-number vector, gone after stop${vulkan}`);
 }
 
 /** Signs the added programs on macOS the way the app is signed: ad hoc, hardened, llama-server with the app's entitlements. */
