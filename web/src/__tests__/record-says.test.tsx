@@ -319,12 +319,12 @@ function wrongs(window: Window, career: Career, names: readonly string[]): strin
   return out;
 }
 
-// Four cases of thirty careers: each takes a few seconds, far from its limit on a busy computer.
+// Four cases of thirty careers: each takes a few seconds, and half a minute on a busy computer. The limit is only there to end a case that hangs.
 const BATCH = 30;
 
 describe("every sentence of Record, against the record that was written (rt-82)", () => {
   for (const first of [0, 1, 2, 3].map((i) => i * BATCH)) {
-    it(`says only what is so, on careers ${first} to ${first + BATCH - 1}`, { timeout: 30_000 }, async () => {
+    it(`says only what is so, on careers ${first} to ${first + BATCH - 1}`, { timeout: 180_000 }, async () => {
       const window = new Window();
       const found: string[] = [];
       for await (const career of careers(dir, first, BATCH)) {

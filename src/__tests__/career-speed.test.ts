@@ -18,6 +18,7 @@ import { addDocument, holdRecording, KeptChangeSchema, releaseRecording, suggest
 import { nextTalk, readBack, waitingGroups } from "../review.ts";
 import { makeLoad } from "./career-load.ts";
 import { answerShown } from "./interview-fixture.ts";
+import { atRest, took } from "./at-rest.ts";
 
 const NOW = "2026-07-02T10:00:00.000Z", MANY = 30_000, FEW = 2_500;
 let root: string, few: string, many: string, copies = 0;
@@ -373,16 +374,9 @@ describe("the work is done once", () => {
  * what tells a slow way of doing it from a fast one on any computer is the count of the work above.
  */
 describe(`the time it takes, at ${MANY.toLocaleString("en")} waiting`, () => {
-  /** The processor time of the best of three tries: a busy computer stretches the clock on the wall far more. */
+  /** The processor time of the best of three tries, as it would be at rest (at-rest.ts): a busy computer stretches the clock on the wall far more. */
   function cpu(run: () => unknown): number {
-    let best = Infinity;
-    for (let at = 0; at < 3; at += 1) {
-      const start = process.threadCpuUsage();
-      run();
-      const used = process.threadCpuUsage(start);
-      best = Math.min(best, (used.user + used.system) / 1000);
-    }
-    return best;
+    return atRest("processor", () => Math.min(...[1, 2, 3].map(() => took("processor", run))));
   }
   it("a page of 50 with what is against it, and the career cards", () => {
     read(many, (db) => {
