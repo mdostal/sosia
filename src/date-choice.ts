@@ -1,5 +1,6 @@
-// Which dates a choice on a card means. One suggestion can rest on several papers that give different dates, so its
-// number alone does not say which: a choice is the suggestion and a print of the years asked about, never the words.
+// Which dates a choice on a card means. The card shows one choice for each pair of years its sources give, with the date
+// all sources of those years allow (`sharedDate`). So a choice is a print of those years: what is kept is what it showed,
+// read from everything on the line that may be shown, and not from one paper that happened to come first.
 import { createHash } from "node:crypto";
 
 import { sharedDate } from "./conflicts.ts";
@@ -8,56 +9,53 @@ import { normalizedDates } from "./suggestion-identity.ts";
 
 export interface PaperDates { from: string | null; to: string | null }
 export interface Asked { from: boolean; to: boolean }
+/** Who gave the dates of a choice: waiting suggestions, and facts on file. Ids only. */
+export interface ChoiceSaid { s: number[]; n: number[] }
 
 const WAYS: readonly Asked[] = [{ from: true, to: true }, { from: true, to: false }, { from: false, to: true }];
 const year = (date: string | null): string => date?.slice(0, 4) ?? "";
 
-/** The years a paper gives for the ends that were asked about; null when it gives none. */
-export function yearsAsked(paper: PaperDates, asked: Asked): string | null {
-  const from = asked.from ? year(paper.from) : "", to = asked.to ? year(paper.to) : "";
+/** The years a source gives for the ends that were asked about; null when it gives none. */
+export function yearsAsked(source: PaperDates, asked: Asked): string | null {
+  const from = asked.from ? year(source.from) : "", to = asked.to ? year(source.to) : "";
   return from || to ? `${from}|${to}` : null;
 }
 
-const printOf = (suggestion: number, asked: Asked, years: string): string =>
-  createHash("sha256").update(JSON.stringify(["dates", suggestion, asked.from, asked.to, years])).digest("hex").slice(0, 12);
+export const dateChoice = (asked: Asked, years: string): string =>
+  `y.${createHash("sha256").update(JSON.stringify(["dates", asked.from, asked.to, years])).digest("hex").slice(0, 12)}`;
 
-export const dateChoice = (suggestion: number, asked: Asked, years: string): string => `s${suggestion}.${printOf(suggestion, asked, years)}`;
+/** Answers kept before name one suggestion (`s<id>`) or fact (`node:<id>`) instead. */
+export const isDateChoice = (answer: string): boolean => answer.startsWith("y.");
 
-/** The suggestion a choice is of, and its print. An answer kept before there were prints has none: it meant the suggestion's own dates. */
-export function suggestionOf(choice: string): { id: number; print: string | null } | null {
-  const [, id, print] = /^s(\d+)(?:\.([0-9a-f]{12}))?$/.exec(choice) ?? [];
-  return id === undefined ? null : { id: Number(id), print: print ?? null };
-}
-
-/** The papers of that suggestion a choice means. */
-export function papersChosen(choice: string, own: PaperDates, papers: readonly PaperDates[]): PaperDates[] {
-  const of = suggestionOf(choice);
-  if (!of) return [];
-  if (of.print === null) return [own];
+/** The sources that give the years of a choice. */
+export function sourcesChosen<T extends PaperDates>(choice: string, sources: readonly T[]): T[] {
   for (const asked of WAYS) {
-    const found = papers.filter((paper) => {
-      const years = yearsAsked(paper, asked);
-      return years !== null && printOf(of.id, asked, years) === of.print;
+    const found = sources.filter((source) => {
+      const years = yearsAsked(source, asked);
+      return years !== null && dateChoice(asked, years) === choice;
     });
     if (found.length) return found;
   }
   return [];
 }
 
-/** The dates a choice means, as its label shows them; null when no paper that may be shown says them any more. */
-export function datesChosen(choice: string, own: PaperDates, papers: readonly PaperDates[]): PaperDates | null {
-  const found = papersChosen(choice, own, papers);
-  if (!found.length) return null;
-  const shared = (end: "from" | "to"): string | null => sharedDate(found.flatMap((paper) => paper[end] ?? []));
+/** The dates those sources allow together, as the card shows them. */
+export function datesTogether(sources: readonly PaperDates[]): PaperDates {
+  const shared = (end: "from" | "to"): string | null => sharedDate(sources.flatMap((source) => source[end] ?? []));
   return { from: shared("from"), to: shared("to") };
 }
 
-/** The dates each paper of a kept suggestion gives, held ones too: only for telling what was chosen, never to show. */
-export function papersKept(what: string, sources: string | null): { own: PaperDates; papers: PaperDates[] } {
-  const dates = (change: Change): PaperDates => {
-    const read = normalizedDates(change);
-    return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null };
-  };
-  const own = JSON.parse(what) as Change, kept = JSON.parse(sources ?? "[]") as Array<{ change?: Change }>;
-  return { own: dates(own), papers: (kept.length ? kept : [{}] as Array<{ change?: Change }>).map((paper) => dates(paper.change ?? own)) };
+/** What a choice says now; null when nothing that may be shown gives those years any more, and the card has to ask again. */
+export function datesChosen(choice: string, sources: readonly PaperDates[]): PaperDates | null {
+  const found = sourcesChosen(choice, sources);
+  return found.length ? datesTogether(found) : null;
+}
+
+/** Whether one of a suggestion's papers still gives the years of a choice. `sources` as they are kept: for telling, never to show. */
+export function keptSays(choice: string, sources: string): boolean {
+  const papers = (JSON.parse(sources) as Array<{ change?: Change }>).flatMap(({ change }): PaperDates[] => {
+    const read = change && normalizedDates(change);
+    return read?.do === "fact" ? [{ from: read.from ?? null, to: read.to ?? null }] : [];
+  });
+  return sourcesChosen(choice, papers).length > 0;
 }

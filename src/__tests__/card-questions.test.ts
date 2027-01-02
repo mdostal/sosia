@@ -138,8 +138,8 @@ describe("dates: conflict table and answering", () => {
     expect(q.print).toBe(before.key);
     expect(q.question).toBe(before.question);
     expect(q.choices).toHaveLength(2);
-    const c1 = q.choices.find((c) => c.choice.startsWith(`s${s1}.`))!;
-    const c2 = q.choices.find((c) => c.choice.startsWith(`s${s2}.`))!;
+    const c1 = q.choices.find((c) => c.label === "2008")!;
+    const c2 = q.choices.find((c) => c.label === "2009")!;
     expect(c1).toBeDefined();
     expect(c2).toBeDefined();
     expect(c1.label).toContain("2008");
@@ -571,8 +571,8 @@ describe("later, unknown, print stability, held and forgotten sources", () => {
     const afterOne = allAnswerRows();
     expect(afterOne).toHaveLength(1);
     expect(JSON.parse(afterOne[0]!.suggestion_ids)).toEqual([s2]);
-    // Only which end was asked about stays: no word of the forgotten paper, and nothing to take back with.
-    expect(JSON.parse(afterOne[0]!.undo!)).toEqual({ kind: "dates", ends: ["from"] });
+    // Only what they picked stays, as a print, and who still says it: no word of the forgotten paper, and nothing to take back with.
+    expect(JSON.parse(afterOne[0]!.undo!)).toEqual({ kind: "dates", ends: ["from"], picked: { from: expect.stringMatching(/^[0-9a-f]+$/) }, said: { s: [s2], n: [] } });
 
     // Forget p2 -> no suggestions left -> row is deleted completely.
     forget(home, p2.link, AT);

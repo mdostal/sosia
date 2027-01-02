@@ -12,6 +12,7 @@ import { answerQuestion, conflictsOf, type Question, takeBackAnswer } from "../c
 import { dateChoice, datesChosen } from "../date-choice.ts";
 import { forget } from "../forget.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { joinFacts } from "../join.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, type Change, listSuggestions, suggest } from "../record.ts";
 
@@ -33,7 +34,7 @@ const paper = (name: string): { id: number; doc: string } => {
 };
 /** Papers of GigRadar that mean the same job or project wait as one suggestion. */
 const say = (doc: string, change: Fact): number => {
-  suggest(home, { source: `${doc}#line=1`, change, passage: change.name, program: "gigradar" }, AT);
+  suggest(home, { source: `${doc}#line=1`, change, passage: "Vat Lead", program: "gigradar" }, AT);
   return read((db) => listSuggestions(db, "waiting")).at(-1)!.id;
 };
 const theLine = (): CareerLine => read((db) => careerCards(db, { limit: 50 }).cards.flatMap((card) => card.lines).find((line) => line.name === "Vat Lead")!);
@@ -111,23 +112,75 @@ for (const [kind, where] of [["role", { employer: "Quill Kilns" }], ["project", 
       expect(kept()).toBe(0);
     });
   });
+
+  describe(`a ${kind}: what is kept is what the card showed`, () => {
+    const TABLE: Array<[string, string | null, string[], string]> = [
+      ["a year and a month in it, from two", null, ["2018", "2018-03", "2020"], "2018-03"],
+      ["two months of a year, from two", null, ["2018-03", "2018-05", "2020"], "2018"],
+      ["the month on file and a paper with the year", "2018-03", ["2018", "2020-02"], "2018-03"],
+      ["the month on file and a paper with another month", "2018-03", ["2018-07", "2020-02"], "2018"],
+      ["the year on file and a paper with the month", "2018", ["2018-03", "2020-02"], "2018-03"],
+    ];
+    it.each(TABLE)("%s", (_, filed, papers, label) => {
+      // Each in a suggestion of its own: the card puts them on one line all the same.
+      const alone = (name: string, from: string): void => { suggest(home, { source: `${paper(name).doc}#line=1`, change: { ...vat, from }, passage: vat.name }, AT); };
+      if (filed) accept(home, [say(paper("own.txt").doc, { ...vat, from: filed })], AT);
+      papers.forEach((from, n) => alone(`p${n}.txt`, from));
+      expect(asked()!.choices.map((one) => one.label)).toContain(label);
+      pick(label);
+      expect(theLine().from.map((one) => one.at)).toEqual([label]);
+      if (!filed) {
+        answerCard(home, { lines: [{ key: theLine().key, yes: true }] }, AT);
+      }
+      expect(read((db) => db.prepare("SELECT valid_from FROM career_nodes WHERE name = 'Vat Lead'").get())).toEqual({ valid_from: label });
+    });
+
+    it("goes on when the picked paper is held and another one says the same", () => {
+      const papers = [["a.txt", "2020-01"], ["b.txt", "2022-04"], ["c.txt", "2022-04"]].map(([name, to]) => { const one = paper(name!); say(one.doc, { ...vat, to }); return one; });
+      pick("2022-04");
+      holdPaper(home, papers[1]!.id);
+      expect(theLine()).toMatchObject({ to: [{ at: "2022-04" }], ticked: true });
+      holdPaper(home, papers[2]!.id);
+      releasePaper(home, papers[1]!.id);
+      expect(theLine()).toMatchObject({ to: [{ at: "2022-04" }], ticked: true });
+    });
+
+    it("asks again when the years are still told apart and nothing gives the picked pair any more", () => {
+      const [, picked] = [["a.txt", "2018", "2021"], ["b.txt", "2020", "2022"], ["c.txt", "2018", "2022"], ["d.txt", "2020", "2021"]].map(([name, from, to]) => { const one = paper(name!); suggest(home, { source: `${one.doc}#line=1`, change: { ...vat, from, to }, passage: vat.name }, AT); return one; });
+      if (!asked()) return; // Jobs with other starts are lines of their own.
+      pick("2020–2022");
+      expect(asked()).toBeUndefined();
+      holdPaper(home, picked!.id);
+      expect(theLine().ticked).toBe(false);
+      pick("2018–2022");
+      expect(theLine()).toMatchObject({ from: [{ at: "2018" }], to: [{ at: "2022" }] });
+    });
+
+    it("keeps a year several papers share on the fact, when a joined fact gave it too and is held", () => {
+      const secret = paper("held.txt"), other = accept(home, [say(secret.doc, { ...vat, name: "Glaze Lead", to: "2022" })], AT)[0]!, own = accept(home, [say(paper("own.txt").doc, vat)], AT)[0]!;
+      const id = (link: string): number => Number(link.split("/").at(-1));
+      joinFacts(home, id(own.link), id(other.link), { now: new Date(AT.now) });
+      expect(fact(id(own.link)).valid_to).toBe("2022");
+      [["a.txt", "2022-04"], ["b.txt", "2022-09"], ["c.txt", "2024-06"]].forEach(([name, to]) => say(paper(name!).doc, { ...vat, to }));
+      pick("2022");
+      holdPaper(home, secret.id);
+      expect(fact(id(own.link)).valid_to).toBe("2022");
+      forget(home, secret.doc);
+      expect(fact(id(own.link)).valid_to).toBe("2022");
+    });
+  });
 }
 
 describe("datesChosen", () => {
-  const own = { from: "1960", to: "1992" }, both = { from: true, to: true };
-  it("reads an answer kept before there were prints as the suggestion's own dates", () => {
-    expect(datesChosen("s2", own, [own, { from: "1960", to: "1994" }])).toEqual(own);
+  const both = { from: true, to: true }, a = { from: "1960", to: "1992" };
+  it("gives what the label showed: the closest date the sources of those years share", () => {
+    expect(datesChosen(dateChoice(both, "1960|1994"), [a, { from: "1960", to: "1994" }, { from: "1960-02", to: "1994-09" }])).toEqual({ from: "1960-02", to: "1994-09" });
   });
-  it("gives what the label showed: the closest date the papers of those years share", () => {
-    expect(datesChosen(dateChoice(2, both, "1960|1994"), own, [own, { from: "1960", to: "1994" }, { from: "1960-02", to: "1994-09" }])).toEqual({ from: "1960-02", to: "1994-09" });
+  it("does not take a source that gives one end for one that gives both", () => {
+    expect(datesChosen(dateChoice(both, "|1994"), [{ from: null, to: "1994" }, { from: "1960", to: "1994" }])).toEqual({ from: null, to: "1994" });
   });
-  it("does not take a paper that gives one end for one that gives both", () => {
-    const papers = [{ from: null, to: "1994" }, { from: "1960", to: "1994" }];
-    expect(datesChosen(dateChoice(2, both, "|1994"), own, papers)).toEqual({ from: null, to: "1994" });
-  });
-  it("says nothing when no paper gives those years, or it is a choice of another suggestion", () => {
-    expect(datesChosen(dateChoice(2, both, "1960|1999"), own, [own])).toBeNull();
-    expect(datesChosen(dateChoice(3, both, "1960|1992").replace("s3", "s2"), own, [own])).toBeNull();
-    expect(datesChosen("node:2", own, [own])).toBeNull();
+  it("says nothing when no source gives those years, or the choice is of another kind", () => {
+    expect(datesChosen(dateChoice(both, "1960|1999"), [a])).toBeNull();
+    expect(datesChosen("node:2", [a])).toBeNull();
   });
 });
