@@ -186,8 +186,8 @@ const UNSURE = /\b(?:maybe|perhaps|probably|unsure|not sure|no idea|guess|don'?t
 /** Words that turn a level around ("not expert"). */
 const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
 const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
-// A full stop ends a piece only when space or the end follows it: "Node.js", ".NET" and "8.1" keep theirs.
-const PIECES = /(?:[;,!?\n]|\.+(?=\s|$))+|\b(?:but|while|whereas|except|apart from)\b/;
+const PIECES = /[.;,!?\n]+|\b(?:but|while|whereas|except|apart from)\b/;
+const PIECE_WORDS = /\b(?:but|while|whereas|except|apart from)\b/g;
 /** Places in the question's list ("the first", "the 2nd", "the last"), in the order the question named them. */
 const PLACES: ReadonlyArray<[number, RegExp]> = [
   [0, /\b(?:first|1st)\b(?: one)?/g],
@@ -205,6 +205,64 @@ type Value = Level | "yes" | "no";
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const fold = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'");
+const namePattern = (name: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}+#])${escape(name)}(?![\\p{L}\\p{N}+#])`, "gu");
+
+/**
+ * Splits a folded answer at punctuation and contrast words. Full stops split
+ * everywhere except inside a name known in this talk (longest first, whole
+ * name at word boundaries); a known name ending in a full stop keeps its dot
+ * and still ends the piece after it.
+ */
+function splitPieces(text: string, dottedNames: readonly string[]): string[] {
+  if (!dottedNames.length) return text.split(PIECES);
+  const protectedDots = new Set<number>();
+  const splitAfter = new Set<number>();
+  const claimed = new Uint8Array(text.length);
+  for (const name of dottedNames) {
+    for (const match of text.matchAll(namePattern(name))) {
+      const start = match.index;
+      const end = start + match[0].length;
+      let overlaps = false;
+      for (let i = start; i < end; i++) {
+        if (claimed[i]) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) continue;
+      for (let i = start; i < end; i++) {
+        claimed[i] = 1;
+        if (text[i] === ".") protectedDots.add(i);
+      }
+      if (text[end - 1] === ".") splitAfter.add(end);
+    }
+  }
+  const isSep = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === ";" || ch === "," || ch === "!" || ch === "?" || ch === "\n" || (ch === "." && !protectedDots.has(i))) isSep[i] = 1;
+  }
+  for (const match of text.matchAll(PIECE_WORDS)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    for (let i = start; i < end; i++) isSep[i] = 1;
+  }
+  const pieces: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (isSep[i]) {
+      if (i > start) pieces.push(text.slice(start, i));
+      start = i + 1;
+      continue;
+    }
+    if (splitAfter.has(i + 1)) {
+      pieces.push(text.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (start < text.length) pieces.push(text.slice(start));
+  return pieces;
+}
 
 /** The value one piece of the answer gives, "unsure" when it gives more than one or turns it around, null when it gives none. */
 function valueOf(piece: string, asks: Asks): Value | "unsure" | null {
@@ -246,11 +304,12 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   let everyUnsure = false;
   // A value said for nobody it could place: "the rest" cannot be read without knowing who it meant.
   let stray = false;
-  for (const raw of fold(answer).split(PIECES)) {
+  const dotted = [...new Set(spelled.map((item) => item.name).filter((name) => name.includes(".")))];
+  for (const raw of splitPieces(fold(answer), dotted)) {
     let piece = ` ${raw} `;
     const named: Group[] = [];
     for (const { group, name } of spelled) {
-      const at = new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}+#])`, "gu");
+      const at = namePattern(name);
       if (!at.test(piece)) continue;
       piece = piece.replace(at, " ");
       if (!named.includes(group)) named.push(group);
@@ -267,7 +326,10 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
     const value = valueOf(piece, asks);
     if (named.length) {
       if (value === null) {
-        pending.push(...named);
+        if (NOT.test(piece)) {
+          for (const group of [...pending, ...named]) give(group, "unsure");
+          pending = [];
+        } else pending.push(...named);
         continue;
       }
       for (const group of [...pending, ...named]) give(group, value);

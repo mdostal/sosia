@@ -89,7 +89,7 @@ describe("grouping what waits", () => {
     for (const name of ["Node-JS", "Node JS"]) expect(back(home, `${name} intermediate, Rust entry`)).toMatchObject({ unclear: [], store: [{ name: "Node-JS", level: "intermediate" }, { name: "Rust", level: "entry" }] });
   });
 
-  it("keeps a full stop inside or at the front of a name: Node.js, .NET, 8.1", () => {
+  it("keeps full stops inside known names: Node.js, .NET, 8.1, St. Alder, Alder Inc., Ph.D.", () => {
     const home = twin();
     for (const name of ["Node.js", "TypeScript", "Rust"]) say(home, `https://notes.example/${name}`, level(name));
     const shown = back(home, "Node.js intermediate, TypeScript advanced. The rest basic.");
@@ -100,7 +100,7 @@ describe("grouping what waits", () => {
 
     const dotted = path.join(root, "twin-dotted");
     makeDemo({ home: dotted, mode: "own" });
-    for (const name of [".NET", "Node.js", "Harbour Suite 8.1", "Rust"]) say(dotted, `https://notes.example/${name}`, level(name));
+    for (const name of [".NET", "Node.js", "Harbour Suite 8.1", "U.S. GAAP", "v2.1.3", "Ph.D.", "Rust"]) say(dotted, `https://notes.example/${name}`, level(name));
     const two = back(dotted, ".NET entry. Node.js expert.");
     expect(Object.fromEntries(two.store.map((item) => [item.name, item.level]))).toEqual({ ".NET": "entry", "Node.js": "expert" });
     expect(two.said).toContain(".NET at entry level");
@@ -108,16 +108,161 @@ describe("grouping what waits", () => {
     const version = back(dotted, "Harbour Suite 8.1 advanced, Rust entry");
     expect(Object.fromEntries(version.store.map((item) => [item.name, item.level]))).toEqual({ "Harbour Suite 8.1": "advanced", Rust: "entry" });
     expect(version.said).toContain("Harbour Suite 8.1 at advanced level");
+    // Multiple full stops and case-insensitive matching.
+    const multi = back(dotted, "u.s. gaap advanced, V2.1.3 expert, node.js intermediate, .net entry");
+    expect(Object.fromEntries(multi.store.map((item) => [item.name, item.level]))).toEqual({ "U.S. GAAP": "advanced", "v2.1.3": "expert", "Node.js": "intermediate", ".NET": "entry" });
+    // Dotted name at the end of a sentence followed by another sentence.
+    expect(Object.fromEntries(back(dotted, "I am expert at Node.js. Rust is basic.").store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "expert", Rust: "entry" });
+    const atEnd = back(dotted, "I am expert at Node.js. Skip Rust.");
+    expect(Object.fromEntries(atEnd.store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "expert" });
+    expect(atEnd.unclear.map((item) => item.name)).toContain("Rust");
+    // Name ending in a full stop: middle of sentence and end of sentence.
+    const phdMid = back(dotted, "Ph.D. expert. Skip Rust");
+    expect(Object.fromEntries(phdMid.store.map((item) => [item.name, item.level]))).toEqual({ "Ph.D.": "expert" });
+    expect(phdMid.unclear.map((item) => item.name)).toContain("Rust");
+    const phdEnd = back(dotted, "Expert in Ph.D. Skip Rust");
+    expect(Object.fromEntries(phdEnd.store.map((item) => [item.name, item.level]))).toEqual({ "Ph.D.": "expert" });
+    expect(phdEnd.unclear.map((item) => item.name)).toContain("Rust");
+    // List with commas including dotted names.
+    const listed = back(dotted, "Node.js, .NET, Ph.D. intermediate");
+    expect(Object.fromEntries(listed.store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "intermediate", ".NET": "intermediate", "Ph.D.": "intermediate" });
+    // Word boundaries: partial matches must not protect dots or match the skill.
+    for (const answer of ["MyNode.js expert", "Node.jsx expert"]) {
+      const partial = back(dotted, answer);
+      expect(partial.store).toEqual([]);
+      expect(partial.unclear.map((item) => item.name)).toContain("Node.js");
+    }
+
+    // Yes/no facts with abbreviations, initials and trailing full stops.
+    const places = path.join(root, "twin-places");
+    makeDemo({ home: places, mode: "own" });
+    for (const name of ["St. Alder", "Alder Inc.", "J. R. Alder", "A.B.", "Shop lead"]) say(places, `https://notes.example/${name}`, fact(name, "project"));
+    const stAll = back(places, "St. Alder yes, the rest no");
+    expect(Object.fromEntries(stAll.store.map((item) => [item.name, item.answer]))).toEqual({
+      "St. Alder": "yes",
+      "Alder Inc.": "no",
+      "J. R. Alder": "no",
+      "A.B.": "no",
+      "Shop lead": "no",
+    });
+    expect(Object.fromEntries(back(places, "J. R. Alder yes. Shop lead no.").store.map((item) => [item.name, item.answer]))).toEqual({ "J. R. Alder": "yes", "Shop lead": "no" });
+    expect(Object.fromEntries(back(places, "Shop lead no, yes to Alder Inc.").store.map((item) => [item.name, item.answer]))).toEqual({ "Shop lead": "no", "Alder Inc.": "yes" });
+    expect(Object.fromEntries(back(places, "Alder Inc. yes, Shop lead no").store.map((item) => [item.name, item.answer]))).toEqual({ "Alder Inc.": "yes", "Shop lead": "no" });
+    expect(Object.fromEntries(back(places, "Yes to Alder Inc. Shop lead no").store.map((item) => [item.name, item.answer]))).toEqual({ "Alder Inc.": "yes", "Shop lead": "no" });
+    for (const answer of ["Yes to Alder Inc. Skip Shop lead", "(Yes to Alder Inc.) Skip Shop lead", '"Yes to Alder Inc." Skip Shop lead', "Yes to Alder Inc.? Skip Shop lead", "Yes to Alder Inc.! Skip Shop lead", "Yes to Alder Inc... Skip Shop lead"]) {
+      const one = back(places, answer);
+      expect(Object.fromEntries(one.store.map((item) => [item.name, item.answer]))).toEqual({ "Alder Inc.": "yes" });
+      expect(one.unclear.map((item) => item.name)).toContain("Shop lead");
+    }
+    const ab = back(places, "Yes to A.B. Skip Shop lead");
+    expect(Object.fromEntries(ab.store.map((item) => [item.name, item.answer]))).toEqual({ "A.B.": "yes" });
+    expect(ab.unclear.map((item) => item.name)).toContain("Shop lead");
+    const stEnd = back(places, "Yes to St. Alder. Skip Shop lead");
+    expect(Object.fromEntries(stEnd.store.map((item) => [item.name, item.answer]))).toEqual({ "St. Alder": "yes" });
+    expect(stEnd.unclear.map((item) => item.name)).toContain("Shop lead");
+    // Negation before a dot-ending name must never inherit a level or yes from what follows.
+    const negated = path.join(root, "twin-negated");
+    makeDemo({ home: negated, mode: "own" });
+    for (const name of ["Alder Inc.", "Rust"]) say(negated, `https://notes.example/${name}`, level(name));
+    expect(back(negated, "I hardly know Alder Inc. at basic level").store).toEqual([]);
   });
 
-  it("a sentence end with no space after it is never stored wrong", () => {
+  it("never leaks a value across a sentence end, closing bracket/quote, ?, !, or ...", () => {
     const home = twin();
     for (const name of ["Rust", "Zig"]) say(home, `https://notes.example/${name}`, level(name));
-    const shown = back(home, "Rust entry.Zig expert");
-    for (const item of shown.store) expect(item.level).toBe({ Rust: "entry", Zig: "expert" }[item.name]);
-    expect(shown.store.length + shown.unclear.length).toBe(2);
-    for (const item of shown.store) expect(shown.said).toContain(`${item.name} at ${item.level} level`);
-    for (const item of shown.unclear) expect(shown.said).not.toContain(`${item.name} at`);
+    for (const answer of [
+      "(Rust entry.) Skip Zig",
+      '"Rust entry." Skip Zig',
+      "[Rust entry.] Skip Zig",
+      "Rust entry.Skip Zig",
+      "Rust entry.Zig later",
+      "Rust entry.Zig",
+      "Rust entry? Skip Zig",
+      "Rust entry! Skip Zig",
+      "Rust entry... Skip Zig",
+    ]) {
+      const shown = back(home, answer);
+      expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level])), answer).toEqual({ Rust: "entry" });
+      expect(shown.unclear.map((item) => item.name), answer).toEqual(["Zig"]);
+    }
+    for (const answer of ["Rust entry.Zig expert", "(Rust entry.) Zig expert", '"Rust entry." Zig expert', "Rust entry? Zig expert!"]) {
+      const shown = back(home, answer);
+      expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level])), answer).toEqual({ Rust: "entry", Zig: "expert" });
+      expect(shown.unclear, answer).toEqual([]);
+    }
+    // An unknown name before a full stop must never pass its level to a waiting item after it.
+    const stray = back(home, "Go expert.Rust");
+    expect(stray.store).toEqual([]);
+    expect(stray.unclear.map((item) => item.name).sort()).toEqual(["Rust", "Zig"]);
+
+    // Same for yes/no facts.
+    const projects = path.join(root, "twin-projects");
+    makeDemo({ home: projects, mode: "own" });
+    for (const name of ["Bridge survey", "Shop lead"]) say(projects, `https://notes.example/${name}`, fact(name, "project"));
+    const quoted = back(projects, '"Bridge survey yes." Shop lead later');
+    expect(Object.fromEntries(quoted.store.map((item) => [item.name, item.answer]))).toEqual({ "Bridge survey": "yes" });
+    expect(quoted.unclear.map((item) => item.name)).toEqual(["Shop lead"]);
+    const noSpace = back(projects, "Bridge survey no.Skip Shop lead");
+    expect(Object.fromEntries(noSpace.store.map((item) => [item.name, item.answer]))).toEqual({ "Bridge survey": "no" });
+    expect(noSpace.unclear.map((item) => item.name)).toEqual(["Shop lead"]);
+
+    // Dotted name inside brackets/quotes or followed by ?, !, ... still splits cleanly.
+    const withDot = path.join(root, "twin-with-dot");
+    makeDemo({ home: withDot, mode: "own" });
+    for (const name of ["Node.js", "Rust"]) say(withDot, `https://notes.example/${name}`, level(name));
+    for (const answer of ['(Node.js intermediate.) Skip Rust', '"Node.js intermediate." Skip Rust', "Node.js intermediate? Skip Rust", "Node.js intermediate! Skip Rust", "Node.js intermediate... Skip Rust"]) {
+      const shown = back(withDot, answer);
+      expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level])), answer).toEqual({ "Node.js": "intermediate" });
+      expect(shown.unclear.map((item) => item.name), answer).toEqual(["Rust"]);
+    }
+    expect(Object.fromEntries(back(withDot, "Node.js intermediate? Rust entry!").store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "intermediate", Rust: "entry" });
+
+    // Plus/hash tech names before a full stop must not merge into a leading-dot skill.
+    const tech = path.join(root, "twin-tech");
+    makeDemo({ home: tech, mode: "own" });
+    for (const name of ["C++", ".NET"]) say(tech, `https://notes.example/${name}`, level(name));
+    const cppDotNet = back(tech, "Expert in C++.NET");
+    expect(Object.fromEntries(cppDotNet.store.map((item) => [item.name, item.level]))).toEqual({ "C++": "expert" });
+    expect(cppDotNet.unclear.map((item) => item.name)).toEqual([".NET"]);
+  });
+
+  it("matches longest known name first when one name is part of another", () => {
+    const skills = path.join(root, "twin-overlap-skills");
+    makeDemo({ home: skills, mode: "own" });
+    for (const name of ["Node", "Node.js", ".NET", "ASP.NET"]) say(skills, `https://notes.example/${name}`, level(name));
+    expect(Object.fromEntries(back(skills, "Node.js expert, Node entry").store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "expert", Node: "entry" });
+    const onlyNodeJs = back(skills, "Node.js expert.");
+    expect(Object.fromEntries(onlyNodeJs.store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "expert" });
+    expect(onlyNodeJs.unclear.map((item) => item.name)).toContain("Node");
+    expect(Object.fromEntries(back(skills, "Node entry.Node.js expert").store.map((item) => [item.name, item.level]))).toEqual({ Node: "entry", "Node.js": "expert" });
+    const skipNodeJs = back(skills, "Node entry. Skip Node.js");
+    expect(Object.fromEntries(skipNodeJs.store.map((item) => [item.name, item.level]))).toEqual({ Node: "entry" });
+    expect(skipNodeJs.unclear.map((item) => item.name)).toContain("Node.js");
+    expect(Object.fromEntries(back(skills, "ASP.NET expert, .NET entry").store.map((item) => [item.name, item.level]))).toEqual({ "ASP.NET": "expert", ".NET": "entry" });
+    const onlyAsp = back(skills, "ASP.NET expert.");
+    expect(Object.fromEntries(onlyAsp.store.map((item) => [item.name, item.level]))).toEqual({ "ASP.NET": "expert" });
+    expect(onlyAsp.unclear.map((item) => item.name)).toContain(".NET");
+
+    const orgs = path.join(root, "twin-overlap-orgs");
+    makeDemo({ home: orgs, mode: "own" });
+    for (const name of ["Alder Inc.", "Alder Inc. Labs", "St. Alder", "Alder"]) say(orgs, `https://notes.example/${name}`, fact(name, "project"));
+    expect(Object.fromEntries(back(orgs, "Alder Inc. Labs yes, Alder Inc. no").store.map((item) => [item.name, item.answer]))).toEqual({ "Alder Inc. Labs": "yes", "Alder Inc.": "no" });
+    const labsOnly = back(orgs, "Yes to Alder Inc. Labs. Skip Alder Inc.");
+    expect(Object.fromEntries(labsOnly.store.map((item) => [item.name, item.answer]))).toEqual({ "Alder Inc. Labs": "yes" });
+    expect(labsOnly.unclear.map((item) => item.name)).toContain("Alder Inc.");
+    const stOnly = back(orgs, "St. Alder yes.");
+    expect(Object.fromEntries(stOnly.store.map((item) => [item.name, item.answer]))).toEqual({ "St. Alder": "yes" });
+    expect(stOnly.unclear.map((item) => item.name)).toContain("Alder");
+    expect(Object.fromEntries(back(orgs, "St. Alder yes, Alder no").store.map((item) => [item.name, item.answer]))).toEqual({ "St. Alder": "yes", Alder: "no" });
+  });
+
+  it("reads a long run of full stops without backtracking slowdown", () => {
+    const home = twin();
+    for (const name of ["Node.js", "Rust"]) say(home, `https://notes.example/${name}`, level(name));
+    const started = Date.now();
+    const shown = back(home, `${".".repeat(3980)}x Node.js expert`);
+    expect(Date.now() - started).toBeLessThan(200);
+    expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level]))).toEqual({ "Node.js": "expert" });
   });
 
   it("does not take a name that two questions share for one of them", () => {
