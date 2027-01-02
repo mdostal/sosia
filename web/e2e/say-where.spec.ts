@@ -372,8 +372,17 @@ test("with the keyboard alone: choose, save, undo; Escape closes one layer and t
   await expect(here.getByRole("radio", { name: /^Larkspur Maps/ })).toBeChecked();
   await page.keyboard.press("Tab");
   await expect(button(here, "Save")).toBeFocused();
+  // The page moves to another row after this save. The focus is there again in the same drawing: between the two a key would go to the top of the window.
+  await page.evaluate(() => {
+    (window as unknown as { onBody: number }).onBody = 0;
+    new MutationObserver(() => {
+      if (document.querySelector("[data-pf=undo]") && document.activeElement === document.body) (window as unknown as { onBody: number }).onBody++;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await page.keyboard.press("Enter");
   await expect(here.getByRole("heading", { name: SAID })).toBeFocused();
+  await page.waitForLoadState("networkidle");
+  expect(await page.evaluate(() => (window as unknown as { onBody: number }).onBody)).toBe(0);
   await page.keyboard.press("Tab");
   await expect(button(here, "Undo")).toBeFocused();
   await page.keyboard.press("Enter");
