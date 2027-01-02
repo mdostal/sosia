@@ -28,6 +28,7 @@ import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
 import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
+import { undoStoppedWrites } from "./stopped-writes.ts";
 import { UPGRADE_HELD_FILE, upgradeHeld, UpgradeHeldError } from "./upgrade-held.ts";
 import { twinFormat } from "./upgrade.ts";
 import { cleanupBackupLeftovers, pinned, RESTORE_NOT_FINISHED, unlinked } from "./backup-leftovers.ts";
@@ -225,6 +226,7 @@ export async function makeBackup(input: BackupInput): Promise<BackupReport> {
   try {
     // What a killed backup left is readable: never leave it for a later start of the app.
     cleanupBackupLeftovers(input.home);
+    undoStoppedWrites(input.home);
     const chosen = input.to ? path.dirname(path.resolve(input.to)) : null;
     if (chosen && fs.existsSync(chosen)) {
       const destination = fs.realpathSync(chosen);

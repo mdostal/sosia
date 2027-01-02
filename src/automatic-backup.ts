@@ -9,6 +9,7 @@ import { BusyError, withLock, withLockAsync } from "./lock.ts";
 import { privateFolder, renameLocked } from "./private-folder.ts";
 
 import { BACKUP_PRIVACY_WARNING, backupDiskHasNoPermissions, checkBackupParent, privateBackupFolder, privateBackupFile } from "./backup-privacy.ts";
+import { undoStoppedStores } from "./stopped-writes.ts";
 import { twinUpgradeHeld } from "./upgrade.ts";
 import { UpgradeHeldError } from "./upgrade-held.ts";
 
@@ -209,6 +210,7 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
         input.signal?.throwIfAborted();
         if (twinUpgradeHeld(home)) return null;
         cleanupBackupLeftovers(home);
+        undoStoppedStores(home);
         const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
         try { if (getMeta(db, "mode") !== "own") return null; } finally { db.close(); }
         const latest = read(home);

@@ -37,6 +37,7 @@ import { DamagedCopyError, prepareSoundForget, forget, ForgetError, ForgottenErr
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { undoStoppedWrites } from "../stopped-writes.ts";
 import { knownProblem } from "../twin-problem.ts";
 import { twinUpgradeHeld } from "../upgrade.ts";
 import { UpgradeHeldError } from "../upgrade-held.ts";
@@ -2365,6 +2366,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
   if (opts.home === initial) clearHalfMade(opts.home);
+  undoStoppedWrites(opts.home);
   // What a stop or an earlier version left behind in the writing store. A twin that cannot be read says so on its own screens.
   try { followHolds(opts.home); } catch { /* the app opens all the same */ }
   try { settleAtStart(opts.home); } catch { /* the same: the next write does it */ }

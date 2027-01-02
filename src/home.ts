@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { ensureCareerGraphSchema } from "./graph/schema.ts";
 import { BusyError, lockHolder } from "./lock.ts";
+import { undoStoppedStores } from "./stopped-writes.ts";
 import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
@@ -296,6 +297,7 @@ export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one in the window (sosia app), or bring one in: sosia import gigradar --db <gigs.db> --owner "<name>"`);
   if (process.platform === "win32") privateFolder(home);
+  undoStoppedStores(home);
   return busyAsBusyError(home, () => openTwinFile(home, file));
 }
 
