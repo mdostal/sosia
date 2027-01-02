@@ -6,7 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { assertTwin, getMeta, twinDbPath, twinHome } from "../home.ts";
+import { assertTwin, getMeta, TWIN_APPLICATION_ID, twinDbPath, twinHome } from "../home.ts";
+import { undoStoppedWrite } from "../stopped-writes.ts";
 
 async function choose(exe: string, mac: boolean, signal: AbortSignal) {
   const args = mac ? ["-e", 'try\nPOSIX path of (choose folder with prompt "Choose your Sosia twin folder")\non error number -128\nreturn ""\nend try'] : ["--choose-twin"];
@@ -23,6 +24,15 @@ function save(file: string, value: string | Buffer) {
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 
+/** By the number in the file's first bytes, where SQLite keeps it: a file whose write was cut off cannot be asked. */
+function looksLikeTwin(file: string): boolean {
+  const fd = fs.openSync(file, "r");
+  try {
+    const head = Buffer.alloc(72);
+    return fs.readSync(fd, head, 0, 72, 0) === 72 && head.readUInt32BE(68) === TWIN_APPLICATION_ID;
+  } finally { fs.closeSync(fd); }
+}
+
 function validate(folder: string, config: string, demo: string) {
   try {
     if (!path.isAbsolute(folder)) throw new Error();
@@ -33,6 +43,8 @@ function validate(folder: string, config: string, demo: string) {
       const other = fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir);
       if (other === home || other.startsWith(home + path.sep) || home.startsWith(other + path.sep)) throw new Error();
     }
+    // A folder of another program is only looked at, never written to.
+    if (looksLikeTwin(file)) undoStoppedWrite(file);
     const db = new DatabaseSync(file, { readOnly: true });
     try {
       assertTwin(db, file, { olderIsFine: true });

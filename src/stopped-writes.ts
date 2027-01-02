@@ -14,8 +14,8 @@ export function undoStoppedWrite(file: string): void {
   try {
     const journal = fs.lstatSync(`${file}${JOURNAL}`, { throwIfNoEntry: false });
     if (!journal?.isFile() || journal.size === 0 || !fs.existsSync(file)) return;
-    // No waiting: while another program writes, the journal is its own, and SQLite leaves it alone.
-    const db = new DatabaseSync(file, { timeout: 0 });
+    // While another program writes, the journal is its own, and SQLite leaves it alone. The short wait is for one that puts the same file back.
+    const db = new DatabaseSync(file, { timeout: 250 });
     try { db.prepare("SELECT count(*) FROM sqlite_schema").get(); } finally { db.close(); }
   } catch { /* as above */ }
 }

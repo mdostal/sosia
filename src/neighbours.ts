@@ -11,6 +11,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { undoStoppedWrite } from "./stopped-writes.ts";
+
 export const NEIGHBOURS_APPLICATION_ID = 0x534f534e; // "SOSN"
 export const NEIGHBOURS_FORMAT = 1;
 
@@ -67,6 +69,7 @@ export function openNeighbours(home: string, opts: { readOnly?: boolean } = {}):
     created.exec("PRAGMA busy_timeout = 2000");
     return created;
   }
+  if (opts.readOnly) undoStoppedWrite(file);
   const db = new DatabaseSync(file, { readOnly: opts.readOnly === true });
   let id: number;
   let version: number;

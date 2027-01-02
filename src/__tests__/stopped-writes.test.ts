@@ -8,11 +8,13 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { openChats, saveChat } from "../app/chats.ts";
+import { installed } from "../app/installed.ts";
 import { makeBackup } from "../backup.ts";
 import { openChoices } from "../choices.ts";
 import { chooseSourceSeen } from "../for-others.ts";
 import { forget } from "../forget.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { openNeighbours } from "../neighbours.ts";
 import { addDocument } from "../record.ts";
 import { undoStoppedWrites } from "../stopped-writes.ts";
 
@@ -61,6 +63,34 @@ describe("a write that was cut off", () => {
     cutOff(path.join(home, name));
     expect(forget(home, link).copiesLeft).toBeUndefined();
     for (const entry of fs.readdirSync(home, { withFileTypes: true })) if (entry.isFile()) expect(fs.readFileSync(path.join(home, entry.name)).includes("code 4471"), entry.name).toBe(false);
+  });
+
+  it("does not send the desktop app to another folder than the one the owner picked", async () => {
+    const home = copy(), config = path.join(root, `config${n}`), usual = path.join(root, "usual");
+    const app = installed({ HOME: root, SOSIA_CONFIG: config }, "linux", async () => home);
+    cutOff(twinDbPath(home));
+    expect(await app.pick(path.join(root, "demo"))).toBe(fs.realpathSync(home));
+    cutOff(twinDbPath(home));
+    expect(app.resolve(usual, path.join(root, "demo"))).toBe(fs.realpathSync(home));
+  });
+
+  it("stays as it is in a file of another program that the owner picks by mistake", async () => {
+    const other = path.join(root, "other"), file = path.join(other, "twin.db");
+    fs.mkdirSync(other);
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE theirs (x)");
+    db.close();
+    cutOff(file);
+    const before = [file, `${file}-journal`].map((one) => fs.readFileSync(one).toString("latin1"));
+    await expect(installed({ HOME: root, SOSIA_CONFIG: path.join(root, "config-other") }, "linux", async () => other).pick(path.join(root, "demo"))).rejects.toThrow(/couldn’t open a twin/);
+    expect([file, `${file}-journal`].map((one) => fs.readFileSync(one).toString("latin1"))).toEqual(before);
+  });
+
+  it("in the list of connections does not shut it", () => {
+    const home = copy();
+    openNeighbours(home).close();
+    cutOff(path.join(home, "neighbours.db"));
+    openNeighbours(home, { readOnly: true }).close();
   });
 
   it("is left alone while it still goes on, and nobody waits for it", () => {
