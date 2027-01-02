@@ -1277,14 +1277,14 @@ describe("the page of a technology, a project, a client, a certificate and every
         head: { ...made.head!, certificate: head },
       };
     };
-    const { container } = render(<Page opened={certificate({ issuer: "Guild of Small Forges", credentialId: "GSF-0419" })} state="ready" />);
-    expect(text(".pg-when")).toBe("Earned Mar 2019, ran out Mar 2024, from Guild of Small Forges");
+    const { container } = render(<Page opened={certificate({ version: "2", issuer: "Guild of Small Forges", credentialId: "GSF-0419", paper: null, seen: { version: "there", issuer: "there", number: "there", paper: "there" } })} state="ready" />);
+    expect(text(".pg-when")).toBe("Earned Mar 2019, ran out Mar 2024, from Guild of Small Forges, number GSF-0419");
     const says = () => [...container.querySelector(".pg-sec")!.querySelectorAll(".pg-row")].map((row) => [row.querySelector(".pg-lead")!.textContent!.trim(), text(".pg-name", row), [...row.querySelectorAll(".pg-ref")].map((ref) => ref.textContent)]);
     expect(says()).toEqual([["Earned", "Mar 2019", ["1"]], ["Ran out", "Mar 2024", ["1"]], ["Number", "GSF-0419", ["1"]], ["Given by", "Guild of Small Forges", ["1", "2"]]]);
     // An employer it is tied to did not give it.
     expect([...container.querySelectorAll(".pg-sec-h")].map((h) => h.textContent)).toEqual(["What it says", "Where it belongs 1", "What it shows that you know 1"]);
     cleanup();
-    const held = render(<Page opened={certificate({ issuer: null, credentialId: null, held: ["issuer", "credentialId"] })} state="ready" />);
+    const held = render(<Page opened={certificate({ version: "2", issuer: null, credentialId: null, paper: null, seen: { version: "there", issuer: "not_shown", number: "not_shown", paper: "not_shown" } })} state="ready" />);
     expect(held.container.textContent).toContain("Number Not shown");
     expect(held.container.textContent).toContain("Given by Not shown");
     expect(held.container.textContent).not.toMatch(/not on file/i);

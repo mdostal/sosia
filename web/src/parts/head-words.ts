@@ -353,7 +353,7 @@ function openedToPiece(opened: Opened): Piece {
       differ,
       sources: own,
       quiet,
-      held,
+      // Never how many: sureWords says that one is not shown.
     };
   }
 
@@ -504,7 +504,8 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
     said = [
       piece.at ? `earned ${month(piece.at)}` : missing(seen?.start, opened.fact.to ? "earned" : "date"),
       opened.fact.to && opened.fact.to !== "going" && expiryWords(opened.fact.to),
-      piece.who && `from ${piece.who}`,
+      piece.who ? `from ${piece.who}` : missing(opened.head?.certificate?.seen.issuer, "giver"),
+      opened.head?.certificate?.credentialId && `number ${opened.head.certificate.credentialId}`,
     ];
   } else if (piece.kind === "school" || piece.kind === "result") {
     const until = opened.fact.to && opened.fact.to !== "going" ? `until ${month(opened.fact.to)}` : null;
@@ -540,8 +541,13 @@ function sureWords(opened: Opened, piece: Piece, canAnswer: boolean): Explained[
   }
   // "You said yes to 2" of a technology speaks of where it was used, not of the technology itself.
   const said = none(piece.kind === "skill" ? piece.state === "yes" : parts.some((part) => part.state === "yes"));
+  if (piece.kind === "certificate" && piece.sources && opened.head?.heldSources) parts = [...parts, { text: missing("not_shown", "source")! }];
   return parts[0]?.state === "yes" ? [parts[0], ...said, ...parts.slice(1)] : [...said, ...parts];
 }
+
+/** "Harbour safety" of "Harbour safety 4", "Harbour safety (v4)" and "Harbour safety version 4 certificate". */
+const withoutVersion = (name: string, version: string): string =>
+  name.replace(new RegExp(`[\\s,(–—-]+(?:v\\.?|ver\\.?|version)?\\s*${version.replace(".", "\\.")}\\)?(?=\\s|$)`, "i"), "").trim();
 
 export function headOf(opened: Opened, canAnswer: boolean): Head {
   const piece = openedToPiece(opened);
@@ -554,11 +560,14 @@ export function headOf(opened: Opened, canAnswer: boolean): Head {
     const detail = conflictHeadDetail(onTop);
     parts = parts[0]?.state === "conflict" ? [parts[0], { text: detail }, ...parts.slice(2)] : [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];
   }
+  // Which version is not clear: the name stands without one, and the question under the head says both, once.
+  const unsure = onTop?.kind === "version" ? opened.head?.certificate?.version : undefined;
+  if (unsure) parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, ...(opened.head?.heldSources ? [{ text: missing("not_shown", "source")! }] : [])];
   let when = whenWords(opened, piece, ties.length > 0);
   // A role's employers stand in the list below; only that there is none to list is said here.
   const employer = fact.kind === "role" && !opened.groups.some((g) => g.kind === "employers" && g.lines.length) ? missing(opened.head?.presence.employer, "employer") : null;
   if (employer) when = upper([when, employer].filter(Boolean).join(", "));
-  return { piece, name, when, parts, ties };
+  return { piece, name: unsure ? withoutVersion(fact.name, unsure) : name, when, parts, ties };
 }
 
 /** The sentence under an opened page that has nothing on it, or null. */
@@ -572,6 +581,7 @@ export function emptyWords(opened: Opened, hasConflict: boolean): string | null 
     const said = missing(seen?.used, "used");
     return said && `${upper(said)}.`;
   }
-  if (lines() || hasConflict || tieWordsOf(opened).length) return null;
+  // A certificate with a held source has something else on file: the last line and the head say it is not shown.
+  if (lines() || hasConflict || tieWordsOf(opened).length || (opened.head?.certificate && opened.head.heldSources)) return null;
   return missing(seen?.under, "nothingElse");
 }

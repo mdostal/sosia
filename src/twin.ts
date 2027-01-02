@@ -3,6 +3,7 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
+import { certificatesShown } from "./certificate-shown.ts";
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
 import { slideNumbers } from "./material/slides.ts";
 import { documentCopyOf, documentPageUrl } from "./material/text-identity.ts";
@@ -605,7 +606,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
     if ((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) facts.add(to.id);
   }
 
-  const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+  const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null), certificate = certificatesShown(db);
   return {
     requirements: asked.map((node) => {
       if (SKILL_KINDS.includes(node.kind as (typeof SKILL_KINDS)[number])) {
@@ -620,7 +621,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
         link: `sosia:fact/${node.id}`,
         kind: node.kind,
         name: node.name,
-        ...(node.kind === "certification" ? { issuer: plain(node.attributes.issuer), validFrom: node.validFrom, validTo: node.validTo } : {}),
+        ...(node.kind === "certification" ? (({ issuer, from, to }) => ({ issuer, validFrom: from, validTo: to }))(certificate(node)) : {}),
         start: plain(node.attributes.start),
         end: plain(node.attributes.end),
         url: plain(node.attributes.url),

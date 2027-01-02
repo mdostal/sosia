@@ -105,7 +105,7 @@ it("runs passes on POST /api/auto/run without 'Not yet' and keeps route validati
     const log = await fetch(`${origin}/api/auto`, { headers });
     expect(await log.json()).toMatchObject({ enabled: true, open: true, totalPasses: 1, totalInUse: 1 });
     expect((await post("undo", { round: 1 })).status).toBe(400);
-    expect((await post("rate", { line: 1 })).status).toBe(404);
+    expect((await post("rate", { line: 1 })).status).toBe(400);
     expect((await fetch(`${origin}/api/auto?before=x`, { headers })).status).toBe(400);
     expect((await fetch(`${origin}/api/auto`)).status).toBe(401);
   } finally {
@@ -142,5 +142,10 @@ it("runs sosia auto run/off/on/undo on the command line without 'Not yet', and M
   expect(undone.status).toBe(0);
   expect(JSON.parse(undone.stdout).undone).toHaveLength(1);
   expect(sosia("undo").stderr).toContain("sosia auto");
+
+  // The lessons of what the owner judged: written when asked for, and only then (rt-86).
+  expect(fs.existsSync(path.join(home, "auto-lessons.jsonl"))).toBe(false);
+  expect(JSON.parse(sosia("lessons").stdout)).toEqual({ file: path.join(home, "auto-lessons.jsonl"), lessons: 0 });
+  expect(fs.statSync(path.join(home, "auto-lessons.jsonl")).mode & 0o777).toBe(0o600);
   expect(sosia("undo").stderr).not.toContain("Not yet");
 });

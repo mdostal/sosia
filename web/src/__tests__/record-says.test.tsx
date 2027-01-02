@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { Page, type Opened } from "../parts/Page.tsx";
 import { formatForWhom, formatTechYears, formatWhere, jobPrimary, jobWork, SkillMeta, span, TechList, yearsOf } from "../screens/Record.tsx";
+import { CertificateSources, earnedWords, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
 import type { FactRow } from "../api.ts";
 import { careers, type Career, type Fate, type Kind, type MadeNode, type MadeTie } from "./made-careers.ts";
 
@@ -215,6 +216,9 @@ const HEAD: Record<string, Rule[]> = {
     [/^earned date is not shown$/i, noDate(true, "from")],
     [USED_IN, (c) => (/^perhaps/i.test(c.said!) ? perhapsIn : usedIn)(c, c.said!)],
     [/^some years not on file$/i, (c) => seenUses(c).some((x) => x.yes && !(x.o.from || x.o.to)) && !uses(c).some((x) => x.hidden)],
+    // The made-up certificates have no giver, and their paper may be held.
+    [/^giver not on file$/i, (c) => c.node.kind === "certification" && !sealed(c)],
+    [/^giver is not shown$/i, (c) => c.node.kind === "certification" && sealed(c)],
     [/^years wait for your yes$/i, (c) => waitingAt(c, "used") > 0 && !uses(c).some((x) => !x.hidden && dated(x))],
   ],
   "pg-sure": [
@@ -240,6 +244,8 @@ const HEAD: Record<string, Rule[]> = {
     // A page with no lines, of a thing that a waiting line speaks of.
     [/^What is tied to it waits for your yes\.$/, (c) => (isTech(c.node.kind) || c.node.kind === "client" ? waitingAt(c, "used") > 0 : c.node.kind === "project" && waitingAt(c, "technology") + waitingAt(c, "client") > 0)],
   ],
+  // rt-104: none of the made-up papers is the certificate itself, held or not.
+  "pg-paper": [[/^The certificate itself is not on file\. ?Add it$/, (c) => c.node.kind === "certification"]],
   "pg-held": [[/^(\d+) held pieces?, not shown\.$/, (c) => related(c.career, c.node, true).some((x) => x.hidden)]],
 };
 
@@ -261,6 +267,15 @@ const ROWS: Record<string, Rule[]> = {
   "tech meta": [
     [/^Proof: (?:On a profile or in a document|Only mentioned|You said it)$/, () => true],
     [/^Last used: (?:\w{3} )?\d{4}(?:, rusty)?$/, (c) => Boolean(c.node.from || c.node.to) || uses(c).some((x) => !x.hidden && dated(x))],
+  ],
+  "cert version": [[/^\d+$/, (c) => c.node.name.endsWith(` ${c.n}`)], [/^Not on file$/, (c) => !sealed(c)], [/^Not shown$/, sealed]],
+  "cert earned": [dateSaid, [/^Not on file$/, noDate(false, "from")], [/^Not shown$/, noDate(true, "from")]],
+  "cert runs out": [[/^Ran out (?:\w{3} )?\d{4}$/, (c) => Boolean(c.node.to)], dateSaid, [/^Not on file$/, (c) => c.node.to === "going" || noDate(false, "to")(c)], [/^Not shown$/, (c) => (c.node.to === "going" && heldPaper(c)) || noDate(true, "to")(c)]],
+  "cert sources": [
+    [/^1(?: The certificate itself is not on file\.)?$/, openPaper],
+    [/^Your own word The certificate itself is not on file\.$/, (c) => !openPaper(c) && !heldPaper(c) && confirmed(c)],
+    [/^Not on file The certificate itself is not on file\.$/, (c) => !openPaper(c) && !heldPaper(c) && !confirmed(c)],
+    [/^Not shown The certificate itself is not on file\.$/, (c) => !openPaper(c) && heldPaper(c)],
   ],
   when: [
     dateSaid,
@@ -322,7 +337,7 @@ function wrongs(window: Window, career: Career, names: readonly string[]): strin
         continue;
       }
       const rules = HEAD[where] ?? ROWS[where];
-      const split = where === "pg-sure" ? " · " : where === "tech meta" ? /\s*·\s*/ : where === "when" || where === "pg-when" || where === "tech years" ? /[;,] / : where === "pg-none" || where === "pg-held" ? "\n" : where.endsWith("tech") || where === "tech where" || where === "for whom" ? "\n" : ", ";
+      const split = where === "pg-sure" ? " · " : where === "tech meta" ? /\s*·\s*/ : where === "when" || where === "pg-when" || where === "tech years" ? /[;,] / : where === "pg-none" || where === "pg-held" || where === "pg-paper" ? "\n" : where.endsWith("tech") || where === "tech where" || where === "for whom" ? "\n" : ", ";
       const ctx = { career, node, page: piece.page, row: piece.row };
       let rest = text;
       // "N waiting" stands after the names, or alone: it is the number the opened page shows.
@@ -438,6 +453,12 @@ export function said(window: Window, page: Opened | null, row: FactRow | undefin
       cell("tech where", formatWhere(row));
       cell("tech meta", <SkillMeta fact={row} />);
     } else cell("when", span(row));
+    if (row.kind === "certification") {
+      cell("cert version", <VersionCell fact={row} mirror={false} />);
+      cell("cert earned", earnedWords(row));
+      cell("cert runs out", <RunsOutCell fact={row} />);
+      cell("cert sources", <CertificateSources fact={row} />);
+    }
   }
   return out;
 }

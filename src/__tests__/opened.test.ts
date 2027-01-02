@@ -1005,7 +1005,7 @@ describe("opened from the other end (rt-81)", () => {
     const { look } = orderbase();
     const tree = look("Map Guild Certificate");
     expect(tree.groups.map((g) => [g.kind, g.lines.map((l) => l.name)])).toEqual([["technologies", ["Orderbase"]]]);
-    expect(tree.head.certificate).toEqual({ issuer: "Map Guild", credentialId: "MG-77" });
+    expect(tree.head.certificate).toMatchObject({ issuer: "Map Guild", credentialId: "MG-77", seen: { issuer: "there", number: "there" } });
     expect(tree.numbered[0]).toMatchObject({ n: 1, passage: "Map Guild Certificate, number MG-77, by Map Guild" });
   });
 
@@ -1062,12 +1062,12 @@ describe("opened from the other end (rt-81)", () => {
     expect(brief(linesOf(tree, "employers"))).toEqual([["Gull Atlas", "2001", "2002", "yes"]]);
     expect(linesOf(tree, "talks").map((l) => l.name)).toEqual(["Open talk"]);
     const certificate = look("Map Guild Certificate");
-    expect(certificate.head.certificate).toEqual({ issuer: null, credentialId: null, held: ["issuer", "credentialId"] });
+    expect(certificate.head.certificate).toMatchObject({ issuer: null, credentialId: null, seen: { issuer: "not_shown", number: "not_shown" } });
     for (const page of [tree, certificate, look("Gull Atlas")]) expect(JSON.stringify(page)).not.toMatch(/Secret|Quiet|QG-9|Hush|1999|2023/);
 
     releasePaper(home, paper.id);
     expect(linesOf(look("Orderbase"), "employers").flatMap((l) => underOf(l, "projects")).map((l) => l.name)).toEqual(["Secret survey"]);
-    expect(look("Map Guild Certificate").head.certificate).toEqual({ issuer: "Quiet Guild", credentialId: "QG-9" });
+    expect(look("Map Guild Certificate").head.certificate).toMatchObject({ issuer: "Quiet Guild", credentialId: "QG-9", seen: { issuer: "there", number: "there" } });
   });
 
   it("gives a source that says no its own number, also when the same paper says yes to something else, and keeps a held one back", () => {

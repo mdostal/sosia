@@ -83,12 +83,19 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
+    /** Only of a certificate: what its row says of it (rt-104). */
+    certificate?: {
+      version: string | null;
+      issuer: string | null;
+      credentialId: string | null;
+      paper: QuestionPlace | null;
+      seen: Record<"version" | "issuer" | "number" | "paper", "there" | "waiting" | "not_shown" | "none">;
+      which?: { versions: string[]; card: number | null };
+    };
     presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
     useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
-    /** A certificate's giver and number. `held`: on file, but only a held paper says it. */
-    certificate?: { issuer: string | null; credentialId: string | null; held?: Array<"issuer" | "credentialId"> };
   };
 }
 

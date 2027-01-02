@@ -10,9 +10,10 @@ import { talksNaming } from "./connections.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { readWrittenDate } from "./graph/dates.ts";
-import { careerNodeKey, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
+import { OWN_TYPING, versionQuestions } from "./certificate-row.ts";
+import { certificatesShown } from "./certificate-shown.ts";
+import { careerNodeKey, getCareerNode, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
-import { foldText } from "./graph/text-key.ts";
 import { listFacts, mergeUseSpans, sourceNames, type FactRow } from "./owner.ts";
 import { RELATIONS, type Presence, type Relation } from "./presence.ts";
 import { roleWorkIn, TECH_KINDS, TECH_RELATIONS, type WorkTie } from "./role-work.ts";
@@ -75,14 +76,21 @@ export interface OpenedHead {
   sources: number;
   /** For each thing the page can speak of: shown, held, or nothing on file (src/presence.ts). */
   presence: Presence;
-  /** Its own sources that are held. */
+  /** Its own sources that are held; of a certificate only whether any is (1 or 0). */
   heldSources: number;
+  /** Only of a certificate: what its row says of it (src/certificate-row.ts). */
+  certificate?: {
+    version: string | null;
+    issuer: string | null;
+    credentialId: string | null;
+    paper: Place | null;
+    seen: NonNullable<FactRow["certificateSeen"]>;
+    which?: NonNullable<FactRow["whichVersion"]>;
+  };
   /** A technology's years of use. */
   useSpans?: NonNullable<FactRow["useSpans"]>;
   usedAt?: NonNullable<FactRow["usedAt"]>;
   clientOf?: NonNullable<FactRow["clientOf"]>;
-  /** A certificate's giver and number. `held` names what is on file but may only be known from a held paper. */
-  certificate?: { issuer: string | null; credentialId: string | null; held?: Array<"issuer" | "credentialId"> };
 }
 
 interface NodeRow {
@@ -302,12 +310,16 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const aside = evidenceSetAside(db);
   const several = severalEmployers(db);
 
+  const certificateShown = certificatesShown(db, { evHolds, aside });
   const datesCache = new Map<number, { from: string | null; to: string | null }>();
   const datesOfNode = (node: NodeRow): { from: string | null; to: string | null } => {
     let found = datesCache.get(node.id);
     if (!found) {
       const d = datesOfRow(node, several);
-      found = { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
+      // What only a held paper says of a certificate is no date of it, on no page.
+      const certificate = node.kind === "certification" ? getCareerNode(node.id, { db }) : null;
+      const { from, to } = certificate ? certificateShown(certificate) : d;
+      found = { from, to: d.end === "ongoing" ? "going" : to };
       datesCache.set(node.id, found);
     }
     return found;
@@ -375,7 +387,9 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       .all(JSON.stringify(targets)) as unknown as EvidenceRow[];
     for (const row of rows) {
       const evId = Number(row.id);
-      if (aside.has(evId) || (isJob && row.stance === "denies") || INTERNAL_SOURCE.test(row.source) || evHolds({ id: evId, source: row.source }) !== null) {
+      // What the owner typed of a certificate is no paper to list: the page says it is their own word.
+      const typed = OWN_TYPING.test(row.source) && nodeCache.get(Number(/^node:(\d+)$/.exec(row.target)?.[1]))?.kind === "certification";
+      if (typed || aside.has(evId) || (isJob && row.stance === "denies") || INTERNAL_SOURCE.test(row.source) || evHolds({ id: evId, source: row.source }) !== null) {
         continue;
       }
       const list = byTarget.get(row.target);
@@ -391,15 +405,6 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   const evLinkOf = (ev: EvidenceRow): string =>
     ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`;
-
-  /** A giver or a number stays back where a paper of this certificate is held and no open one says it. */
-  const certificateSaid = (said: NonNullable<FactRow["certificate"]>): NonNullable<OpenedHead["certificate"]> => {
-    const rows = db.prepare("SELECT id, source, passage FROM career_evidence WHERE target = ?").all(`node:${root.id}`) as unknown as EvidenceRow[];
-    const away = rows.filter((ev) => evHolds({ id: Number(ev.id), source: ev.source }) !== null);
-    const open = rows.filter((ev) => !away.includes(ev)).map((ev) => foldText(ev.passage));
-    const held = (["issuer", "credentialId"] as const).filter((what) => said[what] && away.length > 0 && !open.some((words) => words.includes(foldText(said[what]!))));
-    return { issuer: said.issuer, credentialId: said.credentialId, ...Object.fromEntries(held.map((what) => [what, null])), ...(held.length ? { held } : {}) };
-  };
 
   /** The fact's own row, and for an employer or a role what the page itself lists and what it keeps back. */
   const headOfRoot = (groups: readonly OpenedGroup[] = [], heldLines: readonly CareerNodeKind[] = []): OpenedHead => {
@@ -422,10 +427,21 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       sources: row?.sources ?? 0,
       presence,
       heldSources: row?.held ?? 0,
+      ...(row?.certificateSeen
+        ? {
+            certificate: {
+              version: row.version ?? null,
+              issuer: row.issuer ?? null,
+              credentialId: row.certificate?.credentialId ?? null,
+              paper: row.paper ?? null,
+              seen: row.certificateSeen,
+              ...(row.whichVersion ? { which: row.whichVersion } : {}),
+            },
+          }
+        : {}),
       ...(row?.useSpans ? { useSpans: row.useSpans } : {}),
       ...(row?.usedAt ? { usedAt: row.usedAt } : {}),
       ...(row?.clientOf ? { clientOf: row.clientOf } : {}),
-      ...(row?.certificate ? { certificate: certificateSaid(row.certificate) } : {}),
     };
   };
 
@@ -1200,12 +1216,13 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const evidenceByTarget = loadFreeEvidence([...evidenceTargets]);
 
   // ---- Evaluate card conflicts once for all facts on this page ----
+  const reading = { holds, evHolds, aside, nameOf, sourceKey, states, shows };
   const conflicts = conflictsForEmployerFacts(
     db,
     visibleEmployers.map((e) => e.id),
     // On another page the question stands where it is about: at the opened piece itself, and at a client's projects.
     isJob || root.kind === "client" ? pageFactIds : new Set([root.id]),
-    { holds, evHolds, aside, nameOf, sourceKey, states, shows },
+    reading,
   );
 
   // ---- Assign source numbers in display order and materialize OpenedLines ----
@@ -1275,7 +1292,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       groups.push({ kind: "talks", lines: talks.shown.slice(0, TALKS_AT_MOST).map((talk) => ({ name: talk.title, link: talk.link, state: "waits", takenIn: false, from: talk.date, to: null, sources: [] })) });
   }
 
-  const rootConflict = conflicts.get(root.id);
+  const rootConflict = root.kind === "certification" ? versionQuestions(db, [root.id], reading).get(root.id) : conflicts.get(root.id);
   const fact: Opened["fact"] = rootConflict ? { ...factBase, conflict: rootConflict } : factBase;
 
   return {

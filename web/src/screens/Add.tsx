@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedPage, type AddedRecording, type OpenedDocument, type ReadByModel } from "../api.ts";
+import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedPage, type AddedRecording, type Opened, type OpenedDocument, type ReadByModel } from "../api.ts";
+import { addForWords } from "../parts/card-words.ts";
 import { Folders } from "../parts/Folders.tsx";
 import { NotesFolder } from "../parts/NotesFolder.tsx";
 import { SpeechSetup } from "../parts/SpeechSetup.tsx";
@@ -42,7 +43,7 @@ function outcome(added: Added): string {
 
 const said = (error: unknown, fallback: string) => (error instanceof ApiError && error.code !== "internal" ? error.message : fallback);
 
-export function Add({ open = null, focusReading = false, onSessionEnded }: { open?: string | null; focusReading?: boolean; onSessionEnded: () => void }) {
+export function Add({ open = null, focusReading = false, forFact = null, onSessionEnded }: { open?: string | null; focusReading?: boolean; /** The certificate whose own paper is to be added (rt-104). */ forFact?: number | null; onSessionEnded: () => void }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [list, setList] = useState<List>({ state: "loading" });
   const [pasting, setPasting] = useState(false);
@@ -89,6 +90,20 @@ export function Add({ open = null, focusReading = false, onSessionEnded }: { ope
       live = false;
     };
   }, []);
+
+  // Only names it: what is added here is read as any paper, and is tied to nothing by itself.
+  const [forName, setForName] = useState<string | null>(null);
+  useEffect(() => {
+    setForName(null);
+    if (forFact === null) return;
+    let live = true;
+    get<Opened>("/api/open", { link: `sosia:fact/${forFact}` })
+      .then(({ fact }) => live && fact?.node.kind === "certification" && setForName(fact.node.name))
+      .catch(ended);
+    return () => {
+      live = false;
+    };
+  }, [forFact, ended]);
 
   const load = useCallback(() => {
     get<{ items: AddedItem[] }>("/api/added", { limit: 50 })
@@ -184,6 +199,11 @@ export function Add({ open = null, focusReading = false, onSessionEnded }: { ope
   return (
     <div className="add">
       <h1>Give your twin something to learn from</h1>
+      {forName && (
+        <p className="add-for mo-appear" role="status">
+          {addForWords(forName)}
+        </p>
+      )}
       <div
         className={`dz${over ? " over" : ""}`}
         onDragOver={(event) => {

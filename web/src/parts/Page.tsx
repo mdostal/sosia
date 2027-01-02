@@ -21,6 +21,7 @@ import {
   CARD_WORDS,
   closeVersionsWords,
   heldPiecesCount,
+  whichVersionWords,
   linesHereWords,
   otherKindWords,
   sourceSays,
@@ -37,6 +38,7 @@ import {
   type PieceKind,
 } from "./explain-words.ts";
 import { expiryWords, formatDates, formatShortDate } from "./dates.ts";
+import { CertificatePaper, whichVersionHref } from "./CertificateRow.tsx";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
 import { missing } from "./missing.ts";
@@ -136,11 +138,19 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
+    /** Only of a certificate: what its row says of it (rt-104). */
+    certificate?: {
+      version: string | null;
+      issuer: string | null;
+      credentialId: string | null;
+      paper: Place | null;
+      seen: Record<"version" | "issuer" | "number" | "paper", "there" | "waiting" | "not_shown" | "none">;
+      which?: { versions: string[]; card: number | null };
+    };
     presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
     useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
-    certificate?: { issuer: string | null; credentialId: string | null; held?: Array<"issuer" | "credentialId"> };
   };
 }
 
@@ -324,14 +334,14 @@ function certificateLines(opened: Opened): PageLine[] {
     key: `says:${key}`, kind: "says", lead, name, sureState, refs: numbered.filter((one) => !one.against && says(one.passage)).map((one) => one.n),
   });
   const words = (value: string) => (passage: string) => passage.toLowerCase().includes(value.toLowerCase());
-  const { issuer, credentialId, held = [] } = head?.certificate ?? { issuer: null, credentialId: null };
-  const unshown = (key: "issuer" | "credentialId", lead: string): PageLine[] =>
-    held.includes(key) ? [{ key: `says:${key}`, kind: "says", lead, name: missing("not_shown", "cell")!, sureState: null, refs: [] }] : [];
+  const { issuer = null, credentialId = null, seen } = head?.certificate ?? {};
+  const unshown = (key: "issuer" | "number", lead: string): PageLine[] =>
+    seen?.[key] === "not_shown" ? [{ key: `says:${key}`, kind: "says", lead, name: missing("not_shown", "cell")!, sureState: null, refs: [] }] : [];
   const to = fact.to === "going" ? null : fact.to;
   return [
     ...(fact.from ? [line("from", CARD_WORDS.earned, formatShortDate(fact.from), (p) => saysDate(p, fact.from!))] : []),
     ...(to ? [line("to", expiryWords(to).startsWith("ran") ? CARD_WORDS.ranOut : CARD_WORDS.runsOut, formatShortDate(to), (p) => saysDate(p, to))] : []),
-    ...(credentialId ? [line("number", CARD_WORDS.certificateNumber, credentialId, words(credentialId))] : unshown("credentialId", CARD_WORDS.certificateNumber)),
+    ...(credentialId ? [line("number", CARD_WORDS.certificateNumber, credentialId, words(credentialId))] : unshown("number", CARD_WORDS.certificateNumber)),
     ...(issuer ? [line("giver", CARD_WORDS.givenBy, issuer, words(issuer))] : unshown("issuer", CARD_WORDS.givenBy)),
   ];
 }
@@ -657,7 +667,8 @@ export function Page({
     const head = headOf(opened, effectiveCanAnswer);
     const conflictOnTop =
       opened.fact.conflict &&
-      opened.fact.state !== "yes" &&
+      // Which version it is, is asked after a yes too: another source came with another one.
+      (opened.fact.state !== "yes" || opened.fact.conflict.kind === "version") &&
       opened.fact.state !== "held" &&
       opened.fact.state !== "denied"
         ? opened.fact.conflict
@@ -1429,6 +1440,8 @@ export function Page({
     return { card: Number.isSafeInteger(id) ? waitingCardHref(id) : null, auto: all.some((line) => line.takenIn && line.state === "taken_in") };
   })();
   const showMargin = pageState === "ready" && sources.length > 0;
+  const paperLine = isOpenedMode && pageState === "ready" && opened ? <CertificatePaper opened={opened} canAnswer={effectiveCanAnswer} /> : null;
+  const which = topConflict?.kind === "version" ? opened?.head?.certificate?.which : undefined;
   // A page with no lines has nothing for its sources to stand beside: one column, and no line drawn across to them.
   const oneColumn = !showMargin || (isOpenedMode && groups.length === 0);
 
@@ -1532,7 +1545,7 @@ export function Page({
       {pageState === "ready" && topConflict && (
         <section className="pg-conflict" aria-labelledby={`${uid}-conflict-h`}>
           <SectionHeading id={`${uid}-conflict-h`} className="pg-conflict-h">
-            {topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
+            {which ? whichVersionWords(which.versions) : topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
           </SectionHeading>
           <div className="pg-sides">
             {topConflict.choices
@@ -1567,6 +1580,11 @@ export function Page({
                 </div>
               ))}
           </div>
+          {which && effectiveCanAnswer && (
+            <a className="lk mo-press pg-answer" href={whichVersionHref(which)}>
+              {CARD_WORDS.answerOnCard}
+            </a>
+          )}
         </section>
       )}
 
@@ -1656,6 +1674,7 @@ export function Page({
               ))}
 
               {empty && !emptyFirst && <p className="pg-none">{empty}</p>}
+              {!showMargin && paperLine}
               {isOpenedMode && sources.length === 0 && heldCount > 0 && (
                 <p className="pg-held">
                   <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
@@ -1702,6 +1721,7 @@ export function Page({
                       <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
                     </p>
                   )}
+                  {paperLine}
                 </section>
               </>
             )}
