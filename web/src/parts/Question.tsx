@@ -69,7 +69,8 @@ export function QuestionReceipt({
           onSessionEnded?.();
           return;
         }
-        setUndoError(undoFailedWords(0, 1, 1));
+        // What rests on the answer now is said as it is; anything else just did not work.
+        setUndoError(error instanceof ApiError && error.code === "decided" ? error.message : undoFailedWords(0, 1, 1));
         return;
       }
 

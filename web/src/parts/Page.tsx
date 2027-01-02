@@ -149,6 +149,8 @@ export interface Opened {
     heldSources: number;
     /** The owner picked between what its sources say: they do not agree. */
     differed?: true;
+    /** It stands as it does with an answer of the owner's. */
+    withAnswer?: true;
     /** Only of a certificate: what its row says of it (rt-104). */
     certificate?: {
       version: string | null;

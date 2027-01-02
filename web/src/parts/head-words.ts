@@ -9,7 +9,7 @@ import { expiryWords, formatShortDate, spansSaid } from "./dates.ts";
 import { dates, explainWords, type Differ, type Explained, type Part, type Piece, type PieceKind } from "./explain-words.ts";
 import { either, missing, type Seen } from "./missing.ts";
 import { anyPlace, countedWords, countedYears, isTechnology, projectYears, usedPlaces, usesOf } from "./places.ts";
-import type { SureState } from "./states.ts";
+import { takenInWhy, type SureState } from "./states.ts";
 
 const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -567,6 +567,7 @@ export function headOf(opened: Opened, canAnswer: boolean): Head {
   }
   // They picked one of what the sources say: how many there are, and not that they agree.
   if (opened.head?.differed) parts = parts.map((part) => (/^\d+ sources agree$/.test(part.text) ? { ...part, text: part.text.replace(" agree", "") } : part));
+  parts = parts.map((part) => (part.text === "taken in automatically" ? { ...part, text: `${part.text}, ${takenInWhy(opened.head?.withAnswer === true)}` } : part));
   // Which version is not clear: the name stands without one, and the question under the head says both, once.
   const unsure = onTop?.kind === "version" ? opened.head?.certificate?.version : undefined;
   if (unsure) parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, ...(opened.head?.heldSources ? [{ text: missing("not_shown", "source")! }] : [])];

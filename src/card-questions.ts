@@ -9,6 +9,7 @@ import type { CareerLine, Place } from "./career-cards.ts";
 import { careerCards } from "./career-cards.ts";
 import { type End, endsAnswered } from "./answers-taken.ts";
 import { giveBackIn } from "./auto-accept.ts";
+import { cameWith, yesSince } from "./came-with.ts";
 import { datesSaid, stillSaid } from "./said-before.ts";
 import { certificateKey, certificateNameKey } from "./certificates.ts";
 import { datesDisagree, sharedDate, titleRelation, type TitleClaim } from "./conflicts.ts";
@@ -82,6 +83,15 @@ export interface AnswerQuestionResult {
 export type CardQuestionErrorCode = "changed" | "decided" | "not_found" | "bad_request";
 
 const LATER_RESTS_ON_LINE = "A later change rests on this line; take that one back first.";
+const YES_SINCE = "You said yes to something that came in with this answer. Take that yes back first.";
+/** Why an answer stays, by why something that came in with it has to. */
+const STAYS_BECAUSE: Readonly<Record<string, string>> = {
+  "confirmed by the owner": YES_SINCE,
+  "you said no to it since": "You said no to something that came in with this answer. Take that no back first.",
+  "edited by the owner": "You changed something that came in with this answer. Take that change back first.",
+  "joined with another fact; undo the join first": "Something that came in with this answer was joined with another. Undo that join first.",
+  "its employer is joined with another; undo the join first": "Something that came in with this answer was joined with another. Undo that join first.",
+};
 
 /** Fixed-message errors for card questions; never carry words of any paper. */
 export class CardQuestionError extends Error {
@@ -120,6 +130,7 @@ interface QuestionUndo {
   /** The facts a pass made of its line with this answer (answers-taken.ts), and the ends its sources differ on without it. */
   taken?: number[];
   open?: End[];
+  covers?: End[];
   /** A print of each date they picked, never the date, and who gave it: what they said counts as long as one of those is left. Forgetting leaves these too. */
   picked?: { from?: string; to?: string };
   said?: ChoiceSaid;
@@ -2091,6 +2102,8 @@ export function answerQuestion(
   });
 }
 
+const answerPicks = (answer: string | null): boolean => answer !== null && !["unknown", "other", "later"].includes(answer);
+
 /** Whether an older answer is about the same dates, one that a newer paper did not fit. */
 function saidEarlier(db: DatabaseSync, { rowid, about, suggestion_ids, answer }: QuestionAnswerRow & { rowid: number }, undo: QuestionUndo): boolean {
   const ids = new Set(JSON.parse(suggestion_ids) as number[]), ends = endsAnswered(answer ?? "", undo) ?? [];
@@ -2130,6 +2143,9 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         return;
       }
 
+      // What came in since because of this answer goes out with it: no job stays at a firm its own papers do not name.
+      // The job whose dates were asked stays on file, with that end open.
+      const back = new Set(cameWith(db, row, undo.kind === "dates" ? [...(undo.taken ?? []), ...(undo.factId !== undefined ? [undo.factId] : [])] : []));
       // Refuse if the owner decided on any waiting suggestion of the line since. What a pass took in is no word of theirs.
       if (undo.waitingIds?.length) {
         const states = db
@@ -2142,14 +2158,17 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         // Dates: the job stays as the pass takes it in without an answer, with that end open. Of any other question no pass
         // takes a line in that is not answered, so the line waits again.
         // So it does where they had said another year before this one.
-        if (taken.length && (undo.kind !== "dates" || saidEarlier(db, row, undo))) {
-          if (!giveBackIn(db, taken, now)) throw new CardQuestionError("decided", LATER_RESTS_ON_LINE);
-          undo = JSON.parse((db.prepare("SELECT undo FROM question_answers WHERE question = ?").get(question) as { undo: string }).undo) as QuestionUndo;
-        }
+        if (taken.length && (undo.kind !== "dates" || saidEarlier(db, row, undo))) for (const id of taken) back.add(id);
+      }
+      if (back.size) {
+        if (undo.kind === "employer_spelling" && undo.factId === undefined && answerPicks(row.answer) && yesSince(db, row, () => false)) throw new CardQuestionError("decided", YES_SINCE);
+        const stays = giveBackIn(db, [...back], now);
+        if (stays) throw new CardQuestionError("decided", STAYS_BECAUSE[stays] ?? LATER_RESTS_ON_LINE);
+        undo = JSON.parse((db.prepare("SELECT undo FROM question_answers WHERE question = ?").get(question) as { undo: string }).undo) as QuestionUndo;
       }
       if (undo.taken && undo.factId !== undefined) {
         const fact = db.prepare("SELECT confirmation_state FROM career_nodes WHERE id = ? AND invalidated_at IS NULL").get(undo.factId) as { confirmation_state: string } | undefined;
-        if (!fact || fact.confirmation_state === "owner_confirmed") throw new CardQuestionError("decided", LATER_RESTS_ON_LINE);
+        if (!fact || fact.confirmation_state === "owner_confirmed") throw new CardQuestionError("decided", fact ? YES_SINCE : LATER_RESTS_ON_LINE);
       }
 
       // Refuse if a later yes touched the modified fact node, or if the node was later invalidated.
@@ -2269,6 +2288,8 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           didRename = true;
         }
         const aliases = curAliases.slice(0, undo.aliasCountBefore);
+        const names = new Set([restoredName, ...aliases].map((name) => careerNodeKey("employer", name)));
+        if (yesSince(db, row, (key) => names.has(key))) throw new CardQuestionError("decided", YES_SINCE);
         const nextAttr = { ...attr };
         if (aliases.length) nextAttr.aliases = aliases;
         else delete nextAttr.aliases;

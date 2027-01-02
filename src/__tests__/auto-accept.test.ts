@@ -657,7 +657,7 @@ describe("switch defaults, legacy values, and first-time notice (rt-28b)", () =>
     both({ name: "Kiln Porter" }, "b");
     const first = await run();
     expect(first.taken).toBe(2);
-    expect(read((db) => autoLog(db, OPEN).notice)).toEqual({ pass: first.pass, taken: 2 });
+    expect(read((db) => autoLog(db, OPEN).notice)).toEqual({ pass: first.pass, taken: 2, answered: 0 });
 
     // Answering clears it permanently, even after a later pass takes more lines.
     expect(answerAutoNotice(home, first.pass, OPEN)).toEqual({ ok: true, pass: first.pass });

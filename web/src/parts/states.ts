@@ -201,10 +201,16 @@ export const tieWords = (canAnswer: boolean, kind: keyof typeof TIE_SAYS = "proj
 /** The same for a number of them, after the number. */
 export const waitCount = (n: number, canAnswer: boolean): string => (!canAnswer ? "without your yes so far" : n === 1 ? "waits for you" : "wait for you");
 
+/** Why a pass took something in, after "taken in automatically". It is never the owner's yes. */
+const PAPERS_SAY_SO = "because your papers say so", YOUR_ANSWER = "with your answer";
+export const takenInWhy = (withAnswer: boolean): string => (withAnswer ? YOUR_ANSWER : PAPERS_SAY_SO);
+/** The same of `n` lines, `answered` of them with an answer. */
+const takenInWhyOf = (n: number, answered: number): string => (answered <= 0 ? PAPERS_SAY_SO : answered >= n ? YOUR_ANSWER : `${PAPERS_SAY_SO}, some ${YOUR_ANSWER}`);
+
 /** The key: one line for each shape, not for each state. */
 export const keyWords = (shape: MarkShape, canAnswer: boolean): string =>
   ({
-    half: "Taken in automatically. You have not said yes yet.",
+    half: `Taken in automatically, ${PAPERS_SAY_SO} or ${YOUR_ANSWER}. You have not said yes yet.`,
     ask: canAnswer ? "Waits for you: your yes, or a choice between sources." : "Not yet: you have not said yes, or your sources differ.",
     cross: "Says no: a source, or you.",
     held: "Held: kept out until you decide.",
@@ -549,7 +555,7 @@ export const AUTO_SWITCH_WORDS = {
 export const AUTO_NOTICE_WORDS = {
   lead: (n: number): string =>
     `${n.toLocaleString("en")} ${n === 1 ? "line was" : "lines were"} taken in automatically`,
-  rest: ". None of it counts as your yes.",
+  rest: (n: number, answered: number): string => `, ${takenInWhyOf(n, answered)}. None of it counts as your yes.`,
   look: "Look",
   undoAll: "Undo all",
   turnOff: "Turn off",

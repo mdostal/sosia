@@ -7,13 +7,13 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { rateAuto, runAuto, setAuto, takeAgain, takeBackRating, undoAuto, type AutoLevel } from "../auto-accept.ts";
+import { autoNotice, rateAuto, runAuto, setAuto, takeAgain, takeBackRating, undoAuto, type AutoLevel } from "../auto-accept.ts";
 import { answerQuestion, openQuestions, takeBackAnswer, type AskedQuestion } from "../card-questions.ts";
 import { forget } from "../forget.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { opened } from "../opened.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { addDocument, sayYesToFact, suggest, type Change, write } from "../record.ts";
+import { accept, addDocument, sayNoToFact, sayYesToFact, suggest, type Change, write } from "../record.ts";
 
 let root: string, home: string, clock: number, n: number;
 beforeEach(() => {
@@ -429,5 +429,271 @@ describe("papers with different ends and no answer", () => {
     const [theirs, other] = ask().choices.reverse();
     expect([theirs!.label, theirs!.sources.length, theirs!.unsaid]).toEqual(["2015–2018", 4, undefined]);
     expect([other!.label, other!.sources.length, other!.unsaid]).toEqual(["2014–2019", 1, undefined]);
+  });
+});
+
+/** Every thing on file by what it says, where it belongs and which papers stand under it; and what is asked about it. */
+const holds = () => ({
+  facts: rows("SELECT id, kind, name, valid_from, valid_to FROM career_nodes WHERE invalidated_at IS NULL").map((one) => [
+    `${one.kind} ${one.name} ${one.valid_from ?? "?"}-${one.valid_to ?? "?"}`,
+    rows("SELECT e.relation, t.name, t.valid_from FROM career_edges e JOIN career_nodes t ON t.id = e.to_id WHERE e.from_id = ? AND e.invalidated_at IS NULL", one.id).map((tie) => `${tie.relation} ${tie.name} ${tie.valid_from ?? "?"}`).sort(),
+    rows("SELECT passage FROM career_evidence WHERE target = ? ORDER BY passage", `node:${one.id}`).map((piece) => piece.passage),
+  ]).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
+  waits: rows("SELECT passage, sources FROM suggestions WHERE state = 'waiting'").flatMap((one) => { const told = JSON.parse(one.sources ?? "[]") as Array<{ passage: string }>; return told.length ? told.map((each) => each.passage) : [one.passage as string]; }).sort(),
+  asked: list().questions.map((q) => [q.kind, q.ends, q.choices.map((c) => [c.label, c.sources.length])].map((one) => JSON.stringify(one)).join(" ")).sort(),
+});
+const project = (name: string, employer: string): Change => ({ do: "fact", kind: "project", name, employer, from: "2011", to: "2012" } as Change);
+/** Two papers of a skill used in a job. */
+const skill = (name: string, to: string, employer: string): void => {
+  for (let i = 0; i < 2; i++) {
+    const passage = `Paper ${++n}: ${name} as ${to} at ${employer}.`, { link } = addDocument(home, { name: `paper-${n}.txt`, text: passage }, tick());
+    expect(["added", "seen"], passage).toContain(suggest(home, { source: link, change: { do: "tie", kind: "skill", name, to: { kind: "role", name: to, employer } } as Change, passage }, tick()));
+  }
+};
+const safety = (name: string): Change => ({ do: "fact", kind: "certification", name, issuer: "Port School" });
+/** What can come after the answer, by the kind of question. Each is two papers, of one thing. */
+const LATER: Record<string, Record<string, () => unknown>> = {
+  dates: {
+    "the same job again": () => two(printer("2013")),
+    "the job without an end": () => two(role("Lead printer", "Ash Press", "2009")),
+    "the job again after the year they gave": () => two(printer("2018", "2016")),
+    "another job in those years": () => two(role("Bookbinder", "Ash Press", "2013", "2016")),
+    "another title for those years": () => two(role("Printer", "Ash Press", "2009", "2013")),
+    "a project there": () => two(project("Folding machine", "Ash Press")),
+    "a skill used in it": () => skill("Letterpress", "Lead printer", "Ash Press"),
+  },
+  one_or_two: {
+    "one of the titles again": () => two(role("Software engineer", "Twin Forge", "2010", "2012")),
+    "the other title again": () => two(role("Mechanical engineer", "Twin Forge", "2010", "2012")),
+    "a third title": () => two(role("Process engineer", "Twin Forge", "2010", "2012")),
+    "one of the titles, later": () => two(role("Software engineer", "Twin Forge", "2014", "2016")),
+    "a project there": () => two(project("Anvil", "Twin Forge")),
+    "a skill used in one": () => skill("Welding", "Software engineer", "Twin Forge"),
+    "a skill used in the other": () => skill("Welding", "Mechanical engineer", "Twin Forge"),
+  },
+  employer_spelling: {
+    "another job, one spelling": () => two(role("Bosun", "Gullwing Ferries", "2016", "2017")),
+    "another job, the other spelling": () => two(role("Mate", "Gullwing Ferry Co", "2016", "2017")),
+    "the same job, the other spelling": () => two(role("Deckhand", "Gullwing Ferry Co", "2010", "2012")),
+    "a project, one spelling": () => two(project("Night boat", "Gullwing Ferries")),
+    "the firm alone, one spelling": () => two({ do: "fact", kind: "employer", name: "Gullwing Ferries" }),
+    "the firm alone, the other": () => two({ do: "fact", kind: "employer", name: "Gullwing Ferry Co" }),
+    "a skill used there": () => skill("Knots", "Deckhand", "Gullwing Ferries"),
+    "a job with a skill, one spelling": () => { two(role("Bosun", "Gullwing Ferries", "2016", "2017")); skill("Knots", "Bosun", "Gullwing Ferries"); },
+    "a third spelling": () => two(role("Bosun", "Gullwing Ferry Ltd", "2016", "2017")),
+  },
+  version: {
+    "one version again": () => two(safety("Harbour safety 4")),
+    "the other version again": () => two(safety("Harbour safety 5")),
+    "a third version": () => two(safety("Harbour safety 6")),
+  },
+  source_no: {
+    "the job again": () => two(printer("2012")),
+    "another job there": () => two(role("Bookbinder", "Ash Press", "2014", "2016")),
+    "a skill used in it": () => skill("Letterpress", "Lead printer", "Ash Press"),
+  },
+};
+const ON_FILE: Record<string, { first: () => void; then: () => void; kind: string }> = {
+  "the job on file": { first: () => two(printer("2012")), then: () => two(printer("2014")), kind: "dates" },
+  "one title on file": { first: () => { two(role("Software engineer", "Twin Forge", "2010", "2012")); two(role("Software engineer", "Twin Forge", "2010", "2013")); }, then: () => two(role("Mechanical engineer", "Twin Forge", "2010", "2012")), kind: "one_or_two" },
+  "one spelling on file": { first: () => two(role("Deckhand", "Gullwing Ferries", "2010", "2012")), then: () => two(role("Cook", "Gullwing Ferry Co", "2013", "2015")), kind: "employer_spelling" },
+  "the other spelling on file": { first: () => two(role("Cook", "Gullwing Ferry Co", "2013", "2015")), then: () => two(role("Deckhand", "Gullwing Ferries", "2010", "2012")), kind: "employer_spelling" },
+  "the job that is denied on file": { first: () => two(printer("2012")), then: () => { paper({ do: "evidence", kind: "role", name: "Lead printer", stance: "denies" } as Change); two(printer("2012-03")); }, kind: "source_no" },
+  "one version on file": { first: () => two(safety("Harbour safety 4")), then: () => two(safety("Harbour safety 5")), kind: "version" },
+};
+const WALK: Array<[name: string, make: () => Promise<void>, kind: string, say: Said]> = [
+  ...Object.entries(CASES).map(([name, one]) => [name, async () => one.make(), one.kind, one.say] as [string, () => Promise<void>, string, Said]),
+  ...Object.entries(ON_FILE).flatMap(([name, one]) =>
+    Object.entries(CASES).filter(([, other]) => other.kind === one.kind && !("dates" in other.say && other.say.dates.from) && !name.startsWith("start")).filter(([other]) => !other.startsWith("start")).map(([other, { say }]) => [`${other}, with ${name}`, async () => { one.first(); await run(); one.then(); }, one.kind, say] as [string, () => Promise<void>, string, Said])),
+];
+
+describe("what came in because of an answer goes out with it, later lines too", () => {
+  for (const [name, make, kind, say] of WALK) for (const [then, later] of Object.entries(LATER[kind]!)) {
+    // What they say no to is refused as it comes, by that no and not by a pass.
+    if ("choice" in say && say.choice === "goes" && then !== "another job there") continue;
+    it(`${name}; then ${then}: taken back, a pass leaves what it leaves where nothing was answered`, async () => {
+      const way = async (answered: boolean) => {
+        await make();
+        const takeBack = answered ? answer(ask(kind), say) : null;
+        await run();
+        later();
+        await run();
+        takeBack?.();
+        await run();
+        return holds();
+      };
+      const theirs = await way(true);
+      home = path.join(root, "other"), n = 0;
+      createTwin(twinDbPath(home), "own").close();
+      expect(theirs).toEqual(await way(false));
+    });
+  }
+});
+
+describe("a later job that went to the firm the owner said is the same", () => {
+  const bosun = (): unknown => two(role("Bosun", "Gullwing Ferries", "2016", "2017"));
+  const at = (job: string): unknown => rows("SELECT t.name FROM career_edges e JOIN career_nodes f ON f.id = e.from_id JOIN career_nodes t ON t.id = e.to_id WHERE f.name = ? AND e.relation = 'role_at' AND e.invalidated_at IS NULL", job)[0]?.name;
+  /** Firms first, one of them on file already, or none; then the answer, a pass, the later job, and another pass. */
+  const ways: Record<string, () => Promise<void>> = {
+    "no firm on file": async () => firms(),
+    "the one on file": async () => { two(role("Deckhand", "Gullwing Ferries", "2010", "2012")); await run(); two(role("Cook", "Gullwing Ferry Co", "2013", "2015")); },
+    "the other on file": async () => { two(role("Cook", "Gullwing Ferry Co", "2013", "2015")); await run(); two(role("Deckhand", "Gullwing Ferries", "2010", "2012")); },
+  };
+  for (const [name, start] of Object.entries(ways)) for (const firm of ["Gullwing Ferries", "Gullwing Ferry Co"]) {
+    it(`${name}, ${firm} picked: taken back and "different firms" said, each job is at the firm its papers name`, async () => {
+      await start();
+      const takeBack = answer(ask(), { pick: firm });
+      await run();
+      bosun();
+      await run();
+      expect([at("Bosun"), at("Cook"), at("Deckhand")]).toEqual([firm, firm, firm]);
+      takeBack();
+      expect(at("Bosun")).toBeUndefined();
+      answer(ask(), { choice: "other" });
+      await run();
+      expect([at("Bosun"), at("Cook"), at("Deckhand")]).toEqual(["Gullwing Ferries", "Gullwing Ferry Co", "Gullwing Ferries"]);
+      expect(list().total).toBe(0);
+    });
+  }
+
+  for (const [name, start] of Object.entries(ways)) it(`${name}: an answer about the later job goes back to its line with it`, async () => {
+    await start();
+    const takeBack = answer(ask(), { pick: "Gullwing Ferry Co" });
+    await run();
+    bosun();
+    two(role("Bosun", "Gullwing Ferries", "2016", "2019"));
+    answer(ask("dates"), { dates: { to: "2018" } });
+    await run();
+    expect(facts()).toContain("role Bosun 2016-2018");
+    takeBack();
+    expect(at("Bosun")).toBeUndefined();
+    answer(ask("employer_spelling"), { choice: "other" });
+    await run();
+    expect(facts()).toContain("role Bosun 2016-2018");
+    expect([at("Bosun"), list().total]).toEqual(["Gullwing Ferries", 0]);
+  });
+
+  const own: Record<string, { do: () => unknown; says: RegExp }> = {
+    "a yes": { do: () => sayYesToFact(home, idOf("Bosun"), tick()), says: /^You said yes to something that came in with this answer/ },
+    "a yes before a pass": { do: () => undefined, says: /^You said yes to something that came in with this answer/ },
+    "a no": { do: () => sayNoToFact(home, idOf("Bosun"), tick()), says: /^You said no to something that came in with this answer/ },
+    "a correction": { do: () => { two(role("Bosun", "Gullwing Ferries", "2016", "2019")); answer(ask("dates"), { pick: "2019" }); }, says: /^You changed something that came in with this answer/ },
+    "a line judged right": { do: () => rateAuto(home, { id: rows("SELECT id FROM auto_accepts WHERE target = ?", `node:${idOf("Bosun")}`)[0]!.id, rating: "right" }, { ...tick(), ...OPEN }), says: /^You said yes to something/ },
+  };
+  it("their own yes stands where the firm on file has the name of the paper again", async () => {
+    await ways["the one on file"]!();
+    const takeBack = answer(ask(), { pick: "Gullwing Ferry Co" });
+    await run();
+    bosun();
+    accept(home, rows("SELECT id FROM suggestions WHERE state = 'waiting'").map((one) => one.id), tick());
+    expect(at("Bosun")).toBe("Gullwing Ferry Co");
+    takeBack();
+    expect([at("Bosun"), at("Cook"), at("Deckhand")]).toEqual(["Gullwing Ferries", undefined, "Gullwing Ferries"]);
+  });
+
+  for (const [name, start] of Object.entries(ways)) for (const [what, one] of Object.entries(own)) if (name !== "the one on file" || what !== "a yes before a pass") it(`${name}: ${what} of the owner's in between keeps the answer, says why, and changes nothing`, async () => {
+    await start();
+    const takeBack = answer(ask(), { pick: "Gullwing Ferry Co" });
+    await run();
+    bosun();
+    if (what === "a yes before a pass") accept(home, rows("SELECT id FROM suggestions WHERE state = 'waiting'").map((one) => one.id), tick());
+    else await run();
+    await one.do();
+    const before = stands();
+    expect(takeBack).toThrow(expect.objectContaining({ code: "decided", message: expect.stringMatching(one.says) }));
+    expect(stands()).toEqual(before);
+  });
+
+  it("a later job whose paper is held goes back too, and nothing tells of it", async () => {
+    firms();
+    const takeBack = answer(ask(), { pick: "Gullwing Ferry Co" });
+    await run();
+    const late = two(role("Bosun", "Gullwing Ferries", "2016", "2017"));
+    await run();
+    for (const one of late) holdPaper(home, one.doc);
+    takeBack();
+    expect(JSON.stringify(list())).not.toMatch(/Bosun|2016|2017/);
+    for (const one of late) releasePaper(home, one.doc);
+    answer(ask(), { choice: "other" });
+    await run();
+    expect(at("Bosun")).toBe("Gullwing Ferries");
+  });
+});
+
+it("later papers of the skill at the stay they picked go back with the answer", async () => {
+  two(role("Cook", "Kiln House", "2001", "2003"));
+  two(role("Cook", "Kiln House", "2010", "2012"));
+  await run();
+  skill("Raku firing", "Cook", "Kiln House");
+  const q = ask("which_stay"), before = facts(), takeBack = answer(q, { choice: q.choices.find((one) => one.label.includes("2010"))!.choice });
+  await run();
+  skill("Raku firing", "Cook", "Kiln House");
+  await run();
+  takeBack();
+  expect(facts()).toEqual(before);
+  expect(rows("SELECT id FROM career_edges WHERE relation = 'uses_skill'")).toEqual([]);
+  await run();
+  expect(ask("which_stay").choices.map((c) => c.label)).toEqual(q.choices.map((c) => c.label));
+});
+
+describe("\"I don't know\" about dates, given by an earlier version, which did not keep what ends it was about", () => {
+  for (const [name, make, kind] of [["an end", ends, "dates"], ["start and end", both, "dates"]] as const) for (const more of ["nothing more", "the same papers' years again", "a pass undone and run again"]) {
+    it(`${name}, then ${more}: it is not asked again after a pass, and each undo is exact`, async () => {
+      make();
+      const before = stands(), takeBack = answer(ask(kind), { choice: "unknown" });
+      write(home, (db) => db.exec("UPDATE question_answers SET undo = json_remove(undo, '$.asked')"));
+      const answered = stands();
+      await run();
+      expect(list()).toEqual({ total: 0, questions: [] });
+      if (more.startsWith("the same")) {
+        two(name === "an end" ? printer("2014") : printer("2014", "2010"));
+        expect(list().total).toBe(0);
+        await run();
+        expect(list().total).toBe(0);
+        return;
+      }
+      await undoPass();
+      expect(stands()).toEqual(answered);
+      if (more.startsWith("a pass")) {
+        write(home, (db) => db.exec("DELETE FROM undone"));
+        await run();
+        expect(list().total).toBe(0);
+        await undoPass();
+      }
+      takeBack();
+      expect(stands()).toEqual(before);
+    });
+  }
+  it("a year nobody had said before still asks", async () => {
+    ends();
+    answer(ask(), { choice: "unknown" });
+    write(home, (db) => db.exec("UPDATE question_answers SET undo = json_remove(undo, '$.asked')"));
+    await run();
+    paper(printer("2016"));
+    expect(ask().choices.map((c) => c.label)).toContain("2016");
+  });
+});
+
+describe("why something was taken in", () => {
+  const notice = () => read((db) => autoNotice(db, OPEN));
+  for (const [name, one] of Object.entries(CASES).filter(([, one]) => !one.waits && one.page)) it(`${name}: Home and the page say whether it was with their answer`, async () => {
+    one.make();
+    answer(ask(one.kind), one.say);
+    await run();
+    const theirs = name !== "an end, not known";
+    expect(notice()!.answered > 0).toBe(theirs);
+    expect(page(one.page!).head.withAnswer).toBe(theirs ? true : undefined);
+  });
+  it("one firm: a job whose papers write the firm another way is there with their answer, the other one is not", async () => {
+    firms();
+    answer(ask(), { pick: "Gullwing Ferry Co" });
+    await run();
+    expect([page("Deckhand").head.withAnswer, page("Cook").head.withAnswer, page("Gullwing Ferry Co").head.withAnswer]).toEqual([true, undefined, true]);
+    expect(notice()).toMatchObject({ answered: 1 });
+  });
+  it("nobody answered: the papers alone, also with an end open", async () => {
+    ends();
+    await run();
+    expect([notice()!.answered, page("Lead printer").head.withAnswer]).toEqual([0, undefined]);
   });
 });

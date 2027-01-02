@@ -509,7 +509,7 @@ function forgetAnswers(db: DatabaseSync, p: Plan, out: ReadonlySet<string>): voi
   const pickOnly = (answer: string | null, raw: string | null): string | null => {
     const typed = ownIn(answer, raw);
     // The facts a pass made with it, and the ends it was about.
-    const { kind, taken, asked } = JSON.parse(raw ?? "{}") as { kind?: string; taken?: number[]; asked?: string[] }, with_ = { ...(taken ? { taken } : {}), ...(asked ? { asked } : {}) };
+    const { kind, taken, asked, covers } = JSON.parse(raw ?? "{}") as { kind?: string; taken?: number[]; asked?: string[]; covers?: string[] }, with_ = { ...(taken ? { taken } : {}), ...(asked ? { asked } : {}), ...(covers ? { covers } : {}) };
     if (typed) return JSON.stringify({ kind: "dates", ends: typed.ends, picked: typed.picked, own: true, ...(typed.also ? { also: typed.also } : {}), ...with_ });
     const said = saidIn(raw);
     if (!said) return taken || asked ? JSON.stringify({ kind, ...with_ }) : null;

@@ -255,6 +255,18 @@ describe("Question block (Brief F)", () => {
     expect(container.querySelectorAll(".qb-side-count")[1]!.textContent).toMatch(/says? so$/);
   });
 
+  it("says why an answer cannot be taken back, as the server says it", async () => {
+    const why = "You said yes to something that came in with this answer. Take that yes back first.";
+    fakeServer({
+      "/api/career-cards/answer-question": (_url, init) =>
+        JSON.parse(String(init.body)).takeBack ? { status: 409, body: { error: { code: "decided", message: why } } } : { body: { print: "a".repeat(32), state: "answered" } },
+    });
+    render(<Question question={makeQuestion("dates")} />);
+    await userEvent.click(screen.getByRole("button", { name: "Choose 2009" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(why);
+  });
+
   it("names the year they gave before as their answer, and sends it again as they gave it", async () => {
     const { calls } = fakeServer({ "/api/career-cards/answer-question": () => ({ body: { print: "a".repeat(32), state: "answered" } }) });
     const q = makeQuestion("dates");
