@@ -103,7 +103,9 @@ test("three: in the right column on a wide window, after Try a question on a pho
   await expect(larkspur).toContainText("Start at Larkspur Maps");
   await expect(larkspur).toContainText("Larkspur Maps, started in 2018 as senior map maker");
   await expect(larkspur).toContainText("Larkspur Maps, senior map maker, 2019 to 2022");
-  await expect(larkspur.getByRole("button", { name: "Open the paper" })).toHaveCount(3);
+  // The reference letter names the job and no year: it does not count for 2018.
+  await expect(larkspur.getByText("1 source says so")).toHaveCount(2);
+  await expect(larkspur.getByRole("button", { name: "Open the paper" })).toHaveCount(2);
   await expect(question(page, "Lead printer")).toContainText("End of Lead printer at Corrigan & Vale Print");
   await expect(here.locator(".btn-yes, [aria-pressed=true], :checked")).toHaveCount(0);
   await expect(page.getByText("Harbour safety")).toHaveCount(0);
@@ -259,12 +261,103 @@ test("after a paper is held no receipt stands that could still say what it said"
   await expect(page.getByText("Saved: 2014")).toHaveCount(0);
 });
 
+/** Another window on the same twin, as on a second screen. */
+async function second(page: Page): Promise<Page> {
+  const other = await page.context().newPage();
+  await other.addInitScript((key) => sessionStorage.setItem("sosia-key", key), await page.evaluate(() => sessionStorage.getItem("sosia-key")!));
+  await other.goto(page.url());
+  await expect(question(other, "Larkspur Maps")).toBeVisible();
+  return other;
+}
+const told = (page: Page, path: string): Promise<unknown> =>
+  page.evaluate(async (at) => (await fetch(at, { headers: { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}` } })).json(), path);
+
+test("a year they type answers the question of a job that only waits, and says yes to nothing", async ({ page, serve }) => {
+  test.slow();
+  await openHome(page, await serve("questions"));
+  const before = await told(page, "/api/status");
+  const printer = question(page, "Lead printer");
+  await printer.getByRole("button", { name: "Something else" }).click();
+  await printer.getByRole("textbox").fill("2007");
+  await page.keyboard.press("Enter");
+  await expect(printer.getByRole("alert")).toHaveText("The end would be before the start.");
+  await expect(printer.getByRole("textbox")).toBeFocused();
+  await everySize(page, "home-typed-wrong");
+  await printer.getByRole("textbox").fill("2013");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Saved: 2013 as the end")).toBeFocused();
+  expect(await told(page, "/api/status"), "no fact and no yes more").toEqual(before);
+  await everySize(page, "home-typed");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(question(page, "Lead printer").getByRole("heading")).toBeFocused();
+  expect(await told(page, "/api/status")).toEqual(before);
+});
+
+test("the same firm: the button says so, and both names stay with their papers", async ({ page, serve }) => {
+  test.slow();
+  await openHome(page, await serve("questions"));
+  await question(page, "Larkspur Maps").getByRole("button", { name: "Later" }).click();
+  const firm = block(page).locator("section.qb", { hasText: "the same firm" });
+  for (const name of ["Gullwing Ferries", "Gullwing Ferry Co"]) {
+    await expect(firm.getByText(name, { exact: true }).first()).toBeVisible();
+    await expect(firm.getByRole("button", { name: `They are the same: “${name}”` })).toBeVisible();
+  }
+  await expect(firm.getByText("1 source says so")).toHaveCount(2);
+  await everySize(page, "home-same-firm");
+  await firm.getByRole("button", { name: "They are the same: “Gullwing Ferries”" }).click();
+  await expect(page.getByText("Saved: they are the same, “Gullwing Ferries”")).toBeFocused();
+});
+
+test("two windows: an answer that comes too late is said once and names its question; a hold over there takes the receipt here", async ({ page, serve }) => {
+  test.slow();
+  await openHome(page, await serve("questions"));
+  const other = await second(page);
+  await question(other, "Larkspur Maps").getByRole("button", { name: "Choose 2018" }).click();
+  await expect(other.getByText("Saved: 2018")).toBeFocused();
+  // This window has not read again: it still asks.
+  await page.evaluate(() => window.addEventListener("focus", (event) => event.stopImmediatePropagation(), { capture: true }));
+  await question(page, "Larkspur Maps").getByRole("button", { name: "Choose 2019" }).click();
+  const late = page.getByText("Your answer about Larkspur Maps was not saved: something about it changed meanwhile.");
+  await expect(late).toBeFocused();
+  await expect(question(page, "Larkspur Maps")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await everySize(page, "home-too-late");
+
+  await question(page, "Lead printer").getByRole("button", { name: "Open the paper" }).first().click();
+  await page.locator(".source").getByRole("button", { name: /^Hold this paper/ }).click();
+  await expect(question(page, "Lead printer")).toHaveCount(0);
+  await expect(other.getByText("Saved: 2018")).toBeVisible();
+  await page.goto(page.url().replace(/#.*/, "#/waiting"));
+  const key = await page.evaluate(() => sessionStorage.getItem("sosia-key")!);
+  const origin = new URL(page.url()).origin;
+  const papers = (await (await page.request.get(`${origin}/api/career-cards/questions`, { headers: { authorization: `Bearer ${key}` } })).json()) as { said: string[] };
+  expect(papers.said, "the answer of the other window may still be shown").toHaveLength(1);
+  await other.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(other.getByText("Saved: 2018")).toBeVisible();
+  await expect(question(other, "Lead printer")).toHaveCount(0);
+});
+
+test("a paper held in another window takes the receipt of its question with it", async ({ page, serve }) => {
+  await openHome(page, await serve("questions"));
+  const other = await second(page);
+  await question(other, "Larkspur Maps").getByRole("button", { name: "Open the paper" }).last().click();
+  await expect(other.locator(".source")).toBeVisible();
+  await page.bringToFront();
+  await question(page, "Larkspur Maps").getByRole("button", { name: "Choose 2019" }).click();
+  await expect(page.getByText("Saved: 2019")).toBeVisible();
+  await other.locator(".source").getByRole("button", { name: /^Hold this paper/ }).click();
+  await expect(other.locator(".source").getByRole("button", { name: /^Let it go/ })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Saved: 2019")).toHaveCount(0);
+  await expect(block(page)).not.toContainText("Larkspur Maps");
+});
+
 test("a copy of GigRadar shows the questions and takes no answer", async ({ page, serve }) => {
   test.slow();
   const served = await serve("questions-copy");
   await openHome(page, served);
   await expect(block(page).getByRole("heading", { level: 3 })).toHaveCount(3);
-  await expect(block(page).getByRole("button", { name: /Choose|Different|know|Later|else/ })).toHaveCount(0);
+  await expect(block(page).getByRole("button", { name: /Choose|same|Different|know|Later|else/ })).toHaveCount(0);
   await expect(page.getByText("This twin is a copy.", { exact: false })).toBeVisible();
   await everySize(page, "home-copy");
   const article = await openPage(page, served, "Larkspur Maps");
@@ -277,11 +370,11 @@ test("keys alone: reading order, Escape closes one layer, Enter answers and undo
   const larkspur = question(page, "Larkspur Maps");
   await page.getByRole("link", { name: /What am I best at/ }).focus();
   const said: string[] = [];
-  for (let i = 0; i < 9; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     await page.keyboard.press("Tab");
     said.push(await page.evaluate(() => document.activeElement!.textContent!.trim()));
   }
-  expect(said).toEqual(["Larkspur Maps", "Open the paper", "Open the paper", "Choose 2018", "Open the paper", "Choose 2019", "Something else", "I don't know", "Later"]);
+  expect(said).toEqual(["Larkspur Maps", "Open the paper", "Choose 2018", "Open the paper", "Choose 2019", "Something else", "I don't know", "Later"]);
   // A paper opens over it and gives the focus back.
   await larkspur.getByRole("button", { name: "Open the paper" }).first().focus();
   await page.keyboard.press("Enter");
@@ -297,7 +390,7 @@ test("keys alone: reading order, Escape closes one layer, Enter answers and undo
   await page.keyboard.press("Enter");
   await page.keyboard.type("2017-04");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Saved: 2017-04")).toBeFocused();
+  await expect(page.getByText("Saved: 2017-04 as the start")).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();

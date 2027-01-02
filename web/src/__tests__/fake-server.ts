@@ -11,7 +11,7 @@ export function fakeServer(routes: Routes) {
     const url = new URL(String(input), "http://127.0.0.1:4000/");
     calls.push({ url, init });
     // Home and nothing else reads it, and most tests ask nothing.
-    const route = routes[url.pathname] ?? (url.pathname === "/api/career-cards/questions" ? { body: { total: 0, questions: [] } } : undefined);
+    const route = routes[url.pathname] ?? (url.pathname === "/api/career-cards/questions" ? { body: { total: 0, questions: [], said: [] } } : undefined);
     const reply = typeof route === "function" ? route(url, init) : (route ?? { status: 404, body: { error: { code: "not_found", message: "Nothing is here." } } });
     if (reply.raw !== undefined) return new Response(reply.raw, { status: reply.status ?? 200, headers: reply.headers ?? {} });
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { "Content-Type": "application/json" } });

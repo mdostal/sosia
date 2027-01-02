@@ -4,7 +4,7 @@
 // Never writes to the database, never invents screen prose, and never leaks held pieces.
 import type { DatabaseSync } from "node:sqlite";
 
-import { asksWithHeld, type Question } from "./card-questions.ts";
+import { answeredBetween, asksWithHeld, type Question } from "./card-questions.ts";
 import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
 import { talksNaming } from "./connections.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
@@ -86,6 +86,8 @@ export interface OpenedHead {
   presence: Presence;
   /** Its own sources that are held; of a certificate only whether any is (1 or 0). */
   heldSources: number;
+  /** The owner picked between what its sources say: they do not agree. */
+  differed?: true;
   /** Only of a certificate: what its row says of it (src/certificate-row.ts). */
   certificate?: {
     version: string | null;
@@ -446,6 +448,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       sources: row?.sources ?? 0,
       presence,
       heldSources: row?.held ?? 0,
+      ...(answeredBetween(db, root.id) ? { differed: true as const } : {}),
       ...(row?.certificateSeen
         ? {
             certificate: {
@@ -1247,7 +1250,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   // While a paper of a question is held it is not asked, here as on Home.
   const withHeld = asksWithHeld(db, evHolds, holds);
-  const free = (from: ReadonlyMap<number, Question>): Map<number, Question> => new Map([...from].filter(([id, question]) => !withHeld(question, { fact: id, suggestions: [] })));
+  const free = (from: ReadonlyMap<number, Question>): Map<number, Question> => new Map([...from].filter(([, question]) => !withHeld(question)));
   const conflicts = free(asked);
 
   // ---- Assign source numbers in display order and materialize OpenedLines ----

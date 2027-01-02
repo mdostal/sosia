@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 
 import type { AnswerQuestionReply, OpenQuestionsReply, TakeBackQuestionReply } from "../../../web/src/api/card-questions.ts";
-import { answerQuestion, CardQuestionError, openQuestions, takeBackAnswer } from "../../card-questions.ts";
+import { answersShown, answerQuestion, CardQuestionError, openQuestions, takeBackAnswer } from "../../card-questions.ts";
 import { twinDbPath } from "../../home.ts";
 import { DecisionError } from "../../record.ts";
 import { AppError, badRequest, decisionError, fail, json, readJson, withTwin } from "../http.ts";
@@ -19,6 +19,15 @@ const AnswerBody = z
   })
   .strict();
 
+/** The dates the owner typed instead of a choice: `to: null` is "still there". */
+const OwnDatesBody = z
+  .object({
+    print: z.string().trim().min(1).max(128),
+    question: z.string().trim().min(1).max(128),
+    dates: z.object({ from: z.string().max(10).optional(), to: z.string().max(10).nullable().optional() }).strict(),
+  })
+  .strict();
+
 const TakeBackBody = z
   .object({
     print: z.string().trim().min(1).max(128),
@@ -27,11 +36,12 @@ const TakeBackBody = z
   })
   .strict();
 
-const RequestBody = z.union([AnswerBody, TakeBackBody]);
+const RequestBody = z.union([AnswerBody, OwnDatesBody, TakeBackBody]);
 
 /**
  * POST /api/career-cards/answer-question:
  * - `{ print, question, choice }` answers or marks "later"
+ * - `{ print, question, dates: { from?, to? } }` answers a question about dates with the owner's own, and says yes to nothing
  * - `{ print, question, takeBack: true }` takes back the answer and what it changed
  */
 export async function cardQuestionsRoute(req: IncomingMessage, res: ServerResponse, opts: { home: string }): Promise<void> {
@@ -69,6 +79,6 @@ export function openQuestionsRoute(req: IncomingMessage, res: ServerResponse, op
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
   const keys = [...searchParams.keys()], said = searchParams.get("limit") ?? "3";
   if (keys.length > 1 || keys.some((key) => key !== "limit") || !/^(?:[1-9]|10)$/.test(said)) throw badRequest();
-  const { value, importedAt } = withTwin(opts.home, (db): OpenQuestionsReply => openQuestions(db, { limit: Number(said) }));
+  const { value, importedAt } = withTwin(opts.home, (db): OpenQuestionsReply => ({ ...openQuestions(db, { limit: Number(said) }), said: answersShown(db) }));
   return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
 }

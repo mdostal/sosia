@@ -5,10 +5,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, send, type Question as QuestionData } from "../api.ts";
 import type { AnswerQuestionReply, TakeBackQuestionReply } from "../api/card-questions.ts";
-import { CARD_WORDS, parseCustomDateInput, QUESTION_LEAD, showAllSources, sourceSays, undoFailedWords, youChoseWords } from "./card-words.ts";
+import { CARD_WORDS, ownDates, parseCustomDateInput, pickedWords, pickWords, QUESTION_LEAD, showAllSources, sourceSays, undoFailedWords, youChoseWords } from "./card-words.ts";
 
 export type QuestionSavedPhase =
-  | { kind: "saved_factual"; choice: string; label: string; customTakeBack?: number[] }
+  | { kind: "saved_factual"; choice: string; label: string }
   | { kind: "saved_quiet"; choice: "unknown" | "later" };
 
 export interface QuestionReceiptProps {
@@ -21,22 +21,14 @@ export interface QuestionReceiptProps {
   autoFocus?: boolean;
   /** Focus the receipt on mount only if focus was dropped to body during a live card refresh. */
   autoFocusIfLost?: boolean;
-  onUndoCustom?: (takeBack: number[]) => Promise<void>;
   onUndone?: (question: QuestionData) => void;
   onSessionEnded?: () => void;
-}
-
-interface ReceiptUndoError {
-  remainingTakeBack?: number[];
-  undoneCount: number;
-  totalCount: number;
-  message: string;
 }
 
 /**
  * Receipt and Undo control for an answered question (both inline inside Question and persisted
  * on JobCard across live card refreshes). Keeps a dedicated undo-error state so Try again
- * strictly retries Undo (and only remaining takeBack IDs for custom answers), never Save.
+ * strictly retries Undo, never Save.
  */
 export function QuestionReceipt({
   question,
@@ -45,12 +37,11 @@ export function QuestionReceipt({
   readOnly = false,
   autoFocus = false,
   autoFocusIfLost = false,
-  onUndoCustom,
   onUndone,
   onSessionEnded,
 }: QuestionReceiptProps) {
   const [undoing, setUndoing] = useState(false);
-  const [undoError, setUndoError] = useState<ReceiptUndoError | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
   const receiptRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
@@ -61,76 +52,25 @@ export function QuestionReceipt({
     }
   }, [autoFocus, autoFocusIfLost]);
 
-  const isCustom = saved.kind === "saved_factual" && saved.choice === "custom";
-  const canUndo =
-    !readOnly &&
-    (!isCustom || Boolean(onUndoCustom) || Boolean(saved.kind === "saved_factual" && saved.customTakeBack?.length));
+  const canUndo = !readOnly;
 
   const runUndo = async () => {
-    if (readOnly || undoing || !canUndo) return;
+    if (undoing || !canUndo) return;
     setUndoing(true);
     try {
-      if (isCustom && saved.kind === "saved_factual") {
-        const ids = undoError?.remainingTakeBack ?? saved.customTakeBack ?? [];
-        const total = undoError?.totalCount ?? Math.max(ids.length, 1);
-        let undone = undoError?.undoneCount ?? 0;
-
-        if (onUndoCustom) {
-          try {
-            await onUndoCustom(ids);
-          } catch (error) {
-            if (error instanceof ApiError && error.code === "session_ended") {
-              onSessionEnded?.();
-              return;
-            }
-            setUndoError({
-              remainingTakeBack: ids,
-              undoneCount: undone,
-              totalCount: total,
-              message: undoFailedWords(undone, total, Math.max(ids.length, 1)),
-            });
-            return;
-          }
-        } else {
-          for (let i = 0; i < ids.length; i++) {
-            try {
-              await send("POST", "/api/suggestions/take-back", { id: ids[i]! });
-              undone += 1;
-            } catch (error) {
-              if (error instanceof ApiError && error.code === "session_ended") {
-                onSessionEnded?.();
-                return;
-              }
-              const remaining = ids.slice(i);
-              setUndoError({
-                remainingTakeBack: remaining,
-                undoneCount: undone,
-                totalCount: total,
-                message: undoFailedWords(undone, total, remaining.length),
-              });
-              return;
-            }
-          }
-        }
-      } else {
-        try {
-          await send<TakeBackQuestionReply>("POST", "/api/career-cards/answer-question", {
-            print: question.print,
-            question: question.question,
-            takeBack: true,
-          });
-        } catch (error) {
-          if (error instanceof ApiError && error.code === "session_ended") {
-            onSessionEnded?.();
-            return;
-          }
-          setUndoError({
-            undoneCount: 0,
-            totalCount: 1,
-            message: undoFailedWords(0, 1, 1),
-          });
+      try {
+        await send<TakeBackQuestionReply>("POST", "/api/career-cards/answer-question", {
+          print: question.print,
+          question: question.question,
+          takeBack: true,
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "session_ended") {
+          onSessionEnded?.();
           return;
         }
+        setUndoError(undoFailedWords(0, 1, 1));
+        return;
       }
 
       setUndoError(null);
@@ -164,7 +104,7 @@ export function QuestionReceipt({
         </div>
         {undoError && (
           <div className="qb-err" role="alert">
-            <p>{undoError.message}</p>
+            <p>{undoError}</p>
             <button type="button" className="btn mo-press" disabled={undoing} onClick={() => void runUndo()}>
               {CARD_WORDS.tryAgain}
             </button>
@@ -189,7 +129,7 @@ export function QuestionReceipt({
       </div>
       {undoError && (
         <div className="qb-err" role="alert">
-          <p>{undoError.message}</p>
+          <p>{undoError}</p>
           <button type="button" className="btn mo-press" disabled={undoing} onClick={() => void runUndo()}>
             {CARD_WORDS.tryAgain}
           </button>
@@ -208,12 +148,7 @@ export interface QuestionProps {
   initialSaved?: QuestionSavedPhase;
   onOpenSource?: (link: string, opener: HTMLElement) => void;
   onAnswered?: (reply: AnswerQuestionReply, choice: string, label: string) => void;
-  onCustomSaved?: (value: string, takeBack?: number[]) => void;
   onUndone?: (question: QuestionData) => void;
-  /** Optional custom value saver for "Something else" (e.g., typing another date or date range). */
-  onSomethingElse?: (value: string) => Promise<void | { takeBack?: number[] }>;
-  /** Optional custom Undo handler for "Something else" (defaults to POST /api/suggestions/take-back for returned takeBack IDs). */
-  onUndoCustom?: (takeBack: number[]) => Promise<void>;
   onSessionEnded?: () => void;
   /** The heading's level where it stands: a card's line has 4, Home 3. */
   level?: 3 | 4 | 5;
@@ -237,12 +172,12 @@ type QuestionPhase =
   | { kind: "open" }
   | { kind: "saving"; choice: string; label: string }
   | QuestionSavedPhase
-  | { kind: "error"; choice: string; label: string; message: string; isCustom?: boolean };
+  | { kind: "error"; answer: Answer; label: string; picked: string; message: string };
 
-function somethingElseLabel(kind: QuestionData["kind"]): string {
-  if (kind === "dates") return "Other dates (for example 2019, 2019-03, or 2019–2021)";
-  return "Your own answer";
-}
+/** One of the choices, or dates they typed. `label` is what the receipt says was taken. */
+type Answer = { choice: string } | { dates: { from?: string; to?: string | null } };
+/** The choice a receipt names when the owner typed the dates. */
+const OWN = "own";
 
 const QUOTES_FIRST = 3;
 
@@ -292,10 +227,7 @@ export function Question({
   initialSaved,
   onOpenSource,
   onAnswered,
-  onCustomSaved,
   onUndone,
-  onSomethingElse,
-  onUndoCustom,
   onSessionEnded,
   level = 4,
   heading = CARD_WORDS.whichOne,
@@ -342,92 +274,50 @@ export function Question({
     }
   }, [customOpen]);
 
-  const submitChoice = async (choice: string, label: string) => {
+  const submit = async (answer: Answer, label: string, picked = label) => {
     if (readOnly || phase.kind === "saving") return;
+    const choice = "choice" in answer ? answer.choice : OWN;
     setUndoneNote(false);
     setPhase({ kind: "saving", choice, label });
     onSaving?.();
     try {
-      const reply = await send<AnswerQuestionReply>("POST", "/api/career-cards/answer-question", {
-        print: question.print,
-        question: question.question,
-        choice,
-      });
-      if (choice === "unknown" || choice === "later") {
-        setPhase({ kind: "saved_quiet", choice });
-      } else {
-        setPhase({ kind: "saved_factual", choice, label });
-      }
+      const reply = await send<AnswerQuestionReply>("POST", "/api/career-cards/answer-question", { print: question.print, question: question.question, ...answer });
+      setCustomOpen(false);
+      setPhase(choice === "unknown" || choice === "later" ? { kind: "saved_quiet", choice } : { kind: "saved_factual", choice, label });
       onAnswered?.(reply, choice, label);
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") {
         onSessionEnded?.();
         return;
       }
-      const message =
-        error instanceof ApiError && (error.code === "changed" || error.code === "decided")
-          ? error.message
-          : CARD_WORDS.couldNotSave;
-      setPhase({ kind: "error", choice, label, message });
-      onNotSaved?.(message, changedMeanwhile(error));
-    }
-  };
-
-  const submitCustomValue = async (trimmed: string) => {
-    if (!onSomethingElse || readOnly || phase.kind === "saving") return;
-    setUndoneNote(false);
-    setPhase({ kind: "saving", choice: "custom", label: trimmed });
-    onSaving?.();
-    try {
-      const res = await onSomethingElse(trimmed);
-      const customTakeBack = res && typeof res === "object" && Array.isArray(res.takeBack) ? res.takeBack : undefined;
-      setCustomOpen(false);
-      setPhase({ kind: "saved_factual", choice: "custom", label: trimmed, ...(customTakeBack ? { customTakeBack } : {}) });
-      onCustomSaved?.(trimmed, customTakeBack);
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "session_ended") {
-        onSessionEnded?.();
-        return;
-      }
-      if (error instanceof ApiError && error.code === "bad_request") {
+      // What they typed does not fit: said at the field, where they can change it.
+      if (choice === OWN && error instanceof ApiError && error.code === "bad_request") {
         setPhase({ kind: "open" });
-        setCustomOpen(true);
         setCustomError(error.message);
         customInputRef.current?.focus();
         onNotSaved?.(error.message, false);
         return;
       }
-      const message =
-        error instanceof ApiError && (error.code === "changed" || error.code === "decided" || error.code === "conflict")
-          ? error.message
-          : CARD_WORDS.couldNotSave;
-      setPhase({
-        kind: "error",
-        choice: trimmed,
-        label: trimmed,
-        message,
-        isCustom: true,
-      });
-      onNotSaved?.(message, changedMeanwhile(error));
+      const stale = changedMeanwhile(error);
+      const message = stale ? (error as ApiError).message : CARD_WORDS.couldNotSave;
+      // The screen around it says once that this came too late, and reads it again: nothing here to try once more.
+      if (stale && onNotSaved) setPhase({ kind: "open" });
+      else setPhase({ kind: "error", answer, label, picked, message });
+      onNotSaved?.(message, stale);
     }
   };
 
-  const handleCustomSubmit = async (e: React.FormEvent) => {
+  const handleCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onSomethingElse) return;
-    const trimmed = customValue.trim();
-    if (!trimmed) {
-      setCustomError("Write your answer before saving.");
+    const trimmed = customValue.trim(), typed = parseCustomDateInput(trimmed);
+    const own = typed ? ownDates(question.ends, typed) : null;
+    const wrong = !trimmed ? "Write your answer before saving." : !own ? CARD_WORDS.datesLike : "missing" in own ? own.missing : null;
+    setCustomError(wrong);
+    if (wrong || !own || "missing" in own) {
       customInputRef.current?.focus();
       return;
     }
-    if (question.kind === "dates" && !parseCustomDateInput(trimmed)) {
-      setCustomError(CARD_WORDS.datesLike);
-      customInputRef.current?.focus();
-      return;
-    }
-    setCustomError(null);
-    await submitCustomValue(trimmed);
+    void submit({ dates: own.dates }, own.label, trimmed);
   };
 
   const closeCustom = () => {
@@ -437,8 +327,8 @@ export function Question({
   };
 
   const busy = phase.kind === "saving";
-  // Only render "Something else" when a real custom handler is wired for this question.
-  const showOther = !readOnly && Boolean(onSomethingElse);
+  // Only dates can be something else than what the sources say: they are two fixed fields, and nobody has to read them.
+  const showOther = !readOnly && question.kind === "dates";
 
   if (phase.kind === "saved_factual" || phase.kind === "saved_quiet") {
     return (
@@ -449,7 +339,6 @@ export function Question({
         readOnly={readOnly}
         autoFocus={!moved.current}
         autoFocusIfLost
-        onUndoCustom={onUndoCustom}
         onUndone={(q) => {
           moved.current = false;
           setPhase({ kind: "open" });
@@ -485,41 +374,28 @@ export function Question({
       {phase.kind === "error" && (
         <div className="qb-err" role="alert">
           <p>{phase.message}</p>
-          <p>{youChoseWords(phase.label)}</p>
-          {phase.choice && (
-            <button
-              type="button"
-              className="btn mo-press"
-              onClick={() => {
-                if (phase.isCustom && onSomethingElse) {
-                  void submitCustomValue(phase.choice);
-                } else {
-                  void submitChoice(phase.choice, phase.label);
-                }
-              }}
-            >
-              {CARD_WORDS.tryAgain}
-            </button>
-          )}
+          <p>{youChoseWords(phase.picked)}</p>
+          <button type="button" className="btn mo-press" onClick={() => void submit(phase.answer, phase.label, phase.picked)}>
+            {CARD_WORDS.tryAgain}
+          </button>
         </div>
       )}
 
       <div className="qb-sides">
         {question.choices.map((c) => {
-          const btnText = c.choice === "other" ? c.label : `Choose ${c.label}`;
           return (
             <div key={c.choice} className="qb-side">
               <p className="qb-side-label">{c.label}</p>
-              {c.sources.length > 0 && <p className="qb-side-count soft">{sourceSays(c.sources.length)}</p>}
+              {c.sources.length > 0 && <p className="qb-side-count soft">{c.unsaid ? CARD_WORDS.noneNamesTheYear : sourceSays(c.sources.length)}</p>}
               {c.sources.length > 0 && <Quotes sources={c.sources} numberOf={numberOf} onOpenSource={onOpenSource} />}
               {!readOnly && (
                 <button
                   type="button"
                   className="btn mo-press qb-pick"
                   disabled={busy}
-                  onClick={() => void submitChoice(c.choice, c.label)}
+                  onClick={() => void submit({ choice: c.choice }, pickedWords(question.kind, c.choice, c.label), c.label)}
                 >
-                  {btnText}
+                  {pickWords(question.kind, c.choice, c.label)}
                 </button>
               )}
             </div>
@@ -544,7 +420,7 @@ export function Question({
             type="button"
             className="lk mo-press"
             disabled={busy}
-            onClick={() => void submitChoice("unknown", CARD_WORDS.iDontKnow)}
+            onClick={() => void submit({ choice: "unknown" }, CARD_WORDS.iDontKnow)}
           >
             {CARD_WORDS.iDontKnow}
           </button>
@@ -552,7 +428,7 @@ export function Question({
             type="button"
             className="lk mo-press"
             disabled={busy}
-            onClick={() => void submitChoice("later", CARD_WORDS.later)}
+            onClick={() => void submit({ choice: "later" }, CARD_WORDS.later)}
           >
             {CARD_WORDS.later}
           </button>
@@ -562,7 +438,7 @@ export function Question({
       {showOther && customOpen && (
         <form
           className="qb-custom mo-appear"
-          onSubmit={(e) => void handleCustomSubmit(e)}
+          onSubmit={handleCustomSubmit}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
@@ -571,7 +447,7 @@ export function Question({
             }
           }}
         >
-          <label htmlFor={`${uid}-custom`}>{somethingElseLabel(question.kind)}</label>
+          <label htmlFor={`${uid}-custom`}>{CARD_WORDS.otherDates}</label>
           <div className="qb-custom-row">
             <input
               id={`${uid}-custom`}

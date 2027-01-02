@@ -30,7 +30,6 @@ import {
   untickedWaitingWords,
   yesButtonLabel,
 } from "./card-words.ts";
-import { saveOtherDates } from "./asked.ts";
 import { Page, type PageGroup, type PageLine, type PageSource } from "./Page.tsx";
 import { openHref } from "../route.ts";
 import { Question, QuestionReceipt, type QuestionSavedPhase } from "./Question.tsx";
@@ -703,33 +702,10 @@ export function JobCard({
     ]);
   };
 
-  const handleQuestionUndone = (q: QuestionData, customLineKey?: string) => {
+  const handleQuestionUndone = (q: QuestionData) => {
     setQuestionReceipts((prev) => prev.filter((r) => r.questionId !== q.question));
     setUndoneQuestionIds((prev) => new Set([...prev, q.question]));
-    if (customLineKey) {
-      setSavedKeys((prev) => {
-        if (!prev.has(customLineKey)) return prev;
-        const next = new Set(prev);
-        next.delete(customLineKey);
-        return next;
-      });
-    }
     onCardChanged?.(card, "question");
-  };
-
-  const handleQuestionSomethingElse = (line: CareerLine, openQ: QuestionData) => async (value: string): Promise<{ takeBack: number[] }> => {
-    const differ = { start: line.from.length > 1, end: line.to.length > 1 };
-    const ends = openQ.ends ?? (differ.start && differ.end ? "both" : differ.end ? "end" : "start");
-    const { takeBack } = await saveOtherDates({ print: line.key, ends }, value);
-    setSavedKeys((prev) => new Set([...prev, line.key]));
-    recordQuestionReceipt(line, openQ, {
-      kind: "saved_factual",
-      choice: "custom",
-      label: value,
-      ...(takeBack.length ? { customTakeBack: takeBack } : {}),
-    });
-    onCardChanged?.(card, "question");
-    return { takeBack };
   };
 
   // Saved receipt (and saved-receipt undo-error) replaces the card body.
@@ -836,7 +812,7 @@ export function JobCard({
             saved={r.saved}
             readOnly={mirror}
             autoFocusIfLost
-            onUndone={(q) => handleQuestionUndone(q, r.saved.kind === "saved_factual" && r.saved.choice === "custom" ? r.lineKey : undefined)}
+            onUndone={handleQuestionUndone}
             onSessionEnded={onSessionEnded}
           />
         </div>
@@ -1011,7 +987,7 @@ export function JobCard({
                 saved={r.saved}
                 readOnly={mirror}
                 autoFocusIfLost
-                onUndone={(q) => handleQuestionUndone(q, r.saved.kind === "saved_factual" && r.saved.choice === "custom" ? r.lineKey : undefined)}
+                onUndone={handleQuestionUndone}
                 onSessionEnded={onSessionEnded}
               />
             ))}
@@ -1032,7 +1008,6 @@ export function JobCard({
                 readOnly={mirror}
                 initialUndoneNote={undoneQuestionIds.has(openQ.question)}
                 onOpenSource={onOpenSource}
-                onSomethingElse={openQ.kind === "dates" ? handleQuestionSomethingElse(line, openQ) : undefined}
                 onAnswered={(_reply, choice, label) => {
                   recordQuestionReceipt(
                     line,
@@ -1043,7 +1018,7 @@ export function JobCard({
                   );
                   onCardChanged?.(card, "question");
                 }}
-                onUndone={(q) => handleQuestionUndone(q, line.key)}
+                onUndone={handleQuestionUndone}
                 onSessionEnded={onSessionEnded}
               />
             )}

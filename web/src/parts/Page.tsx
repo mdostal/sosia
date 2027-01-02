@@ -147,6 +147,8 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
+    /** The owner picked between what its sources say: they do not agree. */
+    differed?: true;
     /** Only of a certificate: what its row says of it (rt-104). */
     certificate?: {
       version: string | null;
@@ -1569,6 +1571,7 @@ export function Page({
         <PageQuestion
           key={opened.fact.link}
           link={opened.fact.link}
+          name={displayTitle}
           keep={askedKeep}
           conflict={topConflict}
           readAs={opened}

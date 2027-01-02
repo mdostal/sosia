@@ -6,49 +6,51 @@ import { ApiError, type Question as QuestionData } from "../api.ts";
 import type { AskedQuestion, OpenQuestionsReply, QuestionAbout } from "../api/card-questions.ts";
 import { getOpenQuestions } from "../api/open-questions.ts";
 import { openOnTimelineHref, waitingCardHref } from "../route.ts";
-import { askedOf, marked, readAgain, saveOtherDates, type Asked, type AskedKeep } from "./asked.ts";
-import { CARD_WORDS, questionAboutWords } from "./card-words.ts";
+import { askedOf, marked, readAgain, type Asked, type AskedKeep } from "./asked.ts";
+import { CARD_WORDS, questionAboutWords, tooLateWords } from "./card-words.ts";
 import { Question, type QuestionProps, type QuestionSavedPhase } from "./Question.tsx";
 
 type Is = (is: Asked["is"], more?: Pick<Asked, "message" | "saved">) => void;
 type Shared = Pick<QuestionProps, "level" | "heading" | "about" | "numberOf" | "lineName" | "readOnly" | "focusOnMount" | "onOpenSource" | "onSessionEnded">;
 
-/** One question; `onIs` says what became of it, and `onRead` that the server holds something else now. */
-function AskedOne({ item, onIs, onRead, ...shown }: { item: Asked; onIs: Is; onRead: () => void } & Shared) {
+/** One question; `name` is what it is about, `onIs` says what became of it, and `onRead` that the server holds something else now. */
+function AskedOne({ item, name, onIs, onRead, ...shown }: { item: Asked; name: string; onIs: Is; onRead: () => void } & Shared) {
   const note = useRef<HTMLParagraphElement>(null);
-  const gone = item.is === "gone";
+  const late = item.message !== undefined, gone = item.is === "gone";
   useEffect(() => {
-    if (gone && (!document.activeElement || document.activeElement === document.body)) note.current?.focus();
-  }, [gone]);
-  if (gone) {
-    return (
-      <p ref={note} tabIndex={-1} className="jc-quiet mo-appear" role="status">
-        {item.message}
-      </p>
-    );
-  }
+    if (late && (!document.activeElement || document.activeElement === document.body)) note.current?.focus();
+  }, [late, gone]);
   const done = (saved: QuestionSavedPhase) => {
     onIs("done", { saved });
     onRead();
   };
-  return (
+  const question = !gone && (
     <Question
       {...shown}
       question={item.q}
-      onSomethingElse={item.q.kind === "dates" ? (value) => saveOtherDates(item.q, value) : undefined}
       onSaving={() => onIs("saving")}
       initialSaved={item.is === "done" ? item.saved : undefined}
       onAnswered={(_reply, choice, label) => done(choice === "unknown" || choice === "later" ? { kind: "saved_quiet", choice } : { kind: "saved_factual", choice, label })}
-      onCustomSaved={(label, customTakeBack) => done({ kind: "saved_factual", choice: "custom", label, ...(customTakeBack ? { customTakeBack } : {}) })}
       onUndone={() => {
         onIs("back");
         onRead();
       }}
-      onNotSaved={(message, stale) => {
-        onIs(stale ? "stale" : "open", { message });
+      onNotSaved={(_message, stale) => {
+        onIs(stale ? "stale" : "open", stale ? { message: tooLateWords(name) } : {});
         if (stale) onRead();
       }}
     />
+  );
+  // One sentence, and the same one whether the question is still asked below it or is gone: it is read out once.
+  return (
+    <>
+      {late && (
+        <p ref={note} tabIndex={-1} className="jc-quiet mo-appear" role="status">
+          {item.message}
+        </p>
+      )}
+      {question}
+    </>
   );
 }
 
@@ -56,7 +58,7 @@ function AskedOne({ item, onIs, onRead, ...shown }: { item: Asked; onIs: Is; onR
  * The question under the head of an opened page. `conflict` is what the page asks as it was read; `readAs` is another
  * object after each read. An answered one keeps its receipt when the page no longer asks it.
  */
-export function PageQuestion({ link, keep, conflict, readAs, onChanged, ...shown }: { link: string; keep?: AskedKeep; conflict: QuestionData | undefined; readAs: unknown; onChanged?: () => void } & Shared) {
+export function PageQuestion({ link, name, keep, conflict, readAs, onChanged, ...shown }: { link: string; name: string; keep?: AskedKeep; conflict: QuestionData | undefined; readAs: unknown; onChanged?: () => void } & Shared) {
   const [items, setItems] = useState<Asked[]>(() => (keep?.get(link) ?? []).filter((item) => item.is === "done"));
   useEffect(() => void keep?.set(link, items), [items, keep, link]);
   const fresh = conflict ? [conflict] : [];
@@ -69,6 +71,22 @@ export function PageQuestion({ link, keep, conflict, readAs, onChanged, ...shown
     was.current = readAs;
     setItems((now) => readAgain(now, conflict ? [conflict] : [], true));
   }, [readAs, conflict]);
+  // A receipt goes when a paper of its question was held in another window, as on Home.
+  const receipts = items.some((item) => item.is === "done");
+  useEffect(() => {
+    if (!receipts) return;
+    let live = true;
+    const back = () =>
+      void getOpenQuestions(1).then(
+        ({ said }) => live && setItems((now) => now.filter((item) => item.is !== "done" || said.includes(item.q.question))),
+        () => {},
+      );
+    window.addEventListener("focus", back);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", back);
+    };
+  }, [receipts]);
   // What was touched here comes first; what the page asks beside it stands below.
   const all: Asked[] = [...items, ...askedOf(fresh.filter((q) => !items.some((item) => item.q.question === q.question)))];
   if (all.length === 0) return null;
@@ -80,6 +98,7 @@ export function PageQuestion({ link, keep, conflict, readAs, onChanged, ...shown
           {...shown}
           {...around.current.get(item.q.question)}
           item={item}
+          name={name}
           onIs={(is, more) => setItems((now) => marked(now.some((one) => one.q.question === item.q.question) ? now : [...now, item], item.q.question, is, more))}
           onRead={() => onChanged?.()}
         />
@@ -117,11 +136,13 @@ export interface HomeQuestionsProps {
   again?: number;
   onOpenSource: (link: string, opener: HTMLElement) => void;
   onChanged?: () => void;
+  /** How many are open, after each read. */
+  onTotal?: (total: number) => void;
   onSessionEnded: () => void;
 }
 
 /** "Your sources disagree" on Home: three at a time, and nothing at all when nothing is asked. */
-export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChanged, onSessionEnded }: HomeQuestionsProps) {
+export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChanged, onTotal, onSessionEnded }: HomeQuestionsProps) {
   const [read, setRead] = useState(first);
   const [items, setItems] = useState<Asked<AskedQuestion>[]>(() => askedOf((first?.questions ?? []).slice(0, THREE)));
   const [failed, setFailed] = useState(first === null);
@@ -150,11 +171,12 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
         if (!live.current || mine !== seq.current) return;
         hadFocus.current = Boolean(block.current?.contains(document.activeElement));
         setRead(now);
+        onTotal?.(now.total);
         setFailed(false);
         const deal = ++deals.current;
         if (next) setFocusOn(deal);
         setItems((was) => {
-          const kept = readAgain(was, now.questions, now.total <= now.questions.length);
+          const kept = readAgain(was, now.questions, now.total <= now.questions.length, now.said);
           // Nothing was said yet: the first three as they are now, so one whose paper was let go is back in its place.
           if (next !== "three" && kept.every((item) => item.is === "open")) {
             return now.questions.slice(0, THREE).map((q) => kept.find((item) => item.q.question === q.question) ?? { q, is: "open", deal });
@@ -173,7 +195,7 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
         if (live.current && mine === seq.current) setDealing(false);
       }
     },
-    [onSessionEnded],
+    [onSessionEnded, onTotal],
   );
 
   // Another window may have answered one meanwhile, or a paper here was held.
@@ -230,6 +252,7 @@ export function HomeQuestions({ first, mirror, again = 0, onOpenSource, onChange
         <AskedOne
           key={`${item.deal}:${item.q.question}`}
           item={item}
+          name={item.q.about.name}
           level={3}
           lineName={item.q.about.name}
           about={<AboutLine about={item.q.about} ends={item.q.ends} />}

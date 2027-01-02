@@ -8,7 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { answerCard, careerCards, type CareerCard, type CareerLine } from "../career-cards.ts";
-import { answerQuestion, CardQuestionError, conflictsOf, openQuestions, takeBackAnswer, type Question } from "../card-questions.ts";
+import { answerQuestion, answersShown, CardQuestionError, conflictsOf, openQuestions, takeBackAnswer, type Question } from "../card-questions.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { careerNodeKey } from "../graph/index.ts";
@@ -17,6 +17,7 @@ import { openTwin } from "../home.ts";
 import { opened } from "../opened.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { addDocument, addOwnFact, suggest, takeBack, write, type Change } from "../record.ts";
+import { joinFacts } from "../join.ts";
 import { freeKey } from "../suggestion-identity.ts";
 import { putTie } from "./tie-rows.ts";
 
@@ -1274,6 +1275,299 @@ describe("openQuestions: what Home asks (rt-83)", () => {
       const there = read((db) => opened(db, Number(q.about.link.slice("sosia:fact/".length))))!.fact.conflict;
       expect({ question: there?.question, print: there?.print }, q.about.name).toEqual({ question: q.question, print: q.print });
     }
+  });
+
+  const counts = () =>
+    read((db) => ({
+      facts: db.prepare("SELECT id, kind, name, valid_from, valid_to, attributes, confirmation_state, updated_at FROM career_nodes ORDER BY id").all(),
+      edges: db.prepare("SELECT * FROM career_edges ORDER BY id").all(),
+      evidence: db.prepare("SELECT id, target, source FROM career_evidence ORDER BY id").all(),
+      suggestions: db.prepare("SELECT id, state, what, undo FROM suggestions ORDER BY id").all(),
+      answers: db.prepare("SELECT question, answer, undo, state FROM question_answers ORDER BY question").all(),
+    }));
+  const own = (q: Question, dates: { from?: string; to?: string | null }) => answerQuestion(home, { print: q.print, question: q.question, dates }, AT);
+
+  describe("a year the owner types (review of #314)", () => {
+    it("answers the question of a job that only waits and says yes to nothing; Undo is exact", () => {
+      role(paper().link, "Lead printer", "Ash Press", "2010", "2014");
+      role(paper().link, "Lead printer", "Ash Press", "2010", "2015");
+      const before = counts(), q = list().questions[0]!;
+      own(q, { to: "2013" });
+      const { answers: _a, ...was } = before, { answers, ...now } = counts();
+      expect(now, "no fact, no employer, no yes").toEqual(was);
+      expect(answers).toHaveLength(1);
+      expect(list().total).toBe(0);
+      // It still waits, with their year and without a question.
+      const waits = line("Ash Press", "Lead printer");
+      expect(waits.questions).toBeUndefined();
+      expect(waits.to.map((one) => one.at)).toEqual(["2013"]);
+      takeBackAnswer(home, q.print, q.question, AT);
+      expect(counts()).toEqual(before);
+      expect(list().questions[0]).toEqual(q);
+    });
+
+    it("is the year the job gets when they say yes to it later", () => {
+      role(paper().link, "Lead printer", "Ash Press", "2010", "2014");
+      role(paper().link, "Lead printer", "Ash Press", "2010", "2015");
+      own(list().questions[0]!, { to: "2013" });
+      const waits = line("Ash Press", "Lead printer");
+      answerCard(home, { lines: [{ key: waits.key, yes: true }] }, AT);
+      expect(read((db) => db.prepare("SELECT valid_from, valid_to FROM career_nodes WHERE kind = 'role'").all())).toEqual([{ valid_from: "2010", valid_to: "2013" }]);
+    });
+
+    it("changes only the end that was asked of a job on file, leaves what waits, and is not asked again", () => {
+      const id = onFile("employer", "Larkspur Maps", "2018", paper().link);
+      employer(paper().link, "Larkspur Maps", "2019", "2022");
+      const before = counts(), q = list().questions[0]!;
+      own(q, { from: "2017" });
+      expect(read((db) => getCareerNode(id, { db }))).toMatchObject({ validFrom: "2017", validTo: null });
+      expect(counts().suggestions).toEqual(before.suggestions);
+      expect(list().total).toBe(0);
+      expect(read((db) => opened(db, id))!.fact.conflict).toBeUndefined();
+      expect(line("Larkspur Maps", "Larkspur Maps").from.map((one) => one.at)).toEqual(["2017"]);
+      // A paper with yet another year is a new question.
+      const more = employer(paper().link, "Larkspur Maps", "2021", "2022");
+      expect(more).toBeGreaterThan(0);
+      expect(list().total).toBe(1);
+      write(home, (db) => db.prepare("DELETE FROM suggestions WHERE id = ?").run(more));
+      takeBackAnswer(home, q.print, q.question, AT);
+      expect(counts()).toEqual(before);
+    });
+
+    it("is not asked again on a name that was joined", () => {
+      const keep = onFile("employer", "Larkspur Maps", "2018", paper().link);
+      const drop = onFile("employer", "Larkspur Mapmakers", "2019", paper().link);
+      joinFacts(home, keep, drop, { now: new Date(NOW) });
+      const q = list().questions[0]!;
+      const before = counts();
+      own(q, { from: "2017" });
+      expect(list()).toEqual({ total: 0, questions: [] });
+      expect(read((db) => opened(db, keep))!.fact.conflict).toBeUndefined();
+      takeBackAnswer(home, q.print, q.question, AT);
+      expect(counts()).toEqual(before);
+      expect(list().questions[0]).toEqual(q);
+    });
+
+    it("stays the owner's when a paper that gave another year, or the same one, is held or forgotten", () => {
+      const resume = paper("Larkspur Maps since 2018"), profile = paper("Larkspur Maps since 2019");
+      const id = onFile("employer", "Larkspur Maps", "2018", resume.link);
+      const s = employer(profile.link, "Larkspur Maps", "2019");
+      const q = list().questions[0]!;
+      own(q, { from: "2019" });
+      expect(s).toBeGreaterThan(0);
+      holdPaper(home, profile.id);
+      expect(read((db) => getCareerNode(id, { db }))!.validFrom).toBe("2019");
+      releasePaper(home, profile.id);
+      forget(home, profile.link);
+      expect(read((db) => getCareerNode(id, { db }))!.validFrom).toBe("2019");
+    });
+
+    it("can say that it goes on, and refuses what does not answer the question", () => {
+      role(paper().link, "Lead printer", "Ash Press", "2010", "2014");
+      role(paper().link, "Lead printer", "Ash Press", "2010", "2015");
+      const q = list().questions[0]!, before = counts();
+      for (const dates of [{}, { from: "2009" }, { from: "2009", to: "2013" }, { to: "2009" }, { to: "13" }, { to: "2013-02-30" }, { to: "s1" }] as Array<{ from?: string; to?: string }>) {
+        expect(() => own(q, dates), JSON.stringify(dates)).toThrow(expect.objectContaining({ code: "bad_request" }));
+      }
+      expect(counts()).toEqual(before);
+      own(q, { to: null });
+      expect(line("Ash Press", "Lead printer").to).toEqual([]);
+      expect(list().total).toBe(0);
+    });
+
+    it("belongs to a question about dates only", () => {
+      employer(paper().link, "Gullwing Ferries");
+      employer(paper().link, "Gullwing Ferry Co");
+      const q = list().questions[0]!;
+      expect(() => own(q, { from: "2013" })).toThrow(expect.objectContaining({ code: "bad_request" }));
+    });
+  });
+
+  describe("no kind is asked while a paper on any side of it is held (review of #314)", () => {
+    const fact = (kind: "employer" | "role" | "certification", name: string, sources: string[], from?: string, more: Record<string, unknown> = {}): number =>
+      write(home, (db) => {
+        const { id } = upsertCareerNode({ kind, name, ...(from ? { validFrom: from } : {}), confirmationState: "owner_confirmed", ...more }, { db, now: NOW });
+        for (const source of sources) {
+          const { text } = db.prepare("SELECT text FROM documents WHERE id = ?").get(Number(source.split("/").at(-1))) as { text: string };
+          addCareerEvidence({ nodeId: id }, { source, sourceKind: "document", passage: text }, { db, now: NOW });
+        }
+        return id;
+      });
+    const sides: Record<string, () => { kind: string; papers: Array<{ id: number }>; beside?: Array<{ id: number; link: string }>; page?: number }> = {
+      "dates, two papers that wait": () => {
+        const a = paper(), b = paper();
+        role(a.link, "Printer", "Ash Press", "2010", "2014");
+        role(b.link, "Printer", "Ash Press", "2011", "2014");
+        return { kind: "dates", papers: [a, b] };
+      },
+      "dates, on file and waiting": () => {
+        const a = paper(), b = paper();
+        const page = fact("employer", "Larkspur Maps", [a.link, paper().link], "2018");
+        employer(b.link, "Larkspur Maps", "2019");
+        return { kind: "dates", papers: [a, b], page };
+      },
+      "dates, a waiting line with two papers of one year": () => {
+        const a = paper(), b = paper(), c = paper();
+        const page = fact("employer", "Larkspur Maps", [paper().link], "2018");
+        employer(a.link, "Larkspur Maps", "2019");
+        employer(b.link, "Larkspur Maps", "2019");
+        employer(c.link, "Larkspur Maps", "2020");
+        return { kind: "dates", papers: [], beside: [a, b, c], page };
+      },
+      "dates, a joined name": () => {
+        const a = paper(), b = paper();
+        const page = fact("employer", "Larkspur Maps", [a.link], "2018"), drop = fact("employer", "Larkspur Mapmakers", [b.link], "2019");
+        joinFacts(home, page, drop, { now: new Date(NOW) });
+        return { kind: "dates", papers: [a, b], page };
+      },
+      "the same firm, both wait": () => {
+        const a = paper(), b = paper();
+        employer(a.link, "Gullwing Ferries");
+        employer(b.link, "Gullwing Ferry Co");
+        return { kind: "employer_spelling", papers: [a, b] };
+      },
+      "the same firm, on file and on a waiting line too": () => {
+        const a = paper("Gullwing Ferry Co"), b = paper("GF Seaways"), c = paper(), d = paper();
+        fact("employer", "Gullwing Ferry Co", [a.link, b.link], undefined, { attributes: { aliases: ["GF Seaways"] } });
+        role(c.link, "Cook", "GF Seaways");
+        role(d.link, "Deckhand", "Gullwing Ferries");
+        expect(list().questions[0]!.choices.map((one) => one.label)).toContain("Gullwing Ferry Co");
+        return { kind: "employer_spelling", papers: [a, b, d], beside: [c] };
+      },
+      "one job or two": () => {
+        const a = paper(), b = paper();
+        role(a.link, "Software engineer", "Twin Forge", "2010", "2012");
+        role(b.link, "Mechanical engineer", "Twin Forge", "2010", "2012");
+        return { kind: "one_or_two", papers: [a, b] };
+      },
+      "one says no": () => {
+        const a = paper(), b = paper("Never a kiln master.");
+        role(a.link, "Kiln master", "Kiln House", "2018", "2021");
+        suggest(home, { source: b.link, change: { do: "evidence", kind: "role", name: "Kiln master", stance: "denies" }, passage: "Never a kiln master" }, AT);
+        return { kind: "source_no", papers: [a, b] };
+      },
+      "which version": () => {
+        const a = paper(), b = paper();
+        const page = fact("certification", "Harbour safety 4", [a.link, paper().link], "2018");
+        say(b.link, { do: "fact", kind: "certification", name: "Harbour safety 5" });
+        return { kind: "version", papers: [a, b], page };
+      },
+    };
+    for (const [name, make] of Object.entries(sides)) {
+      it(name, () => {
+        const { kind, papers, beside = [], page } = make();
+        const there = (): Question | undefined => (page === undefined ? undefined : read((db) => opened(db, page))?.fact.conflict);
+        expect(list(10).questions.map((q) => q.kind)).toContain(kind);
+        if (page !== undefined) expect(there()?.kind).toBe(kind);
+        for (const [n, one] of papers.entries()) {
+          holdPaper(home, one.id);
+          expect(list(10), `side ${n + 1}: no question, no count`).toEqual({ total: 0, questions: [] });
+          expect(there(), `side ${n + 1}: nothing on the page`).toBeUndefined();
+          releasePaper(home, one.id);
+          expect(list(10).questions.map((q) => q.kind), `side ${n + 1}: back`).toContain(kind);
+        }
+        // What is still asked when a whole waiting line is held rests on free papers alone.
+        for (const one of beside) {
+          holdPaper(home, one.id);
+          expect(list(10).total).toBe(1);
+          expect(JSON.stringify([list(10), there()])).not.toContain(`"${one.link}"`);
+          releasePaper(home, one.id);
+        }
+      });
+    }
+
+    it("which stay: the stays, the tie, and the firm whose name only a held paper gives", () => {
+      const a = paper("Cook from 2010"), b = paper("Cook from 2015"), c = paper("Bread at Old Galley"), firm = paper("Old Galley");
+      const at = fact("employer", "Old Galley", [firm.link]);
+      for (const [one, from, to] of [[a, "2010", "2012"], [b, "2015", "2017"]] as const) {
+        const id = fact("role", "Cook", [one.link], from, { validTo: to, identityKey: `cook-${from}` });
+        write(home, (db) => linkCareerNodes({ fromId: id, toId: at, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW }));
+      }
+      write(home, (db) => putTie(db, c.link, { kind: "skill", name: "Bread", to: { kind: "role", name: "Cook", employer: "Old Galley" } }));
+      expect(list().questions.map((q) => q.kind)).toEqual(["which_stay"]);
+      for (const one of [a, b, c]) {
+        holdPaper(home, one.id);
+        expect(list()).toEqual({ total: 0, questions: [] });
+        releasePaper(home, one.id);
+      }
+      // The tie's own paper names the firm, so the firm's paper alone hides nothing.
+      holdPaper(home, firm.id);
+      expect(list().total).toBe(1);
+    });
+
+    it("the firm a job was at, when only a held paper gives its name", () => {
+      const secret = paper("Gullwing Ferry Co"), free = paper("GF Seaways");
+      fact("employer", "Gullwing Ferry Co", [secret.link, free.link], undefined, { attributes: { aliases: ["GF Seaways"] } });
+      role(paper().link, "Cook", "GF Seaways", "2010", "2014");
+      role(paper().link, "Cook", "GF Seaways", "2011", "2014");
+      expect(list().total).toBe(1);
+      holdPaper(home, secret.id);
+      expect(list()).toEqual({ total: 0, questions: [] });
+      releasePaper(home, secret.id);
+      holdPaper(home, free.id);
+      expect(list().total, "the name is in the other paper").toBe(1);
+    });
+  });
+
+  it("counts a paper for a year only when it gives that year", () => {
+    const id = onFile("employer", "Larkspur Maps", "2018", paper("Larkspur Maps since 2018").link);
+    const letter = paper("Kept the tools at Larkspur Maps");
+    write(home, (db) => addCareerEvidence({ nodeId: id }, { source: letter.link, sourceKind: "document", passage: "Kept the tools at Larkspur Maps" }, { db, now: NOW }));
+    employer(paper().link, "Larkspur Maps", "2019");
+    expect(list().questions[0]!.choices.map((c) => [c.label, c.sources.map((one) => one.passage)[0], c.sources.length, c.unsaid])).toEqual([["2018", "Larkspur Maps since 2018", 1, undefined], ["2019", expect.any(String), 1, undefined]]);
+  });
+
+  it("says so when no paper names the year on file, and still shows them", () => {
+    const id = onFile("employer", "Larkspur Maps", "2018", paper().link);
+    write(home, (db) => db.prepare("UPDATE career_evidence SET passage = 'Larkspur Maps' WHERE target = ?").run(`node:${id}`));
+    employer(paper().link, "Larkspur Maps", "2019");
+    expect(list().questions[0]!.choices[0]).toMatchObject({ label: "2018", unsaid: true, sources: [{ passage: "Larkspur Maps" }] });
+  });
+
+  it("a page whose year the owner picked never says that its sources agree", () => {
+    const id = onFile("employer", "Larkspur Maps", "2018", paper().link);
+    employer(paper().link, "Larkspur Maps", "2019");
+    const q = list().questions[0]!;
+    expect(read((db) => opened(db, id))!.head.differed).toBeUndefined();
+    answerQuestion(home, { print: q.print, question: q.question, choice: pick(q, "2019") }, AT);
+    expect(read((db) => opened(db, id))!.head.differed).toBe(true);
+    takeBackAnswer(home, q.print, q.question, AT);
+    expect(read((db) => opened(db, id))!.head.differed).toBeUndefined();
+  });
+
+  it("an answer may be shown until a paper of its question is held, and not after it was taken back", () => {
+    const a = paper("Larkspur Maps since 2018"), b = paper("Larkspur Maps since 2019");
+    onFile("employer", "Larkspur Maps", "2018", a.link);
+    employer(b.link, "Larkspur Maps", "2019");
+    const q = list().questions[0]!, shown = () => read((db) => answersShown(db));
+    for (const answer of ["later", "unknown", pick(q, "2018")]) {
+      answerQuestion(home, { print: q.print, question: q.question, choice: answer }, AT);
+      expect(shown()).toEqual([q.question]);
+      for (const one of [a, b]) {
+        holdPaper(home, one.id);
+        expect(shown()).toEqual([]);
+        releasePaper(home, one.id);
+        expect(shown()).toEqual([q.question]);
+      }
+      takeBackAnswer(home, q.print, q.question, AT);
+      expect(shown()).toEqual([]);
+    }
+  });
+
+  it("the page of a role does not ask about its firm's name while a paper of that firm is held", () => {
+    const secret = paper("Gullwing Ferry Co"), free = paper("GF Seaways");
+    const firm = onFile("employer", "Gullwing Ferry Co", "2010", secret.link), cook = onFile("role", "Cook", "2010", free.link);
+    write(home, (db) => {
+      addCareerEvidence({ nodeId: firm }, { source: free.link, sourceKind: "document", passage: "GF Seaways" }, { db, now: NOW });
+      linkCareerNodes({ fromId: cook, toId: firm, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+    });
+    role(paper().link, "Cook", "Gullwing Ferry Co", "2010");
+    role(paper().link, "Deckhand", "Gullwing Ferries");
+    const there = () => [firm, cook].map((id) => read((db) => opened(db, id))?.fact.conflict?.kind);
+    expect(there()).toContain("employer_spelling");
+    holdPaper(home, secret.id);
+    expect(there()).toEqual([undefined, undefined]);
+    expect(list().total).toBe(0);
   });
 
   it("has the next question within 1 s of an answer on a twin with 300 disputed lines", () => {

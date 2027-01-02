@@ -565,6 +565,8 @@ export function headOf(opened: Opened, canAnswer: boolean): Head {
     const rest = parts.filter((part) => part.state !== "conflict" && !/\bagree\b/.test(part.text));
     parts = [...rest.slice(0, 1), { text: "which one?", state: "conflict", heard: "which one?" }, ...rest.slice(1)];
   }
+  // They picked one of what the sources say: how many there are, and not that they agree.
+  if (opened.head?.differed) parts = parts.map((part) => (/^\d+ sources agree$/.test(part.text) ? { ...part, text: part.text.replace(" agree", "") } : part));
   // Which version is not clear: the name stands without one, and the question under the head says both, once.
   const unsure = onTop?.kind === "version" ? opened.head?.certificate?.version : undefined;
   if (unsure) parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, ...(opened.head?.heldSources ? [{ text: missing("not_shown", "source")! }] : [])];

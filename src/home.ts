@@ -85,7 +85,7 @@ export const CAREER_TABLES = `
   CREATE INDEX IF NOT EXISTS undone_print ON undone(print);
   CREATE INDEX IF NOT EXISTS undone_press ON undone(press);
   -- The owner's answer where sources disagree. question: a one-way print of it. about: node:<id>, edge:<id> or null.
-  -- answer: what was chosen, s<id> or node:<id>, or a fixed word. undo: JSON, what the answer changed, in ids.
+  -- answer: what was chosen, s<id> or node:<id>, or a fixed word; own:<from>|<to> is the dates the owner typed. undo: JSON, what the answer changed, in ids.
   CREATE TABLE IF NOT EXISTS question_answers (
     question TEXT PRIMARY KEY NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('dates', 'one_or_two', 'employer_spelling', 'source_no', 'version', 'which_stay')),

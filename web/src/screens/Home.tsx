@@ -25,7 +25,7 @@ type Loaded =
 
 /** What Home lists of what waits: suggestions (Waiting's order) and facts. */
 type Waits = { suggestions: WaitingRow[]; facts: FactRow[] };
-const NONE_ASKED: OpenQuestionsReply = { total: 0, questions: [] };
+const NONE_ASKED: OpenQuestionsReply = { total: 0, questions: [], said: [] };
 const NONE_WAIT: Waits = { suggestions: [], facts: [] };
 /** How many things Home's list shows; the rest are a link away. */
 const SHORT = 5;
@@ -126,6 +126,8 @@ type Opener = (link: string, button: HTMLElement) => void;
 function Ready({ twin: first, waiting, questions, again, made, onOpen, onSessionEnded }: { twin: Status; waiting: Waits; questions: OpenQuestionsReply | null; again: number; made: boolean; onOpen: Opener; onSessionEnded: () => void }) {
   // A yes or a no said here changes the counts: they are read again after each one.
   const [twin, setTwin] = useState(first);
+  /** How many questions are open now, as the block that asks them last read it. */
+  const [asked, setAsked] = useState(questions?.total ?? 0);
   // What Home's list counts against: the one count of what waits when it opened (PANT-4039).
   const [waits] = useState(first.facts - first.factsConfirmed - first.factsDenied + first.suggestionsWaiting);
   if (twin.facts === 0 && twin.evidence === 0 && twin.ownPassages === 0) {
@@ -179,7 +181,7 @@ function Ready({ twin: first, waiting, questions, again, made, onOpen, onSession
         <AutoNotice mirror={twin.mode === "mirror"} onSessionEnded={onSessionEnded} onChanged={refreshTwin} />
         <TryAQuestion />
       </div>
-      <HomeQuestions first={questions} mirror={twin.mode === "mirror"} again={again} onOpenSource={onOpen} onChanged={refreshTwin} onSessionEnded={onSessionEnded} />
+      <HomeQuestions first={questions} mirror={twin.mode === "mirror"} again={again} onOpenSource={onOpen} onChanged={refreshTwin} onTotal={setAsked} onSessionEnded={onSessionEnded} />
       <div className="home-rest">
         <FirstSteps twin={twin} />
         <HowYouSoundCard />
@@ -239,7 +241,7 @@ function Ready({ twin: first, waiting, questions, again, made, onOpen, onSession
                 </span>
               </li>
             )}
-            {toConfirm <= 0 && suggested <= 0 && noLevel <= 0 && held <= 0 && hidden <= 0 && <li>{questions?.total ? "Nothing else waits for you." : "Nothing waits for you."}</li>}
+            {toConfirm <= 0 && suggested <= 0 && noLevel <= 0 && held <= 0 && hidden <= 0 && <li>{asked ? "Nothing else waits for you." : "Nothing waits for you."}</li>}
           </ul>
           {toConfirm + suggested > 0 && (
             <p>

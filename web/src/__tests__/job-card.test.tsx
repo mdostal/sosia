@@ -363,19 +363,17 @@ describe("JobCard (rt-18, all 13 states & invariants)", () => {
     expect(screen.queryByRole("button", { name: /Yes to/ })).toBeNull();
   });
 
-  it("Something else on dates supports ranges (from+to and to:null for present), preserves takeBack for Undo, and is absent on employer_spelling and version", async () => {
+  it("Something else on dates supports ranges (from+to and to:null for present), says yes to nothing, and is absent on employer_spelling and version", async () => {
     const user = userEvent.setup();
     const { calls } = fakeServer({
-      "/api/career-cards": {
-        body: { lines: [{ key: keyOf(1), state: "saved", fact: 77, takeBack: [501, 502] }] },
-      },
-      "/api/suggestions/take-back": { body: { id: 501, state: "waiting" } },
+      "/api/career-cards/answer-question": { body: { print: keyOf(1), state: "answered" } },
     });
 
     const datesQ: Question = {
       print: keyOf(1),
       question: "d".repeat(32),
       kind: "dates",
+      ends: "both",
       choices: [
         { choice: "s1", label: "2008 to 2011", sources: [{ link: "sosia:document/1#line=1", name: "a.txt", passage: "2008-2011" }] },
         { choice: "s2", label: "2009 to 2012", sources: [{ link: "sosia:document/2#line=1", name: "b.txt", passage: "2009-2012" }] },
@@ -434,25 +432,20 @@ describe("JobCard (rt-18, all 13 states & invariants)", () => {
     expect(screen.getByRole("alert").textContent).toContain("both start and end");
     expect(calls).toHaveLength(0);
 
-    // Range with present sends from + to: null and keeps takeBack for Undo.
+    // A range with present sends from and to: null, as an answer: the line goes on waiting for a yes.
     await user.clear(input);
     await user.type(input, "2010–present");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved: 2010–present")).toBeTruthy();
-    const post = calls.find((c) => c.url.pathname === "/api/career-cards")!;
-    expect(JSON.parse(String(post.init.body))).toEqual({
-      lines: [{ key: keyOf(1), yes: true, from: "2010", to: null }],
-    });
+    const at = { print: keyOf(1), question: datesQ.question };
+    expect(calls.map((c) => JSON.parse(String(c.init.body)))).toEqual([{ ...at, dates: { from: "2010", to: null } }]);
     expect(onCardChanged).toHaveBeenCalledWith(card, "question");
 
-    // Undo calls take-back for [501, 502] and restores the question cleanly.
     await user.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Undone. Everything is back as it was.")).toBeTruthy();
-    const takeBacks = calls
-      .filter((c) => c.url.pathname === "/api/suggestions/take-back")
-      .map((c) => JSON.parse(String(c.init.body)).id);
-    expect(takeBacks).toEqual([501, 502]);
+    expect(calls.map((c) => c.url.pathname)).toEqual(["/api/career-cards/answer-question", "/api/career-cards/answer-question"]);
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ ...at, takeBack: true });
   });
 
   it("preserves Question Undo receipt across live card prop refresh while updating tickability and Yes count", async () => {

@@ -8,6 +8,8 @@ import type { Change } from "./record.ts";
 import { normalizedDates } from "./suggestion-identity.ts";
 
 export interface PaperDates { from: string | null; to: string | null }
+/** Dates the owner typed: only the ends that were asked about, and null for "still there". */
+export interface OwnDates { from?: string; to?: string | null }
 export interface Asked { from: boolean; to: boolean }
 /** Who gave the dates of a choice: waiting suggestions, and facts on file. Ids only. */
 export interface ChoiceSaid { s: number[]; n: number[] }
@@ -26,6 +28,19 @@ export const dateChoice = (asked: Asked, years: string): string =>
 
 /** Answers kept before name one suggestion (`s<id>`) or fact (`node:<id>`) instead. */
 export const isDateChoice = (answer: string): boolean => answer.startsWith("y.");
+
+/**
+ * The dates the owner typed where none of a card's choices was right: `own:<from>|<to>`, with "present" for an end that is
+ * still to come. Their own words, so they rest on no source and nothing that is held or forgotten takes them away.
+ */
+const OWN = "own:";
+export const ownDatesAnswer = (dates: OwnDates): string => `${OWN}${dates.from ?? ""}|${dates.to === null ? "present" : (dates.to ?? "")}`;
+export const isOwnDates = (answer: string): boolean => answer.startsWith(OWN);
+export function ownDatesIn(answer: string): PaperDates | null {
+  if (!isOwnDates(answer)) return null;
+  const [from, to] = answer.slice(OWN.length).split("|") as [string, string];
+  return { from: from || null, to: to && to !== "present" ? to : null };
+}
 
 /** The sources that give the years of a choice. */
 export function sourcesChosen<T extends PaperDates>(choice: string, sources: readonly T[]): T[] {

@@ -139,11 +139,11 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
   if (goingSays.size) for (const id of marksOn.keys()) ids.add(id);
   const picksOn = new Map<number, Pick[]>();
   if (hasAnswers) for (const row of db.prepare("SELECT question, about, answer, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about LIKE 'node:%' AND undo IS NOT NULL ORDER BY answered_at, rowid").all() as Array<{ question: string; about: string; answer: string; undo: string }>) {
-    const undo = parse(row.undo) as { picked?: Pick["picked"]; said?: ChoiceSaid; seqBefore?: number }, { picked, said } = undo, node = Number(row.about.slice("node:".length));
+    const undo = parse(row.undo) as { picked?: Pick["picked"]; said?: ChoiceSaid; own?: true; seqBefore?: number }, { picked, said, own: typed } = undo, node = Number(row.about.slice("node:".length));
     const pick: Pick = {
       question: row.question, seq: (undo.seqBefore ?? -1) + 0.5, picked: picked ?? {}, said: said ?? { s: [], n: [] }, undo: undo as Record<string, unknown>,
       touched: said?.s.some((id) => p.going.has(id) || p.kept.has(id)) ?? false,
-      stays: said?.s.some((id) => !p.going.has(id) && (!p.kept.has(id) || keptSays(row.answer, p.kept.get(id)!))) ?? false,
+      stays: typed ?? said?.s.some((id) => !p.going.has(id) && (!p.kept.has(id) || keptSays(row.answer, p.kept.get(id)!))) ?? false,
     };
     picksOn.set(node, [...(picksOn.get(node) ?? []), pick]);
     if (pick.touched) ids.add(node);

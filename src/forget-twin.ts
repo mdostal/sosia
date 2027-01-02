@@ -7,7 +7,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { certificateTwins, shownCertificates } from "./certificate-guard.ts";
-import { type ChoiceSaid, keptSays } from "./date-choice.ts";
+import { type ChoiceSaid, isOwnDates, keptSays } from "./date-choice.ts";
 import { watchOwnerSaw } from "./certificate-shown.ts";
 import { withoutWords } from "./facet-words.ts";
 import { forgetPieces } from "./gone-pieces.ts";
@@ -466,6 +466,8 @@ function forgetAnswers(db: DatabaseSync, p: Plan, out: ReadonlySet<string>): voi
   /** Who still gives the dates they picked: the answer goes with the last one. */
   const stillSaid = (answer: string, said: ChoiceSaid, ends: readonly string[] = []): ChoiceSaid => ({ s: said.s.filter((id) => !going.has(id) && (!rewritten.has(id) || keptSays(answer, rewritten.get(id)!))), n: said.n.filter((id) => !goneNodes.has(id) && !(ends.length && ends.every((end) => out.has(`${id}:valid_${end}`)))) });
   const saidIn = (raw: string | null): ChoiceSaid | undefined => (raw?.includes('"said"') ? (JSON.parse(raw) as { said?: ChoiceSaid }).said : undefined);
+  /** Dates they typed themselves rest on no source. On a fact they stay as long as it does. */
+  const ownIn = (answer: string | null, raw: string | null): { ends: string[]; picked: Record<string, string>; also?: string } | null => (answer && raw && isOwnDates(answer) ? (JSON.parse(raw) as { ends: string[]; picked: Record<string, string>; also?: string }) : null);
   const endsIn = (raw: string | null): string[] => (JSON.parse(raw ?? "{}") as { ends?: string[] }).ends ?? [];
   const choiceGone = (answer: string | null, undo: string | null): boolean => {
     const said = saidIn(undo);
@@ -505,6 +507,8 @@ function forgetAnswers(db: DatabaseSync, p: Plan, out: ReadonlySet<string>): voi
   const pairGone = (raw: string | null): boolean => raw !== null && raw.includes('"pair"') && (JSON.parse(raw) as { pair?: number[] }).pair?.some((id) => goneNodes.has(id)) === true;
   // Which end of the dates was asked about, a print of the date and who gives it: no words, and what the answer covers (join-held.ts).
   const pickOnly = (answer: string | null, raw: string | null): string | null => {
+    const typed = ownIn(answer, raw);
+    if (typed) return JSON.stringify({ kind: "dates", ends: typed.ends, picked: typed.picked, own: true, ...(typed.also ? { also: typed.also } : {}) });
     const said = saidIn(raw);
     if (!said) return null;
     const { ends, picked } = JSON.parse(raw!) as { ends: string[]; picked: Record<string, string> };
@@ -514,7 +518,7 @@ function forgetAnswers(db: DatabaseSync, p: Plan, out: ReadonlySet<string>): voi
   const factThere = db.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
   for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
-    if (gone.has(row.about ?? "") || choiceGone(row.answer, row.undo) || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
+    if (gone.has(row.about ?? "") || choiceGone(row.answer, row.undo) || pairGone(row.undo) || (ids.length && !left.length && !(row.about && ownIn(row.answer, row.undo)))) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
     else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo) || (row.about?.startsWith("node:") && !factThere.get(Number(row.about.slice("node:".length))))) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = ? WHERE question = ?").run(JSON.stringify(left), pickOnly(row.answer, row.undo), row.question);
   }

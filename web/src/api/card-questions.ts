@@ -13,6 +13,8 @@ export interface QuestionChoice {
   choice: string;
   label: string;
   sources: QuestionPlace[];
+  /** Of "dates": it stands on file, and none of these papers names the year. */
+  unsaid?: true;
 }
 
 export interface Question {
@@ -28,6 +30,7 @@ export interface Question {
 
 export type AnswerQuestionRequest =
   | { print: string; question: string; choice: string }
+  | { print: string; question: string; dates: { from?: string; to?: string | null } }
   | { print: string; question: string; takeBack: true };
 
 export interface AnswerQuestionReply {
@@ -52,4 +55,6 @@ export type AskedQuestion = Question & { about: QuestionAbout };
 export interface OpenQuestionsReply {
   total: number;
   questions: AskedQuestion[];
+  /** The newest answers that may still be shown, by their question: the receipt of any other goes. */
+  said: string[];
 }

@@ -104,7 +104,9 @@ test("states: full, one source, disputed, which stay, giver, No employer named, 
   await disputedLine.getByRole("button", { name: "Something else" }).click();
   await disputedLine.getByLabel(/Other dates/i).fill("2010–2013");
   await disputedLine.getByRole("button", { name: "Save" }).click();
+  // An answer and no yes: the line waits on, tickable, for theirs.
   await expect(gullwing).toContainText("Saved: 2010–2013");
+  await expect(disputedLine.getByRole("checkbox", { name: "Night dispatch lead" })).toBeChecked();
   await gullwing.locator(".jc-unmatched-receipt, .jc-after").getByRole("button", { name: "Undo" }).first().click();
   await expect(disputedLine.getByRole("button", { name: /^Choose / }).first()).toBeVisible();
 

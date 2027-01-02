@@ -29,7 +29,7 @@ import {
 } from "./card-questions.ts";
 import { certificateNameKey, certificateVersionBase, exactCertificate, sameCertificate, type CertificateIdentity } from "./certificates.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
-import { datesChosen, isDateChoice } from "./date-choice.ts";
+import { datesChosen, isDateChoice, ownDatesIn } from "./date-choice.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
@@ -2856,7 +2856,9 @@ export function conflictsForEmployerFacts(
     if (!onFile.has(group)) onFile.set(group, new Map());
     push(onFile.get(group)!, line, fact);
   };
-  const openFact = (row: FactRow): boolean => row.confirmation_state !== "owner_confirmed" && shared.states({ nodeId: row.id }).state !== "taken_in";
+  // As in careerCards(): a joined name may disagree with a thing that has its yes, and nothing waits for it.
+  const openFact = (row: FactRow): boolean =>
+    joinedConflicts.has(row.id) || (row.confirmation_state !== "owner_confirmed" && shared.states({ nodeId: row.id }).state !== "taken_in");
 
   for (const [first] of facts.byId.values()) {
     const { row, identity } = first!;
@@ -3661,9 +3663,10 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
       const qPrint = datesPrint(scopeKey, fromYears, toYears);
       const ans = qCtx.answers.get(qPrint);
       // A fact on file keeps what they picked, so it says it first; a line that waits says what everything of those years allows.
-      const chosen = ans?.answer && isDateChoice(ans.answer)
+      const own = ans?.answer ? ownDatesIn(ans.answer) : null;
+      const chosen = own ?? (ans?.answer && isDateChoice(ans.answer)
         ? (next.fact && datesChosen(ans.answer, [next.fact])) ?? datesChosen(ans.answer, [...next.items.flatMap((item) => item.said), ...joinedDates])
-        : undefined;
+        : undefined);
       // Nothing gives what they picked any more: the card asks again (card-questions.ts).
       if (ans?.state === "answered" && ans.answer && chosen !== null) {
         appliedAnswer = `dates:${ans.answer}`;
@@ -3678,7 +3681,7 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
           let chosenFrom: string | null = chosen?.from ?? null;
           let chosenTo: string | null = chosen?.to ?? null;
           if (chosen) {
-            // As the card showed it.
+            // As the card showed it, or as the owner typed it.
           } else if (ans.answer.startsWith("s")) {
             const id = Number(ans.answer.slice(1));
             const item = next.items.find((it) => it.id === id);
@@ -3758,7 +3761,8 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
       .slice(0, 32);
   }
   if (openQs.length) {
-    next.questions = openQs.map((q) => ({ ...q, print: next.key }));
+    // The same objects: what each rests on is kept by them (`asksWithHeld`).
+    next.questions = openQs.map((q) => Object.assign(q, { print: next.key }));
   }
   return next;
 }

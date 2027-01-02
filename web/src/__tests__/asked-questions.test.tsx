@@ -32,14 +32,14 @@ function asking(all: AskedQuestion[], more: Record<string, Reply | ((url: URL, i
   const server = fakeServer({
     "/api/status": { body: { twin: { ...STATUS, mode } } },
     "/api/facts": { body: { items: [], next: null } },
-    [QUESTIONS]: (url) => ({ body: { total: open().length, questions: open().slice(0, Number(url.searchParams.get("limit"))) } }),
+    [QUESTIONS]: (url) => ({ body: { total: open().length, questions: open().slice(0, Number(url.searchParams.get("limit"))), said: [...said.keys()] } }),
     [ANSWER]: (_url, init) => {
-      const body = JSON.parse(String(init.body)) as { print: string; question: string; choice?: string; takeBack?: true };
+      const body = JSON.parse(String(init.body)) as { print: string; question: string; choice?: string; dates?: object; takeBack?: true };
       if (body.takeBack) {
         said.delete(body.question);
         return { body: { takenBack: true } };
       }
-      said.set(body.question, body.choice!);
+      said.set(body.question, body.choice ?? "own");
       return { body: { print: body.print, state: body.choice === "later" ? "later" : "answered" } };
     },
     ...more,
@@ -49,6 +49,7 @@ function asking(all: AskedQuestion[], more: Record<string, Reply | ((url: URL, i
 const home = () => render(<Home onSessionEnded={() => {}} />);
 const block = () => screen.findByRole("region", { name: "Your sources disagree" });
 const asked = (n: number) => screen.getByRole("heading", { level: 3, name: `Which one is right? — Firm ${n}` }).closest("section")!;
+const LATE = (n: number) => `Your answer about Firm ${n} was not saved: something about it changed meanwhile.`;
 const choose = (n: number, name = "Choose 2018") => userEvent.click(within(asked(n)).getByRole("button", { name }));
 
 describe("Home asks where the sources disagree", () => {
@@ -160,7 +161,7 @@ describe("Home asks where the sources disagree", () => {
   it("answered meanwhile somewhere else: it says so, and the question is gone", async () => {
     let open = [ask(1), ask(2)];
     asking([], {
-      [QUESTIONS]: () => ({ body: { total: open.length, questions: open } }),
+      [QUESTIONS]: () => ({ body: { total: open.length, questions: open, said: [] } }),
       [ANSWER]: () => {
         open = [ask(2)];
         return { status: 409, body: { error: { code: "decided", message: "That question was already answered." } } };
@@ -168,16 +169,67 @@ describe("Home asks where the sources disagree", () => {
     });
     home();
     await block();
+    // Everything a screen reader is told from here on.
+    const heard: string[] = [];
+    const watch = new MutationObserver((all) => all.forEach((one) => one.addedNodes.forEach((node) => node instanceof HTMLElement && [node, ...node.querySelectorAll<HTMLElement>("*")].forEach((el) => /alert|status/.test(el.getAttribute("role") ?? "") && heard.push(el.textContent!)))));
+    watch.observe(document.body, { childList: true, subtree: true });
     await choose(1);
-    const said = await screen.findByText("That question was already answered.", { selector: ".jc-quiet" });
+    const said = await screen.findByText(LATE(1));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: /Firm 1/ })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(said));
-    expect(screen.queryByRole("heading", { name: /Firm 1/ })).toBeNull();
+    watch.disconnect();
+    expect(heard, "said once, and nothing to try again").toEqual([LATE(1)]);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(asked(2)).toBeTruthy();
+  });
+
+  it("changed meanwhile and still open: it says so once, above the question as it is now", async () => {
+    asking([ask(1)], { [ANSWER]: { status: 409, body: { error: { code: "changed", message: "This line changed since it was shown. Look at it again." } } } });
+    home();
+    await block();
+    await choose(1);
+    expect(await screen.findByText(LATE(1))).toBeTruthy();
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getAllByText(/changed/)).toHaveLength(1);
+    expect(within(asked(1)).getByRole("button", { name: "Choose 2018" })).toBeTruthy();
+    expect(within(asked(1)).queryByRole("alert")).toBeNull();
+  });
+
+  it("a receipt goes when a paper of its question was held in another window", async () => {
+    const { said } = asking([ask(1), ask(2)]);
+    home();
+    await block();
+    await choose(1);
+    await screen.findByText("Saved: 2018");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByText("Saved: 2018")).toBeTruthy();
+    said.delete("question-1"); // The server lists it neither as open nor as said.
+    (screen.getByRole("heading", { level: 3, name: /Firm 2/ })).focus();
+    const open = [ask(2)];
+    vi.unstubAllGlobals();
+    asking(open);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(screen.queryByText("Saved: 2018")).toBeNull());
+    expect(document.body.textContent).not.toContain("Firm 1");
+    expect(asked(2)).toBeTruthy();
+  });
+
+  it("“Nothing else waits for you” follows what is asked now", async () => {
+    const counts = { facts: 3, factsConfirmed: 3, factsDenied: 0, suggestionsWaiting: 0, skills: 0, skillsWithLevel: 0, heldEvidence: 0, held: {}, hiddenFacts: 0 };
+    asking([ask(1)], { "/api/status": { body: { twin: { ...STATUS, mode: "own", ...counts } } } });
+    home();
+    await block();
+    expect(screen.getByText("Nothing else waits for you.")).toBeTruthy();
+    await choose(1);
+    expect(await screen.findByText("Nothing waits for you.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Nothing else waits for you.")).toBeTruthy();
   });
 
   it("reads again when the window comes back: one that closed is gone, and with the last one the whole block", async () => {
     let open = [ask(1), ask(2)];
-    asking([], { [QUESTIONS]: () => ({ body: { total: open.length, questions: open } }) });
+    asking([], { [QUESTIONS]: () => ({ body: { total: open.length, questions: open, said: [] } }) });
     home();
     await block();
     open = [ask(2)];
@@ -191,19 +243,19 @@ describe("Home asks where the sources disagree", () => {
   });
 
   it("a date of their own goes to the end the sources differ on", async () => {
-    const { calls } = asking([ask(1, { ends: "end" })], { "/api/career-cards": { body: { lines: [{ key: "print-1", state: "saved", takeBack: [8] }] } } });
+    const { calls } = asking([ask(1, { ends: "end" })]);
     home();
     await block();
     await userEvent.click(screen.getByRole("button", { name: "Something else" }));
     await userEvent.type(screen.getByRole("textbox"), "2020-03{Enter}");
-    expect(await screen.findByText("Saved: 2020-03")).toBeTruthy();
-    const sent = calls.find((c) => c.url.pathname === "/api/career-cards")!;
-    expect(JSON.parse(String(sent.init.body))).toEqual({ lines: [{ key: "print-1", yes: true, to: "2020-03" }] });
+    expect(await screen.findByText("Saved: 2020-03 as the end")).toBeTruthy();
+    expect(JSON.parse(String(calls.find((c) => c.url.pathname === ANSWER)!.init.body))).toEqual({ print: "print-1", question: "question-1", dates: { to: "2020-03" } });
+    expect(calls.some((c) => c.url.pathname === "/api/career-cards")).toBe(false);
   });
 
   it("when they cannot be read, Home opens and says so, without claiming that the sources disagree", async () => {
     let broken = true;
-    asking([], { [QUESTIONS]: () => (broken ? { status: 500, body: { error: { code: "internal", message: "no" } } } : { body: { total: 1, questions: [ask(1)] } }) });
+    asking([], { [QUESTIONS]: () => (broken ? { status: 500, body: { error: { code: "internal", message: "no" } } } : { body: { total: 1, questions: [ask(1)], said: [] } }) });
     home();
     const alert = await screen.findByText(/could not read where your sources disagree/);
     expect(screen.getByRole("list", { name: "In your twin" })).toBeTruthy();
@@ -251,6 +303,33 @@ describe("an opened page asks it under its head", () => {
     rerender(page(openedWith(ask(1))));
     expect(screen.getAllByRole("button", { name: "Choose 2019" })).toHaveLength(1);
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Which one is right?" }));
+  });
+
+  it("a receipt goes here too when a paper of its question was held in another window", async () => {
+    let said = ["question-1"];
+    fakeServer({ [ANSWER]: { body: { print: "print-1", state: "answered" } }, [QUESTIONS]: () => ({ body: { total: 0, questions: [], said } }) });
+    const page = (conflict?: AskedQuestion) => <Page opened={openedWith(conflict)} state="ready" />;
+    const { rerender } = render(page(ask(1)));
+    await userEvent.click(screen.getByRole("button", { name: "Choose 2019" }));
+    await screen.findByText("Saved: 2019");
+    rerender(page());
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByText("Saved: 2019")).toBeTruthy();
+    said = [];
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(screen.queryByText("Saved: 2019")).toBeNull());
+  });
+
+  it("says how many sources there are, and not that they agree, once the owner picked between them", () => {
+    const two = { ...openedWith(), head: { sources: 2, heldSources: 0, presence: {} } } as unknown as Opened;
+    const { container, rerender } = render(<Page opened={two} state="ready" />);
+    const before = container.querySelector(".pg-head")!.textContent!;
+    rerender(<Page opened={{ ...two, head: { ...two.head!, differed: true } }} state="ready" />);
+    const after = container.querySelector(".pg-head")!.textContent!;
+    expect(before).toContain("2 sources agree");
+    expect(after).toMatch(/2 sources/);
+    expect(after).not.toContain("agree");
   });
 
   it("drawn anew in another place, as when the window gets narrow, it still has its receipt and Undo", async () => {

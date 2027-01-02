@@ -126,6 +126,22 @@ describe("POST /api/career-cards/answer-question", () => {
     expect(res.status).toBe(401);
   });
 
+  it("takes the dates the owner typed, says yes to nothing, and refuses a body that is not one", async () => {
+    const app = await started();
+    const { q } = seedDatesConflict(app.home);
+    const at = { print: q.print, question: q.question }, send = (body: unknown) => app.here("POST", "/api/career-cards/answer-question", { key: app.key, body });
+    for (const more of [{ dates: {} }, { dates: { from: 2010 } }, { dates: { from: "2010", yes: true } }, { dates: { from: "2010" }, choice: "unknown" }, { dates: { from: "2012" } }, { dates: { to: "2010" } }]) {
+      expect((await send({ ...at, ...more })).status, JSON.stringify(more)).toBe(400);
+    }
+    const db = () => { const one = openTwin(app.home); try { return one.prepare("SELECT (SELECT COUNT(*) FROM career_nodes) AS facts, (SELECT COUNT(*) FROM suggestions WHERE state = 'yes') AS yes").get(); } finally { one.close(); } };
+    const before = db();
+    expect(await send({ ...at, dates: { from: "2010" } })).toMatchObject({ status: 200, json: { state: "answered" } });
+    expect(db()).toEqual(before);
+    expect((await app.here("GET", "/api/career-cards/questions", { key: app.key })).json).toEqual({ total: 0, questions: [], said: [q.question] });
+    expect((await send({ ...at, takeBack: true })).status).toBe(200);
+    expect((await app.here("GET", "/api/career-cards/questions", { key: app.key })).json).toMatchObject({ total: 1, said: [] });
+  });
+
   it("answers and takes back from a paired device, and refuses with 401 once the device is removed", async () => {
     const app = await started();
     const { q } = seedDatesConflict(app.home);
@@ -302,7 +318,7 @@ describe("GET /api/career-cards/questions (rt-83)", () => {
     const before = hashDb(app.home);
     const res = await app.here("GET", ROUTE, { key: app.key });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ total: expect.any(Number), questions: expect.any(Array) });
+    expect(res.json).toEqual({ total: expect.any(Number), questions: expect.any(Array), said: [] });
     expect(hashDb(app.home)).toBe(before);
   });
 
