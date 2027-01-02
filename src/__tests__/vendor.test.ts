@@ -326,11 +326,16 @@ describe("staging", () => {
     unpackTarGz(SOURCE_TGZ, source);
     const at = path.join(source, "llama-kiln");
     const build = server.build!;
-    expect(noticesOf(build, at)).toContain("Glaze (MIT)\n===========\n\nMIT License");
-    expect(() => noticesOf({ ...build, unused: [] }, at)).toThrow("no notice speaks for vendor/soot");
-    expect(() => noticesOf({ ...build, notices: [build.notices[1]!] }, at)).toThrow("no notice speaks for vendor/glaze");
-    expect(() => noticesOf({ ...build, notices: [...build.notices, { name: "Ash", licence: "MIT", file: "vendor/ash/LICENSE" }] }, at)).toThrow(/the notice of Ash is not in the source/);
-    expect(() => noticesOf({ ...build, notices: [...build.notices, { name: "Ash", licence: "MIT", file: "server.cpp", lines: [90, 91] }] }, at)).toThrow(/the notice of Ash is empty/);
+    expect(noticesOf(build, at, dir)).toContain("Glaze (MIT)\n===========\n\nMIT License");
+    expect(() => noticesOf({ ...build, unused: [] }, at, dir)).toThrow("no notice speaks for vendor/soot");
+    expect(() => noticesOf({ ...build, notices: [build.notices[1]!] }, at, dir)).toThrow("no notice speaks for vendor/glaze");
+    expect(() => noticesOf({ ...build, notices: [...build.notices, { name: "Ash", licence: "MIT", file: "vendor/ash/LICENSE" }] }, at, dir)).toThrow(/the notice of Ash is not in the source/);
+    expect(() => noticesOf({ ...build, notices: [...build.notices, { name: "Ash", licence: "MIT", file: "server.cpp", lines: [90, 91] }] }, at, dir)).toThrow(/the notice of Ash is empty/);
+    const kept = { ...build, notices: [...build.notices, { name: "Ash", licence: "MIT", file: "vendor/notices/ash.txt", here: true }] };
+    expect(() => noticesOf(kept, at, dir)).toThrow(/the notice of Ash is not in this repo/);
+    fs.mkdirSync(path.join(dir, "vendor", "notices"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "vendor", "notices", "ash.txt"), "Copyright (c) Ash Sweepers\n");
+    expect(noticesOf(kept, at, dir)).toContain("Copyright (c) Ash Sweepers");
   });
 });
 

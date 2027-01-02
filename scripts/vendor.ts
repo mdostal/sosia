@@ -33,8 +33,10 @@ export type VendorFile = {
 export type Notice = {
   name: string;
   licence: string;
-  /** In the source. */
+  /** In the source, or in this repo where the source forgot to carry it. */
   file: string;
+  /** The notice stands in this repo: code that was adapted into the source without its notice. */
+  here?: boolean;
   /** The first and last line of the notice, when the file holds more than that. */
   lines?: [number, number];
   /** The third-party folder this notice speaks for, when the file is not in it. */
@@ -311,10 +313,10 @@ function matching(folder: string, pattern: string): string[] {
  * stops at a notice that is not in the source, and at a folder of third-party
  * code no notice speaks for, so a newer source can't bring one in unseen.
  */
-export function noticesOf(build: VendorBuild, source: string): string {
-  const texts = build.notices.map(({ name, licence, file, lines }) => {
-    const at = path.join(source, file);
-    if (!fs.existsSync(at)) throw new Error(`the notice of ${name} is not in the source: ${file}`);
+export function noticesOf(build: VendorBuild, source: string, root: string): string {
+  const texts = build.notices.map(({ name, licence, file, here, lines }) => {
+    const at = path.join(here ? root : source, file);
+    if (!fs.existsSync(at)) throw new Error(`the notice of ${name} is not in ${here ? "this repo" : "the source"}: ${file}`);
     const all = fs.readFileSync(at, "utf8").split(/\r?\n/);
     const text = (lines ? all.slice(lines[0] - 1, lines[1]) : all).join("\n").trim();
     if (!text || (lines && lines[1] > all.length)) throw new Error(`the notice of ${name} is empty: ${file}`);
@@ -391,7 +393,7 @@ export async function stageVendor(
         fs.rmSync(out, { recursive: true, force: true });
         fs.mkdirSync(out);
         try {
-          notices = noticesOf(build, source);
+          notices = noticesOf(build, source, root);
           (options.build ?? cmakeBuild)({ cmake: find(build.cmake[platform]!), source, out, options: [...(build.options.any ?? []), ...(build.options[platform] ?? [])], targets: build.targets[platform]! });
         } catch (error) {
           throw new Error(`vendor: ${manifest.name}: ${(error as Error).message}`);

@@ -154,8 +154,8 @@ export function checkLicences(lock: Lock): string[] {
   return problems;
 }
 
-/** Code built into what ships beside the app may also be given away with no condition at all. */
-const BUILT_IN = (id: string) => SHIPS(id) || id === "MIT-0" || id === "LicenseRef-Public-Domain";
+/** Code built into what ships beside the app may also be given away with no condition at all, or under Pillow's MIT-CMU, which asks for its notice like MIT. */
+const BUILT_IN = (id: string) => SHIPS(id) || id === "MIT-0" || id === "MIT-CMU" || id === "LicenseRef-Public-Domain";
 
 interface VendorLicences {
   file: string;

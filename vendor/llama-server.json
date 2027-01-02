@@ -103,7 +103,9 @@
       { "name": "Wuffs", "licence": "MIT OR Apache-2.0", "file": "vendor/wuffs/LICENSE" },
       { "name": "llamafile's matrix multiplication", "licence": "MIT", "file": "ggml/src/ggml-cpu/llamafile/sgemm.cpp", "lines": [1, 22] },
       { "name": "YaRN", "licence": "MIT", "file": "ggml/src/ggml-cpu/ops.cpp", "lines": [6375, 6376] },
-      { "name": "ggllm.cpp", "licence": "MIT", "file": "src/llama-vocab.cpp", "lines": [249, 250] }
+      { "name": "ggllm.cpp", "licence": "MIT", "file": "src/llama-vocab.cpp", "lines": [249, 250] },
+      { "name": "Pillow's image resampling", "licence": "MIT-CMU", "file": "vendor/notices/pillow.txt", "here": true },
+      { "name": "Arm's optimized routines", "licence": "MIT", "file": "vendor/notices/arm-optimized-routines.txt", "here": true }
     ]
   }
 }
