@@ -184,6 +184,30 @@ describe("employerRows", () => {
     expect([result.rows[0]!.fromIso, result.rows[0]!.toIso]).toEqual(["2010-01", "2019-12"]);
   });
 
+  it("gives one employer's years the same way everywhere, and does not choose silently where a role lies outside them", () => {
+    const years = (own: Partial<TimelineSpanInput>, role: Partial<TimelineSpanInput>) => {
+      const row = employerRows([
+        span(1, "Gullwing Ferries", { kind: "employer", validFrom: null, validTo: null, end: "unknown", confirmed: true, evidence: 1, ...own }),
+        span(2, "Deck hand", { employers: ["Gullwing Ferries"], confirmed: true, evidence: 1, ...role }),
+      ]).rows[0]!;
+      return [row.fromIso, row.toIso, row.ongoing, row.differs];
+    };
+    expect(years({ validFrom: "2010", validTo: "2015" }, { validFrom: "2018-01", validTo: null, end: "ongoing" })).toEqual(["2010", "2015", false, true]);
+    expect(years({ validTo: "2019-06" }, { validFrom: "2015-01", validTo: "2019-06", end: "known" })).toEqual(["2015-01", "2019-06", false, false]);
+    expect(years({ validFrom: "2010" }, { validFrom: "2018-01", validTo: null, end: "ongoing" })).toEqual(["2010", "going", true, false]);
+    expect(years({ validFrom: "2010", validTo: "2019" }, { validFrom: "2010-03", validTo: "2019-11", end: "known" })).toEqual(["2010", "2019", false, false]);
+    expect(years({ validFrom: "2012-05", validTo: "2019" }, { validFrom: "2009-01", validTo: "2013-01", end: "known" })).toEqual(["2012-05", "2019", false, true]);
+    expect(years({}, { validFrom: "2012-05", validTo: "2013-01", end: "known" })).toEqual(["2012-05", "2013-01", false, false]);
+  });
+
+  it("keeps two firms of one name apart when nothing says which a role was at", () => {
+    const north = (id: number) => span(id, "North Star", { kind: "employer", validFrom: null, validTo: null, confirmed: true, evidence: 1 });
+    const role = (id: number, name: string, from: string, to: string) => span(id, name, { employers: ["North Star"], validFrom: from, validTo: to, end: "known", confirmed: true, evidence: 1 });
+    const result = employerRows([north(10), north(20), role(11, "Deck hand", "1998-02", "2000-01"), role(21, "Pilot", "2023-01", "2024-09")]);
+    expect(result.rows.map((r) => r.roles.map((x) => x.name))).toEqual([["Pilot"], ["Deck hand"]]);
+    expect(result.employerCount).toBe(2);
+  });
+
   it("separates dated education and certifications into learned", () => {
     const items: TimelineSpanInput[] = [
       span(1, "First aid", { kind: "certification", validFrom: "2023-11", validTo: "2028-11", end: "known" }),

@@ -114,7 +114,7 @@ export function spanToPiece(
     sources: span.sources,
     from: span.from,
     to: span.end === "ongoing" ? "going" : span.end === "unknown" ? null : span.to,
-    freelance: !isProject && Boolean(place?.freelance),
+    freelance: Boolean(place?.freelance),
     project: isProject || isSoloRole ? span.viaName : null,
     job: isSoloRole ? null : jobName,
   };

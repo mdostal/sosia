@@ -75,6 +75,7 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
   const listRefs = useRef<Partial<Record<TrayId, HTMLDivElement | null>>>({});
   const rowBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const focusRowKey = useRef<string | null>(null);
+  const handledRequest = useRef(0);
 
   // Error retry state (same 240 ms patience rule as YearsOfUse, motion.yaml).
   const [retrying, setRetrying] = useState(false);
@@ -89,7 +90,9 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
   }, [openLink]);
 
   useEffect(() => {
-    if (!openTrayRequest) return;
+    // Once for each press: the screen hands the same request over again on every render.
+    if (!openTrayRequest || openTrayRequest.seq === handledRequest.current) return;
+    handledRequest.current = openTrayRequest.seq;
     const { id } = openTrayRequest;
     setOpenTrays((prev) => {
       if (prev.has(id)) return prev;

@@ -1,6 +1,7 @@
 // Reusable page-with-margin (rt-18, rt-79, Brief E: .pHive/design/career-page).
 // Left: what is claimed; right: where it is written, separated by one straight edge.
 // Shared by JobCard (ticks + inline questions via slots) and opened pages on Timeline & Record.
+import { isFreelanceName } from "./timeline-rows.ts";
 import {
   Fragment,
   useCallback,
@@ -93,6 +94,8 @@ export interface OpenedFact {
   state: PieceState;
   takenIn: boolean;
   conflict?: Question;
+  /** Set by the timeline: a role lies outside this employer's own years. */
+  differs?: boolean;
 }
 
 export interface Opened {
@@ -503,7 +506,7 @@ function openedToPiece(opened: Opened): Piece {
   const firstClient = byKind.get("clients")?.[0]?.name ?? null;
   const firstProject = byKind.get("projects")?.[0]?.name ?? null;
   const talks = byKind.get("talks")?.length ?? 0;
-  const state = mapSureState(fact.state, fact.takenIn, fact.conflict, numbered.length);
+  const state = fact.differs ? "conflict" : mapSureState(fact.state, fact.takenIn, fact.conflict, numbered.length);
   const normFrom = fact.from ? normalizeDateToken(fact.from, false) : null;
   const normTo = fact.to ? normalizeDateToken(fact.to, true) : null;
   const differ = questionToDiffer(fact.conflict, { kind, from: normFrom, to: normTo });
@@ -596,7 +599,8 @@ function openedToPiece(opened: Opened): Piece {
       name: fact.name,
       from: normFrom,
       to: normTo,
-      who: firstEmployer,
+      who: firstEmployer && !isFreelanceName(firstEmployer) ? firstEmployer : null,
+      freelance: isFreelanceName(firstEmployer ?? fact.name),
       state,
       differ,
       sources: numbered.length,

@@ -70,6 +70,8 @@ export interface FactRow {
   employers: string[];
   /** The state of each employer link, in the same order as `employers`. */
   employerStates: PieceState[];
+  /** A role's or project's employers by id, so two of one name stay two. Never a held or denied employer. */
+  employerRefs?: Array<{ link: string; name: string }>;
   lastPracticedAt: string | null;
   /** How far it stands, as prove() says it: proof, what that proof means and the answer. Never one number. */
   proof: Proof;
@@ -181,6 +183,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   const now = new Date();
   const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states), states);
   const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
+  const employerRefs = employerRefsOf(db, rows.map((row) => row.id), states);
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
     const ids = JSON.stringify(nodes.map(n => n.id));
@@ -221,6 +224,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       certificates: (certificates.get(row.id) ?? []),
       employers: employerEntries.map((entry) => entry.name),
       employerStates: employerEntries.map((entry) => entry.state),
+      ...(row.kind === "role" || row.kind === "project" ? { employerRefs: employerRefs.get(row.id) ?? [] } : {}),
       lastPracticedAt: row.last_practiced_at,
       proof,
       proofMeans: PROOF_MEANS[proof],
@@ -749,4 +753,26 @@ export function openSource(db: DatabaseSync, link: string) {
     issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null,
     credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null,
   } } };
+}
+
+/**
+ * The employer facts behind `employers`, for the whole page in one query. Two of one name are two here.
+ * A link that `employers` would not name is left out, and so is an employer that is itself held or denied.
+ */
+function employerRefsOf(db: DatabaseSync, ids: number[], states: ReturnType<typeof statesFor>): Map<number, Array<{ link: string; name: string }>> {
+  const shows = edgesShown(db, "owner", undefined, states);
+  const rows = db
+    .prepare(
+      `SELECT e.id AS edge, e.from_id AS id, n.id AS employer, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+       WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL
+       ORDER BY e.id`,
+    )
+    .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; employer: number; name: string }>;
+  const found = new Map<number, Array<{ link: string; name: string }>>();
+  for (const { edge, id, employer, name } of rows) {
+    const link = `sosia:fact/${employer}`, list = found.get(id) ?? [];
+    if (!shows(edge) || ["held", "denied"].includes(states({ nodeId: employer }).state) || list.some((ref) => ref.link === link)) continue;
+    found.set(id, [...list, { link, name }]);
+  }
+  return found;
 }

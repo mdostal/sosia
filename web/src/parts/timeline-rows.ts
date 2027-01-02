@@ -91,6 +91,8 @@ export interface EmployerRow<T extends TimelineSpanInput = TimelineSpanInput> {
   fromIso: string | null;
   /** "going", a date string, or null when open-ended / unknown. */
   toIso: string | null;
+  /** A role lies outside the employer's own years: the sources disagree, and the own years are shown. */
+  differs: boolean;
   roles: T[];
   projects: T[];
   /** Items drawn as bars in this row (dated roles; else dated projects; else dated employer itself). */
@@ -115,6 +117,39 @@ const byNewestStart = <T extends TimelineSpanInput>(a: T, b: T): number => {
   if (aStart === null && bStart !== null) return 1;
   return a.name.localeCompare(b.name, "en");
 };
+
+/**
+ * The years of one employer: its own where it has them, otherwise from its roles (`basis`), side by side.
+ * `differs`: something in `basis` certainly lies outside the own years. Nothing is chosen silently then.
+ */
+export function employerYears(
+  own: TimelineSpanInput | null,
+  basis: readonly TimelineSpanInput[],
+): { fromIso: string | null; toIso: string | null; differs: boolean } {
+  let fromIso: string | null = null;
+  for (const item of basis) {
+    const w = parseWhen(item.validFrom);
+    if (w && (fromIso === null || w.t < parseWhen(fromIso)!.t)) fromIso = item.validFrom;
+  }
+  let toIso: string | null = null;
+  if (basis.some((x) => x.end === "ongoing")) toIso = "going";
+  else if (!basis.some((x) => x.validFrom && !x.validTo)) {
+    for (const item of basis) {
+      const e = parseEnd(item.validTo);
+      if (e !== null && (toIso === null || e > parseEnd(toIso)!)) toIso = item.validTo;
+    }
+  }
+  const ownFrom = parseWhen(own?.validFrom);
+  const ownTo = own?.end === "ongoing" ? null : parseEnd(own?.validTo);
+  const differs = basis.some((x) => {
+    const from = parseEnd(x.validFrom);
+    if (ownFrom && from !== null && from <= ownFrom.t) return true;
+    if (ownTo === null) return false;
+    const last = parseWhen(x.validTo ?? x.validFrom);
+    return x.end === "ongoing" || (last !== null && last.t >= ownTo);
+  });
+  return { fromIso: own?.validFrom ?? fromIso, toIso: own?.end === "ongoing" ? "going" : own?.validTo ?? toIso, differs };
+}
 
 /** Compare employer rows: still going first, then newest start first, unknown start last. */
 export function compareEmployerRows<T extends TimelineSpanInput>(a: EmployerRow<T>, b: EmployerRow<T>): number {
@@ -185,6 +220,8 @@ export function employerRows<T extends TimelineSpanInput>(
 
   const learned: T[] = [];
   const undated: T[] = [];
+  /** Names that two employers share, where something dated does not say which. */
+  const unknownNames = new Set<string>();
 
   /**
    * The row of an employer a role or project names. Where two employers have that
@@ -198,7 +235,12 @@ export function employerRows<T extends TimelineSpanInput>(
     const named = employersByNorm.get(norm) ?? [];
     const fact = named.length === 1 ? named[0]! : named.find((e) => item.employerLinks?.includes(e.link));
     if (fact) return ensureBucket(`emp:${fact.link}`, fact.name, false, true, fact);
-    return ensureBucket(`emp-name:${norm}`, named[0]?.name ?? empName, false, named.length === 0, null);
+    // Two of this name and no id: each stands by itself. No two are put together by a guess.
+    if (named.length > 1) {
+      if (parseWhen(item.validFrom)) unknownNames.add(norm);
+      return ensureBucket(`emp-name:${norm}:${item.link}`, named[0]!.name, false, false, null);
+    }
+    return ensureBucket(`emp-name:${norm}`, empName, false, true, null);
   };
 
   for (const item of active) {
@@ -257,48 +299,10 @@ export function employerRows<T extends TimelineSpanInput>(
             : [];
 
     const basis = datedItems.length > 0 ? datedItems : roles.length > 0 ? roles : projects;
-    const ongoing = basis.some((x) => x.end === "ongoing") || b.employerFact?.end === "ongoing";
-
-    let earliestMs: number | null = null;
-    let fromIso: string | null = null;
-    for (const item of basis) {
-      const w = parseWhen(item.validFrom);
-      if (w && (earliestMs === null || w.t < earliestMs)) {
-        earliestMs = w.t;
-        fromIso = item.validFrom;
-      }
-    }
-    if (earliestMs === null && b.employerFact) {
-      const w = parseWhen(b.employerFact.validFrom);
-      if (w) {
-        earliestMs = w.t;
-        fromIso = b.employerFact.validFrom;
-      }
-    }
-
-    let endMs: number | null = null;
-    let toIso: string | null = null;
-    const own = b.employerFact;
-    if (own && (own.validFrom || own.validTo)) {
-      // Its own years where it has them: the row says what its page says.
-      fromIso = own.validFrom;
-      toIso = own.end === "ongoing" ? "going" : own.validTo;
-      endMs = parseEnd(own.validTo);
-      earliestMs = parseWhen(own.validFrom)?.t ?? earliestMs;
-    } else if (ongoing) {
-      toIso = "going";
-    } else {
-      const hasOpenEnd = basis.some((x) => x.validFrom && !x.validTo && x.end !== "ongoing");
-      if (!hasOpenEnd) {
-        for (const item of basis) {
-          const e = parseEnd(item.validTo);
-          if (e !== null && (endMs === null || e > endMs)) {
-            endMs = e;
-            toIso = item.validTo;
-          }
-        }
-      }
-    }
+    const years = employerYears(b.employerFact, basis);
+    const ongoing = years.toIso === "going";
+    const startMs = parseWhen(years.fromIso)?.t ?? null;
+    const endMs = ongoing ? null : parseEnd(years.toIso);
 
     const openLink = b.employerFact?.link ?? roles[0]?.link ?? projects[0]?.link ?? "";
     const linkSet = new Set<string>();
@@ -314,10 +318,11 @@ export function employerRows<T extends TimelineSpanInput>(
       free: b.free,
       countsAsEmployer: b.countsAsEmployer,
       ongoing,
-      startMs: earliestMs,
+      startMs,
       endMs,
-      fromIso,
-      toIso,
+      fromIso: years.fromIso,
+      toIso: years.toIso,
+      differs: years.differs,
       roles,
       projects,
       datedItems,
@@ -332,7 +337,13 @@ export function employerRows<T extends TimelineSpanInput>(
     rows,
     learned,
     undated,
-    employerCount: rows.filter((r) => r.countsAsEmployer && !r.free && r.datedItems.length > 0).length,
+    employerCount:
+      rows.filter((r) => r.countsAsEmployer && !r.free && r.datedItems.length > 0).length +
+      // Each of a shared name is an employer, also where no row can be given to it.
+      [...unknownNames].reduce((more, norm) => {
+        const named = employersByNorm.get(norm)!;
+        return more + named.filter((e) => !buckets.has(`emp:${e.link}`) || rows.every((r) => r.key !== `emp:${e.link}` || r.datedItems.length === 0)).length;
+      }, 0),
     hasFreelance: rows.some((r) => r.free && r.datedItems.length > 0),
   };
 }
@@ -637,7 +648,6 @@ export function timelineSummary(
     return "Nothing on file has a date yet, so there are no years to show. That does not mean nothing happened.";
   }
   const yearsText = span.first === span.last ? String(span.first) : `${span.first} to ${span.last}`;
-  const datedEmployers = result.rows.filter((r) => r.countsAsEmployer && !r.free && r.datedItems.length > 0);
   const datedFreelance = result.rows.some((r) => r.free && r.datedItems.length > 0);
 
   const employerStarts = result.rows
@@ -656,8 +666,8 @@ export function timelineSummary(
   }
   const goingSentence = ongoingPhrases.length > 0 ? ` Still going: ${joinList(ongoingPhrases)}.` : "";
 
-  if (datedEmployers.length > 0) {
-    const countText = datedEmployers.length === 1 ? "One employer" : `${datedEmployers.length.toLocaleString("en")} employers`;
+  if (result.employerCount > 0) {
+    const countText = result.employerCount === 1 ? "One employer" : `${result.employerCount.toLocaleString("en")} employers`;
     return `${countText} with dates since ${sinceYear}${datedFreelance ? ", and freelance" : ""}.${goingSentence}`;
   }
   if (datedFreelance) {

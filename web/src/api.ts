@@ -192,6 +192,8 @@ export interface FactRow {
   employers: string[];
   /** The state of each employer link, beside `employers`. */
   employerStates?: PieceState[];
+  /** Roles and projects: their employers by id. Absent on a server before this field. */
+  employerRefs?: Array<{ link: string; name: string }>;
   lastPracticedAt: string | null;
   proof: 0 | 1 | 2 | 3;
   proofMeans: string;

@@ -1459,6 +1459,12 @@ if (scenario === "drawn-edges") {
   role("Deck hand", "2005-01", "2006-01", older.id);
   role("Mate", "2015-01", "2016-01", older.id);
   role("Harbour pilot", "2009-01", "2010-01", newer.id);
+  // Work with no employer on file, short against the long years around it.
+  for (const [name, from, to] of [["Independent Advisor", "2015-06", "2016-06"], ["Tide reader", "2025-01", "2025-03"]] as const) {
+    const r = upsertCareerNode({ kind: "role", name, validFrom: from, validTo: to, confirmationState: "owner_confirmed" }, at);
+    addCareerEvidence({ nodeId: r.id }, passage, at);
+    sayYes(db, r.id, yes);
+  }
   for (const [kind, name, from, to] of [
     ["role", "DENIED dated role", "2001-01", "2002-01"],
     ["role", "DENIED undated role", null, null],

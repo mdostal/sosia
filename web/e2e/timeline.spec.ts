@@ -753,7 +753,7 @@ test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut t
 test("two employers of one name stay two with their own roles, and what the owner denied stands nowhere", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chart = await openTimeline(page, await serve("drawn-edges"));
-  const rows = chart.locator("li.tl-row-group[data-employer]");
+  const rows = chart.locator('li.tl-row-group[data-employer]:not([data-row-key^="solo:"])');
   await expect(rows).toHaveCount(2);
   await expect(rows.filter({ hasText: "Harbour pilot" })).not.toContainText("Mate");
   await expect(rows.filter({ hasText: "Deck hand" })).toContainText("Mate");
@@ -844,4 +844,73 @@ test("the years-from line crosses no words, and resizing never replays the opene
     await page.waitForTimeout(250);
   }
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
+test("no label of a bar is cut or leaves the screen, at any scale or width, also for work with no employer", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTimeline(page, await serve("drawn-edges"));
+  await expect(page.locator(".tl-say")).not.toContainText(/freelance/i);
+  await expect(page.locator("li.tl-row-group", { hasText: "Independent Advisor" })).toContainText("employer not on file");
+  const cut = () =>
+    page.evaluate(() => {
+      const found: string[] = [];
+      const surface = document.querySelector(".tl-surface")!.getBoundingClientRect();
+      for (const el of document.querySelectorAll<HTMLElement>(".tl-bar-label, .tl-bar-extra")) {
+        const r = el.getBoundingClientRect();
+        const inner = [...el.children].map((c) => c.getBoundingClientRect().right);
+        if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) found.push(`cut: ${el.textContent} (${el.clientWidth} of ${el.scrollWidth})`);
+        else if (Math.max(r.right, ...inner) > surface.right + 0.5) found.push(`outside: ${el.textContent}`);
+      }
+      return found;
+    });
+  for (const width of [1100, 1250, 1440, 2200]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const scale of ["Years", "Months", "Days"]) {
+      await page.getByRole("button", { name: scale, exact: true }).click();
+      await expect.poll(cut, { message: `${width} ${scale}` }).toEqual([]);
+    }
+  }
+});
+
+test("pointing at a job or reaching it by keyboard rings its bar, never the wider button around the name", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("drawn-timeline"));
+  const job = chart.locator('button.tl-it[aria-label^="Evening class teacher"]');
+  const look = () =>
+    job.evaluate((el) => {
+      const button = getComputedStyle(el);
+      const bar = getComputedStyle(el.querySelector(".tl-bar-track")!);
+      const solid = getComputedStyle(el.querySelector(".tl-bar-s, .tl-bar-tip")!);
+      return { button: [button.boxShadow, button.outlineStyle], bar: bar.outlineStyle, shape: solid.boxShadow !== "none" };
+    });
+  await job.locator(".tl-bar-track").hover();
+  await still(page);
+  await expect.poll(async () => (await look()).button[0]).toBe("none");
+  expect((await look()).shape).toBe(true);
+
+  await page.mouse.move(2, 2);
+  // Reached by keyboard: from the control before it.
+  await job.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(job).toBeFocused();
+  expect(await look()).toMatchObject({ button: ["none", "none"], bar: "solid" });
+});
+
+test("after Back the page stands in the row of the address, in the chart and on the phone", async ({ page, serve }) => {
+  const served = await serve("drawn-timeline");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await openTimelineAny(page, served);
+    const rows = page.locator(width >= 1100 ? "li.tl-row-group" : "li.tl-em");
+    const first = rows.filter({ hasText: "Larkspur Maps" });
+    const second = rows.filter({ hasText: "Hollowbrook" });
+    await first.locator(width >= 1100 ? "button.tl-emp" : "button.tl-emp-btn").click();
+    await expect(first.locator("#tl-opened-page")).toBeVisible();
+    await second.locator(width >= 1100 ? "button.tl-emp" : "button.tl-emp-btn").click();
+    await expect(second.locator("#tl-opened-page")).toBeVisible();
+    await page.goBack();
+    await expect(first.locator("#tl-opened-page")).toContainText("Larkspur Maps");
+    await expect(second.locator("#tl-opened-page")).toHaveCount(0);
+  }
 });

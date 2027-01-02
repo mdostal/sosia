@@ -662,32 +662,108 @@ describe("the drawn timeline (rt-80)", () => {
     expect(within(larkspurRow).queryByRole("article")).toBeNull();
   });
 
-  it("asks each of two employers of one name for its roles, and guesses nothing from the dates", async () => {
-    const yes = { confirmed: true, confirmation: "owner_confirmed", evidence: 1 };
-    const role = (id: number, name: string, from: string, to: string) => fact(id, name, { kind: "role", employers: ["North Star"], validFrom: from, validTo: to, end: "known", ...yes });
-    const opened = (id: number, roles: number[]): Opened => ({
-      fact: { id, link: `sosia:fact/${id}`, kind: "employer", name: "North Star", from: null, to: null, state: "yes", takenIn: false },
-      groups: [{ kind: "roles", lines: roles.map((r) => ({ name: "r", link: `sosia:fact/${r}`, state: "yes", takenIn: false, from: null, to: null, sources: [] })) }],
-      numbered: [],
-      held: 0,
+  const YES = { confirmed: true, confirmation: "owner_confirmed", evidence: 1 };
+  const factsOf = (all: ReturnType<typeof fact>[]): Routes[string] => (url) => ({ body: { items: all.filter((f) => f.kind === url.searchParams.get("kind")), next: null } });
+  const northStars = (ids: boolean) => {
+    const role = (id: number, name: string, of: number, from: string, to: string) =>
+      fact(id, name, { kind: "role", employers: ["North Star"], ...(ids ? { employerRefs: [{ link: `sosia:fact/${of}`, name: "North Star" }] } : {}), validFrom: from, validTo: to, end: "known", ...YES });
+    return careerRoutes({
+      "/api/facts": factsOf([
+        fact(601, "North Star", { kind: "employer", ...YES }),
+        fact(602, "North Star", { kind: "employer", ...YES }),
+        role(611, "Deck hand", 601, "2005-01", "2006-01"),
+        role(612, "Mate", 601, "2015-01", "2016-01"),
+        role(621, "Pilot", 602, "2009-01", "2010-01"),
+      ]),
     });
-    show(
-      careerRoutes({
-        "/api/facts": (url) => {
-          const kind = url.searchParams.get("kind");
-          if (kind === "employer") return { body: { items: [fact(601, "North Star", { kind: "employer", ...yes }), fact(602, "North Star", { kind: "employer", ...yes })], next: null } };
-          if (kind === "role") return { body: { items: [role(611, "Deck hand", "2005-01", "2006-01"), role(612, "Mate", "2015-01", "2016-01"), role(621, "Pilot", "2009-01", "2010-01")], next: null } };
-          return { body: { items: [], next: null } };
-        },
-        "/api/opened/601": { body: opened(601, [611, 612]) },
-        "/api/opened/602": { body: opened(602, [621]) },
-      }),
-    );
+  };
+
+  it("tells two employers of one name apart by the ids the facts give, and asks for no page to do it", async () => {
+    show(northStars(true));
     const drawn = await chart();
     const row = (id: number) => drawn.querySelector<HTMLElement>(`li[data-employer="sosia:fact/${id}"]`)!;
     expect(row(601).dataset.works!.split(" ").sort()).toEqual(["sosia:fact/601", "sosia:fact/611", "sosia:fact/612"]);
     expect(row(602).dataset.works!.split(" ").sort()).toEqual(["sosia:fact/602", "sosia:fact/621"]);
     expect(screen.getByText(/2 employers with dates since 2005/)).toBeTruthy();
+  });
+
+  it("still draws without those ids, and puts no two unknown roles in one row", async () => {
+    show(northStars(false));
+    const drawn = await chart();
+    expect(drawn.querySelectorAll("li.tl-row-group[data-row-key]").length).toBe(3);
+    expect(screen.getByText(/2 employers with dates since 2005/)).toBeTruthy();
+  });
+
+  it("puts the page in the row of the address after Back, not in the row last pressed", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes());
+    const drawn = await chart();
+    const row = (name: RegExp) => within(drawn).getByRole("heading", { level: 3, name }).closest<HTMLElement>("li.tl-row-group")!;
+    await user.click(within(row(/Larkspur Maps/)).getByRole("button", { name: /^Larkspur Maps/ }));
+    await within(row(/Larkspur Maps/)).findByRole("article");
+    const back = window.location.hash;
+    await user.click(within(row(/Hollowbrook/)).getByRole("button", { name: /^Hollowbrook/ }));
+    await within(row(/Hollowbrook/)).findByRole("article");
+    window.location.hash = back;
+    expect(await within(row(/Larkspur Maps/)).findByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
+    expect(within(row(/Hollowbrook/)).queryByRole("article")).toBeNull();
+  });
+
+  it("goes to the tray once for one press of the link, and leaves the focus alone after it", async () => {
+    const user = userEvent.setup();
+    show(careerRoutes({ "/api/spans": { body: { rows: [], held: 0, undrawn: 0, trays: { undated: [{ link: "sosia:fact/700", kind: "role", name: "Volunteer", reason: "no_dates" }], untied: [], projectsFromRepositories: [] } } } }));
+    await chart();
+    await user.click(screen.getByRole("button", { name: "1 job has no date" }));
+    const tray = screen.getByRole("button", { name: /Work without dates/ });
+    await vi.waitFor(() => expect(document.activeElement).toBe(tray));
+    const months = screen.getByRole("button", { name: "Months" });
+    await user.click(months);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(document.activeElement).toBe(months);
+  });
+
+  it("says a disputed employer's own years the same in row, box, page and list, and that sources differ", async () => {
+    const user = userEvent.setup();
+    const opened: Opened = { fact: { id: 801, link: "sosia:fact/801", kind: "employer", name: "Gullwing Ferries", from: "2010", to: "2015", state: "yes", takenIn: false }, groups: [], numbered: [], held: 0 };
+    show(
+      careerRoutes({
+        "/api/facts": factsOf([
+          fact(801, "Gullwing Ferries", { kind: "employer", validFrom: "2010", validTo: "2015", end: "known", ...YES }),
+          fact(811, "Deck hand", { kind: "role", employers: ["Gullwing Ferries"], validFrom: "2018-01", validTo: null, end: "ongoing", ...YES }),
+        ]),
+        "/api/opened/801": { body: opened },
+      }),
+    );
+    const drawn = await chart();
+    const name = within(drawn).getByRole("button", { name: /^Gullwing Ferries/ });
+    const described = () => document.getElementById(name.getAttribute("aria-describedby")!)?.textContent ?? "";
+    for (const said of [name.textContent!, `${name.getAttribute("aria-label")} ${described()}`]) {
+      expect(said).toContain("2010 to 2015");
+      expect(said).not.toMatch(/still going/i);
+      expect(said).toContain("sources name different years");
+    }
+    await user.click(name);
+    const page = await within(drawn).findByRole("article", { name: /Gullwing Ferries/ });
+    expect(page.textContent).toContain("2010 to 2015");
+    expect(page.textContent).toContain("sources name different years");
+    await user.click(screen.getByRole("button", { name: "List" }));
+    const list = document.getElementById("tl-worked-list")!;
+    expect(list.querySelector(".tl-emh")!.textContent).toContain("2010 to 2015");
+    expect(list.querySelector(".tl-emh")!.textContent).toContain("sources name different years");
+  });
+
+  it("says employer not on file for a role with none, in its row and on its page, never freelance", async () => {
+    const user = userEvent.setup();
+    const solo = fact(901, "Independent Advisor", { kind: "role", employers: [], validFrom: "2015-06", validTo: "2016-06", end: "known", ...YES });
+    const opened: Opened = { fact: { id: 901, link: "sosia:fact/901", kind: "role", name: "Independent Advisor", from: "2015-06", to: "2016-06", state: "yes", takenIn: false }, groups: [], numbered: [], held: 0 };
+    show(careerRoutes({ "/api/facts": factsOf([solo]), "/api/opened/901": { body: opened } }));
+    const drawn = await chart();
+    const name = within(drawn).getByRole("button", { name: /^Independent Advisor Jun 2015/ });
+    expect(name.textContent).toContain("employer not on file");
+    await user.click(name);
+    const page = await within(drawn).findByRole("article", { name: /Independent Advisor/ });
+    expect(page.textContent).toContain("employer not on file");
+    expect(document.body.textContent).not.toMatch(/freelance/i);
   });
 
   it("dates a lone role whose name stands beside or below its bar", async () => {

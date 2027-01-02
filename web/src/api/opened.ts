@@ -51,6 +51,8 @@ export interface Opened {
     state: OpenedPieceState;
     takenIn: boolean;
     conflict?: Question;
+    /** Set by the timeline: a role lies outside this employer's own years. */
+    differs?: boolean;
   };
   groups: OpenedGroup[];
   numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[] }>;

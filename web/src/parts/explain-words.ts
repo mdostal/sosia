@@ -31,7 +31,7 @@ export interface Piece {
   at?: string | null;
   /** certificate: when it ran out. */
   past?: string | null;
-  /** role (without it: freelance), certificate, school. */
+  /** role (without it and without `freelance`: the employer is not on file), certificate, school. */
   who?: string | null;
   /** project, client, result, technology. */
   job?: string | null;
@@ -169,13 +169,15 @@ function spans(uses: Part[]): Span[] {
   return out;
 }
 
-const jobsOf = (uses: Part[]) => unique(uses.map((u) => u.job ?? ""));
+/** A use with no job that is not freelance work: where it was is not on file. */
+const NOWHERE = "?";
+const jobsOf = (uses: Part[]) => unique(uses.map((u) => u.job || (u.freelance ? "" : NOWHERE)));
 
 /** Where, with the jobs that a source denies as "perhaps". */
 function whereWords(uses: Part[]): string {
   const sure = jobsOf(uses.filter((u) => !doubted(u)));
   const maybe = jobsOf(uses.filter(doubted)).filter((job) => !sure.includes(job));
-  const name = (job: string) => job || "your freelance work";
+  const name = (job: string) => (job === NOWHERE ? "work whose employer is not on file" : job || "your freelance work");
   const at = (sure[0] ?? maybe[0]) ? "at" : "in";
   const names = [...sure.map(name), ...maybe.map((job) => (sure.length ? `perhaps ${name(job)}` : name(job)))];
   return `${sure.length ? "" : "perhaps "}${at} ${list(names)}`;
@@ -238,7 +240,7 @@ function plainWhen(p: Piece): string[] {
     case "job":
       return some<string>([...time, list(some<string>([p.roles && count(p.roles, "role"), p.projects && count(p.projects, "project"), p.clients && count(p.clients, "client")]))]);
     case "role":
-      return [...time, p.who ? `at ${p.who}` : "freelance"];
+      return [...time, p.who ? `at ${p.who}` : p.freelance ? "freelance" : "employer not on file"];
     case "project":
       return [...time, some<string>(["a project", at, p.forWhom && `for ${p.forWhom}`]).join(" ")];
     case "client":
@@ -302,7 +304,7 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
   }
   if (p.kind === "job") {
     more.unshift(...counts(p.lines ?? [], { on, canAnswer, yes: true })); // after a dispute about the job itself
-    if (!p.differ) return more;
+    if (!p.differ && state !== "conflict") return more;
   }
 
   const there = p.kind === "technology" && Boolean(p.job || p.project || p.freelance);

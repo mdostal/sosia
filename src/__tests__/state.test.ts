@@ -446,6 +446,8 @@ describe("which edges a reader sees", () => {
 
 describe("what GigRadar brought", () => {
   const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+  /** Without what `GET /api/facts` began to tell after `BEFORE` was recorded: `employerRefs` (rt-80). */
+  const asBefore = (told: string): string => JSON.stringify(JSON.parse(told, (key, value: unknown) => (key === "employerRefs" ? undefined : value)));
   /** A made-up export with edges of every kind; `held` makes their one source a call that looks private. */
   const exported = (held = false): string => {
     const file = path.join(root, "gigradar.db"), db = new DatabaseSync(file);
@@ -472,10 +474,10 @@ describe("what GigRadar brought", () => {
   it("is told at every door as before, in a mirror and after the switch", async () => {
     const source = exported();
     expect(read((db) => EDGE_DOORS.filter(({ tells }) => !tells(db)).map(({ name }) => name))).toEqual([]);
-    const mirror = sha(read(everyDoor));
+    const mirror = sha(asBefore(read(everyDoor)));
     await switched(source);
     expect(read((db) => EDGE_DOORS.filter(({ tells }) => !tells(db)).map(({ name }) => name))).toEqual([]);
-    expect({ mirror, switched: sha(read(everyDoor)) }).toEqual(BEFORE);
+    expect({ mirror, switched: sha(asBefore(read(everyDoor))) }).toEqual(BEFORE);
   });
 
   it("is told at no door while its source is held, also after the switch", async () => {
