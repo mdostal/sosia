@@ -1,0 +1,50 @@
+{
+  "name": "llama-server",
+  "version": "b13869",
+  "licence": "MIT",
+  "source": "https://github.com/ggml-org/llama.cpp/releases/tag/b13869",
+  "main": "llama-server",
+  "licenceFile": "LICENSE",
+  "files": [
+    {
+      "platform": "linux-x64",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13869/llama-b13869-bin-ubuntu-vulkan-x64.tar.gz",
+      "sha256": "8c3a5a72fcb76a6a02aff0c903516c05fc2a22ed3fab798a7274d24b94342da7",
+      "size": 33133331,
+      "archive": true,
+      "keep": [
+        "llama-b13869/llama-server",
+        "llama-b13869/LICENSE",
+        "llama-b13869/libllama-server-impl.so",
+        "llama-b13869/libllama-common.so.1",
+        "llama-b13869/libllama.so.1",
+        "llama-b13869/libmtmd.so.1",
+        "llama-b13869/libggml.so.1",
+        "llama-b13869/libggml-base.so.1",
+        "llama-b13869/libggml-cpu-*.so",
+        "llama-b13869/libggml-vulkan.so"
+      ]
+    },
+    {
+      "platform": "darwin-arm64",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13869/llama-b13869-bin-macos-arm64.tar.gz",
+      "sha256": "cd166e936271340ac6cc9706e95cf7677b236742004a224cdb9f68c0b66fdd2a",
+      "size": 17997357,
+      "archive": true,
+      "keep": [
+        "llama-b13869/llama-server",
+        "llama-b13869/LICENSE",
+        "llama-b13869/libllama-server-impl.dylib",
+        "llama-b13869/libllama-common.1.dylib",
+        "llama-b13869/libllama.1.dylib",
+        "llama-b13869/libmtmd.1.dylib",
+        "llama-b13869/libggml.1.dylib",
+        "llama-b13869/libggml-base.1.dylib",
+        "llama-b13869/libggml-cpu.1.dylib",
+        "llama-b13869/libggml-blas.1.dylib",
+        "llama-b13869/libggml-metal.1.dylib",
+        "llama-b13869/libggml-rpc.1.dylib"
+      ]
+    }
+  ]
+}
