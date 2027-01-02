@@ -300,6 +300,34 @@ describe("How you sound", () => {
     expect(calls.filter((c) => c.url.pathname === "/api/voice/fits")).toHaveLength(2);
   });
 
+  it("keeps a second press that comes while the first is being saved", async () => {
+    const stored: boolean[] = [];
+    let letGo = () => {};
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(0) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/fits": async (_u, init): Promise<Reply> => {
+        const { marked } = body(init) as { marked: boolean };
+        if (!stored.length) await new Promise<void>((go) => (letGo = go));
+        stored.push(marked);
+        return { body: { fits: { first: marked ? ["work"] : [], second: [] } } };
+      },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    await screen.findByText("Version one of note 1.");
+    const work = within(screen.getByRole("group", { name: /Version 1 is good: optional/i })).getByRole("button", { name: "For work" });
+    await userEvent.click(work);
+    expect(work.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(work);
+    expect(work.getAttribute("aria-pressed")).toBe("false");
+    // Never two at once: the second goes when the first is back, so the last press is the one that stays.
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/fits")).toHaveLength(1);
+    letGo();
+    await waitFor(() => expect(stored).toEqual([true, false]));
+    await screen.findByText("Mark saved");
+    expect(work.getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("reverts a tick when saving fails, says so in an alert, and Try again saves it", async () => {
     let fail = true;
     fakeServer({

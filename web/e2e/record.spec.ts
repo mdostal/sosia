@@ -135,6 +135,109 @@ test("search finds by words, and nothing found never says no", async ({ page, se
   await expect(source(page).getByRole("alert")).toHaveText(/not on file.*does not mean no/i);
 });
 
+test("a page that is still opening does not take the focus out of the search box", async ({ page, serve }) => {
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=technologies");
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route("**/api/opened/*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("table", { name: "Technologies" }).locator("tbody").getByRole("button").first().click();
+  const article = page.locator("main article").first();
+  await expect(article).toBeVisible();
+  const box = page.getByRole("searchbox", { name: "Search the twin" });
+  await box.fill("Larkspur");
+  await expect(box).toBeFocused();
+  letGo();
+  await expect(article.locator(".pg-cols, .pg-wait").first()).toBeVisible();
+  await expect(article.locator(".pg-wait")).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("list", { name: "Found" })).toContainText("Larkspur");
+});
+
+for (const width of [1440, 390]) {
+  test(`${width}: each press in the list brings the focus to the page it opens, and only the owner takes it away`, async ({ page, serve }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openWindow(page, await serve("record-career"));
+    await ready(page);
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=technologies");
+    // Each answer waits until the test lets it go; "fail" answers with an error.
+    let gate: Promise<void> = Promise.resolve();
+    let letGo = () => {};
+    let fail = false;
+    const hold = () => (gate = new Promise<void>((resolve) => (letGo = resolve)));
+    await page.route("**/api/opened/*", async (route) => {
+      await gate;
+      if (fail) await route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"internal","message":"boom"}}' });
+      else await route.continue();
+    });
+    const rows = width === 1440 ? page.getByRole("table", { name: "Technologies" }).locator("tbody").getByRole("button") : page.locator("main .rec-block-btn");
+    await expect(rows.first()).toBeVisible();
+    const names = (await (width === 1440 ? rows : rows.locator(".rec-row-name")).allTextContents()).slice(0, 4).map((name) => name.trim());
+    const row = (i: number) => page.locator("main button").filter({ hasText: names[i]! }).first();
+    const box = page.getByRole("searchbox", { name: "Search the twin" });
+    const opened = page.getByRole("article").filter({ has: page.locator(".pg-title") }).last();
+    const title = opened.locator(".pg-title:focus");
+    const open = async () => expect(opened.locator(".pg-wait")).toHaveCount(0);
+
+    hold();
+    await row(0).click();
+    await expect(opened).toBeVisible();
+    await box.focus();
+    letGo();
+    await open();
+    await still(page);
+    await expect(box).toBeFocused();
+
+    // The next ones go to their title again, also pressed while another still opens, and when it is the open one.
+    await row(1).click();
+    await expect(title).toContainText(names[1]!.trim());
+    hold();
+    await row(2).click();
+    await row(3).click();
+    letGo();
+    await expect(title).toContainText(names[3]!.trim());
+    await open();
+    await expect(title).toContainText(names[3]!.trim());
+    await row(3).click();
+    await expect(title).toContainText(names[3]!.trim());
+    const top = await opened.locator(".pg-title").evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top).toBeLessThan(900 * 0.8);
+
+    // With a page open already: who goes on to the search box stays there.
+    hold();
+    await row(0).click();
+    await box.focus();
+    letGo();
+    await expect(opened.locator(".pg-title")).toContainText(names[0]!.trim());
+    await open();
+    await still(page);
+    await expect(box).toBeFocused();
+
+    // One that fails says so under its own title.
+    fail = true;
+    await row(1).click();
+    await expect(opened.getByRole("alert")).toBeVisible();
+    await expect(title).toContainText(names[1]!.trim());
+
+    // So does one that was followed from a page and is no row of this tab: its name is not known, its title is not empty.
+    fail = false;
+    await opened.getByRole("button", { name: "Try again" }).click();
+    await open();
+    const on = opened.locator("[data-link]").first();
+    await expect(on).toBeVisible();
+    fail = true;
+    await on.click();
+    await expect(opened.getByRole("alert")).toBeVisible();
+    await expect(title).toHaveText(/\S/);
+  });
+}
+
 test("in a mirror, an opened record says GigRadar owns it", async ({ page, serve }) => {
   await openWindow(page, await serve("mirror"));
   await ready(page);

@@ -932,6 +932,8 @@ function CareerTab({
   const [openedData, setOpenedData] = useState<Opened | null>(null);
   const [openedState, setOpenedState] = useState<PageLoadState>("ready");
   const [openedAttempt, setOpenedAttempt] = useState(0);
+  /** One more for each press that opens, follows, goes back or tries again. */
+  const [presses, setPresses] = useState(0);
   const [focusBackLink, setFocusBackLink] = useState<string | null>(null);
   const openedOpenerLink = useRef<string | null>(null);
   const openedOpenerEl = useRef<HTMLElement | null>(null);
@@ -969,7 +971,11 @@ function CareerTab({
       })
       .catch((error: unknown) => {
         if (!live) return;
-        failed(error, () => setOpenedState("failed"));
+        failed(error, () => {
+          // Else the error would stand under the title of the piece that was open before.
+          setOpenedData(null);
+          setOpenedState("failed");
+        });
       });
     return () => {
       live = false;
@@ -1039,6 +1045,7 @@ function CareerTab({
     openedOpenerLink.current = fact.link;
     openedOpenerEl.current = el;
     setFocusBackLink(null);
+    setPresses((n) => n + 1);
     setStack([{ id, link: fact.link, name: fact.name, fact }]);
   }, []);
 
@@ -1048,12 +1055,14 @@ function CareerTab({
       if (id === null) return;
       const found = items.find((r) => r.link === link);
       setFocusBackLink(null);
+      setPresses((n) => n + 1);
       setStack((prev) => [...prev, { id, link, name: found?.name ?? "", fact: found }]);
     },
     [items],
   );
 
   const goBack = useCallback(() => {
+    setPresses((n) => n + 1);
     setStack((prev) => {
       if (prev.length <= 1) return prev;
       const popped = prev[prev.length - 1]!;
@@ -1120,7 +1129,10 @@ function CareerTab({
         onBack={prevEntry ? goBack : null}
         backLabel={prevEntry ? `Back to ${prevEntry.name || "previous"}` : undefined}
         onClose={closePage}
-        onRetry={() => setOpenedAttempt((v) => v + 1)}
+        onRetry={() => {
+          setPresses((n) => n + 1);
+          setOpenedAttempt((v) => v + 1);
+        }}
         onOpenSource={onOpenSource}
         onAnswered={onAnswered}
         askedKeep={askedKeep.current}
@@ -1128,6 +1140,7 @@ function CareerTab({
         canAnswer={!mirror}
         mirror={false}
         focusLink={focusBackLink}
+        opening={presses}
       />
     );
   };

@@ -3,7 +3,7 @@ import { vi } from "vitest";
 
 /** `raw` answers with those bytes as they are, for a download. */
 export type Reply = { status?: number; body: unknown; raw?: BodyInit; headers?: Record<string, string> };
-export type Routes = Record<string, Reply | ((url: URL, init: RequestInit) => Reply)>;
+export type Routes = Record<string, Reply | ((url: URL, init: RequestInit) => Reply | Promise<Reply>)>;
 
 export function fakeServer(routes: Routes) {
   const calls: Array<{ url: URL; init: RequestInit }> = [];
@@ -12,7 +12,7 @@ export function fakeServer(routes: Routes) {
     calls.push({ url, init });
     // Home and nothing else reads it, and most tests ask nothing.
     const route = routes[url.pathname] ?? (url.pathname === "/api/career-cards/questions" ? { body: { total: 0, questions: [], said: [] } } : undefined);
-    const reply = typeof route === "function" ? route(url, init) : (route ?? { status: 404, body: { error: { code: "not_found", message: "Nothing is here." } } });
+    const reply = typeof route === "function" ? await route(url, init) : (route ?? { status: 404, body: { error: { code: "not_found", message: "Nothing is here." } } });
     if (reply.raw !== undefined) return new Response(reply.raw, { status: reply.status ?? 200, headers: reply.headers ?? {} });
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { "Content-Type": "application/json" } });
   });
