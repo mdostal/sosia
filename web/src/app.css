@@ -11103,9 +11103,21 @@ html:has(.tl-axis) {
 }
 
 .cf-date legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
   padding: 0;
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
+}
+
+/* The thin line beside the heading, as drawn. */
+.cf-date legend::after {
+  content: "";
+  flex: 1;
+  min-width: var(--space-4);
+  border-top: 1px solid var(--line);
 }
 
 .cf-parts {

@@ -1192,3 +1192,31 @@ test("rt-103: a copy says why it cannot write", async ({ page, serve }) => {
   await expect(typed(page).getByRole("button", { name: "Save" })).toBeDisabled();
   await typedAtEverySize(page, "cert-copy");
 });
+
+test("rt-103: one on file already is never a dead end, and what was typed is taken back with Undo", async ({ page, serve }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await onCertificates(page, await serve("record-certificates"));
+  const rows = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.getByRole("button", { name: "Type one in" }).click();
+  // One with nothing to tell apart, and one whose paper is held: both offer the same.
+  const offered: string[] = [];
+  for (const name of ["First aid", "Kiln firing"]) {
+    await field(page, /^Name/).fill(name);
+    await datePart(page, "From", "Year").fill("2015");
+    await field(page, /^Number/).fill("AB-2");
+    await datePart(page, "From", "Year").press("Enter");
+    await expect(typed(page).getByRole("alert")).toContainText("This one is on file already.");
+    offered.push((await typed(page).getByRole("alert").innerText()).replaceAll(name, "…"));
+    if (name === "First aid") await typedAtEverySize(page, "cert-exists-another");
+    await press(page, "This is another one");
+    await expect(onFile(page, name)).toBeFocused();
+    await expect(rows(name)).toHaveCount(2);
+    await press(page, "Undo");
+    await expect(typed(page).getByRole("heading", { name: `Removed. ${name} is no longer on file.` })).toBeFocused();
+    await expect(rows(name)).toHaveCount(1);
+    if (name === "First aid") await typedAtEverySize(page, "cert-undone");
+    await press(page, "Type another");
+  }
+  expect(new Set(offered).size).toBe(1);
+});

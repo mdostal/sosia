@@ -2365,6 +2365,26 @@ export function takeBack(home: string, id: number): void {
   write(home, (db) => keepCertificatesOne(db, () => takeBackIn(db, id)));
 }
 
+/**
+ * Takes back a certificate the owner typed (rt-103): all that their typing made, or nothing. `suggestion` and `fact`
+ * are what saving it answered. Stricter than takeBack(), which would take a later tie or no along with the fact: here
+ * whatever came after stays, and the certificate with it. A paper that only waits rests on nothing and stays.
+ */
+export function typedCertificateUndone(home: string, suggestion: number, fact: number): void {
+  write(home, (db) => {
+    const row = db
+      .prepare("SELECT undo FROM suggestions WHERE id = ? AND state = 'yes' AND from_source GLOB 'sosia:owner/*' AND from_source NOT GLOB 'sosia:owner/card/*' AND json_extract(what, '$.do') = 'fact' AND json_extract(what, '$.kind') = 'certification'")
+      .get(suggestion) as { undo: string | null } | undefined;
+    const undo = row?.undo ? (JSON.parse(row.undo) as Undo) : null;
+    if (!undo || undo.nodeId !== fact || undo.node) throw new DecisionError("not_found", `No typed certificate ${fact}`);
+    const own = new Set(undo.added ?? []), ownTies = new Set(undo.certificateEdges ?? []);
+    const evidence = db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${fact}`) as Array<{ id: number }>;
+    const ties = db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(fact, fact) as Array<{ id: number }>;
+    if (evidence.some((one) => !own.has(Number(one.id))) || ties.some((one) => !ownTies.has(Number(one.id)))) throw new DecisionError("decided", LATER_RESTS);
+    keepCertificatesOne(db, () => takeBackIn(db, suggestion));
+  });
+}
+
 /** What is said when something newer stands where an undo would put a certificate again. */
 export const LATER_RESTS = "A later change rests on this line; take that one back first.";
 

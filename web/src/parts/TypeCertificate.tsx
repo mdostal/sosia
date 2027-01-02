@@ -12,7 +12,7 @@ import { Mark } from "./Marks.tsx";
 export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEnded }: { /** The certificates in the list, for the receipt. */ rows: readonly FactRow[]; readOnly: boolean; onOpen: (link: string, button: HTMLElement) => void; onWritten: () => void; onSessionEnded: () => void }) {
   const keep = certificateKeep;
   const now = useSyncExternalStore(keep.hear, keep.get, keep.get);
-  const { open, draft, saving, wrong, failed, exists, saved } = now;
+  const { open, draft, saving, wrong, failed, exists, saved, undoing, refused } = now;
   const uid = useId();
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -76,7 +76,9 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
   );
   const dates = (legend: ReactNode, y: Field, m: Field, d: Field) => (
     <fieldset className="cf-date">
-      <legend>{legend}</legend>
+      <legend>
+        <span>{legend}</span>
+      </legend>
       <div className="cf-parts">
         {input(y, WORDS.year, { numeric: true, max: 10 })}
         {input(m, WORDS.month, { numeric: true, max: 2, placeholder: WORDS.monthHint })}
@@ -91,6 +93,25 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
     const row = rows.find((one) => one.link === saved.link);
     const name = row?.name ?? saved.name;
     const version = row?.version ?? saved.version;
+    const again = (
+      <button type="button" className="btn mo-press" onClick={() => keep.open()}>
+        {WORDS.another}
+      </button>
+    );
+    const close = (
+      <button type="button" className="btn mo-press" onClick={() => keep.close()}>
+        {CARD_WORDS.close}
+      </button>
+    );
+    if (saved.undone)
+      return (
+        <FormBox level={2} title={WORDS.undone(saved.name)} onClose={() => keep.close()}>
+          <div className="pf-acts">
+            {again}
+            {close}
+          </div>
+        </FormBox>
+      );
     const says: Array<[string, string | null]> = [
       [WORDS.givenBy, saved.issuer],
       [WORDS.version, version],
@@ -117,16 +138,16 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
           ))}
         </dl>
         <p>{WORDS.later}</p>
+        {refused && <FormError head={refused.head} body={refused.words} />}
         <div className="pf-acts">
           <button type="button" className="btn btn-twin mo-press" onClick={(e) => onOpen(saved.link, e.currentTarget)}>
             {WORDS.openIt}
           </button>
-          <button type="button" className="btn mo-press" onClick={() => keep.open()}>
-            {WORDS.another}
+          <button type="button" data-cf="undo" className="btn mo-press" aria-disabled={undoing || undefined} onClick={() => void keep.undo(onSessionEnded, name)}>
+            {CARD_WORDS.undo}
           </button>
-          <button type="button" className="btn mo-press" onClick={() => keep.close()}>
-            {CARD_WORDS.close}
-          </button>
+          {again}
+          {close}
         </div>
       </FormBox>
     );
@@ -153,6 +174,9 @@ export function TypeCertificate({ rows, readOnly, onOpen, onWritten, onSessionEn
                 <div className="pf-acts">
                   <button type="button" data-cf="open-it" className="btn btn-twin mo-press" onClick={(e) => onOpen(exists.link, e.currentTarget)}>
                     {WORDS.openIt}
+                  </button>
+                  <button type="button" className="btn mo-press" onClick={() => void (readOnly || keep.save(onSessionEnded, true))}>
+                    {WORDS.anotherOne}
                   </button>
                   <button type="button" className="btn mo-press" onClick={() => keep.change()}>
                     {WORDS.change}

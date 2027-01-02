@@ -7,7 +7,7 @@ import { certificateKeep } from "../parts/certificate-form.ts";
 import { Record } from "../screens/Record.tsx";
 import { fact, fakeServer, type Reply, STATUS } from "./fake-server.ts";
 
-const ADD = "/api/certificate";
+const ADD = "/api/certificate", UNDO = "/api/certificate/undo";
 const NUMBER = "OB-4402";
 const made = fact(50, "Orderbase Basics 4", { kind: "certification", sources: 1, confirmed: true, version: "4", issuer: "Ledgerline", certificate: { issuer: "Ledgerline", credentialId: NUMBER } } as never);
 
@@ -20,7 +20,9 @@ afterEach(() => {
   history.replaceState(null, "", "/");
 });
 
-function shown(answer: Reply | (() => Reply | Promise<Reply>) = { body: { link: "sosia:fact/50" } }, mode: "own" | "mirror" = "own") {
+const MADE = { link: "sosia:fact/50", suggestion: 7 };
+
+function shown(answer: Reply | (() => Reply | Promise<Reply>) = { body: MADE }, mode: "own" | "mirror" = "own", undone: Reply = { body: {} }) {
   let written = false;
   const server = fakeServer({
     "/api/status": { body: { twin: { ...STATUS, mode } } },
@@ -30,6 +32,10 @@ function shown(answer: Reply | (() => Reply | Promise<Reply>) = { body: { link: 
       const reply = typeof answer === "function" ? await answer() : answer;
       written = (reply.status ?? 200) === 200;
       return reply;
+    },
+    [UNDO]: () => {
+      if ((undone.status ?? 200) === 200) written = false;
+      return undone;
     },
   });
   const onSessionEnded = vi.fn();
@@ -41,7 +47,7 @@ const opener = () => screen.findByRole("button", { name: "Type one in" });
 const open = async () => userEvent.click(await opener());
 const box = (name: RegExp) => screen.getByRole<HTMLInputElement>("textbox", { name });
 const date = (side: "From" | "Until", part: "Year" | "Month" | "Day") => within(screen.getByRole("group", { name: new RegExp(`^${side}`) })).getByRole<HTMLInputElement>("textbox", { name: part });
-const sent = (calls: Array<{ url: URL; init: RequestInit }>) => calls.filter((c) => c.init.method === "POST").map((c) => JSON.parse(String(c.init.body)));
+const sent = (calls: Array<{ url: URL; init: RequestInit }>, path = ADD) => calls.filter((c) => c.init.method === "POST" && c.url.pathname === path).map((c) => JSON.parse(String(c.init.body)));
 const heading = (name: string) => screen.findByRole("heading", { name });
 
 describe("Type a certificate", () => {
@@ -119,6 +125,15 @@ describe("Type a certificate", () => {
     expect(sent(calls)).toEqual([]);
   });
 
+  it("names the field in the line above, as drawn", async () => {
+    shown();
+    await open();
+    await userEvent.type(box(/^Name/), "Orderbase Basics");
+    await userEvent.type(date("From", "Year"), "20111");
+    await userEvent.click(button("Save"));
+    expect(screen.getByRole("alert").textContent).toBe("Not saved. Check the year under From — use four digits, like 2011. Nothing was saved, and everything you typed is still here.");
+  });
+
   it("asks for a name", async () => {
     const { calls } = shown();
     await open();
@@ -130,7 +145,7 @@ describe("Type a certificate", () => {
 
   it("keeps what was typed when it is not saved, says no word of the other side's, and tries again", async () => {
     let times = 0;
-    shown(() => (++times === 1 ? { status: 409, body: { error: { code: "busy", message: `Busy with ${NUMBER}` } } } : { body: { link: "sosia:fact/50" } }));
+    shown(() => (++times === 1 ? { status: 409, body: { error: { code: "busy", message: `Busy with ${NUMBER}` } } } : { body: MADE }));
     await open();
     await userEvent.type(box(/^Name/), "Orderbase Basics");
     await userEvent.type(box(/^Number/), NUMBER);
@@ -149,12 +164,64 @@ describe("Type a certificate", () => {
     await userEvent.type(box(/^Version/), "4");
     await userEvent.click(button("Save"));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("This one is on file already. Orderbase Basics 4 is already in your record. Another number or date makes it another one.");
+    expect(alert.textContent).toBe("This one is on file already. Orderbase Basics 4 is already in your record.Open itThis is another oneChange date or number");
     expect(document.activeElement).toBe(button("Open it"));
     await userEvent.click(button("Change date or number"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(document.activeElement).toBe(date("From", "Year"));
     expect(box(/^Name/).value).toBe("Orderbase Basics");
+  });
+
+  it("saves it as another one with what was typed, and the receipt has the focus", async () => {
+    let times = 0;
+    const { calls } = shown(() => (++times === 1 ? { status: 409, body: { error: { code: "exists", message: "x" }, link: "sosia:fact/12" } } : { body: MADE }));
+    await open();
+    await userEvent.type(box(/^Name/), "Orderbase Basics");
+    await userEvent.type(box(/^Number/), `${NUMBER}{Enter}`);
+    await userEvent.click(await screen.findByRole("button", { name: "This is another one" }));
+    const receipt = await heading("Orderbase Basics 4 is on file.");
+    await waitFor(() => expect(document.activeElement).toBe(receipt));
+    expect(sent(calls)).toEqual([{ name: "Orderbase Basics", credentialId: NUMBER }, { name: "Orderbase Basics", credentialId: NUMBER, another: true }]);
+  });
+
+  it("puts the answer away once something else is typed, so that another one is never said of it", async () => {
+    shown({ status: 409, body: { error: { code: "exists", message: "x" }, link: "sosia:fact/12" } });
+    await open();
+    await userEvent.type(box(/^Name/), "Orderbase Basics{Enter}");
+    await screen.findByRole("button", { name: "This is another one" });
+    await userEvent.type(box(/^Name/), "!");
+    expect(screen.queryByRole("button", { name: "This is another one" })).toBeNull();
+  });
+
+  const save = async () => {
+    await open();
+    await userEvent.type(box(/^Name/), "Orderbase Basics{Enter}");
+    await heading("Orderbase Basics 4 is on file.");
+  };
+
+  it("takes it back with Undo, says so with the focus, and the list no longer has it", async () => {
+    const { calls } = shown();
+    await save();
+    await userEvent.click(button("Undo"));
+    const gone = await heading("Removed. Orderbase Basics 4 is no longer on file.");
+    await waitFor(() => expect(document.activeElement).toBe(gone));
+    expect(sent(calls, UNDO)).toEqual([MADE]);
+    expect(await screen.findByRole("heading", { name: "No certificates to show" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open it" })).toBeNull();
+  });
+
+  it.each([
+    [{ status: 409, body: { error: { code: "decided", message: `no ${NUMBER}` } } }, "Undo refused. Something that came later rests on this certificate, so it stays. Your twin did not change."],
+    [{ status: 404, body: { error: { code: "not_found", message: "x" } } }, "Not undone. This certificate is not on file any more. Nothing was changed."],
+    [{ status: 409, body: { error: { code: "busy", message: "x" } } }, "Not undone. Your twin did not change. Try again."],
+  ])("keeps the receipt and says why where Undo does not go through", async (reply, words) => {
+    shown(undefined, "own", reply);
+    await save();
+    await userEvent.click(button("Undo"));
+    expect((await screen.findByRole("alert")).textContent).toBe(words);
+    expect(screen.getByRole("heading", { name: "Orderbase Basics 4 is on file." })).toBeTruthy();
+    expect(button("Undo")).toBeTruthy();
   });
 
   it("keeps what was typed over Escape and over leaving Record, and Cancel drops it", async () => {
@@ -182,7 +249,7 @@ describe("Type a certificate", () => {
     expect(button("Saving…").getAttribute("aria-disabled")).toBe("true");
     await userEvent.click(button("Saving…"));
     unmount();
-    await act(async () => answer({ body: { link: "sosia:fact/50" } }));
+    await act(async () => answer({ body: MADE }));
     render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
     expect(await screen.findByRole("heading", { name: /is on file\.$/ })).toBeTruthy();
     expect(sent(calls)).toHaveLength(1);
