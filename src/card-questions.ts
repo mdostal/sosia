@@ -25,6 +25,8 @@ import {
   type Said,
   saidFreely,
   type SuggestionRow,
+  keepCertificatesOne,
+  LATER_RESTS,
   takeBackIn,
   write,
 } from "./record.ts";
@@ -1708,11 +1710,8 @@ export function answerQuestion(
                 ...(dates.from ? { from: dates.from } : {}),
                 ...(dates.to ? { to: dates.to } : {}),
               });
-              const clash = db
-                .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
-                .get(newKey, nodeRow.id) as { id: number } | undefined;
-              if (clash && !knownOnlyFromHeld(db, clash.id)) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
-              db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, keyBeside(db, "certification", newKey, nodeRow.id), now, nodeRow.id);
+              const rename = (): unknown => db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, keyBeside(db, "certification", newKey, nodeRow.id), now, nodeRow.id);
+              keepCertificatesOne(db, rename, () => new CardQuestionError("decided", "Another certificate on file already has that name."));
               const evIds = (
                 db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeRow.id}`) as Array<{ id: number }>
               ).map((r) => r.id);
@@ -1808,7 +1807,7 @@ export function answerQuestion(
  */
 export function takeBackAnswer(home: string, print: string, question: string, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
-  write(home, (db) => {
+  write(home, (db) => keepCertificatesOne(db, () => {
     try {
       if (!hasQuestionAnswersTable(db)) throw new CardQuestionError("not_found", "No answer is stored for that question.");
       const row = db
@@ -2001,10 +2000,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           ...(dates.from ? { from: dates.from } : {}),
           ...(dates.to ? { to: dates.to } : {}),
         });
-        const clash = db
-          .prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND key = ? AND id <> ?")
-          .get(oldKey, nodeRow.id) as { id: number } | undefined;
-        if (clash && !knownOnlyFromHeld(db, clash.id)) throw new CardQuestionError("decided", "Another certificate on file already has that name.");
+        // Whether another one says the same by now is for keepCertificatesOne, around all of this.
         db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(
           oldName,
           keyBeside(db, "certification", oldKey, nodeRow.id),
@@ -2024,5 +2020,5 @@ export function takeBackAnswer(home: string, print: string, question: string, op
       }
       throw error;
     }
-  });
+  }, () => new CardQuestionError("decided", LATER_RESTS)));
 }

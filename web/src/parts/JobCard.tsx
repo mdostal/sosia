@@ -18,6 +18,7 @@ import {
   batchProgressWords,
   batchStoppedWords,
   CARD_WORDS,
+  certificateChoiceWords,
   formatLineDates,
   goOnLabel,
   parseCustomDateInput,
@@ -31,6 +32,7 @@ import {
   yesButtonLabel,
 } from "./card-words.ts";
 import { Page, type PageGroup, type PageLine, type PageSource } from "./Page.tsx";
+import { openHref } from "../route.ts";
 import { Question, QuestionReceipt, type QuestionSavedPhase } from "./Question.tsx";
 
 export type CardChangeReason = "card-saved" | "card-undone" | "question" | "partial-save";
@@ -176,6 +178,33 @@ type SavePhase =
     }
   | { state: "error"; message: string };
 
+/** `picked`: undefined while the line is ticked and nothing is chosen, null when it is left waiting. */
+function WhichCertificate({ line, picked, readOnly, busy, onPick }: { line: CareerLine; picked: number | "new" | null | undefined; readOnly: boolean; busy: boolean; onPick: (which: number | "new" | null) => void }) {
+  const name = useId(), choices = line.which ?? [], words = certificateChoiceWords(choices, line.name);
+  const radio = (which: number | "new" | null, label: string, link?: string) => (
+    <div key={String(which)} className="jc-which-one">
+      <label>
+        {!readOnly && <input type="radio" name={name} checked={picked === which} disabled={busy} onChange={() => onPick(which)} />}
+        <span>{label}</span>
+      </label>
+      {link && (
+        <a className="lk" href={openHref(link)} aria-label={`${CARD_WORDS.lookAtIt}: ${label}`}>
+          {CARD_WORDS.lookAtIt}
+        </a>
+      )}
+    </div>
+  );
+  return (
+    <fieldset className="jc-which">
+      <legend>{CARD_WORDS.whichCertificate}</legend>
+      <p className="soft">{choices.length > 1 ? CARD_WORDS.whichCertificateWhy : CARD_WORDS.oneCertificateWhy}</p>
+      {choices.map((one, at) => radio(one.id, words[at]!, one.link))}
+      {!readOnly && radio("new", CARD_WORDS.anotherCertificate)}
+      {!readOnly && radio(null, CARD_WORDS.leaveWaiting)}
+    </fieldset>
+  );
+}
+
 export function JobCard({
   card,
   headingLevel = 2,
@@ -221,6 +250,8 @@ export function JobCard({
 
   // Remember which dependents were ticked before a parent/needed end was unticked, so re-ticking restores them.
   const [stashedChildren, setStashedChildren] = useState<Record<string, Record<string, boolean>>>({});
+  /** For a line that could be one of several certificates on file: which one it is. */
+  const [picks, setPicks] = useState<Record<string, number | "new">>({});
   const [savedKeys, setSavedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [changedLines, setChangedLines] = useState<Record<string, ChangedLineInfo>>({});
   const [phase, setPhase] = useState<SavePhase>({ state: "idle" });
@@ -378,6 +409,13 @@ export function JobCard({
     persistTicks(next);
   };
 
+  const pick = (line: CareerLine, which: number | "new" | null) => {
+    const { [line.key]: _, ...rest } = picks;
+    setPicks(which === null ? rest : { ...rest, [line.key]: which });
+    setChangedLines(({ [line.key]: _gone, ...others }) => others);
+    if (Boolean(ticks[line.key]) !== (which !== null)) toggleLine(line);
+  };
+
   // Match persisted question receipts (whose original question disappeared after live card refresh)
   // either to their refreshed line or to the card-level unmatched receipts list.
   const { receiptByLineKey, unmatchedReceipts } = useMemo(() => {
@@ -510,7 +548,7 @@ export function JobCard({
       const batch = batches[bIdx]!;
       // NEVER send unticked lines as yes: false; ONLY send ticked lines with yes: true!
       const payload: { lines: LineAnswer[] } = {
-        lines: batch.map((l) => ({ key: l.key, yes: true })),
+        lines: batch.map((l) => ({ key: l.key, yes: true, ...(l.which && picks[l.key] !== undefined ? { target: picks[l.key]! } : {}) })),
       };
       try {
         const reply = await send<{ lines: LineResult[] }>("POST", "/api/career-cards", payload);
@@ -977,7 +1015,7 @@ export function JobCard({
           ? undefined
           : (pageLine) => {
               const line = lineByKey.get(pageLine.key);
-              if (!line || !isTickable(line)) return null;
+              if (!line || !isTickable(line) || line.which) return null;
               const checked = Boolean(ticks[line.key]);
               const isDone = savedKeys.has(line.key);
               return (
@@ -1000,7 +1038,7 @@ export function JobCard({
         const changeInfo = changedLines[line.key];
         const openQ = line.questions?.[0];
         const lineReceipts = receiptByLineKey.get(line.key) ?? [];
-        if (!changeInfo && !openQ && lineReceipts.length === 0) return null;
+        if (!changeInfo && !openQ && !line.which && lineReceipts.length === 0) return null;
         return (
           <div className="jc-after">
             {changeInfo && (
@@ -1019,6 +1057,15 @@ export function JobCard({
                 onSessionEnded={onSessionEnded}
               />
             ))}
+            {line.which && !openQ && !savedKeys.has(line.key) && (
+              <WhichCertificate
+                line={line}
+                picked={picks[line.key] ?? (ticks[line.key] ? undefined : null)}
+                readOnly={mirror}
+                busy={phase.state === "saving"}
+                onPick={(which) => pick(line, which)}
+              />
+            )}
             {openQ && (
               <Question
                 key={openQ.question}

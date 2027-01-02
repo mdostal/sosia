@@ -6600,6 +6600,54 @@ html:has(.yu-axis) {
   margin-top: var(--space-2);
 }
 
+.jc-which {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.jc-which legend {
+  padding: 0;
+  font-weight: var(--weight-medium);
+}
+
+.jc-which > p {
+  margin: 0;
+}
+
+.jc-which-one {
+  display: flex;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.jc-which-one label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--min-target);
+  overflow-wrap: anywhere;
+}
+
+.jc-which-one input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--twin);
+}
+
+.jc-which-one .lk {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+}
+
 .jc-changed {
   margin: 0 0 var(--space-2);
   padding: var(--space-2) var(--space-3);

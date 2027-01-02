@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { certificateTwins, shownCertificates } from "./certificate-guard.ts";
 import { type ChoiceSaid, keptSays } from "./date-choice.ts";
 import { withoutWords } from "./facet-words.ts";
 import { CAREER_FACETS } from "./graph/schema.ts";
@@ -47,6 +48,9 @@ export interface Plan {
     seq?: number;
     employerEdges?: Array<{ id: number; was?: string | null }>;
     madeEmployer?: { id: number; added: number[] };
+    /** Which facts stand beside this one and which it is not: ids only, kept so that the owner is still asked, or not asked again. */
+    beside?: Array<[number, number]>;
+    apart?: number[];
   }>;
   nodesGone: Array<{ id: number; name: string }>;
   weaker: Array<{ id: number; name: string }>;
@@ -168,6 +172,8 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
           seq: undo.seq,
           ...(employerEdges?.length ? { employerEdges } : {}),
           ...(madeEmployer ? { madeEmployer } : {}),
+          ...(Array.isArray(undo.beside) ? { beside: undo.beside as Array<[number, number]> } : {}),
+          ...(Array.isArray(undo.apart) ? { apart: undo.apart as number[] } : {}),
         });
       } else result.suggestions.push(Number(row.id));
     }
@@ -308,6 +314,9 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     if (retained.madeEmployer && goneNodeIds.has(retained.madeEmployer.id)) {
       delete retained.madeEmployer;
     }
+    // An id of a fact that goes can be given to another one later.
+    if (retained.beside) retained.beside = retained.beside.filter((pair) => !pair.some((id) => goneNodeIds.has(id)));
+    if (retained.apart) retained.apart = retained.apart.filter((id) => !goneNodeIds.has(id));
   }
   return result;
 }
@@ -680,6 +689,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  const certificates = hasTable(db, "career_nodes") && hasTable(db, "career_evidence") ? { shown: new Set(shownCertificates(db).map((one) => one.id)), twins: certificateTwins(db) } : null;
   forgetFills(db, p);
   forgetUndone(db, p);
   forgetInLog(db, p);
@@ -725,6 +735,8 @@ export function apply(db: DatabaseSync, p: Plan): void {
       forgotten: true,
       ...(row.employerEdges?.length ? { employerEdges: row.employerEdges } : {}),
       ...(row.madeEmployer ? { madeEmployer: row.madeEmployer } : {}),
+      ...(row.beside?.length ? { beside: row.beside } : {}),
+      ...(row.apart?.length ? { apart: row.apart } : {}),
     };
     run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?", first.source, JSON.stringify(first.change), first.passage, first.place, row.sources, JSON.stringify(keptUndo), row.id);
   }
@@ -814,6 +826,16 @@ export function apply(db: DatabaseSync, p: Plan): void {
   forgetJoins(db, p);
   // A fact that lost its only free source is held now, and so is what a join took from it.
   settleFills(db);
+  if (certificates) {
+    // A no that rested on the forgotten paper goes with it, and a forget is never refused. When the owner has said the
+    // same certificate again since, the one they had said no to stays away: it is withdrawn, so there are never two.
+    for (const pair of certificateTwins(db)) {
+      const back = certificates.twins.has(pair) ? undefined : pair.split("|").map(Number).find((id) => !certificates.shown.has(id));
+      if (back === undefined) continue;
+      run("UPDATE career_nodes SET invalidated_at = ? WHERE id = ?", new Date().toISOString(), back);
+      allGoneLinks.push(`sosia:fact/${back}`, ...(db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${back}`) as Array<{ id: number }>).map((one) => `sosia:evidence/${one.id}`));
+    }
+  }
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);

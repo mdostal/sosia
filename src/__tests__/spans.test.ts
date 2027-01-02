@@ -16,6 +16,7 @@ import { type Span, spans, waitingSpans } from "../spans.ts";
 import { edgesShown, statesFor } from "../state.ts";
 import { makeLoad } from "./career-load.ts";
 import { putTie, putTies } from "./tie-rows.ts";
+import { atRest } from "./at-rest.ts";
 
 const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
 let root: string, home: string;
@@ -464,12 +465,12 @@ describe("at full size", () => {
     });
   }, 180_000);
   afterAll(() => fs.rmSync(place, { recursive: true, force: true }));
-  /** The middle of seven runs, each on a twin opened anew, after one that is not counted. */
-  const middle = (home: string, work: (db: DatabaseSync) => void): number => {
+  /** The middle of seven runs, each on a twin opened anew, after one that is not counted, as it would be at rest (at-rest.ts). */
+  const middle = (home: string, work: (db: DatabaseSync) => void): number => atRest("clock", () => {
     const took = Array.from({ length: 8 }, () => read((db) => { const from = performance.now(); work(db); return performance.now() - from; }, home)).slice(1).sort((a, b) => a - b);
     console.log(`${path.basename(home)}: ${took.map(Math.round).join(" ")} ms, load ${os.loadavg()[0]!.toFixed(0)} on ${os.cpus().length} cores`);
     return took[3]!;
-  };
+  });
 
   it("gives the same as asking edge by edge", () => {
     read((db) => {

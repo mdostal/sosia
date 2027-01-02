@@ -8,7 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { hasTable } from "./forget-twin.ts";
 import { joinFacts, joinLook, undoJoin, type Side } from "./join.ts";
 import { tellFill, type Told } from "./join-fill.ts";
-import { DecisionError, sayNoInto, takeBackSecondNo, write } from "./record.ts";
+import { DecisionError, keepCertificatesOne, sayNoInto, takeBackSecondNo, write } from "./record.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import { sameAnswers, samePrint as print, type SameAnswer } from "./same-name-key.ts";
 import { factHidden, statesFor } from "./state.ts";
@@ -87,9 +87,9 @@ export function answerSameName(home: string, own: number, other: number, same: b
 /** Takes an answer back, a second no too: the two stand as before, and the question waits again. */
 export function takeBackSameName(home: string, answer: { join: number } | { own: number; other: number }, opts: { now?: string } = {}): void {
   if ("join" in answer) undoJoin(home, answer.join, opts.now ? { now: new Date(opts.now) } : {});
-  else write(home, (db) => {
+  else write(home, (db) => keepCertificatesOne(db, () => {
     const said = sameAnswers(db).find(({ pair: [own, other] }) => own === answer.own && other === answer.other);
     if (said) takeBackSecondNo(db, said);
     db.prepare("DELETE FROM question_answers WHERE question = ?").run(print(answer.own, answer.other));
-  });
+  }));
 }

@@ -414,3 +414,30 @@ test("layout, touch targets, 200% text, reduced motion, and strict axe-core (zer
     expect(axe.violations, `axe violations in ${colorScheme} mode`).toEqual([]);
   }
 });
+
+test("a paper that could be one of several certificates: choose by keys, save, undo; narrow, wide, light and dark", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openWaiting(page, await serve("which-certificate"));
+  const card = cardNamed(page, "Tidewell Institute"), asks = card.getByRole("group", { name: "Which certificate is this?" });
+  await expect(asks.getByRole("radio")).toHaveCount(5);
+  await expect(asks.getByRole("radio", { name: "Leave it waiting" })).toBeChecked();
+  await expect(asks.getByRole("radio", { name: /look the same/ })).toHaveCount(2);
+
+  for (const [colorScheme, width] of [["light", 1280], ["dark", 390], ["light", 320]] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 900 });
+    await still(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    for (const label of await asks.locator("label").all()) expect((await label.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    if (process.env.SOSIA_LOOK) await page.screenshot({ path: `${process.env.SOSIA_LOOK}/which-${colorScheme}-${width}.png`, fullPage: true });
+  }
+
+  await asks.getByRole("radio", { name: "Leave it waiting" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(asks.getByRole("radio", { name: /number HW-12/ })).toBeChecked();
+  await card.getByRole("button", { name: "Yes to 1 line" }).click();
+  await expect(page.getByText("Saved 1 line for Tidewell Institute.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(asks.getByRole("radio")).toHaveCount(5);
+});

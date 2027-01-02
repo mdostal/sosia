@@ -1072,6 +1072,8 @@ export type CardOf = "employer" | "giver" | "none";
 export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
 export interface DateCount { at: string; sources: number }
 export interface Place { link: string; name: string | null; passage: string; against?: true }
+/** A certificate on file that a waiting line could be. */
+export interface CertificateChoice { id: number; link: string; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null }
 export interface CareerLine {
   key: string;
   kind: LineKind;
@@ -1087,6 +1089,7 @@ export interface CareerLine {
   places: Place[];
   under?: string;
   needs?: string[];
+  which?: CertificateChoice[];
   question?: string;
   questions?: Question[];
 }
@@ -1100,7 +1103,7 @@ export interface CareerCard {
 }
 export interface CareerCards { cards: CareerCard[]; more: boolean; oneSource?: number }
 export interface CareerCardOne { card: CareerCard }
-export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
+export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined; target?: number | "new" | undefined }
 export interface LineResult {
   key: string;
   state: "saved" | "changed" | "conflict";
