@@ -76,6 +76,8 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const kindWords = (kind: string): string => KIND_WORDS[kind] ?? upper(kind);
 const PROOF_WORDS: Record<FactRow["proof"], string> = { 0: "Only mentioned", 1: "On a profile or in a document", 2: "You said it", 3: "Something to show" };
 
+/** Tabs without a place for a fact's page. */
+const PAGELESS = new Set<ViewId>(["evidence", "recordings", "held"]);
 const viewOf = (asked: string | null | undefined): ViewId => {
   if (!asked) return "jobs";
   if (Object.hasOwn(VIEW_ALIASES, asked)) return VIEW_ALIASES[asked]!;
@@ -356,18 +358,17 @@ export function Record({
   /** The address was left from in here, by closing: the list stays as it is. Left from outside, as by the menu, it is drawn anew. */
   const leftHere = useRef(false);
   const lastAsked = useRef<number | null>(null);
+  const wasLeft = useRef(false);
   const [visit, setVisit] = useState(0);
-  const [notOpened, setNotOpened] = useState<"missing" | "failed" | null>(null);
-  const [askedAgain, setAskedAgain] = useState(0);
   const askedFact = asked === null ? null : factIdOf(asked);
   useEffect(() => {
-    setNotOpened(null);
     const before = lastAsked.current;
     lastAsked.current = askedFact;
     if (askedFact === null) {
       if (before === null || leftHere.current) return;
       setAt(null);
       setVisit((n) => n + 1);
+      wasLeft.current = true;
       return;
     }
     leftHere.current = false;
@@ -384,12 +385,21 @@ export function Record({
       .catch((error: unknown) => {
         if (!live) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-        setNotOpened(error instanceof ApiError && error.code === "not_found" ? "missing" : "failed");
+        // The page itself says that there is nothing to show, or that it could not be read, with its Close and its Try again.
+        setShown((now) => (PAGELESS.has(viewOf(askedView ?? now.view)) ? { ...now, view: null } : now));
+        setAt({ stack: [{ id: askedFact, link: `sosia:fact/${askedFact}`, name: "" }] });
       });
     return () => {
       live = false;
     };
-  }, [askedFact, askedView, askedAgain, onSessionEnded]);
+  }, [askedFact, askedView, onSessionEnded]);
+
+  // Left by the browser's Back, the page that had the focus is gone: the heading has it then, and not nothing.
+  useEffect(() => {
+    if (!wasLeft.current) return;
+    wasLeft.current = false;
+    if (!document.activeElement || document.activeElement === document.body) heading.current?.focus();
+  }, [visit]);
 
   const show = (next: RecordState) => {
     leftHere.current = true;
@@ -456,7 +466,9 @@ export function Record({
   const closeSource = useCallback(() => {
     setOpenSource(null);
     leaveLink();
-    (opener.current?.isConnected ? opener.current : heading.current)?.focus();
+    // After a hold the page is drawn anew, and its button with it: the page's title says what is there now.
+    const title = rootRef.current?.querySelector<HTMLElement>(".opened.pg .pg-title");
+    (opener.current?.isConnected ? opener.current : (title ?? heading.current))?.focus();
   }, [leaveLink]);
 
   const search = (form: HTMLFormElement) => {
@@ -471,6 +483,8 @@ export function Record({
 
   const refresh = () => {
     certificateKeep.drop();
+    // A name read before may be known from a held paper alone by now.
+    setAt((now) => now && { ...now, stack: now.stack.map((entry) => ({ ...entry, name: "" })) });
     setSearched(null);
     setRevision((value) => value + 1);
   };
@@ -561,19 +575,7 @@ export function Record({
           ) : (
             <>
               <Tabs label="Show" tabs={VIEWS} on={view} onPick={(id) => show({ view: id === "jobs" ? null : id, sort: null, only: null })} />
-              {notOpened && (
-                <div className="rec-state" role="alert">
-                  <p>{notOpened === "missing" ? CARD_WORDS.notOnFile : CARD_WORDS.marksFailed}</p>
-                  {notOpened === "failed" && (
-                    <div className="rec-acts">
-                      <button type="button" className="btn mo-press" onClick={() => setAskedAgain((n) => n + 1)}>
-                        {CARD_WORDS.tryAgain}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-              {askedFact !== null && !at && !notOpened ? (
+              {askedFact !== null && !at ? (
                 <p role="status">Opening…</p>
               ) : (
               <div>
@@ -699,6 +701,8 @@ function usePages<T>(route: string, params: Record<string, string | number | und
   );
   useEffect(() => load(), [load, attempt]);
   const retry = useCallback(() => setAttempt((v) => v + 1), []);
+  /** This one shows nowhere any more. */
+  const drop = useCallback((link: string) => setRows((was) => (was.state === "ready" ? { ...was, items: was.items.filter((item) => (item as { link: string }).link !== link) } : was)), []);
   /** The rows on the screen with what they say now. None comes or goes: an open page stands under its row. */
   const shownCount = rows.state === "ready" ? rows.items.length : 0;
   const reread = useCallback(async () => {
@@ -731,7 +735,7 @@ function usePages<T>(route: string, params: Record<string, string | number | und
     }
     setRows((was) => (was.state === "ready" ? { ...was, items, next } : was));
   }, [key, route, all]);
-  return { rows, retry, reread, renew, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
+  return { rows, retry, reread, renew, drop, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
 }
 
 type Sorted = { key: SortKey; up: boolean } | null;
@@ -1022,7 +1026,7 @@ function CareerTab({
   const onlyParam = formatOnly(only) ?? undefined;
   const upTo = at?.stack[0]!.link;
   const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}), ...(upTo ? { upTo } : {}) }), [meta.params, onlyParam, upTo]);
-  const { rows, retry, reread, renew, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates");
+  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates");
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
@@ -1036,6 +1040,10 @@ function CareerTab({
     // Until the rows are there the page has no place: read then, it takes the focus as after a press.
     wait: rows.state === "loading",
     onChanged: useCallback(() => void reread(), [reread]),
+    onGone: useCallback((link: string) => {
+      drop(link);
+      void renew();
+    }, [drop, renew]),
     onReplaced: useCallback((from: string, to: string) => {
       if (openedOpenerLink.current === from) openedOpenerLink.current = to;
     }, []),
@@ -1049,7 +1057,7 @@ function CareerTab({
   const { stack, current: currentOpen, root: rootOpen, openAt, back: goBack, close: closePage, clear } = pages;
   const listed = rows.state === "ready" && rootOpen !== null && rows.items.some((row) => row.link === rootOpen.link);
   /** A link may open what no row here lists, as with a filter on: its page then stands above the list. */
-  const standsAlone = rows.state !== "loading" && rootOpen !== null && !listed && at !== null && at.stack[0]!.id === rootOpen.id;
+  const standsAlone = rows.state !== "loading" && rootOpen !== null && !listed && (pages.missing || (at !== null && at.stack.some((entry) => entry.id === rootOpen.id)));
 
   useEffect(() => {
     if (!at || at.closed) return;
@@ -1149,6 +1157,7 @@ function CareerTab({
     // Its group was closed while the page stood open: the group's own button is where it is.
     else if (group && giverBtnRefs.current.get(group.key)) giverBtnRefs.current.get(group.key)!.focus();
     else if (openedOpenerEl.current?.isConnected) openedOpenerEl.current.focus();
+    else document.querySelector<HTMLElement>("h1")?.focus();
   }, [stack, layout, groups]);
 
   // Escape closes one layer when SourcePanel is not on top (Page handles its own open quote first).
@@ -1652,13 +1661,17 @@ function Facts({
   const onlyParam = formatOnly(only) ?? undefined;
   const upTo = at?.stack[0]!.link;
   const params = useMemo(() => ({ order: "name", ...(kind ? { kind } : {}), ...(onlyParam ? { only: onlyParam } : {}), ...(upTo ? { upTo } : {}) }), [kind, onlyParam, upTo]);
-  const { rows, retry, reread, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
   const noun = label.toLowerCase();
   const box = useRef<HTMLDivElement>(null);
   const from = useRef<string | null>(null);
   const pages = useOpenedStack({
     wait: rows.state === "loading",
     onChanged: useCallback(() => void reread(), [reread]),
+    onGone: useCallback((link: string) => {
+      drop(link);
+      void renew();
+    }, [drop, renew]),
     onReplaced: useCallback((was: string, to: string) => {
       if (from.current === was) from.current = to;
     }, []),
@@ -1670,7 +1683,7 @@ function Facts({
   });
   const { root, openAt, clear } = pages;
   const listed = rows.state === "ready" && root !== null && rows.items.some((row) => row.link === root.link);
-  const standsAlone = rows.state !== "loading" && root !== null && !listed && at !== null && at.stack[0]!.id === root.id;
+  const standsAlone = rows.state !== "loading" && root !== null && !listed && (pages.missing || (at !== null && at.stack.some((entry) => entry.id === root.id)));
   const rowOf = useCallback((link: string) => box.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(link)}"]`), []);
   useEffect(() => {
     if (!at || at.closed) return;
@@ -1687,7 +1700,7 @@ function Facts({
   // Closed, the focus is back on the row it was opened from.
   const had = useRef(false);
   useLayoutEffect(() => {
-    if (had.current && !root && from.current) rowOf(from.current)?.focus();
+    if (had.current && !root && from.current) (rowOf(from.current) ?? document.querySelector<HTMLElement>("h1"))?.focus();
     had.current = root !== null;
   }, [root, rowOf]);
   const page = () => pages.page({ canAnswer: !mirror, mirror: false, onOpenSource: onOpen });

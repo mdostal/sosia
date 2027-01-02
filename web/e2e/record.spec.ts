@@ -139,7 +139,7 @@ test("search finds by words, and nothing found never says no", async ({ page, se
   const nothing = page.getByRole("region", { name: "Nothing found" });
   await expect(nothing).toContainText("That does not mean no.");
   await openLink(page, "sosia:fact/99999");
-  await expect(page.getByRole("alert")).toHaveText(/not on file.*does not mean no/i);
+  await expect(page.getByRole("alert")).toHaveText(/nothing to show here now.*does not mean no/i);
 });
 
 test("a page that is still opening does not take the focus out of the search box", async ({ page, serve }) => {

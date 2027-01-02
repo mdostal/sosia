@@ -30,6 +30,7 @@ const at = (link: string) => {
   history.replaceState(null, "", `#/record?open=${encodeURIComponent(link)}`);
   return render(<Record open={link} onSessionEnded={() => {}} />);
 };
+const NOT_SHOWN = "There is nothing to show here now. That does not mean no.";
 const title = (name: string) => screen.findByRole("heading", { level: 2, name });
 
 it("a link opens the page in its tab, asks the list for its row, takes the focus, and leaves the address when closed", async () => {
@@ -74,7 +75,7 @@ it("a thing no row of its tab lists still has its page, and a fact of another ki
 it("what is not on file says so and shows the list; a withdrawn one shows its name and asks nothing", async () => {
   fakeServer(routes({ "/api/opened/5": { body: openedFact(5, "Old press", { state: "denied" }, { withdrawn: true, numbered: [{ n: 1, link: "sosia:document/1#line=1", name: "resume.txt, line 1", passage: "Old press", also: [] }] }) } }));
   const first = at("sosia:fact/99");
-  expect((await screen.findByRole("alert")).textContent).toBe("That is not on file. That does not mean no.");
+  expect((await screen.findByRole("alert")).textContent).toBe(NOT_SHOWN);
   expect(await screen.findByRole("table", { name: "Jobs" })).toBeTruthy();
   first.unmount();
   at("sosia:fact/5");
@@ -141,4 +142,138 @@ it("the menu's Record, pressed while a linked page is open, shows the list", asy
   view.rerender(<Record open={null} onSessionEnded={() => {}} />);
   await screen.findByRole("table", { name: "Jobs" });
   expect(screen.queryByRole("heading", { level: 2, name: "Press tools" })).toBeNull();
+});
+
+// ---------- What only a held paper gave goes from an open page ----------
+
+const PAPER = "sosia:document/3#line=2";
+const numbered = [{ n: 1, link: PAPER, name: "cv.txt, line 2", passage: "Weaver at Larkspur Maps, 2012 to 2018", also: [] }];
+const HELD_WORDS = /Larkspur|Map developer|2012|2018|cv\.txt/;
+/** A job, its role and its years, known only from one paper. `held` is what the paper is now; `broken` lets the page's read fail. */
+const onePaper = () => {
+  const now = { held: false, broken: false };
+  const page = (body: object) => () => (now.broken ? { status: 500, body: { error: { code: "internal", message: "x" } } } : now.held ? { status: 404, body: { error: { code: "not_found", message: "x" } } } : { body });
+  const state = () => ({ link: "sosia:document/3", name: "cv.txt", state: now.held ? "held" : "free", by: "owner", reason: now.held ? "owner" : null });
+  const server = fakeServer(routes({
+    "/api/facts": (url) => ({ body: { items: now.held || url.searchParams.get("group") !== "jobs" ? [] : [MAPS], next: null } }),
+    "/api/opened/1": page(openedFact(1, "Larkspur Maps", { kind: "employer", from: "2012", to: "2018" }, { groups: [{ kind: "roles", lines: [line(2, "Map developer", { from: "2012", to: "2018", sources: [1] })] }], numbered })),
+    "/api/opened/2": page(openedFact(2, "Map developer", { kind: "role", from: "2012", to: "2018" }, { groups: [{ kind: "employers", lines: [line(1, "Larkspur Maps")] }], numbered })),
+    "/api/open": () => ({ body: now.held ? { link: PAPER, held: "held by the owner" } : { link: PAPER, held: null, name: "cv.txt", note: null, lineCount: 2, lines: [{ link: "", line: 2, here: true, text: "Weaver" }] } }),
+    "/api/papers/hold": (_url, init) => {
+      if (init.method === "POST") now.held = true;
+      return { body: state() };
+    },
+  }));
+  return { now, ...server };
+};
+const holdIt = async () => {
+  const user = userEvent.setup();
+  await user.click((await screen.findAllByRole("button", { name: /cv\.txt/ }))[0]!);
+  await user.click(screen.getByRole("button", { name: "Open the paper" }));
+  await user.click(await screen.findByRole("button", { name: /^Hold this paper/ }));
+  await screen.findByRole("button", { name: /^Let it go/ });
+  return user;
+};
+
+it("over another screen: a paper held from the page takes every word it gave, also from the way back", async () => {
+  onePaper();
+  const { container } = render(<SourcePanel link="sosia:fact/1" onClose={() => {}} onSessionEnded={() => {}} />);
+  await title("Larkspur Maps");
+  await userEvent.click(screen.getByRole("link", { name: "Map developer" }));
+  await title("Map developer");
+  const user = await holdIt();
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(await title("Not shown now"));
+  expect(screen.getByRole("alert").textContent).toBe(NOT_SHOWN);
+  expect(container.innerHTML).not.toMatch(HELD_WORDS);
+  expect(document.title).not.toMatch(HELD_WORDS);
+  expect(screen.queryByText(/^Back/)).toBeNull();
+});
+
+it("in Record, opened by its link: the held name is no title either", async () => {
+  onePaper();
+  at("sosia:fact/1");
+  await title("Larkspur Maps");
+  const user = await holdIt();
+  await user.click(within(screen.getByRole("complementary", { name: "Source" })).getByRole("button", { name: "Close" }));
+  const head = await title("Not shown now");
+  await waitFor(() => expect(document.activeElement).toBe(head));
+  expect(document.body.innerHTML).not.toMatch(HELD_WORDS);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(location.hash).not.toContain("open=");
+  expect((document.activeElement as HTMLElement).tagName).toBe("H1");
+});
+
+it.each(["the panel", "a linked page in Record", "a row in Record"])("held in another window: %s lets go of it when the owner comes back", async (where) => {
+  const { now } = onePaper();
+  const { container } = where === "the panel" ? render(<SourcePanel link="sosia:fact/1" onClose={() => {}} onSessionEnded={() => {}} />) : where === "a row in Record" ? render(<Record open={null} onSessionEnded={() => {}} />) : at("sosia:fact/1");
+  if (where === "a row in Record") await userEvent.click(await screen.findByRole("button", { name: /Larkspur Maps/ }));
+  await title("Larkspur Maps");
+  now.held = true;
+  window.dispatchEvent(new Event("focus"));
+  await title("Not shown now");
+  expect(screen.getByRole("alert").textContent).toBe(NOT_SHOWN);
+  await waitFor(() => expect(container.innerHTML).not.toMatch(HELD_WORDS));
+});
+
+it("held in another window: a page that stays does not lead back to a name that went", async () => {
+  const gone = { yet: false };
+  fakeServer(routes({ "/api/opened/1": () => (gone.yet ? { status: 404, body: { error: { code: "not_found", message: "x" } } } : { body: openedFact(1, "Larkspur Maps", { kind: "employer" }, { groups: [{ kind: "roles", lines: [line(2, "Map developer")] }] }) }), "/api/opened/2": { body: openedFact(2, "Map developer", { kind: "role" }) } }));
+  const { container } = render(<SourcePanel link="sosia:fact/1" onClose={() => {}} onSessionEnded={() => {}} />);
+  await userEvent.click(await screen.findByRole("link", { name: "Map developer" }));
+  await screen.findByRole("button", { name: "Back to Larkspur Maps" });
+  gone.yet = true;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(container.innerHTML).not.toContain("Larkspur"));
+  await title("Map developer");
+});
+
+it("a page that cannot be read after a hold says so, shows nothing of before, and never that it is gone", async () => {
+  const { now } = onePaper();
+  const { container } = render(<SourcePanel link="sosia:fact/1" onClose={() => {}} onSessionEnded={() => {}} />);
+  await title("Larkspur Maps");
+  now.broken = true;
+  const user = await holdIt();
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Sosia could not read this just now. Nothing was changed.");
+  expect(container.innerHTML).not.toMatch(HELD_WORDS);
+  expect(container.textContent).not.toMatch(/nothing to show|Not shown now/);
+  now.broken = now.held = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await title("Larkspur Maps");
+});
+
+it("coming back to the window while the server does not answer leaves the page as it is", async () => {
+  const { now, calls } = onePaper();
+  render(<SourcePanel link="sosia:fact/1" onClose={() => {}} onSessionEnded={() => {}} />);
+  await title("Larkspur Maps");
+  now.broken = true;
+  const before = calls.length;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+  await new Promise((done) => setTimeout(done, 20));
+  await title("Larkspur Maps");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each(["Escape", "Close"])("a link to what is not there has the focus on its title, and %s takes it out of the address", async (how) => {
+  fakeServer(routes());
+  at("sosia:fact/99999");
+  const head = await title("Not shown now");
+  await waitFor(() => expect(document.activeElement).toBe(head));
+  expect(screen.getByRole("alert").textContent).toBe(NOT_SHOWN);
+  if (how === "Escape") await userEvent.keyboard("{Escape}");
+  else await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(location.hash).toBe("#/record");
+  expect((document.activeElement as HTMLElement).tagName).toBe("H1");
+});
+
+it("Escape closes the panel while its page is still being read", async () => {
+  const close = vi.fn();
+  fakeServer(routes({ "/api/opened/7": () => new Promise(() => {}) }));
+  render(<SourcePanel link="sosia:fact/7" onClose={close} onSessionEnded={() => {}} />);
+  await userEvent.keyboard("{Escape}");
+  expect(close).toHaveBeenCalledOnce();
 });

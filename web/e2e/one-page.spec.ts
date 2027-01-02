@@ -156,3 +156,103 @@ test("the hint in an empty field can be read, in light and dark", async ({ page,
     expect(ratio, colorScheme).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+const HELD_WORDS = /Loomworks|eaver|201[023]|old-cv|Warping/;
+const NOT_SHOWN = "There is nothing to show here now. That does not mean no.";
+/** Every word of the page, also for a screen reader, in its attributes and its address. */
+const everyWord = (page: Page) => page.evaluate(() => `${document.title} ${location.href} ${document.querySelector("#root, body")!.innerHTML}`);
+
+for (const [where, path] of [["Home", "#/"], ["Waiting", "#/waiting"], ["Talk", "#/talk"], ["Record, by its link", "record"]] as const) {
+  test(`a paper held from an open page takes every word it gave: ${where}`, async ({ page, serve }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const served = await serve("one-paper");
+    const origin = await enter(page, served);
+    await page.goto(path === "record" ? record(origin, served.links!["Loomworks"]!) : `${origin}/${path}`);
+    if (where === "Talk") {
+      await page.getByRole("textbox", { name: "Ask your twin" }).fill("Where did I work?");
+      await page.getByRole("button", { name: "Ask", exact: true }).click();
+      await page.getByRole("button", { name: /They worked at Loomworks/ }).click();
+    } else if (where === "Waiting") await page.getByRole("button", { name: "Where it comes from, Loomworks" }).click();
+    else if (where === "Home") await page.getByRole("list", { name: "Waiting for your yes" }).getByRole("button", { name: /^(?!Yes|No).*Loomworks/ }).first().click();
+    // Waiting's own cards are drawn by the same part.
+    const opened = (path === "record" ? page.locator("main") : page.getByRole("complementary", { name: "Opened" })).locator("article.opened.pg");
+    await expect(opened.locator(".pg-title")).toHaveText("Loomworks");
+    await expect(opened).toContainText("Lead weaver");
+    await opened.getByRole("button", { name: /old-cv\.txt/ }).first().click();
+    await opened.getByRole("button", { name: "Open the paper" }).first().click();
+    const paper = page.getByRole("complementary", { name: "Source" });
+    await paper.getByRole("button", { name: /^Hold this paper/ }).click();
+    await expect(paper.getByRole("button", { name: /^Let it go/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(paper).toHaveCount(0);
+    await expect(opened.getByRole("heading", { level: 2 })).toHaveText("Not shown now");
+    await expect(opened.getByRole("heading", { level: 2 })).toBeFocused();
+    await expect(opened.getByRole("alert")).toHaveText(NOT_SHOWN);
+    await still(page);
+    // What was asked and answered in Talk stays what it was; the page beside it says nothing of it.
+    if (where === "Talk") expect(await opened.evaluate((el) => el.outerHTML)).not.toMatch(HELD_WORDS);
+    else await expect.poll(() => everyWord(page)).not.toMatch(HELD_WORDS);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(opened).toHaveCount(0);
+    expect(page.url()).not.toContain("open=");
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+  });
+}
+
+test("a paper held from the map takes its words from the map", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const origin = await enter(page, await serve("one-paper"));
+  await page.goto(`${origin}/#/map`);
+  await page.getByRole("button", { name: "As a list", exact: false }).or(page.getByRole("button", { name: "List", exact: true })).first().click();
+  await page.getByRole("list", { name: "Words" }).getByRole("button", { name: /^Warping/ }).click();
+  await page.getByRole("list", { name: "Words" }).getByRole("link").first().click();
+  const paper = page.getByRole("complementary", { name: "Source" });
+  // The map is read again only after the paper was closed: the button that had the focus goes while it has it.
+  await page.route("**/api/themes*", async (route) => {
+    await new Promise((done) => setTimeout(done, 1_000));
+    await route.continue();
+  });
+  await paper.getByRole("button", { name: /^Hold this paper/ }).click();
+  await expect(paper.getByRole("button", { name: /^Let it go/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(paper).toHaveCount(0);
+  await expect.poll(() => everyWord(page)).not.toMatch(HELD_WORDS);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
+test("a paper held in another window takes its words from this one when the owner comes back", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const served = await serve("one-paper");
+  const origin = await enter(page, served);
+  await page.goto(record(origin, served.links!["Loomworks"]!));
+  const opened = page.locator("article.opened.pg");
+  await expect(opened).toContainText("Lead weaver");
+  const held = await page.evaluate(async (document) => (await fetch("/api/papers/hold", { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}`, "content-type": "application/json" }, body: JSON.stringify({ document: Number(document.split("/").at(-1)) }) })).status, served.links!["paper"]!);
+  expect(held).toBe(200);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(opened.getByRole("alert")).toHaveText(NOT_SHOWN);
+  await expect.poll(() => everyWord(page)).not.toMatch(HELD_WORDS);
+});
+
+test("never there and held answer alike, have the focus, and close by key and by button", async ({ page, serve }) => {
+  const served = await serve("held-everywhere");
+  const origin = await enter(page, served);
+  const held = Object.entries(served.links!).find(([name]) => name === "employer only")![1];
+  const opened = page.locator("article.opened.pg");
+  const told: string[] = [];
+  for (const [link, how] of [["sosia:fact/99999", "Escape"], [held, "Close"]] as const) {
+    await page.goto(record(origin, link));
+    await expect(opened.getByRole("heading", { level: 2 })).toBeFocused();
+    await expect(opened.getByRole("alert")).toBeVisible();
+    told.push(await opened.innerText());
+    if (link === held) await everySize(page, "not-shown");
+    if (how === "Escape") await page.keyboard.press("Escape");
+    else await opened.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(opened).toHaveCount(0);
+    expect(page.url()).not.toContain("open=");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  }
+  expect(told[0]).toBe(told[1]);
+  expect(told[0]).toContain(NOT_SHOWN);
+});

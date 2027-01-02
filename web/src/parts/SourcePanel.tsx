@@ -25,31 +25,37 @@ type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state:
 
 const LINK = /^sosia:(evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
-type SourcePanelProps = { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; suggestion?: number | null; onForgotten?: () => void; onChanged?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void };
+type SourcePanelProps = { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; suggestion?: number | null; onForgotten?: () => void; onChanged?: () => void; /** A paper was held, let go or forgotten here: what the screen read before is old. */ onPapers?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void };
 
 export function SourcePanel(props: SourcePanelProps) {
   return factIdOf(props.link) === null ? <PaperPanel {...props} /> : <FactPanel {...props} />;
 }
 
 /** A fact's drawn page, over the margin. A paper opened from it stands in its place until it is closed: the page waits as it was. */
-function FactPanel({ link, mirror = false, onClose, onChanged, onForgotten, onSessionEnded }: SourcePanelProps) {
-  const pages = useOpenedStack({ onSessionEnded, onClosed: onClose, ...(onChanged ? { onChanged } : {}) });
+function FactPanel({ link, mirror = false, onClose, onChanged, onForgotten, onPapers, onSessionEnded }: SourcePanelProps) {
+  const pages = useOpenedStack({ first: { id: factIdOf(link)!, link, name: "" }, onSessionEnded, onClosed: onClose, ...(onChanged ? { onChanged } : {}) });
   const { openAt } = pages;
   const [paper, setPaper] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const shown = useRef(link);
   useEffect(() => {
+    if (shown.current === link) return;
+    shown.current = link;
     setPaper(null);
     openAt([{ id: factIdOf(link)!, link, name: "" }]);
   }, [link, openAt]);
   const back = useRef(false);
+  const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (paper !== null || !back.current) return;
     back.current = false;
-    opener.current?.focus();
+    if (opener.current?.isConnected) return opener.current.focus();
+    // What was held took the button with it: the page says what is there now.
+    panel.current?.querySelector<HTMLElement>(".pg-title")?.focus();
   }, [paper]);
   return (
     <>
-      <aside className="source mo-source is-page" aria-label="Opened" hidden={paper !== null}>
+      <aside ref={panel} className="source mo-source is-page" aria-label="Opened" hidden={paper !== null}>
         {pages.page({
           narrow: true,
           mirror,
@@ -69,10 +75,13 @@ function FactPanel({ link, mirror = false, onClose, onChanged, onForgotten, onSe
             setPaper(null);
           }}
           onChanged={() => {
-            pages.reread();
-            onChanged?.();
+            pages.startOver();
+            (onPapers ?? onChanged)?.();
           }}
-          {...(onForgotten ? { onForgotten } : {})}
+          onForgotten={() => {
+            pages.startOver();
+            (onPapers ?? onForgotten)?.();
+          }}
           onSessionEnded={onSessionEnded}
         />
       )}
@@ -81,7 +90,7 @@ function FactPanel({ link, mirror = false, onClose, onChanged, onForgotten, onSe
 }
 
 /** about: the piece that was pressed. Then the title and the lines under it are the words of its explanation box, and not only "Source". */
-function PaperPanel({ link, about, canAnswer, fromBar = false, suggestion = null, mirror = false, onClose, onSessionEnded, onForgotten, onChanged, onHoldChanged }: SourcePanelProps) {
+function PaperPanel({ link, about, canAnswer, fromBar = false, suggestion = null, mirror = false, onClose, onSessionEnded, onPapers, onForgotten = onPapers, onChanged = onPapers, onHoldChanged }: SourcePanelProps) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [reloadCount, setReloadCount] = useState(0);
   const panel = useRef<HTMLElement | null>(null);

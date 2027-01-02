@@ -644,6 +644,8 @@ export function Page({
     if (since.opening !== opening) Object.assign(since, { opening, at: now, put: null });
     else if (opening !== undefined && now && now !== document.body && now !== since.at && now !== since.put) return;
     if (!navigated && !transitionedToReady && !focusLink) return;
+    // A paper lies open over it and the owner is there: the page has its turn when that is closed.
+    if (now?.closest(".source") && paperOver(rootRef.current)) return;
 
     if (pageState === "ready" && focusLink && rootRef.current) {
       const target = rootRef.current.querySelector<HTMLElement>(`[data-link="${CSS.escape(focusLink)}"]`);

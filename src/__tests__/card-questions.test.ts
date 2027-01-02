@@ -1031,6 +1031,67 @@ describe("PR #265 review blocker regressions", () => {
     expect(allAnswerRows()).toEqual([]);
   });
 
+  describe("Undo of a \"which version\" answer when the old name was on file and came from no waiting line", () => {
+    const made = (passage: string, more: Array<{ link: string; passage: string }> = []): { id: number; old: { id: number; link: string }; q: Question; undo: () => void } => {
+      const old = paper(passage), other = paper("Harbour safety 5, earned later.");
+      const id = write(home, (db) => {
+        const node = upsertCareerNode({ kind: "certification", name: "Harbour safety 4", confirmationState: "owner_confirmed" }, { db, now: NOW });
+        for (const one of [{ link: old.link, passage }, ...more]) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: one.link, passage: one.passage }, { db, now: NOW });
+        return node.id;
+      });
+      say(other.link, { do: "fact", kind: "certification", name: "Harbour safety 5" });
+      const q = read((db) => openQuestions(db)).questions[0]!;
+      expect(q.kind).toBe("version");
+      const choice = q.choices.find((one) => one.label === "Harbour safety 5")!.choice;
+      const done = answerQuestion(home, { print: q.print, question: q.question, choice }, AT);
+      expect(nameOf(id)).toBe("Harbour safety 5");
+      return { id, old, q, undo: () => takeBackAnswer(home, done.print, q.question, AT) };
+    };
+    const nameOf = (id: number): string => read((db) => getCareerNode(id, { db }))!.name;
+    const kept = (): string => JSON.stringify(allAnswerRows());
+
+    it("gives the name back that a paper on file says, and keeps none of its words", () => {
+      const { id, q, undo } = made("Earned Harbour safety 4 in May.");
+      expect(kept()).not.toContain("Harbour");
+      undo();
+      expect(nameOf(id)).toBe("Harbour safety 4");
+      expect(allAnswerRows()).toEqual([]);
+      expect(read((db) => openQuestions(db)).questions[0]).toEqual(q);
+    });
+
+    it("gives the name back that no paper says", () => {
+      const { id, undo } = made("The fourth course on safety.");
+      undo();
+      expect(nameOf(id)).toBe("Harbour safety 4");
+    });
+
+    for (const passage of ["Earned Harbour safety 4 in May.", "The fourth course on safety."]) it(`does not, and says why, while the paper is held: ${passage}`, () => {
+      const more = paper("A letter of thanks.");
+      const { id, old, undo } = made(passage, [{ link: more.link, passage: "A letter of thanks." }]);
+      holdPaper(home, old.id);
+      expect(undo).toThrow("A source behind this answer is held; release it before taking this back.");
+      expect(nameOf(id)).toBe("Harbour safety 5");
+      releasePaper(home, old.id);
+      undo();
+      expect(nameOf(id)).toBe("Harbour safety 4");
+    });
+
+    for (const passage of ["Earned Harbour safety 4 in May.", "The fourth course on safety."]) it(`says that part was forgotten once it was, and none of the name is left: ${passage}`, () => {
+      const more = paper("A letter of thanks.");
+      const { id, old, undo } = made(passage, [{ link: more.link, passage: "A letter of thanks." }]);
+      forget(home, old.link);
+      expect(kept()).not.toContain("Harbour safety");
+      expect(undo).toThrow("Part of this answer was forgotten; it cannot be taken back.");
+      expect(nameOf(id)).toBe("Harbour safety 5");
+    });
+
+    it("an answer of an earlier version, which did not keep the name, never says that something was forgotten", () => {
+      const { undo } = made("Earned Harbour safety 4 in May.");
+      write(home, (db) => db.exec("UPDATE question_answers SET undo = json_remove(undo, '$.oldNameIn', '$.oldName')"));
+      expect(undo).toThrow("The name it had before was not kept, so this answer cannot be taken back.");
+    });
+  });
+
   it("never offers an employer-less role from No employer named in which_stay for an employer-scoped tie", () => {
     const p1 = paper("First stay 2010-2012");
     const p2 = paper("Second stay 2016-2018");
@@ -1508,6 +1569,91 @@ describe("openQuestions: what Home asks (rt-83)", () => {
       releasePaper(home, secret.id);
       holdPaper(home, free.id);
       expect(list().total, "the name is in the other paper").toBe(1);
+    });
+  });
+
+  describe("while a paper of it is held, a question is asked when the open papers alone give all of it", () => {
+    /** Larkspur Maps on file since 2018, by an open paper; another open one says 2019; and a talk that says what is given here. */
+    const twoYears = (talk: string): { id: number; talk: { id: number; link: string } } => {
+      const id = onFile("employer", "Larkspur Maps", "2018", paper("Larkspur Maps since 2018").link), held = paper(talk);
+      write(home, (db) => addCareerEvidence({ nodeId: id }, { source: held.link, sourceKind: "document", passage: talk }, { db, now: NOW }));
+      employer(paper("Larkspur Maps since 2019").link, "Larkspur Maps", "2019");
+      return { id, talk: held };
+    };
+    const there = (id: number) => read((db) => opened(db, id))?.fact.conflict;
+    const same = (q: Question | undefined) => q && [q.kind, q.question, q.choices.map((one) => [one.choice, one.label])];
+
+    it("asks the same question, without the held paper under it, on Home and on the page; its receipt stays, and its Undo works", () => {
+      const { id, talk } = twoYears("Quibblewax talk of Larkspur Maps in 2018"), before = list();
+      holdPaper(home, talk.id);
+      const now = list();
+      expect([now.total, same(now.questions[0]), same(there(id))]).toEqual([1, same(before.questions[0]), same(before.questions[0])]);
+      expect(JSON.stringify([now, there(id)])).not.toMatch(/Quibblewax/);
+      const q = now.questions[0]!;
+      answerQuestion(home, { print: q.print, question: q.question, choice: pick(q, "2019") }, AT);
+      expect(list().total).toBe(0);
+      expect(read((db) => answersShown(db)), "it was asked while that was held").toEqual([q.question]);
+      takeBackAnswer(home, q.print, q.question, AT);
+      expect(list()).toEqual(now);
+    });
+
+    it("its receipt goes when another paper of it is held since", () => {
+      const { talk } = twoYears("A talk of Larkspur Maps");
+      holdPaper(home, talk.id);
+      const q = list().questions[0]!, open = Number(/sosia:document\/(\d+)/.exec(q.choices[0]!.sources[0]!.link)![1]);
+      answerQuestion(home, { print: q.print, question: q.question, choice: pick(q, "2019") }, AT);
+      holdPaper(home, open);
+      expect(read((db) => answersShown(db))).toEqual([]);
+      releasePaper(home, open);
+      expect(read((db) => answersShown(db))).toEqual([q.question]);
+    });
+
+    it("stays away when the year on file is not said whole by an open paper, or not at all", () => {
+      for (const [said, file] of [["Larkspur Maps", "2018"], ["Larkspur Maps, 2018", "2018-04"]] as const) {
+        home = fresh();
+        const id = onFile("employer", "Larkspur Maps", file, paper(said).link, false), held = paper("Larkspur Maps since April 2018");
+        write(home, (db) => { db.prepare("UPDATE career_evidence SET passage = ?").run(said); addCareerEvidence({ nodeId: id }, { source: held.link, sourceKind: "document", passage: "Larkspur Maps since April 2018" }, { db, now: NOW }); });
+        // Two open papers differ between themselves as well: the third choice would be missing.
+        for (const year of ["2019", "2021"]) employer(paper().link, "Larkspur Maps", year);
+        expect(list().questions[0]!.choices, said).toHaveLength(3);
+        holdPaper(home, held.id);
+        expect([list(), there(id)], said).toEqual([{ total: 0, questions: [] }, undefined]);
+        releasePaper(home, held.id);
+        expect(list().total, said).toBe(1);
+      }
+    });
+
+    it("stays away when only the held paper gives a name in it", () => {
+      const { talk } = twoYears("Larkspur Maps"), all = (sql: string, ...args: string[]) => write(home, (db) => db.prepare(sql).run(...args));
+      all("UPDATE career_evidence SET passage = 'There since 2018' WHERE source <> ?", talk.link);
+      expect(list().total).toBe(1);
+      holdPaper(home, talk.id);
+      expect(list()).toEqual({ total: 0, questions: [] });
+    });
+
+    it("stays away when a name that was joined gives a year that is not shown", () => {
+      const { id } = twoYears("A talk of Larkspur Maps"), other = paper("Larkspur Mapmakers since 2016"), drop = onFile("employer", "Larkspur Mapmakers", "2016", other.link, false);
+      joinFacts(home, id, drop, { now: new Date(NOW) });
+      expect(list().questions[0]!.choices.map((one) => one.label)).toEqual(["2016", "2018", "2019"]);
+      holdPaper(home, other.id);
+      expect([list(), there(id)]).toEqual([{ total: 0, questions: [] }, undefined]);
+    });
+
+    it("which stay: stays away when a stay is left out by a year that is not shown", () => {
+      const at = onFile("employer", "Old Galley", "2000", paper("Old Galley").link), stay = (from: string, n: number, source: string, confirmed = true) => write(home, (db) => {
+        const { id } = upsertCareerNode({ kind: "role", name: "Cook", validFrom: from, identityKey: `cook-${n}`, confirmationState: confirmed ? "owner_confirmed" : "inferred" }, { db, now: NOW });
+        addCareerEvidence({ nodeId: id }, { source, sourceKind: "document", passage: `Cook from ${from}` }, { db, now: NOW });
+        linkCareerNodes({ fromId: id, toId: at, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+        return id;
+      });
+      stay("2010", 1, paper("Cook from 2010").link), stay("2010", 2, paper("Cook from 2010, the night shift").link);
+      const held = paper("Cook from 1999"), third = stay("1999", 3, held.link, false);
+      const open = paper("Cook"), bread = paper("Bread at Old Galley");
+      write(home, (db) => { addCareerEvidence({ nodeId: third }, { source: open.link, sourceKind: "document", passage: "Cook" }, { db, now: NOW }); });
+      write(home, (db) => putTie(db, bread.link, { kind: "skill", name: "Bread", to: { kind: "role", name: "Cook", employer: "Old Galley", from: "2010" } } as never));
+      expect(list().questions[0]).toMatchObject({ kind: "which_stay", choices: [{}, {}] });
+      holdPaper(home, held.id);
+      expect(list()).toEqual({ total: 0, questions: [] });
     });
   });
 

@@ -9,6 +9,9 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { listFacts, type FactRow } from "../owner.ts";
 import { piecesShown } from "../pieces-shown.ts";
+import { openQuestions, type AskedQuestion } from "../card-questions.ts";
+import { openTwin, setMeta, twinDbPath } from "../home.ts";
+import { addDocument, suggest } from "../record.ts";
 import { allSpans } from "../spans.ts";
 import { makeCareerTwin, type CareerTwin } from "./career-twin.ts";
 
@@ -57,4 +60,28 @@ it.each([[200, 10, false], [1000, 50, false], [200, 10, true], [1000, 50, true]]
   // Nothing of the timeline is lost that stood there without the held talks.
   expect(many(count, "project", years)).toBeGreaterThanOrEqual(many(open, "project", years));
   expect(count.bars).toBeGreaterThanOrEqual(open.bars);
+});
+
+it("Home goes on asking what the open papers alone differ on, with the same choices as where nothing is held", () => {
+  const way = (held: number): Map<string, AskedQuestion> => {
+    const home = path.join(dir, `asks-${held}`), at = { now: "2031-01-01T00:00:00.000Z" };
+    makeCareerTwin(home, 200, held);
+    const own = new DatabaseSync(twinDbPath(home));
+    setMeta(own, "mode", "own");
+    const jobs = own.prepare("SELECT n.kind, n.name, n.valid_from AS since, (SELECT t.name FROM career_edges e JOIN career_nodes t ON t.id = e.to_id WHERE e.from_id = n.id AND t.kind = 'employer') AS firm FROM career_nodes n WHERE n.kind IN ('employer', 'role') ORDER BY n.id").all() as Array<{ kind: "employer" | "role"; name: string; since: string; firm: string | null }>;
+    own.close();
+    // One more paper for each job, with the year before.
+    jobs.forEach(({ kind, name, since, firm }, i) => {
+      const from = String(Number(since.slice(0, 4)) - 1), passage = `${name}${firm ? ` at ${firm}` : ""}, since ${from}`, { link } = addDocument(home, { name: `later-${i}.txt`, text: passage }, at);
+      suggest(home, { source: link, change: { do: "fact", kind, name, from, ...(firm ? { employer: firm } : {}) }, passage }, at);
+    });
+    const db = openTwin(home);
+    try { return new Map(openQuestions(db, { limit: 100 }).questions.map((q) => [`${q.about.name} ${q.about.at ?? ""}`, q])); } finally { db.close(); }
+  };
+  const open = way(0), held = way(10), labels = (q: AskedQuestion | undefined) => q && [q.kind, q.question, q.choices.map((one) => one.label)];
+  expect(open.size).toBe(28);
+  // Each of them is named in held talks too: until now none of these was asked.
+  expect([...held.keys()]).toEqual([...open.keys()]);
+  for (const [name, q] of held) expect(labels(q), name).toEqual(labels(open.get(name)));
+  expect(JSON.stringify([...held.values()])).not.toContain("therapist");
 });

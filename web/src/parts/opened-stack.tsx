@@ -19,8 +19,8 @@ export const factIdOf = (link: string): number | null => {
 type Shown = Pick<PageProps, "narrow" | "mirror" | "canAnswer" | "onOpenSource"> & { subtitle?: (entry: OpenedEntry) => ReactNode };
 
 /** `wait`: there is no place for the page yet, so it is not read either. It then takes the focus once it is there. */
-export function useOpenedStack({ wait = false, onChanged, onReplaced, onClosed, onSessionEnded }: { wait?: boolean; onChanged?: () => void; onReplaced?: (from: string, to: string) => void; onClosed?: () => void; onSessionEnded: () => void }) {
-  const [stack, setStack] = useState<OpenedEntry[]>([]);
+export function useOpenedStack({ first = null, wait = false, onChanged, onGone, onReplaced, onClosed, onSessionEnded }: { /** What is open from the first drawing on. */ first?: OpenedEntry | null; wait?: boolean; onChanged?: () => void; /** The open piece shows nowhere any more: a row of it goes too. */ onGone?: (link: string) => void; onReplaced?: (from: string, to: string) => void; onClosed?: () => void; onSessionEnded: () => void }) {
+  const [stack, setStack] = useState<OpenedEntry[]>(() => (first ? [first] : []));
   const [data, setData] = useState<Opened | null>(null);
   const [state, setState] = useState<PageLoadState | "missing">("opening");
   /** One more for each press that opens, follows, goes back or tries again. */
@@ -31,6 +31,26 @@ export function useOpenedStack({ wait = false, onChanged, onReplaced, onClosed, 
   const current = stack.at(-1) ?? null, root = stack[0] ?? null, id = current?.id ?? null;
   const openId = useRef<number | null>(null);
   openId.current = id;
+  const trail = useRef(stack);
+  trail.current = stack;
+  const tellGone = useRef(onGone);
+  tellGone.current = onGone;
+  const seq = useRef(0);
+  const notThere = (error: unknown): boolean => error instanceof ApiError && error.code === "not_found";
+
+  /** There is nothing to show of the open piece: every word of it goes, and the way back with its names. */
+  const gone = useCallback(() => {
+    const was = trail.current.at(-1);
+    if (!was) return;
+    seq.current += 1; // What is still being read was asked before.
+    askedKeep.current.clear();
+    formsKeep.clear();
+    setFocusLink(null);
+    setData(null);
+    setStack([{ id: was.id, link: was.link, name: "" }]);
+    setState("missing");
+    tellGone.current?.(was.link);
+  }, [formsKeep]);
 
   const failed = useCallback(
     (error: unknown, fallback: () => void) => {
@@ -40,11 +60,57 @@ export function useOpenedStack({ wait = false, onChanged, onReplaced, onClosed, 
     [onSessionEnded],
   );
 
+  /**
+   * After an answer on the page, its Undo, or a time away: it says what is true now and stays where it is. What does not
+   * show any more goes, from the way back too. A read that fails says nothing about the page, so that stays.
+   */
+  const reread = useCallback(() => {
+    const entries = trail.current, now = openId.current;
+    if (now === null) return;
+    const mine = ++seq.current;
+    void Promise.all(entries.map((entry) => getOpened(entry.id).then((found) => ({ found, error: null }), (error: unknown) => ({ found: null, error })))).then((answers) => {
+      if (mine !== seq.current || openId.current !== now) return;
+      const ended = answers.find(({ error }) => error instanceof ApiError && error.code === "session_ended");
+      if (ended) return failed(ended.error, () => undefined);
+      const { found, error } = answers.at(-1)!;
+      if (notThere(error)) return gone();
+      if (found) {
+        setData(found);
+        setState("ready");
+      }
+      const said = new Map(entries.map((entry, i) => [entry.id, answers[i]!]));
+      setStack((prev) =>
+        prev.flatMap((entry) => {
+          const answer = said.get(entry.id);
+          if (entry.id !== now && answer && notThere(answer.error)) return [];
+          return [answer?.found && entry.id !== now ? { ...entry, name: answer.found.fact.name } : entry];
+        }),
+      );
+    });
+  }, [failed, gone]);
+  // A paper may have been held in another window meanwhile.
+  useEffect(() => {
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, [reread]);
+
+  /** A paper was held, let go or forgotten: nothing that was read before stands until it is read again. */
+  const startOver = useCallback(() => {
+    if (openId.current === null) return;
+    askedKeep.current.clear();
+    formsKeep.clear();
+    setFocusLink(null);
+    setData(null);
+    setStack((prev) => prev.map((entry) => ({ ...entry, name: "" })));
+    setPresses((n) => n + 1);
+  }, [formsKeep]);
+
   useEffect(() => {
     if (id === null) return setData(null);
     setState("opening");
     if (wait) return;
     let live = true;
+    seq.current += 1;
     getOpened(id)
       .then((found) => {
         if (!live) return;
@@ -52,33 +118,23 @@ export function useOpenedStack({ wait = false, onChanged, onReplaced, onClosed, 
         setState("ready");
         // It may have been joined into another since the link was made: the page is that one's.
         setStack((prev) => prev.map((entry, i) => (i === prev.length - 1 && entry.id === id ? { id, link: found.fact.link, name: found.fact.name } : entry)));
+        // After a change of papers the way back has no names until they are read again.
+        if (trail.current.slice(0, -1).some((entry) => !entry.name)) reread();
       })
       .catch((error: unknown) => {
         if (!live) return;
         failed(error, () => {
+          if (notThere(error)) return gone();
           // Else the error would stand under the title of the piece that was open before.
           setData(null);
-          setState(error instanceof ApiError && error.code === "not_found" ? "missing" : "failed");
+          setState("failed");
         });
       });
     return () => {
       live = false;
     };
-  }, [id, presses, wait, failed]);
+  }, [id, presses, wait, failed, gone, reread]);
 
-  /** After an answer on the page, or its Undo: it says what is true now and stays where it is. */
-  const seq = useRef(0);
-  const reread = useCallback(() => {
-    const now = openId.current;
-    if (now === null) return;
-    const mine = ++seq.current;
-    getOpened(now).then(
-      (found) => {
-        if (mine === seq.current && openId.current === now) setData(found);
-      },
-      (error: unknown) => failed(error, () => undefined),
-    );
-  }, [failed]);
   const answered = useCallback(() => {
     reread();
     onChanged?.();
@@ -135,9 +191,9 @@ export function useOpenedStack({ wait = false, onChanged, onReplaced, onClosed, 
         {...shown}
         opened={data}
         state={state === "missing" ? "failed" : state}
-        {...(state === "missing" ? { errorMessage: CARD_WORDS.notOnFile } : { onRetry: () => setPresses((n) => n + 1) })}
-        headTitle={current.name}
-        subtitle={subtitle?.(current)}
+        {...(state === "missing" ? { errorMessage: CARD_WORDS.notShown } : { onRetry: () => setPresses((n) => n + 1) })}
+        headTitle={state === "missing" ? CARD_WORDS.notShownTitle : current.name}
+        subtitle={state === "missing" ? undefined : subtitle?.(current)}
         onOpen={(link) => {
           const next = factIdOf(link);
           if (next === null) return;
@@ -159,5 +215,5 @@ export function useOpenedStack({ wait = false, onChanged, onReplaced, onClosed, 
     );
   };
 
-  return { stack, current, root, page, openAt, back, close, clear, reread };
+  return { stack, current, root, page, missing: current !== null && state === "missing", openAt, back, close, clear, startOver };
 }

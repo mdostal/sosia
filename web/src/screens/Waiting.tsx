@@ -31,6 +31,7 @@ import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SameNames } from "../parts/SameName.tsx";
+import { useFocusKept } from "../parts/focus-kept.ts";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
@@ -251,6 +252,12 @@ export function Waiting({
       knownIds: [...new Set(c.lines.flatMap((l) => l.ids))],
     }));
 
+  /** Counts what was held, let go or forgotten in the open source: everything that waits is read again. */
+  const [again, setAgain] = useState(0);
+  const papersChanged = useCallback(() => {
+    setNews("");
+    setAgain((n) => n + 1);
+  }, []);
   useEffect(() => {
     let live = true;
     (async () => {
@@ -321,10 +328,10 @@ export function Waiting({
         shownCards = [linked.card, ...rest].slice(0, 3);
         hasMore = initialCards.more || rest.length > 2;
         isFromTimeline = true;
-        pendingCardFocus.current = "first";
+        if (again === 0) pendingCardFocus.current = "first";
       } else if (linked.missing) {
         isMissing = true;
-        pendingCardFocus.current = "answered";
+        if (again === 0) pendingCardFocus.current = "answered";
       }
 
       setCareerCards(toSlots(shownCards));
@@ -345,7 +352,7 @@ export function Waiting({
     return () => {
       live = false;
     };
-  }, [card, onSessionEnded]);
+  }, [card, onSessionEnded, again]);
 
   useEffect(() => {
     if (prevTabProp.current === tab) return;
@@ -541,9 +548,11 @@ export function Waiting({
     opener.current = button;
     setOpen(link);
   };
+  useFocusKept(again, loaded, () => top.current);
   const close = useCallback(() => {
     setOpen(null);
-    opener.current?.focus();
+    // A paper that was held may have taken the card with it.
+    (opener.current?.isConnected ? opener.current : top.current)?.focus();
   }, []);
 
   // While "Are these one?" is open, its name does not stand below it as a card as well. An answer of two gives the cards
@@ -981,7 +990,7 @@ export function Waiting({
           )}
         </div>
       )}
-      {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={mirror} onPapers={papersChanged} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }

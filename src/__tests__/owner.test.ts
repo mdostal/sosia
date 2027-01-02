@@ -20,7 +20,7 @@ import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
 import { opened, type OpenedLine } from "../opened.ts";
 import * as owner from "../owner.ts";
-import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
+import { latestRole, listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
 import { checkPapers, holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, addOwnFact, decide, sayNoToFact, sayYesToFact, suggest, takeBack } from "../record.ts";
 import { prove, status } from "../twin.ts";
@@ -872,6 +872,37 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
           // A role that waits keeps its employer's row under "Only not yet", with the mark that says so.
           expect(listFacts(db, { group: "jobs", only: "not-yet" }).items.map((r) => r.link)).toEqual([`sosia:fact/${ids.emp}`]);
         },
+      );
+    });
+
+    it.each<[string, string, Array<[string, string | null, string | null]>]>([
+      ["a later start with no end on file, after one that ended", "B", [["A", "2010", "2012"], ["B", "2013", null]]],
+      ["an end nobody knows is not until today", "B", [["A", "2013", null], ["B", "2015", "2018"]]],
+      ["nor is it an end: in the same year the later start", "B", [["A", "2010", "2013"], ["B", "2013", null]]],
+      ["what goes on comes first", "A", [["A", "2010", "going"], ["B", "2019", "2024"]]],
+      ["two that go on: the later start", "B", [["A", "2010", "going"], ["B", "2012", "going"]]],
+      ["a month against a year: the later start", "B", [["A", "2012", "2018-11"], ["B", "2014", "2018"]]],
+      ["months of one year", "B", [["A", "2018-02", "2018-05"], ["B", "2018-06", "2018-09"]]],
+      ["the same start: the later end", "B", [["A", "2016", "2018-02"], ["B", "2016", "2018-09"]]],
+      ["only an end is known", "B", [["A", "2010", "2014"], ["B", null, "2016"]]],
+      ["one without any date", "B", [["A", null, null], ["B", "2001", null]]],
+      ["none has a date: the first on file", "A", [["A", null, null], ["B", null, null]]],
+      ["the same dates: the first on file", "A", [["A", "2016", "2018"], ["B", "2016", "2018"]]],
+    ])("the latest role: %s", (_says, latest, roles) => {
+      const all = roles.map(([name, from, to], i) => ({ id: i + 1, name, from, to }));
+      expect(latestRole(all).name).toBe(latest);
+      expect(latestRole([...all].reverse()).name).toBe(latest);
+    });
+
+    it("Jobs names the later role where nobody gave its end", () => {
+      made(
+        "latest-role",
+        (at) => {
+          const emp = node(at, "employer", "Loomworks");
+          for (const role of [node(at, "role", "Weaver", { validFrom: "2010", validTo: "2012" }), node(at, "role", "Lead weaver", { validFrom: "2013" })]) tie(at, role, emp, "role_at");
+          return { emp };
+        },
+        (db) => expect(listFacts(db, { group: "jobs" }).items[0]!.roles).toMatchObject({ count: 2, latest: "Lead weaver" }),
       );
     });
 

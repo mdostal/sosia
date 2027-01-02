@@ -273,6 +273,22 @@ export function yearsOfRoles(roles: readonly { from: string | null; to: string |
   return { from, to: dated.map((d) => d.to!).sort((a, b) => key(b, true) - key(a, true) || (a > b ? -1 : 1))[0] ?? null };
 }
 
+/**
+ * The latest of an employer's roles: one that goes on, then by the latest year known of each (its end, or else its start),
+ * then the later start, then the later end, then the first on file. An end nobody gives is neither today nor an end.
+ */
+export function latestRole<R extends { id: number; from: string | null; to: string | null }>(roles: readonly R[]): R {
+  const key = ({ id, from, to }: R): number[] => {
+    const start = from === null ? null : monthOf(from, false), end = to === null || to === "going" ? null : monthOf(to, true);
+    const known = end ?? start;
+    return [to === "going" ? 1 : 0, known === null ? -1 : Math.floor(known / 12), start ?? -1, end ?? -1, -id];
+  };
+  return roles.map((role) => ({ role, key: key(role) })).reduce((best, one) => {
+    const i = one.key.findIndex((value, at) => value !== best.key[at]);
+    return i >= 0 && one.key[i]! > best.key[i]! ? one : best;
+  }).role;
+}
+
 function collectAutoCandidateIds(db: DatabaseSync): Set<number> {
   const autoIdSet = new Set<number>();
   if (hasTable(db, "auto_accepts")) {
@@ -885,10 +901,8 @@ export function listFacts(
       if (held.length) {
         const dated = held.map((role) => ({ id: role.id, name: role.name, ...datesOfLight(role) }));
         if (from === null && to === null) ({ from, to } = yearsOfRoles(dated));
-        const first = (d: { from: string | null }) => d.from ?? "", last = (d: { to: string | null }) => (d.to === "going" ? "~" : (d.to ?? ""));
-        const latest = [...dated].sort((a, b) => (last(b) > last(a) ? 1 : last(b) < last(a) ? -1 : first(b) > first(a) ? 1 : first(b) < first(a) ? -1 : a.id - b.id))[0]!;
         const least = [stated, ...held.map((role) => states({ nodeId: role.id }))].reduce((a, b) => (SURE_LAST.indexOf(b.state) > SURE_LAST.indexOf(a.state) ? b : a));
-        roles = { count: held.length, latest: latest.name, state: least.state, takenIn: least.takenIn };
+        roles = { count: held.length, latest: latestRole(dated).name, state: least.state, takenIn: least.takenIn };
       }
     } else if (row.kind === "project") {
       const named = new Map<number, string>();

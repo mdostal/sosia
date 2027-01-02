@@ -10,7 +10,9 @@ export const CARD_WORDS = {
   whichOne: "Which one is right?",
   openThePaper: "Open the paper",
   ownWord: "Your own word",
-  notOnFile: "That is not on file. That does not mean no.",
+  /** A page with nothing to show: the same words whether it was never there, went, or is held. */
+  notShownTitle: "Not shown now",
+  notShown: "There is nothing to show here now. That does not mean no.",
   withdrawn: "Withdrawn",
   marksOfPiece: "Work or outside work, since when, and who may see it",
   whoMaySeeIt: "Who may see it",

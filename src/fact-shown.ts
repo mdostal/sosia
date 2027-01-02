@@ -94,14 +94,14 @@ export function factsShown(db: DatabaseSync, given: Partial<ShownReading> = {}):
   const evHolds: EvidenceHolds = given.evHolds ?? evidenceHolds(db);
   let targets: Set<string> | undefined, aside = given.aside;
   let pieceIds: ReturnType<typeof originalPieces> | undefined;
-  /** A fact that was joined into another one left its papers there. It is judged by what was its own. */
+  /** A fact that was joined into another one left its papers there. It is judged by all it had then: a join before that one filled it from papers it brought. */
   let away: ReadonlySet<number> | undefined;
   const moved = new Map<number, number[]>();
   const movedFrom = (target: string): number[] | null => {
     if (!target.startsWith("node:")) return null;
     const id = Number(target.slice(5));
     if (!(away ??= joinedAway(db)).has(id)) return null;
-    if (!moved.has(id)) moved.set(id, (pieceIds ??= originalPieces(db))("fact", id).map((one) => Number(one.id)));
+    if (!moved.has(id)) moved.set(id, (pieceIds ??= originalPieces(db, undefined, true))("fact", id).map((one) => Number(one.id)));
     return moved.get(id)!;
   };
   const held = (target: string): boolean => {

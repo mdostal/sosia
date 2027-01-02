@@ -10,6 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ApiError, get, send, type Connection, type HardlyShown, type PieceState, type Reason, type Status, type Theme } from "../api.ts";
 import { sourceCalled } from "../parts/card-words.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
+import { useFocusKept } from "../parts/focus-kept.ts";
 import { fontSize, GAP, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
 import { Mark, SureMark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -135,6 +136,8 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
   }, [failed]);
 
   const ready = twin.state === "ready";
+  /** Counts what was held, let go or forgotten in the open source: the map is read again. */
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!ready) return;
     let live = true;
@@ -144,7 +147,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     return () => {
       live = false;
     };
-  }, [ready, failed]);
+  }, [ready, failed, again]);
 
   useEffect(() => {
     if (!ready) return;
@@ -155,7 +158,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     return () => {
       live = false;
     };
-  }, [ready, failed]);
+  }, [ready, failed, again]);
   const hiddenLinks = useMemo(() => new Set(hidden.state === "ready" ? hidden.list.skills.map((s) => s.link) : []), [hidden]);
 
   // Going back in time asks again with `until`: only what was on file by then is counted.
@@ -169,7 +172,9 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     return () => {
       live = false;
     };
-  }, [until, failed]);
+  }, [until, failed, again]);
+
+  useFocusKept(again, today, () => heading.current);
 
   const onOpen: OnOpen = useCallback((link, from) => {
     opener.current = from;
@@ -177,7 +182,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
   }, []);
   const close = useCallback(() => {
     setOpen(null);
-    (opener.current ?? heading.current)?.focus();
+    (opener.current?.isConnected ? opener.current : heading.current)?.focus();
   }, []);
 
   const mirror = ready && twin.twin.mode === "mirror";
@@ -223,7 +228,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
-      {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={mirror} onPapers={() => setAgain((n) => n + 1)} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }

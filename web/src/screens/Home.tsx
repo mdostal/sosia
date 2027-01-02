@@ -9,6 +9,7 @@ import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { HomeReadingLine } from "../parts/ReadPapers.tsx";
+import { useFocusKept } from "../parts/focus-kept.ts";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { heldSays } from "../parts/Turns.tsx";
@@ -46,7 +47,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [open, setOpen] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  /** Counts what was held, let go or forgotten in the open source: the questions are read again. */
+  /** Counts what was held, let go or forgotten in the open source: what waits and the questions are read again. */
   const [again, setAgain] = useState(0);
   const papersChanged = useCallback(() => setAgain((n) => n + 1), []);
 
@@ -78,8 +79,9 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
     return () => {
       live = false;
     };
-  }, [onSessionEnded]);
+  }, [onSessionEnded, again]);
 
+  useFocusKept(again, loaded, () => document.getElementById("home-h"));
   const close = useCallback(() => {
     setOpen(null);
     // A paper that was held may have taken the question it was opened from with it.

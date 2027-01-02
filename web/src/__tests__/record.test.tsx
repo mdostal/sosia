@@ -321,7 +321,8 @@ describe("the record", () => {
   });
 
   it("shows a level their yes did not name as not confirmed", async () => {
-    fakeServer({ ...opens(), "/api/facts": page([fact(4, "Ash Glazing", { kind: "skill", confirmed: true, levelNotConfirmed: "expert", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) })]) });
+    // Its page is there: of a thing with no page nothing is said, its level neither.
+    fakeServer({ ...opens(), "/api/opened/4": { body: openedFact(4, "Ash Glazing", { state: "yes" }) }, "/api/facts": page([fact(4, "Ash Glazing", { kind: "skill", confirmed: true, levelNotConfirmed: "expert", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) })]) });
     render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /Ash Glazing/ }));
     expect(await screen.findByText("Level: Expert, not confirmed")).toBeTruthy();
@@ -604,7 +605,7 @@ describe("the source panel", () => {
       />,
     );
     expect((await screen.findByRole("alert")).textContent).toMatch(
-      /not on file/i,
+      /nothing to show here now.*does not mean no/i,
     );
   });
 });
