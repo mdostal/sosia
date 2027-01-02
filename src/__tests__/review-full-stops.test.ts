@@ -90,12 +90,13 @@ describe("the review's examples", () => {
       ["St. Alder yes, the rest no", { "St. Alder": "yes", "Alder Inc.": "no", "J. R. Alder": "no", "A.B.": "no", "Shop lead": "no" }],
       ["J. R. Alder yes. Shop lead no.", { "J. R. Alder": "yes", "Shop lead": "no" }],
     ]);
-    // A cut name may make the rest of the answer unclear, but is never given anything.
-    for (const answer of ["Alder Inc. is not my company, Shop lead yes", "Alder Inc. wasn't me, Shop lead yes", "Alder Inc. didn't happen, Shop lead yes", "A.B. wasn't me, Shop lead yes", "Yes to A.B. Skip Shop lead", "Yes to Alder Inc. Skip Shop lead", '"Yes to Alder Inc." Skip Shop lead']) {
-      const got = places(answer);
-      expect.soft(Object.keys(got).filter((name) => name !== "Shop lead"), answer).toEqual([]);
-      expect.soft(got["Shop lead"], answer).toBe(answer.endsWith("Shop lead yes") ? "yes" : undefined);
-    }
+    // The split cuts these names, and they are still known by what is left of them.
+    check(places, [
+      ...["Alder Inc. is not my company, Shop lead yes", "Alder Inc. wasn't me, Shop lead yes", "Alder Inc. didn't happen, Shop lead yes", "A.B. wasn't me, Shop lead yes"].map((a) => [a, { "Shop lead": "yes" }] as const),
+      ["Yes to A.B. Skip Shop lead", { "A.B.": "yes" }],
+      ["Yes to Alder Inc. Skip Shop lead", { "Alder Inc.": "yes" }],
+      ['"Yes to Alder Inc." Skip Shop lead', { "Alder Inc.": "yes" }],
+    ]);
   });
 
   it("does not protect a leading full stop", () => {
@@ -136,14 +137,163 @@ describe("skip, later and not now", () => {
   });
 });
 
+describe("a name takes the next value only when nothing but joining words stand between", () => {
+  it("waits after words that were not understood", () => {
+    const skills = talk("level", ["Rust", "Zig", "Go"]);
+    check(skills, [
+      ...["Rust I have only read about. Zig expert.", "Pass on Rust, Zig expert", "Leave Rust for now, Zig expert", "Rust can wait, Zig expert", "I have used Rust once, Zig expert", "Rust? Ask me another time. Zig expert", "Rust but Zig expert"].map((a) => [a, { Zig: "expert" }] as const),
+      ["Zig expert. Rust I have only read about. The rest basic", { Zig: "expert", Go: "entry" }],
+    ]);
+  });
+});
+
+describe("the longest known name wins, also cut at its first or last full stop", () => {
+  it("never gives the shorter name its value", () => {
+    check(talk("yes", ["Alder", "Alder Inc.", "Shop lead"]), [
+      ["Alder Inc. yes", { "Alder Inc.": "yes" }],
+      ["Yes to Alder Inc.", { "Alder Inc.": "yes" }],
+      ["No to Alder Inc. Shop lead yes", { "Alder Inc.": "no", "Shop lead": "yes" }],
+    ]);
+    check(talk("level", ["Alder", "Alder Inc."]), [["Alder Inc. expert", { "Alder Inc.": "expert" }]]);
+    // "NET" may be either: both wait. A name cut at its leading full stop never takes a value.
+    check(talk("level", ["NET", ".NET", "Rust"]), [[".NET expert, Rust basic", { Rust: "entry" }]]);
+    check(talk("level", [".NET", "Rust"]), [
+      ["I am not a .NET expert", {}],
+      [".NET expert, Rust basic", { Rust: "entry" }],
+    ]);
+  });
+});
+
+describe("the rest, when something was not understood", () => {
+  it("does not cover a name that was skipped, however it was written", () => {
+    check(talk("level", ["Ph.D.", ".NET", "Rust"]), [
+      ...["Skip Ph.D, the rest basic", "Ph.D later. All the others basic"].map((a) => [a, { ".NET": "entry", Rust: "entry" }] as const),
+      ["Skip NET, the rest basic", { "Ph.D.": "entry", Rust: "entry" }],
+    ]);
+    check(talk("yes", ["Alder Inc.", "Shop lead"]), [
+      ["Skip Alder Inc, the rest yes", { "Shop lead": "yes" }],
+      ["Alder Inc later, yes to the rest", { "Shop lead": "yes" }],
+    ]);
+  });
+
+  it("stores nothing when a piece matched nothing, or several, and says which", () => {
+    check(talk("level", ["Yahoo!", "Rust"]), [
+      ["Skip Yahoo!, the rest basic", {}],
+      ["Skip Rsut, the rest basic", {}],
+      ["Quill later. All basic", {}],
+      ["Rust, skip Rsut, the rest basic", {}],
+    ]);
+    const home = path.join(root, "twin-shared");
+    makeDemo({ home, mode: "own" });
+    for (const employer of ["Northwind", "Eastwind"]) suggest(home, { source: `https://notes.example/${employer}`, change: { do: "fact", kind: "project", name: "Kiln rebuild", employer }, passage: "Kiln rebuild came up." });
+    suggest(home, { source: "https://notes.example/s", change: { do: "fact", kind: "project", name: "Shop lead" }, passage: "Shop lead came up." });
+    const db = openTwin(home);
+    open.push(db);
+    const shown = readBack(db, "Skip Kiln rebuild, the rest yes");
+    expect(shown.store).toEqual([]);
+    expect(shown.said).toContain('"The rest" was not taken, as this was not understood: "skip kiln rebuild".');
+  });
+});
+
+describe("a level word that is also a name", () => {
+  it.each(["BASIC", "SOLID"])("%s is the name where a name stands, and the level after one", (name) => {
+    const word = name.toLowerCase(), level = name === "BASIC" ? "entry" : "intermediate";
+    check(talk("level", [name, "Rust", "Zig"]), [
+      [`Rust ${word}, Zig expert`, { Rust: level, Zig: "expert" }],
+      [`Rust: ${word}`, { Rust: level }],
+      [`${name} expert, Rust ${word}`, { [name]: "expert", Rust: level }],
+      [`Rust and ${name} expert`, { Rust: "expert", [name]: "expert" }],
+      // Either: both wait.
+      [`Rust, ${word}`, {}],
+    ]);
+  });
+});
+
+// Ordinary answers: what is stored, and what origin/dev stored where that is something else.
+const ORDINARY: Record<"level" | "yes", ReadonlyArray<readonly [string, Record<string, string>, Record<string, string>?]>> = {
+  level: [
+  ["Rust and Zig expert, Go basic, the rest no", {"Rust": "expert", "Zig": "expert", "Go": "entry"}],
+  ["Rust expert. Zig: basic.", {"Rust": "expert", "Zig": "entry"}],
+  ["all intermediate", {"Rust": "intermediate", "Zig": "intermediate", "Go": "intermediate"}],
+  ["All of them are intermediate.", {"Rust": "intermediate", "Zig": "intermediate", "Go": "intermediate"}],
+  ["the first expert, the rest basic", {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
+  ["Rust expert, the others basic", {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
+  ["I know Rust very well", {}],
+  ["Rust and Zig expert", {"Rust": "expert", "Zig": "expert"}],
+  ["Rust, Zig: expert", {"Rust": "expert", "Zig": "expert"}],
+  ["Rust, Zig and Go: advanced", {"Rust": "advanced", "Zig": "advanced", "Go": "advanced"}],
+  ["Rust & Zig expert", {"Rust": "expert", "Zig": "expert"}],
+  ["Rust or Zig, basic", {"Rust": "entry", "Zig": "entry"}],
+  ["Rust - expert, Zig - basic", {"Rust": "expert", "Zig": "entry"}],
+  ["Rust: expert; Zig: basic; Go: solid", {"Rust": "expert", "Zig": "entry", "Go": "intermediate"}],
+  ["I'm an expert in Rust and basic in Zig", {}],
+  ["I am advanced at Rust, intermediate at Go", {"Rust": "advanced", "Go": "intermediate"}],
+  ["Rust is basic. Zig is strong.", {"Rust": "entry", "Zig": "advanced"}],
+  ["Expert in Rust, a beginner in Go", {"Rust": "expert", "Go": "entry"}],
+  ["Rust, Zig, both expert", {"Rust": "expert", "Zig": "expert"}],
+  ["Rust and Go, I'm proficient in both", {"Rust": "advanced", "Go": "advanced"}],
+  ["Rust expert but Zig basic", {"Rust": "expert", "Zig": "entry"}],
+  ["All basic except Rust", {"Zig": "entry", "Go": "entry"}],
+  ["All expert apart from Go, which is basic", {"Rust": "expert", "Zig": "expert"}, {"Rust": "expert", "Zig": "expert", "Go": "entry"}],
+  ["Rust expert, the rest I'd say basic", {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
+  ["Honestly, all intermediate", {"Rust": "intermediate", "Zig": "intermediate", "Go": "intermediate"}],
+  ["All intermediate, thanks", {"Rust": "intermediate", "Zig": "intermediate", "Go": "intermediate"}],
+  ["Rust expert, maybe Zig basic", {"Rust": "expert"}],
+  ["Rust not expert, Zig basic", {"Zig": "entry"}],
+  ["first expert, second basic, last solid", {"Rust": "expert", "Zig": "entry", "Go": "intermediate"}],
+  ["both expert... no, all basic", {}],
+  ["Rust expert and Zig too, Go a bit", {"Rust": "expert", "Zig": "expert", "Go": "entry"}],
+  ["Zig I use daily, expert", {}, {"Zig": "expert"}],
+  ["Rust, I would say expert", {}, {"Rust": "expert"}],
+  ["Rust is what I am best at: expert", {"Rust": "expert"}],
+  ["My Rust is strong and my Go is decent", {}],
+  ["everything advanced", {"Rust": "advanced", "Zig": "advanced", "Go": "advanced"}],
+  ["Rust expert\nZig basic\nGo okay", {"Rust": "expert", "Zig": "entry", "Go": "intermediate"}],
+  ["Rust, expert. Zig, basic. Go, no idea.", {"Rust": "expert", "Zig": "entry"}],
+  ["Rust expert, skip Zig, Go basic", {"Rust": "expert", "Go": "entry"}, {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
+  ["Rust is my main language. Expert.", {}, {"Rust": "expert"}],
+  ],
+  yes: [
+  ["yes to all", {"Bridge survey": "yes", "Shop lead": "yes"}],
+  ["Yes, all of them", {}],
+  ["all mine", {"Bridge survey": "yes", "Shop lead": "yes"}],
+  ["no to all", {"Bridge survey": "no", "Shop lead": "no"}],
+  ["Bridge survey yes, Shop lead no", {"Bridge survey": "yes", "Shop lead": "no"}],
+  ["Bridge survey and Shop lead: yes", {"Bridge survey": "yes", "Shop lead": "yes"}],
+  ["yes to Bridge survey, the rest no", {"Bridge survey": "yes", "Shop lead": "no"}],
+  ["Bridge survey is mine, Shop lead is not mine", {"Bridge survey": "yes", "Shop lead": "no"}],
+  ["Both are mine", {"Bridge survey": "yes", "Shop lead": "yes"}],
+  ["Bridge survey, yes. Shop lead, no.", {"Bridge survey": "yes", "Shop lead": "no"}],
+  ],
+};
+
+describe("ordinary answers", () => {
+  it.each([["level", ["Rust", "Zig", "Go"]], ["yes", ["Bridge survey", "Shop lead"]]] as const)("are not lost (%s)", (mode, names) => {
+    check(talk(mode, names), ORDINARY[mode].map(([answer, expected]) => [answer, expected] as const));
+  });
+});
+
 // Generated answers, each built from clauses, against a plain rule of what may be stored. The rule
 // reads the clauses, not the text, and uses nothing from review.ts.
-type Clause = { name?: string; value?: string; closes?: boolean; rest?: boolean; text: string };
+type Clause = { name?: string; value?: string; closes?: boolean; rest?: boolean; odd?: boolean; unmatched?: boolean; word?: string; text: string };
 
-function mayStore(clauses: readonly Clause[]): (name: string) => Set<string> {
+function mayStore(clauses: readonly Clause[], names: readonly string[]): (name: string) => Set<string> {
   const own = new Map<string, Set<string>>(), written = new Set<string>(), closed = new Set<string>(), rest = new Set<string>();
   let pending: string[] = [];
-  for (const { name, value, closes, rest: theRest } of clauses) {
+  let restLost = false;
+  for (const { name, value, closes, rest: theRest, odd, unmatched, word } of clauses) {
+    // "the rest" is lost to a name nobody has, and to unknown words that no waiting name precedes.
+    if (unmatched || (odd && !pending.length)) restLost = true;
+    // A level word that is also a name: the name where nothing waits for a level, else either.
+    const also = !name && !theRest && value ? names.find((one) => one === word?.toUpperCase()) : undefined;
+    if (also) {
+      written.add(also);
+      if (pending.length) {
+        for (const one of [...pending, also]) closed.add(one);
+        pending = [];
+      } else pending = [also];
+      continue;
+    }
     if (name) written.add(name);
     const these = name ? [...pending, name] : pending;
     // A negation without a value, "skip", "later" and "not now" close: nothing is taken for these, then or afterwards.
@@ -156,27 +306,31 @@ function mayStore(clauses: readonly Clause[]): (name: string) => Set<string> {
       pending = [];
     } else pending = these; // A name alone waits for the value that follows: "Rust, Zig: expert".
   }
-  return (name) => (closed.has(name) ? new Set() : new Set([...(own.get(name) ?? []), ...(written.has(name) ? [] : rest)]));
+  return (name) => (closed.has(name) ? new Set() : new Set([...(own.get(name) ?? []), ...(written.has(name) || restLost ? [] : rest)]));
 }
 
-const VALUES = { level: [["expert", "expert"], ["advanced", "advanced"], ["intermediate", "intermediate"], ["basic", "entry"]], yes: [["yes", "yes"], ["no", "no"]] } as const;
+const VALUES = { level: [["solid", "intermediate"], ["expert", "expert"], ["advanced", "advanced"], ["intermediate", "intermediate"], ["basic", "entry"]], yes: [["yes", "yes"], ["no", "no"]] } as const;
 const NEGATIONS = { level: ["no", "never used", "wasn't me", "I hardly know it"], yes: ["wasn't me", "didn't happen", "is not my company"] } as const;
 const LATER = ["later", "skip", "not now"] as const;
+const ODD = ["I have only read about", "can wait", "pass on", "I used once", "ask me another time"] as const;
+const UNMATCHED = ["skip Quill", "Quill later", "Rsut can wait", "no Quill"] as const;
 const JOINS = [", ", ". ", "; ", ".", "? ", "... ", "\n"];
 const WRAPS = [["", ""], ["", ""], ["", ""], ["(", ")"], ['"', '"'], ["[", "]"], ["(", ".)"], ['"', '."']] as const;
 
 describe("generated answers", () => {
   it.each([
-    ["level", ["Node.js", "ASP.NET", "St. Alder", ".NET", "Alder Inc.", "Ph.D.", "Rust", "Zig"]],
-    ["yes", ["Harbour Suite 8.1", "St. Alder", "Alder Inc.", ".NET", "Bridge survey", "Shop lead"]],
+    ["level", ["Node.js", ".NET", "Alder", "Alder Inc.", "Ph.D.", "BASIC", "SOLID", "Rust"]],
+    ["yes", ["Harbour Suite 8.1", "St. Alder", "Alder", "Alder Inc.", ".NET", "NET", "Bridge survey", "Shop lead"]],
   ] as const)("never store a %s that the item's own sentence does not give", (mode, names) => {
     const stored = talk(mode, names);
     let seed = 4816;
     const pick = <T>(list: readonly T[]): T => list[(seed = (seed * 48271) % 2147483647) % list.length]!;
     const clause = (): Clause => {
       const name = pick(names), [word, value] = pick<readonly [string, string]>(VALUES[mode]), negation = pick(NEGATIONS[mode]);
-      const later = pick(LATER);
-      return pick<Clause>([
+      const later = pick(LATER), odd = pick(ODD);
+      // Often written without the first or last full stop.
+      const as = pick([name, name.replace(/^\.|\.$/g, "")]);
+      const made = pick<Clause>([
         { name, value, text: `${name} ${word}` },
         { name, value, text: `${name} ${word}` },
         { name, text: name },
@@ -188,17 +342,22 @@ describe("generated answers", () => {
         { closes: true, text: later },
         { value, rest: true, text: `the rest ${word}` },
         { closes: true, text: `the rest ${later}` },
+        { name, closes: true, text: pick([`${name} ${odd}`, `${odd} ${name}`]) },
+        { closes: true, odd: true, text: odd },
+        { closes: true, unmatched: true, text: pick(UNMATCHED) },
+        { closes: true, unmatched: true, text: `Quill ${word}` },
       ]);
+      return { ...made, word, text: made.text.replace(name, as) };
     };
     let count = 0;
     const seen = new Set<string>();
-    for (let n = 0; n < 300; n++) {
+    for (let n = 0; n < 600; n++) {
       const clauses = Array.from({ length: pick([1, 2, 3, 4]) }, clause);
       const answer = clauses.map(({ text }, i) => {
         const [before, after] = pick(WRAPS);
         return `${before}${text}${after}${i < clauses.length - 1 ? pick(JOINS) : pick(["", "."])}`;
       }).join("");
-      const allowed = mayStore(clauses);
+      const allowed = mayStore(clauses, names);
       for (const [name, value] of Object.entries(stored(answer))) {
         expect([...allowed(name)], `${JSON.stringify(answer)} stored ${name}: ${value}`).toContain(value);
         count++;
@@ -207,6 +366,7 @@ describe("generated answers", () => {
     }
     // The rule only bounds what is stored, so see that much is stored at all.
     expect(count).toBeGreaterThan(150);
-    expect([...seen]).toEqual(expect.arrayContaining(names.filter((name) => !name.startsWith(".") && !name.endsWith("."))));
+    // "NET" is also what is left of ".NET", so it always waits.
+    expect([...seen]).toEqual(expect.arrayContaining(names.filter((name) => !name.startsWith(".") && !name.endsWith(".") && name !== "NET")));
   });
 });
