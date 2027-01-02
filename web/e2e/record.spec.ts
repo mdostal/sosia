@@ -224,6 +224,17 @@ for (const width of [1440, 390]) {
     await row(1).click();
     await expect(opened.getByRole("alert")).toBeVisible();
     await expect(title).toContainText(names[1]!.trim());
+
+    // So does one that was followed from a page and is no row of this tab: its name is not known, its title is not empty.
+    fail = false;
+    await opened.getByRole("button", { name: "Try again" }).click();
+    await open();
+    const on = opened.locator("[data-link]").first();
+    await expect(on).toBeVisible();
+    fail = true;
+    await on.click();
+    await expect(opened.getByRole("alert")).toBeVisible();
+    await expect(title).toHaveText(/\S/);
   });
 }
 

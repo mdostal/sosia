@@ -679,7 +679,7 @@ export function Page({
         explainedParts: [] as Explained["parts"],
         ties: [] as TieWords[],
         heldCount: 0,
-        displayTitle: headTitle ?? (pageState === "failed" ? "Could not open this page" : "Opening"),
+        displayTitle: headTitle || (pageState === "failed" ? "Could not open this page" : "Opening"),
         topConflict: undefined as Question | undefined,
       };
     }
