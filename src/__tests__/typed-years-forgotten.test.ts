@@ -235,6 +235,83 @@ describe.each([["typed", { dates: { to: "2013" } }], ["not known", { choice: "un
   });
 });
 
+describe("the key of a thing a pass took in with an answer that was taken back since", () => {
+  const give = (change: object): Paper => {
+    const words = `Sheet ${(n += 1)}: ${Object.values(change).slice(2).join(", ")}.`, { link } = addDocument(home, { name: `sheet-${n}.txt`, text: words }, tick());
+    suggest(home, { source: link, passage: words, change: change as Change }, tick());
+    return { link, id: rows("SELECT max(id) AS id FROM suggestions")[0]!.id };
+  };
+  const ROLE = { do: "fact", kind: "role", name: TITLE, employer: FIRM }, SHEET = { do: "fact", kind: "certification", name: "Glaze Safety", issuer: "Wide Shelf Guild" };
+  const everything = (): string => JSON.stringify(read((db) => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'find_index_%'").all() as Array<{ name: string }>).map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all())));
+
+  describe.each([["a job", ROLE], ["a project", { ...ROLE, kind: "project", name: "Long Shelf" }]] as const)("%s", (_, thing) => {
+    const choose = () => say({ choice: asked().find((q) => q.kind === "dates")!.choices.find((c) => c.label.includes("1994"))!.choice });
+    it.each([["picked", false], ["typed", false], ["picked", true], ["typed", true]] as const)("has nothing of a year they %s, with a yes of their own after it: %s", async (how, yes) => {
+      const a = give({ ...thing, from: "1994", to: "1999" });
+      give({ ...thing, from: "1991", to: "1998" });
+      const one = how === "typed" ? say({ dates: { from: "1994", to: "1999" } }) : choose();
+      await pass();
+      expect(rows("SELECT valid_from FROM career_nodes WHERE valid_from IS NOT NULL")).toEqual([{ valid_from: "1994" }]);
+      takeBackAnswer(home, one.print, one.question, tick());
+      if (yes) addOwnFact(home, { ...ROLE, ...thing } as Parameters<typeof addOwnFact>[1], tick());
+      drop(a);
+      expect(everything()).not.toContain("1994");
+    });
+
+    it("keeps a year that another paper gives", async () => {
+      const a = give({ ...thing, from: "1994", to: "1999" });
+      give({ ...thing, from: "1994", to: "1999" });
+      give({ ...thing, from: "1991", to: "1998" });
+      const one = choose();
+      await pass();
+      const { key } = rows("SELECT key FROM career_nodes WHERE valid_from IS NOT NULL")[0]!;
+      takeBackAnswer(home, one.print, one.question, tick());
+      drop(a);
+      expect(rows("SELECT key FROM career_nodes WHERE kind <> 'employer'")).toEqual([{ key }]);
+    });
+  });
+
+  it.each([
+    ["employer_spelling", "co", "Gullwing Ferry Co", { ...ROLE, name: "Cook", employer: "Gullwing Ferry Co", from: "2013", to: "2015" }, { ...ROLE, name: "Deckhand", employer: "Gullwing Ferries", from: "2010", to: "2012" }],
+    ["one_or_two", "one", "Mechanical engineer", { ...ROLE, name: "Mechanical engineer", from: "2010", to: "2012" }, { ...ROLE, name: "Software engineer", from: "2010", to: "2012" }],
+    ["version", "", "Harbour safety 4", { ...SHEET, name: "Harbour safety 4" }, { ...SHEET, name: "Harbour safety 5" }],
+  ])("has nothing of a name from the answer to %s", async (kind, token, name, first, second) => {
+    const a = give(first), again = give(first);
+    give(second);
+    give(second);
+    const q = asked().find((one) => one.kind === kind);
+    expect(q, `${kind} is asked`).toBeDefined();
+    const one = say({ choice: (q!.choices.find((c) => c.choice === token) ?? q!.choices.find((c) => c.label.includes(name)))!.choice }, kind);
+    await pass();
+    expect(everything()).toContain(name);
+    takeBackAnswer(home, one.print, one.question, tick());
+    drop(a);
+    drop(again);
+    expect(everything().toLowerCase()).not.toContain(name.toLowerCase());
+  });
+});
+
+it("wherever a forget stops, the next one leaves nothing in the free space of an undone pass either", async () => {
+  // Enough of them for pages of their own, so that undoing the pass sets pages free.
+  const names = Array.from({ length: 120 }, (_, i) => `Zinnober shelf ${i}`), line = (name: string): string => `Lead printer on ${name} at ${FIRM}, 1994 to 1999.`;
+  const { link } = addDocument(home, { name: "long-sheet.txt", text: names.map(line).join("\n\n") }, tick()), other = paper({ from: "2009", to: "2012" });
+  for (const name of names) suggest(home, { source: link, passage: line(name), change: { do: "fact", kind: "project", name, employer: FIRM, from: "1994", to: "1999" } as Change }, tick());
+  const { pass: id } = await pass();
+  expect(rows("SELECT id FROM career_nodes").length).toBeGreaterThan(120);
+  await undoAuto(home, { pass: id! }, { ...tick(), open: true });
+  const from = `${home}-start`, left = (): boolean => fs.readFileSync(twinDbPath(home)).includes("Zinnober");
+  fs.cpSync(home, from, { recursive: true });
+  for (const next of [link, other.link]) for (let at = 1, done = false; !done; at += 1) {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.cpSync(from, home, { recursive: true });
+    done = stopAt(at, () => void forget(home, link, tick()));
+    const there = rows("SELECT id FROM documents WHERE name = 'long-sheet.txt'").length > 0;
+    if (there && next !== link) continue;
+    if (!done) try { forget(home, next, tick()); } catch (error) { expect(String(error)).toContain("No document"); }
+    expect(left(), `stopped at ${at}`).toBe(false);
+  }
+});
+
 describe("a start and an end picked together", () => {
   it.each(["now", "before"] as const)("leave the one that a paper still gives, kept as %s", async (kept) => {
     const a = paper({ from: "2008", to: "2013" });
