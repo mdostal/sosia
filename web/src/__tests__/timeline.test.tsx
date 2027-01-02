@@ -998,7 +998,7 @@ describe("the drawn timeline (rt-80)", () => {
     vi.spyOn(rowSpan, "getBoundingClientRect").mockReturnValue(box(300, 120, 320, 48));
 
     // The chart listens an instant after it is drawn: a real pointer moves on, one made-up event can come too early.
-    await waitFor(() => {
+    await vi.waitFor(() => {
       fireEvent.pointerOver(projToolBar, { pointerType: "mouse", clientX: 350, clientY: 330 });
       expect(screen.getByText(/ProjOnlyTool/, { selector: ".explain .ex-name" })).toBeTruthy();
     });
