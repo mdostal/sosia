@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto"; judge?: true } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null; from?: string } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean; forFact?: number } | { screen: "waiting"; card?: number | null; tab?: "auto"; judge?: true } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null; from?: string } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const stripped = hash.replace(/^#/, "");
@@ -16,7 +16,8 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/add") {
     const open = params.get("open");
     const read = params.get("read") === "1";
-    return { screen: "add", ...(open ? { open } : {}), ...(read ? { read: true } : {}) };
+    const forFact = /^[1-9]\d*$/.exec(params.get("for") ?? "")?.[0];
+    return { screen: "add", ...(open ? { open } : {}), ...(read ? { read: true } : {}), ...(forFact ? { forFact: Number(forFact) } : {}) };
   }
   if (path === "/waiting") {
     const rawCard = params.get("card") ?? "";
@@ -53,6 +54,8 @@ export const openHref = (link: string): string => `#/record?open=${encodeURIComp
 export const addOpenHref = (link: string): string => `#/add?open=${encodeURIComponent(link)}`;
 /** The address that lands on Add at the Read my papers card. */
 export const addReadHref = (): string => "#/add?read=1";
+/** The address of Add with one certificate named, whose own paper is not on file (rt-104). */
+export const addForHref = (factId: number): string => `#/add?for=${factId}`;
 /** The address of the record as it is shown: its view, sort and filter. */
 export function recordHref({ view, sort, only }: Partial<RecordState>): string {
   const params = new URLSearchParams();

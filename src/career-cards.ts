@@ -3242,7 +3242,7 @@ function answerIn(
   const ids = lead.map((item) => item.id), dates = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
   if (fact) {
     const kept = { do: "fact", kind: line.kind, name: fact.row.name, ...(fact.row.summary ? { summary: fact.row.summary } : {}), ...(fact.employer ? {} : employer), ...certFields, ...dates } as FactChange;
-    const result = acceptLineIn(db, { ids, fact: fact.row.id, change: kept, edit: from !== fact.from || to !== fact.to }, now);
+    const result = acceptLineIn(db, { ids, fact: fact.row.id, change: kept, edit: from !== fact.from || to !== fact.to, typed: { ...(answer.from && from ? { from } : {}), ...(answer.to && to ? { to } : {}) } }, now);
     return { key: line.key, state: "saved", ...result };
   }
   const first = lead[0]?.change, summary = first?.do === "fact" ? first.summary : undefined;

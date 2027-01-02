@@ -2,10 +2,17 @@
 // the twin (src/presence.ts): "none" may say it is not on file, "not_shown" says it is not shown, "waiting" that it
 // waits for the owner's yes, "there" says nothing.
 // No other file of Record, its head or its lines writes such a sentence (missing.test.ts looks).
+import { READ_CERT_NO_PAPER } from "./states.ts";
+
 export type Seen = "there" | "waiting" | "not_shown" | "none";
 
 /** For each: the words where nothing is on file, where something is but is held, and where it waits for a yes. */
 const SENTENCES = {
+  // The same sentence as in Read my papers.
+  paper: [READ_CERT_NO_PAPER, "The certificate itself is held, not shown.", "The certificate itself waits for your yes."],
+  version: ["version not on file", "version is not shown", "version waits for your yes"],
+  giver: ["giver not on file", "giver is not shown", "giver waits for your yes"],
+  ownWordCell: ["Your own word", "Not shown", "Waits for your yes"],
   cell: ["Not on file", "Not shown", "Waits for your yes"],
   technologies: ["Technologies not on file", "Technologies not shown", "Technologies wait for your yes"],
   employer: ["employer not on file", "employer is not shown", "employer waits for your yes"],

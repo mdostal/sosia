@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { certificateTwins, shownCertificates } from "./certificate-guard.ts";
 import { type ChoiceSaid, keptSays } from "./date-choice.ts";
+import { watchOwnerSaw } from "./certificate-shown.ts";
 import { withoutWords } from "./facet-words.ts";
 import { forgetPieces } from "./gone-pieces.ts";
 import { CAREER_FACETS } from "./graph/schema.ts";
@@ -692,6 +693,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
     if (hasTable(db, table)) run(sql, ...values);
   };
   const certificates = hasTable(db, "career_nodes") && hasTable(db, "career_evidence") ? { shown: new Set(shownCertificates(db).map((one) => one.id)), twins: certificateTwins(db) } : null;
+  const settleOwnerSaw = watchOwnerSaw(db);
   forgetFills(db, p);
   forgetUndone(db, p);
   forgetInLog(db, p);
@@ -838,6 +840,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
       allGoneLinks.push(`sosia:fact/${back}`, ...(db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${back}`) as Array<{ id: number }>).map((one) => `sosia:evidence/${one.id}`));
     }
   }
+  settleOwnerSaw();
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);
