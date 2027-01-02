@@ -507,6 +507,8 @@ test("viewports (1440, 1100, 390, 320), 200% text, 44px touch targets, and stric
     for (const open of ["sosia:fact/1", "sosia:fact/9", "sosia:fact/4", "sosia:fact/7"] as const) {
       await show({ open, query: `theme=${theme}` });
       await expect(page.locator("article.opened.pg h2.pg-title")).toBeVisible();
+      // The title stands there while the page still opens; what fades in comes with the lines.
+      await expect(page.locator("article.opened.pg .pg-cols")).toBeVisible();
       if (open === "sosia:fact/1") {
         // Also unfold source 2 so unfolded quote & actions are audited in both themes.
         await page

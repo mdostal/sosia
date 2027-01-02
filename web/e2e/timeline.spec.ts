@@ -1102,6 +1102,24 @@ for (const width of [1440, 390]) {
   });
 }
 
+test("a page that is still opening does not take the focus back from where the owner went meanwhile", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTimelineAny(page, await serve("drawn-timeline"));
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route("**/api/opened/*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const emp = (name: string) => page.locator("li.tl-row-group", { hasText: name }).locator("button.tl-emp");
+  await emp("Larkspur Maps").press("Enter");
+  await expect(page.locator("#tl-opened-page .pg-title:focus")).toContainText("Larkspur Maps");
+  await emp("Hollowbrook").focus();
+  letGo();
+  await expect(page.locator("#tl-opened-page .pg-cols")).toBeVisible();
+  await expect(emp("Hollowbrook")).toBeFocused();
+});
+
 test("a skill page followed from a job stays in that job's row after Forward and reload", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openTimeline(page, await serve("drawn-timeline"));

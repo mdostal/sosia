@@ -337,7 +337,7 @@ interface OpenedPageState {
 
 /** Where the focus goes once what an action changed is on the screen: the page's title, or the button of a closed page. */
 type WantFocus =
-  | { kind: "title"; link: string; left?: string }
+  | { kind: "title"; link: string; left?: string; first?: HTMLElement }
   | { kind: "button"; link: string; opener?: HTMLElement | null; triggerId?: string | null }
   | { kind: "row"; key: string | null };
 
@@ -415,12 +415,19 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   useEffect(() => {
     const want = wantFocus.current;
     if (!want || (want.kind === "title" && pageState?.link !== want.link)) return;
+    const now = document.activeElement;
+    if (want.kind === "title" && want.first && now && now !== want.first && now !== document.body) {
+      // The owner went on while the page was opening: the focus stays where they put it.
+      wantFocus.current = null;
+      return;
+    }
     const target = elementFor(want, pageState?.state);
     if (!target) return;
     if (document.activeElement !== target) focusQuietly(target);
     bringIntoView(target);
     // While the page is still opening its title is only the first stop.
-    if (want.kind !== "title" || pageState?.state !== "opening") wantFocus.current = null;
+    if (want.kind === "title" && pageState?.state === "opening") want.first = target;
+    else wantFocus.current = null;
   });
 
   // Settle entry animation flag once opened so resizing the window never replays .mo-appear.
