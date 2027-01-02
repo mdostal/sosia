@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -328,7 +328,7 @@ describe("Page widened opened mode (rt-79)", () => {
     const margin = screen.getByRole("region", { name: "Where it is written (11) — Larkspur Maps" });
     expect(within(margin).getAllByRole("listitem")).toHaveLength(5);
     const heldLine = margin.querySelector(".pg-held")!;
-    expect(heldLine.textContent).toContain("1 held source, not shown.");
+    expect(heldLine.textContent).toContain("1 held piece, not shown.");
     expect(heldLine.closest("ol")).toBeNull();
     expect(within(heldLine as HTMLElement).queryByRole("button")).toBeNull();
 
@@ -1071,5 +1071,48 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
     expect(within(parts[1]!).getByText("Rope")).toBeTruthy();
     expect(screen.getByText("concept")).toBeTruthy();
     expect(screen.getByText("skill")).toBeTruthy();
+  });
+
+  it("says the row's number of sources at the head, and links where a thing was used", () => {
+    const head = { sources: 1, heldSources: 0, heldTies: false, alone: false };
+    const { container } = render(<Page opened={{ ...job([{ kind: "technologies", lines: [line(21, "Warping")] }]), head }} state="ready" />);
+    expect(container.querySelector(".pg-sure")!.textContent).toContain("1 source");
+    expect(container.querySelector(".pg-sure")!.textContent).not.toContain("agree");
+    cleanup();
+    const onOpen = vi.fn();
+    const skill: Opened = {
+      ...job([], { kind: "skill", name: "SQLite", from: null, to: null }),
+      head: { ...head, useSpans: [{ from: "2008-06", to: "going" }], usedAt: [{ id: 3, kind: "employer", name: "Harbor" }, { id: 4, kind: "employer", name: "Loomworks" }] },
+    };
+    const used = render(<Page opened={skill} state="ready" onOpen={onOpen} />);
+    expect(used.container.querySelector(".pg-when")!.textContent).toBe("Jun 2008, still going");
+    expect(used.container.querySelector(".pg-ties")!.textContent).toBe("Used at 2 jobs: Harbor, Loomworks");
+    expect(used.container.textContent).not.toMatch(/not tied to any work|nothing else on file/i);
+    fireEvent.click(screen.getByRole("link", { name: "Loomworks" }));
+    expect(onOpen.mock.calls[0]![0]).toBe("sosia:fact/4");
+    cleanup();
+    const client: Opened = {
+      ...job([], { kind: "client", name: "Tansy", from: null, to: null }),
+      head: { ...head, clientOf: [{ project: { id: 5, kind: "project", name: "Print orders" }, at: [{ id: 3, kind: "employer", name: "Harbor" }] }] },
+    };
+    const of = render(<Page opened={client} state="ready" />);
+    expect(of.container.querySelector(".pg-ties")!.textContent).toBe("A client of Print orders at Harbor");
+    expect(of.container.textContent).not.toMatch(/freelance/i);
+  });
+
+  it("calls nothing your own word that you have not said yes to", () => {
+    const page: Opened = { ...job([], { state: "waits" }), numbered: [], head: { sources: 0, heldSources: 0, heldTies: false, alone: true } };
+    const { container } = render(<Page opened={page} state="ready" />);
+    expect(container.textContent).toContain("No source on file");
+    expect(container.textContent).not.toMatch(/only your own word/i);
+  });
+
+  it("gives the two parts of two employers of one name ids of their own", () => {
+    const { container } = render(
+      <Page opened={job([{ kind: "projects", at: "Harbor", atId: 1, lines: [line(31, "Berths")] }, { kind: "projects", at: "Harbor", atId: 2, lines: [line(32, "Cranes")] }])} state="ready" />,
+    );
+    const ids = [...container.querySelectorAll(".pg-sub-group")].map((el) => el.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
 });

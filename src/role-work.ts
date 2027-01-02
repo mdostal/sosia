@@ -131,8 +131,8 @@ export function roleWorkIn(graph: WorkGraph): (role: number) => RoleWork {
     const deeper: ProjectPieces = { technologies: new Set(), clients: new Set() };
     for (const [piece, { group, at }] of listed) {
       if (group !== "projects") continue;
-      const taken = new Set(at.flatMap((id) => [...theirs.get(id)!]));
-      const keep = (ids: Set<number>) => new Set([...ids].filter((id) => !mine.has(id) && !taken.has(id)));
+      // Left out only where another role has it at every employer the project is listed for: a tie through one without names no role.
+      const keep = (ids: Set<number>) => new Set([...ids].filter((id) => !mine.has(id) && !at.every((employer) => theirs.get(employer)!.has(id))));
       const pieces = { technologies: keep(direct(piece).technologies), clients: keep(direct(piece).clients) };
       under.set(piece, pieces);
       for (const id of pieces.technologies) deeper.technologies.add(id);

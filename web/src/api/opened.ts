@@ -62,6 +62,16 @@ export interface Opened {
   groups: OpenedGroup[];
   numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[] }>;
   held: number;
+  /** The opened thing itself: its row of the list, and what is tied to it. */
+  head?: {
+    sources: number;
+    heldSources: number;
+    useSpans?: Array<{ from: string; to: string | null }>;
+    usedAt?: Array<{ id: number; kind: string; name: string }>;
+    clientOf?: Array<{ project?: { id: number; kind: string; name: string }; at: Array<{ id: number; kind: string; name: string }> }>;
+    heldTies: boolean;
+    alone: boolean;
+  };
 }
 
 export function getOpened(id: number): Promise<Opened> {

@@ -1015,4 +1015,19 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
       await started.close();
     }
   });
+
+  it("names no held fact in All facts (rt-82, review of 4aab964c)", () => {
+    const { home, db } = makeCareerTwin("held-all");
+    const doc = addDocument(home, { name: "private.txt", text: "Sealed skill record." });
+    const id = upsertCareerNode({ kind: "skill", name: "Sealed craft" }, { db }).id;
+    addCareerEvidence({ nodeId: id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Sealed skill record." }, { db });
+    db.close();
+    holdPaper(home, doc.id);
+    const r = openTwin(home);
+    try {
+      expect(listFacts(r, {}).items.map((row) => row.name)).not.toContain("Sealed craft");
+    } finally {
+      r.close();
+    }
+  });
 });

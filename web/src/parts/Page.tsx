@@ -20,7 +20,7 @@ import { openOnTimelineHref } from "../route.ts";
 import {
   CARD_WORDS,
   closeVersionsWords,
-  heldSourcesCount,
+  heldPiecesCount,
   linesHereWords,
   sourceSays,
 } from "./card-words.ts";
@@ -34,6 +34,7 @@ import {
   type PieceKind,
 } from "./explain-words.ts";
 import { formatDates } from "./dates.ts";
+import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
 import { SURE, type SureState, tieWords } from "./states.ts";
 
@@ -108,6 +109,16 @@ export interface Opened {
   groups: OpenedGroup[];
   numbered: OpenedSource[];
   held: number;
+  /** The opened thing itself: its row of the list, and what is tied to it. */
+  head?: {
+    sources: number;
+    heldSources: number;
+    useSpans?: Array<{ from: string; to: string | null }>;
+    usedAt?: Array<{ id: number; kind: string; name: string }>;
+    clientOf?: Array<{ project?: { id: number; kind: string; name: string }; at: Array<{ id: number; kind: string; name: string }> }>;
+    heldTies: boolean;
+    alone: boolean;
+  };
 }
 
 export interface PageSource {
@@ -231,417 +242,6 @@ const REFS_SHOWN_FIRST = 3;
 const YEAR_GROUP_THRESHOLD = 20;
 const TWO_COL_REM = 47;
 const WIDE_VIEWPORT_PX = 1100;
-
-const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-
-function normalizeDateToken(raw: string, allowGoing = false): string | null {
-  const t = raw.trim();
-  if (!t) return null;
-  if (/^(?:going|still\s+going|present|now|ongoing|current)$/i.test(t)) {
-    return allowGoing ? "going" : null;
-  }
-  if (/^\d{4}$/.test(t)) return t;
-  const iso = /^(\d{4})-(0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?$/.exec(t);
-  if (iso) return `${iso[1]}-${iso[2]}`;
-  const named = /^([A-Za-z]{3,9})\s+(\d{4})$/.exec(t);
-  if (named) {
-    const idx = MONTH_PREFIXES.indexOf(named[1]!.slice(0, 3).toLowerCase());
-    if (idx >= 0) return `${named[2]}-${String(idx + 1).padStart(2, "0")}`;
-  }
-  return null;
-}
-
-type ParsedDateChoice =
-  | { kind: "single"; token: string }
-  | { kind: "range"; from: string | null; to: string | null };
-
-const DATE_RANGE_CHOICE_RE =
-  /^(\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?|[A-Za-z]{3,9}\s+\d{4}|\?)\s*(?:–|—|-|\bto\b)\s*(\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?|[A-Za-z]{3,9}\s+\d{4}|going|still\s+going|present|now|ongoing|current|\?)$/i;
-
-function parseDateChoiceLabel(raw: string): ParsedDateChoice | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const single = normalizeDateToken(trimmed, true);
-  if (single) return { kind: "single", token: single };
-
-  const sinceMatch = /^since\s+(.+)$/i.exec(trimmed);
-  if (sinceMatch) {
-    const from = normalizeDateToken(sinceMatch[1]!, false);
-    return from ? { kind: "range", from, to: "going" } : null;
-  }
-  const fromMatch = /^from\s+(.+)$/i.exec(trimmed);
-  if (fromMatch) {
-    const from = normalizeDateToken(fromMatch[1]!, false);
-    return from ? { kind: "range", from, to: null } : null;
-  }
-  const untilMatch = /^(?:until|to)\s+(.+)$/i.exec(trimmed);
-  if (untilMatch) {
-    const to = normalizeDateToken(untilMatch[1]!, true);
-    return to ? { kind: "range", from: null, to } : null;
-  }
-
-  const range = DATE_RANGE_CHOICE_RE.exec(trimmed);
-  if (!range) return null;
-  const leftRaw = range[1]!.trim();
-  const rightRaw = range[2]!.trim();
-  const from = leftRaw === "?" ? null : normalizeDateToken(leftRaw, false);
-  const to = rightRaw === "?" ? null : normalizeDateToken(rightRaw, true);
-  if ((leftRaw !== "?" && !from) || (rightRaw !== "?" && !to)) return null;
-  if (!from && !to) return null;
-  return { kind: "range", from, to };
-}
-
-function mapNodeKind(kind: CareerNodeKind): PieceKind {
-  switch (kind) {
-    case "employer":
-      return "job";
-    case "role":
-      return "role";
-    case "project":
-      return "project";
-    case "client":
-      return "client";
-    case "outcome":
-      return "result";
-    case "skill":
-    case "concept":
-    case "methodology":
-      return "technology";
-    case "certification":
-      return "certificate";
-    case "education":
-    case "coursework":
-      return "school";
-    default:
-      return "project";
-  }
-}
-
-interface DifferContext {
-  kind: PieceKind;
-  from: string | null;
-  to: string | null;
-}
-
-function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ | undefined {
-  if (!q || q.choices.length === 0) return undefined;
-  if (q.kind === "source_no") {
-    const yesChoice = q.choices.find((c) => c.choice === "stays") ?? q.choices[0];
-    const noChoice = q.choices.find((c) => c.choice === "goes") ?? q.choices[1];
-    return {
-      what: "use",
-      yes: Math.max(1, yesChoice?.sources.length ?? 1),
-      no: Math.max(1, noChoice?.sources.length ?? 1),
-    };
-  }
-  if (q.kind === "employer_spelling" || q.kind === "version") {
-    const real = q.choices.filter((c) => c.choice !== "other");
-    if (real.length === 0) return undefined;
-    return {
-      what: "name",
-      values: real.map((c) => ({ value: c.label, sources: Math.max(1, c.sources.length) })),
-    };
-  }
-  if (q.kind === "dates") {
-    const real = q.choices.filter((c) => c.choice !== "other");
-    if (real.length < 2) return undefined;
-    const parsed = real.map((c) => parseDateChoiceLabel(c.label));
-    if (parsed.some((p) => p === null)) return undefined;
-    const isAtKind = ctx.kind === "certificate" || ctx.kind === "school" || ctx.kind === "talk";
-
-    if (parsed.every((p) => p!.kind === "single")) {
-      const tokens = parsed.map((p) => (p as Extract<ParsedDateChoice, { kind: "single" }>).token);
-      let what: "from" | "to" | "at";
-      if (isAtKind) {
-        if (tokens.includes("going")) return undefined;
-        what = "at";
-      } else if (tokens.includes("going")) {
-        what = "to";
-      } else {
-        const normFrom = ctx.from ? normalizeDateToken(ctx.from, false) : null;
-        const normTo = ctx.to ? normalizeDateToken(ctx.to, true) : null;
-        const matchesFrom =
-          normFrom !== null && tokens.some((t) => t === normFrom || t.slice(0, 4) === normFrom.slice(0, 4));
-        const matchesTo =
-          normTo !== null &&
-          normTo !== "going" &&
-          tokens.some((t) => t === normTo || t.slice(0, 4) === normTo.slice(0, 4));
-        if (matchesTo && !matchesFrom) what = "to";
-        else if (matchesFrom && !matchesTo) what = "from";
-        else if (!normFrom && normTo) what = "to";
-        else if (normFrom && !normTo) what = "from";
-        else if (normFrom && normTo && normTo !== "going" && tokens.every((t) => t.slice(0, 4) > normFrom.slice(0, 4))) {
-          what = "to";
-        } else {
-          what = "from";
-        }
-      }
-      if (what !== "to" && tokens.includes("going")) return undefined;
-      return {
-        what,
-        values: real.map((c, i) => ({ value: tokens[i]!, sources: Math.max(1, c.sources.length) })),
-      };
-    }
-
-    if (parsed.every((p) => p!.kind === "range")) {
-      const ranges = parsed as Array<Extract<ParsedDateChoice, { kind: "range" }>>;
-      const froms = ranges.map((r) => r.from);
-      const tos = ranges.map((r) => r.to);
-      const allHaveFrom = froms.every((f): f is string => f !== null && f !== "going");
-      const allHaveTo = tos.every((t): t is string => t !== null);
-      const distinctFroms = new Set(froms.filter((f): f is string => f !== null));
-      const distinctTos = new Set(tos.filter((t): t is string => t !== null));
-
-      if (allHaveFrom && distinctFroms.size >= 2 && distinctTos.size <= 1) {
-        return {
-          what: isAtKind ? "at" : "from",
-          values: real.map((c, i) => ({ value: froms[i]!, sources: Math.max(1, c.sources.length) })),
-        };
-      }
-      if (!isAtKind && allHaveTo && distinctTos.size >= 2 && distinctFroms.size <= 1) {
-        return {
-          what: "to",
-          values: real.map((c, i) => ({ value: tos[i]!, sources: Math.max(1, c.sources.length) })),
-        };
-      }
-    }
-    return undefined;
-  }
-  // which_stay, one_or_two, and any other conflict kind: do NOT overwrite page title via what:"name".
-  return undefined;
-}
-
-function conflictHeadDetail(q: Question): string {
-  if (q.kind === "one_or_two") return "one job or two";
-  if (q.kind === "which_stay") return "fits more than one stay";
-  const backed = q.choices.filter((c) => c.choice !== "other" && c.sources.length > 0);
-  if (backed.length > 0) {
-    return backed
-      .map((c, i) => {
-        const n = c.sources.length;
-        const prefix = i === 0 ? `${n} ${n === 1 ? "source" : "sources"}` : `${n}`;
-        return `${prefix} ${n === 1 ? "says" : "say"} “${c.label}”`;
-      })
-      .join(", ");
-  }
-  return q.kind === "dates" ? "sources name different years" : "sources differ";
-}
-
-function mapSureState(
-  state: PieceState,
-  takenIn: boolean,
-  conflict: Question | undefined,
-  sourceCount: number,
-): SureState {
-  // What only came from GigRadar has not had the owner's yes: it waits, or stands as taken in (as on the Timeline).
-  if (state === "gigradar") return mapSureState(takenIn ? "taken_in" : "waits", takenIn, conflict, sourceCount);
-  if (state === "held") return "held";
-  if (state === "denied") return "youno";
-  if (conflict && state !== "yes") {
-    return conflict.kind === "source_no" ? "disagree" : "conflict";
-  }
-  if (state === "taken_in" || (takenIn && state !== "yes")) return "auto";
-  if (state === "yes") return "yes";
-  if (state === "waits") return "waiting";
-  return sourceCount === 1 ? "one" : "waiting";
-}
-
-function flattenOpenedLines(groups: OpenedGroup[]): OpenedLine[] {
-  const out: OpenedLine[] = [];
-  for (const g of groups) {
-    for (const line of g.lines) {
-      out.push(line);
-      if (line.under) {
-        for (const sub of line.under) out.push(...sub.lines);
-      }
-    }
-  }
-  return out;
-}
-
-function openedLineToPart(line: OpenedLine, groupKind: GroupKind): Part {
-  const kind: PieceKind =
-    groupKind === "roles"
-      ? "role"
-      : groupKind === "projects"
-        ? "project"
-        : groupKind === "clients"
-          ? "client"
-          : groupKind === "certificates"
-            ? "certificate"
-            : groupKind === "results"
-              ? "result"
-              : groupKind === "employers"
-                ? "job"
-                : groupKind === "talks"
-                  ? "talk"
-                  : "technology";
-  return {
-    kind,
-    name: line.name ?? CARD_WORDS.heldPieceTitle,
-    from: line.from ? normalizeDateToken(line.from, false) : null,
-    to: line.to ? normalizeDateToken(line.to, true) : null,
-    sources: line.sources.length,
-    state: mapSureState(line.state, line.takenIn, line.conflict, line.sources.length),
-    differ: questionToDiffer(line.conflict, { kind, from: line.from, to: line.to }),
-  };
-}
-
-function openedToPiece(opened: Opened): Piece {
-  const { fact, groups, numbered } = opened;
-  const kind = mapNodeKind(fact.kind);
-  // A kind may stand twice: once for the role, once for what is tied only to its employer.
-  const byKind = new Map<GroupKind, OpenedLine[]>();
-  for (const g of groups) byKind.set(g.kind, [...(byKind.get(g.kind) ?? []), ...g.lines]);
-  const firstEmployer = byKind.get("employers")?.[0]?.name ?? null;
-  const firstClient = byKind.get("clients")?.[0]?.name ?? null;
-  const firstProject = byKind.get("projects")?.[0]?.name ?? null;
-  const talks = byKind.get("talks")?.length ?? 0;
-  const state = mapSureState(fact.state, fact.takenIn, fact.conflict, numbered.length);
-  const normFrom = fact.from ? normalizeDateToken(fact.from, false) : null;
-  const normTo = fact.to ? normalizeDateToken(fact.to, true) : null;
-  const differ = questionToDiffer(fact.conflict, { kind, from: normFrom, to: normTo });
-  const held = opened.held || undefined;
-
-  if (kind === "job") {
-    const lineParts: Part[] = [];
-    for (const g of groups) {
-      for (const line of g.lines) {
-        lineParts.push(openedLineToPart(line, g.kind));
-        if (line.under) {
-          for (const sub of line.under) {
-            for (const subLine of sub.lines) lineParts.push(openedLineToPart(subLine, sub.kind));
-          }
-        }
-      }
-    }
-    return {
-      kind: "job",
-      name: fact.name,
-      from: normFrom,
-      to: normTo,
-      state,
-      differ,
-      sources: numbered.length,
-      held,
-      roles: byKind.get("roles")?.length || undefined,
-      projects: byKind.get("projects")?.length || undefined,
-      clients: byKind.get("clients")?.length || undefined,
-      lines: lineParts,
-    };
-  }
-
-  if (kind === "technology") {
-    const empLines = byKind.get("employers") ?? [];
-    const projLines = byKind.get("projects") ?? [];
-    if (empLines.length > 1 || projLines.length > 1) {
-      const uses: Part[] = (empLines.length > 0 ? empLines : projLines).map((l) => ({
-        kind: "technology",
-        job: l.name,
-        from: l.from ? normalizeDateToken(l.from, false) : null,
-        to: l.to ? normalizeDateToken(l.to, true) : null,
-        sources: l.sources.length,
-        state: mapSureState(l.state, l.takenIn, l.conflict, l.sources.length),
-        differ: questionToDiffer(l.conflict, { kind: "technology", from: l.from, to: l.to }),
-      }));
-      return {
-        kind: "skill",
-        name: fact.name,
-        state,
-        differ,
-        sources: numbered.length,
-        held,
-        uses,
-        talks: talks || undefined,
-      };
-    }
-    return {
-      kind: "technology",
-      name: fact.name,
-      from: normFrom,
-      to: normTo,
-      job: firstEmployer,
-      project: firstProject,
-      state,
-      differ,
-      sources: numbered.length,
-      held,
-      talks: talks || undefined,
-    };
-  }
-
-  if (kind === "certificate") {
-    return {
-      kind: "certificate",
-      name: fact.name,
-      at: normFrom,
-      past: normTo && normTo !== "going" ? normTo : null,
-      who: firstEmployer,
-      state,
-      differ,
-      sources: numbered.length,
-      held,
-    };
-  }
-
-  if (kind === "role") {
-    return {
-      kind: "role",
-      name: fact.name,
-      from: normFrom,
-      to: normTo,
-      who: firstEmployer,
-      state,
-      differ,
-      sources: numbered.length,
-      held,
-    };
-  }
-
-  if (kind === "project") {
-    return {
-      kind: "project",
-      name: fact.name,
-      from: normFrom,
-      to: normTo,
-      job: firstEmployer,
-      forWhom: firstClient,
-      state,
-      differ,
-      sources: numbered.length,
-      held,
-    };
-  }
-
-  if (kind === "client") {
-    return {
-      kind: "client",
-      name: fact.name,
-      from: normFrom,
-      to: normTo,
-      job: firstEmployer,
-      state,
-      differ,
-      sources: numbered.length,
-      held,
-    };
-  }
-
-  return {
-    kind,
-    name: fact.name,
-    from: normFrom,
-    to: normTo,
-    at: normFrom,
-    who: firstEmployer,
-    job: firstEmployer,
-    project: firstProject,
-    state,
-    differ,
-    sources: numbered.length,
-    held,
-  };
-}
 
 function groupHeading(factKind: CareerNodeKind, groupKind: GroupKind): string {
   switch (groupKind) {
@@ -948,7 +548,7 @@ export function Page({
   }, [pendingFocusRefId]);
 
   // Derive normalized sources, groups, line counts, and head words.
-  const { sources, groups, sourceLineCounts, explained, explainedParts, heldCount, displayTitle, topConflict } = useMemo(() => {
+  const { sources, groups, sourceLineCounts, explained, explainedParts, ties, heldCount, displayTitle, topConflict } = useMemo(() => {
     if (!isOpenedMode) {
       const srcs = propSources ?? [];
       const grps = propGroups ?? [];
@@ -956,8 +556,9 @@ export function Page({
         sources: srcs,
         groups: grps,
         sourceLineCounts: new Map<number, number>(),
-        explained: null as Explained | null,
+        explained: null as { when: string } | null,
         explainedParts: [] as Explained["parts"],
+        ties: [] as TieWords[],
         heldCount: 0,
         displayTitle: title ?? "",
         topConflict: undefined as Question | undefined,
@@ -969,16 +570,16 @@ export function Page({
         sources: [] as PageSource[],
         groups: [] as PageGroup[],
         sourceLineCounts: new Map<number, number>(),
-        explained: null as Explained | null,
+        explained: null as { when: string } | null,
         explainedParts: [] as Explained["parts"],
+        ties: [] as TieWords[],
         heldCount: 0,
         displayTitle: headTitle ?? (pageState === "failed" ? "Could not open this page" : "Opening"),
         topConflict: undefined as Question | undefined,
       };
     }
 
-    const piece = openedToPiece(opened);
-    const ex = explainWords(piece, { on: "page", canAnswer: effectiveCanAnswer });
+    const head = headOf(opened, effectiveCanAnswer);
     const conflictOnTop =
       opened.fact.conflict &&
       opened.fact.state !== "yes" &&
@@ -986,20 +587,6 @@ export function Page({
       opened.fact.state !== "denied"
         ? opened.fact.conflict
         : undefined;
-
-    let parts = ex.parts;
-    if (parts.length === 0 && piece.kind === "job") {
-      // Empty job with no lines under it still reports how sure the job itself is via explainWords.
-      parts = explainWords({ ...piece, kind: "project" }, { on: "page", canAnswer: effectiveCanAnswer }).parts;
-    }
-    if (conflictOnTop && !piece.differ) {
-      const detail = conflictHeadDetail(conflictOnTop);
-      if (parts[0]?.state === "conflict") {
-        parts = [parts[0], { text: detail }, ...parts.slice(2)];
-      } else {
-        parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];
-      }
-    }
 
     const srcs: PageSource[] = opened.numbered.map((s) => ({
       n: s.n,
@@ -1060,10 +647,11 @@ export function Page({
       sources: srcs,
       groups: grps,
       sourceLineCounts: counts,
-      explained: ex,
-      explainedParts: parts,
+      explained: { when: head.when },
+      explainedParts: head.parts,
+      ties: head.ties,
       heldCount: opened.held,
-      displayTitle: ex.name,
+      displayTitle: head.name,
       topConflict: conflictOnTop,
     };
   }, [effectiveCanAnswer, headTitle, isOpenedMode, opened, pageState, propGroups, propSources, title]);
@@ -1378,9 +966,10 @@ export function Page({
       activeOpenSource !== null && effectiveWhere === "inline" && activeOpenSource.lineKey === line.key;
     const inlineSrc = inlineOpen ? sourceByN.get(activeOpenSource.n) ?? null : null;
 
+    // With something held on the page, a line without a number may have a held source: then nothing is said of it.
     const openedNote =
-      isOpenedMode && line.refs.length === 0 && (line.sureState === "yes" || line.sureState === "waiting")
-        ? CARD_WORDS.onlyYourOwnWord
+      isOpenedMode && line.refs.length === 0 && heldCount === 0 && (line.sureState === "yes" || line.sureState === "waiting")
+        ? line.sureState === "yes" ? CARD_WORDS.onlyYourOwnWord : CARD_WORDS.noSourceOnFile
         : isOpenedMode && line.refs.length === 1 && (line.sureState === "waiting" || line.sureState === "one")
           ? SURE.one.word
           : line.note;
@@ -1683,21 +1272,7 @@ export function Page({
   const firstSources = sources.length > SOURCE_COLLAPSE_AT ? sources.slice(0, SOURCE_SHOWN_FIRST) : sources;
   const restSources = sources.length > SOURCE_COLLAPSE_AT ? sources.slice(SOURCE_SHOWN_FIRST) : [];
 
-  const isEmptyJob =
-    isOpenedMode &&
-    pageState === "ready" &&
-    opened?.fact.kind === "employer" &&
-    !opened.groups.some((g) => g.kind === "projects" && g.lines.length > 0);
-  const isEmptyOther =
-    isOpenedMode &&
-    pageState === "ready" &&
-    opened !== null &&
-    opened !== undefined &&
-    opened.fact.kind !== "employer" &&
-    groups.length === 0 &&
-    !topConflict;
-  const isOwnWordOnly =
-    isOpenedMode && pageState === "ready" && opened !== null && opened !== undefined && sources.length === 0 && heldCount === 0;
+  const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
   const showMargin = pageState === "ready" && sources.length > 0;
 
   const sourcesRegionLabel = isOpenedMode
@@ -1748,6 +1323,32 @@ export function Page({
         {isOpenedMode && explained && (
           <div id={descId} className="pg-meta">
             <p className="pg-when">{explained.when}</p>
+            {ties.map((tie, i) => (
+              <p className="pg-ties" key={i}>
+                {tie.before}{" "}
+                {tie.links.map((to, j) => (
+                  <Fragment key={to.link}>
+                    {j > 0 && (tie.before === "A client of" && j === 1 ? " at " : ", ")}
+                    {onOpen ? (
+                      <a
+                        className="pg-a"
+                        href={linkHref(to.link)}
+                        data-link={to.link}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                          e.preventDefault();
+                          onOpen(to.link, e.currentTarget);
+                        }}
+                      >
+                        {to.name}
+                      </a>
+                    ) : (
+                      to.name
+                    )}
+                  </Fragment>
+                ))}
+              </p>
+            ))}
             {explainedParts.length > 0 && (
               <p className="pg-sure">
                 <SureParts parts={explainedParts} />
@@ -1878,12 +1479,11 @@ export function Page({
                 </section>
               ))}
 
-              {isEmptyJob && <p className="pg-none">{CARD_WORDS.noProjectNamed}</p>}
-              {isEmptyOther && <p className="pg-none">{CARD_WORDS.nothingElseOnFile}</p>}
-              {isOwnWordOnly && <p className="pg-own soft">{CARD_WORDS.onlyYourOwnWordSentence}</p>}
+              {empty?.none && <p className="pg-none">{empty.none}</p>}
+              {empty?.ownWord && <p className="pg-own soft">{empty.ownWord}</p>}
               {isOpenedMode && sources.length === 0 && heldCount > 0 && (
                 <p className="pg-held">
-                  <SureMark state="held" alone quiet /> <span>{heldSourcesCount(heldCount)}</span>
+                  <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
                 </p>
               )}
             </div>
@@ -1922,7 +1522,7 @@ export function Page({
                   )}
                   {heldCount > 0 && (
                     <p className="pg-held">
-                      <SureMark state="held" alone quiet /> <span>{heldSourcesCount(heldCount)}</span>
+                      <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
                     </p>
                   )}
                 </section>

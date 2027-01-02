@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { readRoute, recordHref } from "../route.ts";
+import { expiryWords } from "../parts/dates.ts";
 import { Record } from "../screens/Record.tsx";
 import { Recording } from "../screens/Recording.tsx";
 import { Waiting } from "../screens/Waiting.tsx";
@@ -1542,5 +1543,15 @@ describe("Record says only what is so (rt-82, review of b983e743)", () => {
     expect(names().map((n) => n.match(/Anvil|bellows|Crucible|Aardvark/)![0])).toEqual(["Anvil", "bellows", "Crucible", "Aardvark"]);
     expect(document.activeElement?.textContent).toContain("Crucible");
     expect(calls.map((c) => String(c.url)).filter((u) => u.includes("/api/facts")).every((u) => u.includes("order=name"))).toBe(true);
+  });
+
+  it("says the kind beside two technologies of one name, and that a certificate still runs", async () => {
+    const skill = (id: number, name: string, kind: string) => fact(id, name, { kind, proof: 0, proofMeans: "only mentioned", fresh: fresh(null) });
+    show("technologies", [skill(1, "Queues", "skill"), skill(2, "Queues", "concept"), skill(3, "Rust", "skill")]);
+    const table = await screen.findByRole("table", { name: "Technologies" });
+    const names = within(table).getAllByRole("rowheader").map((h) => h.textContent);
+    expect(names).toEqual(["Queues (skill)", "Queues (concept)", "Rust"]);
+    expect(expiryWords("2031-06", "2027-01-01")).toBe("runs out Jun 2031");
+    expect(expiryWords("2019", "2027-01-01")).toBe("ran out 2019");
   });
 });

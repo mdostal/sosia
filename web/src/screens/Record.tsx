@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
-import { formatDates, formatShortDate } from "../parts/dates.ts";
+import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
 import { Page, type PageLoadState } from "../parts/Page.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -93,12 +93,10 @@ const spanWords = (from: string | null | undefined, to: string | null | undefine
 const yearsOf = (fact: FactRow): string =>
   spanWords(fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
 
-const allSpans = (spans: NonNullable<FactRow["useSpans"]>): string[] => spans.map((s) => spanWords(s.from, s.to));
-
 /** The spans of use as they are. More than three: the first, the last and how many more; the page has them all. */
 function formatTechYears(fact: FactRow): string {
   if (!fact.useSpans || fact.useSpans.length === 0) return yearsOf(fact);
-  const said = allSpans(fact.useSpans);
+  const said = spansSaid(fact.useSpans);
   return said.length > 3 ? `${said[0]}, ${said.at(-1)} and ${said.length - 2} more` : said.join(", ");
 }
 
@@ -197,7 +195,7 @@ const lastUsed = (fact: FactRow): string => {
 };
 
 const certLine = (c: NonNullable<FactRow["certificates"]>[number]): string =>
-  `${c.name} · Giver: ${c.issuer ?? "Not on file"} · Earned ${c.validFrom ? formatShortDate(c.validFrom) : "date not on file"} · ${c.validTo ? `ran out in ${formatShortDate(c.validTo)}` : "Expiry not on file"}`;
+  `${c.name} · Giver: ${c.issuer ?? "Not on file"} · Earned ${c.validFrom ? formatShortDate(c.validFrom) : "date not on file"} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : "Expiry not on file"}`;
 
 /** Skill metadata kept on the opened page once Level, Proof and Last used leave the Technologies table (rt-82). */
 function SkillMeta({ fact }: { fact: FactRow }) {
@@ -218,7 +216,7 @@ function SkillMeta({ fact }: { fact: FactRow }) {
       </span>
       {" · "}
       <span>Last used: {lastUsed(fact)}</span>
-      {fact.useSpans && fact.useSpans.length > 0 && <p>Years used: {allSpans(fact.useSpans).join(", ")}</p>}
+      {fact.useSpans && fact.useSpans.length > 0 && <p>Years used: {spansSaid(fact.useSpans).join(", ")}</p>}
       {fact.certificates && fact.certificates.length > 0 && (
         <ul className="rec-skill-certs">
           {fact.certificates.map((c) => (

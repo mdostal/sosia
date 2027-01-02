@@ -12,8 +12,15 @@ import { listFacts, type FactRow } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { addDocument } from "../record.ts";
 
+// The window's own sentences (web/src/parts/head-words.ts), loaded by a computed path so that the root typecheck does not follow it.
+interface Words {
+  headOf(page: Opened, canAnswer: boolean): { when: string; parts: Array<{ text: string }>; ties: Array<{ before: string; links: Array<{ name: string; link: string }> }> };
+  emptyWords(page: Opened, hasConflict: boolean): { none: string | null; ownWord: string | null };
+}
+let words: Words;
 let dir: string;
-beforeAll(() => {
+beforeAll(async () => {
+  words = (await import(new URL("../../web/src/parts/head-words.ts", import.meta.url).href)) as Words;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-role-work-"));
 });
 afterAll(() => {
@@ -186,17 +193,18 @@ describe("a role's work, the same in the list and on its page (rt-82, review of 
       seed = (seed * 48271) % 2147483647;
       return seed % n;
     };
-    type Made = { from: number; to: number; relation: Relation; shown: boolean };
+    type Made = { from: number; to: number; relation: Relation; shown: boolean; held: boolean };
     type Career = { roles: number[]; ties: Made[]; kinds: Map<number, Kind> };
-    // Ten twins of twenty: a page reads its whole twin, so one large one would only be slow.
+    // Forty twins of five: a page reads its whole twin, so a large one would only be slow.
     let checked = 0;
-    for (let batch = 0; batch < 10; batch += 1) read(
+    let sentences = 0;
+    for (let batch = 0; batch < 40; batch += 1) read(
       `generated-${batch}`,
       (db, home) => {
         const paper = addDocument(home, { name: "sealed.txt", text: "Nothing to see." });
         const careers: Career[] = [];
         db.exec("BEGIN");
-        for (let c = batch * 20; c < batch * 20 + 20; c += 1) {
+        for (let c = batch * 5; c < batch * 5 + 5; c += 1) {
           const kinds = new Map<number, Kind>();
           const ties: Made[] = [];
           const make = (kind: Kind, name: string) => {
@@ -211,7 +219,7 @@ describe("a role's work, the same in the list and on its page (rt-82, review of 
             const id = fate === 1 ? linkCareerNodes({ fromId: from, toId: to, relation }, { db }).id : tie(db, from, to, relation);
             if (fate === 0) invalidateCareerEdge(id, { db });
             if (fate === 1) addCareerEvidence({ edgeId: id }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Nothing to see." }, { db });
-            ties.push({ from, to, relation, shown: fate > 1 });
+            ties.push({ from, to, relation, shown: fate > 1, held: fate === 1 });
           };
           const employers = Array.from({ length: roll(3) }, () => make("employer", roll(3) ? `Firm ${c}` : "Harbor"));
           const role = make("role", "Mate");
@@ -236,7 +244,63 @@ describe("a role's work, the same in the list and on its page (rt-82, review of 
       },
       (db, careers) => {
         const rows = new Map(allRows(db).map((row) => [Number(row.link.split("/")[1]), row]));
-        for (const { roles, ties, kinds } of careers) {
+        /** What the page of any piece says, against the ties the generator wrote. */
+        const every = new Map(listFacts(db, { limit: 200 }).items.map((row) => [Number(row.link.split("/")[1]), row]));
+        const headSays = (id: number, { ties, kinds }: Career, tree = opened(db, id)) => {
+          const label = `piece ${id}`;
+          const kind = kinds.get(id)!;
+          const page = tree;
+          if (!page) return;
+          const row = every.get(id)!;
+          const head = words.headOf(page, true);
+          const empty = words.emptyWords(page, false);
+          const said = [head.when, ...head.parts.map((p) => p.text), ...head.ties.map((t) => t.before), empty.none, empty.ownWord].filter(Boolean).join(" | ");
+          const shown = ties.filter((t) => t.shown);
+          const ends = (t: Made) => [t.from, t.to];
+          const other = (t: Made) => (t.from === id ? t.to : t.from);
+          // Sources: the number said is the row's. The generator puts no paper behind any piece or shown tie.
+          expect(page.head.sources, label).toBe(row.sources);
+          expect(row.sources, label).toBe(0);
+          expect(said, label).not.toMatch(/agree|1 source|one source|named by/i);
+          expect(said, label).not.toMatch(/freelance/i);
+          if (kind === "role") {
+            const employed = shown.some((t) => t.relation === "role_at" && t.from === id);
+            expect(head.when.includes("mployer not on file"), label).toBe(!employed);
+          }
+          const tied = ties.filter((t) => ends(t).includes(id));
+          const heldTie = tied.some((t) => t.held);
+          if (kind === "skill" || kind === "concept") {
+            const places = new Set<number>();
+            for (const t of shown.filter((t) => ends(t).includes(id) && t.relation === "uses_skill")) {
+              const work = other(t);
+              if (kinds.get(work) === "employer") places.add(work);
+              else {
+                const at = shown.filter((e) => e.from === work && (e.relation === "role_at" || e.relation === "part_of") && kinds.get(e.to) === "employer").map((e) => e.to);
+                for (const p of at.length ? at : [work]) places.add(p);
+              }
+            }
+            const linked = head.ties.flatMap((t) => t.links.map((l) => Number(l.link.split("/")[1])));
+            expect(linked.sort((a, b) => a - b), label).toEqual([...places].sort((a, b) => a - b));
+            const jobs = [...places].every((p) => kinds.get(p) === "employer");
+            if (places.size) expect(head.ties[0]!.before, label).toBe(jobs ? `Used at ${places.size} ${places.size === 1 ? "job" : "jobs"}:` : "Used in:");
+            expect(/not tied to any work/i.test(said), label).toBe(places.size === 0 && !heldTie);
+            expect(said.includes("Where you used it is not shown"), label).toBe(places.size === 0 && heldTie);
+          }
+          if (kind === "client") {
+            const holders = new Set(shown.filter((t) => ends(t).includes(id)).map(other));
+            const named = new Set(head.ties.map((t) => Number(t.links[0]!.link.split("/")[1])));
+            for (const holder of holders) {
+              if (kinds.get(holder) === "project") expect(named.has(holder), `${label} project ${holder}`).toBe(true);
+              if (kinds.get(holder) === "employer") expect(head.ties.some((t) => t.before === "A client at" && t.links[0]!.link === `sosia:fact/${holder}`), label).toBe(true);
+            }
+            expect(head.ties.length, label).toBe(holders.size);
+          }
+          expect(empty.none === null || (kind === "employer" ? !said.includes("Used") : tied.every((t) => !t.shown && !t.held)), label).toBe(true);
+          if (empty.ownWord) expect(page.fact.state, label).toBe("yes");
+          sentences += 1;
+        };
+        for (const career of careers) {
+          const { roles, ties, kinds } = career;
           const shown = ties.filter((t) => t.shown);
           const isA = (id: number, ...k: string[]) => k.includes(kinds.get(id)!);
           const TECH = ["skill", "concept"];
@@ -273,10 +337,80 @@ describe("a role's work, the same in the list and on its page (rt-82, review of 
             }
             checked += 1;
           }
+          // Each role's head, and every piece of every fifth career: a page read for each of the 2,400 would take too long.
+          for (const id of kinds.keys()) if (roles.includes(id) || (careers.indexOf(career) % 5 === 0)) headSays(id, career);
         }
       },
     );
     expect(checked).toBeGreaterThan(250);
+    expect(sentences).toBeGreaterThan(500);
+  });
+});
+
+describe("the head of an opened page says only what is so (rt-82, review of 4aab964c)", () => {
+  const paper = (db: DatabaseSync, home: string, target: { nodeId: number } | { edgeId: number }, name: string) => {
+    const doc = addDocument(home, { name: `${name}.txt`, text: `${name} at work.` });
+    addCareerEvidence(target, { sourceKind: "document", source: `${doc.link}#line=1`, passage: `${name} at work.`, ownerConfirmed: true }, { db });
+    return doc;
+  };
+  const text = (page: Opened) => {
+    const head = words.headOf(page, true);
+    return [head.when, ...head.parts.map((p) => p.text)].join(" | ");
+  };
+  const tieText = (page: Opened) => words.headOf(page, true).ties.map((t) => `${t.before} ${t.links.map((l) => l.name).join(", ")}`);
+
+  it("counts the sources that name the fact, not the papers on its page", () => {
+    read(
+      "own-sources",
+      (db, home) => {
+        const role = node(db, "role", "Weaver");
+        paper(db, home, { nodeId: role }, "Weaver");
+        for (const name of ["Shuttle", "Berths"]) {
+          const project = node(db, "project", name);
+          tie(db, project, role, "part_of");
+          paper(db, home, { nodeId: project }, name);
+        }
+        return { role };
+      },
+      (db, ids) => {
+        const page = opened(db, ids.role)!;
+        expect(page.numbered).toHaveLength(3);
+        expect(rowOf(allRows(db), ids.role).sources).toBe(1);
+        expect(text(page)).toContain("1 source");
+        expect(text(page)).not.toContain("agree");
+        expect(text(page)).toContain("employer not on file");
+        expect(text(page)).not.toContain("freelance");
+      },
+    );
+  });
+
+  it("names a client's project and job, and where a technology was used", () => {
+    read(
+      "ties",
+      (db) => {
+        const emp = node(db, "employer", "Larkspur Maps");
+        const other = node(db, "employer", "Harbor");
+        const project = node(db, "project", "Print orders");
+        const client = node(db, "client", "Tansy & Rook");
+        const sql = node(db, "skill", "SQLite");
+        const unused = node(db, "skill", "Perl");
+        tie(db, project, emp, "part_of");
+        tie(db, project, client, "part_of");
+        tie(db, project, sql, "uses_skill");
+        tie(db, other, sql, "uses_skill");
+        return { client, sql, unused };
+      },
+      (db, ids) => {
+        const client = opened(db, ids.client)!;
+        expect(tieText(client)).toEqual(["A client of Print orders, Larkspur Maps"]);
+        expect(text(client)).not.toContain("freelance");
+        const sql = opened(db, ids.sql)!;
+        expect(tieText(sql)).toEqual(["Used at 2 jobs: Larkspur Maps, Harbor"]);
+        expect(text(sql)).not.toMatch(/not tied/i);
+        expect(words.emptyWords(sql, false).none).toBeNull();
+        expect(text(opened(db, ids.unused)!)).toMatch(/Not tied to any work/);
+      },
+    );
   });
 });
 

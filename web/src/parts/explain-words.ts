@@ -2,6 +2,7 @@
 // (rt-49, .pHive/design/career-marks/brief.md, part 2). One function, explainWords, writes the words
 // for the box, for the button's name and for the head of the opened page. No screen writes them itself.
 // Pure: no DOM here.
+import { expiryWords } from "./dates.ts";
 import { SURE, waitCount, waitsWords, type SureState } from "./states.ts";
 
 export type PieceKind = "job" | "role" | "project" | "client" | "result" | "technology" | "skill" | "certificate" | "school" | "talk";
@@ -31,13 +32,16 @@ export interface Piece {
   at?: string | null;
   /** certificate: when it ran out. */
   past?: string | null;
-  /** role (without it: freelance), certificate, school. */
+  /** role, certificate, school. */
   who?: string | null;
   /** project, client, result, technology. */
   job?: string | null;
   /** technology: then the dates are the project's. result. */
   project?: string | null;
+  /** Only where a source says the work was freelance. */
   freelance?: boolean;
+  /** The head of an opened page: `sources` are those that name this thing itself, none of them the owner's word unless they said yes. */
+  itself?: boolean;
   forWhom?: string | null;
   /** talk: moment nth of `of`; tied to work or not. */
   nth?: number;
@@ -229,8 +233,14 @@ function technologyWhen(p: Part): string[] {
   return [...dates(p, true), `from your ${p.job ? `${time} at ${p.job}` : "freelance work"}`];
 }
 
+/** An end without a start is still an end on file. */
+function endOnly(p: Piece): string[] {
+  if (!p.to) return [NO_YEARS];
+  return [p.to === "going" ? "still going" : `until ${say(p.to)}`, "start not on file"];
+}
+
 function plainWhen(p: Piece): string[] {
-  const time = p.from ? dates(p) : [NO_YEARS];
+  const time = p.from ? dates(p) : endOnly(p);
   const at = p.job ? `at ${p.job}` : "";
   // A month says enough; a bare year does not.
   const on = () => `${some<string>(valuesOf(p, "at")).every(isYear) ? "some time in " : ""}${sides(p, "at", false)}`;
@@ -238,19 +248,19 @@ function plainWhen(p: Piece): string[] {
     case "job":
       return some<string>([...time, list(some<string>([p.roles && count(p.roles, "role"), p.projects && count(p.projects, "project"), p.clients && count(p.clients, "client")]))]);
     case "role":
-      return [...time, p.who ? `at ${p.who}` : "freelance"];
+      return [...time, p.who ? `at ${p.who}` : p.freelance ? "freelance" : "employer not on file"];
     case "project":
       return [...time, some<string>(["a project", at, p.forWhom && `for ${p.forWhom}`]).join(" ")];
     case "client":
-      return [...time, at ? `a client ${at}` : "a client of your freelance work"];
+      return [...time, at ? `a client ${at}` : p.freelance ? "a client of your freelance work" : "a client"];
     case "result":
-      return [p.project ? `from ${some<string>([p.project, at]).join(" ")}` : at || "not tied to any work"];
+      return some<string>([p.project ? `from ${some<string>([p.project, at]).join(" ")}` : at || (!p.tied && "not tied to any work")]);
     case "technology":
       return technologyWhen(p);
     case "skill":
       return skillWhen(p);
     case "certificate":
-      return some<string>([p.at ? `earned ${on()}` : "date not on file", p.at && p.past && `ran out ${say(p.past)}`, p.who && `from ${p.who}`]);
+      return some<string>([p.at ? `earned ${on()}` : "date not on file", p.at && p.past && expiryWords(p.past), p.who && `from ${p.who}`]);
     case "school":
       return some<string>([p.at ? on() : "date not on file", p.who && `at ${p.who}`]);
     case "talk":
@@ -308,13 +318,17 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
   const there = p.kind === "technology" && Boolean(p.job || p.project || p.freelance);
   const about = there ? `${count(n, "source")} ${n === 1 ? "says" : "say"} you used it there` : n > 1 ? `${n} sources agree` : "1 source";
   const says = (text: string, heard = text): SurePart => ({ text, state, heard });
+  // On a thing's own page, none means none on file; it is the owner's word only where they gave it, and nothing is held.
+  const none = !p.itself ? "only your own word" : p.held ? "" : state === "yes" ? "only your own word" : "no source on file";
+  const counted = n || !p.itself ? about : none;
+  const first = (text: string): SurePart[] => (text ? [{ text }] : []);
   switch (state) {
     case "yes":
-      return [says("you said yes"), { text: n ? about : "only your own word" }, ...more];
+      return [says("you said yes"), ...first(n ? about : none), ...more];
     case "auto":
-      return [{ text: about }, says("taken in automatically"), ...more];
+      return [...first(counted), says("taken in automatically"), ...more];
     case "waiting":
-      return [{ text: n > 1 ? about : n ? "1 source so far" : "only your own word" }, says(waitsWords(canAnswer)), ...more];
+      return [...first(n > 1 ? about : n ? "1 source so far" : none), says(waitsWords(canAnswer)), ...more];
     case "one":
       return [{ text: "one source so far" }, ...more];
     case "conflict": {
@@ -326,7 +340,7 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
       return [says("sources disagree:", "sources disagree"), { text: `${yes} ${yes === 1 ? "says" : "say"} ${there ? "you used it there" : "it is so"}, ${no} ${no === 1 ? "says" : "say"} no` }, ...more];
     }
     case "youno":
-      return [says("you said no"), { text: n ? about : "no source" }, ...more];
+      return [says("you said no"), ...first(n ? about : "no source"), ...more];
     default:
       return more; // "Says no" belongs to one source, not to a piece: that piece is in dispute
   }

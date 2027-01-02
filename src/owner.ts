@@ -16,7 +16,7 @@ import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, sai
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
 import { careerStateSnapshot, edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
-import { roleWorkIn } from "./role-work.ts";
+import { roleWorkIn, TECH_RELATIONS } from "./role-work.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
 export interface Page<T> {
@@ -109,6 +109,10 @@ export interface FactRow {
   from: string | null;
   /** End date on file, "going" when ongoing, or latest tied work year for a technology. */
   to: string | null;
+  /** Only on one fact's own row (`one`): every place a technology was used. */
+  usedAt?: NamedFact[];
+  /** Only on one fact's own row: what a client is a client of. */
+  clientOf?: Array<{ project?: NamedFact; at: NamedFact[] }>;
   /** Merged year spans of tied work for a technology (skill, concept, methodology). */
   useSpans?: Array<{ from: string; to: string | null }>;
   /** Distinct visible projects under this role or employer. */
@@ -366,6 +370,13 @@ function distinctSourcesForNodes(
 }
 
 /** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes that the owner has not denied. `text`: in the name or summary. */
+/** A fact by id, kind and name, where a sentence names it and links to it. */
+export interface NamedFact {
+  id: number;
+  kind: CareerNodeKind;
+  name: string;
+}
+
 export function listFacts(
   db: DatabaseSync,
   opts: Paging & {
@@ -373,6 +384,8 @@ export function listFacts(
     group?: FactGroup;
     /** "name": by name, then id, across all pages. Without it, by id. */
     order?: "name";
+    /** One fact's own row, with every place it was used: what the opened page's head says. */
+    one?: number;
     waiting?: boolean;
     only?: FactOnly | FactOnly[];
     text?: string;
@@ -437,6 +450,10 @@ export function listFacts(
 
   const where = ["n.id > ?"];
   const args: Array<string | number> = [after];
+  if (opts.one !== undefined) {
+    where.push("n.id = ?");
+    args.push(opts.one);
+  }
   const kinds = opts.kind === undefined ? [] : [opts.kind].flat();
   if (opts.group === "jobs") {
     where.push("n.invalidated_at IS NULL");
@@ -493,27 +510,21 @@ export function listFacts(
     const all = (db.prepare(sql).all(...args) as RawFact[]).sort(compare);
     return cursor ? all.filter((row) => compare(row, cursor) > 0) : all;
   };
-  const needsPostFilter = opts.group === "jobs" || wantNotYet || wantOneSource || kinds.length > 0 || opts.only !== undefined;
   const sql = `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
                FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`;
 
   const picked: RawFact[] = [];
-  if (!needsPostFilter && !byName) {
-    for (const row of db.prepare(`${sql} LIMIT ?`).all(...args, limit + 1) as RawFact[]) {
-      picked.push(row);
-    }
-  } else {
-    for (const row of byName ? namedRows() : (db.prepare(sql).iterate(...args) as Iterable<RawFact>)) {
-      const id = Number(row.id);
-      if (opts.group === "jobs" && row.kind === "employer" && employersWithRole.has(id)) continue;
-      if (oneSourceIds !== null && !oneSourceIds.has(id)) continue;
-      const st = states({ nodeId: id });
-      // A held fact speaks nowhere (rt-82).
-      if (st.state === "held") continue;
-      if (wantNotYet && (st.state === "yes" || st.state === "denied")) continue;
-      picked.push(row);
-      if (picked.length > limit) break;
-    }
+  // Every list goes through here, so that no held fact is named in any.
+  for (const row of byName ? namedRows() : (db.prepare(sql).iterate(...args) as Iterable<RawFact>)) {
+    const id = Number(row.id);
+    if (opts.group === "jobs" && row.kind === "employer" && employersWithRole.has(id)) continue;
+    if (oneSourceIds !== null && !oneSourceIds.has(id)) continue;
+    const st = states({ nodeId: id });
+    // A held fact speaks nowhere (rt-82).
+    if (st.state === "held") continue;
+    if (wantNotYet && (st.state === "yes" || st.state === "denied")) continue;
+    picked.push(row);
+    if (picked.length > limit) break;
   }
 
   const pageSlice = picked.slice(0, limit);
@@ -610,6 +621,31 @@ export function listFacts(
     }
     return out;
   };
+  const named = (nodeId: number): NamedFact => {
+    const node = lightById.get(nodeId)!;
+    return { id: nodeId, kind: node.kind, name: node.name };
+  };
+  /** For whom a client is a client: of which projects, and at which employers (or, with none on file, in which role). */
+  const clientTies = (client: number): NonNullable<FactRow["clientOf"]> => {
+    const tied = [
+      ...(visibleOut.get(client) ?? []).map((e) => ({ id: e.to, relation: e.relation })),
+      ...(visibleIn.get(client) ?? []).map((e) => ({ id: e.from, relation: e.relation })),
+    ].filter((e) => e.relation === "client_of" || e.relation === "part_of");
+    const ids = [...new Set(tied.map((e) => e.id))].sort((a, b) => a - b);
+    const placesOf = (role: number) => {
+      const at = employersOfVisibleNode(role);
+      return at.length ? at.map((e) => e.id) : [role];
+    };
+    const kindOf = (nodeId: number) => lightById.get(nodeId)!.kind;
+    return ids.flatMap((other) => {
+      if (kindOf(other) === "employer") return [{ at: [named(other)] }];
+      if (kindOf(other) === "role") return [{ at: placesOf(other).map(named) }];
+      if (kindOf(other) !== "project") return [];
+      const at = new Set<number>(employersOfVisibleNode(other).map((e) => e.id));
+      for (const e of visibleOut.get(other) ?? []) if (e.relation === "part_of" && kindOf(e.to) === "role") for (const id of placesOf(e.to)) at.add(id);
+      return [{ project: named(other), at: [...at].map(named) }];
+    });
+  };
   const datesOfLight = (ln: LightNode): { from: string | null; to: string | null } => {
     const d = datesOfRow(
       { id: ln.id, kind: ln.kind, valid_from: ln.validFrom, valid_to: ln.validTo, attributes: ln.attributes },
@@ -637,6 +673,8 @@ export function listFacts(
     let whereField: { names: string[]; more: number } | undefined;
     let technologyList: FactRow["technologyList"];
     let useSpans: Array<{ from: string; to: string | null }> | undefined;
+    let usedAt: FactRow["usedAt"];
+    let clientOf: FactRow["clientOf"];
 
     if (row.kind === "role" || row.kind === "employer") {
       let projIds = new Set<number>();
@@ -675,12 +713,13 @@ export function listFacts(
       technologies = techIds.size;
       technologyList = summarizeTechs(techIds);
     } else if (TECH_KINDS.has(row.kind)) {
+      // A tie counts in either direction, as it does on a role's page.
       const workIds = new Set<number>();
       for (const e of visibleIn.get(id) ?? []) {
-        if (e.relation === "uses_skill" && WORK_KINDS.has(lightById.get(e.from)!.kind)) workIds.add(e.from);
+        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.from)!.kind)) workIds.add(e.from);
       }
       for (const e of visibleOut.get(id) ?? []) {
-        if ((e.relation === "practiced_in" || e.relation === "learned_in") && WORK_KINDS.has(lightById.get(e.to)!.kind)) workIds.add(e.to);
+        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.to)!.kind)) workIds.add(e.to);
       }
       const rawSpans: Array<{ from: string; to: string | null }> = [];
       const jobEntries: Array<{ name: string; sortKey: number; id: number }> = [];
@@ -704,6 +743,7 @@ export function listFacts(
       const jobs = new Map<number, string>();
       for (const entry of jobEntries) if (!jobs.has(entry.id)) jobs.set(entry.id, entry.name);
       const uniqueJobs = [...jobs.values()];
+      if (opts.one !== undefined) usedAt = [...jobs.keys()].map(named);
       whereField = { names: uniqueJobs.slice(0, 3), more: Math.max(0, uniqueJobs.length - 3) };
       useSpans = mergeUseSpans(rawSpans);
       if (useSpans.length > 0) {
@@ -713,6 +753,8 @@ export function listFacts(
           : (useSpans[useSpans.length - 1]!.to ?? null);
       }
     }
+
+    if (row.kind === "client" && opts.one !== undefined) clientOf = clientTies(id);
 
     return {
       link: `sosia:fact/${id}`,
@@ -749,6 +791,8 @@ export function listFacts(
       from,
       to,
       ...(useSpans !== undefined ? { useSpans } : {}),
+      ...(usedAt !== undefined ? { usedAt } : {}),
+      ...(clientOf !== undefined ? { clientOf } : {}),
       ...(projects !== undefined ? { projects } : {}),
       ...(clients !== undefined ? { clients } : {}),
       ...(technologies !== undefined ? { technologies } : {}),

@@ -10,7 +10,7 @@ import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
-import { sourceNames } from "./owner.ts";
+import { listFacts, sourceNames, type FactRow } from "./owner.ts";
 import { roleWorkIn, TECH_KINDS, TECH_RELATIONS, type WorkTie } from "./role-work.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
@@ -60,6 +60,23 @@ export interface Opened {
   groups: OpenedGroup[];
   numbered: Array<Place & { n: number; also: Place[] }>;
   held: number;
+  head: OpenedHead;
+}
+
+/** What the page's head may say of the opened thing itself: its own row of the list, and what is tied to it at all. */
+export interface OpenedHead {
+  /** Distinct sources that name this thing: the number its row shows. */
+  sources: number;
+  /** Its own sources that are held. */
+  heldSources: number;
+  /** A technology's years of use. */
+  useSpans?: NonNullable<FactRow["useSpans"]>;
+  usedAt?: NonNullable<FactRow["usedAt"]>;
+  clientOf?: NonNullable<FactRow["clientOf"]>;
+  /** Not withdrawn, but held: a tie that cannot be shown. */
+  heldTies: boolean;
+  /** No tie on file at all, shown or held. */
+  alone: boolean;
 }
 
 interface NodeRow {
@@ -330,13 +347,27 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const evLinkOf = (ev: EvidenceRow): string =>
     ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`;
 
+  const headOfRoot = (): OpenedHead => {
+    const row = listFacts(db, { one: root.id }).items[0];
+    const ties = loadEdgesTouching(db, [root.id]);
+    return {
+      sources: row?.sources ?? 0,
+      heldSources: row?.held ?? 0,
+      ...(row?.useSpans ? { useSpans: row.useSpans } : {}),
+      ...(row?.usedAt ? { usedAt: row.usedAt } : {}),
+      ...(row?.clientOf ? { clientOf: row.clientOf } : {}),
+      heldTies: ties.some((edge) => states({ edgeId: edge.id }).state === "held"),
+      alone: ties.length === 0,
+    };
+  };
+
   // Any kind other than employer or role returns the fact with empty groups (rt-81 fills those).
   if (root.kind !== "employer" && root.kind !== "role") {
     const evMap = loadFreeEvidence([`node:${root.id}`]);
     for (const ev of evMap.get(`node:${root.id}`) ?? []) {
       registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
     }
-    return { fact: factBase, groups: [], numbered: toNumbered(), held: 0 };
+    return { fact: factBase, groups: [], numbered: toNumbered(), held: 0, head: headOfRoot() };
   }
 
   // ---- Graph traversal (every edge gated by `shows(edge.id)`) ----
@@ -889,5 +920,6 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     groups,
     numbered: toNumbered(),
     held: heldCount,
+    head: headOfRoot(),
   };
 }

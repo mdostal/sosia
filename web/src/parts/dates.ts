@@ -12,6 +12,14 @@ export function formatShortDate(iso: string): string {
   return month ? `${month} ${m[1]}` : iso;
 }
 
+/** A certificate's end as a phrase: "ran out Jun 2019", or "runs out Jun 2030" while that is still to come. */
+export function expiryWords(to: string, now = new Date().toISOString()): string {
+  return `${to.slice(0, 7) < now.slice(0, to.slice(0, 7).length) ? "ran out" : "runs out"} ${formatShortDate(to)}`;
+}
+
+/** The spans of a technology's use, as they are, never joined over a gap. */
+export const spansSaid = (spans: ReadonlyArray<{ from: string; to: string | null }>): string[] => spans.map((s) => formatDates(s.from, s.to) ?? "Not on file");
+
 /**
  * From one date to another. `to` is "going" only where a source says so. Null when neither is on file.
  * `lasts`: a job, a role, a project or a client has an end to miss; a result or a certificate has only its date.
