@@ -143,7 +143,8 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
       const now = going ? going.says(Number(id), what) : what;
       return now !== null && [now, ...(going ? [] : [JSON.stringify((parse(undo) as { change?: unknown }).change ?? {})])].some((one) => same(parse(one)[field], value));
     })) return true;
-    return !going && stepsInto(cell).some(({ join, entry }) => entry !== null && asItStands.get(`node:${cell.id}`, `sosia:fact/${cell.id}`, entry.y ?? 0, entry.y === undefined ? join.at : "") !== undefined);
+    // That yes is to what the fact says now: a value that has gone out since was not before them.
+    return !going && valuesAt(cell).some((one) => same(one, value)) && stepsInto(cell).some(({ join, entry }) => entry !== null && asItStands.get(`node:${cell.id}`, `sosia:fact/${cell.id}`, entry.y ?? 0, entry.y === undefined ? join.at : "") !== undefined);
   };
   const others = (steps: Step[], value: unknown, seen: ReadonlySet<string>): boolean => steps.some(({ join, from }) => from !== null && gives(from, join.drop, value, seen));
   /** Whether this fact, or one joined into it, says the same and is not held. */
