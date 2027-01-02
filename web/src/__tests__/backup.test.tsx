@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Busy } from "../parts/Busy.tsx";
-import { BackUp } from "../screens/Settings.tsx";
+import { BackUp } from "../screens/settings/YourRecords.tsx";
 import { fakeServer, type Reply } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));

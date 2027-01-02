@@ -877,7 +877,7 @@ function ReadingCard({
           </p>
           {renderCountsLinks()}
           <div className="do1">
-            <a href="#/settings" className="btn rp-btn-go mo-press">
+            <a href="#/settings#who" className="btn rp-btn-go mo-press">
               Choose a model
             </a>
           </div>
@@ -930,7 +930,7 @@ function ReadingCard({
                 {busyAction === "start" ? "Starting…" : view.left === 1 ? "Read it" : `Read these ${view.left.toLocaleString("en")}`}
               </button>
             ) : (
-              <a href="#/settings" className="btn rp-btn-go mo-press">
+              <a href="#/settings#who" className="btn rp-btn-go mo-press">
                 Choose a model
               </a>
             )}
@@ -1060,7 +1060,7 @@ function ReadingCard({
           {done > 0 && renderProgress()}
           <div className="do1">
             {view.stopCode === "no_model" ? (
-              <a href="#/settings" className="btn rp-btn-go mo-press">
+              <a href="#/settings#who" className="btn rp-btn-go mo-press">
                 Choose a model
               </a>
             ) : (
@@ -1076,7 +1076,7 @@ function ReadingCard({
                   {busyAction === "start" ? "Starting…" : "Go on"}
                 </button>
                 {(view.stopCode === "bad_key" || view.stopCode === "not_signed_in" || view.stopCode === "model_not_running" || view.stopCode === "unknown_model") && (
-                  <a href="#/settings" className="btn mo-press">
+                  <a href="#/settings#who" className="btn mo-press">
                     Settings
                   </a>
                 )}

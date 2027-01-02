@@ -381,7 +381,7 @@ function NoModel({ problem }: { problem: string | null }) {
       <p>No model is chosen yet, so your twin cannot talk. Search and your record work without one.</p>
       {problem && <p className="soft">{problem}</p>}
       <p className="talk-ways">
-        <a className="btn btn-twin mo-press" href="#/settings">
+        <a className="btn btn-twin mo-press" href="#/settings#who">
           Choose a model in Settings
         </a>{" "}
         <a className="btn mo-press" href="#/record">
@@ -418,7 +418,7 @@ function Answer({ turn, to, onOpen }: { turn: Turn; to: SentTo | null; onOpen: (
         <p role="alert" className="talk-error">
           {turn.end.message}{" "}
           {FIX_IN_SETTINGS.has(turn.end.code) && (
-            <a className="mo-link" href="#/settings">
+            <a className="mo-link" href="#/settings#who">
               Settings
             </a>
           )}

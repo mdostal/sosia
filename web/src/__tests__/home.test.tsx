@@ -28,7 +28,7 @@ describe("home", () => {
     fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model/state": { body: { chosen: true, running: false } } });
     render(<Home onSessionEnded={() => {}} />);
     const line = await screen.findByText("Your model is not running, so answers wait.", { exact: false });
-    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings#who");
   });
 
   it("says nothing about the model while it runs, or when none is chosen (PANT-4402)", async () => {
@@ -133,7 +133,7 @@ describe("home", () => {
     const steps = await screen.findByRole("list", { name: "First steps" });
     const items = within(steps).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual(["Done Add a file", "Done Say yes to a fact", "Choose who thinks with your twin", "Ask your twin something"]);
-    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" }).getAttribute("href")).toBe("#/settings");
+    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" }).getAttribute("href")).toBe("#/settings#who");
     expect(within(steps).getByRole("link", { name: "Ask your twin something" }).getAttribute("href")).toMatch(/^#\/talk\?ask=/);
     expect(screen.getByRole("region", { name: "First steps" }).textContent).toMatch(/2 of 4 done/);
   });

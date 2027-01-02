@@ -552,6 +552,16 @@ export const AUTO_SWITCH_WORDS = {
   seeTakenIn: "See what was taken in",
 };
 
+/** The five groups of Settings (rt-87): the name, and what stands in it. */
+export type SettingsGroup = "who" | "you" | "see" | "records" | "app";
+export const SETTINGS_GROUP_WORDS: Record<SettingsGroup, { name: string; about: string }> = {
+  who: { name: "Who thinks", about: "The model that answers, where your data goes" },
+  you: { name: "You", about: "Your sides, how cards are shown" },
+  see: { name: "Who may see it", about: "Visibility, public copy, neighbours, devices" },
+  records: { name: "Your records", about: "Automatic acceptance, backups, going back" },
+  app: { name: "This app", about: "Light and dark, updates, this computer" },
+};
+
 export const AUTO_NOTICE_WORDS = {
   lead: (n: number): string =>
     `${n.toLocaleString("en")} ${n === 1 ? "line was" : "lines were"} taken in automatically`,

@@ -111,8 +111,7 @@ test("the film ends at once on a press, and plays again from Settings", async ({
   await page.getByLabel("What are you called?").fill("Robin Vale");
   await page.getByRole("button", { name: "Make my twin" }).click();
   await twinMade(page);
-  await page.goto(new URL("#/settings", page.url()).toString());
-  // Settings shows the button once it has asked the server what is on this computer, which is slow on a busy one.
+  await page.goto(new URL("#/settings#opening-again", page.url()).toString());
   const again = page.getByRole("button", { name: "Play the opening again" });
   await expect(again).toBeVisible({ timeout: 20_000 });
   await again.click();
@@ -130,7 +129,7 @@ test("desktop refuses a wrong choice, opens a twin in place and saves independen
   await expect(page.getByRole("alert")).toContainText("twin.db");
   await pick.click();
   await twinMade(page);
-  await page.goto(served.url + "#/settings");
+  await page.goto(served.url + "#/settings#desktop");
   const section = page.getByRole("region", { name: "On this computer" });
   await expect(section).toContainText("/Robin");
   const login = section.getByRole("switch", { name: "Start at login" });

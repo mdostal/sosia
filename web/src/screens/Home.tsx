@@ -469,7 +469,7 @@ function FirstSteps({ twin }: { twin: Status }) {
   const steps = [
     { done: twin.evidence > 0 || twin.ownPassages > 0 || twin.facts > 0, href: "#/add", says: "Add a file" },
     { done: twin.factsConfirmed > 0, href: "#/waiting", says: "Say yes to a fact" },
-    { done: read.model, href: "#/settings", says: "Choose who thinks with your twin" },
+    { done: read.model, href: "#/settings#who", says: "Choose who thinks with your twin" },
     { done: read.asked, href: askHref(SAMPLE_QUESTION), says: "Ask your twin something" },
   ];
   const done = steps.filter((step) => step.done).length;
@@ -550,7 +550,7 @@ function NextSteps() {
   return (
     <ul className="next-steps" aria-label="What you can do next">
       <li>
-        <a className="mo-link" href="#/settings">
+        <a className="mo-link" href="#/settings#who">
           Choose who thinks with your twin
         </a>
       </li>

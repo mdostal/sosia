@@ -45,7 +45,7 @@ export function DataFlow({ model }: { model: ModelView | null }) {
           </p>
           <div className="flow-out">
             <b>Neighbours and agents</b>
-            <small>Chosen under Who may see it, below.</small>
+            <small>Chosen under Who may see it.</small>
           </div>
         </div>
       </div>

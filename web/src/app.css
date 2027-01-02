@@ -2056,14 +2056,185 @@ html:has(.frame-phone) {
 }
 
 /* ---------- settings ---------- */
-.settings section {
-  max-width: 36rem;
+/* Five groups (rt-87, design career-forms): the groups at the left and one open beside them; on a phone, and with very
+   large text, above each other. Each part stands on a card of its own. */
+.settings {
+  container-type: inline-size;
+  container-name: settings;
 }
 
-.settings section > small {
+@media (min-width: 1100px) {
+  main:has(> .settings) {
+    max-width: 1272px;
+  }
+}
+
+.set {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 0 40px;
+  align-items: start;
+}
+
+.set-groups {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.set-groups a {
+  display: block;
+  padding: 10px 12px;
+  min-height: var(--min-target);
+  border-left: 4px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.set-groups b {
+  display: block;
+  font-weight: 400;
+}
+
+.set-groups small {
+  display: block;
+  margin-top: 2px;
+  color: var(--soft);
+}
+
+.set-groups [aria-current="page"] {
+  border-left-color: var(--ink);
+  background: var(--lift);
+}
+
+.set-groups [aria-current="page"] b {
+  font-weight: var(--weight-bold);
+}
+
+@media (hover: hover) {
+  .set-groups a:hover:not([aria-current="page"]) {
+    border-left-color: var(--edge);
+    background: var(--lift);
+  }
+}
+
+.set-open {
+  min-width: 0;
+}
+
+.set-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+  gap: 24px 32px;
+  align-items: start;
+}
+
+.set-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  min-width: 0;
+}
+
+.set-stack:empty {
+  display: none;
+}
+
+.set-cols > section,
+.set-stack > section {
+  min-width: 0;
+  max-width: 44rem;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  scroll-margin-top: var(--space-6);
+}
+
+/* The part an address named. */
+.set-open section[data-landed] {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.set-open h2 {
+  margin: 0 0 var(--space-1);
+  font: var(--weight-bold) var(--text-base) / 1.25 var(--font-heading);
+}
+
+.settings :is(h1, h2):focus:not(:focus-visible) {
+  outline: none;
+}
+
+.set-open section > small {
   display: block;
   font-size: var(--text-sm);
   margin-bottom: var(--space-3);
+}
+
+.set-open section > :last-child {
+  margin-bottom: 0;
+}
+
+/* Buttons of one part stand beside each other where there is room. */
+.set-open section > p:has(> :is(.btn, .file-pick):only-child) {
+  display: inline-block;
+  max-width: 100%;
+  margin-right: 10px;
+}
+
+.set-open .file-pick label {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.set-open section > label[for] {
+  display: block;
+  font-weight: var(--weight-bold);
+}
+
+.set-open section > label[for] + input {
+  width: 100%;
+}
+
+.set-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+  font-weight: var(--weight-bold);
+}
+
+@container settings (max-width: 44rem) {
+  .set {
+    display: block;
+  }
+
+  .set-groups {
+    margin-bottom: 20px;
+  }
+
+  .set-groups a {
+    min-height: 60px;
+    padding: 10px 8px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .set-groups a:last-child {
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* The bar at the left is gone here; the open one is marked by its weight and its edge at the top. */
+  .set-groups [aria-current="page"] {
+    border-top: 3px solid var(--ink);
+  }
+
+  .set-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
 }
 
 .options {
@@ -8993,6 +9164,7 @@ html:has(.rp .take) {
 .sw-level {
   display: block;
   width: 100%;
+  font-family: inherit;
   padding: 14px 16px;
   border: 1.5px solid var(--edge);
   border-radius: var(--radius-medium);

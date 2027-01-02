@@ -78,7 +78,7 @@ describe("talk to the twin", () => {
     const { calls } = server(MODEL, [], [], () => ({ chosen: true, running }));
     render(<Chat onSessionEnded={() => {}} />);
     const line = await screen.findByText("Your model is not running, so answers wait.", { exact: false });
-    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings#who");
     // The Ask button stays: nothing is hidden.
     expect(screen.getByRole("button", { name: "Ask" })).toBeTruthy();
     // It never asks the model a question to know.
@@ -230,7 +230,7 @@ describe("talk to the twin", () => {
     server(NO_MODEL);
     render(<Chat onSessionEnded={() => {}} />);
     const settings = await screen.findByRole("link", { name: /Choose a model/ });
-    expect(settings.getAttribute("href")).toBe("#/settings");
+    expect(settings.getAttribute("href")).toBe("#/settings#who");
     expect(screen.getByRole("link", { name: /Search your record/ }).getAttribute("href")).toBe("#/record");
     expect(screen.queryByRole("textbox", { name: "Ask your twin" })).toBeNull();
   });
@@ -247,7 +247,7 @@ describe("talk to the twin", () => {
     await s.push({ kind: "error", code, message });
     await s.end();
     expect((await screen.findByRole("alert")).textContent).toContain(message);
-    expect(screen.getByRole("link", { name: /Settings/ }).getAttribute("href")).toBe("#/settings");
+    expect(screen.getByRole("link", { name: /Settings/ }).getAttribute("href")).toBe("#/settings#who");
   });
 
   it("stops an answer, keeps what came, and sends the chat's id with the next question", async () => {

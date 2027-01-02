@@ -55,7 +55,7 @@ export function WhoMaySee({ onSessionEnded }: { onSessionEnded: () => void }) {
     <div className="settings seen">
       <h1>Who may see it</h1>
       <p className="soft">
-        <a className="mo-link back" href="#/settings">
+        <a className="mo-link back" href="#/settings#who-may-see">
           Back to settings
         </a>
       </p>

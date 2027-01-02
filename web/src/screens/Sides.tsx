@@ -108,7 +108,7 @@ export function Sides({ onSessionEnded }: { onSessionEnded: () => void }) {
     <div className="settings sides">
       <h1>Your sides</h1>
       <p className="soft">
-        <a className="mo-link back" href="#/settings">
+        <a className="mo-link back" href="#/settings#your-sides">
           Back to settings
         </a>
       </p>

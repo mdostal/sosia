@@ -90,7 +90,7 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
     <div className="settings seen neighbours">
       <h1>Connections</h1>
       <p className="soft">
-        <a className="mo-link back" href="#/settings">
+        <a className="mo-link back" href="#/settings#neighbours">
           Back to settings
         </a>
       </p>

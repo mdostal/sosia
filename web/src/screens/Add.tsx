@@ -285,7 +285,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
           <b>Answer questions</b>
           <span>What waits for your yes or no.</span>
         </a>
-        <a href="#/settings">
+        <a href="#/settings#neighbours">
           <b>Connect</b>
           <span>Other programs, if you have them.</span>
         </a>

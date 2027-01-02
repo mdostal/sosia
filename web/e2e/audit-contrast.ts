@@ -16,7 +16,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] ?? "contrast.json";
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 
-const ROUTES = ["#/", "#/talk", "#/timeline", "#/record", "#/record?open=sosia%3Afact%2F3", "#/map", "#/add", "#/waiting", "#/voice", "#/settings", "#/sides", "#/seen", "#/public", "#/neighbours", "#/recording/1"];
+const ROUTES = ["#/", "#/talk", "#/timeline", "#/record", "#/record?open=sosia%3Afact%2F3", "#/map", "#/add", "#/waiting", "#/voice", "#/settings", "#/settings?group=who", "#/settings?group=you", "#/settings?group=see", "#/settings?group=records", "#/settings?group=app", "#/sides", "#/seen", "#/public", "#/neighbours", "#/recording/1"];
 
 const server = spawn(process.execPath, ["--no-warnings", path.join(here, "audit-serve.ts"), "contrast-code"], { stdio: ["ignore", "pipe", "inherit"] });
 const started: { url: string; start: string } = await new Promise((resolve, reject) => {
