@@ -140,12 +140,26 @@ const memo = <K, V>(make: (key: K) => V): ((key: K) => V) => {
   };
 };
 
+const past = new WeakSet<DatabaseSync>();
+/**
+ * What a judgement took out is put back as it stood, held papers and all (rt-86): while `work` runs, nothing counts as
+ * held on this connection. It runs inside a write, hands out no word, and what it wrote is held again right after it
+ * (`holdEvidence`).
+ */
+export function pastHolds<T>(db: DatabaseSync, work: () => T): T {
+  past.add(db);
+  try { return work(); } finally { past.delete(db); }
+}
+/** Whether this connection is in `pastHolds` now. */
+export const looksPastHolds = (db: DatabaseSync): boolean => past.has(db);
+
 /**
  * The question for one read or one transaction, asked once per source. Never
  * keep it longer: a recording can be held or let go at any time in between.
  * A paper waits as paper-held.ts says. A source that names neither never waits.
  */
 export function sourceHolds(db: DatabaseSync): Holds {
+  if (past.has(db)) return () => null;
   const names = memo((_: null) => ownerNames(db));
   const recording = memo((id: number) => recordingHoldOf(db, id, () => names(null)));
   // Both ways to name one end in its id, and only the id is asked about.
@@ -177,6 +191,7 @@ export function sourceHolds(db: DatabaseSync): Holds {
  * file is gone. Only whether a whole fact is hidden asks this (`factHidden`); the words of a source ask `sourceHolds`.
  */
 export function holdsOnRecord(db: DatabaseSync, holds: Holds): Holds {
+  if (past.has(db)) return () => null;
   const paper = hasTable(db, "paper_holds") ? db.prepare("SELECT 1 FROM paper_holds WHERE document_id = ? AND state <> 'free'") : null;
   return memo((source: string) => {
     const why = holds(source);

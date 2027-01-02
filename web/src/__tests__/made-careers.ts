@@ -51,8 +51,8 @@ const DATES: Array<[string | null, string | null]> = [
 ];
 
 export async function* careers(dir: string, first: number, count: number): AsyncGenerator<Career> {
-  const [store, home, openedMod, owner, holdMod, record, sameName] = await Promise.all(
-    ["graph/store.ts", "home.ts", "opened.ts", "owner.ts", "paper-hold.ts", "record.ts", "same-name.ts"].map(core),
+  const [store, home, openedMod, owner, holdMod, record, sameName, yes] = await Promise.all(
+    ["graph/store.ts", "home.ts", "opened.ts", "owner.ts", "paper-hold.ts", "record.ts", "same-name.ts", "yes.ts"].map(core),
   );
   const { DatabaseSync } = await import("node:sqlite");
   for (let n = first; n < first + count; n += 1) {
@@ -88,12 +88,16 @@ export async function* careers(dir: string, first: number, count: number): Async
       const fate = fateOf();
       let [from, to] = DATES[roll(DATES.length)]!;
       if (to === "going" && !["role", "employer", "client", "project", "education", "certification"].includes(kind)) to = null;
-      const name = `${NAMES[kind]} ${(serial += 1)}`;
+      const numbered = `${NAMES[kind]} ${(serial += 1)}`;
+      // A number at the end of a certificate's name is its version, so every other one has none (rt-104).
+      const name = kind === "certification" && serial % 2 ? `${numbered} pin` : numbered;
       const id: number = store.upsertCareerNode(
         { kind, name, identityKey: `k${serial}`, ...(from ? { validFrom: from } : {}), ...(to && to !== "going" ? { validTo: to } : {}), ...(to === "going" ? { attributes: { end: "present" } } : {}), ...confirmed(fate) },
         { db },
       ).id;
       evidence({ nodeId: id }, fate);
+      // The owner had the details before them when they said yes: its paper is held only later.
+      if (kind === "certification" && "confirmationState" in confirmed(fate)) yes.sayYes(db, id);
       if (fate === "gone") db.prepare("UPDATE career_nodes SET invalidated_at = '2026-01-01T00:00:00Z' WHERE id = ?").run(id);
       nodes.set(id, { id, kind, name, fate, from, to });
       return id;

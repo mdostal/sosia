@@ -5,7 +5,7 @@ import fs from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-const FILES = ["screens/Record.tsx", "parts/Page.tsx", "parts/head-words.ts", "parts/explain-words.ts", "parts/dates.ts"];
+const FILES = ["screens/Record.tsx", "parts/Page.tsx", "parts/head-words.ts", "parts/CertificateRow.tsx", "parts/explain-words.ts", "parts/dates.ts"];
 const NEGATIVE = /not on file|no source|not tied|nothing else|own word|no paper|no project|not named|not shown|not set|does not mean there w/i;
 
 /** What may stand outside, each with why. */

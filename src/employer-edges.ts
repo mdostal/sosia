@@ -13,6 +13,7 @@ import {
   type CareerEvidence,
 } from "./graph/index.ts";
 import { holdEvidence } from "./held.ts";
+import { sameEvidence, sameNumber } from "./own-marks.ts";
 import { factIdentities, freeKey, SCOPED, suggestionIdentity, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 /** One employer edge touched by a yes, kept in Undo.employerEdges. */
@@ -184,11 +185,10 @@ function copyEvidenceTo(
   originals: readonly RawEvidenceRow[],
   target: { edgeId: number } | { nodeId: number },
   now: string,
+  suggestion: number,
 ): number[] {
   const targetStr = "edgeId" in target ? `edge:${target.edgeId}` : `node:${target.nodeId}`;
   const findExisting = db.prepare("SELECT id FROM career_evidence WHERE target = ? AND source = ? AND passage = ?");
-  const rootOf = db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?");
-  const linkCopy = db.prepare("INSERT OR IGNORE INTO piece_copy (copy_id, original_id) VALUES (?, ?)");
   const added: number[] = [];
   for (const orig of originals) {
     const passage = orig.passage.trim();
@@ -207,8 +207,7 @@ function copyEvidenceTo(
       },
       { db, now },
     );
-    const rootRow = rootOf.get(orig.id) as { original_id: number } | undefined;
-    linkCopy.run(copy.id, rootRow ? Number(rootRow.original_id) : orig.id);
+    copy.id = sameEvidence(db, copy.id, "edgeId" in target ? "edge" : "employer", [suggestion], orig.id);
     added.push(copy.id);
   }
   return added;
@@ -290,7 +289,7 @@ export function writeEmployerEdge(
 
   let createdEmployer = false;
   if (!employerRow) {
-    const made = upsertCareerNode(
+    const added = upsertCareerNode(
       {
         kind: "employer",
         name: trimmedName,
@@ -300,6 +299,7 @@ export function writeEmployerEdge(
       },
       { db, now },
     );
+    const made = { ...added, id: sameNumber(db, Number(added.id), { do: "fact", kind: "employer", name: trimmedName }, [], identities) };
     employerRow = { id: made.id, name: made.name, confirmation_state: made.confirmationState, invalidated_at: made.invalidatedAt };
     createdEmployer = true;
     const empKey = careerNodeKey("employer", trimmedName);
@@ -435,8 +435,8 @@ export function writeEmployerEdge(
     }
   }
 
-  const edgeAdded = originals.length ? copyEvidenceTo(db, originals, { edgeId }, now) : [];
-  const employerAdded = isMadeEmployer && originals.length ? copyEvidenceTo(db, originals, { nodeId: employerId }, now) : [];
+  const edgeAdded = originals.length ? copyEvidenceTo(db, originals, { edgeId }, now, yes.id) : [];
+  const employerAdded = isMadeEmployer && originals.length ? copyEvidenceTo(db, originals, { nodeId: employerId }, now, yes.id) : [];
   const allAdded = [...edgeAdded, ...employerAdded];
   if (allAdded.length > 0 && !opts?.deferHold) holdEvidence(db, allAdded);
   if (edgeAdded.length > 0) edgeEntry.added = edgeAdded;
@@ -452,7 +452,7 @@ export function writeEmployerEdge(
 
 function deleteCopiedEvidence(db: DatabaseSync, evidenceId: number, target: string): void {
   db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?").run(evidenceId, target);
-  db.prepare("DELETE FROM piece_copy WHERE copy_id = ?").run(evidenceId);
+  db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?").run(evidenceId, evidenceId);
   db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(evidenceId);
   db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evidenceId}`);
   db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?").run(evidenceId);

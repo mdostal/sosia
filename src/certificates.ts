@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
+import { activeJoinedSources } from "./joined.ts";
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
 import { ownerNames, sourceHolds } from "./recording-hold.ts";
 
@@ -328,8 +329,13 @@ export function isPaperOf(
   if (!issuerWordList.length || !containsTokens(textFolded, issuerWordList)) return false;
 
   const certWordList = certTokens(certificate.name);
-  if (!certWordList.length || !containsTokens(certTokens(text), certWordList)) return false;
+  if (!namesAndIsNoList(text, certWordList)) return false;
+  return !namesAnotherCertificate(text, certWordList, issuerWordList);
+}
 
+/** Names this certificate, and is no resume, export or list of several. */
+function namesAndIsNoList(text: string, certWordList: readonly string[]): boolean {
+  if (!certWordList.length || !containsTokens(certTokens(text), certWordList)) return false;
   if (LINKEDIN_DOC.test(text) || RESUME_LABEL.test(text)) return false;
   if (PLURAL_CERTS_HEADING.test(text) || PLURAL_CERTS_INLINE.test(text)) return false;
 
@@ -341,8 +347,16 @@ export function isPaperOf(
     if (cvSections.size >= 2) return false;
   }
 
-  if (namesAnotherCertificate(text, certWordList, issuerWordList)) return false;
   return true;
+}
+
+/**
+ * Of a held paper, where the giver or the owner's name is not known: whether it can be the certificate itself. Nothing
+ * may be asked about it then, so "not on file" is said only when it cannot be.
+ */
+function canBePaperOf(text: string, certificate: CertificateIdentity, owners: readonly string[]): boolean {
+  const ownerLists = owners.map(foldedTokens).filter((tokens) => tokens.length > 0);
+  return !recipientContradictsOwner(text, ownerLists) && namesAndIsNoList(text, certTokens(certificate.name));
 }
 
 function parseAttr(raw: string): Record<string, unknown> {
@@ -472,7 +486,11 @@ export function paperOf(db: DatabaseSync, factId: number): string | "held" | nul
   if (!node || node.invalidated_at !== null || node.kind !== "certification") return null;
 
   const cert = certIdentityFromRow(node);
-  const owners = ownerNames(db);
+  // A paper that came with a certificate joined into this one is the paper of this one, by what that one says of itself:
+  // what the join filled in here is taken out again while the paper is held.
+  const joined = db.prepare("SELECT name, valid_from, valid_to, attributes FROM career_nodes WHERE id = ? AND kind = 'certification'");
+  const identities = [cert, ...activeJoinedSources(db, factId).flatMap((id) => { const row = joined.get(id) as typeof node | undefined; return row ? [certIdentityFromRow(row)] : []; })];
+  const owners = ownerNames(db), unsure = !owners.length || !identities.some((one) => one.issuer);
   const aside = evidenceSetAside(db);
   const holds = sourceHolds(db);
   const evHolds = evidenceHolds(db, holds);
@@ -502,10 +520,9 @@ export function paperOf(db: DatabaseSync, factId: number): string | "held" | nul
     if (!doc || doc.hash.startsWith("linkedin:") || doc.hash.startsWith("commit:")) continue;
     if (RESUME_FILE_NAME.test(doc.name)) continue;
     if (documentBacksOtherCertificate(db, docId, factId, cert, aside)) continue;
-    if (!isPaperOf({ text: doc.text, readAsCertificate: false }, cert, owners)) continue;
-
     const link = `sosia:document/${docId}`;
     const isHeld = holds(link) !== null || evRows.every((r) => evHolds(r) !== null);
+    if (!identities.some((one) => isPaperOf({ text: doc.text, readAsCertificate: false }, one, owners) || (isHeld && unsure && canBePaperOf(doc.text, one, owners)))) continue;
     if (isHeld) {
       foundHeld = true;
       continue;

@@ -8,6 +8,7 @@ import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { readWrittenDate } from "./graph/dates.ts";
+import { OWN_TYPING, versionQuestions } from "./certificate-row.ts";
 import { careerNodeKey, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { listFacts, sourceNames, type FactRow } from "./owner.ts";
@@ -70,8 +71,17 @@ export interface OpenedHead {
   sources: number;
   /** For each thing the page can speak of: shown, held, or nothing on file (src/presence.ts). */
   presence: Presence;
-  /** Its own sources that are held. */
+  /** Its own sources that are held; of a certificate only whether any is (1 or 0). */
   heldSources: number;
+  /** Only of a certificate: what its row says of it (src/certificate-row.ts). */
+  certificate?: {
+    version: string | null;
+    issuer: string | null;
+    credentialId: string | null;
+    paper: Place | null;
+    seen: NonNullable<FactRow["certificateSeen"]>;
+    which?: NonNullable<FactRow["whichVersion"]>;
+  };
   /** A technology's years of use. */
   useSpans?: NonNullable<FactRow["useSpans"]>;
   usedAt?: NonNullable<FactRow["usedAt"]>;
@@ -361,6 +371,8 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   /** The fact's own row, and for an employer or a role what the page itself lists and what it keeps back. */
   const headOfRoot = (groups: readonly OpenedGroup[] = [], heldLines: readonly CareerNodeKind[] = []): OpenedHead => {
     const row = listFacts(db, { one: root.id }).items[0];
+    // A certificate's dates are those of its row: one that only a held paper says is in neither.
+    if (row?.certificateSeen) Object.assign(factBase, { from: row.from, to: row.to });
     const presence = row?.presence ?? (Object.fromEntries(RELATIONS.map((r) => [r, "not_shown"])) as Presence);
     const listed = (relation: Relation, ...kinds: GroupKind[]) => {
       if (groups.some((g) => g.lines.some((l) => kinds.includes(g.kind) || l.under?.some((u) => kinds.includes(u.kind))))) presence[relation] = "there";
@@ -379,6 +391,18 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       sources: row?.sources ?? 0,
       presence,
       heldSources: row?.held ?? 0,
+      ...(row?.certificateSeen
+        ? {
+            certificate: {
+              version: row.version ?? null,
+              issuer: row.issuer ?? null,
+              credentialId: row.certificate?.credentialId ?? null,
+              paper: row.paper ?? null,
+              seen: row.certificateSeen,
+              ...(row.whichVersion ? { which: row.whichVersion } : {}),
+            },
+          }
+        : {}),
       ...(row?.useSpans ? { useSpans: row.useSpans } : {}),
       ...(row?.usedAt ? { usedAt: row.usedAt } : {}),
       ...(row?.clientOf ? { clientOf: row.clientOf } : {}),
@@ -389,8 +413,12 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   if (root.kind !== "employer" && root.kind !== "role") {
     const evMap = loadFreeEvidence([`node:${root.id}`]);
     for (const ev of evMap.get(`node:${root.id}`) ?? []) {
+      // What the owner typed of a certificate is no paper to list: the page says it is their own word.
+      if (root.kind === "certification" && OWN_TYPING.test(ev.source)) continue;
       registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
     }
+    const question = root.kind === "certification" ? versionQuestions(db, [root.id], { holds, evHolds, aside, nameOf, sourceKey, states, shows }).get(root.id) : undefined;
+    if (question) factBase.conflict = question;
     return { fact: factBase, groups: [], numbered: toNumbered(), held: 0, head: headOfRoot() };
   }
 
