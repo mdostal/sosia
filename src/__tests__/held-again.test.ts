@@ -646,6 +646,9 @@ describe("what a forgotten paper gave through a join does not come back from an 
     expect(row(own)).toMatchObject({ summary: null, valid_from: "2019-04", valid_to: null });
   });
 
+  /** The number of the last answer. */
+  const kept = (): string => read(home, (db) => String((db.prepare("SELECT question FROM question_answers ORDER BY rowid DESC LIMIT 1").get() as { question: string }).question));
+
   it("nor of a date picked on a card", () => {
     const { secret, own } = begin(), third = paper("third.txt", "Long Shelf, from 2020");
     suggest(home, { source: third.link, change: { do: "fact", kind: "project", name: "Long Shelf", from: "2020-01" } as Change, passage: "Long Shelf" }, later);
@@ -653,7 +656,9 @@ describe("what a forgotten paper gave through a join does not come back from an 
     const answer = answerQuestion(home, { print: question.print, question: question.question, choice }, later);
     forget(home, secret.doc);
     expect(row(own)).toMatchObject({ valid_from: "2020-01" });
-    takeBackAnswer(home, answer.print, question.question, later);
+    // The question was a print of the forgotten year with the other one, so the answer has another number now.
+    expect(kept()).not.toBe(question.question);
+    takeBackAnswer(home, answer.print, kept(), later);
     expect(JSON.stringify(row(own))).not.toMatch(SECRET);
     expect(read(home, (db) => JSON.stringify(db.prepare("SELECT * FROM question_answers").all()))).not.toMatch(SECRET);
   });
@@ -685,7 +690,7 @@ describe("what a forgotten paper gave through a join does not come back from an 
     const second = pick("second", ["2022-05"], "2022");
     forget(home, secret.doc);
     expect(row(own)).toMatchObject({ valid_from: "2022-05" });
-    takeBackAnswer(home, second.print, second.question, later);
+    takeBackAnswer(home, second.print, kept(), later);
     expect(row(own)).toMatchObject({ valid_from: "2019-04" });
   });
 

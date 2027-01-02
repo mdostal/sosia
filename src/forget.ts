@@ -17,11 +17,12 @@ import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup
 import { clearDistinctSourcesCache } from "./distinct-sources.ts";
 import { dropSkillMarks } from "./neighbours.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
-import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
+import { apply, fileHash, goneLinks, isGone, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, LESSONS_FILE, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
 import { letGoOfMarks } from "./hardly-shown.ts";
+import { forgetTyped, type SaidToo, settleMarks, saidToo } from "./kept-prints.ts";
 import { marksThatWait } from "./own-marks.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
@@ -119,15 +120,17 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
 /** What a scrub of one twin-shaped file takes out. */
 
 /** Scrubs one twin-shaped file on disk. The links it took out, or null when it held nothing of the source. */
-function scrubTwinFile(file: string, prints: ReadonlySet<string>, preplanned?: Plan): { links: string[]; plan: Plan } | null {
+function scrubTwinFile(file: string, prints: ReadonlySet<string>, { preplanned, said }: { preplanned?: Plan | undefined; said?: SaidToo | undefined } = {}): { links: string[]; plan: Plan } | null {
   const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
   try {
     db.exec("PRAGMA secure_delete = ON");
     const p = preplanned ?? plan(db, prints);
-    if (!p.links.length) return null;
+    if (!p.links.length && !said) return null;
     db.exec("BEGIN IMMEDIATE");
-    apply(db, p);
+    if (p.links.length) apply(db, p);
+    const typed = said !== undefined && forgetTyped(db, said);
     db.exec("COMMIT");
+    if (!p.links.length && !typed) return null;
     clearDistinctSourcesCache(db);
     db.exec("VACUUM");
     return { links: goneLinks(p), plan: p };
@@ -268,6 +271,10 @@ interface Work {
   links: string[];
   /** Links of things that go and may come back from a paper that stays, or as the owner types them: the owner's marks on them wait for that. */
   wait?: ReadonlySet<string>;
+  /** The facts that stay and lost some of what said them. */
+  weaker?: string[];
+  /** What the forgotten papers said, for a snapshot or backup from before they came: the owner may have typed the same by then. */
+  said?: SaidToo;
   chats: string[];
   /** Interviews whose answers leave the training set. */
   interviews: string[];
@@ -280,11 +287,12 @@ const marksThatGo = (work: Work): string[] => work.links.filter((link) => !work.
 /** Applies the same work to every file inside one backup. True when the backup held any of it. */
 function scrubBackup(home: string, file: string, work: Work, at: string): boolean {
   const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
-  let changed = false;
+  let changed = false, twin: string | undefined;
   try {
     if (pragma(db, "application_id") !== BACKUP_APPLICATION_ID) return false;
     db.exec("PRAGMA secure_delete = ON");
-    const rows = db.prepare("SELECT path, data FROM files WHERE kind = 'file'").all() as Array<{ path: string; data: Uint8Array }>;
+    // The twin first: the choices are kept with prints of its words, and are settled by what is left of them.
+    const rows = db.prepare("SELECT path, data FROM files WHERE kind = 'file' ORDER BY path <> 'twin.db'").all() as Array<{ path: string; data: Uint8Array }>;
     db.exec("BEGIN IMMEDIATE");
     for (const row of rows) {
       if (work.files.includes(row.path)) {
@@ -297,7 +305,9 @@ function scrubBackup(home: string, file: string, work: Work, at: string): boolea
       const tmp = path.join(home, `.forget-${process.pid}-${randomBytes(4).toString("hex")}.tmp`);
       try {
         fs.writeFileSync(tmp, data, { mode: 0o600 });
-        if (!scrubCopy(tmp, path.basename(row.path), work, at)) continue;
+        const scrubbed = scrubCopy(tmp, path.basename(row.path), work, at, twin);
+        if (row.path === "twin.db") fs.copyFileSync(tmp, (twin = `${tmp}-twin`));
+        if (!scrubbed) continue;
         const clean = fs.readFileSync(tmp);
         db.prepare("UPDATE files SET data = ?, size = ?, sha256 = ? WHERE path = ?").run(clean, clean.length, sha256(clean), row.path);
         changed = true;
@@ -310,13 +320,14 @@ function scrubBackup(home: string, file: string, work: Work, at: string): boolea
     if (changed) db.exec("VACUUM");
     return changed;
   } finally {
+    if (twin) fs.rmSync(twin, { force: true });
     if (db.isTransaction) db.exec("ROLLBACK");
     db.close();
   }
 }
 
-/** One store copied out of a backup: scrubbed the way its live file is. */
-function scrubCopy(file: string, name: string, work: Work, at: string): boolean {
+/** One store copied out of a backup: scrubbed the way its live file is. `twin`: the twin of that backup, scrubbed already. */
+function scrubCopy(file: string, name: string, work: Work, at: string, twin?: string): boolean {
   const id = (() => {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
@@ -325,14 +336,19 @@ function scrubCopy(file: string, name: string, work: Work, at: string): boolean 
       db.close();
     }
   })();
-  if (id === TWIN_APPLICATION_ID) return scrubTwinFile(file, work.prints) !== null;
+  if (id === TWIN_APPLICATION_ID) return scrubTwinFile(file, work.prints, { said: work.said }) !== null;
   if (id === WRITING_APPLICATION_ID) return dropWritingIn(file, work.writingPrints, work.chats, work.interviews, true, at) > 0;
   if (name === "chats.db") return dropChats(file, work.links).length > 0;
   if (name === "choices.db") {
-    const db = new DatabaseSync(file);
+    const db = new DatabaseSync(file), beside = twin === undefined ? null : new DatabaseSync(twin, { readOnly: true });
     try {
-      return dropChoicesFor(db, marksThatGo(work)) > 0;
+      db.exec("PRAGMA secure_delete = ON");
+      const dropped = dropChoicesFor(db, marksThatGo(work)) > 0;
+      const settled = beside !== null && settleMarks(beside, db, new Set([...work.links, ...(work.weaker ?? [])]));
+      if (dropped || settled) db.exec("VACUUM");
+      return dropped || settled;
     } finally {
+      beside?.close();
       db.close();
     }
   }
@@ -418,7 +434,7 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
     }
     const writingPrints = p.documents.map((row) => documentPrint(row.text)).filter(Boolean);
     const interviews = source.interview ? [source.interview] : [];
-    const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, chats, interviews, writingPrints };
+    const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, said: saidToo(db, p, (source) => isGone(p, source)), weaker: p.weaker.map((node) => `sosia:fact/${node.id}`), chats, interviews, writingPrints };
     const mirror = getMeta(db, "mode") === "mirror";
     const states = statesFor(db);
     // A fact that stays but loses the yes goes out of a public copy as well.
@@ -532,7 +548,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
           check.close();
         }
         const waited = waiting();
-        scrubTwinFile(twinFile, work.prints, livePlan);
+        scrubTwinFile(twinFile, work.prints, { preplanned: livePlan });
         work.wait = waiting();
         work.links.push(...[...waited].filter((link) => !work.wait!.has(link)));
         notifyReadingForgot(home);
@@ -544,14 +560,16 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       if (fs.existsSync(choicesPath(home))) {
         const choices = openChoices(home);
         try {
+          choices.exec("PRAGMA secure_delete = ON");
           dropChoicesFor(choices, marksThatGo(work));
-          choices.exec("PRAGMA secure_delete = ON; VACUUM");
+          const twin = new DatabaseSync(twinDbPath(home), { readOnly: true });
+          try { settleMarks(twin, choices); } finally { twin.close(); }
         } finally {
           choices.close();
         }
       }
       dropSkillMarks(home);
-      for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints);
+      for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints, { said: work.said });
       const backups = backupsIn(home);
       for (let i = 0; i < backups.length; i += 1) {
         const file = backups[i]!;
@@ -563,6 +581,10 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         }
       }
       const copies = shrinkCopy(home, { now: at });
+      if (fs.existsSync(choicesPath(home))) {
+        const choices = openChoices(home);
+        try { choices.exec("PRAGMA secure_delete = ON; VACUUM"); } finally { choices.close(); }
+      }
       if (copies.length) goes.publicCopies = copies;
       // The old file is gone already: when this cannot write, nothing stale is left, and the command makes it again.
       if (lessons) try { writeLessons(home); } catch { /* as above */ }

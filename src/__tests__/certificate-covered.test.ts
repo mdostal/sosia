@@ -126,7 +126,11 @@ describe("a held paper is never said to be not on file", () => {
     ["nor is a list of several", ["Marlo Quill"], "Marlo Quill\nCertificates: Wheel throwing, Glazing", "secret.txt", "none"],
     ["nor is a page that only names it", ["Marlo Quill"], "Notes of Marlo Quill\nIn spring I passed Wheel throwing at last, and the glazing room was cold.", "secret.txt", "none"],
     ["also when it calls it a certificate", ["Marlo Quill"], "Marlo Quill wrote that the certificate for Wheel throwing hangs in the hall beside the door.", "secret.txt", "none"],
-    ["nor is one without the owner's name, when that is known", ["Marlo Quill"], "Ember Hall Certificate\nWheel throwing", "secret.txt", "none"],
+    ["one that has no name on it may be theirs", ["Marlo Quill"], "Ember Hall Certificate\nWheel throwing", "secret.txt", "not_shown"],
+    ["and one with a middle initial", ["Marlo Quill"], "Certificate of Completion\nMarlo J. Quill\nWheel throwing", "secret.txt", "not_shown"],
+    ["also when it is made out to them that way", ["Marlo Quill"], "This is to certify that\nMarlo J. Quill\nhas completed\nWheel throwing", "secret.txt", "not_shown"],
+    ["and one that puts the family name first", ["Marlo Quill"], "Awarded to Quill, Marlo\nWheel throwing", "secret.txt", "not_shown"],
+    ["or has only the first letter", ["Marlo Quill"], "Awarded to M. Quill\nWheel throwing", "secret.txt", "not_shown"],
     ["but a card with the two names on lines of their own can be one", ["Marlo Quill"], "Ember Hall\nWheel throwing\nMarlo Quill", "secret.txt", "not_shown"],
     ["nor one made out to somebody else", ["Marlo Quill"], "Awarded to Juno Pell\nWheel throwing", "secret.txt", "none"],
   ])("%s", (_what, owner, text, file, paperSeen) => {

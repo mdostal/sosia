@@ -10,8 +10,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { attachChoices, dropChoicesFor, pieceSeen, pieceSide, setPieceSeen, setPieceSide, type Seen } from "./choices.ts";
 import { seenOf } from "./for-others.ts";
 import { type GonePiece, goneYeses, idsIn, keepGoneYes, paperIn, type PieceAt, piecePrint, piecesIn } from "./gone-pieces.ts";
-import { careerNodeKey } from "./graph/index.ts";
 import { lifeOf, LIFE_MARKS, type LifeMark } from "./graph/life.ts";
+import { typedPrint } from "./kept-prints.ts";
 import { type Change, type SuggestionRow } from "./record.ts";
 import { factPrint, infoOf } from "./sides.ts";
 import { fromGigradar } from "./state.ts";
@@ -124,8 +124,6 @@ const saidOf = (db: DatabaseSync, fact: number): Array<{ id: number; change: Cha
   (db.prepare(`SELECT s.id, s.what FROM suggestions s WHERE s.id IN (SELECT value FROM json_each(?)${hasLines(db) ? " UNION SELECT l.suggestion_id FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id WHERE a.target = ?" : ""}) ORDER BY s.id`)
     .all(JSON.stringify(goneYeses(db).filter((yes) => yes.fact === fact).map((yes) => yes.suggestion)), ...(hasLines(db) ? [`node:${fact}`] : [])) as Array<{ id: number; what: string }>)
     .map(({ id, what }) => ({ id: Number(id), change: JSON.parse(what) as Change }));
-/** The name of a thing the owner typed, as a print: with its employer, since two jobs can have one title. */
-const typedPrint = (change: Change): string => factPrint(change.kind, careerNodeKey(change.kind, change.name), "employer" in change && change.employer ? careerNodeKey("employer", change.employer) : null);
 
 /** Whether a job or project of this line is at this employer, by the same spelling. */
 const namesEmployer = (db: DatabaseSync, line: number, name: string): boolean =>
