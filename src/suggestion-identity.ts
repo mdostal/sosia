@@ -9,7 +9,7 @@ import { datesOf, readWrittenDate } from './graph/dates.ts';
 import { certificateKey, certificateNameKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
 import { sameTie, tieKey, type Tie } from './ties.ts';
-import { edgesShown } from './state.ts';
+import { edgesShown, statesFor } from './state.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
     kind: Change['kind'];
@@ -160,6 +160,8 @@ export interface FactIdentities {
     joinedTo?: Map<number, number>;
     /** `${kind}:${dropKey}` -> Set of `keep_id`s matched via an active join (never renamed on unedited accept). */
     joinedAliasOf?: Map<string, Set<number>>;
+    /** Whether a certificate node is denied or held (lazily computed when multiple certificates match). */
+    certHidden?: (id: number) => boolean;
 }
 function parseAttr(raw: string): Record<string, unknown> {
     try {
@@ -231,7 +233,13 @@ export function factIdentities(db: DatabaseSync, shows = edgesShown(db, 'owner')
         list.push(`node:${row.to_id}`);
         employers.set(row.from_id, list);
     }
-    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), gluedByKey: new Map(), employerKeys, joinedDrops, joinedTo, joinedAliasOf };
+    let certStates: ReturnType<typeof statesFor> | undefined;
+    const certHidden = (id: number): boolean => {
+        certStates ??= statesFor(db);
+        const st = certStates({ nodeId: id }).state;
+        return st === 'denied' || st === 'held';
+    };
+    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), gluedByKey: new Map(), employerKeys, joinedDrops, joinedTo, joinedAliasOf, certHidden };
     for (const row of rows) {
         const attr = parseAttr(row.attributes);
         const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: typeof attr.suggestionEmployer === 'string' ? attr.suggestionEmployer : undefined, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
@@ -332,7 +340,15 @@ export function factMatches(change: Change, facts: FactIdentities, opts: { withd
     return { sure: rowsOf(maybe.filter(e => !saysStart(change) || sameStart(e.identity.start, wanted.start))), maybe: rowsOf(maybe) };
 }
 /** The one fact on file this is about, when that is certain. */
-export function matchingFact(change: Change, facts: FactIdentities): FactRow | undefined { const { sure } = factMatches(change, facts); return sure.length === 1 ? sure[0] : undefined; }
+export function matchingFact(change: Change, facts: FactIdentities): FactRow | undefined {
+    const { sure } = factMatches(change, facts);
+    if (sure.length === 1) return sure[0];
+    if (change.kind === 'certification' && sure.length > 1 && facts.certHidden) {
+        const live = sure.filter(row => !facts.certHidden!(row.id));
+        if (live.length === 1) return live[0];
+    }
+    return undefined;
+}
 /** The facts the owner has to choose from; empty when it is clear which one it is, or that it is a new one. */
 export function factChoices(change: Change, facts: FactIdentities): FactRow[] {
     if (change.kind === 'certification')

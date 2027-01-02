@@ -97,7 +97,6 @@ export async function certificateRoute(
       check: (db) => {
         if (another) return "new";
         const states = statesFor(db);
-        let heldMatch = false;
         const rows = db
           .prepare(
             "SELECT id, name, attributes, valid_from, valid_to FROM career_nodes WHERE kind = 'certification' AND invalidated_at IS NULL ORDER BY id",
@@ -112,14 +111,10 @@ export async function certificateRoute(
         for (const row of rows) {
           if (!sameCertificate(certificateIdentity(row), incoming)) continue;
           const st = states({ nodeId: Number(row.id) }).state;
-          if (st === "denied") continue;
-          if (st === "held") {
-            heldMatch = true;
-            continue;
-          }
+          if (st === "denied" || st === "held") continue;
           throw new CertificateExistsError(`sosia:fact/${Number(row.id)}`);
         }
-        return heldMatch ? "new" : undefined;
+        return "new";
       },
     });
     return json(res, 200, { link: saved.link });

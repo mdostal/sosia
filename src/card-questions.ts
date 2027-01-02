@@ -7,7 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { CareerLine, Place } from "./career-cards.ts";
 import { careerCards } from "./career-cards.ts";
-import { certificateKey, certificateNameKey } from "./certificates.ts";
+import { certificateKey, certificateNameKey, sameCertificate } from "./certificates.ts";
 import { datesDisagree, sharedDate, titleRelation, type TitleClaim } from "./conflicts.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
@@ -29,7 +29,7 @@ import {
   write,
 } from "./record.ts";
 import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
-import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
+import { certificateIdentity, employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
 import type { Tie } from "./ties.ts";
 
@@ -1899,6 +1899,33 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         for (const evId of undo.setAsideIds) dropAside.run(evId);
       }
       if (undo.invalidatedFactId !== undefined) {
+        const restoring = db
+          .prepare("SELECT id, kind, name, attributes, valid_from, valid_to FROM career_nodes WHERE id = ?")
+          .get(undo.invalidatedFactId) as
+          | { id: number; kind: string; name: string; attributes: string; valid_from: string | null; valid_to: string | null }
+          | undefined;
+        if (restoring?.kind === "certification") {
+          const wanted = certificateIdentity(restoring);
+          const nodeStates = statesFor(db);
+          const others = db
+            .prepare(
+              "SELECT id, name, attributes, valid_from, valid_to FROM career_nodes WHERE kind = 'certification' AND invalidated_at IS NULL AND id <> ?",
+            )
+            .all(restoring.id) as Array<{
+            id: number;
+            name: string;
+            attributes: string;
+            valid_from: string | null;
+            valid_to: string | null;
+          }>;
+          for (const other of others) {
+            const st = nodeStates({ nodeId: Number(other.id) }).state;
+            if (st === "denied" || st === "held") continue;
+            if (sameCertificate(certificateIdentity(other), wanted)) {
+              throw new CardQuestionError("decided", "A later change rests on this line; take that one back first.");
+            }
+          }
+        }
         db.prepare("UPDATE career_nodes SET invalidated_at = NULL, updated_at = ? WHERE id = ?").run(
           undo.prevUpdatedAt ?? now,
           undo.invalidatedFactId,

@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
+import { answerQuestion, CardQuestionError, conflictsOf, takeBackAnswer } from "../card-questions.ts";
+import { answerCard, careerCards } from "../career-cards.ts";
 import { certificateKey, nameWithVersion, paperOf } from "../certificates.ts";
 import { openChoices } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
@@ -21,7 +23,7 @@ import { openTwin, setMeta, twinDbPath } from "../home.ts";
 import { forModel } from "../model/for-model.ts";
 import { listFacts, openSource } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
-import { accept, addText, addTranscript, holdRecording, listSuggestions, refuse, sayNoToFact, suggest, takeBack, write } from "../record.ts";
+import { accept, addText, addTranscript, DecisionError, holdRecording, listSuggestions, refuse, sayNoToFact, suggest, takeBack, write } from "../record.ts";
 import { statesFor } from "../state.ts";
 import { find, open, proveNode, resumeFacts } from "../twin.ts";
 
@@ -69,9 +71,9 @@ interface Reply {
   json: any;
 }
 
-async function started(opts: { mode?: "own" | "mirror"; noTwin?: boolean } = {}) {
+async function started(opts: { mode?: "own" | "mirror"; noTwin?: boolean; name?: string } = {}) {
   const mode = opts.mode ?? "own";
-  const home = path.join(dir, opts.noTwin ? "empty-twin" : `twin-${mode}`);
+  const home = path.join(dir, opts.name ?? (opts.noTwin ? "empty-twin" : `twin-${mode}`));
   fs.mkdirSync(home, { recursive: true });
   if (!opts.noTwin) {
     makeDemo({ home, mode });
@@ -656,7 +658,7 @@ describe("POST /api/certificate", () => {
           expect(othersJson).not.toContain("Old summary note");
 
           const resumeFact = resumeFacts(db, "Reef Navigation").facts.find((f) => f.link === link);
-          expect(resumeFact).toMatchObject({ issuer: null, validFrom: null, validTo: null });
+          expect(resumeFact).toBeUndefined();
           expect(paperOf(db, id)).toBeNull();
         });
       } finally {
@@ -664,21 +666,26 @@ describe("POST /api/certificate", () => {
       }
     };
 
-    // First typed entry after denial: name-only must clear all stale details at every door.
+    // First typed entry after denial: always a fresh fact of its own; denied row stays denied and untouched.
     const first = await app.here("POST", "/api/certificate", { key: app.key, body: { name: "Reef Pilot" } });
     expect(first.status).toBe(200);
+    expect(first.json.link).not.toBe(`sosia:fact/${deniedId}`);
     assertCleanNameOnly(first.json.link);
 
-    // Refusal history is still kept (set aside, not erased).
+    // Denied row stays denied with its original details untouched.
     const firstSugId = read(app.home, (db) => {
-      const ev = listCareerEvidence({ nodeId: deniedId }, { db });
-      expect(ev.some((e) => e.stance === "denies")).toBe(true);
+      expect(statesFor(db)({ nodeId: deniedId }).state).toBe("denied");
+      const deniedNode = getCareerNode(deniedId, { db })!;
+      expect(deniedNode.attributes.issuer).toBe(GIVER);
+      expect(deniedNode.attributes.credentialId).toBe("RP-9");
+      expect(deniedNode.validFrom).toBe("2020");
       return (db.prepare("SELECT id FROM suggestions WHERE from_source LIKE 'sosia:owner/%' ORDER BY id DESC LIMIT 1").get() as { id: number }).id;
     });
 
-    // Take back: restores the original denied row and its refusal state.
+    // Take back removes just the typed row and leaves the refused one refused.
     takeBack(app.home, firstSugId);
     read(app.home, (db) => {
+      expect(getCareerNode(factIdOf(first.json.link), { db })).toBeNull();
       expect(statesFor(db)({ nodeId: deniedId }).state).toBe("denied");
       const restored = getCareerNode(deniedId, { db })!;
       expect(restored.attributes.issuer).toBe(GIVER);
@@ -686,9 +693,10 @@ describe("POST /api/certificate", () => {
       expect(restored.validFrom).toBe("2020");
     });
 
-    // Typed a third time (after takeBack): still clean at every door, and a later paper still joins via sameCertificate.
+    // Typed a third time (after takeBack): still clean at every door, and a later paper joins the live typed cert, not the refused one.
     const third = await app.here("POST", "/api/certificate", { key: app.key, body: { name: "Reef Pilot" } });
     expect(third.status).toBe(200);
+    expect(third.json.link).not.toBe(`sosia:fact/${deniedId}`);
     assertCleanNameOnly(third.json.link);
 
     const paper = addText(
@@ -709,8 +717,9 @@ describe("POST /api/certificate", () => {
     ).toBe("added");
     const waiting = read(app.home, (db) => listSuggestions(db, "waiting"));
     expect(accept(app.home, [waiting[0]!.id], { now: NOW })[0]!.link).toBe(third.json.link);
+    expect(read(app.home, (db) => statesFor(db)({ nodeId: deniedId }).state)).toBe("denied");
 
-    // Withdrawn certificate with giver/number: name-only entry inherits nothing and survives takeBack + re-entry.
+    // Withdrawn certificate with giver/number: name-only entry is a fresh fact, inherits nothing, and survives takeBack + re-entry.
     const withdrawnId = write(app.home, (db) =>
       upsertCareerNode(
         {
@@ -728,6 +737,7 @@ describe("POST /api/certificate", () => {
 
     const wFirst = await app.here("POST", "/api/certificate", { key: app.key, body: { name: "Storm Lantern" } });
     expect(wFirst.status).toBe(200);
+    expect(wFirst.json.link).not.toBe(`sosia:fact/${withdrawnId}`);
     expect(read(app.home, (db) => openSource(db, wFirst.json.link))).toMatchObject({
       fact: { certificate: { issuer: null, credentialId: null }, node: { validFrom: null, validTo: null } },
     });
@@ -735,9 +745,11 @@ describe("POST /api/certificate", () => {
       (db.prepare("SELECT id FROM suggestions WHERE from_source LIKE 'sosia:owner/%' ORDER BY id DESC LIMIT 1").get() as { id: number }).id,
     );
     takeBack(app.home, wSugId);
+    expect(read(app.home, (db) => getCareerNode(factIdOf(wFirst.json.link), { db }))).toBeNull();
     expect(read(app.home, (db) => getCareerNode(withdrawnId, { db })?.invalidatedAt)).not.toBeNull();
     const wThird = await app.here("POST", "/api/certificate", { key: app.key, body: { name: "Storm Lantern" } });
     expect(wThird.status).toBe(200);
+    expect(wThird.json.link).not.toBe(`sosia:fact/${withdrawnId}`);
     read(app.home, (db) => {
       const node = getCareerNode(factIdOf(wThird.json.link), { db })!;
       expect(node.attributes.issuer).toBeUndefined();
@@ -1001,5 +1013,502 @@ describe("POST /api/certificate", () => {
       expect(res.json).toEqual({ error: { code: "bad_request", message: "That is not a certificate." } });
     }
     expect(hashDb(app.home)).toBe(before);
+  });
+
+  it("keeps a confirmed certificate's issuer and number on an edited accept that omits them (review 2 blocker 1)", async () => {
+    const app = await started();
+    const certId = write(app.home, (db) =>
+      upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Kiln Safety",
+          identityKey: certificateKey({ name: "Kiln Safety", issuer: GIVER, credentialId: "KS-42", from: "2020", to: "2023" }),
+          validFrom: "2020",
+          validTo: "2023",
+          attributes: { issuer: GIVER, credentialId: "KS-42" },
+          confirmationState: "owner_confirmed",
+        },
+        { db, now: NOW },
+      ).id,
+    );
+    const doc = addText(app.home, { name: "renewal.txt", text: "Kiln Safety certificate 2020-2023." }, { now: NOW });
+    suggest(
+      app.home,
+      {
+        source: `${doc.link}#line=1`,
+        change: { do: "fact", kind: "certification", name: "Kiln Safety", from: "2020", to: "2023" },
+        passage: "Kiln Safety certificate 2020-2023.",
+      },
+      { now: NOW },
+    );
+    const sugId = read(app.home, (db) => listSuggestions(db, "waiting")[0]!.id);
+    accept(
+      app.home,
+      [sugId],
+      {
+        change: { do: "fact", kind: "certification", name: "Kiln Safety", from: "2020", to: "2024", summary: "Renewed" },
+        now: NOW,
+      },
+    );
+    read(app.home, (db) => {
+      const node = getCareerNode(certId, { db })!;
+      expect(node.attributes.issuer).toBe(GIVER);
+      expect(node.attributes.credentialId).toBe("KS-42");
+      expect(node.validTo).toBe("2024");
+      expect(node.summary).toBe("Renewed");
+    });
+  });
+
+  it("still refuses editing a certificate onto a key held by a withdrawn certificate when a live copy exists under :2 (review 2 blocker 2)", async () => {
+    const app = await started();
+    const withdrawnId = write(app.home, (db) =>
+      upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Foghorn Drill",
+          identityKey: certificateKey({ name: "Foghorn Drill", issuer: GIVER }),
+          attributes: { issuer: GIVER, credentialId: null },
+          confirmationState: "proposed",
+        },
+        { db, now: NOW },
+      ).id,
+    );
+    sayNoToFact(app.home, withdrawnId, { now: NOW });
+
+    const live = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Foghorn Drill", issuer: GIVER },
+    });
+    expect(live.status).toBe(200);
+
+    const otherBoard = "Other Harbour Board";
+    write(app.home, (db) =>
+      upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Foghorn Drill",
+          identityKey: certificateKey({ name: "Foghorn Drill", issuer: otherBoard }),
+          attributes: { issuer: otherBoard, credentialId: null },
+          confirmationState: "proposed",
+        },
+        { db, now: NOW },
+      ),
+    );
+    const doc = addText(app.home, { name: "other-board.txt", text: `Foghorn Drill from ${otherBoard}.` }, { now: NOW });
+    suggest(
+      app.home,
+      {
+        source: `${doc.link}#line=1`,
+        change: { do: "fact", kind: "certification", name: "Foghorn Drill", issuer: otherBoard },
+        passage: `Foghorn Drill from ${otherBoard}.`,
+      },
+      { now: NOW },
+    );
+    const sugId = read(app.home, (db) => listSuggestions(db, "waiting")[0]!.id);
+    expect(() =>
+      accept(app.home, [sugId], {
+        change: { do: "fact", kind: "certification", name: "Foghorn Drill", issuer: GIVER },
+        now: NOW,
+      }),
+    ).toThrow(DecisionError);
+
+    read(app.home, (db) => {
+      const liveGiver = listCareerNodes({ kind: "certification" }, { db }).filter(
+        (n) => !n.invalidatedAt && n.name === "Foghorn Drill" && n.attributes.issuer === GIVER,
+      );
+      expect(liveGiver).toHaveLength(1);
+    });
+  });
+
+  it("supports typing, another: true, and takeBack in any order alongside a denied certificate with no UNIQUE key error (review 2 blocker 3)", async () => {
+    const app = await started();
+    const deniedId = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Anchor Watch",
+          identityKey: certificateKey({ name: "Anchor Watch" }),
+          attributes: { issuer: null, credentialId: null },
+          confirmationState: "owner_confirmed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: node.id },
+        { sourceKind: "owner", source: "sosia:suggestion/903", passage: "The owner said not so.", stance: "denies" },
+        { db, now: NOW },
+      );
+      return node.id;
+    });
+
+    const first = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Anchor Watch", issuer: GIVER },
+    });
+    expect(first.status).toBe(200);
+    expect(first.json.link).not.toBe(`sosia:fact/${deniedId}`);
+
+    const second = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Anchor Watch", another: true },
+    });
+    expect(second.status).toBe(200);
+    expect(second.json.link).not.toBe(`sosia:fact/${deniedId}`);
+    expect(second.json.link).not.toBe(first.json.link);
+
+    const [sug1, sug2] = read(app.home, (db) =>
+      (db.prepare("SELECT id FROM suggestions WHERE from_source LIKE 'sosia:owner/%' ORDER BY id ASC").all() as Array<{ id: number }>).map(
+        (r) => r.id,
+      ),
+    );
+
+    // Taking back the first typed entry must not collide with the second or touch the denied row.
+    expect(() => takeBack(app.home, sug1!)).not.toThrow();
+    read(app.home, (db) => {
+      expect(getCareerNode(factIdOf(first.json.link), { db })).toBeNull();
+      expect(statesFor(db)({ nodeId: deniedId }).state).toBe("denied");
+      expect(getCareerNode(factIdOf(second.json.link), { db })).not.toBeNull();
+    });
+
+    expect(() => takeBack(app.home, sug2!)).not.toThrow();
+    read(app.home, (db) => {
+      expect(getCareerNode(factIdOf(second.json.link), { db })).toBeNull();
+      expect(statesFor(db)({ nodeId: deniedId }).state).toBe("denied");
+    });
+
+    const third = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Anchor Watch", issuer: GIVER },
+    });
+    expect(third.status).toBe(200);
+    expect(third.json.link).not.toBe(`sosia:fact/${deniedId}`);
+  });
+
+  it("refuses takeBackAnswer of a source_no withdrawal when the owner has since typed the same certificate (review 2 blocker 4)", async () => {
+    const app = await started();
+    const doc1 = addText(app.home, { name: "claim.txt", text: `Storm Bell from ${GIVER}.` }, { now: NOW });
+    const doc2 = addText(app.home, { name: "correction.txt", text: "Never earned Storm Bell." }, { now: NOW });
+    const proposedId = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Storm Bell",
+          identityKey: certificateKey({ name: "Storm Bell", issuer: GIVER }),
+          attributes: { issuer: GIVER, credentialId: null },
+          confirmationState: "proposed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: node.id },
+        { sourceKind: "document", source: `${doc1.link}#line=1`, passage: `Storm Bell from ${GIVER}.` },
+        { db, now: NOW },
+      );
+      return node.id;
+    });
+    expect(
+      suggest(
+        app.home,
+        {
+          source: `${doc2.link}#line=1`,
+          change: { do: "evidence", kind: "certification", name: "Storm Bell", stance: "denies" },
+          passage: "Never earned Storm Bell.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+
+    const line = read(app.home, (db) =>
+      careerCards(db, { limit: 50 }).cards.flatMap((c) => c.lines).find((l) => l.kind === "certification" && l.name === "Storm Bell")!,
+    );
+    expect(line).toBeDefined();
+    const q = read(app.home, (db) => conflictsOf(db, line)).find((one) => one.kind === "source_no")!;
+    expect(q).toBeDefined();
+
+    const answered = answerQuestion(app.home, { print: line.key, question: q.question, choice: "goes" }, { now: NOW });
+    expect(read(app.home, (db) => getCareerNode(proposedId, { db })?.invalidatedAt)).not.toBeNull();
+
+    const typed = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Storm Bell", issuer: GIVER },
+    });
+    expect(typed.status).toBe(200);
+    const typedId = factIdOf(typed.json.link);
+    const typedSugId = read(app.home, (db) =>
+      (db.prepare("SELECT id FROM suggestions WHERE from_source LIKE 'sosia:owner/%' ORDER BY id DESC LIMIT 1").get() as { id: number }).id,
+    );
+
+    const beforeUndo = hashDb(app.home);
+    let caught: unknown;
+    try {
+      takeBackAnswer(app.home, answered.print, q.question, { now: NOW });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CardQuestionError);
+    expect((caught as CardQuestionError).code).toBe("decided");
+    expect((caught as CardQuestionError).message).toBe("A later change rests on this line; take that one back first.");
+    expect(hashDb(app.home)).toBe(beforeUndo);
+    read(app.home, (db) => {
+      const live = listCareerNodes({ kind: "certification" }, { db }).filter((n) => !n.invalidatedAt && n.name === "Storm Bell");
+      expect(live.map((n) => n.id)).toEqual([typedId]);
+    });
+
+    // Taking back the typed certificate first lets the withdrawal undo succeed cleanly.
+    takeBack(app.home, typedSugId);
+    expect(() => takeBackAnswer(app.home, answered.print, q.question, { now: NOW })).not.toThrow();
+    expect(read(app.home, (db) => getCareerNode(proposedId, { db })?.invalidatedAt)).toBeNull();
+  });
+
+  it("behaves identically when typing a denied certificate with or without a held certificate beside it (review 2 blocker 5)", async () => {
+    const runCase = async (withHeld: boolean) => {
+      const app = await started({ name: withHeld ? "twin-with-held" : "twin-without-held" });
+      const deniedId = write(app.home, (db) => {
+        const node = upsertCareerNode(
+          {
+            kind: "certification",
+            name: "Beacon Safety 3",
+            identityKey: certificateKey({ name: "Beacon Safety 3" }),
+            attributes: { issuer: null, credentialId: null },
+            confirmationState: "owner_confirmed",
+          },
+          { db, now: NOW },
+        );
+        addCareerEvidence(
+          { nodeId: node.id },
+          { sourceKind: "owner", source: "sosia:suggestion/905", passage: "The owner said not so.", stance: "denies" },
+          { db, now: NOW },
+        );
+        return node.id;
+      });
+      if (withHeld) {
+        const secretDoc = addText(
+          app.home,
+          { name: "secret-beacon.txt", text: `Secret Board\nAwarded to ${OWNER}\nBeacon Safety 3` },
+          { now: NOW },
+        );
+        const heldId = write(app.home, (db) => {
+          const node = upsertCareerNode(
+            {
+              kind: "certification",
+              name: "Beacon Safety 3",
+              identityKey: certificateKey({ name: "Beacon Safety 3", issuer: "Secret Board" }),
+              attributes: { issuer: "Secret Board", credentialId: null },
+              confirmationState: "proposed",
+            },
+            { db, now: NOW },
+          );
+          addCareerEvidence(
+            { nodeId: node.id },
+            { sourceKind: "document", source: `${secretDoc.link}#line=3`, passage: "Beacon Safety 3" },
+            { db, now: NOW },
+          );
+          return node.id;
+        });
+        holdPaper(app.home, secretDoc.id);
+        expect(read(app.home, (db) => statesFor(db)({ nodeId: heldId }).state)).toBe("held");
+      }
+
+      const res = await app.here("POST", "/api/certificate", {
+        key: app.key,
+        body: { name: "Beacon Safety", version: "3" },
+      });
+      const reading = await app.here("GET", "/api/reading", { key: app.key });
+      const certReading = reading.json.kinds.find((k: { id: string }) => k.id === "certificates");
+      const snapshot = read(app.home, (db) => {
+        const st = statesFor(db);
+        return {
+          status: res.status,
+          keys: Object.keys(res.json),
+          reusedDenied: res.json.link === `sosia:fact/${deniedId}`,
+          deniedState: st({ nodeId: deniedId }).state,
+          readingMissing: certReading.missingPapers.filter((m: { name: string }) => m.name === "Beacon Safety 3"),
+          searchCount: find(db, "Beacon Safety 3").length,
+          visibleFacts: listFacts(db, { kind: "certification" })
+            .items.filter((f) => f.name === "Beacon Safety 3" && st({ nodeId: factIdOf(f.link) }).state !== "held")
+            .map((f) => ({ name: f.name, state: st({ nodeId: factIdOf(f.link) }).state, answer: f.answer, confirmed: f.confirmed, certificate: f.certificate })),
+        };
+      });
+      await closeServer();
+      return snapshot;
+    };
+
+    const withoutHeld = await runCase(false);
+    const withHeld = await runCase(true);
+    expect(withoutHeld.status).toBe(200);
+    expect(withoutHeld.reusedDenied).toBe(false);
+    expect(withoutHeld.deniedState).toBe("denied");
+    expect(withHeld).toEqual(withoutHeld);
+  });
+
+  it("joins a later paper onto the live typed certificate rather than a denied or held copy across both accept and careerCards", async () => {
+    const app = await started();
+
+    // 1. Denied cert + typed live cert -> later paper accepted via accept() joins the live typed cert.
+    const deniedId = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Harbour Bell",
+          identityKey: certificateKey({ name: "Harbour Bell", issuer: GIVER }),
+          attributes: { issuer: GIVER, credentialId: null },
+          confirmationState: "owner_confirmed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: node.id },
+        { sourceKind: "owner", source: "sosia:suggestion/906", passage: "The owner said not so.", stance: "denies" },
+        { db, now: NOW },
+      );
+      return node.id;
+    });
+    const typed1 = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Harbour Bell", issuer: GIVER },
+    });
+    expect(typed1.status).toBe(200);
+    const typed1Id = factIdOf(typed1.json.link);
+    expect(typed1Id).not.toBe(deniedId);
+
+    const paper1 = addText(
+      app.home,
+      { name: "harbour-bell.txt", text: `${GIVER}\nCertificate of Completion\nAwarded to ${OWNER}\nHarbour Bell\nIssued 2024` },
+      { now: NOW },
+    );
+    expect(
+      suggest(
+        app.home,
+        {
+          source: `${paper1.link}#line=4`,
+          change: { do: "fact", kind: "certification", name: "Harbour Bell", issuer: GIVER, from: "2024" },
+          passage: "Harbour Bell",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+    const sug1 = read(app.home, (db) => listSuggestions(db, "waiting").find((s) => s.change.do === "fact" && s.change.name === "Harbour Bell")!);
+    expect(accept(app.home, [sug1.id], { now: NOW })[0]!.link).toBe(typed1.json.link);
+    read(app.home, (db) => {
+      expect(paperOf(db, typed1Id)).toBe(paper1.link);
+      expect(paperOf(db, deniedId)).toBeNull();
+      expect(statesFor(db)({ nodeId: deniedId }).state).toBe("denied");
+      const all = listCareerNodes({ kind: "certification" }, { db }).filter((n) => n.name === "Harbour Bell" && !n.invalidatedAt);
+      expect(all.map((n) => n.id).sort((a, b) => a - b)).toEqual([deniedId, typed1Id].sort((a, b) => a - b));
+    });
+
+    // 2. Denied cert + typed live cert -> later paper accepted via careerCards / answerCard joins the live typed cert.
+    const deniedCardId = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Tide Gauge",
+          identityKey: certificateKey({ name: "Tide Gauge", issuer: GIVER }),
+          attributes: { issuer: GIVER, credentialId: null },
+          confirmationState: "owner_confirmed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: node.id },
+        { sourceKind: "owner", source: "sosia:suggestion/907", passage: "The owner said not so.", stance: "denies" },
+        { db, now: NOW },
+      );
+      return node.id;
+    });
+    const typed2 = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Tide Gauge", issuer: GIVER },
+    });
+    expect(typed2.status).toBe(200);
+    const typed2Id = factIdOf(typed2.json.link);
+
+    const paper2 = addText(
+      app.home,
+      { name: "tide-gauge.txt", text: `${GIVER}\nCertificate of Completion\nAwarded to ${OWNER}\nTide Gauge\nIssued 2025` },
+      { now: NOW },
+    );
+    expect(
+      suggest(
+        app.home,
+        {
+          source: `${paper2.link}#line=4`,
+          change: { do: "fact", kind: "certification", name: "Tide Gauge", issuer: GIVER, from: "2025" },
+          passage: "Tide Gauge",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+    const cardLines = read(app.home, (db) =>
+      careerCards(db, { limit: 50 }).cards.flatMap((c) => c.lines).filter((l) => l.kind === "certification" && l.name === "Tide Gauge"),
+    );
+    expect(cardLines).toHaveLength(1);
+    expect(cardLines[0]!.fact?.link).toBe(typed2.json.link);
+    const cardResult = answerCard(app.home, { lines: [{ key: cardLines[0]!.key, yes: true }] }, { now: NOW });
+    expect(cardResult.lines[0]?.state).toBe("saved");
+    read(app.home, (db) => {
+      expect(paperOf(db, typed2Id)).toBe(paper2.link);
+      expect(paperOf(db, deniedCardId)).toBeNull();
+      expect(statesFor(db)({ nodeId: deniedCardId }).state).toBe("denied");
+      const all = listCareerNodes({ kind: "certification" }, { db }).filter((n) => n.name === "Tide Gauge" && !n.invalidatedAt);
+      expect(all.map((n) => n.id).sort((a, b) => a - b)).toEqual([deniedCardId, typed2Id].sort((a, b) => a - b));
+    });
+
+    // 3. Held cert + typed live cert -> later paper joins the live typed cert.
+    const secretDoc = addText(
+      app.home,
+      { name: "held-compass.txt", text: `${GIVER}\nAwarded to ${OWNER}\nCompass Check` },
+      { now: NOW },
+    );
+    const heldId = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Compass Check",
+          identityKey: certificateKey({ name: "Compass Check", issuer: GIVER }),
+          attributes: { issuer: GIVER, credentialId: null },
+          confirmationState: "proposed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: node.id },
+        { sourceKind: "document", source: `${secretDoc.link}#line=3`, passage: "Compass Check" },
+        { db, now: NOW },
+      );
+      return node.id;
+    });
+    holdPaper(app.home, secretDoc.id);
+
+    const typed3 = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Compass Check", issuer: GIVER },
+    });
+    expect(typed3.status).toBe(200);
+    const typed3Id = factIdOf(typed3.json.link);
+    expect(typed3Id).not.toBe(heldId);
+
+    const paper3 = addText(
+      app.home,
+      { name: "compass-check.txt", text: `${GIVER}\nCertificate of Completion\nAwarded to ${OWNER}\nCompass Check\nIssued 2025` },
+      { now: NOW },
+    );
+    expect(
+      suggest(
+        app.home,
+        {
+          source: `${paper3.link}#line=4`,
+          change: { do: "fact", kind: "certification", name: "Compass Check", issuer: GIVER, from: "2025" },
+          passage: "Compass Check",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+    const sug3 = read(app.home, (db) => listSuggestions(db, "waiting").find((s) => s.change.do === "fact" && s.change.name === "Compass Check")!);
+    expect(accept(app.home, [sug3.id], { now: NOW })[0]!.link).toBe(typed3.json.link);
+    read(app.home, (db) => {
+      expect(paperOf(db, typed3Id)).toBe(paper3.link);
+      expect(statesFor(db)({ nodeId: heldId }).state).toBe("held");
+    });
   });
 });

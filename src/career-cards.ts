@@ -570,7 +570,7 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
           states({ nodeId: Number(empGroup.slice(5)) }).state !== "held";
         if (empVisible) noteScoped(row.kind, row.name, empGroup);
       }
-      if (row.kind === "certification") {
+      if (row.kind === "certification" && st !== "denied") {
         const issuer = parseAttr(row.attributes).issuer;
         if (typeof issuer === "string" && issuer.trim()) noteCertIssuer(row.name, issuer.trim());
       }
@@ -815,6 +815,7 @@ function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean } = {})
         continue;
       }
       if (row.kind === "certification") {
+        if (nodeState === "denied") continue;
         const attr = parseAttr(row.attributes);
         const issuer = typeof attr.issuer === "string" && attr.issuer.trim() ? attr.issuer.trim() : null;
         const line = `certification|${certBucketKey(row.name)}`;
@@ -2824,6 +2825,7 @@ export function conflictsForEmployerFacts(
       continue;
     }
     if (row.kind === "certification") {
+      if (shared.states({ nodeId: row.id }).state === "denied") continue;
       if (!pageFactIds.has(row.id) && !targetCertBuckets.has(certBucketKey(row.name))) continue;
       const issuer = parseAttr(row.attributes).issuer;
       const g = typeof issuer === "string" && issuer.trim() ? giverOf(issuer.trim()) : NONE_GROUP;
