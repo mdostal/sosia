@@ -118,10 +118,10 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
   const asItStands = db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND source_kind = 'owner' AND source = ? AND id > ? AND created_at >= ? LIMIT 1"); // A join from before `y` was kept goes by its date.
   const FIELD: Record<string, string> = { summary: "summary", valid_from: "from", valid_to: "to", ".issuer": "issuer", ".credentialId": "credentialId" };
   // The dates they picked on a card (card-questions.ts): of a suggestion, of this fact as it stood then, or of one joined into it.
-  const picks = hasTable(db, "question_answers") ? db.prepare("SELECT answer, undo, answered_at FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ?") : null;
+  const picks = hasTable(db, "question_answers") ? db.prepare("SELECT answer, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ?") : null;
   const saidBy = db.prepare("SELECT what FROM suggestions WHERE id = ?");
-  const picked = (cell: Cell, value: unknown): boolean => ((picks?.all(`node:${cell.id}`) ?? []) as Array<{ answer: string; undo: string | null; answered_at: string }>).some(({ answer, undo, answered_at }) => {
-    const end = cell.key === "valid_from" ? "from" : "to", kept = undo ? (parse(undo) as { ends?: string[]; prevFrom?: string | null; prevTo?: string | null; afterPrint?: string }) : null;
+  const picked = (cell: Cell, value: unknown): boolean => ((picks?.all(`node:${cell.id}`) ?? []) as Array<{ answer: string; undo: string | null }>).some(({ answer, undo }) => {
+    const end = cell.key === "valid_from" ? "from" : "to", kept = undo ? (parse(undo) as { ends?: string[]; prevFrom?: string | null; prevTo?: string | null; afterPrint?: string; gave?: { from?: number[]; to?: number[] } }) : null;
     // Only for the end the card asked about: of the other one they were told nothing.
     if (!kept?.ends?.includes(end)) return false;
     if (/^s\d+$/.test(answer)) {
@@ -131,8 +131,8 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     if (going || !answer.startsWith("node:")) return false;
     const id = Number(answer.slice(5));
     if (id !== cell.id) return valuesAt({ ...cell, id }).some((one) => same(one, value));
-    // What stood there is kept for taking the answer back. Forgetting another paper can have taken that away: then what was filled in before the answer is what they saw.
-    return kept.afterPrint !== undefined ? same(kept[end === "from" ? "prevFrom" : "prevTo"], value) : stepsInto(cell).some(({ join, entry }) => entry !== null && join.at <= answered_at);
+    // What stood there is kept for taking the answer back. Forgetting another paper can have taken that away: then it is what the fact it came from says.
+    return kept.afterPrint !== undefined ? same(kept[end === "from" ? "prevFrom" : "prevTo"], value) : (kept.gave?.[end] ?? []).some((from) => valuesAt({ ...cell, id: from }).some((one) => same(one, value)));
   });
   const saidOf = (cell: Cell, value: unknown): boolean => {
     if (cell.version) return false;

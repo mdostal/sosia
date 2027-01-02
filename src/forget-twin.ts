@@ -423,10 +423,12 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
   };
   // "Are these one?" (same-name.ts) is about two facts: with either one gone there is nothing left to take back.
   const pairGone = (raw: string | null): boolean => raw !== null && raw.includes('"pair"') && (JSON.parse(raw) as { pair?: number[] }).pair?.some((id) => goneNodes.has(id)) === true;
-  // Which end of the dates was asked about is no word of anybody's, and says what the answer covers (join-held.ts).
+  // Which end of the dates was asked about, and which fact the date came from, is no word of anybody's, and says what the answer covers (join-held.ts).
   const endsOnly = (raw: string | null): string | null => {
-    const ends = raw?.includes('"ends"') ? (JSON.parse(raw) as { ends?: string[] }).ends : undefined;
-    return ends?.length ? JSON.stringify({ kind: "dates", ends }) : null;
+    if (!raw?.includes('"ends"')) return null;
+    const { ends, gave } = JSON.parse(raw) as { ends?: string[]; gave?: Record<string, number[]> };
+    const left = gave && Object.fromEntries(Object.entries(gave).map(([end, ids]) => [end, ids.filter((id) => !goneNodes.has(id))]));
+    return ends?.length ? JSON.stringify({ kind: "dates", ends, ...(left ? { gave: left } : {}) }) : null;
   };
   for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));

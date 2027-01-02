@@ -387,6 +387,30 @@ describe("a pick about one end of the dates", () => {
     holdPaper(home, pair.secret.id);
     expect(row(pair.own)).toMatchObject({ valid_from: "2020-01", valid_to: null });
   });
+  it.each([["two papers are", false], ["one paper is", true]])("covers only the date they saw, not another one a join once brought in, when %s forgotten", (_, onePaper) => {
+    const first = paper("held.txt", "Long Shelf, as the first has it"), second = paper("second.txt", "Long Shelf, as the second has it"), free = paper("free.txt", "Long Shelf, as anybody may read");
+    plant(first.link, "project", "Long Shelf", { validFrom: "2019-04" });
+    plant(second.link, "project", "Long Shelf", { identityKey: "long shelf planted 2", validFrom: "2016-05" });
+    holdPaper(home, first.id);
+    holdPaper(home, second.id);
+    const own = yesTo(free.link, { do: "fact", kind: "project", name: "Long Shelf" });
+    const one = () => { for (const pair of read(home, (db) => sameNames(db))) answerSameName(home, pair.own.id, pair.other.id, true, later); };
+    releasePaper(home, first.id);
+    one();
+    holdPaper(home, first.id);
+    releasePaper(home, second.id);
+    one();
+    say("third.txt", { from: "2021-03" });
+    const last = onePaper ? second : paper("fourth.txt", "Long Shelf, as the fourth has it");
+    suggest(home, { source: last.link, change: { do: "fact", kind: "project", name: "Long Shelf", from: "2017-03" }, passage: "Long Shelf" }, later);
+    pick("2016");
+    if (!onePaper) {
+      forget(home, last.doc);
+      expect(row(own)).toMatchObject({ valid_from: "2016-05" });
+    }
+    forget(home, second.doc);
+    expect(row(own)).toMatchObject({ valid_from: null });
+  });
 });
 
 it("a yes to the whole fact goes on counting when what a second join filled in goes and comes", () => {
