@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-judge-few", "auto-switch", "auto-notice", "reading"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -504,7 +504,7 @@ if (scenario === "auto-none") {
   createTwin(twinDbPath(home), "own").close();
 }
 
-if (scenario === "auto-few" || scenario === "auto-mirror") {
+if (scenario === "auto-few" || scenario === "auto-mirror" || scenario === "auto-judge-few") {
   createTwin(twinDbPath(home), "own").close();
   const d1 = addDocument(home, {
     name: "cv-2026.pdf",
@@ -549,6 +549,15 @@ if (scenario === "auto-few" || scenario === "auto-mirror") {
   // Add one disputed skill waiting in "For you" (one paper affirms it, another denies it).
   suggest(home, { source: `${d2.link}#line=7`, change: { do: "fact", kind: "skill", name: "Steam bending" }, passage: "Steam bending used on oak ribs.", place: "line 7" });
   suggest(home, { source: `${d1.link}#line=7`, change: { do: "evidence", kind: "skill", name: "Steam bending", stance: "denies" }, passage: "Never used Steam bending in the shop.", place: "line 7" });
+  if (scenario === "auto-judge-few") {
+    // One line undone leaves 4 open: too few for a hand (rt-86).
+    const jdb = new DatabaseSync(twinDbPath(home));
+    const spar = jdb
+      .prepare("SELECT a.id FROM auto_accepts a JOIN career_nodes n ON a.target = ('sosia:fact/' || n.id) WHERE n.name = 'Spar lamination'")
+      .get() as { id: number } | undefined;
+    jdb.close();
+    if (spar) await undoAuto(home, { line: spar.id });
+  }
   if (scenario === "auto-mirror") {
     const mdb = new DatabaseSync(twinDbPath(home));
     setMeta(mdb, "mode", "mirror");
