@@ -45,6 +45,7 @@ import {
 import { Trays } from "../parts/Trays.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 import { YearsOfUse, type OpenBarRequest, type SpansLoaded, type WorkPlace } from "../parts/YearsOfUse.tsx";
+import { missing } from "../parts/missing.ts";
 import { readRoute } from "../route.ts";
 
 type Loaded =
@@ -94,7 +95,12 @@ const longDay = (iso: string): string => {
 
 /** Under an employer's name, in the chart and in the list. */
 const rowYears = (row: EmployerRow<FactRow>) => timeSaid({ kind: "job", name: row.name, from: row.fromIso, to: row.toIso });
-const noEmployer = (row: EmployerRow<FactRow>) => (row.key.startsWith("solo:") && row.roles.length > 0 ? "employer not on file" : "");
+/** A role with no employer to name: what Record says of it. Where one is held the years say nothing, neither that it is there nor that there is none. */
+const employerMissing = (fact: FactRow): string => {
+  const seen = fact.presence?.employer ?? "none";
+  return seen === "not_shown" ? "" : (missing(seen, "employer") ?? "");
+};
+const noEmployer = (row: EmployerRow<FactRow>) => (row.key.startsWith("solo:") && row.roles[0] ? employerMissing(row.roles[0]) : "");
 const DIFFER_WORDS = "sources name different years";
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
@@ -188,6 +194,7 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
     kind: "role",
     name: fact.name,
     who: free && names.length < 2 ? null : at,
+    whoMissing: employerMissing(fact),
     freelance: free && names.length < 2,
     from: fact.validFrom,
     to,

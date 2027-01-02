@@ -36,6 +36,8 @@ export interface Piece {
   endDisputed?: boolean;
   /** role (without it and without `freelance`: the employer is not on file), certificate, school. */
   who?: string | null;
+  /** role: said in the place of an employer that cannot be named (missing.ts). Empty: nothing is said. */
+  whoMissing?: string;
   /** project, client, result, technology. */
   job?: string | null;
   /** technology: then the dates are the project's. result. */
@@ -261,7 +263,7 @@ function plainWhen(p: Piece): string[] {
     case "job":
       return some<string>([...time, list(some<string>([p.roles && count(p.roles, "role"), p.projects && count(p.projects, "project"), p.clients && count(p.clients, "client")]))]);
     case "role":
-      return some<string>([...time, who ? `at ${who}` : p.who ? "" : p.freelance ? "freelance" : "employer not on file"]);
+      return some<string>([...time, who ? `at ${who}` : p.who ? "" : p.freelance ? "freelance" : (p.whoMissing ?? "employer not on file")]);
     case "project":
       return [...time, some<string>(["a project", at, p.forWhom && `for ${p.forWhom}`]).join(" ")];
     case "client":

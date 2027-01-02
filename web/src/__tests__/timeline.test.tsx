@@ -792,10 +792,22 @@ describe("the drawn timeline (rt-80)", () => {
     expect(list.querySelector(".tl-emh")!.textContent).toContain("sources name different years");
   });
 
+  const seen = (employer: "none" | "waiting" | "not_shown") =>
+    ({ sources: "there", employer, project: "none", client: "none", technology: "none", used: "none", under: "none", start: "there", end: "there" }) as const;
+
+  it("never says there is no employer where one is held or waits", async () => {
+    const at = (id: number, name: string, employer: "waiting" | "not_shown") => fact(id, name, { kind: "role", employers: [], validFrom: "2015-06", validTo: "2016-06", end: "known", ...YES, presence: seen(employer) });
+    show(careerRoutes({ "/api/facts": factsOf([at(902, "Quay clerk", "not_shown"), at(903, "Net mender", "waiting")]) }));
+    const drawn = await chart();
+    expect(within(drawn).getByRole("button", { name: /^Net mender Jun 2015/ }).textContent).toContain("employer waits for your yes");
+    expect(within(drawn).getByRole("button", { name: /^Quay clerk Jun 2015/ }).textContent).not.toMatch(/employer|held|not shown/i);
+    expect(document.body.textContent).not.toMatch(/employer not on file/i);
+  });
+
   it("says employer not on file for a role with none, in its row and on its page, never freelance", async () => {
     const user = userEvent.setup();
     const solo = fact(901, "Independent Advisor", { kind: "role", employers: [], validFrom: "2015-06", validTo: "2016-06", end: "known", ...YES });
-    const opened: Opened = { fact: { id: 901, link: "sosia:fact/901", kind: "role", name: "Independent Advisor", from: "2015-06", to: "2016-06", state: "yes", takenIn: false }, groups: [], numbered: [], held: 0 };
+    const opened: Opened = { fact: { id: 901, link: "sosia:fact/901", kind: "role", name: "Independent Advisor", from: "2015-06", to: "2016-06", state: "yes", takenIn: false }, groups: [], numbered: [], held: 0, head: { sources: 0, heldSources: 0, presence: seen("none") } };
     show(careerRoutes({ "/api/facts": factsOf([solo]), "/api/opened/901": { body: opened } }));
     const drawn = await chart();
     const name = within(drawn).getByRole("button", { name: /^Independent Advisor Jun 2015/ });
