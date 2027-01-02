@@ -12,11 +12,14 @@ import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { makeBackup, restoreBackup } from "../backup.ts";
 import { openChoices } from "../choices.ts";
+import { careerCards, type CareerLine } from "../career-cards.ts";
+import { answerQuestion, conflictsOf, takeBackAnswer } from "../card-questions.ts";
 import { askForOthers, chooseSeen, chooseSourceSeen, othersView, seenLimit, seenOf } from "../for-others.ts";
 import { forget, whatGoes } from "../forget.ts";
 import { upsertCareerNode } from "../graph/index.ts";
 import { createTwin, setMeta, twinDbPath } from "../home.ts";
 import { joinFacts, undoJoin } from "../join.ts";
+import { nameLink } from "../kept-names.ts";
 import { planCopy } from "../public-copy.ts";
 import { accept, addDocument, addOwnFact, suggest, takeBack, write, type Change } from "../record.ts";
 import { printsOfName, printsOfValues } from "./value-prints.ts";
@@ -200,10 +203,113 @@ describe("what the owner made private, once its paper is forgotten", () => {
       home = folder;
       expect(kept()).toHaveLength(1);
       expect(printsOfName("project", "Long Shelf").some((print) => kept()[0]!.link.endsWith(print))).toBe(true);
-      expect(kept()[0]!.print).toBe("");
+      expect(kept()[0]!.print, "numbers of facts only").toMatch(/^[\d,]*~[\d,]+$/);
       for (const one of fs.readdirSync(home, { recursive: true, withFileTypes: true })) if (one.isFile()) for (const secret of secrets) expect(fs.readFileSync(path.join(one.parentPath, one.name)).includes(secret), one.name).toBe(false);
       yes(SHELF, `Long Shelf ${DOES}.`);
       expect(shown("Long Shelf")).toBe("private");
     }
+  });
+});
+
+describe("every name a private thing has had", () => {
+  /** Nobody else gets it, by any way and under any of these names. */
+  const hidden = (fact: number, names: readonly string[]): void => {
+    const link = `sosia:fact/${fact}`, found = names.map((query) => JSON.stringify(both((db, marks) => askForOthers(db, marks, { tool: "find", query }))));
+    expect(both((db, marks) => seenOf(db, marks, link).seen)).toBe("private");
+    for (const one of [...found, JSON.stringify(planCopy(home).pieces.map((piece) => piece.link))]) expect(one).not.toContain(`"${link}"`);
+  };
+  const seen = (fact: number) => both((db, marks) => seenOf(db, marks, `sosia:fact/${fact}`).seen);
+  const job = (name: string, employer?: string): Change => ({ do: "fact", kind: "role", name, ...(employer ? { employer } : {}) });
+  const nameOf = (fact: number) => all("SELECT name FROM career_nodes WHERE id = ?", fact)[0]?.name;
+
+  it.each([[["Glaze Maker", "Quill Kilns"], ["Glaze Maker at Quill Kilns"]], [["Glaze Maker at Quill Kilns"], ["Glaze Maker", "Quill Kilns"]]] as const)("a job title with its employer glued on is the same job: %s", (first, then) => {
+    for (const waited of [true, false]) {
+      const words = `${then.join(", ")}, waited ${waited}.`, before = waited ? waits(job(...(then as [string])), words) : null;
+      const a = yes(job(...(first as [string])), `${first.join(", ")}, one sheet, ${waited}.`);
+      choose(a.fact, "private");
+      forget(home, a.link, at());
+      const c = before ?? waits(job(...(then as [string])), words), fact = say(c.id);
+      hidden(fact, ["Glaze Maker", "Glaze Maker at Quill Kilns"]);
+      expect(kept().map((row) => row.link)).toEqual([nameLink("role", "Glaze Maker")]);
+      choose(fact, null);
+      expect(seen(fact)).toBe("public");
+      expect(kept()).toEqual([]);
+      forget(home, c.link, at());
+    }
+  });
+
+  it("an employer, before and after the answer about its spelling, and when that is taken back", () => {
+    const a = yes(job("Systems developer", "Gullwing Ferries"), "Systems developer, Gullwing Ferries.");
+    choose(factOf("Gullwing Ferries"), "private");
+    forget(home, a.link, at());
+    const c = waits(job("Night lead", "Gullwing Ferry Co"), "Night lead, Gullwing Ferry Co."), b = yes(job("Systems developer", "Gullwing Ferries"), `Systems developer, Gullwing Ferries, ${DOES}.`), employer = factOf("Gullwing Ferries");
+    const both2 = ["Gullwing Ferries", "Gullwing Ferry Co"];
+    hidden(employer, both2);
+    const q = read((db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line))).find((one) => one.kind === "employer_spelling")!;
+    const done = answerQuestion(home, { print: q.print, question: q.question, choice: q.choices.find((one) => one.label === "Gullwing Ferry Co")!.choice }, at());
+    expect(nameOf(employer)).toBe("Gullwing Ferry Co");
+    hidden(employer, both2);
+    takeBackAnswer(home, done.print, q.question);
+    hidden(employer, both2);
+    answerQuestion(home, { print: q.print, question: q.question, choice: q.choices.find((one) => one.label === "Gullwing Ferry Co")!.choice }, at());
+    forget(home, b.link, at());
+    say(c.id);
+    hidden(factOf("Gullwing Ferry Co"), both2);
+    forget(home, c.link, at());
+    yes(job("Systems developer", "Gullwing Ferries"), "Systems developer, Gullwing Ferries, once more.");
+    hidden(factOf("Gullwing Ferries"), both2);
+    choose(factOf("Gullwing Ferries"), "public");
+    expect(kept().filter((row) => row.link.startsWith("sosia:name/"))).toEqual([]);
+  });
+
+  it("a certificate, before and after the answer about its version, and when that is taken back", () => {
+    const cert = (version: number): Change => ({ do: "fact", kind: "certification", name: `Harbour safety ${version}`, issuer: "Tidewell Institute" }), names = ["Harbour safety 4", "Harbour safety 5"];
+    const a = yes(cert(4), "Harbour safety 4, Tidewell Institute.");
+    choose(a.fact, "private");
+    forget(home, a.link, at());
+    const b = yes(cert(4), `Harbour safety 4, Tidewell Institute, ${DOES}.`), c = waits(cert(5), "Harbour safety 5, Tidewell Institute."), d = waits(cert(4), "Harbour safety 4, Tidewell Institute, waits.");
+    hidden(b.fact, names);
+    const line: CareerLine = {
+      key: "cert-version-line-key-0000000001", kind: "certification", name: names[0]!, ids: [c.id, d.id], fact: { id: b.fact, link: `sosia:fact/${b.fact}`, name: names[0]!, confirmed: true, from: null, to: null },
+      sources: 2, ticked: false, against: false, unplaced: false, from: [], to: [], places: [{ link: d.link, name: "one", passage: names[0]! }, { link: c.link, name: "two", passage: names[1]! }],
+    };
+    const q = read((db) => conflictsOf(db, line)).find((one) => one.kind === "version")!, choice = `s${c.id}`;
+    const done = answerQuestion(home, { print: q.print, question: q.question, choice }, { ...at(), line });
+    expect(nameOf(b.fact)).toBe("Harbour safety 5");
+    hidden(b.fact, names);
+    takeBackAnswer(home, done.print, q.question);
+    expect(nameOf(b.fact)).toBe("Harbour safety 4");
+    hidden(b.fact, names);
+    answerQuestion(home, { print: q.print, question: q.question, choice }, { ...at(), line });
+    for (const one of [b, c, d]) forget(home, one.link, at());
+    for (const version of [5, 4]) { const d = yes(cert(version), `Harbour safety ${version}, Tidewell Institute, last sheet.`); hidden(d.fact, names); forget(home, d.link, at()); }
+  });
+
+  it("a name that only a paper forgotten earlier gave, and both names after a join", () => {
+    const a = yes(job("Systems developer", "Gullwing Ferries"), "Systems developer, Gullwing Ferries."), employer = factOf("Gullwing Ferries");
+    choose(employer, "private");
+    write(home, (db) => void db.prepare("UPDATE career_nodes SET attributes = json_set(attributes, '$.aliases', json('[\"Gullwing Boats\"]')) WHERE id = ?").run(employer));
+    const b = yes(job("Night lead", "Gullwing Ferries"), "Night lead, Gullwing Ferries.");
+    forget(home, b.link, at());
+    write(home, (db) => void db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.aliases') WHERE id = ?").run(employer));
+    forget(home, a.link, at());
+    yes(job("Cook", "Gullwing Boats"), "Cook, Gullwing Boats.");
+    hidden(factOf("Gullwing Boats"), ["Gullwing Boats"]);
+
+    const wide = yes({ ...SHELF, name: "Wide Shelf" }, "Wide Shelf, plain sheet."), long = yes(SHELF, "Long Shelf, plain sheet.");
+    choose(wide.fact, "private");
+    joinFacts(home, wide.fact, long.fact, { now: new Date(at().now) });
+    forget(home, wide.link, at());
+    forget(home, long.link, at());
+    for (const name of ["Wide Shelf", "Long Shelf"]) hidden(yes({ ...SHELF, name }, `${name} ${DOES}.`).fact, [name]);
+  });
+
+  it("stays with the other job of that title when the owner opens one of two", () => {
+    const quill = yes(job("Glaze Maker", "Quill Kilns"), "Glaze Maker, Quill Kilns."), tide = yes(job("Glaze Maker", "Tidewell Pottery"), "Glaze Maker, Tidewell Pottery.");
+    for (const one of [quill, tide]) choose(one.fact, "private");
+    for (const one of [quill, tide]) forget(home, one.link, at());
+    const again = [yes(job("Glaze Maker", "Quill Kilns"), `Glaze Maker, Quill Kilns, ${DOES}.`), yes(job("Glaze Maker", "Tidewell Pottery"), `Glaze Maker, Tidewell Pottery, ${DOES}.`)];
+    choose(again[0]!.fact, null);
+    expect(again.map((one) => seen(one.fact))).toEqual(["public", "private"]);
   });
 });

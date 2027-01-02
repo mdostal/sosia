@@ -96,7 +96,7 @@ describe("what the owner made private", () => {
     await makeBackup({ home, now: new Date(at().now) });
     takeBack(home, first.id);
     forget(home, a.link, at());
-    expect(choices((db) => db.prepare("SELECT link, print FROM piece_seen").all())).toEqual([{ link: nameLink("skill", "Raku firing"), print: "" }]);
+    expect(choices((db) => db.prepare("SELECT link, print FROM piece_seen").all())).toEqual([{ link: nameLink("skill", "Raku firing"), print: expect.stringMatching(/^[\d,]*~[\d,]+$/) }]);
     expect(all("SELECT key FROM twin_meta WHERE key LIKE 'gone:%'")).toEqual([]);
   });
 });

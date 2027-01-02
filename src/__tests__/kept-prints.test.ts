@@ -69,7 +69,7 @@ describe("a private mark that waits after a forget", () => {
     for (const one of [c, a]) takeBack(home, one.id);
     await makeBackup({ home, now: new Date(at().now) });
     forget(home, a.link, at());
-    expect(marks()).toMatchObject([{ link: `sosia:fact/${a.fact}`, seen: "private" }, { link: nameLink("project", "Long Shelf"), seen: "private", print: "" }]);
+    expect(marks()).toMatchObject([{ link: `sosia:fact/${a.fact}`, seen: "private" }, { link: nameLink("project", "Long Shelf"), seen: "private", print: expect.stringMatching(/^[\d,]*~[\d,]+$/) }]);
     expect(traces(ofSecret())).toEqual([]);
     const [done] = accept(home, [c.id], at());
     expect([Number(done!.link.split("/")[1]), seen(a.fact)]).toEqual([a.fact, "private"]);
@@ -84,7 +84,7 @@ describe("a private mark that waits after a forget", () => {
     takeBack(home, a.id);
     await makeBackup({ home, now: new Date(at().now) });
     forget(home, a.link, at());
-    expect(marks()).toEqual([{ link: nameLink("project", "Long Shelf"), seen: "private", print: "" }]);
+    expect(marks()).toEqual([{ link: nameLink("project", "Long Shelf"), seen: "private", print: expect.stringMatching(/^[\d,]*~[\d,]+$/) }]);
     expect(all("SELECT key FROM twin_meta WHERE key LIKE 'gone:%'")).toEqual([]);
     expect(traces(ofSecret())).toEqual([]);
   });

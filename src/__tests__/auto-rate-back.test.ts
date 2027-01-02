@@ -420,7 +420,7 @@ describe("the owner's own marks", () => {
     const kept = factLink("Raku firing"), all = marks(), numbered = () => marks().filter((one) => !one.includes("sosia:name/"));
     await rate(lineOf("employer"), "wrong");
     await rate(lineOf("skill"), "wrong");
-    expect(marks()).toEqual(all);
+    expect(numbered()).toEqual(all);
     forget(home, project[0].link, tick());
     expect(numbered()).toHaveLength(2);
     forget(home, project[1].link, tick());

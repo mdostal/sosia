@@ -35,6 +35,7 @@ import { type Asked, type ChoiceSaid, dateChoice, datesChosen, datesTogether, is
 import { valuePrint } from "./join-fill.ts";
 import { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versionPrint, whichStayPrint } from "./question-prints.ts";
 import { ANSWER, nameValue, type Sides, sidesOf } from "./question-sides.ts";
+import { keepName, keepNamesOf } from "./kept-names.ts";
 import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
 import type { Tie } from "./ties.ts";
@@ -1578,6 +1579,9 @@ export function answerQuestion(
                   now,
                   nodeId,
                 );
+                // They are one now: what the owner made private of any of them is private under all their names.
+                keepName(db, nodeId, now);
+                keepNamesOf(db, cluster.options.flatMap((o) => o.nodeId ?? []), now);
                 if (didRename) {
                   const evIds = (
                     db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${nodeId}`) as Array<{ id: number }>
@@ -1692,6 +1696,7 @@ export function answerQuestion(
                 ...(dates.from ? { from: dates.from } : {}),
                 ...(dates.to ? { to: dates.to } : {}),
               });
+              keepName(db, nodeRow.id, now);
               const rename = (): unknown => db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(newName, keyBeside(db, "certification", newKey, nodeRow.id), now, nodeRow.id);
               keepCertificatesOne(db, rename, () => new CardQuestionError("decided", "Another certificate on file already has that name."));
               const evIds = (
@@ -1941,6 +1946,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         const nextAttr = { ...attr };
         if (aliases.length) nextAttr.aliases = aliases;
         else delete nextAttr.aliases;
+        keepName(db, nodeRow.id, now);
         db.prepare("UPDATE career_nodes SET name = ?, key = ?, attributes = ?, updated_at = ? WHERE id = ?").run(
           restoredName,
           restoredKey,
@@ -1983,6 +1989,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
           ...(dates.from ? { from: dates.from } : {}),
           ...(dates.to ? { to: dates.to } : {}),
         });
+        keepName(db, nodeRow.id, now);
         // Whether another one says the same by now is for keepCertificatesOne, around all of this.
         db.prepare("UPDATE career_nodes SET name = ?, key = ?, updated_at = ? WHERE id = ?").run(
           oldName,

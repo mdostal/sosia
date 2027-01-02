@@ -21,6 +21,7 @@ import { unfinishedRestores } from "./backup-leftovers.ts";
 import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { sweepGiven } from "./forget-given.ts";
+import { keepName, keepNamesOf } from "./kept-names.ts";
 import { anyFill, settleFills } from "./join-held.ts";
 import { saidSince } from "./join-fill.ts";
 import { carriedLife, carryMarks, dropCarried, everForgotten, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
@@ -1643,6 +1644,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     if(edited || change.kind!=="certification") db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.start', '$.end') WHERE id=?").run(node.id);
     for (const [field, column] of [["name", "name"], ["summary", "summary"], ["from", "valid_from"], ["to", "valid_to"]] as const) {
       if (field === "name" && joinedNameMatch) continue;
+      // What the owner made private is private under the name it had as well.
+      if (field === "name" && change.name !== String(before.name)) keepName(db, node.id, now);
       db.prepare(`UPDATE career_nodes SET ${column} = ? WHERE id = ?`).run(change[field] ?? null, node.id);
     }
   }
@@ -2428,11 +2431,12 @@ function takeBackYes(db: DatabaseSync, id: number): void {
       db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, nodeId);
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:edge/${edge}`);
     }
+    if (!undo.node) keepNamesOf(db, [nodeId], new Date().toISOString());
     takeBackEmployer(db, id, undo);
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
-      const live = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(nodeId) as { attributes: string } | undefined;
+      const live = db.prepare("SELECT name, attributes FROM career_nodes WHERE id = ?").get(nodeId) as { name: string; attributes: string } | undefined;
       const kept = live ? JSON.parse(live.attributes) as Record<string, unknown> : {};
       const raw = undo.node.attributes;
       const restored = typeof raw === "string" ? JSON.parse(raw) as Record<string, unknown> : raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
@@ -2443,6 +2447,7 @@ function takeBackYes(db: DatabaseSync, id: number): void {
       undo.node.attributes = JSON.stringify(restored);
       const { id: restoredId, ...fields } = undo.node;
       const columns = Object.keys(fields);
+      if (live && fields.name !== live.name) keepName(db, Number(restoredId ?? nodeId), new Date().toISOString());
       db.prepare(`UPDATE career_nodes SET ${columns.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`).run(...columns.map((c) => fields[c] ?? null), restoredId ?? nodeId);
     } else {
       // Remove evidence of every remaining edge touching this node before DELETE FROM career_nodes cascades career_edges.

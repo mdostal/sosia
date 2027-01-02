@@ -50,6 +50,7 @@ import {
 } from "./career-cards.ts";
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
+import { keepNamesOf } from "./kept-names.ts";
 import { pruneEmptyAutoMadeEmployer } from "./employer-edges.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
 import { onOneSource, sourceKeyOf } from "./distinct-sources.ts";
@@ -2475,9 +2476,13 @@ function refuseWhilePassRuns(db: DatabaseSync): void {
 /** What an undo knows beforehand. Empty maps: each line is read when its turn comes. */
 interface UndoPlan { hasUndone: boolean; sugsByAccept: ReadonlyMap<number, readonly number[]>; suggestionRows: ReadonlyMap<number, SuggestionRow> }
 
+const named = new WeakSet<UndoPlan>();
 /** What the lines undone in one write share. */
 function undoStep(db: DatabaseSync, plan: UndoPlan, press: string, now: string) {
   let nameCtx: { holds: Holds; states: ReturnType<typeof statesFor> } | undefined;
+  // Once for a whole undo: what the owner made private is private under each of its names, when it is taken in again.
+  if (!named.has(plan)) keepNamesOf(db, (db.prepare("SELECT DISTINCT target FROM auto_accepts WHERE state = 'active' AND made = 1 AND target LIKE 'node:%'").all() as Array<{ target: string }>).map((row) => Number(row.target.slice(5))), now);
+  named.add(plan);
   return {
     plan,
     press,
