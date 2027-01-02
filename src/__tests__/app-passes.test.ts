@@ -855,7 +855,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
 
     // Home notice appears with pass 1 and taken 1.
     const afterOn = await app.here("GET", "/api/auto", { key: app.key });
-    expect(afterOn.json.notice).toEqual({ pass: 1, taken: 1 });
+    expect(afterOn.json.notice).toEqual({ pass: 1, taken: 1, answered: 0 });
     expect(afterOn.json.totalInUse).toBe(1);
 
     // Turning off again keeps the taken-in line and sets offSince.

@@ -51,6 +51,7 @@ import {
   type LineAnswers,
 } from "./career-cards.ts";
 import { carryAnswersIn, type TakenAnswers } from "./answers-taken.ts";
+import { withAnswer } from "./came-with.ts";
 import { answersOn } from "./said-before.ts";
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
@@ -190,7 +191,8 @@ export function autoNotice(db: DatabaseSync, opts: { open?: boolean } = {}): Aut
   const passId = Number(first.id);
   const answered = Number(getMeta(db, "auto_notice_answered") ?? "0");
   if (Number.isFinite(answered) && answered >= passId) return null;
-  return { pass: passId, taken: Number(first.taken) };
+  const facts = (db.prepare("SELECT target FROM auto_accepts WHERE pass_id = ? AND state = 'active' AND target LIKE 'node:%'").all(passId) as Array<{ target: string }>).map((row) => Number(row.target.slice("node:".length)));
+  return { pass: passId, taken: Number(first.taken), answered: withAnswer(db, facts).size };
 }
 
 /** Records that the owner answered the Home notice for `pass`, so it does not come back for that pass. */
@@ -2611,10 +2613,10 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
 
 /**
  * These suggestions wait again, with all that a pass made of them, inside a write that is running: the owner took back
- * the answer they went in with. It is no undo of the pass, so the next one may take them. False when the owner has
- * worked on something of it since; then the caller changes nothing.
+ * the answer they went in with. It is no undo of the pass, so the next one may take them. Gives why something of it has to
+ * stay, when the owner has worked on it since; then the caller changes nothing.
  */
-export function giveBackIn(db: DatabaseSync, suggestions: readonly number[], now: string): boolean {
+export function giveBackIn(db: DatabaseSync, suggestions: readonly number[], now: string): string | null {
   const lines = db
     .prepare(
       `SELECT a.id FROM auto_accepts a WHERE a.state = 'active' AND a.id IN (SELECT accept_id FROM auto_accept_suggestions WHERE suggestion_id IN (SELECT value FROM json_each(?)))
@@ -2624,7 +2626,7 @@ export function giveBackIn(db: DatabaseSync, suggestions: readonly number[], now
   const step = undoStep(db, { hasUndone: false, sugsByAccept: new Map(), suggestionRows: new Map() }, "", now);
   for (const { id } of lines) undoLineIn(db, step, id);
   indexUndone(db, step.took);
-  return !step.kept.length;
+  return step.kept[0]?.reason ?? null;
 }
 
 /** undoAuto(), for a caller that holds `undoing`. */

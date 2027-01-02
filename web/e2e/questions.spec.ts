@@ -318,7 +318,7 @@ test("a pass takes the job in with the year they typed: it is not asked again, n
   await page.reload();
   await expect(block(page)).toBeVisible();
   await expect(question(page, "Lead printer")).toHaveCount(0);
-  await expect(page.getByText("1 line was taken in automatically")).toBeVisible();
+  await expect(page.getByText("1 line was taken in automatically").locator("..")).toHaveText("1 line was taken in automatically, with your answer. None of it counts as your yes.");
   await expect(page.locator("main")).not.toContainText(/sources agree/);
 
   await page.goto(`${new URL(page.url()).origin}/#/timeline`);
@@ -327,7 +327,7 @@ test("a pass takes the job in with the year they typed: it is not asked again, n
   await expect(article.locator(".pg-when")).toContainText("2009 to 2013");
   await expect(article.locator(".pg-conflict")).toHaveCount(0);
   await expect(article).not.toContainText(/sources agree/);
-  await expect(article).toContainText("taken in automatically");
+  await expect(article).toContainText("taken in automatically, with your answer");
 
   await press(page, "/api/auto/undo", { all: true });
   await openHomeAgain(page);
@@ -346,6 +346,20 @@ test("their receipt still undoes the year after a pass took the job in", async (
   await expect(question(page, "Lead printer").getByRole("button", { name: /^Choose/ })).toHaveText(["Choose 2012", "Choose 2014"]);
   // It is asked of the job now, so it is another question: the keyboard stays at the block.
   await expect(block(page).getByRole("heading", { name: "Your sources disagree" })).toBeFocused();
+});
+
+test("an Undo that the owner's own yes stands against says so, and changes nothing", async ({ page, serve }) => {
+  await openHome(page, await serve("questions"));
+  await question(page, "Lead printer").getByRole("button", { name: "Choose 2014" }).click();
+  await expect(page.getByText("Saved: 2014")).toBeFocused();
+  await press(page, "/api/auto/run", { level: "careful" });
+  const line = ((await told(page, "/api/auto")) as { lines: Array<{ id: number; name: string }> }).lines.find((one) => one.name === "Lead printer")!;
+  await press(page, "/api/auto/rate", { id: line.id, rating: "right" });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const alert = block(page).getByRole("alert");
+  await expect(alert).toContainText("You said yes to something that came in with this answer. Take that yes back first.");
+  await everySize(page, "home-undo-refused");
+  await expect(block(page).getByText("Saved: 2014")).toBeVisible();
 });
 
 test("a paper with another year: it is asked again, with the year they gave as their answer", async ({ page, serve }) => {

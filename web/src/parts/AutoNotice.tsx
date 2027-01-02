@@ -1,6 +1,6 @@
 // First-time Home notice after the first automatic pass takes in lines (rt-28b, Brief D).
 // Exact notice text:
-// "<N> lines were taken in automatically, because your sources agree. None of it counts as your yes. Look · Undo all · Turn off"
+// "<N> lines were taken in automatically, because your papers say so. None of it counts as your yes. Look · Undo all · Turn off"
 // Goes away after Look, Undo all, Turn off, or Close and never comes back for that pass.
 // Zero inline styling; zero waiting-yes / mo-meet / mo-tick motion.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -290,7 +290,7 @@ export function AutoNotice({
           </div>
           <p className="auto-notice-body">
             <strong>{AUTO_NOTICE_WORDS.lead(notice.taken)}</strong>
-            {AUTO_NOTICE_WORDS.rest}
+            {AUTO_NOTICE_WORDS.rest(notice.taken, notice.answered)}
           </p>
           <div className="auto-notice-acts">
             <a className="lk" href={waitingAutoHref()} onClick={handleLook}>

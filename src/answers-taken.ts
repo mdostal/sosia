@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isOwnDates } from "./date-choice.ts";
 
 export type End = "from" | "to";
+const ENDS = ["from", "to"] as const;
 /** What a pass takes along of the answers on a line. `ends`: only those an answer covers. */
 export interface TakenAnswers {
   /** The prints of the questions, as they are kept. */
@@ -15,19 +16,19 @@ export interface TakenAnswers {
   bare: Readonly<Record<End, string | null>>;
   open: readonly End[];
 }
-export interface TakenUndo { taken?: number[]; open?: End[]; factId?: number; prevFrom?: string | null; prevTo?: string | null; prevUpdatedAt?: string | null }
+export interface TakenUndo { taken?: number[]; open?: End[]; factId?: number; prevFrom?: string | null; prevTo?: string | null; prevUpdatedAt?: string | null; /** The ends an answer of an earlier version is about, which did not say so itself. */ covers?: End[] }
 type Kept = TakenUndo & { kind: string; afterPrint?: string; asked?: End[]; ends?: End[] };
 interface Row { question: string; kind: string; about: string | null; answer: string; undo: string | null }
 
 const hasAnswers = (db: DatabaseSync): boolean => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_answers'").get() !== undefined;
 
 /** The ends of the dates an answer is about; null where an old one does not say. */
-export function endsAnswered(answer: string, undo: { asked?: End[]; ends?: End[] } | null): readonly End[] | null {
+export function endsAnswered(answer: string, undo: { asked?: End[]; ends?: End[]; covers?: End[] } | null): readonly End[] | null {
   if (isOwnDates(answer)) {
     const [from, to] = answer.slice(answer.indexOf(":") + 1).split("|");
     return [...(from ? ["from" as const] : []), ...(to ? ["to" as const] : [])];
   }
-  return undo?.asked ?? undo?.ends ?? null;
+  return undo?.asked ?? undo?.ends ?? undo?.covers ?? null;
 }
 
 /** The fact a pass just made of a line carries the owner's answers on that line. The oldest first, so they come off in turn. */
@@ -42,6 +43,7 @@ export function carryAnswersIn(db: DatabaseSync, fact: number, kind: string, too
     const undo = (row.undo ? JSON.parse(row.undo) : { kind: row.kind }) as Kept;
     undo.taken = [...(undo.taken ?? []), fact];
     if (row.kind === "dates") {
+      if (!endsAnswered(row.answer, undo)) undo.covers = ENDS.filter((end) => took.ends[end] !== undefined);
       const ends = endsAnswered(row.answer, undo) ?? [];
       Object.assign(undo, { factId: fact, prevFrom: stood.from, prevTo: stood.to, prevUpdatedAt: now });
       const open = took.open.filter((end) => ends.includes(end));
@@ -61,7 +63,7 @@ export function leaveAnswersIn(db: DatabaseSync, fact: number): void {
     const left = undo.taken.filter((one) => one !== fact);
     if (left.length) undo.taken = left;
     else delete undo.taken;
-    if (undo.factId === fact) for (const key of ["factId", "prevFrom", "prevTo", "prevUpdatedAt", "open"] as const) delete undo[key];
+    if (undo.factId === fact) for (const key of ["factId", "prevFrom", "prevTo", "prevUpdatedAt", "open", "covers"] as const) delete undo[key];
     db.prepare("UPDATE question_answers SET about = ?, undo = ? WHERE question = ?").run(row.about === `node:${fact}` ? null : row.about, JSON.stringify(undo), row.question);
   }
 }

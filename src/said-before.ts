@@ -13,7 +13,7 @@ const ENDS = ["from", "to"] as const;
 const year = (date: string): string => date.slice(0, 4);
 const sorted = (values: Iterable<string>): string[] => [...new Set(values)].sort();
 
-interface Undo { asked?: End[]; ends?: End[]; taken?: number[]; prevFrom?: string | null; prevTo?: string | null; pair?: unknown }
+interface Undo { asked?: End[]; ends?: End[]; covers?: End[]; taken?: number[]; prevFrom?: string | null; prevTo?: string | null; pair?: unknown }
 interface Kept { row: QuestionAnswerRow; ids: number[]; undo: Undo | null; n: number }
 interface Index { ofLine: Map<number, Kept[]>; ofFact: Map<number, Kept[]>; of: Map<QuestionAnswerRow, Kept> }
 const indexes = new WeakMap<ReadonlyMap<string, QuestionAnswerRow>, Index>();
