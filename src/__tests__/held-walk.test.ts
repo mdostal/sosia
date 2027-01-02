@@ -433,6 +433,9 @@ describe("what only a held paper says", () => {
           out.push(...leaks(`Undo, ${asked.kind}`, reply.text));
         }
         expect(undone).toBeGreaterThan(0);
+        // What open papers say by themselves is asked all the same, and none of it goes quiet by the hold.
+        const still = (await list()).filter((one) => !JSON.stringify(one).includes("yours")).map((one) => `${one.kind}: ${one.choices.map((each) => each.label).join(", ")}`).sort();
+        expect(still).toEqual(["dates: 1991, 1993", "employer_spelling: Gullwing Ferry Co, Gullwing Ferries, Different firms", "version: Safe mooring 5, Safe mooring 4"].sort());
         out.push(...(await readAll(ask, `after ${way} undone, `)), ...(await toNeighbour(asker)));
         await closeLast();
         expect([...new Set(out)]).toEqual([]);

@@ -376,7 +376,7 @@ test("an Undo that the owner's own yes stands against says so, and changes nothi
   await press(page, "/api/auto/rate", { id: line.id, rating: "right" });
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   const alert = block(page).getByRole("alert");
-  await expect(alert).toContainText("You said yes to something that came in with this answer. Take that yes back first.");
+  await expect(alert).toContainText("Undo would change something you said yes to. Take that yes back first.");
   await everySize(page, "home-undo-refused");
   await expect(block(page).getByText("Saved: 2014")).toBeVisible();
 });

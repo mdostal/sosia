@@ -256,7 +256,7 @@ describe("Question block (Brief F)", () => {
   });
 
   it("says why an answer cannot be taken back, as the server says it", async () => {
-    const why = "You said yes to something that came in with this answer. Take that yes back first.";
+    const why = "Undo would change something you said yes to. Take that yes back first.";
     fakeServer({
       "/api/career-cards/answer-question": (_url, init) =>
         JSON.parse(String(init.body)).takeBack ? { status: 409, body: { error: { code: "decided", message: why } } } : { body: { print: "a".repeat(32), state: "answered" } },

@@ -16,6 +16,7 @@ import { datesDisagree, sharedDate, titleRelation, type TitleClaim } from "./con
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { heldOnRecord } from "./evidence-held.ts";
 import { namesOne } from "./held-names.ts";
+import { containsText } from "./said-in.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf } from "./graph/dates.ts";
 import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
@@ -45,6 +46,7 @@ import { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versio
 import { ANSWER, nameValue, type Sides, sidesOf } from "./question-sides.ts";
 import { keepName, keepNamesOf } from "./kept-names.ts";
 import { employerOf, type FactIdentities, factIdentities, firstDay, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
+import { factStays, LATER_RESTS_ON_LINE, staysBecause, YES_FIRST } from "./stays-because.ts";
 import { everForgotten } from "./own-marks.ts";
 import { dropFact } from "./yes-went.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
@@ -88,17 +90,6 @@ export interface AnswerQuestionResult {
 }
 
 export type CardQuestionErrorCode = "changed" | "decided" | "not_found" | "bad_request";
-
-const LATER_RESTS_ON_LINE = "A later change rests on this line; take that one back first.";
-const YES_SINCE = "You said yes to something that came in with this answer. Take that yes back first.";
-/** Why an answer stays, by why something that came in with it has to. */
-const STAYS_BECAUSE: Readonly<Record<string, string>> = {
-  "confirmed by the owner": YES_SINCE,
-  "you said no to it since": "You said no to something that came in with this answer. Take that no back first.",
-  "edited by the owner": "You changed something that came in with this answer. Take that change back first.",
-  "joined with another fact; undo the join first": "Something that came in with this answer was joined with another. Undo that join first.",
-  "its employer is joined with another; undo the join first": "Something that came in with this answer was joined with another. Undo that join first.",
-};
 
 /** Fixed-message errors for card questions; never carry words of any paper. */
 export class CardQuestionError extends Error {
@@ -147,14 +138,18 @@ interface QuestionUndo {
   own?: true;
   /** Their date stands on the fact now, so the same papers raise the question under this other print. It is answered as well. */
   also?: string;
-  /** What the question rested on, in ids, so a receipt goes while one of those papers is held (`answersShown`). `at`: the firm named beside it. */
-  rests?: Rests & { at?: number };
+  /** What the question rested on, in ids, so a receipt goes when one of those papers is held since (`answersShown`). `at`: the firm named beside it. `held`: a print of each source that was held already. */
+  rests?: Rests & { at?: number; held?: string[] };
   /** Of "dates": who gave the years that stood beside each other, in ids. Forgetting leaves those that stay: what they gave is nothing new. */
   seen?: ChoiceSaid;
   prevUpdatedAt?: string | null;
   /** What the owner's yeses covered of the details this answer changes: which ones and how much of them, never a word (owner-saw.ts). */
   saw?: Covered[];
+  /** Of "version": who gives the name the fact had: a suggestion, or a passage of its own (evidence id, where it starts, how long it is). */
   oldNameFrom?: number | null;
+  oldNameIn?: readonly [number, number, number];
+  /** That name itself, only where no passage of the fact has it. It goes when a paper of the fact is forgotten (forget-twin.ts). */
+  oldName?: string;
   renamed?: true;
   aliasCountBefore?: number;
   aliasCountAfter?: number;
@@ -1042,7 +1037,7 @@ interface InternalQuestion extends Question {
   /** For source_no: denial suggestion and evidence IDs. */
   sourceNoMeta?: { denialSuggestionIds: number[]; denialEvidenceIds: number[]; affirmingSuggestionIds: number[] };
   /** For which_stay: candidate stay node IDs and tie suggestion IDs. */
-  whichStayMeta?: { stayIds: number[]; tieSuggestionIds: number[] };
+  whichStayMeta?: { stayIds: number[]; tieSuggestionIds: number[]; beside: number[] };
 }
 
 function resolveEmployerKey(line: CareerLine, liveSugs: readonly LiveSuggestion[], liveFact: LiveFact | null, ctx: QuestionContext): string {
@@ -1123,7 +1118,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         : empKey;
       const farEmpScopeKey = farKind === "role" ? canonicalEmployerScopeKey(firstTie.to.employer ?? (empNameKey || null), ctx) : "";
 
-      const candidates: FactRow[] = [];
+      const candidates: FactRow[] = [], beside: number[] = [];
       for (const entries of ctx.facts.byId.values()) {
         const first = entries[0];
         if (!first) continue;
@@ -1157,7 +1152,10 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         if (!directMatch && !gluedMatch) continue;
         if (firstTie.to.from) {
           const { from } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) });
-          if (from && !startsMeet(from, firstTie.to.from)) continue;
+          if (from && !startsMeet(from, firstTie.to.from)) {
+            if (ctx.details.datesHeld(row).from) beside.push(row.id);
+            continue;
+          }
         }
         candidates.push(row);
       }
@@ -1188,7 +1186,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
             choices,
             suggestionIds: sortedUnique(tieSugs.map((s) => s.id)),
             about: null,
-            whichStayMeta: { stayIds, tieSuggestionIds: sortedUnique(tieSugs.map((s) => s.id)) },
+            whichStayMeta: { stayIds, tieSuggestionIds: sortedUnique(tieSugs.map((s) => s.id)), beside },
           });
         }
       }
@@ -1486,13 +1484,16 @@ export function conflictsOf(db: DatabaseSync, line: CareerLine, ctx?: QuestionCo
       choices,
       ...(datesMeta ? { ends: datesMeta.fromDisagrees && datesMeta.toDisagrees ? ("both" as const) : datesMeta.fromDisagrees ? ("start" as const) : ("end" as const) } : {}),
     };
-    restsOn.set(asked, restsOf(line, found));
+    const ends: End[] = datesMeta ? [...(datesMeta.fromDisagrees ? ["from" as const] : []), ...(datesMeta.toDisagrees ? ["to" as const] : [])] : kind === "one_or_two" || kind === "which_stay" ? ["from", "to"] : [];
+    needsOf.set(asked, { rests: restsOf(line, found), kind, ends, beside: found.whichStayMeta?.beside ?? [] });
     return asked;
   });
 }
 
-/** Every fact and every waiting line a question rests on, in ids, for `asksWithHeld`. Kept beside it and not in it: it is sent to the window. */
-const restsOn = new WeakMap<Question, Rests>();
+/** What a question rests on and asks of it, for `asksWithHeld`. `beside`: stays left out of it by a year that is not shown. */
+interface Needs { rests: Rests; kind: QuestionKind; ends: readonly End[]; beside: readonly number[] }
+/** Kept beside the question and not in it: it is sent to the window. */
+const needsOf = new WeakMap<Question, Needs>();
 
 /** What a question is about: the page or the card it stands on, and whose job it is when it is not the job itself. */
 export interface QuestionAbout {
@@ -1505,23 +1506,61 @@ export type AskedQuestion = Question & { about: QuestionAbout };
 export interface OpenQuestions { total: number; questions: AskedQuestion[] }
 
 /**
- * Whether one of the papers of a question is held (rt-83): of any side of it, of each firm in "are these one firm?", and of
- * each stay it may be. Then Home and the opened page do not ask it: the thing on file may have its year, name or giver from
- * the held paper alone. `at` is the firm Home names beside it: that one counts when no free paper gives its name.
+ * Whether a question has to stay away because of a held paper (rt-83), on Home and on the opened page. It is made of what
+ * may be shown already, so it is asked while it is whole without the held papers: of each fact in it an open paper gives
+ * the name, the dates it asks about are shown as they are on file, and each choice has an open paper or is the owner's own
+ * word. Where a choice, a name or a year is missing, the question would tell that something is, so nothing is asked and
+ * nothing is counted. `at` is the firm Home names beside it: that one counts when no free paper gives its name.
  * Only a hold that is on record counts. A question that does not say what it rests on is not asked.
  */
 export function asksWithHeld(db: DatabaseSync, evHolds: EvidenceHolds, holds: Holds): (question: Question, at?: string) => boolean {
-  const held = restsOnHeld(db, evHolds, holds);
+  const { papersOf, isHeld, firmHeld, freeNames } = heldPapers(db, evHolds, holds);
+  const aside = evidenceSetAside(db), nodes = db.prepare("SELECT id, kind, name, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?");
+  const yeses = db.prepare("SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ?");
+  const details = factsShown(db, { evHolds, aside }), free = (piece: Paper): boolean => evHolds(piece) === null && !aside.has(Number(piece.id)) && piece.stance !== "denies" && !OWN_NOTE.test(piece.source);
+  /** Whether an open paper of a fact gives each of these names, by its words or as it was read. */
+  const named = (fact: number, kind: CareerNodeKind, names: readonly string[]): boolean => {
+    const pieces = papersOf(fact).filter(free);
+    const left = names.filter((name) => !pieces.some((piece) => namesOne(piece.passage, [name])));
+    if (!left.length) return true;
+    const keyOf = (name: string): string => (kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name));
+    const read = new Set((yeses.all(fact) as unknown as SuggestionRow[]).flatMap((row) => saidFreely(row, holds)?.sources.map((one) => keyOf((one.change ?? { name: "" }).name)) ?? []));
+    return left.every((name) => read.has(keyOf(name)));
+  };
+  /** An end that a pass left open: a year of a held paper that no open one gives would be one choice more. */
+  const missing = (fact: number, end: End): boolean => {
+    const said = (yeses.all(fact) as unknown as SuggestionRow[]).flatMap((row) => { const own = JSON.parse(row.what) as Change, told = JSON.parse(row.sources ?? "[]") as Array<{ source: string; change?: Change }>; return (told.length ? told : [{ source: row.from_source, change: own }]).map((one) => ({ held: holds(one.source) !== null, change: normalizedDates(one.change ?? own) })); });
+    const years = (held: boolean): string[] => said.flatMap((one) => (one.held === held && one.change.do === "fact" && one.change[end] ? [one.change[end].slice(0, 4)] : []));
+    const open = new Set(years(false));
+    return years(true).some((year) => !open.has(year));
+  };
+  const whole = (fact: number, { kind, ends }: Needs): boolean => {
+    const row = nodes.get(fact) as { id: number; kind: CareerNodeKind; name: string; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
+    if (!row) return false;
+    const { aliases } = parseAttr(row.attributes), others = kind === "employer_spelling" && Array.isArray(aliases) ? aliases.filter((one): one is string => typeof one === "string") : [];
+    if (!named(fact, row.kind, [row.name, ...others])) return false;
+    return !ends.length || [fact, ...activeJoinedSources(db, fact)].every((id) => {
+      const on = id === fact ? row : (nodes.get(id) as typeof row), onFile = datesOnFile(db, id), shown = datesOnFile(db, id, details), not = details.datesHeld(on);
+      return ends.every((end) => !not[end] && onFile[end] === shown[end] && (onFile[end] !== null || !missing(id, end)));
+    });
+  };
   return (question, at) => {
-    const rests = restsOn.get(question);
-    return !rests || held(rests, at);
+    const needs = needsOf.get(question);
+    if (!needs) return true;
+    const { rests } = needs, touched = [...rests.facts, ...needs.beside].filter((id) => papersOf(id).some(isHeld));
+    if (touched.some((id) => !whole(id, needs))) return true;
+    // What stands there without a paper says that its paper is not shown.
+    if (touched.length && question.choices.some((one) => one.unsaid || (!one.sources.length && !one.yours && one.choice !== "other"))) return true;
+    const names = freeNames(rests.suggestions);
+    return names === null || firmHeld(names, at);
   };
 }
-function restsOnHeld(db: DatabaseSync, evHolds: EvidenceHolds, holds: Holds): (rests: Rests, at?: string) => boolean {
-  const papers = db.prepare("SELECT id, source, passage FROM career_evidence WHERE target = ?");
-  const waiting = db.prepare("SELECT from_source, sources, what FROM suggestions WHERE id = ?");
+type Paper = { id: number; source: string; passage: string; stance: string | null; created_at: string };
+/** What the papers of a question say of it, and which of them are held. */
+function heldPapers(db: DatabaseSync, evHolds: EvidenceHolds, holds: Holds) {
+  const papers = db.prepare("SELECT id, source, passage, stance, created_at FROM career_evidence WHERE target = ?");
+  const waiting = db.prepare("SELECT * FROM suggestions WHERE id = ?");
   const firms = db.prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = ? AND invalidated_at IS NULL");
-  type Paper = { id: number; source: string; passage: string };
   const papersOf = (fact: number): Paper[] => [fact, ...activeJoinedSources(db, fact)].flatMap((id) => papers.all(`node:${id}`) as unknown as Paper[]);
   const isHeld = (piece: Paper): boolean => heldOnRecord(evHolds, piece);
   const firmNamed = new Map<string, boolean>();
@@ -1533,31 +1572,45 @@ function restsOnHeld(db: DatabaseSync, evHolds: EvidenceHolds, holds: Holds): (r
     }
     return firmNamed.get(firm)!;
   };
-  return (rests, at) => {
-    if (rests.facts.some((id) => papersOf(id).some(isHeld))) return true;
-    const names = new Set<string>();
-    for (const id of rests.suggestions) {
-      const row = waiting.get(id) as { from_source: string; sources: string | null; what: string } | undefined;
-      const said = row ? [row.from_source, ...(JSON.parse(row.sources ?? "[]") as Array<{ source: string }>).map((one) => one.source)] : [];
-      if (said.some((source) => holds(source) !== null)) return true;
-      const { employer, to } = JSON.parse(row?.what ?? "{}") as { employer?: string; to?: { employer?: string } };
-      for (const name of [employer, to?.employer]) if (name) names.add(careerNodeKey("employer", name));
-    }
-    return at !== undefined && !names.has(careerNodeKey("employer", at)) && !named(at);
+  return {
+    papersOf,
+    isHeld,
+    firmHeld: (names: ReadonlySet<string>, at?: string): boolean => at !== undefined && !names.has(careerNodeKey("employer", at)) && !named(at),
+    /** The firms these waiting lines name, by their open sources; null when one of them has no open source at all. */
+    freeNames(suggestions: readonly number[]): Set<string> | null {
+      const names = new Set<string>();
+      for (const id of suggestions) {
+        const row = waiting.get(id) as SuggestionRow | undefined, said = row && saidFreely(row, holds);
+        if (!said) return null;
+        for (const change of [said.change, ...said.sources.flatMap((one) => one.change ?? [])]) {
+          const { employer, to } = change as { employer?: string; to?: string | { employer?: string } };
+          for (const name of [employer, typeof to === "object" ? to.employer : undefined]) if (name) names.add(careerNodeKey("employer", name));
+        }
+      }
+      return names;
+    },
+    /** Every held source under these facts and lines. `since`: when a piece of evidence came. */
+    heldUnder({ facts, suggestions }: Rests): Array<{ source: string; since: string }> {
+      const lines = suggestions.flatMap((id) => { const row = waiting.get(id) as SuggestionRow | undefined; return row ? [row.from_source, ...(JSON.parse(row.sources ?? "[]") as Array<{ source: string }>).map((one) => one.source)] : []; });
+      return [...facts.flatMap(papersOf).filter(isHeld).map((piece) => ({ source: piece.source, since: piece.created_at })), ...lines.filter((source) => holds(source) !== null).map((source) => ({ source, since: "" }))];
+    },
   };
 }
 
 /**
  * Which of the newest answers may still be shown with what they said: a receipt on the screen goes when its answer was
- * taken back or forgotten, or while a paper of its question is held. Without a word of why.
+ * taken back or forgotten, or when a paper of its question is held since. What was held when they answered was not in the
+ * question, so the receipt says none of it. Without a word of why.
  */
 export function answersShown(db: DatabaseSync): string[] {
-  const holds = sourceHolds(db), held = restsOnHeld(db, evidenceHolds(db, holds), holds), nameOf = db.prepare("SELECT name FROM career_nodes WHERE id = ?");
   if (!hasQuestionAnswersTable(db)) return [];
-  const rows = db.prepare("SELECT question, undo FROM question_answers WHERE undo IS NOT NULL ORDER BY answered_at DESC, rowid DESC LIMIT 100").all() as Array<{ question: string; undo: string }>;
-  return rows.flatMap(({ question, undo }) => {
+  const holds = sourceHolds(db), { heldUnder, firmHeld, freeNames } = heldPapers(db, evidenceHolds(db, holds), holds), nameOf = db.prepare("SELECT name FROM career_nodes WHERE id = ?");
+  const rows = db.prepare("SELECT question, undo, answered_at FROM question_answers WHERE undo IS NOT NULL ORDER BY answered_at DESC, rowid DESC LIMIT 100").all() as Array<{ question: string; undo: string; answered_at: string }>;
+  return rows.flatMap(({ question, undo, answered_at: at }) => {
     const { rests } = JSON.parse(undo) as QuestionUndo;
-    return rests && !held(rests, rests.at === undefined ? undefined : (nameOf.get(rests.at) as { name: string } | undefined)?.name) ? [question] : [];
+    if (!rests) return [];
+    const then = new Set(rests.held ?? []), firm = rests.at === undefined ? undefined : (nameOf.get(rests.at) as { name: string } | undefined)?.name;
+    return heldUnder(rests).every(({ source, since }) => then.has(valuePrint(source)) && since <= at) && !firmHeld(freeNames(rests.suggestions) ?? new Set(), firm) ? [question] : [];
   });
 }
 
@@ -1775,7 +1828,8 @@ export function answerQuestion(
       }
 
       const firm = found?.at && q.kind !== "employer_spelling" ? (db.prepare("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = ? AND invalidated_at IS NULL").get(found.at) as { id: number } | undefined) : undefined;
-      const rests = { ...restsOf(target, q), ...(firm ? { at: Number(firm.id) } : {}) };
+      const on = restsOf(target, q), held = [...new Set(heldPapers(db, ctx.evHolds, ctx.holds).heldUnder(on).map(({ source }) => valuePrint(source)))];
+      const rests = { ...on, ...(firm ? { at: Number(firm.id) } : {}), ...(held.length ? { held } : {}) };
       const seqBefore = currentMaxSeq(db);
       const upsertAnswer = db.prepare(
         `INSERT OR REPLACE INTO question_answers (question, kind, about, answer, suggestion_ids, undo, state, answered_at)
@@ -2026,6 +2080,7 @@ export function answerQuestion(
 
               undo.renamed = true;
               undo.oldNameFrom = oldNameFrom;
+              if (oldNameFrom === null) Object.assign(undo, nameKept(db, nodeRow.id, nodeRow.name, ctx.evHolds));
               undo.prevUpdatedAt = nodeRow.updated_at;
             }
           }
@@ -2109,6 +2164,37 @@ export function answerQuestion(
   });
 }
 
+const OWN_NOTE = /^sosia:(?:suggestion|fact)\//;
+type NamePiece = { id: number; source: string; passage: string; stance: string | null; created_at: string };
+const namePieces = (db: DatabaseSync, factId: number): NamePiece[] =>
+  (db.prepare("SELECT id, source, passage, stance, created_at FROM career_evidence WHERE target = ? ORDER BY id").all(`node:${factId}`) as unknown as NamePiece[]).filter((piece) => !OWN_NOTE.test(piece.source));
+/** How an undo finds the name a fact had: where a passage has it, so that no paper's words are kept twice. An open passage first. */
+function nameKept(db: DatabaseSync, factId: number, name: string, evHolds: EvidenceHolds): Pick<QuestionUndo, "oldNameIn" | "oldName"> {
+  const said = namePieces(db, factId).filter((piece) => piece.passage.includes(name)), piece = said.find((one) => evHolds(one) === null) ?? said[0];
+  return piece ? { oldNameIn: [Number(piece.id), piece.passage.indexOf(name), name.length] } : { oldName: name };
+}
+/** The name a fact had before a "which version" answer. Not while only a held paper gives it, or once its paper is forgotten. */
+function nameBefore(db: DatabaseSync, factId: number, undo: QuestionUndo, answeredAt: string): string {
+  const FORGOTTEN = "Part of this answer was forgotten; it cannot be taken back.", HELD = "A source behind this answer is held; release it before taking this back.";
+  const holds = sourceHolds(db);
+  if (typeof undo.oldNameFrom === "number") {
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(undo.oldNameFrom) as SuggestionRow | undefined;
+    if (!row) throw new CardQuestionError("decided", FORGOTTEN);
+    const free = saidFreely(row, holds);
+    if (!free) throw new CardQuestionError("decided", HELD);
+    if (free.change.do !== "fact") throw new CardQuestionError("decided", "This answer cannot be taken back.");
+    return free.change.name;
+  }
+  if (!undo.oldNameIn && undo.oldName === undefined) throw new CardQuestionError("decided", "The name it had before was not kept, so this answer cannot be taken back.");
+  const pieces = namePieces(db, factId), [id, from, length] = undo.oldNameIn ?? [0, 0, 0];
+  // Another piece can get the number of one that went.
+  const at = undo.oldNameIn && pieces.find((piece) => Number(piece.id) === id && piece.created_at <= answeredAt), name = undo.oldName ?? at?.passage.slice(from, from + length);
+  if (!name) throw new CardQuestionError("decided", "The paper that gave the name it had before is not on it any more, so this answer cannot be taken back.");
+  const evHolds = evidenceHolds(db, holds);
+  if (pieces.some((piece) => heldOnRecord(evHolds, piece)) && !pieces.some((piece) => evHolds(piece) === null && piece.stance !== "denies" && containsText(piece.passage, name))) throw new CardQuestionError("decided", HELD);
+  return name;
+}
+
 const answerPicks = (answer: string | null): boolean => answer !== null && !["unknown", "other", "later"].includes(answer);
 
 /** Whether an older answer is about the same dates, one that a newer paper did not fit. */
@@ -2181,14 +2267,14 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         if (taken.length && (undo.kind !== "dates" || saidEarlier(db, row, undo))) for (const id of taken) back.add(id);
       }
       if (back.size) {
-        if (undo.kind === "employer_spelling" && undo.factId === undefined && answerPicks(row.answer) && yesSince(db, row, () => false)) throw new CardQuestionError("decided", YES_SINCE);
+        if (undo.kind === "employer_spelling" && undo.factId === undefined && answerPicks(row.answer) && yesSince(db, row, () => false)) throw new CardQuestionError("decided", YES_FIRST);
         const stays = giveBackIn(db, [...back], now);
-        if (stays) throw new CardQuestionError("decided", STAYS_BECAUSE[stays] ?? LATER_RESTS_ON_LINE);
+        if (stays) throw new CardQuestionError("decided", staysBecause(db, stays));
         undo = JSON.parse((db.prepare("SELECT undo FROM question_answers WHERE question = ?").get(row.question) as { undo: string }).undo) as QuestionUndo;
       }
       if (undo.taken && undo.factId !== undefined) {
         const fact = db.prepare("SELECT confirmation_state FROM career_nodes WHERE id = ? AND invalidated_at IS NULL").get(undo.factId) as { confirmation_state: string } | undefined;
-        if (!fact || fact.confirmation_state === "owner_confirmed") throw new CardQuestionError("decided", fact ? YES_SINCE : LATER_RESTS_ON_LINE);
+        if (!fact || fact.confirmation_state === "owner_confirmed") throw new CardQuestionError("decided", factStays(db, undo.factId));
       }
 
       // Refuse if a later yes touched the modified fact node, or if the node was later invalidated.
@@ -2212,7 +2298,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
             .prepare("SELECT invalidated_at FROM career_nodes WHERE id = ?")
             .get(undo.factId) as { invalidated_at: string | null } | undefined;
           if (!cur || cur.invalidated_at) {
-            throw new CardQuestionError("decided", LATER_RESTS_ON_LINE);
+            throw new CardQuestionError("decided", factStays(db, undo.factId));
           }
         }
       }
@@ -2310,7 +2396,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         }
         const aliases = curAliases.slice(0, undo.aliasCountBefore);
         const names = new Set([restoredName, ...aliases].map((name) => careerNodeKey("employer", name)));
-        if (yesSince(db, row, (key) => names.has(key))) throw new CardQuestionError("decided", YES_SINCE);
+        if (yesSince(db, row, (key) => names.has(key))) throw new CardQuestionError("decided", YES_FIRST);
         const nextAttr = { ...attr };
         if (aliases.length) nextAttr.aliases = aliases;
         else delete nextAttr.aliases;
@@ -2333,16 +2419,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
 
       // Undo version rename on certificate node, reading old name live through sourceHolds (rt-40b).
       if (undo.kind === "version" && undo.factId !== undefined && undo.renamed) {
-        if (undo.oldNameFrom === undefined || undo.oldNameFrom === null) {
-          throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
-        }
-        const oldRow = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(undo.oldNameFrom) as SuggestionRow | undefined;
-        if (!oldRow) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
-        const holds = sourceHolds(db);
-        const free = saidFreely(oldRow, holds);
-        if (!free) throw new CardQuestionError("decided", "A source behind this answer is held; release it before taking this back.");
-        if (free.change.do !== "fact") throw new CardQuestionError("decided", "This answer cannot be taken back.");
-        const oldName = free.change.name;
+        const oldName = nameBefore(db, undo.factId, undo, row.answered_at);
         const nodeRow = db
           .prepare("SELECT id, valid_from, valid_to, attributes, invalidated_at FROM career_nodes WHERE id = ?")
           .get(undo.factId) as { id: number; valid_from: string | null; valid_to: string | null; attributes: string; invalidated_at: string | null } | undefined;
