@@ -166,6 +166,8 @@ export interface FactIdentities {
      * is let go. A fact made after the read is never one.
      */
     hidden: (id: number) => boolean;
+    /** Whether the owner said no to a fact when this was read, withdrawn or not. A certificate like that is no match for a new yes. */
+    denied: (id: number) => boolean;
     /** The folded names only held employers have, aliases too, each with one's id: a fact that carries one has no employer that is known. */
     heldEmployerNames: ReadonlyMap<string, number>;
 }
@@ -183,6 +185,7 @@ export function factIdentities(db: DatabaseSync, shows?: (edgeId: number) => boo
     const rows = db.prepare('SELECT n.id, n.kind, n.key, n.name, n.attributes, n.valid_from, n.valid_to, n.invalidated_at, n.confirmation_state, n.summary, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
     const rowsById = new Map<number, FactRow>(rows.map(r => [r.id, r]));
     const hidden = (id: number): boolean => rowsById.has(id) && factHidden(states, id);
+    const denied = (id: number): boolean => rowsById.has(id) && states({ nodeId: id }).state === 'denied';
     const joinedTo = new Map<number, number>();
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get()) {
         const direct = new Map<number, number>();
@@ -247,7 +250,7 @@ export function factIdentities(db: DatabaseSync, shows?: (edgeId: number) => boo
         list.push(`node:${row.to_id}`);
         employers.set(row.from_id, list);
     }
-    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), gluedByKey: new Map(), employerKeys, joinedDrops, joinedTo, joinedAliasOf, hidden, heldEmployerNames };
+    const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), gluedByKey: new Map(), employerKeys, joinedDrops, joinedTo, joinedAliasOf, hidden, denied, heldEmployerNames };
     for (const row of rows) {
         const attr = parseAttr(row.attributes);
         const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: typeof attr.suggestionEmployer === 'string' ? attr.suggestionEmployer : undefined, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
@@ -326,13 +329,14 @@ export function certificateIdentity(row: Pick<FactRow, 'name' | 'attributes' | '
  * The facts on file a suggestion is about. `sure`: name, employer and start
  * agree. `maybe`: also those where only a start is missing on one side; the
  * owner is asked which it is. Withdrawn facts take part only when asked for, and so do held ones (FactIdentities.hidden):
- * only a rule that stays silent about them may ask.
+ * only a rule that stays silent about them may ask. A certificate the owner said no to counts as withdrawn: a yes never
+ * brings its details back, it makes a new one.
  */
 export function factMatches(change: Change, facts: FactIdentities, opts: { withdrawn?: boolean; held?: boolean } = {}): { sure: FactRow[]; maybe: FactRow[] } {
     const here = (row: FactRow): boolean => !facts.joinedDrops?.has(row.id) && (!!opts.withdrawn || !row.invalidated_at) && (!!opts.held || !facts.hidden(row.id));
     if (change.kind === 'certification') {
         const wanted = change.do === 'fact' ? normalizedDates(change) as CertificateIdentity : { name: change.name };
-        const sure = facts.entries.filter(e => e.row.kind === 'certification' && sameCertificate(wanted, certificateIdentity(e.row)) && here(e.row)).map(e => e.row);
+        const sure = facts.entries.filter(e => e.row.kind === 'certification' && sameCertificate(wanted, certificateIdentity(e.row)) && here(e.row) && (!!opts.withdrawn || !facts.denied(e.row.id))).map(e => e.row);
         return { sure, maybe: sure };
     }
     const wanted = suggestionIdentity(change, facts);
@@ -359,8 +363,6 @@ export function heldBeside(change: Change, facts: FactIdentities): number[] {
 export function matchingFact(change: Change, facts: FactIdentities): FactRow | undefined { const { sure } = factMatches(change, facts); return sure.length === 1 ? sure[0] : undefined; }
 /** The facts the owner has to choose from; empty when it is clear which one it is, or that it is a new one. */
 export function factChoices(change: Change, facts: FactIdentities): FactRow[] {
-    if (change.kind === 'certification')
-        return [];
     const { sure, maybe } = factMatches(change, facts);
     return sure.length === 1 ? [] : sure.length ? sure : maybe;
 }
@@ -373,7 +375,7 @@ export function employerOf(id: number, facts: FactIdentities): string | null {
         return null;
     return key.startsWith('node:') ? facts.byId.get(Number(key.slice(5)))?.[0]?.row.name ?? null : JSON.parse(entry.row.attributes).suggestionEmployer ?? key;
 }
-/** Active certificates, including legacy keys and written dates. One known only from held sources is not among them. */
+/** Active certificates, including legacy keys and written dates. One known only from held sources, or denied, is not among them. */
 export function activeCertificates(db: DatabaseSync, states = statesFor(db)): Array<CertificateIdentity & {
     key: string;
 }> {
@@ -384,7 +386,7 @@ export function activeCertificates(db: DatabaseSync, states = statesFor(db)): Ar
         attributes: string;
         valid_from: string | null;
         valid_to: string | null;
-    }>).filter((node) => !factHidden(states, node.id)).map((node) => {
+    }>).filter((node) => !factHidden(states, node.id) && states({ nodeId: node.id }).state !== 'denied').map((node) => {
         return {key:node.key,...certificateIdentity(node)};
     });
 }

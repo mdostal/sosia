@@ -2721,7 +2721,7 @@ export function conflictsForEmployerFacts(
         noteScoped(row.kind, row.name, empGroup);
       }
     }
-    if (row.kind === "certification") {
+    if (row.kind === "certification" && shared.states({ nodeId: row.id }).state !== "denied") {
       const issuer = parseAttr(row.attributes).issuer;
       if (typeof issuer === "string" && issuer.trim()) noteCertIssuer(row.name, issuer.trim());
     }

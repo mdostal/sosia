@@ -1674,7 +1674,7 @@ describe("POST /api/certificate", () => {
     });
     const freeDocC = addText(
       app.home,
-      { name: "free-reef-pilot.txt", text: `${GIVER}\nCertificate of Completion\nAwarded to ${OWNER}\nReef Pilot valid until 2025` },
+      { name: "free-reef-pilot.txt", text: `${GIVER}\nCertificate of Completion\nAwarded to ${OWNER}\n${GIVER} Reef Pilot valid until 2025` },
       { now: NOW },
     );
     expect(
@@ -1796,7 +1796,11 @@ describe("POST /api/certificate", () => {
       body: { name: "Siren", version: "4", issuer: "New Board" },
     });
     expect(live.status).toBe(200);
-    const liveId = factIdOf(live.json.link);
+    const roleId = write(app.home, (db) => {
+      const role = upsertCareerNode({ kind: "role", name: "Watch Keeper", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: role.id, toId: factIdOf(live.json.link), relation: "evidenced_by", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      return role.id;
+    });
 
     const paper = addText(app.home, { name: "siren-5.txt", text: "Completed Siren 5." }, { now: NOW });
     expect(
@@ -1817,9 +1821,9 @@ describe("POST /api/certificate", () => {
       const cardQs = conflictsOf(db, cardLine!).filter((q) => q.kind === "version");
       expect(cardQs).toHaveLength(1);
 
-      const page = opened(db, liveId);
-      expect(page).not.toBeNull();
-      expect(page!.fact.conflict?.kind).toBe("version");
+      // The same question stands on the page of the job the certificate is tied to.
+      const line = opened(db, roleId)!.groups.flatMap((group) => group.lines).find((l) => l.link === live.json.link);
+      expect(line?.conflict?.kind).toBe("version");
     });
   });
 });

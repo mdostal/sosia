@@ -25,6 +25,8 @@ import {
   type Said,
   saidFreely,
   type SuggestionRow,
+  keepCertificatesOne,
+  LATER_RESTS,
   takeBackIn,
   write,
 } from "./record.ts";
@@ -1808,7 +1810,7 @@ export function answerQuestion(
  */
 export function takeBackAnswer(home: string, print: string, question: string, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
-  write(home, (db) => {
+  write(home, (db) => keepCertificatesOne(db, () => {
     try {
       if (!hasQuestionAnswersTable(db)) throw new CardQuestionError("not_found", "No answer is stored for that question.");
       const row = db
@@ -2024,5 +2026,5 @@ export function takeBackAnswer(home: string, print: string, question: string, op
       }
       throw error;
     }
-  });
+  }, () => new CardQuestionError("decided", LATER_RESTS)));
 }

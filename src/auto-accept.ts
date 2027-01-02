@@ -554,11 +554,11 @@ function rulesNow(db: DatabaseSync) {
     }
     const found = [...foundSet];
     if (!found.length) return false;
-    // A withdrawn fact counts whatever dates are given now.
+    // A withdrawn fact counts whatever dates are given now, and so does a certificate the owner said no to.
     const { from: _from, to: _to, ...undated } = change as FactChange;
     return (
       refusedAcross(db, change, { facts, found, ties: refusals.ties, withdrawnEdges: refusals.withdrawnEdges }, source) ||
-      factMatches(undated as Change, facts, { withdrawn: true, held: true }).maybe.some((row) => row.invalidated_at)
+      factMatches(undated as Change, facts, { withdrawn: true, held: true }).maybe.some((row) => row.invalidated_at || (row.kind === "certification" && facts.denied(row.id)))
     );
   };
   const holds = sourceHolds(db);

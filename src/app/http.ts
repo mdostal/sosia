@@ -101,7 +101,7 @@ export function decisionError(error: unknown): AppError {
   const known = knownProblem(error);
   if (known) return asAppError(known);
   if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
-  if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
+  if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message.replace(/\.$/, "")}. Nothing was changed.`);
   if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
   if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();
   return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
