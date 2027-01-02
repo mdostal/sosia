@@ -153,3 +153,36 @@ export function checkLicences(lock: Lock): string[] {
   }
   return problems;
 }
+
+/** Code built into what ships beside the app may also be given away with no condition at all, or under Pillow's MIT-CMU, which asks for its notice like MIT. */
+const BUILT_IN = (id: string) => SHIPS(id) || id === "MIT-0" || id === "MIT-CMU" || id === "LicenseRef-Public-Domain";
+
+interface VendorLicences {
+  file: string;
+  licence?: unknown;
+  build?: { notices?: { name?: unknown; licence?: unknown; file?: unknown }[] };
+}
+
+/**
+ * Every manifest in vendor/ whose licence may not ship with an MIT app (what
+ * ships beside the app, rt-89), by the same rule as a dependency that ships,
+ * and every piece of somebody else's code in a built program that may not, or
+ * that has no notice. That the notices are complete is checked against the
+ * source when it is built (noticesOf in scripts/vendor.ts).
+ */
+export function checkVendorLicences(manifests: VendorLicences[]): string[] {
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  return manifests.flatMap(({ file, licence, build }) => {
+    const id = text(licence);
+    const problems = id && allowed(id, SHIPS) ? [] : [`${file}: ${id || "no licence"} ships beside the app`];
+    if (!build) return problems;
+    if (!build.notices?.length) return [...problems, `${file}: a built program without notices of the code inside it`];
+    for (const notice of build.notices) {
+      const name = text(notice.name) || "unnamed code";
+      const inner = text(notice.licence);
+      if (!inner || !allowed(inner, BUILT_IN)) problems.push(`${file}: ${name}: ${inner || "no licence"} ships beside the app`);
+      if (!text(notice.file)) problems.push(`${file}: ${name}: no notice`);
+    }
+    return problems;
+  });
+}
