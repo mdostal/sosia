@@ -10,10 +10,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { autoNotice, rateAuto, runAuto, setAuto, takeAgain, takeBackRating, undoAuto, type AutoLevel } from "../auto-accept.ts";
 import { answerQuestion, openQuestions, takeBackAnswer, type AskedQuestion } from "../card-questions.ts";
 import { forget } from "../forget.ts";
+import { joinFacts, undoJoin } from "../join.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { opened } from "../opened.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { accept, addDocument, sayNoToFact, sayYesToFact, suggest, type Change, write } from "../record.ts";
+import { accept, addDocument, sayNoToFact, sayYesToFact, suggest, takeBack, type Change, write } from "../record.ts";
 
 let root: string, home: string, clock: number, n: number;
 beforeEach(() => {
@@ -420,6 +421,18 @@ describe("papers with different ends and no answer", () => {
     expect(page("Lead printer").head.differed).toBeUndefined();
   });
 
+  it("with a third year of a held paper it stays away, as one choice would be missing; with a year another one gives too it is asked", async () => {
+    two(printer("2012")), two(printer("2014"));
+    const again = paper(printer("2014")), third = paper(printer("2016"));
+    await run();
+    const asked = () => list().questions.map((q) => q.choices.map((c) => c.label));
+    expect(asked()).toEqual([["2012", "2014", "2016"]]);
+    holdPaper(home, third.doc);
+    expect([asked(), page("Lead printer").fact.conflict]).toEqual([[], undefined]);
+    releasePaper(home, third.doc);
+    holdPaper(home, again.doc);
+    expect(asked()).toEqual([["2012", "2014", "2016"]]);
+  });
   it("says that none of the papers names the year only where that is true: one gives the start, another the end", async () => {
     two(role("Lead printer", "Ash Press", "2015"));
     two(role("Lead printer", "Ash Press", undefined, "2018"));
@@ -573,13 +586,19 @@ describe("a later job that went to the firm the owner said is the same", () => {
     expect([at("Bosun"), list().total]).toEqual(["Gullwing Ferries", 0]);
   });
 
-  const own: Record<string, { do: () => unknown; says: RegExp }> = {
-    "a yes": { do: () => sayYesToFact(home, idOf("Bosun"), tick()), says: /^You said yes to something that came in with this answer/ },
-    "a yes before a pass": { do: () => undefined, says: /^You said yes to something that came in with this answer/ },
-    "a no": { do: () => sayNoToFact(home, idOf("Bosun"), tick()), says: /^You said no to something that came in with this answer/ },
-    "a correction": { do: () => { two(role("Bosun", "Gullwing Ferries", "2016", "2019")); answer(ask("dates"), { pick: "2019" }); }, says: /^You changed something that came in with this answer/ },
-    "a line judged right": { do: () => rateAuto(home, { id: rows("SELECT id FROM auto_accepts WHERE target = ?", `node:${idOf("Bosun")}`)[0]!.id, rating: "right" }, { ...tick(), ...OPEN }), says: /^You said yes to something/ },
+  const yeses = (): number[] => rows("SELECT id FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner'").map((one) => one.id);
+  const line = (): number => rows("SELECT id FROM auto_accepts WHERE target = ?", `node:${idOf("Bosun")}`)[0]!.id;
+  /** What the owner does in between, what the refusal says, and what it tells them to do first: after that, the Undo works. */
+  const own: Record<string, { do: () => unknown; says: string; first?: () => unknown }> = {
+    "a yes to the job itself": { do: () => sayYesToFact(home, idOf("Bosun"), tick()), says: "Undo would change something you said yes to. That yes cannot be taken back, so your answer stays." },
+    "a yes before a pass": { do: () => undefined, says: "Undo would change something you said yes to. Take that yes back first.", first: () => yeses().reverse().forEach((id) => takeBack(home, id)) },
+    "a no": { do: () => sayNoToFact(home, idOf("Bosun"), tick()), says: "Undo would change something you said no to. That no cannot be taken back, so your answer stays." },
+    "a correction": { do: () => { two(role("Bosun", "Gullwing Ferries", "2016", "2019")); correction = answer(ask("dates"), { pick: "2019" }); }, says: "Undo would change something you changed since. Take that change back first.", first: () => correction() },
+    "a line judged right": { do: () => rateAuto(home, { id: line(), rating: "right" }, { ...tick(), ...OPEN }), says: "Undo would change something you said yes to. Take that yes back first.", first: () => takeBackRating(home, line(), { ...tick(), ...OPEN }) },
+    "a line judged right, and a yes to the job itself before": { do: async () => { sayYesToFact(home, idOf("Bosun"), tick()); await rateAuto(home, { id: line(), rating: "right" }, { ...tick(), ...OPEN }); }, says: "Undo would change something you said yes to. That yes cannot be taken back, so your answer stays." },
+    "a no by another answer": { do: () => { paper({ do: "evidence", kind: "role", name: "Bosun", stance: "denies" } as Change); two(role("Bosun", "Gullwing Ferries", "2016-02", "2017")); correction = answer(ask("source_no"), { choice: "goes" }); }, says: "Undo would change something you said no to with another answer. Take that answer back first.", first: () => correction() },
   };
+  let correction: () => void;
   it("their own yes stands where the firm on file has the name of the paper again", async () => {
     await ways["the one on file"]!();
     const takeBack = answer(ask(), { pick: "Gullwing Ferry Co" });
@@ -600,8 +619,27 @@ describe("a later job that went to the firm the owner said is the same", () => {
     else await run();
     await one.do();
     const before = stands();
-    expect(takeBack).toThrow(expect.objectContaining({ code: "decided", message: expect.stringMatching(one.says) }));
+    expect(takeBack).toThrow(expect.objectContaining({ code: "decided", message: one.says }));
     expect(stands()).toEqual(before);
+    if (!one.first) return;
+    await one.first();
+    expect(takeBack, "what it says to do first is enough").not.toThrow();
+  });
+
+  for (const [way, taken] of Object.entries({ "said yes to": (id: number) => void accept(home, [id], tick()), "taken in by a pass": async () => void (await run("wide")) })) it(`a firm ${way} and joined into another since: that join first, nobody said no to it`, async () => {
+    const firm = (name: string, from: string): Paper => paper({ do: "fact", kind: "employer", name, from });
+    two({ do: "fact", kind: "employer", name: "Larkspur Maps", from: "2001" });
+    await taken(rows("SELECT id FROM suggestions WHERE state = 'waiting'")[0]!.id);
+    firm("Larkspur Maps", "2003");
+    const takeBack = answer(ask("dates"), { pick: "2003" });
+    firm("Tide Charts", "1999");
+    accept(home, [rows("SELECT id FROM suggestions WHERE state = 'waiting' ORDER BY id DESC")[0]!.id], tick());
+    const { join } = joinFacts(home, idOf("Tide Charts"), idOf("Larkspur Maps"), { now: new Date((clock += 1000)) });
+    const before = stands();
+    expect(takeBack).toThrow(expect.objectContaining({ code: "decided", message: "Undo would change something that is joined with another. Undo that join first." }));
+    expect(stands()).toEqual(before);
+    undoJoin(home, join, { now: new Date((clock += 1000)) });
+    expect(takeBack, "what it says to do first is enough").not.toThrow();
   });
 
   it("a later job whose paper is held goes back too, and nothing tells of it", async () => {
@@ -690,6 +728,30 @@ describe("why something was taken in", () => {
     await run();
     expect([page("Deckhand").head.withAnswer, page("Cook").head.withAnswer, page("Gullwing Ferry Co").head.withAnswer]).toEqual([true, undefined, true]);
     expect(notice()).toMatchObject({ answered: 1 });
+  });
+  const before: Record<string, [first: () => unknown, then: () => unknown, kind: string, say: Said, page: string]> = {
+    "the year on file picked": [() => two(printer("2012")), () => two(printer("2014")), "dates", { pick: "2012" }, "Lead printer"],
+    "the other year picked": [() => two(printer("2012")), () => two(printer("2014")), "dates", { pick: "2014" }, "Lead printer"],
+    "the version on file picked": [() => two(safety("Harbour safety 4")), () => two(safety("Harbour safety 5")), "version", { pick: "Harbour safety 4" }, "Harbour safety 4"],
+    "the firm on file picked": [() => two(role("Deckhand", "Gullwing Ferries", "2010", "2012")), () => two(role("Cook", "Gullwing Ferry Co", "2013", "2015")), "employer_spelling", { pick: "Gullwing Ferries" }, "Gullwing Ferries"],
+    "the other spelling picked": [() => two(role("Deckhand", "Gullwing Ferries", "2010", "2012")), () => two(role("Cook", "Gullwing Ferry Co", "2013", "2015")), "employer_spelling", { pick: "Gullwing Ferry Co" }, "Gullwing Ferry Co"],
+  };
+  for (const [name, [first, then, kind, say, title]] of Object.entries(before)) it(`what was on file before they answered is not there with their answer, also after a later pass: ${name}`, async () => {
+    first();
+    await run();
+    const was = notice();
+    then();
+    answer(ask(kind), say);
+    for (const _ of [1, 2]) {
+      expect(notice()).toEqual(was);
+      expect(page(title).head.withAnswer).toBeUndefined();
+      await run();
+    }
+    if (kind !== "employer_spelling") return;
+    // What went in after it is.
+    two(role("Bosun", say === before["the firm on file picked"]![3] ? "Gullwing Ferry Co" : "Gullwing Ferries", "2016", "2017"));
+    await run();
+    expect([page("Bosun").head.withAnswer, page("Deckhand").head.withAnswer, notice()]).toEqual([true, undefined, was]);
   });
   it("nobody answered: the papers alone, also with an end open", async () => {
     ends();

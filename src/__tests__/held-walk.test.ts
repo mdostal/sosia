@@ -164,6 +164,7 @@ const READ: Record<string, () => string[]> = {
   "/api/waiting": () => [`/api/waiting?limit=${LIMIT}`],
   "/healthz": () => ["/healthz"],
 };
+/** A body may be made from the reply before it. */
 type Step = [method: string, route: string, body?: unknown];
 /** "These two are one" for each kind that can be joined, and the page each of the two opens then. */
 const joins = (): Step[] => JOINABLE_KINDS.flatMap((kind): Step[] => [["POST", "/api/join", { keep: factOf(kind, "mixed"), drop: factOf(kind, "mixedyes") }], ["GET", `/api/opened/${factOf(kind, "mixed")}`], ["GET", `/api/opened/${factOf(kind, "mixedyes")}`]]);
@@ -183,6 +184,12 @@ const WRITE: Record<string, () => Step[]> = {
   "/api/certificate": () => [
     ["POST", "/api/certificate", { name: nameOf("certification", "mixed") }],
     ["POST", "/api/certificate", { name: nameOf("certification", "oldyes"), issuer: "Tidewell Institute", from: "2019" }],
+    // "This is another one": beside one of which a paper is held.
+    ["POST", "/api/certificate", { name: nameOf("certification", "mixed"), another: true }],
+  ],
+  "/api/certificate/undo": () => [
+    ["POST", "/api/certificate", { name: nameOf("certification", "mixed"), another: true }],
+    ["POST", "/api/certificate/undo", (saved: { link: string; suggestion: number }) => ({ link: saved.link, suggestion: saved.suggestion })],
   ],
   "/api/chat": () => [["POST", "/api/chat", { text: "What do I know?" }], ["GET", "/api/chats"]],
   "/api/documents/:id/read": () => [["POST", `/api/documents/${twin.open}/read`]],
@@ -319,9 +326,11 @@ describe("what only a held paper says", () => {
     for (const [name, steps] of Object.entries(WRITE)) {
       const { ask } = await copyDoor();
       sent.length = 0;
-      let answered = 0;
+      let answered = 0, before: unknown;
       for (const [method, route, body] of steps()) {
-        const reply = await ask(method, route, body);
+        const reply = await ask(method, route, typeof body === "function" ? body(before) : body);
+        before = reply.json;
+        if (route === "/api/certificate/undo") expect(reply.status, reply.text).toBe(200);
         expect(reply.status, `${method} ${route} ${reply.text.slice(0, 200)}`).toBeLessThan(500);
         if (reply.status < 400) answered += 1;
         out.push(...leaks(`${method} ${route}`, reply.text));
@@ -403,6 +412,9 @@ describe("what only a held paper says", () => {
           out.push(...leaks(`Undo, ${asked.kind}`, reply.text));
         }
         expect(undone).toBeGreaterThan(0);
+        // What open papers say by themselves is asked all the same, and none of it goes quiet by the hold.
+        const still = (await list()).filter((one) => !JSON.stringify(one).includes("yours")).map((one) => `${one.kind}: ${one.choices.map((each) => each.label).join(", ")}`).sort();
+        expect(still).toEqual(["dates: 1991, 1993", "employer_spelling: Gullwing Ferry Co, Gullwing Ferries, Different firms", "version: Safe mooring 5, Safe mooring 4"].sort());
         out.push(...(await readAll(ask, `after ${way} undone, `)), ...(await toNeighbour(asker)));
         await closeLast();
         expect([...new Set(out)]).toEqual([]);

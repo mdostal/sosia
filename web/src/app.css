@@ -11069,3 +11069,101 @@ html:has(.tl-axis) {
     border-color: CanvasText;
   }
 }
+
+/* ---------- A certificate the owner types in (rt-103) ---------- */
+.cf .pf-box {
+  margin-top: var(--space-3);
+}
+
+.cf .pf-box .pf-field input {
+  width: 100%;
+}
+
+.cf .pf-field input[aria-invalid="true"] {
+  border: 2px solid var(--stopped);
+}
+
+.cf .pf-box .cf-wrong {
+  margin-top: var(--space-1);
+  color: var(--stopped);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+
+.cf .pf-box .cf-hint {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+}
+
+.cf-date {
+  min-width: 0;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.cf-date legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+/* The thin line beside the heading, as drawn. */
+.cf-date legend::after {
+  content: "";
+  flex: 1;
+  min-width: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.cf-parts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.cf-parts .pf-field {
+  margin-top: var(--space-2);
+}
+
+@container pf (max-width: 38rem) {
+  .cf-parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cf .pf-box .cf-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+
+.cf-word {
+  white-space: normal;
+}
+
+.cf-says {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+}
+
+.cf-says div {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.cf-says dt {
+  color: var(--soft);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+
+.cf-says dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

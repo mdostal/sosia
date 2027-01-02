@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { openWindow, still, test } from "./fixture.ts";
+import { openWindow, still, test, type Served } from "./fixture.ts";
 
 /** What a link must make the panel show. */
 type Sign = { link: string; kind: "fact" | "evidence" | "recording" | "turn"; text: string; held: string | null };
@@ -995,3 +995,228 @@ for (const width of [1440, 1100, 390, 320] as const) {
     });
   }
 }
+
+// ---------- A certificate the owner types in (rt-103, PANT-4899) ----------
+const TYPED_NUMBER = "TW-7781-Q";
+/** Set to a folder to keep a picture of every state at every size. */
+const PICTURES = process.env["SOSIA_PICTURES"];
+
+/** One state at 1440 and 390 in both colours, then 320, 1100 and with text twice as big. */
+async function typedAtEverySize(page: Page, state: string): Promise<void> {
+  const before = page.viewportSize()!;
+  const picture = async (name: string) => void (PICTURES && (await page.screenshot({ path: `${PICTURES}/${state}-${name}.png`, fullPage: true })));
+  const fits = async (where: string) => {
+    const wrong = () =>
+      page.evaluate(() => {
+        const out: string[] = [];
+        if (document.documentElement.scrollWidth > window.innerWidth) out.push(`sideways scroll ${document.documentElement.scrollWidth}`);
+        for (const el of document.querySelectorAll<HTMLElement>(".cf *")) {
+          const box = el.getBoundingClientRect(), style = getComputedStyle(el);
+          if (!box.width || !el.innerText?.trim()) continue;
+          if (box.right > window.innerWidth + 1 || box.left < -1) out.push(`off screen: ${el.className || el.tagName}`);
+          if (style.overflowX !== "visible" && style.display !== "inline" && el.scrollWidth > el.clientWidth + 1) out.push(`cut: ${el.className || el.tagName}`);
+        }
+        return out;
+      });
+    await expect.poll(wrong, { message: where, timeout: 3_000 }).toEqual([]);
+  };
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await still(page);
+      const where = `${state}, ${size.width}, ${theme}`;
+      await fits(where);
+      const small = await page.locator(".cf button, .cf input").evaluateAll((all) => all.map((el) => ({ says: el.textContent, height: el.getBoundingClientRect().height })).filter((one) => one.height < 43.5));
+      expect(small, where).toEqual([]);
+      expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`), where).toEqual([]);
+      await picture(`${size.width}-${theme}`);
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  for (const width of [320, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    await still(page);
+    await fits(`${state}, ${width}`);
+    await picture(`${width}-light`);
+  }
+  await page.evaluate(() => void (document.documentElement.style.fontSize = "200%"));
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await fits(`${state}, ${width}, text at 200 %`);
+    await picture(`${width}-text200`);
+  }
+  await page.evaluate(() => void (document.documentElement.style.fontSize = ""));
+  await page.setViewportSize(before);
+}
+
+const onCertificates = async (page: Page, served: Served) => {
+  await openWindow(page, served);
+  await ready(page);
+  await page.goto(`${new URL(served.url).origin}/#/record?view=certificates`);
+  await expect(page.getByRole("button", { name: "Type one in" })).toBeVisible();
+};
+const typed = (page: Page) => page.locator(".cf");
+const field = (page: Page, name: RegExp) => typed(page).getByRole("textbox", { name });
+const datePart = (page: Page, side: "From" | "Until", part: string) => typed(page).getByRole("group", { name: new RegExp(`^${side}`) }).getByRole("textbox", { name: part });
+const press = (page: Page, name: string) => typed(page).getByRole("button", { name, exact: true }).click();
+const onFile = (page: Page, name: string) => typed(page).getByRole("heading", { name: `${name} is on file.` });
+
+test("rt-103: a certificate is typed in: empty, only the name, saved, on file already, another date", async ({ page, serve }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await onCertificates(page, await serve("record-certificates"));
+  const opener = page.getByRole("button", { name: "Type one in" });
+
+  await opener.click();
+  await expect(typed(page).getByRole("heading", { name: "Type a certificate" })).toBeFocused();
+  for (const box of await typed(page).getByRole("textbox").all()) await expect(box).toHaveValue("");
+  await typedAtEverySize(page, "cert-empty");
+
+  await field(page, /^Name/).fill("Rope splicing");
+  await press(page, "Save");
+  await expect(onFile(page, "Rope splicing")).toBeFocused();
+  await expect(typed(page).getByText("your own word")).toBeVisible();
+  await expect(typed(page).locator("dd")).toHaveText(["not on file", "not on file", "not on file", "not on file"]);
+  await expect(page.getByRole("button", { name: "Rope splicing", exact: true })).toBeVisible();
+  await typedAtEverySize(page, "cert-only-name");
+
+  const full = async (from: string) => {
+    await field(page, /^Name/).fill("Orderbase Basics");
+    await field(page, /^Given by/).fill("Gullwing");
+    await field(page, /^Version/).fill("4");
+    await datePart(page, "From", "Year").fill(from);
+  };
+  await press(page, "Type another");
+  await full("2011");
+  await field(page, /^Number/).fill(TYPED_NUMBER);
+  await typedAtEverySize(page, "cert-year-only");
+  await press(page, "Save");
+  await expect(onFile(page, "Orderbase Basics 4")).toBeFocused();
+  await expect(page.locator("body")).not.toContainText(TYPED_NUMBER);
+  expect(page.url()).not.toContain(TYPED_NUMBER);
+  await typedAtEverySize(page, "cert-saved");
+
+  // The same again: no second one, and the one on file opens.
+  await press(page, "Type another");
+  await full("2011");
+  await press(page, "Save");
+  await expect(typed(page).getByRole("alert")).toContainText("This one is on file already.");
+  await expect(typed(page).getByRole("button", { name: "Open it" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Orderbase Basics 4", exact: true })).toHaveCount(1);
+  await typedAtEverySize(page, "cert-exists");
+  await press(page, "Open it");
+  await expect(page.getByRole("article", { name: "Orderbase Basics 4" })).toBeVisible();
+  await page.getByRole("button", { name: /^Close/ }).first().click();
+
+  await press(page, "Change date or number");
+  await expect(datePart(page, "From", "Year")).toBeFocused();
+  await datePart(page, "From", "Year").fill("2015");
+  await press(page, "Save");
+  await expect(onFile(page, "Orderbase Basics 4")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Orderbase Basics 4", exact: true })).toHaveCount(2);
+
+  await page.goto(page.url().replace(/#.*/, "#/timeline"));
+  await expect(page.locator("main")).toContainText("Orderbase Basics 4");
+  await expect(page.locator("main")).toContainText("2011");
+});
+
+test("rt-103: not saved, a year that cannot be read, and what was typed stays", async ({ page, serve }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await onCertificates(page, await serve("record-certificates"));
+  await page.getByRole("button", { name: "Type one in" }).click();
+  await field(page, /^Name/).fill("Orderbase Basics 9");
+  await datePart(page, "From", "Year").fill("20111");
+  await field(page, /^Number/).fill(TYPED_NUMBER);
+  await press(page, "Save");
+  await expect(datePart(page, "From", "Year")).toBeFocused();
+  await expect(typed(page).getByText("Use four digits, like 2011.", { exact: true })).toBeVisible();
+  await expect(typed(page).getByRole("alert")).not.toContainText(TYPED_NUMBER);
+  await typedAtEverySize(page, "cert-bad-year");
+
+  await datePart(page, "From", "Year").fill("2011");
+  await page.route("**/api/certificate", (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"internal","message":"x"}}' }), { times: 1 });
+  await press(page, "Try again");
+  await expect(typed(page).getByRole("alert")).toContainText("Sosia could not save that. Your twin did not change");
+  await typedAtEverySize(page, "cert-not-saved");
+
+  // Left and opened again.
+  await page.goto(page.url().replace(/#.*/, "#/timeline"));
+  await page.goto(page.url().replace(/#.*/, "#/record?view=certificates"));
+  await expect(field(page, /^Name/)).toHaveValue("Orderbase Basics 9");
+  await expect(field(page, /^Number/)).toHaveValue(TYPED_NUMBER);
+  await press(page, "Try again");
+  await expect(onFile(page, "Orderbase Basics 9")).toBeFocused();
+});
+
+test("rt-103: with keys alone, in reading order; Escape closes one layer; less motion only fades", async ({ page, serve }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await onCertificates(page, await serve("record-certificates"));
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { moved: string[] }).moved = []);
+    document.addEventListener("animationstart", (e) => {
+      const el = e.target as HTMLElement;
+      if (!el.closest(".cf")) return;
+      for (const a of el.getAnimations()) for (const frame of (a.effect as KeyframeEffect).getKeyframes()) if (Object.keys(frame).some((k) => !["offset", "computedOffset", "easing", "composite", "opacity"].includes(k))) seen.push((a as CSSAnimation).animationName);
+    });
+  });
+  const opener = page.getByRole("button", { name: "Type one in" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  await expect(typed(page).getByRole("heading", { name: "Type a certificate" })).toBeFocused();
+  const order: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Tab");
+    order.push(await page.evaluate(() => (document.activeElement as HTMLElement).getAttribute("data-cf") ?? document.activeElement!.textContent ?? ""));
+  }
+  expect(order).toEqual(["name", "issuer", "version", "fromY", "fromM", "fromD", "toY", "toM", "toD", "number", "save", "Cancel"]);
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await expect(typed(page).locator("form")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Rope splicing");
+  await page.keyboard.press("Enter");
+  await expect(onFile(page, "Rope splicing")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { moved: string[] }).moved)).toEqual([]);
+});
+
+test("rt-103: a copy says why it cannot write", async ({ page, serve }) => {
+  await onCertificates(page, await serve("record-certificates-mirror"));
+  await page.getByRole("button", { name: "Type one in" }).click();
+  await expect(typed(page).getByText("This twin is a copy of what GigRadar holds", { exact: false })).toBeVisible();
+  await expect(typed(page).getByRole("button", { name: "Save" })).toBeDisabled();
+  await typedAtEverySize(page, "cert-copy");
+});
+
+test("rt-103: one on file already is never a dead end, and what was typed is taken back with Undo", async ({ page, serve }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await onCertificates(page, await serve("record-certificates"));
+  const rows = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.getByRole("button", { name: "Type one in" }).click();
+  // One with nothing to tell apart, and one whose paper is held: both offer the same.
+  const offered: string[] = [];
+  for (const name of ["First aid", "Kiln firing"]) {
+    await field(page, /^Name/).fill(name);
+    await datePart(page, "From", "Year").fill("2015");
+    await field(page, /^Number/).fill("AB-2");
+    await datePart(page, "From", "Year").press("Enter");
+    await expect(typed(page).getByRole("alert")).toContainText("This one is on file already.");
+    offered.push((await typed(page).getByRole("alert").innerText()).replaceAll(name, "…"));
+    if (name === "First aid") await typedAtEverySize(page, "cert-exists-another");
+    await press(page, "This is another one");
+    await expect(onFile(page, name)).toBeFocused();
+    await expect(rows(name)).toHaveCount(2);
+    await press(page, "Undo");
+    await expect(typed(page).getByRole("heading", { name: `Removed. ${name} is no longer on file.` })).toBeFocused();
+    await expect(rows(name)).toHaveCount(1);
+    if (name === "First aid") await typedAtEverySize(page, "cert-undone");
+    await press(page, "Type another");
+  }
+  expect(new Set(offered).size).toBe(1);
+});

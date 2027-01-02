@@ -17,13 +17,13 @@ import { answerCard, careerCards } from "../career-cards.ts";
 import { certificateKey, nameWithVersion, paperOf } from "../certificates.ts";
 import { openChoices } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
-import { askForOthers, chooseSeen } from "../for-others.ts";
+import { askForOthers, chooseSeen, seenOf } from "../for-others.ts";
+import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { addCareerEvidence, getCareerNode, linkCareerNodes, listCareerEvidence, listCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin, setMeta, twinDbPath } from "../home.ts";
 import { forModel } from "../model/for-model.ts";
 import { opened } from "../opened.ts";
 import { listFacts, listWaiting, openSource } from "../owner.ts";
-import { holdPaper } from "../paper-hold.ts";
 import { accept, addText, addTranscript, DecisionError, holdRecording, listSuggestions, refuse, sayNoToFact, suggest, takeBack, write } from "../record.ts";
 import { statesFor } from "../state.ts";
 import { find, open, proveNode, resumeFacts } from "../twin.ts";
@@ -808,6 +808,30 @@ describe("POST /api/certificate", () => {
     expect(again.status).toBe(200);
   });
 
+  it("answers the same whatever is guessed of a number or a date that only a held paper gives (rt-103)", async () => {
+    const app = await started();
+    const open = addText(app.home, { name: "badge.txt", text: "Beacon Safety" }, { now: NOW });
+    const paper = addText(app.home, { name: "scan.txt", text: "Beacon Safety\nCredential ID: SHB-99\nIssued 2021" }, { now: NOW });
+    const id = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        { kind: "certification", name: "Beacon Safety", identityKey: certificateKey({ name: "Beacon Safety", credentialId: "SHB-99", from: "2021" }), validFrom: "2021", attributes: { credentialId: "SHB-99" }, confirmationState: "proposed" },
+        { db, now: NOW },
+      );
+      for (const doc of [open, paper]) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Beacon Safety" }, { db, now: NOW });
+      return node.id;
+    });
+    holdPaper(app.home, paper.id);
+    const before = hashDb(app.home);
+    const replies = [];
+    for (const guess of [{ credentialId: "SHB-99" }, { credentialId: "SHB-00" }, { from: "2021" }, { from: "1999" }, {}]) {
+      const res = await app.here("POST", "/api/certificate", { key: app.key, body: { name: "Beacon Safety", ...guess } });
+      replies.push({ status: res.status, json: res.json });
+    }
+    expect(new Set(replies.map((one) => JSON.stringify(one))).size).toBe(1);
+    expect(replies[0]).toMatchObject({ status: 409, json: { link: `sosia:fact/${id}` } });
+    expect(hashDb(app.home)).toBe(before);
+  });
+
   it("answers as if new for a certificate matching a held one, revealing nothing in text, count, or status", async () => {
     const app = await started();
     const secretIssuer = "Secret Harbour Board";
@@ -846,7 +870,7 @@ describe("POST /api/certificate", () => {
       body: { name: "Beacon Safety", version: "3" },
     });
     expect(fromPaper.status).toBe(200);
-    expect(Object.keys(fromPaper.json)).toEqual(["link"]);
+    expect(Object.keys(fromPaper.json)).toEqual(["link", "suggestion"]);
     expect(fromPaper.json.link).not.toBe(`sosia:fact/${heldPaperCertId}`);
     const paperReplyText = JSON.stringify(fromPaper.json);
     expect(paperReplyText).not.toContain(`sosia:fact/${heldPaperCertId}`);
@@ -918,7 +942,7 @@ describe("POST /api/certificate", () => {
       body: { name: "Mooring Rigging", version: "2", issuer: secretIssuer },
     });
     expect(fromRec.status).toBe(200);
-    expect(Object.keys(fromRec.json)).toEqual(["link"]);
+    expect(Object.keys(fromRec.json)).toEqual(["link", "suggestion"]);
     expect(fromRec.json.link).not.toBe(`sosia:fact/${heldRecCertId}`);
 
     const recDup = await app.here("POST", "/api/certificate", {
@@ -971,7 +995,7 @@ describe("POST /api/certificate", () => {
       body: { name: "Deck Log", version: "4", issuer: GIVER },
     });
     expect(fromCopy.status).toBe(200);
-    expect(Object.keys(fromCopy.json)).toEqual(["link"]);
+    expect(Object.keys(fromCopy.json)).toEqual(["link", "suggestion"]);
     expect(fromCopy.json.link).not.toBe(`sosia:fact/${heldCopyCertId}`);
 
     const copyDup = await app.here("POST", "/api/certificate", {
@@ -1825,5 +1849,147 @@ describe("POST /api/certificate", () => {
       const line = opened(db, roleId)!.groups.flatMap((group) => group.lines).find((l) => l.link === live.json.link);
       expect(line?.conflict?.kind).toBe("version");
     });
+  });
+});
+
+describe("another one, and Undo (rt-103)", () => {
+  type App = Awaited<ReturnType<typeof started>>;
+  const typed = (app: App, body: object) => app.here("POST", "/api/certificate", { key: app.key, body });
+  const undo = (app: App, made: { link: string; suggestion: number }) => app.here("POST", "/api/certificate/undo", { key: app.key, body: made });
+  /** Everything a typed certificate may touch, as it stands. */
+  const onFile = (home: string) =>
+    read(home, (db) =>
+      ["career_nodes", "career_edges", "career_evidence", "owner_yes", "suggestions", "question_answers", "held_evidence", "evidence_set_aside"].map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()),
+    );
+  /** A certificate from two papers, one of which alone gives its number; that one is held when asked for. */
+  function fromPapers(app: App, name: string, held: boolean): number {
+    const open = addText(app.home, { name: `${name}-badge.txt`, text: name }, { now: NOW });
+    const paper = addText(app.home, { name: `${name}-scan.txt`, text: `${name}\nCredential ID: SHB-99` }, { now: NOW });
+    const id = write(app.home, (db) => {
+      const node = upsertCareerNode({ kind: "certification", name, identityKey: certificateKey({ name, credentialId: "SHB-99" }), attributes: { credentialId: "SHB-99" }, confirmationState: "proposed" }, { db, now: NOW });
+      for (const doc of [open, paper]) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: name }, { db, now: NOW });
+      return node.id;
+    });
+    if (held) holdPaper(app.home, paper.id);
+    return id;
+  }
+
+  it("another: true saves beside an open one of the same name that has no number or date", async () => {
+    const app = await started();
+    const first = await typed(app, { name: "Rope splicing" });
+    for (const body of [{ name: "Rope splicing" }, { name: "Rope splicing", from: "2015" }, { name: "Rope splicing", credentialId: "R-1" }]) {
+      expect((await typed(app, body)).status).toBe(409);
+      const second = await typed(app, { ...body, another: true });
+      expect(second.status).toBe(200);
+      expect(second.json.link).not.toBe(first.json.link);
+      expect((await undo(app, second.json)).status).toBe(200);
+    }
+  });
+
+  it("another: true is answered alike whether a held paper has the same number or another", async () => {
+    const app = await started();
+    const id = fromPapers(app, "Beacon Safety", true);
+    const shapes = [];
+    for (const credentialId of ["SHB-99", "SHB-00"]) {
+      const refused = await typed(app, { name: "Beacon Safety", credentialId });
+      expect(refused).toMatchObject({ status: 409, json: { link: `sosia:fact/${id}` } });
+      const saved = await typed(app, { name: "Beacon Safety", credentialId, another: true });
+      shapes.push([saved.status, Object.keys(saved.json)]);
+      expect((await undo(app, saved.json)).status).toBe(200);
+    }
+    expect(shapes[0]).toEqual([200, ["link", "suggestion"]]);
+    expect(shapes[1]).toEqual(shapes[0]);
+  });
+
+  it("Undo takes all of it back and changes nothing else, also beside a held one of the same name", async () => {
+    for (const [at, held] of [false, true].entries()) {
+      const app = await started({ name: `undo-${at}` });
+      fromPapers(app, "Beacon Safety", held);
+      const before = onFile(app.home);
+      const saved = await typed(app, { name: "Beacon Safety", credentialId: "NEW-1", from: "2019", issuer: GIVER, another: true });
+      expect((await undo(app, saved.json)).status).toBe(200);
+      expect(onFile(app.home)).toEqual(before);
+      expect((await undo(app, saved.json)).status).toBe(404);
+    }
+  });
+
+  it("Undo keeps a held paper's certificate as it was, and it shows once let go", async () => {
+    const app = await started();
+    const id = fromPapers(app, "Beacon Safety", false);
+    const docs = read(app.home, (db) => db.prepare("SELECT id FROM documents ORDER BY id DESC LIMIT 2").all() as Array<{ id: number }>);
+    for (const doc of docs) holdPaper(app.home, Number(doc.id));
+    const before = onFile(app.home);
+    const saved = await typed(app, { name: "Beacon Safety" });
+    expect(saved.status).toBe(200);
+    expect((await undo(app, saved.json)).status).toBe(200);
+    expect(onFile(app.home)).toEqual(before);
+    for (const doc of docs) releasePaper(app.home, Number(doc.id));
+    expect(read(app.home, (db) => statesFor(db)({ nodeId: id }).state)).not.toBe("held");
+  });
+
+  it("Undo leaves a later paper that only waits", async () => {
+    const app = await started();
+    const saved = await typed(app, { name: "Kiln reading", issuer: GIVER });
+    const paper = addText(app.home, { name: "kiln.txt", text: "Kiln reading" }, { now: NOW });
+    suggest(app.home, { source: `${paper.link}#line=1`, change: { do: "fact", kind: "certification", name: "Kiln reading" }, passage: "Kiln reading" }, { now: NOW });
+    expect((await undo(app, saved.json)).status).toBe(200);
+    expect(read(app.home, (db) => listSuggestions(db, "waiting").map((one) => one.source))).toContain(`${paper.link}#line=1`);
+    expect(read(app.home, (db) => db.prepare("SELECT 1 FROM documents WHERE id = ?").get(paper.id))).toBeTruthy();
+  });
+
+  it("refuses Undo, changing nothing, when something later rests on it", async () => {
+    const later: Array<[string, (app: App, id: number) => void]> = [
+      ["a paper with a yes", (app) => {
+        const paper = addText(app.home, { name: "kiln.txt", text: "Kiln reading" }, { now: NOW });
+        suggest(app.home, { source: `${paper.link}#line=1`, change: { do: "fact", kind: "certification", name: "Kiln reading" }, passage: "Kiln reading" }, { now: NOW });
+        accept(app.home, [read(app.home, (db) => listSuggestions(db, "waiting").find((one) => one.source === `${paper.link}#line=1`)!.id)], { now: NOW });
+      }],
+      ["a tie", (app, id) => write(app.home, (db) => {
+        const skill = upsertCareerNode({ kind: "skill", name: "Firing", confirmationState: "proposed" }, { db, now: NOW });
+        linkCareerNodes({ fromId: skill.id, toId: id, relation: "evidenced_by", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      })],
+    ];
+    for (const [at, [what, happen]] of later.entries()) {
+      const app = await started({ name: `later-${at}` });
+      const saved = await typed(app, { name: "Kiln reading" });
+      happen(app, factIdOf(saved.json.link));
+      const before = onFile(app.home);
+      const res = await undo(app, saved.json);
+      expect([what, res.status, res.json.error?.code]).toEqual([what, 409, "decided"]);
+      expect(onFile(app.home)).toEqual(before);
+    }
+  });
+
+  it("Undo answers only for the certificate that was typed and saved, and never on a copy", async () => {
+    const app = await started();
+    const saved = await typed(app, { name: "Kiln reading" });
+    expect((await undo(app, { ...saved.json, link: "sosia:fact/999999" })).status).toBe(404);
+    expect((await undo(app, { link: saved.json.link, suggestion: 999999 })).status).toBe(404);
+    expect((await app.here("POST", "/api/certificate/undo", { key: app.key, body: { suggestion: 1 } })).status).toBe(400);
+    await closeServer();
+    const copy = await started({ mode: "mirror" });
+    expect((await undo(copy, { link: "sosia:fact/1", suggestion: 1 })).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("a certificate made private is private again when it is typed once more after Undo", async () => {
+    const app = await started();
+    const saved = await typed(app, { name: "Kiln reading" });
+    const seen = (link: string) => {
+      const db = openTwin(app.home), choices = openChoices(app.home);
+      try {
+        return seenOf(db, choices, link).seen;
+      } finally {
+        choices.close();
+        db.close();
+      }
+    };
+    const choices = openChoices(app.home), db = openTwin(app.home);
+    chooseSeen(db, choices, saved.json.link, "private");
+    choices.close();
+    db.close();
+    expect((await undo(app, saved.json)).status).toBe(200);
+    const again = await typed(app, { name: "Kiln reading" });
+    expect(again.json.link).toBe(saved.json.link);
+    expect(seen(again.json.link)).toBe("private");
   });
 });
