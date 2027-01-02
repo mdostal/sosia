@@ -4,6 +4,8 @@ import { expect, type Page } from "@playwright/test";
 
 import { openWindow, still, test, type Served } from "./fixture.ts";
 
+// Each state is walked at every width, in both themes, with axe.
+test.describe.configure({ timeout: 90_000 });
 const LINES = 7;
 const card = (page: Page) => page.locator("#vc-card");
 const claim = (page: Page) => page.locator("#jg-claim");

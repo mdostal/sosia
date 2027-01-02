@@ -1050,7 +1050,8 @@ function classifyFactCandidate(
         };
   if (filed) {
     const st = rules.states({ nodeId: filed.id }).state;
-    if (st === "held") return "held";
+    // As it was, a fact that is held only since this open paper left it takes it back.
+    if (st === "held" && !asWas) return "held";
     if (st === "denied") return "refused";
     if (filed.confirmed) return "confirmed";
   }
@@ -2016,7 +2017,7 @@ function takeOne(
   if (again?.asWas) ({ line, before } = asItWas(db, line, before, again));
   const filed = line.fact?.row;
   if (filed && JSON.stringify(rules.facts.byId.get(filed.id)?.[0]?.row) !== JSON.stringify(filed)) return "changed";
-  if (filed && rules.states({ nodeId: filed.id }).state === "held") return "held";
+  if (filed && !again?.asWas && rules.states({ nodeId: filed.id }).state === "held") return "held";
   const said = classifyCandidate(line, level, rules, {
     again: !!again,
     asWas: again?.asWas !== undefined,

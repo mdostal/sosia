@@ -631,6 +631,21 @@ it("reads the log and the hand after every paper of an employer was forgotten, a
   expect(read((db) => judgeHand(db, { fewest: 1 })).lines.map((line) => line.name)).toEqual(["Glaze Maker"]);
 });
 
+it("the only open paper of a fact comes back, also when what is left of the fact is held", async () => {
+  const [first, second] = both();
+  await run();
+  const third = paper(fact({ summary: "Ran kilns." }), "Third: Glaze Maker at Quill Kilns, ran kilns.");
+  await run("wide");
+  const line = active().at(-1)!;
+  expect(rows("SELECT s.id FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ?", line.id)).toEqual([{ id: third.id }]);
+  forget(home, first.link, tick());
+  holdPaper(home, second.doc);
+  const before = meaning();
+  expect(await rate(line.id, "wrong")).toEqual({ rating: "wrong", stays: true });
+  expect(await back(line.id)).toEqual({ left: 0 });
+  expect(meaning()).toEqual(before);
+});
+
 it("a job taken back in does not land on another job of the same stay", async () => {
   both(); both({ name: "Kiln Porter", from: "2018" });
   await run("wide");
