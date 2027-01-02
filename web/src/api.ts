@@ -37,6 +37,18 @@ export function onGoneBack(tell: () => void): () => void {
   };
 }
 
+/** Told after every change the server took: what waits may be another number then. */
+const changes = new Set<() => void>();
+export function onChanged(tell: () => void): () => void {
+  changes.add(tell);
+  return () => void changes.delete(tell);
+}
+async function changed<T>(res: Response): Promise<T> {
+  const body = await answer<T>(res);
+  for (const tell of changes) tell();
+  return body;
+}
+
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
   if (body?.error?.code === "gone_back") goneBack?.();
@@ -88,7 +100,7 @@ export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, 
     dropKey();
     throw new ApiError(401, "session_ended", "This window was closed from another place.");
   }
-  return answer<T>(res);
+  return changed<T>(res);
 }
 
 /** POST /api/backup: the backup's bytes, and the name the server gave it. */
@@ -862,7 +874,7 @@ export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Add
     dropKey();
     throw new ApiError(401, "session_ended", "This window was closed from another place.");
   }
-  return answer<Added>(res);
+  return changed<Added>(res);
 }
 
 /** What the owner's model made of a document (POST /api/documents/<id>/read, ap-21). Every suggestion waits for the owner's yes. */
@@ -1096,7 +1108,14 @@ export type { Question, QuestionChoice, QuestionKind } from "./api/card-question
 export type CardOf = "employer" | "giver" | "none";
 export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
 export interface DateCount { at: string; sources: number }
-export interface Place { link: string; name: string | null; passage: string; against?: true }
+export interface Place {
+  link: string;
+  name: string | null;
+  passage: string;
+  against?: true;
+  /** On a job card: which of its papers, numbered from 1. Two lines of one paper, and its close versions, have one number. */
+  paper?: number;
+}
 /** A certificate on file that a waiting line could be. */
 export interface CertificateChoice { id: number; link: string; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null; /** A paper of it is held: what is null is not shown. */ notShown?: true }
 export interface CareerLine {

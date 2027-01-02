@@ -42,6 +42,7 @@ import type { AskedKeep } from "./asked.ts";
 import { PageQuestion } from "./AskedQuestions.tsx";
 import { CertificatePaper } from "./CertificateRow.tsx";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
+import { SaidWords } from "./SaidWords.tsx";
 import { SureMark, ToldMark } from "./Marks.tsx";
 import { missing } from "./missing.ts";
 import type { FormsKeep } from "./piece-forms.ts";
@@ -179,6 +180,8 @@ export interface PageSource {
   against?: boolean;
   /** Close versions folded into this source family (rt-78). */
   also?: Place[];
+  /** On a job card: all the words this paper says there. */
+  said?: Place[];
 }
 
 export interface PageLine {
@@ -203,6 +206,8 @@ export interface PageLine {
   markSays?: string;
   /** 1-based source numbers backing this line. */
   refs: number[];
+  /** On a job card: this line's own words in each of its papers, by source number. */
+  said?: Record<number, Place[]>;
   /** Key of the parent line this line stands under (JobCard flat nesting). */
   under?: string;
   /** Nested sub-groups under a project (technologies, clients, results). */
@@ -286,6 +291,8 @@ export interface PageProps {
   subtitle?: ReactNode;
   groups?: PageGroup[];
   sources?: PageSource[];
+  /** Right under the lines: the way to the rest of a folded card. */
+  afterLines?: ReactNode;
   renderPrefix?: (line: PageLine) => ReactNode;
   renderAfterLine?: (line: PageLine) => ReactNode;
   footer?: ReactNode;
@@ -314,6 +321,14 @@ const REFS_SHOWN_FIRST = 3;
 const YEAR_GROUP_THRESHOLD = 20;
 const TWO_COL_REM = 47;
 const WIDE_VIEWPORT_PX = 1100;
+
+/** How many lines of a card each of its papers backs. Where it says no it backs nothing. */
+function linesOfSources(groups: readonly PageGroup[]): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const line of groups.flatMap((group) => group.lines))
+    for (const n of line.refs) if (!line.said?.[n]?.every((one) => one.against)) counts.set(n, (counts.get(n) ?? 0) + 1);
+  return counts;
+}
 
 function groupHeading(factKind: CareerNodeKind, groupKind: GroupKind): string {
   switch (groupKind) {
@@ -516,6 +531,7 @@ export function Page({
   subtitle,
   groups: propGroups,
   sources: propSources,
+  afterLines,
   renderPrefix,
   renderAfterLine,
   footer,
@@ -683,7 +699,7 @@ export function Page({
       return {
         sources: srcs,
         groups: grps,
-        sourceLineCounts: new Map<number, number>(),
+        sourceLineCounts: linesOfSources(grps),
         explained: null as { when: string } | null,
         explainedParts: [] as Explained["parts"],
         ties: [] as TieWords[],
@@ -1130,6 +1146,7 @@ export function Page({
     const inlineOpen =
       activeOpenSource !== null && effectiveWhere === "inline" && activeOpenSource.lineKey === line.key;
     const inlineSrc = inlineOpen ? sourceByN.get(activeOpenSource.n) ?? null : null;
+    const inlineSaid = inlineSrc ? line.said?.[inlineSrc.n] : undefined;
 
     return (
       <li
@@ -1181,7 +1198,8 @@ export function Page({
                 <span className="pg-refs">
                   {visibleRefs.map((n, idx) => {
                     const src = sourceByN.get(n);
-                    const againstSuffix = src?.against ? ", says no" : "";
+                    const against = line.said?.[n]?.some((one) => one.against) ?? Boolean(src?.against);
+                    const againstSuffix = against ? ", says no" : "";
                     const label = isOpenedMode
                       ? `Source ${n}, ${src?.name ?? "Paper"}${againstSuffix}`
                       : src?.name
@@ -1218,7 +1236,7 @@ export function Page({
                         <span className={isNewlyRevealed ? "mo-appear" : undefined}>
                           {isOpenedMode ? n : `[${n}]`}
                         </span>
-                        {src?.against && (
+                        {against && (
                           <svg
                             className="pg-ref-x"
                             viewBox="0 0 16 16"
@@ -1259,13 +1277,13 @@ export function Page({
             <p className="pg-inline-head">
               <span className="pg-src-n">{inlineSrc.n}</span>{" "}
               <span className="pg-src-name">{inlineSrc.name ?? "Paper"}</span>
-              {inlineSrc.against && <SaysNoPill />}
+              {(inlineSaid?.some((one) => one.against) ?? inlineSrc.against) && <SaysNoPill />}
             </p>
-            <blockquote className="pg-quote">{inlineSrc.passage}</blockquote>
+            {inlineSaid ? <SaidWords places={inlineSaid} onOpen={onOpenSource} /> : <blockquote className="pg-quote">{inlineSrc.passage}</blockquote>}
             {inlineSrc.also && inlineSrc.also.length > 0 && (
               <p className="pg-also-note soft">+ {closeVersionsWords(inlineSrc.also.length)}</p>
             )}
-            {onOpenSource && (
+            {onOpenSource && !inlineSaid && (
               <button
                 type="button"
                 className="lk mo-press"
@@ -1397,6 +1415,9 @@ export function Page({
     const isLinked = activeSourceRefs.has(src.n);
     // A source that says no has its pill: "1 line here" would read as a line it backs.
     const lineCount = src.against ? 0 : (sourceLineCounts.get(src.n) ?? 0);
+    // Opened from a line, the paper shows what it says for that line.
+    const openedFrom = isOpenInMargin && activeOpenSource?.via === "line" ? activeOpenSource.lineKey : undefined;
+    const saidHere = openedFrom ? groups.flatMap((g) => g.lines).find((line) => line.key === openedFrom)?.said?.[src.n] : undefined;
     const noId = src.against ? `${uid}-src-no-${src.n}` : undefined;
 
     return (
@@ -1422,7 +1443,7 @@ export function Page({
             <span className="pg-src-n">{isOpenedMode ? src.n : `[${src.n}]`}</span>
             <span className="pg-src-meta">
               <span className="pg-src-name">{src.name ?? "Paper"}</span>
-              {isOpenedMode && (lineCount > 0 || (src.also && src.also.length > 0)) && (
+              {(isOpenedMode || src.said) && (lineCount > 0 || (src.also && src.also.length > 0)) && (
                 <small className="pg-src-sub">
                   {lineCount > 0 ? linesHereWords(lineCount) : ""}
                   {lineCount > 0 && src.also && src.also.length > 0 ? " · " : ""}
@@ -1436,9 +1457,9 @@ export function Page({
         <div id={`${uid}-src-body-${src.n}`} className="pg-src-body" hidden={!isOpenInMargin}>
           {isOpenInMargin && (
             <div className="mo-appear">
-              <blockquote className="pg-quote">{src.passage}</blockquote>
+              {src.said ? <SaidWords key={saidHere ? openedFrom : "all"} places={saidHere ?? src.said} onOpen={onOpenSource} /> : <blockquote className="pg-quote">{src.passage}</blockquote>}
               <div className="pg-src-acts">
-                {onOpenSource && (
+                {onOpenSource && !src.said && (
                   <button
                     type="button"
                     className="lk mo-press"
@@ -1712,6 +1733,7 @@ export function Page({
                 </section>
               ))}
 
+              {afterLines}
               {empty && !emptyFirst && <p className="pg-none">{empty}</p>}
               {!showMargin && paperLine}
               {isOpenedMode && sources.length === 0 && heldCount > 0 && (

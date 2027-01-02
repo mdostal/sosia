@@ -88,3 +88,60 @@ describe("the window", () => {
     expect(document.documentElement.dataset.motion).toBe("reduce");
   });
 });
+
+describe("what waits, one number everywhere (visual check of slice 2, finding 8)", () => {
+  const row = (id: number, employer: string) => ({ type: "suggestion", id, link: `sosia:suggestion/${id}`, label: `Course ${id}`, kind: "education", date: "2026-07-01", held: null, against: [], source: null, sourceName: null, passage: "It says so.", change: { do: "fact", kind: "education", name: `Course ${id}`, employer } });
+  const routes = (n: { now: number }) => ({
+    ...twin,
+    "/api/waiting/count": () => ({ body: { waiting: n.now } }),
+    "/api/waiting": { body: { items: [row(1, "Alder Rail"), row(2, "Birch Works"), row(3, "Alder Rail")], next: null } },
+    "/api/career-cards": { body: { cards: [], more: true } },
+    "/api/auto": { body: { items: [], next: null, level: "both", totalLines: 0 } },
+    "/api/suggestions/refuse": () => (n.now--, { body: {} }),
+  });
+
+  it("stands in the side menu, in the title and on the tab, card lines that are not shown yet too, and goes down with an answer", async () => {
+    sessionStorage.setItem("sosia-key", "k-1");
+    history.replaceState(null, "", "/#/waiting");
+    const n = { now: 1130 };
+    fakeServer(routes(n));
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "1,130 things wait for your yes" })).toBeTruthy();
+    const menu = () => screen.getByRole("navigation", { name: "Sosia" }).querySelector(".count")?.textContent;
+    expect(menu()).toBe("1,130, 1,130 waiting for your yes");
+    await userEvent.click(screen.getByRole("button", { name: "No, Course 1" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "1,129 things wait for your yes" })).toBeTruthy();
+    await vi.waitFor(() => expect(menu()).toBe("1,129, 1,129 waiting for your yes"));
+    // The count read again after the answer does not take it off a second time.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("1,129 things wait for your yes");
+  });
+
+  it("is not there when nothing waits", async () => {
+    sessionStorage.setItem("sosia-key", "k-1");
+    fakeServer({ ...twin, "/api/waiting/count": { body: { waiting: 0 } } });
+    render(<App />);
+    await screen.findByRole("list", { name: "In your twin" });
+    expect(document.querySelector("nav .count")).toBeNull();
+  });
+
+  it("names an employer once above its rows, and leads to the website's part on Add", async () => {
+    sessionStorage.setItem("sosia-key", "k-1");
+    history.replaceState(null, "", "/#/waiting");
+    fakeServer(routes({ now: 3 }));
+    render(<App />);
+    await screen.findByRole("list", { name: "Waiting for your yes" });
+    expect([...document.querySelectorAll(".job-heading")].map((h) => h.textContent)).toEqual(["Alder Rail", "Birch Works"]);
+    expect([...document.querySelectorAll(".ask-head h2")].map((h) => h.textContent)).toEqual(["Course 1", "Course 3", "Course 2"]);
+    expect(screen.queryByLabelText("Your website's address")).toBeNull();
+    expect(screen.getByRole("link", { name: "From your website" }).getAttribute("href")).toBe("#/add?site=1");
+  });
+
+  it("opens Add at the website's part", async () => {
+    sessionStorage.setItem("sosia-key", "k-1");
+    history.replaceState(null, "", "/#/add?site=1");
+    fakeServer({ ...twin, "/api/added": { body: { items: [] } }, "/api/site": { body: { site: null } } });
+    render(<App />);
+    expect(await screen.findByLabelText("Your website's address")).toBeTruthy();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("From your website"));
+  });
+});

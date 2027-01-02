@@ -44,6 +44,7 @@ import { installRelease, installedVersion, look as lookForRelease, packageKindOf
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, countOneSourceFacts, MAX_SEEN } from "../career-cards.ts";
 import { hiddenFacts } from "../hidden-facts.ts";
+import { countAllWaitingOnce } from "../waiting-count.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
@@ -2234,6 +2235,8 @@ async function handle(
     const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home), home: opts.home }));
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
+  // The one number of what waits (src/waiting-count.ts). With no twin yet nothing does.
+  if (pathname === "/api/waiting/count") return json(res, 200, { waiting: fs.existsSync(twinDbPath(opts.home)) ? withTwin(opts.home, (db) => countAllWaitingOnce(twinDbPath(opts.home), db)).value : 0 });
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
   const document = /^\/api\/documents\/([^/]+)$/.exec(pathname);
   const read: Read | undefined = document

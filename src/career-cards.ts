@@ -64,7 +64,14 @@ const NONE_GROUP = "card:none";
 /** A date somebody gives, and how many distinct sources give it. */
 export interface DateCount { at: string; sources: number }
 /** One place a line was read: a link that opens it, the document's name, and the words. */
-export interface Place { link: string; name: string | null; passage: string; against?: true }
+export interface Place {
+  link: string;
+  name: string | null;
+  passage: string;
+  against?: true;
+  /** On a card: which of its papers, numbered from 1. Two lines of one paper, and its close versions, have one number. */
+  paper?: number;
+}
 export interface CertificateChoice { id: number; link: string; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null; /** A paper of it is held: what is null is not shown. */ notShown?: true }
 export interface CareerLine {
   /** Names the line as it was shown. It changes when anything about the line does, so an answer to an older showing is refused. */
@@ -2132,11 +2139,11 @@ function certificatesFor(line: Line, facts: FactIdentities): FactRow[] {
   return factMatches({ do: "fact", kind: "certification", name: line.name, ...certFieldsOf(line), ...(from ? { from } : {}), ...(to ? { to } : {}) }, facts).sure;
 }
 
-function shown(nameOf: ReturnType<typeof sourceNames>, line: Line, facts?: () => FactIdentities, details?: FactsShown): CareerLine {
+function shown(nameOf: ReturnType<typeof sourceNames>, line: Line, facts?: () => FactIdentities, details?: FactsShown, paperOf?: (identity: string) => number): CareerLine {
   const places = new Map<string, Place>();
   const add = (one: Words, against: boolean): void => {
     const key = JSON.stringify([one.source, one.passage, against]);
-    if (!places.has(key)) places.set(key, { link: one.link, name: nameOf(one.source), passage: one.passage, ...(against ? { against: true } : {}) });
+    if (!places.has(key)) places.set(key, { link: one.link, name: nameOf(one.source), passage: one.passage, ...(against ? { against: true } : {}), ...(paperOf ? { paper: paperOf(one.identity) } : {}) });
   };
   for (const one of line.items.flatMap((item) => item.said)) add(one, false);
   for (const one of line.tieItems?.flatMap((item) => item.said) ?? []) add(one, false);
@@ -2422,13 +2429,15 @@ const factsOnce = (db: DatabaseSync): (() => FactIdentities) => {
 };
 
 function toCareerCard(nameOf: ReturnType<typeof sourceNames>, group: Group, facts: () => FactIdentities, details: FactsShown): CareerCard {
+  const papers = new Map<string, number>();
+  const paperOf = (identity: string): number => papers.get(identity) ?? (papers.set(identity, papers.size + 1), papers.size);
   return {
     of: group.of,
     employer: group.employer,
     spellings: group.spellings,
     seen: group.seen,
     sources: group.sources.size,
-    lines: group.lines.map((line) => shown(nameOf, line, facts, details)),
+    lines: group.lines.map((line) => shown(nameOf, line, facts, details, paperOf)),
   };
 }
 
@@ -2483,6 +2492,21 @@ export function careerCards(db: DatabaseSync, { limit = 3, seen = [] }: { limit?
     cards: page.map((group) => toCareerCard(nameOf, group, facts, details)),
     more: left.length > page.length,
   };
+}
+
+/**
+ * How many lines wait on all cards together, for the one count of what waits (src/waiting-count.ts). A line that only
+ * says where the others belong (a fact with its yes and nothing new about it) does not wait, and one about a fact in
+ * `listed` is counted where that fact is listed by itself.
+ */
+export function countWaitingLines(db: DatabaseSync, listed: ReadonlySet<number>): number {
+  let n = 0;
+  for (const group of groupLines(db).groups)
+    for (const line of group.lines) {
+      const context = line.fact?.confirmed && !line.items.length && !line.tieItems?.length && !line.ownedSkillIds?.length;
+      if (!context && !(line.fact && listed.has(line.fact.row.id))) n += 1;
+    }
+  return n;
 }
 
 /** The single card holding a waiting suggestion (even when not among the first three), or null. */

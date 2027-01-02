@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 
 import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedPage, type AddedRecording, type Opened, type OpenedDocument, type ReadByModel } from "../api.ts";
 import { addForWords } from "../parts/card-words.ts";
+import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { Folders } from "../parts/Folders.tsx";
 import { NotesFolder } from "../parts/NotesFolder.tsx";
 import { SpeechSetup } from "../parts/SpeechSetup.tsx";
@@ -43,7 +44,7 @@ function outcome(added: Added): string {
 
 const said = (error: unknown, fallback: string) => (error instanceof ApiError && error.code !== "internal" ? error.message : fallback);
 
-export function Add({ open = null, focusReading = false, forFact = null, onSessionEnded }: { open?: string | null; focusReading?: boolean; /** The certificate whose own paper is to be added (rt-104). */ forFact?: number | null; onSessionEnded: () => void }) {
+export function Add({ open = null, focusReading = false, atSite = false, forFact = null, onSessionEnded }: { open?: string | null; focusReading?: boolean; /** Opened for the link to the owner's website. */ atSite?: boolean; /** The certificate whose own paper is to be added (rt-104). */ forFact?: number | null; onSessionEnded: () => void }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [list, setList] = useState<List>({ state: "loading" });
   const [pasting, setPasting] = useState(false);
@@ -300,6 +301,7 @@ export function Add({ open = null, focusReading = false, forFact = null, onSessi
       <SpeechSetup ended={ended} />
       <Folders onRead={reloadAll} ended={ended} />
       <NotesFolder onRead={reloadAll} ended={ended} />
+      <FromWebsite land={atSite} onSessionEnded={onSessionEnded} />
 
       <h2 ref={latelyHeadingRef} tabIndex={-1}>
         Added lately

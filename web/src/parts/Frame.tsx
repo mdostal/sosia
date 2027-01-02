@@ -60,18 +60,18 @@ export function Brand() {
   );
 }
 
-function Count({ n, more = false }: { n: number; more?: boolean }) {
+function Count({ n }: { n: number }) {
   if (n <= 0) return null;
-  const said = more ? `${n}+` : `${n}`;
+  const said = n.toLocaleString("en");
   return (
     <span className="count">
       <span aria-hidden="true">{said}</span>
-      <span className="visually-hidden">, {more ? `${n} or more` : n} waiting for your yes</span>
+      <span className="visually-hidden">, {said} waiting for your yes</span>
     </span>
   );
 }
 
-export function Frame({ current, voice = false, waiting = 0, waitingMore = false, children }: { current: NavId | null; voice?: boolean; waiting?: number; waitingMore?: boolean; children: React.ReactNode }) {
+export function Frame({ current, voice = false, waiting = 0, children }: { current: NavId | null; voice?: boolean; /** All that waits for the owner's yes, as the Waiting screen says it. */ waiting?: number; children: React.ReactNode }) {
   const phone = usePhone();
   const items = navFor(voice);
   return (
@@ -96,6 +96,7 @@ export function Frame({ current, voice = false, waiting = 0, waitingMore = false
                     </span>
                   )}
                   {item.label}
+                  {item.id === "waiting" && <Count n={waiting} />}
                 </a>
               </li>
             ))}
@@ -105,14 +106,14 @@ export function Frame({ current, voice = false, waiting = 0, waitingMore = false
       <main id="main" tabIndex={-1}>
         {children}
       </main>
-      {phone && <Bar items={items} current={current} waiting={waiting} waitingMore={waitingMore} />}
+      {phone && <Bar items={items} current={current} waiting={waiting} />}
     </div>
   );
 }
 
 /** The phone's bar at the bottom. More is a disclosure: it opens with a tap, Enter or Space and closes with Escape.
  *  A choice in it closes it and leaves focus on More, as a link in the bar keeps it. */
-function Bar({ items, current, waiting, waitingMore }: { items: Item[]; current: NavId | null; waiting: number; waitingMore: boolean }) {
+function Bar({ items, current, waiting }: { items: Item[]; current: NavId | null; waiting: number }) {
   const more = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   const shown = items.filter((item) => BAR.includes(item.id));
@@ -157,7 +158,7 @@ function Bar({ items, current, waiting, waitingMore }: { items: Item[]; current:
         <summary>
           More
           {inMore && <span className="visually-hidden">, now on {inMore.label}</span>}
-          <Count n={waiting} more={waitingMore} />
+          <Count n={waiting} />
         </summary>
         <ul>
           {rest.map((item) => (
@@ -171,7 +172,7 @@ function Bar({ items, current, waiting, waitingMore }: { items: Item[]; current:
                   )}
                   {item.label}
                 </span>
-                {item.id === "waiting" && <Count n={waiting} more={waitingMore} />}
+                {item.id === "waiting" && <Count n={waiting} />}
               </a>
             </li>
           ))}

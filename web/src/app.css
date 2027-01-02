@@ -145,6 +145,11 @@ p {
   font-weight: var(--weight-bold);
 }
 
+/* What waits, at the right end of its line (the look of it: `.bar .count`). */
+.nav .count {
+  margin-left: auto;
+}
+
 .pilcrow {
   color: var(--source);
 }
@@ -2027,6 +2032,7 @@ html:has(.frame-phone) {
   font-weight: var(--weight-bold);
 }
 
+.nav .count,
 .bar .count {
   display: inline-block;
   min-width: 24px;
@@ -5964,6 +5970,16 @@ html:has(.yu-axis) {
   background: var(--paper);
   border-radius: var(--radius-small);
   font-size: var(--text-sm);
+}
+
+.pg-said + .pg-said {
+  margin-top: var(--space-3);
+}
+
+/* The way to the rest of a folded card, and back. */
+.jc-all {
+  min-height: var(--min-target);
+  margin-top: var(--space-2);
 }
 
 .pg-sub p {

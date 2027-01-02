@@ -147,7 +147,8 @@ describe("the Add screen", () => {
     await userEvent.click(screen.getByLabelText(/A transcript/));
     await userEvent.type(screen.getByLabelText("The text"), "Speaker 1: The kiln is hot.");
     await userEvent.click(screen.getByRole("button", { name: "Add it" }));
-    expect((await screen.findByRole("status")).textContent).toMatch(/3 turns read\. Held: owner's voice not named\./);
+    // Asked by its words: the website's part, which stands on Add too, has a status of its own.
+    expect((await screen.findByText(/3 turns read\. Held: owner's voice not named\./)).closest("[role='status']")).toBeTruthy();
     const post = calls.find((call) => call.url.pathname === "/api/documents/text")!;
     expect(body(post.init)).toEqual({ text: "Speaker 1: The kiln is hot.", as: "transcript", name: "call" });
   });

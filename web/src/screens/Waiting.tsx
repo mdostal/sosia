@@ -23,13 +23,12 @@ import {
 } from "../api.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { CARD_WORDS, oneSourceLinkWords } from "../parts/card-words.ts";
-import { openHref, readRoute, recordHref, waitingAutoHref } from "../route.ts";
+import { addSiteHref, openHref, readRoute, recordHref, waitingAutoHref } from "../route.ts";
 import type { AutoLog as AutoLogData } from "../api/passes.ts";
 import { AutoLog } from "../parts/AutoLog.tsx";
 import { Judge } from "../parts/Judge.tsx";
 import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
-import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SameNames } from "../parts/SameName.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
@@ -115,8 +114,13 @@ function onKeys(event: KeyboardEvent<HTMLUListElement>) {
   }
 }
 
-function title(loaded: Loaded, left: number, careerCount = 0): string {
+/** What waits in all, as the server counts it (src/waiting-count.ts). A new object is a new count. */
+export interface WaitingTotal { n: number }
+
+/** `total`: the one number of what waits, job-card lines too. Without it the list on this screen is counted. */
+function title(loaded: Loaded, left: number, careerCount = 0, total: number | null = null): string {
   if (loaded.state !== "ready") return "Waiting for your yes";
+  if (total !== null && total > 0) return total === 1 ? "One thing waits for your yes" : `${total.toLocaleString("en")} things wait for your yes`;
   const more = loaded.facts.next !== null || loaded.suggestions.next !== null;
   if (left === 0 && careerCount > 0) return "Waiting for your yes";
   if (left === 0 && more) return "More things wait for your yes";
@@ -139,6 +143,21 @@ function said(row: WaitingRow, done: Decided | undefined, rest: string): string 
 /** The same line after a decision on a fact that waits. */
 function saidFact(fact: FactRow, what: "yes" | "no", rest: string): string {
   return what === "yes" ? `Yes, ${fact.name}. It is on your record now. ${rest}.` : `No, ${fact.name}. It is off your record and will not come back. ${rest}.`;
+}
+
+const employerOf = (row: WaitingRow | undefined): string | null => (row?.change?.do === "fact" ? (row.change.employer ?? null) : null);
+
+/** Rows of one employer stand together, where the first of them stands, so that its name heads them once. */
+function byEmployer(rows: WaitingRow[]): WaitingRow[] {
+  const of = new Map<string, WaitingRow[]>();
+  for (const row of rows) {
+    const name = employerOf(row);
+    if (name) of.set(name, [...(of.get(name) ?? []), row]);
+  }
+  return rows.flatMap((row) => {
+    const name = employerOf(row), group = name ? of.get(name)! : [row];
+    return group[0] === row ? group : [];
+  });
 }
 
 const pairKey = (pair: SameName): string => `${pair.own.id}-${pair.other.id}`;
@@ -182,11 +201,13 @@ export function Waiting({
   card = null,
   tab = null,
   judge = false,
+  total = null,
   onSessionEnded,
 }: {
   card?: number | null;
   tab?: "auto" | null;
   judge?: boolean;
+  total?: WaitingTotal | null;
   onSessionEnded: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<"for-you" | "auto">(tab === "auto" ? "auto" : "for-you");
@@ -552,7 +573,7 @@ export function Waiting({
   const same = loaded.state === "ready" ? (loaded.suggestions.same ?? []) : [];
   const openPairs = same.filter((pair) => !paired[pairKey(pair)]), notTwo = same.filter((pair) => paired[pairKey(pair)] !== "two");
   const inPair = (kind: string | undefined, name: string | undefined) => openPairs.some((pair) => pair.kind === kind && name !== undefined && [pair.own.name, pair.other.name].some((one) => one.toLowerCase() === name.toLowerCase()));
-  const rows = loaded.state === "ready" ? loaded.suggestions.items.filter((row) => !(row.change && "name" in row.change && inPair(row.change.kind, row.change.name))) : [];
+  const rows = loaded.state === "ready" ? byEmployer(loaded.suggestions.items.filter((row) => !(row.change && "name" in row.change && inPair(row.change.kind, row.change.name)))) : [];
   const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
   /** The other waiting suggestions on the far side of a dispute: they get a no with this one's yes. */
   const othersOf = (row: WaitingRow, now = decided): number[] => row.against.flatMap((side) => (side.suggestion !== null && !now[side.suggestion] ? [side.suggestion] : []));
@@ -574,7 +595,7 @@ export function Waiting({
       setDecided(now);
       setEditing(null);
       const row = rows.find((one) => one.id === id);
-      if (row && loaded.state === "ready") setNews(said(row, now[id], title(loaded, waitingCount(now, factDecided))));
+      if (row && loaded.state === "ready") setNews(said(row, now[id], title(loaded, waitingCount(now, factDecided), 0, totalNow(now, factDecided))));
       setFocusOn(then === "next" ? nextAfter(id, now) : id);
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -631,7 +652,7 @@ export function Waiting({
       await send("POST", `/api/facts/${what}`, { id: Number(fact.link.slice("sosia:fact/".length)) });
       const now = { ...factDecided, [fact.link]: what };
       setFactDecided(now);
-      if (loaded.state === "ready") setNews(saidFact(fact, what, title(loaded, waitingCount(decided, now))));
+      if (loaded.state === "ready") setNews(saidFact(fact, what, title(loaded, waitingCount(decided, now), 0, totalNow(decided, now))));
       const at = facts.indexOf(fact);
       const waiting = facts.filter((other) => !now[other.link]);
       setFactFocus((waiting.find((other) => facts.indexOf(other) > at) ?? waiting[0])?.link ?? "top");
@@ -649,6 +670,13 @@ export function Waiting({
     return loaded.state === "ready" ? facts.filter((fact) => !factsNow[fact.link]).length + rows.filter((row) => !now[row.id]).length : 0;
   }
   const left = waitingCount(decided, factDecided);
+  /** The server's count, less what was decided here since it came: the number is right at once, and read again soon after. */
+  const decisions = (now: Record<number, Decided>, factsNow: Record<string, "yes" | "no">): number => Object.keys(now).length + Object.keys(factsNow).length;
+  const counted = useRef<{ total: WaitingTotal | null; at: number }>({ total: null, at: 0 });
+  if (counted.current.total !== total) counted.current = { total, at: decisions(decided, factDecided) };
+  const totalNow = (now: Record<number, Decided>, factsNow: Record<string, "yes" | "no">): number | null =>
+    total === null ? null : Math.max(0, total.n - (decisions(now, factsNow) - counted.current.at));
+  const inAll = totalNow(decided, factDecided);
   const busy = working !== null || factWorking !== null;
   const hasJobCardsSection = careerCards.length > 0 || answeredMeanwhile || Boolean(careerError);
   const hasLegacyWaiting =
@@ -656,12 +684,12 @@ export function Waiting({
   const nothingToAsk = loaded.state === "ready" && !same.length && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
   const twinScope = loaded.state === "ready" ? (loaded.twin.twinId ?? (loaded.demo ? "demo" : loaded.twin.mode)) : "own";
   const cardStoragePrefix = `sosia-card-ticks:${twinScope}:`;
-  const forYouCount = left > 0 ? left : careerCards.reduce((sum, slot) => sum + slot.card.lines.length, 0);
+  const forYouCount = inAll !== null ? inAll : left > 0 ? left : careerCards.reduce((sum, slot) => sum + slot.card.lines.length, 0);
 
   return (
     <>
       <h1 ref={top} tabIndex={-1}>
-        {loaded.state === "ready" && activeTab === "auto" ? "Waiting" : title(loaded, left, careerCards.length + same.length)}
+        {loaded.state === "ready" && activeTab === "auto" ? "Waiting" : title(loaded, left, careerCards.length + same.length, inAll)}
       </h1>
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "none" && <State kind="no_twin" />}
@@ -782,7 +810,7 @@ export function Waiting({
                       mirror={mirror}
                       storagePrefix={cardStoragePrefix}
                       onOpenSource={onOpen}
-                      onCardChanged={(changed, reason) => void refreshCard(slot.id, changed, reason)}
+                      onCardChanged={(changed, reason) => refreshCard(slot.id, changed, reason)}
                       onSessionEnded={onSessionEnded}
                     />
                   ))}
@@ -837,7 +865,7 @@ export function Waiting({
               const name = nameOf(row);
               return (
                 <li key={row.link} className="ask" data-ask={row.id} aria-labelledby={heading} tabIndex={-1}>
-                  {row.change?.do === "fact" && row.change.employer && (index === 0 || (rows[index - 1]?.change as { employer?: string })?.employer !== row.change.employer) && <h2 className="job-heading">{row.change.employer}</h2>}
+                  {row.change?.do === "fact" && row.change.employer && employerOf(rows[index - 1]) !== row.change.employer && <h2 className="job-heading">{row.change.employer}</h2>}
                   <div className="ask-head">
                     <h2 id={heading}>{name}</h2>
                     <p className="soft">
@@ -976,7 +1004,13 @@ export function Waiting({
           )}
           {moreError && <p role="alert">{moreError}</p>}
           {(loaded.facts.next || loaded.suggestions.next) && <button type="button" className="btn" disabled={loadingMore} onClick={showMore}>{loadingMore ? "Loading…" : "Show more"}</button>}
-          <FromWebsite onSessionEnded={onSessionEnded} />
+          {/* The link to the owner's website stood here until slice 2; who looks for it here is led on. */}
+          <p className="soft sm wait-site">
+            <a className="mo-link" href={addSiteHref()}>
+              From your website
+            </a>{" "}
+            is on Add now.
+          </p>
             </div>
           )}
         </div>

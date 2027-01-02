@@ -2,14 +2,16 @@
 // not answer from the public copy, and messages visitors wrote. The app
 // fetches them; the website never calls this computer. Nothing here becomes
 // true: an answer goes into the twin only the usual way, with the owner's yes.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ApiError, get, send, type SiteMessage, type SiteQuestion, type SiteView, type SiteWaiting } from "../api.ts";
 import { day } from "./Turns.tsx";
 
 type Loaded = { state: "loading" } | { state: "unlinked" } | { state: "failed"; message: string; site: SiteView } | { state: "ready"; site: SiteView; waiting: SiteWaiting };
 
-export function FromWebsite({ onSessionEnded }: { onSessionEnded: () => void }) {
+export function FromWebsite({ land = false, onSessionEnded }: { /** The address asked for this part: its title takes the focus. */ land?: boolean; onSessionEnded: () => void }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const settled = useRef(false);
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [said, setSaid] = useState("");
 
@@ -33,6 +35,14 @@ export function FromWebsite({ onSessionEnded }: { onSessionEnded: () => void }) 
     void load();
   }, [load]);
 
+  // Once, when its words are there: what loads above it has its place by then.
+  useEffect(() => {
+    if (!land || settled.current || loaded.state === "loading") return;
+    settled.current = true;
+    title.current?.scrollIntoView?.({ block: "start" });
+    title.current?.focus();
+  }, [land, loaded.state]);
+
   const done = async (kind: "question" | "message", id: string) => {
     try {
       await send("DELETE", `/api/site/waiting/${kind}/${id}`);
@@ -47,7 +57,7 @@ export function FromWebsite({ onSessionEnded }: { onSessionEnded: () => void }) 
   const total = loaded.state === "ready" ? loaded.waiting.questions.length + loaded.waiting.messages.length : 0;
   return (
     <section aria-labelledby="from-website" className="from-website">
-      <h2 id="from-website">From your website</h2>
+      <h2 id="from-website" ref={title} tabIndex={-1}>From your website</h2>
       <div className="visually-hidden" role="status" aria-atomic="true">
         {said}
       </div>

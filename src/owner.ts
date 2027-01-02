@@ -514,11 +514,8 @@ export function listFacts(
     args.push(...kinds);
   }
   if (opts.waiting) {
-    // A fact the owner denied has its answer, a no (PANT-4037), and one a pass took in does not wait either (rt-27b; a GigRadar fact keeps waiting).
-    const autoIds = [...collectAutoCandidateIds(db)];
-    const answeredByPass = autoIds.length ? autoIds.filter((id) => states({ nodeId: id }).state === "taken_in") : [];
-    where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))");
-    args.push(JSON.stringify([...deniedFacts(db), ...answeredByPass]));
+    where.push(FACT_WAITS);
+    args.push(answeredFacts(db, states));
   }
   if (wantNotYet) {
     where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed'");
@@ -1364,6 +1361,22 @@ function waitingListWhere(db: DatabaseSync, holds: Holds): { sql: string; args: 
   )`,
     args: [JSON.stringify(tiedKeys)],
   };
+}
+
+/** A fact that waits: `listFacts({ waiting })` and the count of them ask the same, with `answeredFacts` as the one value. */
+const FACT_WAITS = "n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))";
+
+/** A fact the owner denied has its answer, a no (PANT-4037), and one a pass took in does not wait either (rt-27b; a GigRadar fact keeps waiting). */
+function answeredFacts(db: DatabaseSync, states: (piece: { nodeId: number }) => Stated): string {
+  const answeredByPass = [...collectAutoCandidateIds(db)].filter((id) => states({ nodeId: id }).state === "taken_in");
+  return JSON.stringify([...deniedFacts(db), ...answeredByPass]);
+}
+
+/** The facts `listFacts({ waiting: true })` has in all. One that only held papers say is not among them, as there. */
+export function waitingFactIds(db: DatabaseSync): Set<number> {
+  const states = careerStateSnapshot(db).nodeStates;
+  const rows = db.prepare(`SELECT n.id AS id FROM career_nodes n WHERE ${FACT_WAITS}`).all(answeredFacts(db, states)) as Array<{ id: number }>;
+  return new Set(rows.map((row) => Number(row.id)).filter((id) => !factHidden(states, id)));
 }
 
 /**
