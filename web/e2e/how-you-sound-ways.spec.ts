@@ -11,7 +11,7 @@ test.describe.configure({ timeout: 90_000 });
 
 type Row = { card: number; half?: number | null; answer: string };
 type Style = "hand" | "both" | "one" | "mix";
-const QUESTION = { both: "Which one is less like you?", one: "Does this sound like you?" } as const;
+const QUESTION = { both: "Which one is you?", one: "Does this sound like you?" } as const;
 
 const call = (page: Page, method: string, route: string, body?: unknown) =>
   page.evaluate(
@@ -85,7 +85,7 @@ async function nextCard(page: Page, before: string): Promise<void> {
   await expect.poll(() => placeOf(page), { timeout: 10_000 }).not.toBe(before);
 }
 
-// Both on one card. The preference: keep version 1 on odd cards, version 2 on even ones.
+// Both on one card. The preference: version 1 on odd cards, version 2 on even ones.
 type Input = "mouse" | "touch" | "keyboard";
 async function bothRound(page: Page, input: Input): Promise<number[]> {
   const kept: number[] = [];
@@ -95,20 +95,12 @@ async function bothRound(page: Page, input: Input): Promise<number[]> {
     const n = Number((await pos(page).innerText()).match(/Card (\d) of 5/)![1]);
     const keep = n % 2 === 1 ? 1 : 2;
     if (input === "keyboard") {
-      // ← and → show a version; Enter on a Keep button answers.
-      await page.keyboard.press(keep === 1 ? "ArrowRight" : "ArrowLeft");
-      await expect(page.getByRole("button", { name: `Version ${keep === 1 ? 2 : 1} shown` })).toBeVisible();
-      await page.getByRole("button", { name: `Keep version ${keep}` }).focus();
-      await page.keyboard.press("Enter");
+      // With focus in the card: ← picks version 1, → picks version 2.
+      await page.keyboard.press(keep === 1 ? "ArrowLeft" : "ArrowRight");
     } else {
-      // Show the other version, then throw it away sideways: the one kept stays.
-      const other = keep === 1 ? 2 : 1;
-      const side = page.getByRole("button", { name: new RegExp(`^Version ${other}`) });
-      if (input === "touch") await side.tap();
-      else await side.click();
-      await expect(page.getByRole("button", { name: `Version ${other} shown` })).toBeVisible();
+      // Throw left for version 1, throw right for version 2.
       if (input === "touch") await touchDrag(page, keep === 1 ? -220 : 220, 0);
-      else await mouseDrag(page, keep === 1 ? 220 : -220, 0);
+      else await mouseDrag(page, keep === 1 ? -220 : 220, 0);
     }
     kept.push(keep);
     await nextCard(page, before);
@@ -175,32 +167,33 @@ test.describe("by touch", () => {
       await expect(pos(page)).toHaveText(`Card ${card} of 5`);
       await touchDrag(page, -220, 0);
       await expect(pos(page)).toHaveText(`Card ${card + 1} of 5`);
-      await page.getByRole("button", { name: "Version 2", exact: true }).tap();
-      await expect(page.getByRole("button", { name: "Version 2 shown" })).toBeVisible();
-      expect(await clicks()).toEqual(["Version 2"]);
+      const v1Work = page.locator("#vc-card").getByRole("group", { name: /Version 1 is good/i }).getByRole("button", { name: "For work" });
+      await v1Work.tap();
+      await expect(v1Work).toHaveAttribute("aria-pressed", "true");
+      expect(await clicks()).toEqual(["For work"]);
     }
     await touchDrag(page, 220, 0);
     await expect(pos(page)).toHaveText("Card 5 of 5");
-    await page.getByRole("button", { name: "Keep version 1" }).tap();
+    await page.getByRole("button", { name: "Version 1 is me" }).tap();
     await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
-    expect(await clicks()).toEqual(["Keep version 1"]);
-    // Card 1 was thrown with version 1 shown, cards 2 to 4 with version 2 shown.
-    expect((await rows(page)).map((r) => r.answer)).toEqual(["second", "first", "first", "first", "first"]);
+    expect(await clicks()).toEqual(["Version 1 is me"]);
+    // Cards 1 to 3 were thrown left (version 1), card 4 right (version 2), card 5 tapped version 1.
+    expect((await rows(page)).map((r) => r.answer)).toEqual(["first", "first", "first", "second", "first"]);
   });
 
   test("a swipe that begins on a button does not press it, and the next tap does", async ({ page, serve }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openWindow(page, await serve("voice"));
     await voiceAs(page, "both");
-    const other = page.getByRole("button", { name: "Version 2", exact: true });
+    const work = page.locator("#vc-card").getByRole("group", { name: /Version 1 is good/i }).getByRole("button", { name: "For work" });
     for (const [dx, dy] of [[-150, 0], [0, 150]] as const) {
-      const box = (await other.boundingBox())!;
+      const box = (await work.boundingBox())!;
       await touchLine(page, box.x + box.width / 2, box.y + box.height / 2, dx, dy);
-      await expect(page.getByRole("button", { name: "Version 1 shown" })).toBeVisible();
-      await other.tap();
-      await expect(page.getByRole("button", { name: "Version 2 shown" })).toBeVisible();
-      await page.getByRole("button", { name: "Version 1", exact: true }).tap();
-      await expect(page.getByRole("button", { name: "Version 1 shown" })).toBeVisible();
+      await expect(work).toHaveAttribute("aria-pressed", "false");
+      await work.tap();
+      await expect(work).toHaveAttribute("aria-pressed", "true");
+      await work.tap();
+      await expect(work).toHaveAttribute("aria-pressed", "false");
     }
     await expect(pos(page)).toHaveText("Card 1 of 5");
   });
@@ -232,14 +225,12 @@ test("with reduced motion, both ways work and nothing flies", async ({ page, ser
   await openWindow(page, await serve("voice"));
   const moving = () => page.evaluate(() => document.getAnimations().filter((a) => JSON.stringify((a.effect as KeyframeEffect).getKeyframes()).includes("translate")).length);
   await voiceAs(page, "both");
-  await page.keyboard.press("ArrowRight");
-  expect(await moving()).toBe(0);
   const before = await placeOf(page);
   await mouseDrag(page, 220, 0);
   await nextCard(page, before);
   expect(await page.locator(".vc-ghost").count()).toBe(0);
   expect(await moving()).toBe(0);
-  expect((await rows(page)).map((r) => r.answer)).toEqual(["first"]);
+  expect((await rows(page)).map((r) => r.answer)).toEqual(["second"]);
 });
 
 test("with reduced motion, one card yes or no works and nothing flies", async ({ page, serve }) => {
@@ -258,16 +249,89 @@ test("with reduced motion, one card yes or no works and nothing flies", async ({
 test("Mix it up keeps one way for the whole round, also after a reload", async ({ page, serve }) => {
   await openWindow(page, await serve("voice"));
   await voiceAs(page, "mix");
-  const first = await question(page).innerText();
-  await page.getByRole("button", { name: /^(Version 1 is me|Keep version 1|Sounds like me)$/ }).click();
+  const screenWay = async () =>
+    (await page.locator(".vc-pair").count()) > 0 ? "both" : (await page.locator(".vc-back").count()) > 0 ? "hand" : "one";
+  const firstWay = await screenWay();
+  await page.getByRole("button", { name: /^(Version 1 is me|Sounds like me)$/ }).click();
   await expect(pos(page)).toHaveText("Card 2 of 5");
   await page.reload();
   await expect(pos(page)).toHaveText("Card 2 of 5");
   await expect(page.locator("#vc-card")).toBeVisible();
-  await expect(question(page)).toHaveText(first);
+  expect(await screenWay()).toBe(firstWay);
   const way = ((await call(page, "GET", "/api/voice/round")) as { way: string }).way;
-  expect({ "Which one is you?": "hand", [QUESTION.both]: "both", [QUESTION.one]: "one" }[first]).toBe(way);
+  expect(firstWay).toBe(way);
 });
+
+for (const style of ["both", "one"] as const) {
+  test(`${style}: ticks persist across reload, down is Later, up does nothing, and focus outside card ignores keys`, async ({ page, serve }) => {
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, style);
+    const group = page.locator("#vc-card").getByRole("group", { name: /Version [12] is good: optional/i }).first();
+    const work = group.getByRole("button", { name: "For work" });
+    const friends = group.getByRole("button", { name: "For friends" });
+    await work.click();
+    await expect(work).toHaveAttribute("aria-pressed", "true");
+    await friends.click();
+    await expect(friends).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(pos(page)).toHaveText("Card 1 of 5");
+    await expect(work).toHaveAttribute("aria-pressed", "true");
+    await expect(friends).toHaveAttribute("aria-pressed", "true");
+
+    // Untick For friends so we verify both true (For work) and false (For friends) survive keys in the menu.
+    await friends.click();
+    await expect(friends).toHaveAttribute("aria-pressed", "false");
+
+    // Focus in the menu: arrows, W and F do nothing (same card stays, no later, no tick change, no request).
+    const menuLink = page.getByRole("link", { name: "Home" });
+    if (await menuLink.isVisible()) {
+      const beforeMenu = await placeOf(page);
+      const beforeMsg = await page.locator("#vc-msg").innerText();
+      let menuAnswers = 0;
+      let menuFits = 0;
+      const track = (req: { method: () => string; url: () => string }) => {
+        if (req.method() !== "POST") return;
+        const p = new URL(req.url()).pathname;
+        if (p === "/api/voice/answer") menuAnswers += 1;
+        if (p === "/api/voice/fits") menuFits += 1;
+      };
+      page.on("request", track);
+      await menuLink.focus();
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("w");
+      await page.keyboard.press("f");
+      await page.waitForTimeout(100);
+      page.off("request", track);
+      expect(menuAnswers).toBe(0);
+      expect(menuFits).toBe(0);
+      expect(await placeOf(page)).toBe(beforeMenu);
+      await expect(page.locator("#vc-msg")).toHaveText(beforeMsg);
+      await expect(pos(page)).toHaveText("Card 1 of 5");
+      await expect(work).toHaveAttribute("aria-pressed", "true");
+      await expect(friends).toHaveAttribute("aria-pressed", "false");
+      const roundNow = (await call(page, "GET", "/api/voice/round")) as { hand?: { later?: boolean }[] };
+      expect((roundNow.hand ?? []).filter((c) => c.later)).toHaveLength(0);
+    }
+
+    // Focus in card: ArrowUp does nothing; ArrowDown lays the card aside for later.
+    const before = await placeOf(page);
+    await page.locator("#vc-card").focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(pos(page)).toHaveText("Card 1 of 5");
+    expect(await placeOf(page)).toBe(before);
+    await page.keyboard.press("ArrowDown");
+    await nextCard(page, before);
+    await expect(pos(page)).toHaveText("Card 1 of 5");
+
+    // Throwing down also lays a card aside for later.
+    const second = await placeOf(page);
+    await mouseDrag(page, 0, 260);
+    await nextCard(page, second);
+    await expect(pos(page)).toHaveText("Card 1 of 5");
+  });
+}
 
 test("Home shows five cards about how you sound, and Start opens them", async ({ page, serve }) => {
   await openWindow(page, await serve("voice"));
@@ -300,6 +364,97 @@ for (const style of ["both", "one"] as const) {
       expect(answers.y - (card.y + card.height)).toBeGreaterThanOrEqual(16);
       const axe = await new AxeBuilder({ page }).analyze();
       expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+    });
+  }
+}
+
+/** Measures visible controls and messages against the fixed phone bottom bar. */
+async function measureAgainstBar(page: Page, selectors: string[], label: string): Promise<void> {
+  const barTop = (await page.locator("nav.bar").boundingBox())!.y;
+  const hidden = await page.evaluate(
+    ({ selectors, barTop }) => {
+      const bad: string[] = [];
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+          if (!el.checkVisibility()) continue;
+          const box = el.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0) continue;
+          if (box.bottom > barTop + 0.5) {
+            bad.push(`${sel} (${el.textContent?.trim().slice(0, 32) ?? ""}): bottom ${Math.round(box.bottom)} > barTop ${Math.round(barTop)}`);
+          }
+        }
+      }
+      return bad;
+    },
+    { selectors, barTop },
+  );
+  expect(hidden, label).toEqual([]);
+}
+
+const PHONE_CONTROLS = ["#vc-card", "#vc-card button", ".vc-answers", ".vc-answers button", ".vc-foot", ".vc-foot button", ".vc-saved", ".vc-fit-err", ".vc-fit-err button"];
+const PHONE_ALL = [...PHONE_CONTROLS, ".vc-main > .vc-fine"];
+
+for (const vp of [
+  { width: 390, height: 844 },
+  { width: 375, height: 667 },
+  { width: 320, height: 568 },
+] as const) {
+  for (const style of ["hand", "both", "one"] as const) {
+    test(`phone ${vp.width}x${vp.height} (${style}): controls and messages stay above the bar in saved, not saved and undo, with no foot jump`, async ({ page, serve }) => {
+      await page.setViewportSize(vp);
+      await openWindow(page, await serve("voice"));
+      await voiceAs(page, style);
+      await still(page);
+
+      const assertVisibleAboveBar = async (label: string) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `${label}: overflow`).toBe(false);
+        // At 390x844, everything the owner needs fits above the bottom bar without scrolling.
+        if (vp.width === 390 && vp.height === 844) {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await measureAgainstBar(page, PHONE_CONTROLS, `${label} (no scroll)`);
+        }
+        // On every phone viewport, scrolling to the bottom brings every control and message fully above the bar.
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await measureAgainstBar(page, PHONE_ALL, `${label} (scrolled)`);
+        await page.evaluate(() => window.scrollTo(0, 0));
+      };
+
+      // 1. Card 1 initial + saved tick: zero foot height jump.
+      const group1 = page.locator("#vc-card").getByRole("group", { name: /Version [12] is good: optional/i }).first();
+      const footBefore1 = (await page.locator(".vc-foot").boundingBox())!;
+      await group1.getByRole("button", { name: "For work" }).click();
+      await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
+      const footAfter1 = (await page.locator(".vc-foot").boundingBox())!;
+      expect(Math.abs(footAfter1.height - footBefore1.height), `${style} card 1 foot jump`).toBeLessThanOrEqual(1);
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} card 1 saved`);
+
+      // 2. Not saved alert + Try again.
+      await page.route("**/api/voice/fits", (r) => r.fulfill({ status: 500, json: { error: { code: "internal", message: "No." } } }));
+      await group1.getByRole("button", { name: "For friends" }).click();
+      await expect(page.getByRole("alert")).toContainText("Not saved");
+      // It comes into view by itself: nobody has to scroll to learn that a tick was not saved.
+      await measureAgainstBar(page, [".vc-fit-err"], `${vp.width}x${vp.height} ${style} not saved, not scrolled`);
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} card 1 not saved`);
+      await page.unroute("**/api/voice/fits");
+      await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+      await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
+
+      // 3. Answer Card 1 -> Card 2 (Undo visible) + saved tick (zero foot height jump) -> Undo back to Card 1.
+      await page.getByRole("button", { name: /^(Version 1 is me|Sounds like me)$/ }).click();
+      await expect(pos(page)).toHaveText("Card 2 of 5");
+      await still(page);
+      const group2 = page.locator("#vc-card").getByRole("group", { name: /Version [12] is good: optional/i }).first();
+      const footBefore2 = (await page.locator(".vc-foot").boundingBox())!;
+      await group2.getByRole("button", { name: "For work" }).click();
+      await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
+      const footAfter2 = (await page.locator(".vc-foot").boundingBox())!;
+      expect(Math.abs(footAfter2.height - footBefore2.height), `${style} card 2 foot jump`).toBeLessThanOrEqual(1);
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} card 2 saved`);
+
+      await page.getByRole("button", { name: "Undo" }).click();
+      await expect(pos(page)).toHaveText("Card 1 of 5");
+      await still(page);
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} after undo`);
     });
   }
 }
