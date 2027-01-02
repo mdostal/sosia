@@ -1,5 +1,5 @@
 import http from "node:http";
-import { setTailnetConfig } from "../app/devices.ts";
+import { setDevicesEnabled } from "../app/devices.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import { addNeighbour, openNeighbours, whoAsks } from "../neighbours.ts";
 import { makeDemo } from "../demo.ts";
 import { gigradarDb, OWNER } from "./held-fixture.ts";
 import { importGigradar } from "../import-gigradar.ts";
+import { frontDoorStandIn } from "./front-door-stand-in.ts";
 import { chooseSourceSeen } from "../for-others.ts";
 import { openChoices } from "../choices.ts";
 
@@ -151,13 +152,15 @@ it("reflects the other owner's pause and forgets a revoked bearer", async () => 
   expect((await a.owner()).connected).toEqual([]);
 });
 
-it("requires a code over an enabled private hostname even for a listed app id", async () => {
+it("requires a code over the tailnet name even for a listed app id", async () => {
+  const door = frontDoorStandIn(dir);
   const a = await app("finch"), b = await app("reed");
-  const host = "reed.example.test";
-  setTailnetConfig(b.home, { enabled: true, hostname: host });
+  const host = "reed.example-tailnet.example.test";
+  await door.answer([{ name: "reed", on: true, state: "ready", host }]);
+  setDevicesEnabled(b.home, true);
   const ask = (code?: string) => new Promise<number>((resolve, reject) => {
     const req = http.request(b.entry.url + "/connect/asks", {
-      method: "POST", headers: { host, "content-type": "application/json" },
+      method: "POST", headers: { host, "content-type": "application/json", ...door.vouch({ app: "reed" }) },
     }, res => { res.resume(); resolve(res.statusCode!); });
     req.on("error", reject);
     req.end(JSON.stringify({ from: a.entry, asks: [{ scope: "twin.status" }], code }));
@@ -167,4 +170,5 @@ it("requires a code over an enabled private hostname even for a listed app id", 
   expect(invite.address).toBe("https://" + host + "/#" + b.entry.id);
   expect(await ask(invite.code)).toBe(202);
   expect(await ask(invite.code)).toBe(403);
+  await door.close();
 });

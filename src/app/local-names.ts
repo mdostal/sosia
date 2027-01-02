@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -14,6 +15,9 @@ export const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export const RESERVED_NAMES = new Set(["localhost", "www", "front-door"]);
 export const STALE_AGE_MS = 30_000;
 export const STALE_GAP_MS = 1000;
+/** How an app that opts in to tailnet names knows its user (contract section 9). */
+export const TAILNET_MODES = ["own-sign-in", "identity"] as const;
+export type TailnetMode = (typeof TAILNET_MODES)[number];
 
 export interface LocalNameEntry {
   schema: number;
@@ -25,6 +29,7 @@ export interface LocalNameEntry {
   health: string;
   connect: string | null;
   started_at: string;
+  tailnet?: TailnetMode;
 }
 
 export interface FrontDoorState {
@@ -189,7 +194,15 @@ function writeExclusive(file: string, body: string): void {
 
 export async function register(
   name: string,
-  entry: { id?: string; version?: string | null; url: string; pid?: number; health?: string; connect?: string | null },
+  entry: {
+    id?: string;
+    version?: string | null;
+    url: string;
+    pid?: number;
+    health?: string;
+    connect?: string | null;
+    tailnet?: TailnetMode;
+  },
   opts: { dir?: string; stale?: StaleOptions } = {},
 ): Promise<LocalNameEntry> {
   const dir = opts.dir ?? registryDir();
@@ -205,7 +218,11 @@ export async function register(
     health: entry.health ?? "/healthz",
     connect: entry.connect ?? null,
     started_at: new Date().toISOString(),
+    ...(entry.tailnet ? { tailnet: entry.tailnet } : {}),
   };
+  if (entry.tailnet && !TAILNET_MODES.includes(entry.tailnet)) {
+    throw new Error(`tailnet must be one of ${TAILNET_MODES.join(", ")}, got ${entry.tailnet}`);
+  }
   if (!isLoopbackUrl(record.url)) {
     throw new Error(`url must be a loopback http address, got ${record.url}`);
   }
@@ -275,4 +292,128 @@ export function addressFor(entry: LocalNameEntry, opts: { dir?: string } = {}): 
   if (!fd) return { url: entry.url, named: false, direct: entry.url };
   const named = fd.port === 80 ? `http://${entry.name}.localhost` : `http://${entry.name}.localhost:${fd.port}`;
   return { url: named, named: true, direct: entry.url };
+}
+
+// Tailnet names (contract section 9), copied from Vulcan's lib/local-names
+// (app.mjs, tailnet-settings.mjs, control.mjs). The front door runs one
+// tailnet device per app and signs each request it lets through; the app
+// checks that proof and decides what the person may do.
+
+/** The header that carries the front door's proof to an app. Never log it. */
+export const PROOF_HEADER = "x-local-names-proof";
+const PROOF_FILE = ".tailnet-proof";
+/** A proof is good for this many seconds, both ways. */
+const PROOF_SECONDS = 60;
+
+/**
+ * The key the front door signs with: readable by this user only, a fresh one
+ * at each front-door start, so it is read for every request. Null when there
+ * is none or it cannot be trusted (not a plain file, another owner, open to others).
+ */
+export function proofKey(dir: string = registryDir()): string | null {
+  const file = path.join(dir, PROOF_FILE);
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile()) return null;
+    if (typeof process.getuid === "function" && (st.uid !== process.getuid() || (st.mode & 0o077) !== 0)) return null;
+    const key = fs.readFileSync(file, "utf8").trim();
+    return /^[a-f0-9]{64}$/.test(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True for a header only the front door may set. Some servers read `_` as `-`. */
+export function isIdentityHeader(header: string): boolean {
+  return /^(?:tailscale|x-local-names)-/.test(header.toLowerCase().replaceAll("_", "-"));
+}
+
+export interface TailnetWho {
+  id: string;
+  login: string;
+  name?: string;
+}
+
+/** The proof for one request: who is asking, for which running app, and when. */
+export function signProof(key: string, who: TailnetWho, at: number | string = Math.floor(Date.now() / 1000)): string {
+  const said = Buffer.from([at, who.id, who.login, who.name ?? ""].join("\n"), "latin1");
+  return `v1.${at}.${crypto.createHmac("sha256", key).update(said).digest("hex")}`;
+}
+
+export function proofOk(key: string | null, proof: string | undefined, who: Partial<TailnetWho>, now = Date.now()): boolean {
+  const at = /^v1\.(\d{1,12})\.[a-f0-9]{64}$/.exec(proof ?? "")?.[1];
+  if (!key || !who.id || !who.login || !at || !proof) return false;
+  if (Math.abs(now / 1000 - Number(at)) > PROOF_SECONDS) return false;
+  const want = signProof(key, { id: who.id, login: who.login, name: who.name ?? "" }, at);
+  return crypto.timingSafeEqual(Buffer.from(proof), Buffer.from(want));
+}
+
+const oneHeader = (v: string | string[] | undefined): string | undefined => (typeof v === "string" ? v : undefined);
+
+/**
+ * True when the front door let this request in from the tailnet: `Tailscale-User-Login`
+ * is set and the proof is right for this app's entry. Either way it removes every
+ * `Tailscale-*` and `X-Local-Names-*` header a handler should not trust (the proof
+ * always; the user headers unless the proof holds), so nothing later can read them.
+ */
+export function fromTailnet(
+  req: http.IncomingMessage,
+  opts: { dir?: string; tailnet?: TailnetMode | null; id?: string | null } = {},
+): { login: string; name: string } | null {
+  const proof = oneHeader(req.headers[PROOF_HEADER]);
+  const login = oneHeader(req.headers["tailscale-user-login"]);
+  const name = oneHeader(req.headers["tailscale-user-name"]) ?? "";
+  const ok =
+    Boolean(opts.tailnet && proof && opts.id) &&
+    proofOk(proofKey(opts.dir ?? registryDir()), proof, { id: opts.id ?? "", login, name });
+  const drop = (h: string) => isIdentityHeader(h) && !(ok && /^tailscale-user-(?:login|name)$/i.test(h));
+  for (const h of Object.keys(req.headers)) if (drop(h)) delete req.headers[h];
+  for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2) if (drop(req.rawHeaders[i]!)) req.rawHeaders.splice(i, 2);
+  return ok ? { login: login!, name } : null;
+}
+
+/** What the front door says about this app's tailnet address. */
+export interface TailnetView {
+  state: string;
+  host: string | null;
+  message: string | null;
+}
+
+/**
+ * Asks the front door over its private socket how this app's tailnet name stands.
+ * Null when no front door runs, or it is too old to know tailnet names. Never throws.
+ */
+export function tailnetView(name: string, opts: { dir?: string; timeoutMs?: number } = {}): Promise<TailnetView | null> {
+  const file = path.resolve(opts.dir ?? registryDir(), ".fd");
+  // Unix socket paths can be silently truncated by libuv.
+  if (process.platform === "win32" || Buffer.byteLength(file) > (process.platform === "darwin" ? 103 : 107)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let reply = "";
+    const socket = net.connect(file, () => socket.write("tailnet"));
+    socket.setTimeout(opts.timeoutMs ?? 1000, () => socket.destroy());
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      reply += chunk;
+      if (reply.length > 1_000_000) socket.destroy();
+    });
+    socket.on("error", () => resolve(null));
+    socket.on("close", () => {
+      try {
+        const apps = (JSON.parse(reply) as { tailnet?: { apps?: unknown } })?.tailnet?.apps;
+        const app = Array.isArray(apps) ? apps.find((a) => a && (a as { name?: unknown }).name === name) : null;
+        if (!app) return resolve(null);
+        const { state, host, message } = app as Record<string, unknown>;
+        const h = typeof host === "string" ? host.trim().toLowerCase().replace(/\.$/, "") : "";
+        resolve({
+          state: typeof state === "string" ? state : "error",
+          host: /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(h) ? h : null,
+          message: typeof message === "string" ? message : null,
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  });
 }

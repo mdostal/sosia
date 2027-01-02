@@ -9,25 +9,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
-import type { TailscaleRunner } from "../app/tailscale.ts";
+import { frontDoorStandIn } from "./front-door-stand-in.ts";
 import { makeDemo } from "../demo.ts";
 
 const HOST = "example-box.example.test";
 const ROUTES = fileURLToPath(new URL("../app/routes/", import.meta.url));
-
-/** A made-up tailscale that keeps what `serve` was told. */
-function fakeTailscale(): TailscaleRunner {
-  const serve: { Web: Record<string, unknown>; TCP: Record<string, unknown> } = { Web: {}, TCP: {} };
-  const ok = (stdout = "") => ({ ok: true, stdout, stderr: "", code: 0 });
-  return async (args) => {
-    if (args[0] === "status") return ok(JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }));
-    if (args[1] === "status") return ok(JSON.stringify(serve));
-    const port = /--https=(\d+)/.exec(args.join(" "))![1]!;
-    serve.Web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
-    serve.TCP[port] = { HTTPS: true };
-    return ok();
-  };
-}
 
 let dir: string;
 let server: AppServer | null = null;
@@ -50,7 +36,8 @@ async function started(mode: "own" | "mirror" = "own") {
   const home = path.join(dir, "twin");
   makeDemo({ home, mode });
   const session = new Session();
-  server = await startServer({ home, demoHome: path.join(dir, "demo"), session, tailscale: fakeTailscale() });
+  const door = frontDoorStandIn(path.join(dir, "local-names"));
+  server = await startServer({ home, demoHome: path.join(dir, "demo"), session, ...door.options });
   const port = server.port;
   const asker = (host: string, scheme: string) => (method: string, route: string, sent: Sent = {}) =>
     new Promise<{ status: number; json: any }>((resolve, reject) => {
@@ -58,6 +45,7 @@ async function started(mode: "own" | "mirror" = "own") {
       const headers = {
         host,
         origin: `${scheme}://${host}`,
+        ...(host === HOST ? door.vouch() : {}),
         ...(sent.key ? { authorization: `Bearer ${sent.key}` } : {}),
         ...(payload === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }),
       };
