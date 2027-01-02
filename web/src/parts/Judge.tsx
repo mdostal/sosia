@@ -321,7 +321,7 @@ export function Judge({ initial, mirror, level, onOpenSource, onClose, onSession
   );
 
   const backLink = (
-    <button type="button" className="btn mo-press" onClick={onClose}>
+    <button type="button" className="lk jg-back" onClick={onClose}>
       {W.back}
     </button>
   );
@@ -406,6 +406,7 @@ export function Judge({ initial, mirror, level, onOpenSource, onClose, onSession
         {copyBanner}
         <div className="jg-wrap">
           <div className="jg-col">
+            {backLink}
             <div className="jg-hd">
               <h2 className="jg-h1">{W.heading}</h2>
             </div>
@@ -566,6 +567,7 @@ export function Judge({ initial, mirror, level, onOpenSource, onClose, onSession
       {copyBanner}
       <div className="jg-wrap">
         <div className="jg-col">
+          {backLink}
           <div className="jg-hd">
             <h2 className="jg-h1">{W.heading}</h2>
             <div className="jg-pos" role="img" aria-label={W.positionLabel(at + 1, lines.length)}>
