@@ -12,7 +12,7 @@ import { documentPageUrl } from "./material/text-identity.ts";
 import { documentHolds, paperHolds } from "./paper-held.ts";
 import { recordingHoldOf } from "./recording-hold.ts";
 import { isOwner } from "./recordings.ts";
-import { statesFor } from "./state.ts";
+import { factHidden, statesFor } from "./state.ts";
 
 export interface AddedDocument {
   kind: "document";
@@ -70,7 +70,7 @@ function onTheMap(db: DatabaseSync, link: string, states: ReturnType<typeof stat
        WHERE (e.source = ? OR e.source LIKE ?) AND n.invalidated_at IS NULL ORDER BY n.name`,
     )
     .all(link, `${link}#%`) as Array<{ id: number; name: string }>;
-  return rows.filter((row) => states({ nodeId: Number(row.id) }).state !== "held").map((row) => row.name);
+  return rows.filter((row) => !factHidden(states, Number(row.id))).map((row) => row.name);
 }
 
 /** The documents and transcripts the owner added, newest first. Commits a repository sync kept (so-23) are not among them. */

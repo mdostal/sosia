@@ -18,7 +18,7 @@ import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts"
 import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, suggestionBatch, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
-import { edgesShown, statesFor } from "../state.ts";
+import { edgesShown, factHidden, statesFor } from "../state.ts";
 import { factIdentities, factMatches } from "../suggestion-identity.ts";
 import { facetsOfHeld } from "../waiting-facets.ts";
 import { followHolds } from "../writing-holds.ts";
@@ -46,7 +46,7 @@ const isProposalSource = (source: string): boolean => /^interview:\d+:turn:\d+:p
  */
 export function snapshotOf(db: DatabaseSync): GraphSnapshot {
   const holds = sourceHolds(db), states = statesFor(db, holds), shows = edgesShown(db, "owner", undefined, states);
-  const nodes = listCareerNodes({ current: true }, { db }).filter((node) => states({ nodeId: node.id }).state !== "held");
+  const nodes = listCareerNodes({ current: true }, { db }).filter((node) => !factHidden(states, node.id));
   const ids = new Set(nodes.map((node) => node.id));
   const confirmed = new Set(nodes.filter((node) => node.confirmationState === "owner_confirmed").map((node) => `node:${node.id}`));
   const interviews = new Set(keptInterviews(db).map((kept) => kept.recording));
@@ -214,18 +214,30 @@ const waitingQuestion = (kept: Kept): Asked | null => {
 export const openInterview = (db: DatabaseSync): Kept | null => keptInterviews(db).find((kept) => kept.state !== "done") ?? null;
 
 /** Runs one step of the interview that is open, and keeps what it changed. A paused one goes on. */
-function step<T>(home: string, now: string, work: (db: DatabaseSync, kept: Kept, passed: boolean) => T, opts: { last?: true } = {}): T {
+function step<T>(home: string, now: string, work: (db: DatabaseSync, kept: Kept) => T, opts: { last?: true } = {}): T {
   return write(home, (db) => {
     const kept = openInterview(db);
     if (!kept) throw new DecisionError("not_found", "No interview is going");
     kept.state = "going";
     // What was shown is the question after a held one (viewInterview), so that is the one this step is about.
-    const passed = !opts.last && passHeld(db, kept, now);
-    const result = work(db, kept, passed);
+    if (!opts.last) passHeld(db, kept, now);
+    const result = work(db, kept);
     save(db, kept, now);
     index(db, kept);
     return result;
   });
+}
+
+/**
+ * The question that waits, when it is the one the owner looked at. What they say or press is about that one: when another
+ * waits by now (its source was held or let go, or another window went on), or no turn is given, nothing is changed.
+ */
+function askedOf(kept: Kept, turn: number, none: string): Asked {
+  const pending = waitingQuestion(kept);
+  if (!pending) throw new DecisionError("decided", none);
+  if (!Number.isInteger(turn)) throw new DecisionError("decided", "Say which question this is about: send its turn");
+  if (turn !== pending.q) throw new DecisionError("decided", "Another question waits now. Look at it first");
+  return pending;
 }
 
 function inWriting(home: string, work: (writing: DatabaseSync) => void): void {
@@ -317,16 +329,12 @@ export interface Answered {
  * once; what it shows waits for a yes. `about` names the thing an answer is
  * about when the question was about none. `moveOn`: no follow-up.
  */
-export function answerQuestion(home: string, input: { text: string; pasted?: boolean; about?: Named; moveOn?: boolean; /** The turn of the question it answers, as shown. */ turn?: number }, opts: { now?: string } = {}): Answered {
+export function answerQuestion(home: string, input: { text: string; /** The turn of the question it answers, as shown. */ turn: number; pasted?: boolean; about?: Named; moveOn?: boolean }, opts: { now?: string } = {}): Answered {
   const now = opts.now ?? new Date().toISOString();
   const text = input.text.trim().slice(0, ANSWER_MAX_CHARS);
   if (!text) throw new Error("An answer needs words");
-  return step(home, now, (db, kept, passed) => {
-    const pending = waitingQuestion(kept);
-    // Words meant for the question before never become the answer to this one.
-    if (passed && input.turn === undefined) throw new DecisionError("decided", "Another question waits now. Look at it first, and say its turn with the answer");
-    if (!pending) throw new DecisionError("decided", "No question waits for an answer");
-    if (input.turn !== undefined && input.turn !== pending.q) throw new DecisionError("decided", "Another question waits now. Look at it first");
+  return step(home, now, (db, kept) => {
+    const pending = askedOf(kept, input.turn, "No question waits for an answer");
     const turn = addTurn(db, kept.recording, "owner", text, now);
     pending.a = turn;
     pending.how = "answered";
@@ -369,12 +377,11 @@ function followUpOn(db: DatabaseSync, kept: Kept, answered: Asked): Question | n
   return next && { nodeId, nodeName: node.name, facet, probe: next.probe, text: next.text, chapter: answered.chapter, intro: null, followUp: true };
 }
 
-/** Passes the question that waits by. It is not asked again, and says nothing about the answer. */
-export function skipQuestion(home: string, opts: { now?: string } = {}): void {
+/** Passes the question that waits by, named by its `turn` as shown. It is not asked again, and says nothing about the answer. */
+export function skipQuestion(home: string, turn: number, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
   step(home, now, (db, kept) => {
-    const pending = waitingQuestion(kept);
-    if (!pending) throw new DecisionError("decided", "No question waits to be skipped");
+    const pending = askedOf(kept, turn, "No question waits to be skipped");
     pending.how = "skipped";
     const outsideAt = OUTSIDE_QUESTIONS.indexOf(pending.text as (typeof OUTSIDE_QUESTIONS)[number]);
     kept.progress.skipped.push(pending.chapter === "outside" && outsideAt >= 0 ? `${openKey(pending.chapter)}:${outsideAt}` : pending.nodeId === null ? openKey(pending.chapter) : probeKey(pending.nodeId, pending.probe, pending.facet));
@@ -392,12 +399,11 @@ export function keepGoing(home: string, opts: { now?: string } = {}): void {
   });
 }
 
-/** Leaves the chapter of the question that waits. Its facets may come up in a later interview. */
-export function skipChapter(home: string, opts: { now?: string } = {}): void {
+/** Leaves the chapter of the question that waits, named by its `turn` as shown. Its facets may come up in a later interview. */
+export function skipChapter(home: string, turn: number, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
   step(home, now, (db, kept) => {
-    const pending = waitingQuestion(kept);
-    if (!pending) throw new DecisionError("decided", "No chapter is open");
+    const pending = askedOf(kept, turn, "No chapter is open");
     pending.how = "moved on";
     kept.progress.chapters.find((item) => item.key === pending.chapter)!.status = "skipped";
     askNext(db, kept, now);

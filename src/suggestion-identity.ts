@@ -9,7 +9,7 @@ import { datesOf, readWrittenDate } from './graph/dates.ts';
 import { certificateKey, certificateNameKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
 import { sameTie, tieKey, type Tie } from './ties.ts';
-import { edgesShown, statesFor } from './state.ts';
+import { edgesShown, factHidden, statesFor } from './state.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
     kind: Change['kind'];
@@ -181,7 +181,7 @@ export function factIdentities(db: DatabaseSync, shows?: (edgeId: number) => boo
     shows ??= edgesShown(db, 'owner', undefined, states);
     const rows = db.prepare('SELECT n.*, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
     const rowsById = new Map<number, FactRow>(rows.map(r => [r.id, r]));
-    const hidden = (id: number): boolean => rowsById.has(id) && states({ nodeId: id }).state === 'held';
+    const hidden = (id: number): boolean => rowsById.has(id) && factHidden(states, id);
     const joinedTo = new Map<number, number>();
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get()) {
         const direct = new Map<number, number>();
@@ -383,7 +383,7 @@ export function activeCertificates(db: DatabaseSync, states = statesFor(db)): Ar
         attributes: string;
         valid_from: string | null;
         valid_to: string | null;
-    }>).filter((node) => states({ nodeId: node.id }).state !== 'held').map((node) => {
+    }>).filter((node) => !factHidden(states, node.id)).map((node) => {
         return {key:node.key,...certificateIdentity(node)};
     });
 }

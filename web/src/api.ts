@@ -177,6 +177,8 @@ export interface FactRow {
   name: string;
   summary: string | null;
   level: string | null;
+  /** A level from another fact the owner said is this one. Their yes did not name it. */
+  levelNotConfirmed?: string;
   confirmation: string;
   confirmed: boolean;
   /** Imported confirmation awaiting the owner’s yes in Sosia. */
@@ -254,7 +256,17 @@ export interface SameName {
   kind: string;
   own: SameSide;
   other: SameSide;
+  /** The owner said no to the name: "one" is then a second no, to the other one. */
   denied: boolean;
+  /** What the kept one gets from the other, since it has none. */
+  takes?: Told[];
+  /** What the other one says differently. It is not taken. */
+  differs?: Told[];
+}
+/** One value: `what` is the name of a column, an attribute or a side of it. */
+export interface Told {
+  what: string;
+  value: string;
 }
 
 export interface Hit {

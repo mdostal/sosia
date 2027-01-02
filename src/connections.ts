@@ -14,7 +14,7 @@ import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelat
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHolds, originOf, reasonShown } from "./held.ts";
 import { sourceHolds, type Holds } from "./recording-hold.ts";
-import { edgesShown, statesFor, type PieceState } from "./state.ts";
+import { edgesShown, factHidden, statesFor, type PieceState } from "./state.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
@@ -150,7 +150,7 @@ class NameMatcher {
 function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number>; holds: Holds; states: ReturnType<typeof statesFor> } {
   const holds = sourceHolds(db), states = statesFor(db, holds), evidenceHeld = evidenceHolds(db, holds);
   const nodes = new Map<number, CareerNode>();
-  for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind] && states({ nodeId: node.id }).state !== "held") nodes.set(node.id, node);
+  for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind] && !factHidden(states, node.id)) nodes.set(node.id, node);
   const matcher = new NameMatcher(nodes.values());
   const mentions: Mention[] = [];
   /** How many mentions each (theme, source) holds. */

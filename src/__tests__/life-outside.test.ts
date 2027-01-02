@@ -10,7 +10,7 @@ import { NOT_SAID, ownWord } from "../graph/life.ts";
 import { listFacts } from "../owner.ts";
 import { addText, sayOfFact, saySince, setLifeMark } from "../record.ts";
 import { OUTSIDE_QUESTIONS } from "../interview/next.ts";
-import { keepGoing as moveOn, skipQuestion, startInterview, viewInterview } from "../interview/session.ts";
+import { keepGoing as moveOn, startInterview, viewInterview } from "../interview/session.ts";
 import { addSide, choicesPath, openChoices, setSideAsks, setSourceSeen, setSourceSide } from "../choices.ts";
 import { askForOthers, forOthers } from "../for-others.ts";
 import { chooseSide, infoOf, letCross, pieceSideView, sideLimit, sidesView } from "../sides.ts";
@@ -29,6 +29,7 @@ import { buildServer } from "../mcp.ts";
 import { ask, type DoorTools } from "../model/chat.ts";
 import { forModel } from "../model/for-model.ts";
 import { planCopy } from "../public-copy.ts";
+import { skipShown } from "./interview-fixture.ts";
 
 const homes: string[] = [];
 afterEach(() => {
@@ -74,7 +75,7 @@ describe("rt-21 life outside work", () => {
     };
     const first = startInterview(home, { topic: "outside" });
     expect(asked(first)).toBe(OUTSIDE_QUESTIONS[0]);
-    skipQuestion(home);
+    skipShown(home);
     expect(asked(first)).toBe(OUTSIDE_QUESTIONS[1]);
     const second = startInterview(home, { topic: "outside" });
     expect(asked(second)).toBe(OUTSIDE_QUESTIONS[1]);

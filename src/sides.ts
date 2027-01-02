@@ -23,7 +23,7 @@ import { evidenceHolds, evidenceSetAside, originalOf, originOf } from "./held.ts
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { saidFreely, type SuggestionRow } from "./record.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown, fromGigradar, statesFor } from "./state.ts";
+import { edgesShown, fromGigradar, factHidden, statesFor } from "./state.ts";
 import type { SideOf } from "./model/for-model.ts";
 
 /** Where pieces come from, from the widest to the narrowest. The narrowest source with a side wins. */
@@ -123,7 +123,7 @@ function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
   return (piece) => {
     const [, kind, raw] = PIECE.exec(piece) ?? [], id = Number(raw);
     if (kind === "recording" || kind === "document") return holds(`sosia:${kind}/${id}`) !== null;
-    if (kind === "fact") return (states ??= statesFor(db, holds))({ nodeId: id }).state === "held";
+    if (kind === "fact") return factHidden(states ??= statesFor(db, holds), id);
     if (kind === "evidence") {
       const row = evStmt.get(id) as { source: string; target: string } | undefined;
       if (!row) return false;
@@ -244,7 +244,7 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
     const orig = originalOf(db, piece);
     const fact = /^sosia:fact\/(\d+)$/.exec(piece);
     const origFact = orig !== piece ? /^sosia:fact\/(\d+)$/.exec(orig) : null;
-    if ((fact && (states ??= statesFor(db))({ nodeId: Number(fact[1]) }).state === "held") || (origFact && (states ??= statesFor(db))({ nodeId: Number(origFact[1]) }).state === "held")) {
+    if ((fact && factHidden(states ??= statesFor(db), Number(fact[1]))) || (origFact && factHidden(states ??= statesFor(db), Number(origFact[1])))) {
       known.set(piece, "hidden");
       return "hidden";
     }

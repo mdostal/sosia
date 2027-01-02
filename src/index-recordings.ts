@@ -10,7 +10,7 @@
 // recording can be checked again at any time and comes out the same.
 import type { DatabaseSync } from "node:sqlite";
 
-import { holdEvidence, indexEvidence } from "./held.ts";
+import { holdEvidenceAgain, indexEvidence } from "./held.ts";
 import { INTERVIEW, takenBackIn } from "./interview/kept.ts";
 import { CHECKED_SOURCES, holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
 import { holdAnswers } from "./writing-holds.ts";
@@ -123,8 +123,7 @@ export function reindexRecording(db: DatabaseSync, id: number, ownerNames: reado
   db.prepare("DELETE FROM find_index WHERE link LIKE ?").run(`sosia:recording/${id}#%`);
   const result = indexOne(db, { ...recording, id: Number(recording.id) }, ownerNames);
   // Evidence that quotes this recording is held, or let go, with it.
-  db.exec("DELETE FROM held_evidence");
-  holdEvidence(db);
+  holdEvidenceAgain(db);
   indexEvidence(db);
   if (recording.source === INTERVIEW && result.held) holdAnswers(db, recording.external_id);
   return { held: result.held, searchable: result.own };

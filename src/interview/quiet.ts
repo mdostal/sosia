@@ -5,7 +5,7 @@
 // once the source is let go.
 import type { DatabaseSync } from "node:sqlite";
 
-import { statesFor, type Piece, type Stated } from "../state.ts";
+import { factHidden, statesFor, type Piece, type Stated } from "../state.ts";
 import { keptInterview, type Asked } from "./kept.ts";
 
 export interface Quiet {
@@ -17,7 +17,7 @@ export interface Quiet {
 
 export function quietIn(db: DatabaseSync, states: (piece: Piece) => Stated): Quiet {
   const there = db.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
-  const held = (id: number): boolean => there.get(id) !== undefined && states({ nodeId: id }).state === "held";
+  const held = (id: number): boolean => there.get(id) !== undefined && factHidden(states, id);
   return {
     question: ({ nodeId }) => nodeId !== null && held(nodeId),
     chapter: (key) => {

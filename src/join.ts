@@ -30,9 +30,11 @@ import { reindexFact, write } from "./record.ts";
 export { activeJoinedSources, joinedInto, joinedTrail };
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor } from "./state.ts";
-import { certificateIdentity, factIdentities } from "./suggestion-identity.ts";
-import { sameCertificate } from "./certificates.ts";
+import { factIdentities } from "./suggestion-identity.ts";
 import { attributesShown } from "./held-names.ts";
+import { emptyAgain, fillFrom, type FillEntry } from "./join-fill.ts";
+import { giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
+import { saidTwo } from "./same-name-key.ts";
 import { standing } from "./twin.ts";
 
 /** Kinds that may be joined. Certificates are excluded (D29: their number and date tell them apart). */
@@ -84,6 +86,8 @@ export type MovedEntry =
   | { t: "ev_ver"; id: number; was: number; to: number }
   | { t: "facet"; id: number; f: number; at: string }
   | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string }
+  | FillEntry
+  | ({ t: "marks"; id: number } & HadMarks)
   | { t: "drop"; id: number; at: string };
 
 const STATE_CODE: Readonly<Record<ConfirmationState, number>> = { inferred: 0, proposed: 1, owner_confirmed: 2 };
@@ -172,8 +176,12 @@ function roleEmployerKeys(db: DatabaseSync, row: RawNodeRow, employerKeyMap: Rea
        WHERE e.from_id = ? AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL`,
     )
     .all(row.id) as Array<{ to_id: number; name: string }>;
-  // Two employers of one name are not two employers that differ (same-name.ts asks about them).
-  for (const e of edgeRows) keys.add(employerKeyMap.get(careerNodeKey("employer", e.name)) ?? `node:${e.to_id}`);
+  // Two employers of one name are not two that differ, until the owner says they are two (same-name.ts asks).
+  const apart = saidTwo(db);
+  for (const e of edgeRows) {
+    const named = employerKeyMap.get(careerNodeKey("employer", e.name)), own = `node:${e.to_id}`;
+    keys.add(named?.startsWith("node:") && !apart(Number(named.slice(5)), Number(e.to_id)) ? named : own);
+  }
   if (keys.size) return keys;
   const attr = parseAttr(row.attributes);
   if (typeof attr.suggestionEmployerId === "number" && Number.isInteger(attr.suggestionEmployerId)) {
@@ -207,9 +215,8 @@ function refusalReason(db: DatabaseSync, keepRow: RawNodeRow, dropRow: RawNodeRo
   if (keepRow.invalidated_at !== null || dropRow.invalidated_at !== null) {
     return "A withdrawn fact cannot be joined";
   }
-  // The owner's answer to "are these one?" (same-name.ts): a certificate only when no number, giver or date of the two differs.
-  const certificates = keepRow.kind === "certification" && dropRow.kind === "certification";
-  if (certificates && !(sameName && sameCertificate(certificateIdentity(keepRow), certificateIdentity(dropRow)))) {
+  // Only the owner's own answer to "are these one?" (same-name.ts) puts two certificates together: a number, giver or date that differs stood in the question.
+  if (!sameName && keepRow.kind === "certification" && dropRow.kind === "certification") {
     return "Certificates are not joined; their number and date tell them apart";
   }
   if (keepRow.kind !== dropRow.kind) {
@@ -225,10 +232,11 @@ function refusalReason(db: DatabaseSync, keepRow: RawNodeRow, dropRow: RawNodeRo
   }
   const keepLife = lifeOf(keepNode.attributes);
   const dropLife = lifeOf(dropNode.attributes);
-  if (dropLife === "outside" && keepLife !== "outside") {
+  // Said one by the owner, the stricter mark of the two stays (own-marks.ts).
+  if (!sameName && dropLife === "outside" && keepLife !== "outside") {
     return "A fact marked outside work cannot be joined into one that is not marked outside work";
   }
-  if (dropLife === "work" && keepLife !== "work") {
+  if (!sameName && dropLife === "work" && keepLife !== "work") {
     return "A fact marked work cannot be joined into one that is not marked work";
   }
   if (keepRow.kind === "role") {
@@ -695,6 +703,14 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
       });
     }
 
+    if (opts?.sameName) {
+      // The owner saw on the question what the kept fact gets from the other one, and the stricter of their own marks stays.
+      const fill = fillFrom(db, keep, drop, { states, holds }, keepRow.updated_at, now);
+      if (fill) moved.push(fill);
+      const marks = takeMarks(db, keep, [drop], now);
+      if (marks) moved.push({ t: "marks", id: keep, ...marks });
+    }
+
     // 6. Withdraw `drop`, keeping its row so old links open `keep`.
     invalidateCareerNode(drop, {}, { db, now });
     moved.push({ t: "drop", id: drop, at: dropRow.updated_at });
@@ -742,6 +758,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
     const moved = JSON.parse(row.moved) as MovedEntry[];
     const meta = moved.find((e): e is Extract<MovedEntry, { t: "meta" }> => e.t === "meta");
     const datesEntry = moved.find((e): e is Extract<MovedEntry, { t: "dates" }> => e.t === "dates");
+    const filled = datesEntry !== undefined || moved.some((e) => e.t === "fill");
     const seqAtJoin = meta?.seq ?? 0;
 
     // Check whether a later active join rests on any edge, version, or date written by this join.
@@ -757,7 +774,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
           (e.t === "ev_edge" && createdEdgeIds.has(e.to)) ||
           (e.t === "edge_drop" && e.to !== undefined && createdEdgeIds.has(e.to)) ||
           (e.t === "ev_ver" && movedVersionIds.has(e.to)) ||
-          (e.t === "dates" && later.keep_id === keepId && datesEntry !== undefined),
+          ((e.t === "dates" || e.t === "fill") && later.keep_id === keepId && filled),
       );
       if (touches) {
         throw new JoinError("refused", `A later join (join ${later.id}) rests on what this join moved; undo that join first`);
@@ -808,7 +825,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       throw new JoinError("refused", "A later yes changed the same fact; take that one back first");
     }
 
-    const expectedKeepAt = datesEntry ? row.joined_at : meta?.keepAt;
+    const expectedKeepAt = filled ? row.joined_at : meta?.keepAt;
     if (expectedKeepAt && keepRow.updated_at !== expectedKeepAt) {
       throw new JoinError("refused", "A later edit changed the same fact; take that one back first");
     }
@@ -980,6 +997,12 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
           break;
         case "drop":
           db.prepare("UPDATE career_nodes SET invalidated_at = NULL, updated_at = ? WHERE id = ?").run(entry.at, entry.id);
+          break;
+        case "marks":
+          giveMarksBack(db, entry.id, entry);
+          break;
+        case "fill":
+          emptyAgain(db, entry);
           break;
         case "dates":
           db.prepare(

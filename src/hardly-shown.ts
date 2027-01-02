@@ -23,7 +23,7 @@ import { documentCopyOf, documentPageUrl, ownDocumentText } from "./material/tex
 import { listSuggestions, suggest } from "./record.ts";
 import { documentHolds } from "./paper-held.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown, statesFor } from "./state.ts";
+import { edgesShown, factHidden, statesFor } from "./state.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
 
@@ -508,7 +508,7 @@ function notOffered(db: DatabaseSync, choices: HardlyShownChoices, more: readonl
   const stateOf = states ?? statesFor(db);
   // A word left out because of something held or something this side may not see would say that it is there.
   for (const row of db.prepare("SELECT id, name FROM career_nodes").all() as Array<{ id: number; name: string }>) {
-    if (side?.(`sosia:fact/${row.id}`) === "hidden" || stateOf({ nodeId: Number(row.id) }).state === "held") continue;
+    if (side?.(`sosia:fact/${row.id}`) === "hidden" || factHidden(stateOf, Number(row.id))) continue;
     add(row.name);
   }
   try {

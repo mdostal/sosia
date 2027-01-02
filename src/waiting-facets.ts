@@ -3,7 +3,7 @@
 // shown nowhere and get no yes; they wait as they are.
 import type { DatabaseSync } from "node:sqlite";
 
-import { statesFor } from "./state.ts";
+import { factHidden, statesFor } from "./state.ts";
 
 export function facetsOfHeld(db: DatabaseSync, states = statesFor(db)): Set<number> {
   const quiet = new Set<number>();
@@ -12,7 +12,7 @@ export function facetsOfHeld(db: DatabaseSync, states = statesFor(db)): Set<numb
   const named = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND name = ? COLLATE NOCASE");
   for (const { id, kind, name } of rows) {
     const found = named.all(kind, name) as Array<{ id: number }>;
-    if (found.length && found.every((one) => states({ nodeId: Number(one.id) }).state === "held")) quiet.add(Number(id));
+    if (found.length && found.every((one) => factHidden(states, Number(one.id)))) quiet.add(Number(id));
   }
   return quiet;
 }

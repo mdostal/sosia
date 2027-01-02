@@ -11,6 +11,7 @@ import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
+import { emptyAgain, type FillEntry } from "./join-fill.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 import { factIdentities, gluedRoleIdentity, namedKey, saysTheSame } from "./suggestion-identity.ts";
@@ -419,9 +420,11 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
     }
     return false;
   };
+  // "Are these one?" (same-name.ts) is about two facts: with either one gone there is nothing left to take back.
+  const pairGone = (raw: string | null): boolean => raw !== null && raw.includes('"pair"') && (JSON.parse(raw) as { pair?: number[] }).pair?.some((id) => goneNodes.has(id)) === true;
   for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
-    if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
+    if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
     else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = NULL WHERE question = ?").run(JSON.stringify(left), row.question);
   }
@@ -645,6 +648,17 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
   }
 }
 
+/** What a kept fact got from one joined into it (join-fill.ts) is that one's: when all of that one is forgotten, it goes too. */
+function forgetFills(db: DatabaseSync, p: Plan): void {
+  if (!hasTable(db, "joins")) return;
+  const gone = new Set(p.nodesGone.map((node) => node.id));
+  for (const { keep_id: keep, drop_id: drop, moved } of db.prepare("SELECT keep_id, drop_id, moved FROM joins WHERE undone_at IS NULL AND instr(moved, '\"fill\"') ORDER BY id DESC").all() as Array<{ keep_id: number; drop_id: number; moved: string }>) {
+    if (gone.has(keep) || !gone.has(drop)) continue;
+    for (const entry of JSON.parse(moved) as Array<FillEntry | { t: string }>) if (entry.t === "fill") emptyAgain(db, entry as FillEntry, drop);
+    if (hasTable(db, "find_index")) db.prepare("UPDATE find_index SET text = (SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END FROM career_nodes WHERE id = ?) WHERE link = ?").run(keep, `sosia:fact/${keep}`);
+  }
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -653,6 +667,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  forgetFills(db, p);
   forgetUndone(db, p);
   forgetInLog(db, p);
   forgetAnswers(db, p);

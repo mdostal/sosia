@@ -28,7 +28,7 @@ import {
   takeBackIn,
   write,
 } from "./record.ts";
-import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
+import { edgesShown, factHidden, statesFor, type Piece, type Stated } from "./state.ts";
 import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
 import type { Tie } from "./ties.ts";
@@ -275,7 +275,7 @@ export function canonicalEmployerScopeKey(empName: string | null | undefined, ct
   if (resolved?.startsWith("node:")) {
     const nodeId = Number(resolved.slice(5));
     const node = ctx.facts.byId.get(nodeId)?.[0]?.row;
-    if (node && !node.invalidated_at && ctx.states({ nodeId }).state !== "held") return careerNodeKey("employer", node.name);
+    if (node && !node.invalidated_at && !factHidden(ctx.states, nodeId)) return careerNodeKey("employer", node.name);
   }
   for (const cluster of ctx.spellingClusters) {
     const primary = answeredClusterPrimary(cluster);
@@ -283,7 +283,7 @@ export function canonicalEmployerScopeKey(empName: string | null | undefined, ct
     if (cluster.options.some((o) => o.key === raw)) {
       if (primary.nodeId !== null) {
         const node = ctx.facts.byId.get(primary.nodeId)?.[0]?.row;
-        if (node && !node.invalidated_at && ctx.states({ nodeId: primary.nodeId }).state !== "held") return careerNodeKey("employer", node.name);
+        if (node && !node.invalidated_at && !factHidden(ctx.states, primary.nodeId)) return careerNodeKey("employer", node.name);
       }
       return primary.key;
     }
@@ -451,7 +451,7 @@ export function findEmployerSpellingClusters(
   const evStmt = evidenceStmt ?? db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
   for (const [first] of facts.byId.values()) {
     const { row } = first!;
-    if (row.invalidated_at || row.kind !== "employer" || stateOf({ nodeId: row.id }).state === "held") continue;
+    if (row.invalidated_at || row.kind !== "employer" || factHidden(stateOf, row.id)) continue;
     const pieces = evStmt.all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>;
     const freePlaces: Place[] = [];
     for (const piece of pieces) {
@@ -480,7 +480,7 @@ export function findEmployerSpellingClusters(
     const empKey = careerNodeKey("employer", empName);
     const resolved = facts.employerKeys.get(empKey) ?? empKey;
     const rawNodeId = resolved.startsWith("node:") ? Number(resolved.slice(5)) : null;
-    const nodeId = rawNodeId !== null && stateOf({ nodeId: rawNodeId }).state !== "held" ? rawNodeId : null;
+    const nodeId = rawNodeId !== null && !factHidden(stateOf, rawNodeId) ? rawNodeId : null;
     const nodeRow = nodeId !== null ? facts.byId.get(nodeId)?.[0]?.row : undefined;
     const entry = ensure(nodeId !== null ? `node:${nodeId}` : empKey, nodeRow?.name ?? empName, nodeId);
     entry.suggestionIds.add(row.id);
@@ -1450,7 +1450,7 @@ function readNameFromChoice(db: DatabaseSync, choice: string, holds: Holds): str
 }
 
 /** A fact the owner is not shown never stands in the way of a name, and is never spoken of: the key is numbered beside it. */
-const knownOnlyFromHeld = (db: DatabaseSync, nodeId: number): boolean => statesFor(db)({ nodeId }).state === "held";
+const knownOnlyFromHeld = (db: DatabaseSync, nodeId: number): boolean => factHidden(statesFor(db), nodeId);
 function keyBeside(db: DatabaseSync, kind: "employer" | "certification", base: string, nodeId: number): string {
   const taken = db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ? AND id <> ?");
   let key = base;

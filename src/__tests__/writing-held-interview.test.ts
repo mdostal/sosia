@@ -10,12 +10,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
-import { answerQuestion, catchUp, startInterview, takeBackAnswer } from "../interview/session.ts";
+import { catchUp, startInterview, takeBackAnswer } from "../interview/session.ts";
 import { takeLock } from "../lock.ts";
 import { holdRecording, releaseRecording } from "../record.ts";
 import { followHolds } from "../writing-holds.ts";
 import { holdInterview, openWriting, ownerSays, writingStatus } from "../writing.ts";
-import { read, weaver } from "./interview-fixture.ts";
+import { answerShown, read, weaver } from "./interview-fixture.ts";
 
 const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
 const OWN = "I rebuilt the big loom over one long weekend and it has run quietly since then.";
@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const start = () => startInterview(home, { depth: "mid_career", now: NOW });
-const say = (text: string, pasted = false) => answerQuestion(home, { text, ...(pasted ? { pasted } : {}) }, at);
+const say = (text: string, pasted = false) => answerShown(home, { text, ...(pasted ? { pasted } : {}) }, at);
 const letGo = (recording: number) => { releaseRecording(home, recording); catchUp(home, recording, at); };
 /** What training/voice.py itself reads from the store. */
 const trained = (): string[] => (JSON.parse(execFileSync("python3", ["-B", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import voice; print(json.dumps(voice.pieces(sys.argv[2], 'chat')))",

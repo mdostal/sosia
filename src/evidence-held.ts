@@ -3,7 +3,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
-import { GONE, type Holds, sourceHolds } from "./recording-hold.ts";
+import { GONE, type Holds, holdsOnRecord, sourceHolds } from "./recording-hold.ts";
 
 export const ITS_RECORDING = "its recording is held";
 export const ORIGINAL_GONE = "its original cannot be found";
@@ -36,6 +36,11 @@ export type EvidencePiece = { id: number; source: string };
 /** Why a piece of evidence is held, or null when it may be shown. For one read or one transaction, as `sourceHolds`. */
 export type EvidenceHolds = (item: EvidencePiece) => string | null;
 
+/** For each answer evidenceHolds gave: whether the hold is on record (`holdsOnRecord`), from the same rows. */
+const recorded = new WeakMap<EvidenceHolds, (item: EvidencePiece) => boolean>();
+/** Whether a hold is on record for a piece of evidence, or for what it quotes or is a copy of. Gone is not held. */
+export const heldOnRecord = (holds: EvidenceHolds, item: EvidencePiece): boolean => recorded.get(holds)?.(item) ?? holds(item) !== null;
+
 export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)): EvidenceHolds {
   let stored: Map<number, { recording_id: number | null; reason: string; source: string | null }> | undefined;
   const loadStored = () => {
@@ -64,6 +69,12 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
     }
     return map;
   };
+  const gone = (table: "episodes" | "documents", id: number): boolean => !hasTable(db, table) || db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id) === undefined;
+  /** Its own paper was held and is not here any more: nobody let it go. */
+  const lostPaper = (row: { reason: string }, source: string): boolean => {
+    const document = row.reason === ITS_PAPER ? DOCUMENT_SOURCE.exec(source) : null;
+    return document !== null && gone("documents", Number(document[1]));
+  };
   const check = ({ id, source }: EvidencePiece): string | null => {
     const own = holds(source);
     if (own !== null) return own === GONE ? GONE : DOCUMENT_SOURCE.test(source) ? ITS_PAPER : ITS_RECORDING;
@@ -71,12 +82,25 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
     if (map.size === 0) return null;
     const row = map.get(Number(id));
     // A twin on its way up from format 1 has no source yet.
+    if (row && lostPaper(row, source)) return row.reason;
     if (row?.source) return holds(row.source) === null ? null : row.reason;
     // What was stored about its own source is answered above, as it is now. A quote waits as long as what it quotes.
     if (!row || (row.recording_id === null ? row.reason === GONE || row.reason === ORIGINAL_GONE : holds(`sosia:recording/${row.recording_id}`) === null)) return null;
     return row.reason;
   };
-  return (item) => {
+  let record: Holds | undefined;
+  const onRecord = ({ id, source }: EvidencePiece): boolean => {
+    const asked = (record ??= holdsOnRecord(db, holds));
+    if (asked(source) !== null) return true;
+    const row = (stored ??= loadStored()).get(Number(id));
+    if (!row) return false;
+    // The same of its own recording.
+    if (row.reason === ITS_RECORDING) return holds(source) === GONE && row.recording_id !== null && gone("episodes", row.recording_id);
+    if (row.reason === ITS_PAPER) return lostPaper(row, source);
+    // What it quotes.
+    return (row.source !== null && asked(row.source) !== null) || (row.recording_id !== null && asked(`sosia:recording/${row.recording_id}`) !== null);
+  };
+  const answer: EvidenceHolds = (item) => {
     const map = (copies ??= loadCopies());
     if (map.size > 0) {
       const original = map.get(Number(item.id));
@@ -88,6 +112,11 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
     }
     return check(item);
   };
+  recorded.set(answer, (item) => {
+    const original = (copies ??= loadCopies()).get(Number(item.id));
+    return (original ? onRecord(original) : false) || onRecord(item);
+  });
+  return answer;
 }
 
 /** Why this evidence is held, or null when it may be shown. For more than one, ask `evidenceHolds` once. */

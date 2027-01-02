@@ -447,7 +447,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
                     {arranged(items).map((fact) => (
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
-                        <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
+                        <td data-label="Level">{fact.level ? upper(fact.level) : fact.levelNotConfirmed ? `${upper(fact.levelNotConfirmed)}, not confirmed` : "Not set"}</td>
                         <ProofCell fact={fact} />
                         <td data-label="Last used">{lastUsed(fact)}</td>
                         <td data-label="Your yes">{yesOf(fact)}</td>

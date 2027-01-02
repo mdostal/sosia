@@ -92,3 +92,13 @@ it('picking one side of a dispute gives no answer to the same name at another em
  await userEvent.click(pick);
  expect(JSON.parse(String(calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body))).toEqual({id:1,refuse:[3]});
 });
+
+it('says in plain words that a recording is not in the twin, and keeps "Held" for what somebody held', async () => {
+  const from = (source: string, held: string) => ({ source, passage: null, place: null, held, sourceName: source, change });
+  fakeServer({ '/api/status': { body: { twin: { ...STATUS, mode: 'own' } } }, '/api/facts': { body: { items: [], next: null } }, '/api/waiting': { body: { items: [{ ...item(), sources: [from('sosia:recording/4#turn=1', 'its recording cannot be found'), from('sosia:evidence/9', 'its original cannot be found'), from('sosia:recording/5#turn=1', 'held by the owner')] }], next: null } } });
+  render(<Waiting onSessionEnded={() => {}} />);
+  expect(await screen.findByText('Its recording is not in the twin.')).toBeTruthy();
+  expect(screen.getByText('The piece it was copied from is not in the twin.')).toBeTruthy();
+  expect(screen.getByText('Held: held by the owner.')).toBeTruthy();
+  expect(screen.queryByText(/Held: its/)).toBeNull();
+});

@@ -19,7 +19,7 @@ import { addCareerEvidence, linkCareerNodes, saveCareerFacet, upsertCareerNode, 
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
 import { answerPrompt, readAnswers } from "../interview/read.ts";
-import { answerQuestion, questionsView, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
+import { answerQuestion, questionsView, skipChapter, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
 import type { ModelClient } from "../model/client.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listEvidence, listFacts, listWaiting, openSource, readRecording } from "../owner.ts";
@@ -31,7 +31,7 @@ import { skillsFor } from "../skills.ts";
 import { spans } from "../spans.ts";
 import { statesFor } from "../state.ts";
 import { bears, find, named, open, prove, resumeFacts, status } from "../twin.ts";
-import { read, waiting } from "./interview-fixture.ts";
+import { answerShown, read, skipShown, turnNow, waiting } from "./interview-fixture.ts";
 
 const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
 /** Only the held paper says this word. */
@@ -313,7 +313,7 @@ describe("an interview under way, when the thing it asks about becomes held", ()
     const ids = { [A]: plant(papers[A]!.link, "project", A, { confirmationState: "inferred" }), [B]: plant(papers[B]!.link, "project", B) };
     write(home, (db) => db.exec(`UPDATE career_evidence SET passage = 'words'`));
     const recording = startInterview(home, { depth: "mid_career", now: NOW });
-    for (let n = 0; n < 6 && look(recording).question?.about !== A; n += 1) skipQuestion(home, at);
+    for (let n = 0; n < 6 && look(recording).question?.about !== A; n += 1) skipShown(home, at);
     expect(look(recording).question?.about).toBe(A);
     return { recording, paper: papers[A]!, node: ids[A]! };
   };
@@ -329,21 +329,23 @@ describe("an interview under way, when the thing it asks about becomes held", ()
     expect(told(recording)).not.toContain(SECRET);
     expect(dump()).toBe(before);
     // Words typed under the old question never become the answer to the new one.
-    expect(() => answerQuestion(home, { text: "It holds the looms." }, at)).toThrow(/Another question waits now/);
+    expect(() => answerQuestion(home, { text: "It holds the looms." } as never, at)).toThrow(/Say which question this is about/);
     expect(() => answerQuestion(home, { text: "It holds the looms.", turn: question!.turn - 1 }, at)).toThrow(/Another question waits now/);
+    for (const pass of [skipQuestion, skipChapter]) expect(() => pass(home, question!.turn - 1, at)).toThrow(/Another question waits now/);
+    expect(dump()).toBe(before);
     answerQuestion(home, { text: "We dyed the wool in the yard.", turn: question!.turn }, at);
     expect(told(recording)).not.toContain(SECRET);
     expect(look(recording).turns.map((one) => one.text)).toContain("We dyed the wool in the yard.");
     for (let n = 0; n < 12 && look(recording).question; n += 1) {
       expect(look(recording).question!.about).not.toBe(A);
-      skipQuestion(home, at);
+      skipShown(home, at);
     }
     expect(told(recording)).not.toContain(SECRET);
   });
 
   it("shows, asks, sends and counts nothing of an answer about it, and has all of it back once let go", async () => {
     const { recording, paper: held } = setUp();
-    answerQuestion(home, { text: "It tells each weaver which loom is free." }, at);
+    answerShown(home, { text: "It tells each weaver which loom is free." }, at);
     const facet = waiting(home).filter((one) => one.change.do === "facet");
     expect(facet).toHaveLength(1);
     const before = { ...look(recording), updatedAt: "" };
@@ -366,19 +368,19 @@ describe("an interview under way, when the thing it asks about becomes held", ()
   it("asks about it again once it is let go", () => {
     const { recording, paper: held } = setUp();
     holdPaper(home, held.id);
-    skipQuestion(home, at);
+    skipShown(home, at);
     releasePaper(home, held.id);
     const asked: Array<string | null> = [];
     for (let n = 0; n < 20 && look(recording).question; n += 1) {
       asked.push(look(recording).question!.about);
-      skipQuestion(home, at);
+      skipShown(home, at);
     }
     expect(asked).toContain(A);
   });
 
   it("can be wrapped up", () => {
     const { recording, paper: held } = setUp();
-    answerQuestion(home, { text: "It tells each weaver which loom is free." }, at);
+    answerShown(home, { text: "It tells each weaver which loom is free." }, at);
     holdPaper(home, held.id);
     expect(wrapUp(home, at)).toEqual({ waiting: 0 });
     expect(told(recording)).not.toContain(SECRET);
@@ -417,7 +419,7 @@ describe("the POST routes, over HTTP", () => {
       addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: free.link, passage: "free words" }, { db, now: NOW });
     });
     const recording = startInterview(home, { depth: "mid_career", now: NOW });
-    answerQuestion(home, { text: "It was ready in spring." }, at);
+    answerShown(home, { text: "It was ready in spring." }, at);
     const facets = waiting(home).map((one) => one.id);
     const fromHeld = offer({ do: "fact", kind: "skill", name: `${SECRET} Throwing` }, secret.link);
     holdPaper(home, secret.id);
@@ -468,7 +470,7 @@ describe("the POST routes, over HTTP", () => {
       const token = (JSON.parse(review.body) as { token?: string }).token;
       await post("/api/review", { answer: "yes", yes: token ?? "none" });
       for (const level of ["careful", "wide"]) await post("/api/auto/look", { level });
-      for (const [step, body] of [["pause", {}], ["resume", {}], ["answer", { text: "It was ready in spring." }], ["skip", {}], ["answer", { text: "More of it.", about: { kind: "skill", name: "Ash Glazing" } }], ["take-back", {}], ["skip-chapter", {}], ["keep-going", {}], ["read", { recording }], ["wrap-up", {}], ["start", {}]] as const) await post(`/api/questions/${step}`, body);
+      for (const [step, body] of [["pause", {}], ["resume", {}], ["answer", { text: "It was ready in spring." }], ["skip", {}], ["answer", { text: "More of it.", about: { kind: "skill", name: "Ash Glazing" } }], ["take-back", {}], ["skip-chapter", {}], ["keep-going", {}], ["read", { recording }], ["wrap-up", {}], ["start", {}]] as const) await post(`/api/questions/${step}`, step === "answer" || step.startsWith("skip") ? { turn: turnNow(home), ...body } : body);
       for (const [n, id] of offered.entries()) {
         const { kind, name } = KINDS[n]!;
         await post("/api/suggestions/accept", { id });

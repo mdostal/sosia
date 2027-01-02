@@ -36,6 +36,15 @@ export function joinedInto(db: DatabaseSync, id: number): number | null {
   return joinedTrail(db, id)?.target ?? null;
 }
 
+/** The columns "one" fills when the kept fact has none (join-fill.ts). A join keeps the number of the column, so the order stays. */
+export const FILL_COLUMNS = ["summary", "fluency_tier", "last_practiced_at", "confidence", "evidence_refs"] as const;
+
+/** The facts that got their level from the one joined into them. The owner's yes does not cover it. */
+export function levelsFromJoins(db: DatabaseSync): Set<number> {
+  if (!hasJoinsTable(db)) return new Set();
+  return new Set((db.prepare("SELECT j.keep_id AS id FROM joins j, json_each(j.moved) e, json_each(e.value, '$.c') c WHERE j.undone_at IS NULL AND json_extract(e.value, '$.t') = 'fill' AND c.value = ?").all(FILL_COLUMNS.indexOf("fluency_tier")) as Array<{ id: number }>).map((row) => Number(row.id)));
+}
+
 /** All active `drop_id`s joined directly or transitively into `keepId` (breadth-first, cycle-safe). */
 export function activeJoinedSources(db: DatabaseSync, keepId: number): number[] {
   if (!hasJoinsTable(db)) return [];

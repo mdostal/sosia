@@ -41,13 +41,29 @@ it("keeps both after a no, which can be taken back", async () => {
   expect(sent(calls)).toEqual([{ own: 2, other: 1, same: false }, { takeBack: { own: 2, other: 1 } }]);
 });
 
-it("says what a yes did to a name the owner denied, and offers no way back it does not have", async () => {
-  fakeServer(routes([pair({ denied: true })], { body: {} }));
+it("says before the press that one is a second no to a name the owner denied, and takes that no back by itself", async () => {
+  const { calls } = fakeServer(routes([pair({ denied: true })], { body: {} }));
   render(<Waiting onSessionEnded={() => {}} />);
   expect(await screen.findByText(/you said no to it/)).toBeTruthy();
+  expect(screen.getByText(/says no to this one too: it is a second no, and you can take it back by itself/)).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Yes, one, Ash Glazing" }));
-  expect(await screen.findByText(/Your no covers both now/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Take it back/ })).toBeNull();
+  expect(await screen.findByText(/You said no to both now/)).toBeTruthy();
+  expect(screen.queryByText(/second no/)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Take it back, Ash Glazing" }));
+  expect(await screen.findByText(/second no/)).toBeTruthy();
+  expect(sent(calls)).toEqual([{ own: 2, other: 1, same: true }, { takeBack: { own: 2, other: 1 } }]);
+});
+
+it("says before the answer what the kept one gets, and what the other one says differently", async () => {
+  const takes = [{ what: "level", value: "expert" }, { what: "life", value: "outside" }, { what: "kilnSize", value: "two metres" }], differs = [{ what: "summary", value: "Glazes of oak ash" }, { what: "credentialId", value: "N-9" }];
+  fakeServer(routes([pair({ takes, differs })], { body: { join: 7 } }));
+  render(<Waiting onSessionEnded={() => {}} />);
+  const told = async (name: string) => Array.from((await screen.findByRole("list", { name })).children).map((one) => one.textContent);
+  expect(await told("What it gets")).toEqual(["Level: expert, not confirmed by you", "Marked: outside work", "Kiln size: two metres"]);
+  expect(await told("What is left out")).toEqual(["Summary: Glazes of oak ash", "Number: N-9"]);
+  await userEvent.click(screen.getByRole("button", { name: "Yes, one, Ash Glazing" }));
+  await screen.findByText(/One\. It has the sources/);
+  expect(screen.queryByRole("list", { name: "What is left out" })).toBeNull();
 });
 
 it("says why an answer was not kept, and has no buttons on a copy of GigRadar", async () => {

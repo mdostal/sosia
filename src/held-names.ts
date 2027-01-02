@@ -3,9 +3,9 @@
 // the owner sees has too is not one of them: it says nothing of the held one.
 import type { DatabaseSync } from "node:sqlite";
 
-import { evidenceSetAside, type EvidenceHolds } from "./evidence-held.ts";
+import { evidenceSetAside, heldOnRecord, type EvidenceHolds } from "./evidence-held.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import type { Piece, Stated } from "./state.ts";
+import { factHidden, type Piece, type Stated } from "./state.ts";
 
 type States = (piece: Piece) => Stated;
 const words = (text: string): string => ` ${keyTokens(foldText(text)).join(" ")} `;
@@ -22,7 +22,7 @@ export function heldNamesIn(db: DatabaseSync, states: States, text: string): str
     )
     .all(text) as Array<{ id: number; name: string }>;
   const held = new Set<string>(), seen = new Set<string>();
-  for (const { id, name } of rows) (states({ nodeId: Number(id) }).state === "held" ? held : seen).add(folded(name));
+  for (const { id, name } of rows) (factHidden(states, Number(id)) ? held : seen).add(folded(name));
   return [...held].filter((name) => name && !seen.has(name));
 }
 
@@ -42,7 +42,7 @@ const FACT = /^sosia:fact\/(\d+)$/, NODE_ID = /(?:^id|Ids?)$/;
 export function attributesShown(db: DatabaseSync, name: string, attributes: Record<string, unknown>, states: States, holds: (source: string) => string | null): Record<string, unknown> {
   const names = heldNamesIn(db, states, JSON.stringify(attributes)).filter((one) => !namesOne(name, [one]));
   const there = db.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
-  const heldFact = (id: number): boolean => there.get(id) !== undefined && states({ nodeId: id }).state === "held";
+  const heldFact = (id: number): boolean => there.get(id) !== undefined && factHidden(states, id);
   const quiet = (value: unknown, key: string): boolean => {
     if (typeof value === "number") return NODE_ID.test(key) && Number.isInteger(value) && heldFact(value);
     if (typeof value !== "string") return false;
@@ -58,9 +58,9 @@ export function attributesShown(db: DatabaseSync, name: string, attributes: Reco
   return clean(attributes, "") as Record<string, unknown>;
 }
 
-/** The versions of a skill that are known from something that speaks, or that no source is given for. One known only from held papers is hidden like a fact, whatever the owner said of the skill. */
+/** The versions of a skill without those known only from held sources, by the same rule as a fact (`factHidden`), whatever the owner said of the skill. */
 export function versionsShown<T extends { evidence: ReadonlyArray<{ id: number; source: string }> }>(db: DatabaseSync, versions: readonly T[], holds: EvidenceHolds): T[] {
   if (!versions.length) return [];
   const aside = evidenceSetAside(db);
-  return versions.filter(({ evidence }) => !evidence.length || evidence.some((item) => holds(item) === null && !aside.has(item.id)));
+  return versions.filter(({ evidence }) => !evidence.some((item) => heldOnRecord(holds, item)) || evidence.some((item) => !heldOnRecord(holds, item) && !aside.has(item.id)));
 }

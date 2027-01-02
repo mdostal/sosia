@@ -26,7 +26,7 @@ import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSou
 import { evidenceSetAside, originalOf } from "./held.ts";
 import { TAKEN_IN_NOTE, type Passage, type SideOf } from "./model/for-model.ts";
 import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
-import { edgesShown, statesFor } from "./state.ts";
+import { edgesShown, factHidden, statesFor } from "./state.ts";
 import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
 
 /** Sources that are out on the web already when Sosia first reads them: public until the owner says otherwise. */
@@ -131,7 +131,7 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync, states?: Retu
       if (!seen) {
         const fact = /^sosia:fact\/(\d+)$/.exec(piece);
         const origFact = orig !== piece ? /^sosia:fact\/(\d+)$/.exec(orig) : null;
-        if ((fact && statesOf()({ nodeId: Number(fact[1]) }).state === "held") || (origFact && statesOf()({ nodeId: Number(origFact[1]) }).state === "held")) {
+        if ((fact && factHidden(statesOf(), Number(fact[1]))) || (origFact && factHidden(statesOf(), Number(origFact[1])))) {
           seen = "private";
         }
       }
@@ -220,7 +220,7 @@ export function othersView(db: DatabaseSync, choices: DatabaseSync): OthersView 
   const yes = clientNames(choices);
   const states = statesFor(db);
   const clients = (db.prepare("SELECT id, name FROM career_nodes WHERE kind = 'client' AND invalidated_at IS NULL ORDER BY name COLLATE NOCASE").all() as Array<{ id: number; name: string }>)
-    .filter((row) => states({ nodeId: Number(row.id) }).state !== "held")
+    .filter((row) => !factHidden(states, Number(row.id)))
     .map((row) => {
       const link = `sosia:fact/${row.id}`;
       return { link, name: row.name, named: yes.get(link) === infoOf(db, link, mirror)?.print };

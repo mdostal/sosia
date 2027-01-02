@@ -24,7 +24,7 @@ import { addCareerEvidence, linkCareerNodes, listCareerFacets, upsertCareerNode 
 import { hardlyShown, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { heldEvidence, holdEvidence } from "../held.ts";
 import { openTwin } from "../home.ts";
-import { answerQuestion, questionsView, startInterview, viewInterview } from "../interview/session.ts";
+import { questionsView, startInterview, viewInterview } from "../interview/session.ts";
 import { buildServer } from "../mcp.ts";
 import { search } from "../meaning.ts";
 import { forModel } from "../model/for-model.ts";
@@ -43,7 +43,7 @@ import { allSpans, spans, waitingSpans } from "../spans.ts";
 import { bears, find, named, open, prove, resumeFacts, status } from "../twin.ts";
 import { trays } from "../untied.ts";
 import { sayYes } from "../yes.ts";
-import { read, waiting, weaver } from "./interview-fixture.ts";
+import { answerShown, read, waiting, weaver } from "./interview-fixture.ts";
 
 let root: string, home: string;
 beforeEach(() => {
@@ -279,7 +279,7 @@ describe("the owner's own words on a facet", () => {
   const asked = () => {
     home = weaver(root);
     const recording = startInterview(home, { depth: "mid_career", now: NOW });
-    answerQuestion(home, { text: ANSWER }, at);
+    answerShown(home, { text: ANSWER }, at);
     const row = waiting(home).find((one) => one.change.do === "facet")!;
     const stored = () => read(home, (db) => JSON.stringify([db.prepare("SELECT * FROM career_facets").all(), db.prepare("SELECT * FROM career_evidence").all()]));
     const node = read(home, (db) => (db.prepare("SELECT id FROM career_nodes").get() as { id: number }).id);
@@ -546,7 +546,7 @@ describe("a suggestion that a held source and free ones say", () => {
   it("keeps a held source's words out of an interview's answer that says the same", () => {
     home = weaver(root);
     const interview = startInterview(home, { depth: "mid_career", now: NOW });
-    answerQuestion(home, { text: "I hold the Kiln Safety certificate." }, at);
+    answerShown(home, { text: "I hold the Kiln Safety certificate." }, at);
     const turn = read(home, (db) => (db.prepare("SELECT seq FROM passages WHERE recording_id = ? AND own = 1").get(interview) as { seq: number }).seq);
     const mine = `sosia:recording/${interview}#turn=${turn}`, other = "episode:circleback:gone";
     write(home, (db) => {
@@ -593,13 +593,14 @@ it("asks about each source once, over thousands of rows", () => {
   });
 });
 
+// A source that is not here, or has no words, is not held: its facts show (held-gone.test.ts).
 describe("a fact whose own name is the secret, known only from a held source", () => {
   const NAME_SECRET = "quartzfinch77";
   const HELD_KINDS = ["skill", "role", "project", "domain", "certification", "employer"] as const;
   type HeldIds = Record<(typeof HELD_KINDS)[number] | "client" | "freeEmployer" | "freeRole" | "freeSkill" | "freeProject", number>;
 
   const nameStates: Array<[string, () => Waits]> = [
-    ...states,
+    ...states.filter(([what]) => !/^(not here|without a transcript)/.test(what)),
     ["held paper in paper_holds", () => {
       const { id, link } = addDocument(home, { name: "held-notes.txt", text: `Notes on ${NAME_SECRET} Skill and ${NAME_SECRET} Role.` }, at);
       holdPaper(home, id);

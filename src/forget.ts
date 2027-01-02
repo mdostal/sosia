@@ -26,7 +26,7 @@ import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
 import { documentHeld } from "./paper-held.ts";
 import { recordingHoldOf } from "./recording-hold.ts";
-import { statesFor } from "./state.ts";
+import { factHidden, statesFor } from "./state.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
@@ -426,8 +426,8 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
         stillIn: mirror ? "GigRadar" : null,
         evidence: p.evidence.size,
         facts: {
-          gone: p.nodesGone.filter((n) => states({ nodeId: n.id }).state !== "held").map((n) => n.name),
-          weaker: p.weaker.filter((n) => states({ nodeId: n.id }).state !== "held").map((n) => n.name),
+          gone: p.nodesGone.filter((n) => !factHidden(states, n.id)).map((n) => n.name),
+          weaker: p.weaker.filter((n) => !factHidden(states, n.id)).map((n) => n.name),
         },
         suggestions: p.suggestions.length,
         files: files.length,

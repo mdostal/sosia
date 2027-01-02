@@ -988,7 +988,7 @@ function Words({ row, of, onOpen }: { row: WaitingRow; of: string; onOpen: Opene
     <div className="ask-words">
       {row.sources?.length ? row.sources.map((source, index) => (
         <div key={`${source.source}:${index}`}>
-          {source.held ? <p className="soft">Source held: {source.held}</p> : <>
+          {source.held ? <p className="soft">{heldSays(source.held)}</p> : <>
             {source.change?.do === "fact" && <p>{source.change.name}: {source.change.from ?? "unknown"} to {source.change.to ?? "unknown"}{source.change.summary ? ` · ${source.change.summary}` : ""}</p>}
             {source.passage && <blockquote>“{source.passage}”{source.place && <small className="soft"> {source.place}</small>}</blockquote>}
             <Source from={source.source} name={source.sourceName} of={of} onOpen={onOpen} />

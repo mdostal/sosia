@@ -7,9 +7,9 @@
 // says beside its query why it does not.
 import type { DatabaseSync } from "node:sqlite";
 
-import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
+import { evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
 import { backsDirectly, type CareerEvidenceStance } from "./graph/schema.ts";
-import { type Holds, sourceHolds } from "./recording-hold.ts";
+import { type Holds, holdsOnRecord, sourceHolds } from "./recording-hold.ts";
 
 export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 export interface Stated {
@@ -141,6 +141,9 @@ interface SharedContext {
   mirror: boolean;
   aside: () => Set<number>;
   isHeld: (item: Rest) => boolean;
+  /** Only what a hold on record keeps back: gone is not held. */
+  onRecord: (item: Rest) => boolean;
+  sourceOnRecord: (source: string) => boolean;
   yeses: () => { edges: Map<number, Yes[]>; autoFacts: Set<number> };
   autoTargets: () => Set<string>;
 }
@@ -156,7 +159,8 @@ function sharedContext(db: DatabaseSync, holds?: Holds): SharedContext {
       ? new Set((db.prepare("SELECT target FROM auto_accepts WHERE state = 'active'").all() as Array<{ target: string }>).map((row) => row.target))
       : new Set<string>(),
   );
-  return { source, mirror, aside, isHeld, yeses, autoTargets };
+  const recorded = once(() => holdsOnRecord(db, source));
+  return { source, mirror, aside, isHeld, onRecord: (item) => heldOnRecord(evHolds, item), sourceOnRecord: (one) => recorded()(one) !== null, yeses, autoTargets };
 }
 
 const STATED_HELD: Stated = Object.freeze({ state: "held", takenIn: false });
@@ -235,6 +239,32 @@ function computeState(
   if (ctx.mirror || fromOrigin) return takenIn ? STATED_GIGRADAR_AUTO : STATED_GIGRADAR;
   return takenIn ? STATED_TAKEN_IN : STATED_WAITS;
 }
+
+/**
+ * Whether a piece is known only from what is held, so that nobody is shown it: every piece it rests on is held by a
+ * hold on record or was set aside, at least one is held, and the owner said no yes to it. Narrower than the state
+ * "held", which also says that words cannot be looked up: a source that is not here, or a recording without words,
+ * hides no fact, and neither does evidence the owner set aside.
+ */
+function computeHidden(ctx: SharedContext, kind: "edge" | "fact", id: number, nodeId: number, confirmation: string, rests: readonly Rest[]): boolean {
+  const made = kind === "edge" ? ctx.yeses().edges.get(id)?.filter((yes) => yes.nodeId === nodeId) : undefined;
+  const onlyAuto = made !== undefined && made.length > 0 && made.every((yes) => yes.auto);
+  if (made?.some((yes) => !yes.auto) || (!onlyAuto && confirmation === "owner_confirmed")) return false;
+  if (!rests.length) return onlyAuto && made!.every((yes) => yes.sources.length > 0 && yes.sources.every(ctx.sourceOnRecord));
+  const aside = ctx.aside();
+  let held = false;
+  for (const item of rests) {
+    if (ctx.onRecord(item)) held = true;
+    else if (!aside.has(Number(item.id))) return false;
+  }
+  return held;
+}
+
+/** The narrower question beside each `statesFor` function, from the same rows. */
+const hiddenOf = new WeakMap<(piece: Piece) => Stated, (piece: Piece) => boolean>();
+/** Whether only held sources give this piece, so that it is shown nowhere (`computeHidden`). */
+export const pieceHidden = (states: (piece: Piece) => Stated, piece: Piece): boolean => hiddenOf.get(states)?.(piece) ?? states(piece).state === "held";
+export const factHidden = (states: (piece: Piece) => Stated, nodeId: number): boolean => pieceHidden(states, { nodeId });
 
 /** Shared edge-row reader attached to each `statesFor` function so `edgesShown` reuses its loaded edges. */
 const edgeRowsOf = new WeakMap<(piece: Piece) => Stated, (id: number) => EdgeRow | undefined>();
@@ -327,6 +357,12 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
 
   const emptyRests: readonly Rest[] = [];
   const known = new Map<string, Stated>();
+  const factRests = (id: number): readonly Rest[] => {
+    const versions = versionsOf(id), own = nodeEvidence(`node:${id}`);
+    return !versions || versions.length === 0
+      ? (own ?? emptyRests)
+      : [...(own ?? emptyRests), ...versions.flatMap((v) => versionEvidence(`version:${v}`) ?? emptyRests)];
+  };
   const read = (kind: "edge" | "fact", id: number): Stated => {
     if (kind === "edge") {
       const row = edgeRow(id);
@@ -336,12 +372,7 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     }
     const row = factRow(id);
     if (!row) throw new Error(`No career fact with id ${id}`);
-    const versions = versionsOf(id);
-    const own = nodeEvidence(`node:${id}`);
-    const rests = !versions || versions.length === 0
-      ? (own ?? emptyRests)
-      : [...(own ?? emptyRests), ...versions.flatMap((v) => versionEvidence(`version:${v}`) ?? emptyRests)];
-    return computeState(ctx, "fact", id, Number(row.node), row.confirmation, row.gone, rests, !ctx.mirror && broughtFact(`sosia:fact/${id}`));
+    return computeState(ctx, "fact", id, Number(row.node), row.confirmation, row.gone, factRests(id), !ctx.mirror && broughtFact(`sosia:fact/${id}`));
   };
   const states = (piece: Piece): Stated => {
     const [kind, id] = "edgeId" in piece ? (["edge", piece.edgeId] as const) : (["fact", piece.nodeId] as const);
@@ -350,6 +381,17 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     return stated;
   };
   edgeRowsOf.set(states, edgeRow);
+  const unseen = new Map<string, boolean>();
+  hiddenOf.set(states, (piece) => {
+    const [kind, id] = "edgeId" in piece ? (["edge", piece.edgeId] as const) : (["fact", piece.nodeId] as const), key = `${kind}/${id}`;
+    const known = unseen.get(key);
+    if (known !== undefined) return known;
+    const row = kind === "edge" ? edgeRow(id) : factRow(id);
+    if (!row) throw new Error(`No career ${kind} with id ${id}`);
+    const hidden = computeHidden(ctx, kind, id, kind === "edge" ? Number((row as EdgeRow).a) : id, row.confirmation, kind === "edge" ? (edgeEvidence(`edge:${id}`) ?? emptyRests) : factRests(id));
+    unseen.set(key, hidden);
+    return hidden;
+  });
   return states;
 }
 
@@ -509,7 +551,7 @@ export function edgesShown(db: DatabaseSync, reader: Reader, sees?: Sees, states
     const row = closed ? undefined : ends(edgeId);
     if (!row || (reader !== "owner" && !row.live)) return false;
     if (sees && !(sees(`sosia:fact/${row.a}`) && sees(`sosia:fact/${row.b}`))) return false;
-    if ((row.has_a && states({ nodeId: Number(row.a) }).state === "held") || (row.has_b && states({ nodeId: Number(row.b) }).state === "held")) return false;
+    if ((row.has_a && factHidden(states, Number(row.a))) || (row.has_b && factHidden(states, Number(row.b)))) return false;
     const stated = states({ edgeId });
     return counted(stated) || (reader === "owner" && stated.state === "waits");
   };

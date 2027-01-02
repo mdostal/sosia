@@ -155,12 +155,30 @@ export function indexEvidence(db: DatabaseSync): void {
 }
 
 /**
+ * Evidence whose own source was held and is not here any more. The hold is written nowhere but in its row, so the row
+ * outlives every clearing of the table: a file that went is not a file that was let go (`heldOnRecord`).
+ */
+function keptHolds(db: DatabaseSync, holds: Holds): Set<number> {
+  const document = db.prepare("SELECT 1 FROM documents WHERE id = ?");
+  return new Set((db.prepare("SELECT e.id, e.source, h.reason FROM held_evidence h JOIN career_evidence e ON e.id = h.evidence_id WHERE h.reason IN (?, ?)").all(ITS_RECORDING, ITS_PAPER) as Array<EvidencePiece & { reason: string }>).filter(({ source, reason }) => {
+    const paper = DOCUMENT_SOURCE.exec(source);
+    return reason === ITS_PAPER ? paper !== null && document.get(Number(paper[1])) === undefined : holds(source) === GONE;
+  }).map((row) => Number(row.id)));
+}
+
+/** Asks anew which evidence waits, after a recording was held, let go or added. */
+export function holdEvidenceAgain(db: DatabaseSync): void {
+  db.prepare("DELETE FROM held_evidence WHERE evidence_id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...keptHolds(db, sourceHolds(db))]));
+  holdEvidence(db);
+}
+
+/**
  * After papers were held or let go, however many at once: which evidence waits now, and what the index holds. What no
  * longer waits is asked about again, since it can quote another source that is held. Runs inside a write.
  */
 export function holdPapersAgain(db: DatabaseSync): void {
-  const holds = evidenceHolds(db), free = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
-  for (const row of db.prepare("SELECT e.id, e.source FROM held_evidence h JOIN career_evidence e ON e.id = h.evidence_id").all() as EvidencePiece[]) if (holds(row) === null) free.run(row.id);
+  const sources = sourceHolds(db), holds = evidenceHolds(db, sources), kept = keptHolds(db, sources), free = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
+  for (const row of db.prepare("SELECT e.id, e.source FROM held_evidence h JOIN career_evidence e ON e.id = h.evidence_id").all() as EvidencePiece[]) if (holds(row) === null && !kept.has(Number(row.id))) free.run(row.id);
   holdEvidence(db);
   indexEvidence(db);
 }

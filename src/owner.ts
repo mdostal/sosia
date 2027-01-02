@@ -14,9 +14,9 @@ import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
 import { quietTurns } from "./interview/quiet.ts";
-import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
+import { edgesShown, factHidden, statesFor, type PieceState, type Stated } from "./state.ts";
 import { facetsOfHeld } from "./waiting-facets.ts";
-import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
+import { open, clock, deniedFacts, levelsNotConfirmed, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
 export interface Page<T> {
@@ -58,6 +58,8 @@ export interface FactRow {
   name: string;
   summary: string | null;
   level: Level | null;
+  /** A level from another fact the owner said is this one. Their yes did not name it. */
+  levelNotConfirmed?: Level;
   confirmation: ConfirmationState;
   confirmed: boolean;
   saidByGigradar: boolean;
@@ -179,7 +181,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
        FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`,
     )
     .iterate(...args) as Iterable<RawFactRow>) {
-    if (states({ nodeId: Number(row.id) }).state === "held") continue;
+    if (factHidden(states, Number(row.id))) continue;
     rows.push(row);
     if (rows.length > limit) break;
   }
@@ -206,6 +208,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
     }
   }
+  const unsaid = levelsNotConfirmed(db, nodeOf.keys());
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
     const node = nodeOf.get(row.id);
@@ -219,6 +222,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       summary: row.summary,
       // The level that stands, as prove() gives it: not one that was only proposed since, and none for a withdrawn fact.
       level: stands?.level ?? null,
+      ...(unsaid.has(row.id) ? { levelNotConfirmed: unsaid.get(row.id)! } : {}),
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
       saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${row.id}`) !== undefined,
@@ -596,10 +600,10 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
       const { held, change, from } = page[at]!;
       const key = changeKey(change, db, facts);
       const knownRaw = change.kind === "certification" ? matchingFact(change, facts) : undefined;
-      const known = knownRaw && states({ nodeId: knownRaw.id }).state !== "held" ? knownRaw : undefined;
-      const matches = factChoices(change, facts).filter((n) => states({ nodeId: n.id }).state !== "held");
+      const known = knownRaw && !factHidden(states, knownRaw.id) ? knownRaw : undefined;
+      const matches = factChoices(change, facts).filter((n) => !factHidden(states, n.id));
       const existingRow = matches.length || key === null ? undefined : db.prepare("SELECT id, name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as ({ id: number } & NonNullable<WaitingRow["existing"]>) | undefined;
-      const existing: WaitingRow["existing"] = existingRow && states({ nodeId: Number(existingRow.id) }).state !== "held"
+      const existing: WaitingRow["existing"] = existingRow && !factHidden(states, Number(existingRow.id))
         ? { name: existingRow.name, summary: existingRow.summary, confirmed: existingRow.confirmed, from: existingRow.from, to: existingRow.to }
         : undefined;
       if (existing && !known && existingRow) existing.employer = employerOf(Number(existingRow.id), facts);

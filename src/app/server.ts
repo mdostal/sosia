@@ -1218,11 +1218,13 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 
+/** The question an answer or a skip is about, as it was shown. */
+const Turn = z.number().int().min(0);
 const QUESTION_STEPS = {
   start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional(), topic: z.enum(["outside"]).optional() }).strict(),
-  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), turn: z.number().int().min(0).optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
-  skip: z.object({}).strict(),
-  "skip-chapter": z.object({}).strict(),
+  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), turn: Turn, about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
+  skip: z.object({ turn: Turn }).strict(),
+  "skip-chapter": z.object({ turn: Turn }).strict(),
   "keep-going": z.object({}).strict(),
   pause: z.object({}).strict(),
   resume: z.object({}).strict(),
@@ -1238,6 +1240,7 @@ const readingAnswers = new Set<string>();
  * Story so-24, the career interview. Code asks; what an answer shows waits for the owner's yes.
  * - GET /api/questions: the depth guessed, the interview that goes on or is paused, and past ones.
  * - GET /api/questions/<recording>, /api/questions/gigradar/<id>: one interview, to read.
+ * - POST /api/questions/{answer,skip,skip-chapter} {turn}: `turn` names the question as it was shown; when another one waits by now, nothing is changed.
  * - POST /api/questions/{start,answer,skip,skip-chapter,keep-going,pause,resume,wrap-up,take-back}: one step; gives the
  *   same view back, with `yes` (suggestions the owner said yes to from an answer now taken back) or `waiting`.
  * - POST /api/questions/read {recording?}: the owner's model reads the answers nobody read, of a finished interview too; `{ ok: false, error }` when it cannot.
@@ -1255,7 +1258,7 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
   const which = pathname.slice("/api/questions/".length) as keyof typeof QUESTION_STEPS;
   if (req.method !== "POST" || !Object.hasOwn(QUESTION_STEPS, which)) return fail(res, 404, "not_found", "Nothing is here.");
   const input = QUESTION_STEPS[which].safeParse(await readJson(req, 128 * 1024, "an answer"));
-  if (!input.success) return fail(res, 400, "bad_request", which === "answer" ? `That is not an answer: send its words, up to ${ANSWER_MAX_CHARS} characters.` : "That is not a step of an interview.");
+  if (!input.success) return fail(res, 400, "bad_request", which === "answer" ? `That is not an answer: send its words, up to ${ANSWER_MAX_CHARS} characters, with the turn of its question.` : which === "skip" || which === "skip-chapter" ? "Say which question: send its turn." : "That is not a step of an interview.");
   if (look((db) => getMeta(db, "mode")) !== "own") throw new AppError(409, "mirror", "This twin is a mirror: GigRadar asks until the switch, so no interview starts here.");
   const view = (recording: number) => ({ interview: look((db) => viewInterview(db, recording)) });
   const current = (): number => {
@@ -1289,9 +1292,9 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
     let also: { yes?: number[]; waiting?: number } = {};
     if (which === "answer") {
       const { text, pasted, moveOn, about, turn } = input.data as z.infer<typeof QUESTION_STEPS.answer>;
-      answerQuestion(opts.home, { text, ...(turn === undefined ? {} : { turn }), ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
-    } else if (which === "skip") skipQuestion(opts.home);
-    else if (which === "skip-chapter") skipChapter(opts.home);
+      answerQuestion(opts.home, { text, turn, ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
+    } else if (which === "skip") skipQuestion(opts.home, (input.data as z.infer<typeof QUESTION_STEPS.skip>).turn);
+    else if (which === "skip-chapter") skipChapter(opts.home, (input.data as z.infer<typeof QUESTION_STEPS.skip>).turn);
     else if (which === "keep-going") keepGoing(opts.home);
     else if (which === "pause") pauseInterview(opts.home);
     else if (which === "resume") resumeInterview(opts.home);
