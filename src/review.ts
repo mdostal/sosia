@@ -389,6 +389,16 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
     }
   };
 
+  // A "?" or "..." came after the last name of a list: "Yes to Blue Lamp, and Shop lead? No."
+  let asked = false;
+  /** The name asked about waits for its own value; the ones before it have the list's. */
+  const askLast = () => {
+    const group = asked ? list?.members.pop() : undefined;
+    asked = false;
+    endList("give");
+    if (group) pending.push(group);
+  };
+
   const folded = fold(answer);
   const written = answer.normalize("NFKC");
   /** A piece as the owner wrote it. */
@@ -411,7 +421,7 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   for (let part = 0; part < parts.length; part += 2) {
     const marker = part ? parts[part - 1]! : "";
     if (marker) {
-      endList("give");
+      askLast();
       if (!pending.length && (last.length || every)) correcting = true;
       else if (/^(?:no|scratch)/.test(marker)) carried = marker;
     }
@@ -426,6 +436,7 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
         if (/^\.\s*(?:,|&|and\b|or\b)/.test(folded.slice(from)) && dotEnded.some((name) => folded.slice(0, from + 1).endsWith(name))) gap = gap.slice(1);
         if (/[\s:,(\[]\.$/.test(folded.slice(0, start)) && /^[\p{L}\p{N}]/u.test(raw)) gap = gap.slice(0, -1);
         if (/[.;!?\n]/.test(gap)) stop = true;
+        if (/\?|\.\s*\./.test(gap)) asked = true;
       }
       if (!/[\p{L}\p{N}]/u.test(raw)) continue;
       at++;
@@ -483,7 +494,17 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
       // A full stop ends a list, unless it may be the one of "Alder Inc." with "didn't happen" after it.
       const takesBack = nameless && value === null && (later || NOT.test(piece));
       const dotted = (nameless || levelName) && !all && (takesBack || value !== null || !clear || levelName) && !!list?.members.at(-1)?.names.some((name) => name.endsWith("."));
-      if (hard && !dotted) endList("give");
+      if (hard && !dotted) {
+        if (asked && nameless && !all && list?.members.length) {
+          // "Shop lead? Hmm. No.": the answer is still to come.
+          if (value === null && clear && !later && !NOT.test(piece)) {
+            stop = true;
+            continue;
+          }
+          askLast();
+        } else endList("give");
+      }
+      asked = false;
       // The words are then about those names, not about something "all" could not know.
       let about = false;
       // "Alder Inc. I have only read about": the words are about the name.
@@ -653,6 +674,7 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
       } else nobody(value, true, at, said);
     }
     stop ||= /[.;!?\n]\s*$/.test(text);
+    asked ||= /(?:\?|\.\s*\.)\s*$/.test(text);
   }
   endList("give");
   if (correcting) {

@@ -197,6 +197,32 @@ describe("a value before a list", () => {
   });
 });
 
+describe("a name asked about at the end of a list", () => {
+  it("takes the answer that follows, not the value of the list", () => {
+    const skills = talk("level", LIST), doors = talk("yes", DOORS);
+    check(doors, [
+      ["Yes to Blue Lamp, and Shop lead? No.", { "Blue Lamp": "yes", "Shop lead": "no" }],
+      ["No to Blue Lamp, Shop lead? Yes.", { "Blue Lamp": "no", "Shop lead": "yes" }],
+      ["Yes to Blue Lamp, Green Door, and Shop lead? No. Red Barn yes.", { "Blue Lamp": "yes", "Green Door": "yes", "Shop lead": "no", "Red Barn": "yes" }],
+      ["Yes to Blue Lamp, Shop lead? I don't remember.", { "Blue Lamp": "yes" }],
+      ["Yes to Blue Lamp, Shop lead? Skip.", { "Blue Lamp": "yes" }],
+      ["Yes to Blue Lamp, Shop lead? Hmm. No.", { "Blue Lamp": "yes", "Shop lead": "no" }],
+      ["Yes to Blue Lamp, Shop lead? Actually no.", { "Blue Lamp": "yes", "Shop lead": "no" }],
+      ["Yes to Blue Lamp, Shop lead... The rest no.", { "Blue Lamp": "yes", "Shop lead": "yes", "Green Door": "no", "Red Barn": "no" }],
+      ["Yes to Blue Lamp, Shop lead... Green Door no.", { "Blue Lamp": "yes", "Shop lead": "yes", "Green Door": "no" }],
+      ["Yes to Blue Lamp, Shop lead...", { "Blue Lamp": "yes", "Shop lead": "yes" }],
+    ]);
+    check(skills, [
+      ["I'm an expert in Rust, and Docker? Basic.", { Rust: "expert", Docker: "entry" }],
+      ["Advanced Rust, Docker? Basic.", { Rust: "advanced", Docker: "entry" }],
+      ["Expert in Rust, Docker... basic.", { Rust: "expert", Docker: "entry" }],
+      ["Expert in Rust, Docker… basic.", { Rust: "expert", Docker: "entry" }],
+      ["Expert in Rust, Docker? Never used it.", { Rust: "expert" }],
+      ["Expert in Rust, Docker? Hmm. React basic.", { Rust: "expert", Docker: "expert", React: "entry" }],
+    ]);
+  });
+});
+
 describe("words after \"all\" or \"the rest\"", () => {
   it("do not cancel it, unless they take something out", () => {
     const every = (value: string) => ({ Rust: value, Zig: value, Go: value });
