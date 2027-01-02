@@ -1,6 +1,6 @@
 // The line under the head of an opened page with "Say where" and "These two are one", the form that is open, and the receipt
 // of the last one with its Undo (rt-85, PANT-4881). What they hold is in piece-forms.ts.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
 
 import { afterSaying, apartWords, CARD_WORDS, JOIN_WORDS, joinedStands, joinedWords, saidWhereWords, untiedWords, WHERE_WORDS } from "./card-words.ts";
 import { yearsSaid } from "./dates.ts";
@@ -36,7 +36,8 @@ export function PieceForms({ fact, offered, empty, tied, readOnly, level, keep: 
   /** What stood here already when the page was drawn anew does not come in a second time. */
   const came = useRef({ form: open?.form, receipt });
   const again = (open !== null || receipt !== null) && came.current.form === open?.form && came.current.receipt === receipt;
-  useEffect(() => {
+  // Before anything can be pressed: a key that comes between the drawing and the focus would go to the top of the window.
+  useLayoutEffect(() => {
     keep.tell(link, { onChanged, onReplaced, onSessionEnded });
     if (root.current) keep.settle(link, root.current);
   });
