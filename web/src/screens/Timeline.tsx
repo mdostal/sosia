@@ -98,7 +98,7 @@ const unsaid = (...facts: Array<FactRow | null | undefined>): { fromUnsaid?: tru
   ...(facts.some((f) => f && !f.validFrom && f.presence?.start === "not_shown") ? { fromUnsaid: true as const } : {}),
   ...(facts.some((f) => f && !f.validTo && f.end !== "ongoing" && f.presence?.end === "not_shown") ? { toUnsaid: true as const } : {}),
 });
-const unsaidOfRow = (row: EmployerRow<FactRow>) => unsaid(row.employerFact, ...row.roles, ...(row.roles.length ? [] : row.projects));
+const unsaidOfRow = (row: EmployerRow<FactRow>) => unsaid(row.employerFact, ...row.roles, ...row.projects);
 /** Under an employer's name, in the chart and in the list. */
 const rowYears = (row: EmployerRow<FactRow>) => timeSaid({ kind: "job", name: row.name, from: row.fromIso, to: row.toIso, ...unsaidOfRow(row) });
 /** A role with no employer to name: what Record says of it. Where one is held the years say nothing, neither that it is there nor that there is none. */
@@ -338,7 +338,8 @@ interface OpenedPageState {
 /** Where the focus goes once what an action changed is on the screen: the page's title, or the button of a closed page. */
 type WantFocus =
   | { kind: "title"; link: string; left?: string }
-  | { kind: "button"; link: string; opener?: HTMLElement | null; triggerId?: string | null };
+  | { kind: "button"; link: string; opener?: HTMLElement | null; triggerId?: string | null }
+  | { kind: "row"; key: string | null };
 
 function elementFor(want: WantFocus, state: OpenedPageState["state"] | undefined): HTMLElement | null {
   if (want.kind === "title") {
@@ -347,8 +348,9 @@ function elementFor(want: WantFocus, state: OpenedPageState["state"] | undefined
     const left = want.left && state === "ready" ? page?.querySelector<HTMLElement>(`[data-link="${CSS.escape(want.left)}"]`) : null;
     return left ?? page?.querySelector<HTMLElement>(".pg-title") ?? null;
   }
-  if (want.opener?.isConnected) return want.opener;
   const q = (selector: string) => document.querySelector<HTMLElement>(selector);
+  if (want.kind === "row") return (want.key ? q(`[data-row-key="${CSS.escape(want.key)}"] [data-explain^="emp:"]`) : null) ?? q(".tl-sect-h") ?? q("h1");
+  if (want.opener?.isConnected) return want.opener;
   const link = CSS.escape(want.link);
   return (
     (want.triggerId ? q(`[data-explain="${CSS.escape(want.triggerId)}"]`) : null) ??
@@ -418,7 +420,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     if (document.activeElement !== target) focusQuietly(target);
     bringIntoView(target);
     // While the page is still opening its title is only the first stop.
-    if (want.kind === "button" || pageState?.state !== "opening") wantFocus.current = null;
+    if (want.kind !== "title" || pageState?.state !== "opening") wantFocus.current = null;
   });
 
   // Settle entry animation flag once opened so resizing the window never replays .mo-appear.
@@ -431,6 +433,9 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const opener = useRef<HTMLElement | null>(null);
   const openerId = useRef<string | null>(null);
   const openerFallback = useRef<HTMLElement | null>(null);
+  const openerInPage = useRef(false);
+  /** The row the opened page stands under, for when the page is gone. */
+  const pageRow = useRef<string | null>(null);
   const loadSeq = useRef(0);
   const mounted = useRef(true);
 
@@ -728,14 +733,19 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     writeHash(null);
   }, [pageAnchor, pageStack, writeHash]);
 
-  /** A paper was held, let go or forgotten: nothing that was read before it may stand or come back. */
+  /** A paper was held, let go or forgotten: nothing that was read before it may stand or come back, no name of a page to go back to either. */
   const changed = useCallback(() => {
     openedCache.current.clear();
     pageReqSeq.current += 1; // What is still being read was asked before the change.
     void loadAll();
     const top = openNow.current;
     if (!top) return;
+    pageRow.current = document.getElementById("tl-opened-page")?.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey ?? pageRow.current;
+    setPageStack([{ link: top }]);
+    setPageFocusLink(null);
     void loadOpenedPage(top, true, () => {
+      // The panel over it keeps the focus while it is open; closing it comes to the same place.
+      if (!document.querySelector(".source")) wantFocus.current = { kind: "row", key: pageRow.current };
       setPageStack([]);
       setPageAnchor(null);
       setPageState(null);
@@ -747,7 +757,9 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
 
   const retryPage = useCallback(() => {
     const top = pageStack.at(-1)?.link;
-    if (top) void loadOpenedPage(top, true);
+    if (!top) return;
+    wantFocus.current = { kind: "title", link: top };
+    void loadOpenedPage(top, true);
   }, [loadOpenedPage, pageStack]);
 
   // A claim's link (?at=<link>): pick its moment, and show its theme if it was not among the five.
@@ -795,7 +807,11 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
           ? openerFallback.current
           : null;
     if (el) focusQuietly(el);
-    else if (openerId.current) focusQuietly(document.getElementById("yu-h"));
+    else if (openerInPage.current) {
+      // The page was read again or closed: to its title, or to the row it stood under. The effect does it once that is drawn.
+      const top = openNow.current;
+      wantFocus.current = top ? { kind: "title", link: top } : { kind: "row", key: pageRow.current };
+    } else if (openerId.current) focusQuietly(document.getElementById("yu-h"));
     else if (openerFallback.current) focusQuietly(document.getElementById("off-h") ?? document.getElementById("yu-h"));
     opener.current = null;
     openerId.current = null;
@@ -813,6 +829,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const openSource = useCallback((link: string, from: HTMLElement) => {
     opener.current = from;
     openerId.current = null;
+    openerInPage.current = from.closest("#tl-opened-page") !== null;
     const trayPanel = from.closest<HTMLElement>("[id^='tray-']");
     openerFallback.current =
       trayPanel?.previousElementSibling?.querySelector<HTMLElement>("button") ??
@@ -823,6 +840,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const openBar = useCallback((req: OpenBarRequest) => {
     opener.current = req.opener;
     openerId.current = req.id;
+    openerInPage.current = false;
     openerFallback.current = null;
     setOpenSourceState({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar, suggestion: req.suggestion });
   }, []);
@@ -831,7 +849,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
 
   return (
     <>
-      <h1>Your life, and what keeps coming back</h1>
+      <h1 tabIndex={-1}>Your life, and what keeps coming back</h1>
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "none" && <State kind="no_twin" />}
       {loaded.state === "newer" && <State kind="newer_format" />}
@@ -2085,7 +2103,7 @@ function Chart(props: ChartProps) {
       ) : (
         <div ref={surfaceRef} className={`tl-surface${namesAbove ? " tl-names-above" : ""}`} role="group" aria-label={label}>
           <YearsLines lines={yearsFromLines} play={yearsFromPlay} />
-          {datedRows.length > 0 && <h2 className="tl-sect-h tl-worked-h">Where you worked</h2>}
+          {datedRows.length > 0 && <h2 className="tl-sect-h tl-worked-h" tabIndex={-1}>Where you worked</h2>}
           <div className="tl-jobs-wrap">
             <div className="tl-grid-bg" aria-hidden="true">
               {win.periods.map((p) => {
@@ -2182,7 +2200,8 @@ function Chart(props: ChartProps) {
                             {layout.offWindowOpen.map((item) => (
                               <p key={item.link} className="tl-off-note">
                                 <span>
-                                  {item.name} began in {shortDate(item.validFrom!)}. Whether it was still going in {win.label} is not on file.
+                                  {item.name} began in {shortDate(item.validFrom!)}.
+                                  {unsaid(item).toUnsaid ? "" : ` Whether it was still going in ${win.label} is not on file.`}
                                 </span>
                               </p>
                             ))}
@@ -2238,7 +2257,7 @@ function Chart(props: ChartProps) {
               )}
               {legend.hasOpenEnd && (
                 <span>
-                  <i className="k-open" /> End not on file: it may have ended or not
+                  <i className="k-open" /> It may have ended or not
                 </span>
               )}
               {legend.hasYearOnly && (
@@ -2396,7 +2415,7 @@ function EmployerList({
     <div id="tl-worked-list" tabIndex={-1} className="tl-list-wrap">
       {datedRows.length > 0 && (
         <section aria-labelledby="tl-worked-h">
-          <h2 id="tl-worked-h" className="tl-sect-h">
+          <h2 id="tl-worked-h" className="tl-sect-h" tabIndex={-1}>
             Where you worked
           </h2>
           <div className="tl-list-scale" aria-hidden="true">
