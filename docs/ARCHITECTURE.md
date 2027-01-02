@@ -1037,6 +1037,12 @@ Four rules hold it together, each tested over generated careers (`web/src/__test
 
 What is held or forgotten shows nowhere on this screen: not as a name, year, lane, count or reason. The server leaves it out (`factHidden`, also in `spans.ts` and `untied.ts`) and the screen adds no rule of its own. A fact whose source is only gone is shown and waits. The head of an opened page has the Record's words (`head-words.ts`, `missing.ts`); where an employer, a start or an end is held, the row says nothing of it, neither that it is there nor that it is not on file. Boxes do not count held sources; only the opened page does. When a paper is held, let go or forgotten from here, the screen drops every page it had read and reads the open one again, or closes it when it is gone.
 
+At rest the timeline already says what was done where:
+
+- Each job's row names its first projects (most in them first), its most used technologies and how many sources say it (`web/src/parts/row-holds.ts`, made only from what `/api/facts` and `/api/spans` give). The number is the one of the piece the name opens, so row and page agree. A name opens its page under that row; its button is `in:<row>:<link>`, as the same technology may be named in many rows.
+- Technologies of the same work and years are one row and one bar with all their names (`web/src/parts/tech-groups.ts`). A name opens the technology, the shared bar opens the work.
+- A theme without a dated moment is not drawn, and with none left "What came up" is not there. A copy of GigRadar is said once, above all (`CopyNote.tsx`).
+
 ## Opened from the other end
 
 `opened` in `src/opened.ts` (`GET /api/opened/:id`) looks down from a job; from every other kind it looks to what the piece is tied to. A technology, a project, a client and a certificate have their groups in a fixed order, and every other kind gets its ties by the kind of the far end (`others`). A technology's places are one list, oldest first, one line per stay (D36): a project stands under the employer it was for, and that line has the project's years. What waits is listed with its suggestion and never counted; `web/src/parts/places.ts` counts ("Used in 2 jobs, ...") for the head and the list alike, and where nothing counts the head says "Perhaps".

@@ -3,12 +3,14 @@
 // Wide chart: rows stand on the timeline's own scale between "What you did" and "What came up".
 // Narrow windows (< 1100 px), List view, and undated twins: list form with a thin line of years.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import type { Span, SpanRow, SpansAnswer } from "../api/spans.ts";
 import { dateEnd, dateStart, drawn, explainWords, type Piece } from "./explain-words.ts";
 import { Explain, Explained } from "./Explain.tsx";
 import { MarkKey, SureMark } from "./Marks.tsx";
 import { SURE, waitsWords, type SureState } from "./states.ts";
+import { groupName, groupTechs, skillKey, type TechGroup } from "./tech-groups.ts";
 import { visibleAxisLabels } from "./timeline-rows.ts";
 
 export interface WorkPlace {
@@ -57,6 +59,8 @@ export interface TechPage {
 
 const WIDE_ROWS = 12;
 const PHONE_ROWS = 8;
+/** Names of one group that stand at once; the others are a press away. */
+const NAMES_SHOWN = 8;
 const BAR_HEIGHT = 9;
 const OPEN_END_PX = 44;
 
@@ -83,10 +87,6 @@ const isYearOnly = (iso: string | null | undefined) => Boolean(iso && iso.length
 
 export function spanKey(span: Span, index: number): string {
   return `use:${span.skill}:${span.work}:${span.edge ?? 0}:${span.suggestion ?? 0}:${index}`;
-}
-
-export function skillKey(row: SpanRow): string {
-  return `skill:${row.skill}`;
 }
 
 /** Maps a /api/spans span state + conflict flag to rt-49's SureState table. */
@@ -477,7 +477,8 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   const [chosenOpen, setChosenOpen] = useState(false);
   const [freshRest, setFreshRest] = useState(false);
   const [plotWidth, setPlotWidth] = useState(798);
-  const [rem, setRem] = useState(16);
+  // Known from the first drawing on: what is opened by its address is brought into view before a second one.
+  const [rem, setRem] = useState(() => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 
   // Loading delay (240 ms, motion.yaml)
   const [showWait, setShowWait] = useState(false);
@@ -562,13 +563,19 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   }, []);
 
   const inYearZoom = mode === "chart" && win !== null && win.scale !== "years";
+  // Technologies of the same work and years are one row; the rows are picked by the first of each.
+  const groups = useMemo(() => new Map(groupTechs(rows).map((group) => [group.lead, group])), [rows]);
   const picked = useMemo(() => {
-    if (inYearZoom) return { all: rows.length, first: [...rows].sort(byStartThenName), rest: [] as SpanRow[] };
-    return pickRows(rows, nowYear, mode === "chart" ? WIDE_ROWS : PHONE_ROWS);
-  }, [rows, nowYear, mode, inYearZoom]);
+    const leads = [...groups.keys()];
+    const found = inYearZoom ? { first: leads.sort(byStartThenName), rest: [] as SpanRow[] } : pickRows(leads, nowYear, mode === "chart" ? WIDE_ROWS : PHONE_ROWS);
+    const groupOf = (lead: SpanRow) => groups.get(lead)!;
+    const first = found.first.map(groupOf), rest = found.rest.map(groupOf);
+    return { all: [...first, ...rest].reduce((n, g) => n + g.rows.length, 0), first, rest };
+  }, [groups, nowYear, mode, inYearZoom]);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
 
   // A page opened by its address may stand under a row of the closed list.
-  const pageInRest = page?.link != null && picked.rest.some((row) => skillKey(row) === page.rowKey);
+  const pageInRest = page?.link != null && picked.rest.some(({ lead }) => skillKey(lead) === page.rowKey);
   useEffect(() => {
     if (pageInRest) setChosenOpen(true);
   }, [pageInRest]);
@@ -577,9 +584,9 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
 
   const restIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const row of picked.rest) {
-      ids.add(skillKey(row));
-      row.spans.forEach((span, index) => ids.add(spanKey(span, index)));
+    for (const { lead, rows: all } of picked.rest) {
+      for (const row of all) ids.add(skillKey(row));
+      lead.spans.forEach((span, index) => ids.add(spanKey(span, index)));
     }
     return ids;
   }, [picked.rest]);
@@ -594,12 +601,57 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
     }
   }, [openId, restIds, onCloseOpen, page, pageInRest]);
 
-  const pageAt = (row: SpanRow): boolean => page?.link != null && page.rowKey === skillKey(row);
-  const pageOf = (row: SpanRow): boolean => pageAt(row) && page!.link === `sosia:fact/${row.skill}`;
+  const pageAt = ({ lead }: TechGroup): boolean => page?.link != null && page.rowKey === skillKey(lead);
+  const pageOf = (group: TechGroup, row: SpanRow): boolean => pageAt(group) && page!.link === `sosia:fact/${row.skill}`;
+  /** A bar that stands for several opens the work they were used at. */
+  const workOf = (group: TechGroup, span: Span): string | null => (page && group.rows.length > 1 && span.via.startsWith("sosia:fact/") ? span.via : null);
+  const barOpen = (group: TechGroup, span: Span, id: string): boolean => {
+    const work = workOf(group, span);
+    return openId === id || (work ? page!.link === work : pageOf(group, group.lead));
+  };
+  const barPiece = useCallback(
+    (group: TechGroup, span: Span): Piece => {
+      const one = spanToPiece(groupName(group), span, workKinds, workPlaces);
+      // How many sources each has differs, and stands on its own page.
+      return group.rows.length > 1 ? { ...one, sources: 0, quiet: true, ...(span.via.startsWith("sosia:fact/") ? { opens: span.viaName } : {}) } : one;
+    },
+    [workKinds, workPlaces],
+  );
   /** A press on a technology's name or on one of its bars. */
-  const press = (row: SpanRow, req: OpenBarRequest): void => {
-    if (page && row.skill > 0) page.onOpen({ link: `sosia:fact/${row.skill}`, rowKey: skillKey(row), triggerId: req.id, opener: req.opener, title: row.name });
+  const press = (group: TechGroup, row: SpanRow, req: OpenBarRequest): void => {
+    if (page && row.skill > 0) page.onOpen({ link: `sosia:fact/${row.skill}`, rowKey: skillKey(group.lead), triggerId: req.id, opener: req.opener, title: row.name });
     else onOpen(req);
+  };
+  const pressBar = (group: TechGroup, span: Span, req: OpenBarRequest): void => {
+    const work = workOf(group, span);
+    if (work) page!.onOpen({ link: work, rowKey: skillKey(group.lead), triggerId: req.id, opener: req.opener, title: span.viaName });
+    else press(group, group.lead, req);
+  };
+
+  /** The names of a group; of a long one the first, and the others after a press. */
+  const namesOf = (group: TechGroup, draw: (row: SpanRow, last: boolean) => ReactNode): ReactNode => {
+    const key = skillKey(group.lead);
+    const more = group.rows.length - NAMES_SHOWN;
+    const all = more <= 1 || unfolded.has(key) || group.rows.slice(NAMES_SHOWN).some((row) => pageOf(group, row));
+    const shown = all ? group.rows : group.rows.slice(0, NAMES_SHOWN);
+    return (
+      <>
+        {shown.map((row, i) => draw(row, i === shown.length - 1))}
+        {!all && (
+          <button
+            type="button"
+            className="yu-more"
+            onClick={(e) => {
+              const box = e.currentTarget.parentElement;
+              flushSync(() => setUnfolded((was) => new Set(was).add(key)));
+              box?.querySelectorAll<HTMLElement>(".skill")[NAMES_SHOWN]?.focus();
+            }}
+          >
+            and {more} more
+          </button>
+        )}
+      </>
+    );
   };
 
   const explainTop = useCallback(() => Math.max(0, axisRef.current?.getBoundingClientRect().bottom ?? 0), []);
@@ -607,11 +659,11 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   // Map data-explain id -> Piece & metadata for <Explain>.
   const pieceMap = useMemo(() => {
     const map = new Map<string, { piece: Piece; via?: string; work?: number; viaName?: string; rowElId?: string }>();
-    for (const row of visibleRows) {
-      map.set(skillKey(row), { piece: rowToPiece(row, workKinds, workPlaces) });
-      row.spans.forEach((span, index) => {
+    for (const group of visibleRows) {
+      for (const row of group.rows) map.set(skillKey(row), { piece: rowToPiece(row, workKinds, workPlaces) });
+      group.lead.spans.forEach((span, index) => {
         map.set(spanKey(span, index), {
-          piece: spanToPiece(row.name, span, workKinds, workPlaces),
+          piece: barPiece(group, span),
           via: span.via,
           work: span.work,
           viaName: span.viaName,
@@ -619,7 +671,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
       });
     }
     return map;
-  }, [visibleRows, workKinds, workPlaces]);
+  }, [visibleRows, barPiece, workKinds, workPlaces]);
 
   useEffect(() => {
     onPiecesChange?.(pieceMap);
@@ -642,12 +694,25 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   }, []);
 
   // Key states and bar shapes present in the drawn rows (only show shapes that appear!).
-  const allSpansInRows = useMemo(() => rows.flatMap((r) => r.spans), [rows]);
+  const allSpans = useMemo(() => rows.flatMap((r) => r.spans), [rows]);
+  const allSpansInRows = useMemo(
+    () =>
+      visibleRows
+        .flatMap(({ lead }) => lead.spans)
+        .filter((s) => {
+          if (mode === "list" || !win) return true;
+          if (!s.from || tsStart(s.from) >= win.end) return false;
+          return s.end === "ongoing" || (s.to && s.end === "known" ? tsEnd(s.to) : tsStart(s.from) + 30 * 86_400_000) > win.start;
+        }),
+    [visibleRows, mode, win],
+  );
+  /** A "?" stands on the screen. One source so far has it on a chart as well. */
+  const asks = useMemo(() => allSpansInRows.some((s) => SURE[drawn(spanToPiece("", s), "chart") ?? "waiting"].shape === "ask"), [allSpansInRows]);
   const keyStates = useMemo(() => {
     const states = new Set<SureState>();
     for (const span of allSpansInRows) {
       const st = spanSureState(span);
-      // In release (b) non-mirror, the sentence right above already explains "?", so omit ask from MarkKey.
+      // The sentence right above already explains "?", so omit ask from MarkKey.
       if (!mirror && SURE[st].shape === "ask") continue;
       states.add(st);
     }
@@ -683,13 +748,18 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   const endsHeld = useMemo(() => allSpansInRows.some((s) => s.end === "unknown" && s.datesHeld), [allSpansInRows]);
 
   const stripRange = useMemo(() => {
-    const starts = allSpansInRows.filter((s) => s.from).map((s) => dateStart(s.from!));
-    const ends = allSpansInRows.filter((s) => s.from).map((s) => (s.end === "ongoing" ? nowYear : s.end === "unknown" || !s.to ? dateStart(s.from!) + 1 : dateEnd(s.to)));
+    const starts = allSpans.filter((s) => s.from).map((s) => dateStart(s.from!));
+    const ends = allSpans.filter((s) => s.from).map((s) => (s.end === "ongoing" ? nowYear : s.end === "unknown" || !s.to ? dateStart(s.from!) + 1 : dateEnd(s.to)));
     const fromYear = win ? new Date(win.start).getUTCFullYear() : starts.length ? Math.floor(Math.min(...starts)) : new Date().getUTCFullYear();
     const toYear = win ? new Date(win.end).getUTCFullYear() : ends.length ? Math.ceil(Math.max(...ends)) : fromYear + 1;
-    const endLabel = hasOngoing ? "today" : String(win ? new Date(win.end - 1).getUTCFullYear() : Math.max(fromYear, toYear - 1));
+    // As in the list above it, the line ends today, unless something on file is later.
+    const d = new Date();
+    const today = d.getUTCFullYear() + (d.getUTCMonth() + d.getUTCDate() / 31) / 12;
+    const later = ends.some((end) => end > Math.max(today, dateEnd(String(d.getUTCFullYear()))));
+    if (today - fromYear > 0.5 && !later && (win === null || today <= toYear)) return { fromYear, toYear: today, endLabel: "today" };
+    const endLabel = String(win ? new Date(win.end - 1).getUTCFullYear() : Math.max(fromYear, toYear - 1));
     return { fromYear, toYear: Math.max(toYear, fromYear + 1), endLabel };
-  }, [allSpansInRows, win, nowYear, hasOngoing]);
+  }, [allSpans, win, nowYear]);
 
   const namesAbove = rem >= 24;
   const sectionClass = `yu ${mode === "list" ? "yu-list" : "know2"}${namesAbove ? " names-above" : ""}`;
@@ -751,9 +821,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
           ) : (
             <>
               <p className="mo-appear">No source says yet where you used what.</p>
-              {mirror ? (
-                <p>You can look and open, but not answer here: this twin is still a copy of what GigRadar holds.</p>
-              ) : (
+              {!mirror && (
                 <p>
                   <a className="btn mo-press" href="#/add">
                     Read a paper
@@ -773,16 +841,11 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
         What you worked with
       </h2>
       {mode === "list" && rows.length > 1 && <p className="cnt">Oldest first.</p>}
-      {rows.length > 0 && (
+      {/* In a copy the banner over the page says it. */}
+      {asks && !mirror && (
         <p className="say1">
-          {mirror ? (
-            "You can look and open, but not answer here: this twin is still a copy of what GigRadar holds."
-          ) : (
-            <>
-              Sosia found these in your papers. <SureMark state="waiting" alone quiet />
-              <span className="visually-hidden">?</span> means: waiting for your yes. Press a bar to see where it is written and answer on its card.
-            </>
-          )}
+          Sosia found these in your papers. <SureMark state="waiting" alone quiet />
+          <span className="visually-hidden">?</span> means: waiting for your yes. Press a name to see where it is written and answer on its card.
         </p>
       )}
       {rows.length > 0 && (
@@ -840,6 +903,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
     </div>
   );
 
+  const restCount = picked.rest.reduce((n, group) => n + group.rows.length, 0);
   const renderAllToggle = (restContent: React.ReactNode) => {
     if (picked.rest.length === 0) return null;
     return (
@@ -882,31 +946,42 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
 
   // ---- List form (phone, < 1100 px, List view, or no dated timeline span)
   if (mode === "list" || !win) {
-    const renderListItem = (row: SpanRow, fresh: boolean) => {
-      const sId = skillKey(row);
-      const sLink = skillLink(row);
-      const sPiece = rowToPiece(row, workKinds, workPlaces);
+    const renderListItem = (group: TechGroup, fresh: boolean) => {
+      const row = group.lead;
+      const several = group.rows.length > 1;
       return (
-        <li key={row.skill} className="em" data-row-key={sId}>
+        <li key={row.skill} className="em" data-row-key={skillKey(row)}>
           <div>
-            <h3>
-              <button
-                type="button"
-                className="skill mo-press"
-                data-explain={sId}
-                aria-expanded={openId === sId || pageOf(row)}
-                aria-controls={pageOf(row) ? "tl-opened-page" : undefined}
-                onClick={(e) => sLink && press(row, { id: sId, link: sLink, about: sPiece, fromBar: false, opener: e.currentTarget })}
-              >
-                <b className={fresh ? "mo-appear" : undefined}>{row.name}</b>
-              </button>
+            <h3 className={several ? "several" : undefined}>
+              {namesOf(group, (one, last) => {
+                const sId = skillKey(one);
+                const sLink = skillLink(one);
+                return (
+                  <span key={one.skill} className="yu-name">
+                    <button
+                      type="button"
+                      className="skill mo-press"
+                      data-explain={sId}
+                      aria-expanded={openId === sId || pageOf(group, one)}
+                      aria-controls={pageOf(group, one) ? "tl-opened-page" : undefined}
+                      onClick={(e) =>
+                        sLink && press(group, one, { id: sId, link: sLink, about: rowToPiece(one, workKinds, workPlaces), fromBar: false, opener: e.currentTarget })
+                      }
+                    >
+                      <b className={fresh ? "mo-appear" : undefined}>{one.name}</b>
+                    </button>
+                    {last ? null : ","}
+                  </span>
+                );
+              })}
             </h3>
             <div className="u">
               <UseStrip spans={row.spans} fromYear={stripRange.fromYear} toYear={stripRange.toYear} />
               <ul>
                 {row.spans.map((span, idx) => {
                   const id = spanKey(span, idx);
-                  const piece = spanToPiece(row.name, span, workKinds, workPlaces);
+                  const piece = barPiece(group, span);
+                  const opens = barOpen(group, span, id);
                   const words = explainWords(piece, { on: "chart", canAnswer: !mirror });
                   const [whenFirst = "", ...restWhen] = words.whenParts;
                   const st = drawn(piece, "chart") ?? "waiting";
@@ -920,13 +995,13 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
                         type="button"
                         className="role"
                         data-explain={id}
-                        aria-expanded={openId === id || pageOf(row)}
-                        aria-controls={pageOf(row) ? "tl-opened-page" : undefined}
-                        onClick={(e) => link && press(row, { id, link, about: piece, fromBar: true, suggestion: span.suggestion, opener: e.currentTarget })}
+                        aria-expanded={opens}
+                        aria-controls={opens && openId !== id ? "tl-opened-page" : undefined}
+                        onClick={(e) => link && pressBar(group, span, { id, link, about: piece, fromBar: true, suggestion: span.suggestion, opener: e.currentTarget })}
                       >
                         <span className="m">{!isDispute && SURE[st].shape ? <SureMark state={st} alone quiet /> : null}</span>
                         <span className={fresh ? "w mo-appear" : "w"}>
-                          <span className="visually-hidden">{row.name}, </span>
+                          <span className="visually-hidden">{groupName(group)}, </span>
                           <b>{up(whenFirst)}</b>
                           <span className="visually-hidden">, </span>
                           <small>
@@ -948,7 +1023,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
               </ul>
             </div>
           </div>
-          {pageAt(row) && <div className="tl-em-page">{page!.render(4)}</div>}
+          {pageAt(group) && <div className="tl-em-page">{page!.render(4)}</div>}
         </li>
       );
     };
@@ -964,7 +1039,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
             </div>
             <ul className="yu-items">{picked.first.map((row) => renderListItem(row, false))}</ul>
             {renderAllToggle(
-              <ul className="yu-items" aria-label={`The other ${picked.rest.length}, oldest first`}>
+              <ul className="yu-items" aria-label={`The other ${restCount}, oldest first`}>
                 {picked.rest.map((row) => renderListItem(row, freshRest))}
               </ul>,
             )}
@@ -975,29 +1050,38 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   }
 
   // ---- Wide chart form (aligned with Timeline.tsx's SVG scale: LEFT=150, RIGHT=968, W=988)
-  const renderChartRow = (row: SpanRow, fresh: boolean, isFirstSample: boolean) => {
+  const renderChartRow = (group: TechGroup, fresh: boolean, isFirstSample: boolean) => {
+    const row = group.lead;
     const layout = layoutRow(row, win, plotWidth, rem, workKinds, workPlaces);
-    if (layout.bars.length === 0 && !pageAt(row)) return null;
-    const sId = skillKey(row);
-    const sLink = skillLink(row);
-    const sPiece = rowToPiece(row, workKinds, workPlaces);
+    if (layout.bars.length === 0 && !pageAt(group)) return null;
+    const several = group.rows.length > 1;
     return (
-      <li key={row.skill} className={`row${pageAt(row) ? " is-open" : ""}`} data-row-key={sId}>
-        <h3 className="nm">
-          <Explained
-            id={sId}
-            piece={sPiece}
-            open={openId === sId || pageOf(row)}
-            controls="tl-opened-page"
-            canAnswer={!mirror}
-            className="skill mo-press"
-            onPress={() => {
-              const opener = groupRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(sId)}"]`) ?? null;
-              if (sLink) press(row, { id: sId, link: sLink, about: sPiece, fromBar: false, opener });
-            }}
-          >
-            <b className={fresh ? "mo-appear" : undefined}>{row.name}</b>
-          </Explained>
+      <li key={row.skill} className={`row${pageAt(group) ? " is-open" : ""}`} data-row-key={skillKey(row)}>
+        <h3 className={several ? "nm several" : "nm"}>
+          {namesOf(group, (one, last) => {
+            const sId = skillKey(one);
+            const sLink = skillLink(one);
+            const sPiece = rowToPiece(one, workKinds, workPlaces);
+            return (
+              <span key={one.skill} className="yu-name">
+                <Explained
+                  id={sId}
+                  piece={sPiece}
+                  open={openId === sId || pageOf(group, one)}
+                  controls="tl-opened-page"
+                  canAnswer={!mirror}
+                  className="skill mo-press"
+                  onPress={() => {
+                    const opener = groupRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(sId)}"]`) ?? null;
+                    if (sLink) press(group, one, { id: sId, link: sLink, about: sPiece, fromBar: false, opener });
+                  }}
+                >
+                  <b className={fresh ? "mo-appear" : undefined}>{one.name}</b>
+                </Explained>
+                {last ? null : ","}
+              </span>
+            );
+          })}
         </h3>
         <div className={fresh ? "plot yu-plot-measure mo-appear" : "plot yu-plot-measure"} ref={isFirstSample ? plotSampleRef : undefined}>
           <div className="lanes" ref={(el) => setPx(el, { height: layout.lanes * layout.high })}>
@@ -1009,15 +1093,15 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
                 <Explained
                   key={bar.id}
                   id={bar.id}
-                  piece={bar.piece}
-                  open={openId === bar.id || pageOf(row)}
+                  piece={barPiece(group, bar.span)}
+                  open={barOpen(group, bar.span, bar.id)}
                   controls="tl-opened-page"
                   canAnswer={!mirror}
                   className={`it use${cutClass}`}
                   ref={(el) => setPx(el, { left: bar.left, top: bar.lane * bar.high + 1, width: bar.right - bar.left })}
                   onPress={() => {
                     const opener = groupRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(bar.id)}"]`) ?? null;
-                    if (link) press(row, { id: bar.id, link, about: bar.piece, fromBar: true, suggestion: bar.span.suggestion, opener });
+                    if (link) pressBar(group, bar.span, { id: bar.id, link, about: barPiece(group, bar.span), fromBar: true, suggestion: bar.span.suggestion, opener });
                   }}
                 >
                   {bar.hasShape && <SureMark state={bar.state} alone quiet />}
@@ -1039,16 +1123,18 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
             })}
           </div>
         </div>
-        {pageAt(row) && <div className="tl-row-page">{page!.render(4)}</div>}
+        {pageAt(group) && <div className="tl-row-page">{page!.render(4)}</div>}
       </li>
     );
   };
 
-  const firstRendered = picked.first.map((row, idx) => renderChartRow(row, false, idx === 0)).filter(Boolean);
-  const hiddenCount = inYearZoom ? picked.first.length - firstRendered.length : 0;
+  const drawnFirst = picked.first.map((group, idx) => ({ group, drawn: renderChartRow(group, false, idx === 0) }));
+  const firstRendered = drawnFirst.map((one) => one.drawn).filter(Boolean);
+  const hiddenCount = inYearZoom ? drawnFirst.reduce((n, one) => n + (one.drawn ? 0 : one.group.rows.length), 0) : 0;
   const spanMs = Math.max(1, win.end - win.start);
   const nowMs = Date.now();
   const showTodayOnAxis = nowMs >= win.start && nowMs <= win.end;
+  const todayPct = ((nowMs - win.start) / spanMs) * 100;
   const shownAxisLabels = visibleAxisLabels(win.periods, win.start, win.end, plotWidth, Math.max(48, rem * 3.1), showTodayOnAxis ? nowMs : null);
 
   return (
@@ -1058,7 +1144,8 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
         href="#tl-came-up"
         onClick={(e) => {
           e.preventDefault();
-          const target = document.getElementById("tl-came-up");
+          // "What came up" is there only when something has a date.
+          const target = document.getElementById("tl-came-up") ?? document.getElementById("off-h");
           target?.scrollIntoView?.({ block: "start" });
           target?.focus();
         }}
@@ -1073,6 +1160,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
               const leftPct = ((p.start - win.start) / spanMs) * 100;
               return <i key={p.start} ref={(el) => setStripPct(el, leftPct)} />;
             })}
+            {showTodayOnAxis && <i className="is-now" ref={(el) => setStripPct(el, todayPct)} />}
           </div>
           {/* Sticky period labels aligned to the chart columns; labels via CSS attr(data-label) keep DOM text unique to the SVG. */}
           <div className="yu-axis" ref={axisRef} aria-hidden="true">
@@ -1081,10 +1169,11 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
               const leftPct = ((p.start - win.start) / spanMs) * 100;
               return <b key={p.start} data-label={showLabel ? p.label : ""} ref={(el) => setStripPct(el, leftPct)} />;
             })}
+            {showTodayOnAxis && <b className="is-now" data-label="today" ref={(el) => setStripPct(el, todayPct)} />}
           </div>
           <ul className="yu-rows">{firstRendered}</ul>
           {renderAllToggle(
-            <ul className="yu-rows" aria-label={`The other ${picked.rest.length}, oldest first`}>
+            <ul className="yu-rows" aria-label={`The other ${restCount}, oldest first`}>
               {picked.rest.map((row) => renderChartRow(row, freshRest, false))}
             </ul>,
           )}

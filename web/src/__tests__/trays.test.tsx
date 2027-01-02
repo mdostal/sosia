@@ -75,7 +75,7 @@ describe("Trays (rt-05)", () => {
     fakeServer(routesFor(makeSpans()));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
-    await screen.findByRole("group", { name: /what you did, and how often/i });
+    await screen.findByRole("group", { name: /what you did/i });
     expect(screen.queryByRole("heading", { name: "Without a date or a job" })).toBeNull();
     // Old wall-of-names sentence and Release (b) undrawn line are gone.
     expect(screen.queryByText(/of what you did has no date/i)).toBeNull();
@@ -136,7 +136,7 @@ describe("Trays (rt-05)", () => {
     );
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
-    const chart = await screen.findByRole("group", { name: /what you did, and how often/i });
+    const chart = await screen.findByRole("group", { name: /what you did/i });
     // Repository-only project is NOT drawn in the chart, while normal project is.
     expect(within(chart).queryByText("Tide table")).toBeNull();
     expect(within(chart).getByText("Ferry timetable")).toBeTruthy();
@@ -274,7 +274,7 @@ describe("Trays (rt-05)", () => {
     expect(document.activeElement).toBe(btn);
   });
 
-  it("opens trays on a copy of GigRadar and says what has not come over from GigRadar yet", async () => {
+  it("opens trays on a copy of GigRadar, and leaves the one line about the copy to the screen", async () => {
     const user = userEvent.setup();
     fakeServer(
       routesFor(
@@ -288,7 +288,8 @@ describe("Trays (rt-05)", () => {
 
     const heading = await screen.findByRole("heading", { level: 2, name: "Without a date or a job" });
     const section = heading.closest("section")!;
-    expect(section.textContent).toMatch(/GigRadar.*not come over|not in your twin yet/i);
+    expect(section.textContent).not.toMatch(/GigRadar/);
+    expect(screen.getAllByText(/copy/i)).toHaveLength(1);
 
     const btn = within(section).getByRole("button", { name: /Not tied to any work\s*1/ });
     await user.click(btn);

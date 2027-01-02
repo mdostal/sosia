@@ -35,6 +35,7 @@ import { addDeck } from "../../src/voice/cards.ts";
 import { openVoice } from "../../src/voice/store.ts";
 import { madeUpSites } from "./made-up-sites.ts";
 import { NOTES_NAME, READER_MODEL, READER_SUGGESTIONS } from "./journey-material.ts";
+import { makeLongLife } from "./long-life.ts";
 import { makePieces } from "./pieces.ts";
 import { makePlaces } from "./places.ts";
 import { makeQuestions } from "./questions.ts";
@@ -44,7 +45,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces", "held-everywhere", "questions", "questions-many", "questions-copy", "questions-again", "places", "places-many", "places-none", "places-copy"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "drawn-copy", "long-life", "long-life-speed", "website", "website-mirror", "pieces", "held-everywhere", "questions", "questions-many", "questions-copy", "questions-again", "places", "places-many", "places-none", "places-copy"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1441,7 +1442,7 @@ if (scenario === "record-60") {
 // 14 projects + 11 free sources + 1 held source in Larkspur Maps, waiting, taken in automatically,
 // a source that says no, a conflict on top of a page, nothing under an opened job + owner's own word,
 // and Orderbase tied to Corrigan & Vale Print for years-from.
-if (scenario === "drawn-timeline") {
+if (scenario === "drawn-timeline" || scenario === "drawn-copy") {
   const initDb = createTwin(twinDbPath(home), "own");
   setMeta(initDb, "owner_names", JSON.stringify(["Marlo Quill"]));
   initDb.close();
@@ -1695,7 +1696,16 @@ if (scenario === "drawn-timeline") {
     passage: "Hollowbrook confirmation: Lead builder started Jun 2020 and is still going.",
     place: "line 1",
   });
+  if (scenario === "drawn-copy") {
+    const copy = new DatabaseSync(twinDbPath(home));
+    setMeta(copy, "mode", "mirror");
+    copy.close();
+  }
 }
+
+// "long-life": as many jobs and projects as a real one has; "long-life-speed": more technologies, to measure.
+if (scenario === "long-life") makeLongLife(home, { jobs: 30, projects: 130, skills: 90 });
+if (scenario === "long-life-speed") makeLongLife(home, { jobs: 40, projects: 130, skills: 800 });
 
 // "drawn-few": one employer only (rt-80 "few" state).
 if (scenario === "drawn-few") {

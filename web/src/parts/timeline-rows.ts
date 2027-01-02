@@ -428,7 +428,7 @@ export function layoutRowBars<T extends TimelineSpanInput>(
   win: RowWindow,
   plotWidth: number,
   nowMs: number,
-  options: { labelFootprint?: (item: T, geom: { aPx: number; bPx: number; isPoint: boolean; isOpenEnd: boolean; isOngoing: boolean; isYearOnlySpan: boolean }) => { left: number; right: number } } = {},
+  options: { labelFootprint?: (item: T, geom: { aPx: number; bPx: number; isPoint: boolean; isOpenEnd: boolean; isOngoing: boolean; isYearOnlySpan: boolean; firmPx: number; hardPx: number }) => { left: number; right: number } } = {},
 ): RowBarLayout<T> {
   const spanMs = Math.max(1, win.end - win.start);
   const toPx = (ms: number) => ((Math.min(Math.max(ms, win.start), win.end) - win.start) / spanMs) * plotWidth;
@@ -558,6 +558,8 @@ export function layoutRowBars<T extends TimelineSpanInput>(
       isOpenEnd: c.isOpenEnd,
       isOngoing: c.isOngoing,
       isYearOnlySpan: c.isYearOnlySpan,
+      firmPx: c.firmPx,
+      hardPx: c.hardPx,
     });
     const footLeft = foot ? Math.min(c.left, foot.left) : c.left;
     const footRight = foot ? Math.max(c.right, foot.right) : c.right;
