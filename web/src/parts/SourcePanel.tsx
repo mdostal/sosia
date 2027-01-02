@@ -15,6 +15,7 @@ import { Mark } from "./Marks.tsx";
 import { docIdOf, PaperHoldPanel, PaperLiveRegions, PaperWordsBox, usePaperHoldForPanel, type HoldNow } from "./PaperHold.tsx";
 import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
 import { SEEN_LEVELS, seenFrom } from "./seen.ts";
+import { RecordingWhy } from "./RecordingHold.tsx";
 import { State } from "./State.tsx";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
@@ -513,16 +514,23 @@ function HeldRecording({ id, turn, date, reason, onSessionEnded }: { id: string;
   return (
     <div className="source-body">
       <p className="soft">A recording{date ? ` from ${day(date)}` : ""}</p>
+      <RecordingWhy held={reason} />
       <p>
-        <Mark tone="held" /> {heldSays(reason)}
+        <a className="mo-link" href={recordingHref(id, turn)}>
+          Decide on its own page
+        </a>
       </p>
-      {shown.state === "asked" && <State kind="held" onAction={show} />}
+      {shown.state === "asked" && (
+        <button type="button" className="btn mo-press" onClick={show}>
+          Show it to me
+        </button>
+      )}
       {shown.state === "loading" && <p role="status">Opening…</p>}
       {shown.state === "failed" && <p role="alert">Sosia could not show this recording.</p>}
       {shown.state === "shown" && (
         <>
           <p ref={note} tabIndex={-1} className="held-note">
-            Shown to you only. It is still held: it stays out of every answer.
+            Shown to you only. It is still held: its words stay out of every answer.
           </p>
           <h3>{shown.recording.title}</h3>
           <ol className="turns" aria-label="What was said">

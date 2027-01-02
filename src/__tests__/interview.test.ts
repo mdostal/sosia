@@ -8,12 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { listCareerFacets, listAllCareerEvidence, planChapters, rankGapProbes, saveCareerFacet, upsertCareerNode, type CareerDepthProfile } from "../graph/index.ts";
 import { probesAsked, chooseFollowUp } from "../interview/follow-up.ts";
-import { answerQuestion, catchUp, keepGoing, openGigradarInterview, pauseInterview, questionsView, resumeInterview, skipChapter, skipQuestion, snapshotOf, startInterview, takeBackAnswer, turnLink, wrapUp } from "../interview/session.ts";
+import { catchUp, keepGoing, openGigradarInterview, pauseInterview, questionsView, resumeInterview, snapshotOf, startInterview, takeBackAnswer, turnLink, wrapUp } from "../interview/session.ts";
 import { reindexRecording } from "../index-recordings.ts";
 import { holdRecording, releaseRecording } from "../record.ts";
 import { accept, fingerprint, refuse, suggest, takeBack, write } from "../record.ts";
 import { find, open } from "../twin.ts";
-import { all, NOW, OWNER, read, view, waiting, weaver, writings, type Thing } from "./interview-fixture.ts";
+import { all, answerShown, NOW, OWNER, read, skipChapterShown, skipShown, type Thing, view, waiting, weaver, writings } from "./interview-fixture.ts";
 
 // A whole interview is many small writes, each kept on disk before the next question.
 vi.setConfig({ testTimeout: 30_000 });
@@ -26,7 +26,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const at = { now: NOW };
 const start = (home: string, depth: CareerDepthProfile = "mid_career") => startInterview(home, { depth, now: NOW });
-const say = (home: string, text: string, more: { pasted?: boolean; moveOn?: boolean; about?: { name: string } } = {}) => answerQuestion(home, { text, ...more }, at);
+const say = (home: string, text: string, more: { pasted?: boolean; moveOn?: boolean; about?: { name: string } } = {}) => answerShown(home, { text, ...more }, at);
 const facet = (home: string, name: string, which: string): string | null =>
   read(home, (db) => {
     const node = (db.prepare("SELECT id FROM career_nodes WHERE name = ?").get(name) as { id: number }).id;
@@ -200,10 +200,10 @@ describe("skip, skip chapter, wrap up", () => {
     const before = said();
     const recording = start(home);
     const skipped = view(home, recording).question!;
-    skipQuestion(home, at);
+    skipShown(home, at);
     expect(view(home, recording).question!.text).not.toBe(skipped.text);
     const chapter = view(home, recording).question!.chapter;
-    skipChapter(home, at);
+    skipChapterShown(home, at);
     expect(view(home, recording).question!.chapter).not.toBe(chapter);
     expect(view(home, recording).chapters.find((one) => one.key === chapter)!.status).toBe("skipped");
     expect(wrapUp(home, at)).toEqual({ waiting: 0 });

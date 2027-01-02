@@ -13,7 +13,7 @@ import {
   type CareerEvidence,
 } from "./graph/index.ts";
 import { holdEvidence } from "./held.ts";
-import { factIdentities, SCOPED, suggestionIdentity, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
+import { factIdentities, freeKey, SCOPED, suggestionIdentity, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 /** One employer edge touched by a yes, kept in Undo.employerEdges. */
 export interface EmployerEdge {
@@ -216,13 +216,15 @@ function copyEvidenceTo(
 
 /**
  * Resolves the employer node for a scoped fact, checking `suggestionEmployerId` first
- * and then `factIdentities().employerKeys`. Returns the row (even if withdrawn) or undefined.
+ * and then `factIdentities().employerKeys`. Returns the row (even if withdrawn) or undefined. One that is `hidden`
+ * (known only from held sources) is not given back: the fact gets an employer of its own beside it.
  */
 export function resolveEmployerRow(
   db: DatabaseSync,
   employerName: string,
   factAttributes: Record<string, unknown> | null,
   employerKeys: ReadonlyMap<string, string>,
+  hidden: (id: number) => boolean = () => false,
 ): { id: number; name: string; confirmation_state: string; invalidated_at: string | null } | undefined {
   const wantedKey = careerNodeKey("employer", employerName);
   const attrEmployer = typeof factAttributes?.suggestionEmployer === "string" ? factAttributes.suggestionEmployer.trim() : null;
@@ -231,7 +233,7 @@ export function resolveEmployerRow(
     const byId = db
       .prepare("SELECT id, name, confirmation_state, invalidated_at FROM career_nodes WHERE id = ? AND kind = 'employer'")
       .get(factAttributes.suggestionEmployerId) as { id: number; name: string; confirmation_state: string; invalidated_at: string | null } | undefined;
-    if (byId) return byId;
+    if (byId && !hidden(byId.id)) return byId;
   }
   const mapped = employerKeys.get(wantedKey);
   if (mapped?.startsWith("node:")) {
@@ -269,17 +271,17 @@ export function writeEmployerEdge(
   const relation: CareerEdgeRelation = factRow.kind === "role" ? "role_at" : "part_of";
   const identities = opts?.facts ?? factIdentities(db);
   const attr = parseJson(factRow.attributes);
-  let employerRow = resolveEmployerRow(db, trimmedName, attr, identities.employerKeys);
+  let employerRow = resolveEmployerRow(db, trimmedName, attr, identities.employerKeys, identities.hidden);
   if (employerRow?.invalidated_at) return null;
 
-  // Never add a second live employer edge to another employer.
-  const liveEmployerEdges = db
+  // Never add a second live employer edge to another employer. An edge to a held one is not seen, so it does not count.
+  const liveEmployerEdges = (db
     .prepare(
       `SELECT e.id, e.to_id FROM career_edges e
        JOIN career_nodes n ON n.id = e.to_id
        WHERE e.from_id = ? AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL`,
     )
-    .all(fact) as Array<{ id: number; to_id: number }>;
+    .all(fact) as Array<{ id: number; to_id: number }>).filter((edge) => !identities.hidden(Number(edge.to_id)));
   if (employerRow) {
     if (liveEmployerEdges.some((e) => Number(e.to_id) !== Number(employerRow!.id))) return null;
   } else if (liveEmployerEdges.length > 0) {
@@ -292,6 +294,7 @@ export function writeEmployerEdge(
       {
         kind: "employer",
         name: trimmedName,
+        identityKey: freeKey({ do: "fact", kind: "employer", name: trimmedName }, db),
         confirmationState: "proposed",
         ...(by === "auto" ? { attributes: { autoMadeEmployer: true } } : {}),
       },

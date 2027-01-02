@@ -7,9 +7,11 @@
 // says beside its query why it does not.
 import type { DatabaseSync } from "node:sqlite";
 
-import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
+import { CHECKED_SOURCES } from "./recordings.ts";
+
+import { evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
 import { backsDirectly, type CareerEvidenceStance } from "./graph/schema.ts";
-import { type Holds, sourceHolds } from "./recording-hold.ts";
+import { type Holds, holdsOnRecord, sourceHolds } from "./recording-hold.ts";
 
 export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 export interface Stated {
@@ -33,7 +35,7 @@ export const fromGigradar = (db: DatabaseSync): boolean =>
   (db.prepare("SELECT value FROM twin_meta WHERE key = 'mode'").get() as { value: string } | undefined)?.value === "mirror";
 
 interface NodeRow { id: number; node: number; confirmation: string; gone: string | null }
-interface EdgeRow { id: number; a: number; b: number; confirmation: string; gone: string | null; live: number }
+interface EdgeRow { id: number; a: number; b: number; confirmation: string; gone: string | null; has_a: number; has_b: number; live: number }
 interface Rest { id: number; source: string; stance: CareerEvidenceStance | null }
 interface EdgeRest extends Rest { kind: string }
 interface Yes { auto: boolean; nodeId: number; sources: string[] }
@@ -61,6 +63,7 @@ const oneOrAll = <K, V>(one: (key: K) => V | undefined, all: () => Map<K, V>): (
 
 const EDGE_SQL =
   "SELECT e.id, e.from_id AS a, e.to_id AS b, e.confirmation_state AS confirmation, e.invalidated_at AS gone, " +
+  "f.id IS NOT NULL AS has_a, t.id IS NOT NULL AS has_b, " +
   "f.id IS NOT NULL AND t.id IS NOT NULL AND f.invalidated_at IS NULL AND t.invalidated_at IS NULL AS live " +
   "FROM career_edges e LEFT JOIN career_nodes f ON f.id = e.from_id LEFT JOIN career_nodes t ON t.id = e.to_id";
 
@@ -140,6 +143,9 @@ interface SharedContext {
   mirror: boolean;
   aside: () => Set<number>;
   isHeld: (item: Rest) => boolean;
+  /** Only what a hold on record keeps back: gone is not held. */
+  onRecord: (item: Rest) => boolean;
+  sourceOnRecord: (source: string) => boolean;
   yeses: () => { edges: Map<number, Yes[]>; autoFacts: Set<number> };
   autoTargets: () => Set<string>;
 }
@@ -155,7 +161,8 @@ function sharedContext(db: DatabaseSync, holds?: Holds): SharedContext {
       ? new Set((db.prepare("SELECT target FROM auto_accepts WHERE state = 'active'").all() as Array<{ target: string }>).map((row) => row.target))
       : new Set<string>(),
   );
-  return { source, mirror, aside, isHeld, yeses, autoTargets };
+  const recorded = once(() => holdsOnRecord(db, source));
+  return { source, mirror, aside, isHeld, onRecord: (item) => heldOnRecord(evHolds, item), sourceOnRecord: (one) => recorded()(one) !== null, yeses, autoTargets };
 }
 
 const STATED_HELD: Stated = Object.freeze({ state: "held", takenIn: false });
@@ -235,6 +242,58 @@ function computeState(
   return takenIn ? STATED_TAKEN_IN : STATED_WAITS;
 }
 
+/**
+ * Whether a piece is known only from what is held, so that nobody is shown it: every piece it rests on is held by a
+ * hold on record or was set aside, at least one is held, and the owner said no yes to it. Narrower than the state
+ * "held", which also says that words cannot be looked up: a source that is not here, or a recording without words,
+ * hides no fact, and neither does evidence the owner set aside.
+ */
+function computeHidden(ctx: SharedContext, kind: "edge" | "fact", id: number, nodeId: number, confirmation: string, rests: readonly Rest[]): boolean {
+  const made = kind === "edge" ? ctx.yeses().edges.get(id)?.filter((yes) => yes.nodeId === nodeId) : undefined;
+  const onlyAuto = made !== undefined && made.length > 0 && made.every((yes) => yes.auto);
+  if (made?.some((yes) => !yes.auto) || (!onlyAuto && confirmation === "owner_confirmed")) return false;
+  if (!rests.length) return onlyAuto && made!.every((yes) => yes.sources.length > 0 && yes.sources.every(ctx.sourceOnRecord));
+  const aside = ctx.aside();
+  let held = false;
+  for (const item of rests) {
+    if (ctx.onRecord(item)) held = true;
+    else if (!aside.has(Number(item.id))) return false;
+  }
+  return held;
+}
+
+/** Whether any paper or recording could be held by a hold on record: a paper that is not free, a recording stored as held, or one from another program, which is asked on reading. */
+const anyHold = (db: DatabaseSync): boolean =>
+  ["paper_holds WHERE state <> 'free'", "held_recordings", `episodes WHERE source NOT IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`].some((from) => hasTable(db, from.split(" ")[0]!) && !!db.prepare(`SELECT 1 FROM ${from} LIMIT 1`).get());
+
+/** The facts with at least one piece, of their own or of a version, that a hold on record keeps back: only these can be hidden. */
+function heldTargets(db: DatabaseSync, ctx: SharedContext): Set<number> {
+  // One question for each paper and recording, not for each line of it.
+  const asked = new Map<string, boolean>(), onRecord = (source: string): boolean => {
+    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1, whole = cut < 0 ? source : source.slice(0, cut);
+    if (!asked.has(whole)) asked.set(whole, ctx.sourceOnRecord(whole));
+    return asked.get(whole)!;
+  };
+  const sources = !anyHold(db) ? [] : (db.prepare("SELECT DISTINCT source FROM career_evidence").all() as Array<{ source: string }>).map((row) => row.source).filter(onRecord);
+  const targets = new Set(sources.length ? (db.prepare("SELECT DISTINCT target FROM career_evidence WHERE source IN (SELECT value FROM json_each(?))").all(JSON.stringify(sources)) as Array<{ target: string }>).map((row) => row.target) : []);
+  // What is held for what it quotes, or is a copy of, is not told by its source.
+  const apart = ["SELECT evidence_id AS id FROM held_evidence", "SELECT copy_id AS id FROM piece_copy"].filter((sql) => hasTable(db, sql.split(" ").at(-1)!));
+  if (apart.length) for (const item of db.prepare(`SELECT id, target, source, stance FROM career_evidence WHERE id IN (${apart.join(" UNION ")})`).all() as unknown as Array<Rest & { target: string }>) if (!targets.has(item.target) && ctx.onRecord(item)) targets.add(item.target);
+  const found = new Set<number>(), skill = db.prepare("SELECT skill_id FROM career_skill_versions WHERE id = ?");
+  for (const target of targets) {
+    const id = Number(target.slice(target.indexOf(":") + 1));
+    if (target.startsWith("node:")) found.add(id);
+    else if (target.startsWith("version:")) { const row = skill.get(id) as { skill_id: number } | undefined; if (row) found.add(Number(row.skill_id)); }
+  }
+  return found;
+}
+
+/** The narrower question beside each `statesFor` function, from the same rows. */
+const hiddenOf = new WeakMap<(piece: Piece) => Stated, (piece: Piece) => boolean>();
+/** Whether only held sources give this piece, so that it is shown nowhere (`computeHidden`). */
+export const pieceHidden = (states: (piece: Piece) => Stated, piece: Piece): boolean => hiddenOf.get(states)?.(piece) ?? states(piece).state === "held";
+export const factHidden = (states: (piece: Piece) => Stated, nodeId: number): boolean => pieceHidden(states, { nodeId });
+
 /** Shared edge-row reader attached to each `statesFor` function so `edgesShown` reuses its loaded edges. */
 const edgeRowsOf = new WeakMap<(piece: Piece) => Stated, (id: number) => EdgeRow | undefined>();
 
@@ -268,23 +327,37 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     () => new Map((edgeAll.all() as unknown as EdgeRow[]).map((row) => [Number(row.id), row])),
   );
   const factOne = db.prepare("SELECT id, id AS node, confirmation_state AS confirmation, invalidated_at AS gone FROM career_nodes WHERE id = ?");
-  const factAll = db.prepare("SELECT id, id AS node, confirmation_state AS confirmation, invalidated_at AS gone FROM career_nodes");
+  const factAll = db.prepare("SELECT id, confirmation_state, invalidated_at FROM career_nodes");
+  factAll.setReturnArrays(true);
   const factRow = oneOrAll(
     (id: number) => factOne.get(id) as unknown as NodeRow | undefined,
-    () => new Map((factAll.all() as unknown as NodeRow[]).map((row) => [Number(row.id), row])),
+    () => {
+      const map = new Map<number, NodeRow>();
+      const rows = factAll.all() as unknown as Array<[number, string, string | null]>;
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i]!;
+        const id = Number(r[0]);
+        map.set(id, { id, node: id, confirmation: r[1], gone: r[2] });
+      }
+      return map;
+    },
   );
 
   const evidenceOne = db.prepare("SELECT id, source, stance FROM career_evidence WHERE target = ?");
   const evidenceRange = (low: string, high: string) => {
     const all = db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target >= ? AND target < ?");
+    all.setReturnArrays(true);
     return oneOrAll(
       (target: string) => evidenceOne.all(target) as unknown as Rest[],
       () => {
         const grouped = new Map<string, Rest[]>();
-        for (const row of all.iterate(low, high) as Iterable<Rest & { target: string }>) {
-          const list = grouped.get(row.target);
-          if (list) list.push(row);
-          else grouped.set(row.target, [row]);
+        const rows = all.all(low, high) as unknown as Array<[number, string, string, CareerEvidenceStance | null]>;
+        for (let i = 0; i < rows.length; i += 1) {
+          const r = rows[i]!;
+          const item: Rest = { id: Number(r[0]), source: r[2], stance: r[3] };
+          const list = grouped.get(r[1]);
+          if (list) list.push(item);
+          else grouped.set(r[1], [item]);
         }
         return grouped;
       },
@@ -310,19 +383,24 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     },
   );
 
+  const emptyRests: readonly Rest[] = [];
   const known = new Map<string, Stated>();
+  const factRests = (id: number): readonly Rest[] => {
+    const versions = versionsOf(id), own = nodeEvidence(`node:${id}`);
+    return !versions || versions.length === 0
+      ? (own ?? emptyRests)
+      : [...(own ?? emptyRests), ...versions.flatMap((v) => versionEvidence(`version:${v}`) ?? emptyRests)];
+  };
   const read = (kind: "edge" | "fact", id: number): Stated => {
     if (kind === "edge") {
       const row = edgeRow(id);
       if (!row) throw new Error(`No career edge with id ${id}`);
-      const rests = edgeEvidence(`edge:${id}`) ?? [];
+      const rests = edgeEvidence(`edge:${id}`) ?? emptyRests;
       return computeState(ctx, "edge", id, Number(row.a), row.confirmation, row.gone, rests, !ctx.mirror && broughtEdge(`sosia:edge/${id}`));
     }
     const row = factRow(id);
     if (!row) throw new Error(`No career fact with id ${id}`);
-    const versions = versionsOf(id) ?? [];
-    const rests = [...(nodeEvidence(`node:${id}`) ?? []), ...versions.flatMap((v) => versionEvidence(`version:${v}`) ?? [])];
-    return computeState(ctx, "fact", id, Number(row.node), row.confirmation, row.gone, rests, !ctx.mirror && broughtFact(`sosia:fact/${id}`));
+    return computeState(ctx, "fact", id, Number(row.node), row.confirmation, row.gone, factRests(id), !ctx.mirror && broughtFact(`sosia:fact/${id}`));
   };
   const states = (piece: Piece): Stated => {
     const [kind, id] = "edgeId" in piece ? (["edge", piece.edgeId] as const) : (["fact", piece.nodeId] as const);
@@ -331,6 +409,20 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     return stated;
   };
   edgeRowsOf.set(states, edgeRow);
+  const unseen = new Map<string, boolean>(), touched = once(() => heldTargets(db, ctx));
+  let asked = 0;
+  hiddenOf.set(states, (piece) => {
+    // Nearly every fact has nothing held on it at all: whoever asks about many is not made to read all evidence for that.
+    if ("nodeId" in piece && (asked += 1) > FEW && !touched().has(piece.nodeId)) return false;
+    const [kind, id] = "edgeId" in piece ? (["edge", piece.edgeId] as const) : (["fact", piece.nodeId] as const), key = `${kind}/${id}`;
+    const known = unseen.get(key);
+    if (known !== undefined) return known;
+    const row = kind === "edge" ? edgeRow(id) : factRow(id);
+    if (!row) throw new Error(`No career ${kind} with id ${id}`);
+    const hidden = computeHidden(ctx, kind, id, kind === "edge" ? Number((row as EdgeRow).a) : id, row.confirmation, kind === "edge" ? (edgeEvidence(`edge:${id}`) ?? emptyRests) : factRests(id));
+    unseen.set(key, hidden);
+    return hidden;
+  });
   return states;
 }
 
@@ -490,6 +582,7 @@ export function edgesShown(db: DatabaseSync, reader: Reader, sees?: Sees, states
     const row = closed ? undefined : ends(edgeId);
     if (!row || (reader !== "owner" && !row.live)) return false;
     if (sees && !(sees(`sosia:fact/${row.a}`) && sees(`sosia:fact/${row.b}`))) return false;
+    if ((row.has_a && factHidden(states, Number(row.a))) || (row.has_b && factHidden(states, Number(row.b)))) return false;
     const stated = states({ edgeId });
     return counted(stated) || (reader === "owner" && stated.state === "waits");
   };

@@ -312,6 +312,13 @@ describe("the record", () => {
     expect(screen.getByText(/“Not on file” does not mean no/)).toBeTruthy();
   });
 
+  it("shows a level their yes did not name as not confirmed", async () => {
+    fakeServer({ ...opens(), "/api/facts": page([fact(4, "Ash Glazing", { confirmed: true, levelNotConfirmed: "expert", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) })]) });
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Skills" });
+    expect(within(table).getByText("Expert, not confirmed")).toBeTruthy();
+  });
+
   it("opens a skill's source, and gives focus back to the row on close", async () => {
     fakeServer(opens());
     render(<Record open={null} onSessionEnded={() => {}} />);

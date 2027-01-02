@@ -185,7 +185,7 @@ describe("a held recording", () => {
     try {
       const rows = listRecordings(db).items;
       const errand = rows.find((row) => row.held === "may be private")!;
-      expect(errand).toEqual({ link: expect.stringMatching(/^sosia:recording\/\d+$/), source: "circleback", date: "2025-11-20T08:15:00Z", held: "may be private" });
+      expect(errand).toEqual({ link: expect.stringMatching(/^sosia:recording\/\d+$/), source: "circleback", date: "2025-11-20T08:15:00Z", held: "may be private", hiddenFacts: 0 });
       expect(JSON.stringify(rows.filter((row) => row.held))).not.toMatch(/errand|prescription|panel|Steel/i);
       const planning = rows.find((row) => row.held === null && row.title === "Frame shop planning")!;
       expect(planning).toMatchObject({ held: null, url: "https://recordings.example/demo-planning", turns: 4, ownTurns: 2 });
@@ -199,7 +199,7 @@ describe("a held recording", () => {
     try {
       const errand = listRecordings(db, { held: true }).items[0]!;
       const closed = readRecording(db, errand.link)!;
-      expect(closed).toEqual({ link: errand.link, source: "circleback", date: errand.date, held: "may be private", turns: null });
+      expect(closed).toEqual({ link: errand.link, source: "circleback", date: errand.date, held: "may be private", turns: null, hiddenFacts: 0, canChange: true, released: false, heldByOwner: false, searched: true });
       expect(JSON.stringify(closed)).not.toMatch(/prescription/);
       const shown = readRecording(db, errand.link, { show: true })!;
       expect(shown).toMatchObject({ link: errand.link, title: "Morning errand", held: "may be private" });

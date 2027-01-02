@@ -17,6 +17,7 @@ import {
   type FactRow,
   type Level,
   type Page,
+  type SameName,
   type Status,
   type WaitingRow,
 } from "../api.ts";
@@ -29,12 +30,15 @@ import { Judge } from "../parts/Judge.tsx";
 import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
+import { SameNames } from "../parts/SameName.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; demo: boolean; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
+type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; demo: boolean; facts: Page<FactRow>; suggestions: WaitingPage };
+/** `same` comes with the first page, when two facts of one name are to be asked about. */
+type WaitingPage = Page<WaitingRow> & { same?: SameName[] };
 interface CardSlot {
   id: string;
   card: CareerCard;
@@ -136,6 +140,8 @@ function said(row: WaitingRow, done: Decided | undefined, rest: string): string 
 function saidFact(fact: FactRow, what: "yes" | "no", rest: string): string {
   return what === "yes" ? `Yes, ${fact.name}. It is on your record now. ${rest}.` : `No, ${fact.name}. It is off your record and will not come back. ${rest}.`;
 }
+
+const pairKey = (pair: SameName): string => `${pair.own.id}-${pair.other.id}`;
 
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
 export const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
@@ -291,7 +297,7 @@ export function Waiting({
 
       const [facts, suggestions, initialCards, linked, autoRes] = await Promise.all([
         get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT }),
-        get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT }),
+        get<WaitingPage>("/api/waiting", { limit: LIMIT }),
         fetchInitialCards(),
         fetchSingleCard(),
         fetchAutoLog(),
@@ -506,7 +512,7 @@ export function Waiting({
       ]);
       setLoaded(old => old.state !== "ready" ? old : { ...old,
         facts: facts ? { items: [...old.facts.items, ...facts.items], next: facts.next } : old.facts,
-        suggestions: suggestions ? { items: [...old.suggestions.items, ...suggestions.items], next: suggestions.next } : old.suggestions,
+        suggestions: suggestions ? { ...old.suggestions, items: [...old.suggestions.items, ...suggestions.items], next: suggestions.next } : old.suggestions,
       });
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
@@ -537,7 +543,13 @@ export function Waiting({
     opener.current?.focus();
   }, []);
 
-  const rows = loaded.state === "ready" ? loaded.suggestions.items : [];
+  // While "Are these one?" is open, its name does not stand below it as a card as well. An answer of two gives the cards
+  // back; after one there is only the one fact, and what else waits about that name waits again.
+  const [paired, setPaired] = useState<Record<string, "one" | "two">>({});
+  const same = loaded.state === "ready" ? (loaded.suggestions.same ?? []) : [];
+  const openPairs = same.filter((pair) => !paired[pairKey(pair)]), notTwo = same.filter((pair) => paired[pairKey(pair)] !== "two");
+  const inPair = (kind: string | undefined, name: string | undefined) => openPairs.some((pair) => pair.kind === kind && name !== undefined && [pair.own.name, pair.other.name].some((one) => one.toLowerCase() === name.toLowerCase()));
+  const rows = loaded.state === "ready" ? loaded.suggestions.items.filter((row) => !(row.change && "name" in row.change && inPair(row.change.kind, row.change.name))) : [];
   const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
   /** The other waiting suggestions on the far side of a dispute: they get a no with this one's yes. */
   const othersOf = (row: WaitingRow, now = decided): number[] => row.against.flatMap((side) => (side.suggestion !== null && !now[side.suggestion] ? [side.suggestion] : []));
@@ -607,7 +619,7 @@ export function Waiting({
   const rowsView = view === "rows";
 
 
-  const facts = loaded.state === "ready" ? loaded.facts.items : [];
+  const facts = loaded.state === "ready" ? loaded.facts.items.filter((fact) => !notTwo.some((pair) => fact.link === pair.other.link || fact.link === pair.own.link)) : [];
   /** The owner's yes or no to one fact that waits; the keyboard goes on to the next one. */
   async function decideFact(fact: FactRow, what: "yes" | "no") {
     setFactWorking(fact.link);
@@ -638,7 +650,7 @@ export function Waiting({
   const hasJobCardsSection = careerCards.length > 0 || answeredMeanwhile || Boolean(careerError);
   const hasLegacyWaiting =
     loaded.state === "ready" && (rows.length > 0 || facts.length > 0 || Boolean(loaded.facts.next) || Boolean(loaded.suggestions.next));
-  const nothingToAsk = loaded.state === "ready" && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
+  const nothingToAsk = loaded.state === "ready" && !same.length && careerCards.length === 0 && left === 0 && !loaded.facts.next && !loaded.suggestions.next;
   const twinScope = loaded.state === "ready" ? (loaded.twin.twinId ?? (loaded.demo ? "demo" : loaded.twin.mode)) : "own";
   const cardStoragePrefix = `sosia-card-ticks:${twinScope}:`;
   const forYouCount = left > 0 ? left : careerCards.reduce((sum, slot) => sum + slot.card.lines.length, 0);
@@ -646,7 +658,7 @@ export function Waiting({
   return (
     <>
       <h1 ref={top} tabIndex={-1}>
-        {loaded.state === "ready" && activeTab === "auto" ? "Waiting" : title(loaded, left, careerCards.length)}
+        {loaded.state === "ready" && activeTab === "auto" ? "Waiting" : title(loaded, left, careerCards.length + same.length)}
       </h1>
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "none" && <State kind="no_twin" />}
@@ -787,6 +799,7 @@ export function Waiting({
               )}
             </section>
           )}
+          {same.length > 0 && <SameNames pairs={same} mirror={mirror} onAnswer={(pair, answer) => setPaired(({ [pairKey(pair)]: _was, ...rest }) => (answer ? { ...rest, [pairKey(pair)]: answer } : rest))} onSessionEnded={onSessionEnded} />}
           {nothingToAsk && (
             <p className="soft wait-none">
               {CARD_WORDS.nothingAsks}
@@ -1005,7 +1018,7 @@ function Words({ row, of, onOpen }: { row: WaitingRow; of: string; onOpen: Opene
     <div className="ask-words">
       {row.sources?.length ? row.sources.map((source, index) => (
         <div key={`${source.source}:${index}`}>
-          {source.held ? <p className="soft">Source held: {source.held}</p> : <>
+          {source.held ? <p className="soft">{heldSays(source.held)}</p> : <>
             {source.change?.do === "fact" && <p>{source.change.name}: {source.change.from ?? "unknown"} to {source.change.to ?? "unknown"}{source.change.summary ? ` · ${source.change.summary}` : ""}</p>}
             {source.passage && <blockquote>“{source.passage}”{source.place && <small className="soft"> {source.place}</small>}</blockquote>}
             <Source from={source.source} name={source.sourceName} of={of} onOpen={onOpen} />

@@ -284,7 +284,7 @@ describe("wrong", () => {
     const card = read((db) => careerCards(db).cards.flatMap((one) => one.lines).find((one) => one.name === "Print orders")!);
     const [question] = read((db) => conflictsOf(db, card));
     expect(question!.kind).toBe("dates");
-    const choice = question!.choices.find((one) => one.choice.startsWith("s"))!.choice;
+    const choice = question!.choices.find((one) => one.choice.startsWith("y.") && one.label.includes("2018"))!.choice;
     const answered = answerQuestion(home, { print: question!.print, question: question!.question, choice }, tick());
     expect(named("Print orders")).toMatchObject({ valid_from: "2018", state: "proposed" });
     const line = lineOf("Print orders");

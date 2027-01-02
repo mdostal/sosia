@@ -6,12 +6,14 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { type ChoiceSaid, keptSays } from "./date-choice.ts";
 import { withoutWords } from "./facet-words.ts";
 import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { prunePageList } from "./material/page-list-store.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
+import { settleFills } from "./join-held.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 import { factIdentities, gluedRoleIdentity, namedKey, saysTheSame } from "./suggestion-identity.ts";
@@ -391,7 +393,16 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
   const goneNodes = new Set(p.nodesGone.map((node) => node.id));
   const weakerNodes = new Set(p.weaker.map((node) => node.id));
   const gone = new Set([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`), ...p.suggestions.map((id) => `s${id}`)]);
-  const going = new Set(p.suggestions), rewritten = new Set(p.retainedSuggestions.map((row) => row.id));
+  const going = new Set(p.suggestions), rewritten = new Map(p.retainedSuggestions.map((row) => [row.id, row.sources]));
+  /** Who still gives the dates they picked: the answer goes with the last one. */
+  const stillSaid = (answer: string, said: ChoiceSaid): ChoiceSaid => ({ s: said.s.filter((id) => !going.has(id) && (!rewritten.has(id) || keptSays(answer, rewritten.get(id)!))), n: said.n.filter((id) => !goneNodes.has(id)) });
+  const saidIn = (raw: string | null): ChoiceSaid | undefined => (raw?.includes('"said"') ? (JSON.parse(raw) as { said?: ChoiceSaid }).said : undefined);
+  const choiceGone = (answer: string | null, undo: string | null): boolean => {
+    const said = saidIn(undo);
+    if (!said) return gone.has(answer ?? "");
+    const left = stillSaid(answer!, said);
+    return !left.s.length && !left.n.length;
+  };
   const undoTouched = (raw: string | null): boolean => {
     if (!raw) return false;
     try {
@@ -420,11 +431,20 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
     }
     return false;
   };
+  // "Are these one?" (same-name.ts) is about two facts: with either one gone there is nothing left to take back.
+  const pairGone = (raw: string | null): boolean => raw !== null && raw.includes('"pair"') && (JSON.parse(raw) as { pair?: number[] }).pair?.some((id) => goneNodes.has(id)) === true;
+  // Which end of the dates was asked about, a print of the date and who gives it: no words, and what the answer covers (join-held.ts).
+  const pickOnly = (answer: string | null, raw: string | null): string | null => {
+    const said = saidIn(raw);
+    if (!said) return null;
+    const { ends, picked } = JSON.parse(raw!) as { ends: string[]; picked: Record<string, string> };
+    return JSON.stringify({ kind: "dates", ends, picked, said: stillSaid(answer!, said) });
+  };
   for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
-    if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
+    if (gone.has(row.about ?? "") || choiceGone(row.answer, row.undo) || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
-    else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = NULL WHERE question = ?").run(JSON.stringify(left), row.question);
+    else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = ? WHERE question = ?").run(JSON.stringify(left), pickOnly(row.answer, row.undo), row.question);
   }
 }
 
@@ -646,6 +666,12 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
   }
 }
 
+/** What a kept fact got from one joined into it (join-fill.ts) is that one's: when all of that one is forgotten, it goes too, unless another says the same. */
+function forgetFills(db: DatabaseSync, p: Plan): void {
+  const going = new Set(p.suggestions), left = new Map(p.retainedSuggestions.map((row) => [row.id, row.sources])), kept = new Map(p.retainedSuggestions.map((row) => [row.id, JSON.stringify((JSON.parse(row.sources) as Array<{ change: Change }>)[0]!.change)]));
+  settleFills(db, { nodes: new Set(p.nodesGone.map((node) => node.id)), versions: new Set(p.versionsGone), says: (id, what) => (going.has(id) ? null : kept.get(id) ?? what), gives: (id, choice) => !going.has(id) && (!left.has(id) || keptSays(choice, left.get(id)!)) });
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -654,6 +680,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  forgetFills(db, p);
   forgetUndone(db, p);
   forgetInLog(db, p);
   forgetAnswers(db, p);
@@ -785,6 +812,8 @@ export function apply(db: DatabaseSync, p: Plan): void {
     for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);
   }
   forgetJoins(db, p);
+  // A fact that lost its only free source is held now, and so is what a join took from it.
+  settleFills(db);
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);

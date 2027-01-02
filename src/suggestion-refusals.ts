@@ -123,11 +123,16 @@ function refusalCovers(no: Refusal, change: Change, index: ReturnType<typeof ref
     }
     return no.source === source && JSON.stringify(kept) === JSON.stringify(change);
 }
+/** The facts a no could have been said of: what the owner sees, and else the held ones, so a no they gave before the source was held still counts. */
+function answerable(change: Change, facts: FactIdentities): ReturnType<typeof factMatches> {
+    const seen = factMatches(change, facts, { withdrawn: true });
+    return seen.maybe.length ? seen : factMatches(change, facts, { withdrawn: true, held: true });
+}
 function refusedIn(change: Change, index: ReturnType<typeof refusalIndex>, source?: string): boolean {
     if (index.found.some(no => no.line && lineCovers(no, no.line, change, index.facts)))
         return true;
     // Every fact it could be about has to be covered: one that is still open keeps the question open.
-    const nodes = factMatches(change, index.facts, { withdrawn: true }).sure;
+    const nodes = answerable(change, index.facts).sure;
     return nodes.length ? nodes.every(node => index.found.some(no => refusalCovers(no, change, index, source, node))) : index.found.some(no => refusalCovers(no, change, index, source));
 }
 export function refusedAcross(db: DatabaseSync, change: Change, index = refusalIndex(db), source?: string): boolean {
@@ -155,7 +160,7 @@ function refusedEnd(end: TieEnd, index: ReturnType<typeof refusalIndex>): boolea
                 return true;
         }
     }
-    const { sure, maybe } = factMatches(fact, index.facts, { withdrawn: true });
+    const { sure, maybe } = answerable(fact, index.facts);
     if (!sure.length && maybe.length && maybe.every(node => index.found.some(no => refusalCovers(no, fact, index, undefined, node))))
         return true;
     return false;

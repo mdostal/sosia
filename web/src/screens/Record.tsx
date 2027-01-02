@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page, type RecordingRow, type Status } from "../api.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
+import { notShown } from "../parts/RecordingHold.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
@@ -192,6 +193,7 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
               <View
                 key={`${view}-${revision}`}
                 view={view}
+                hidden={(twin.state === "ready" && twin.twin.hiddenFacts) || 0}
                 sorted={sorted}
                 notYet={notYet}
                 onSort={(next) => show({ ...shown, sort: next })}
@@ -290,7 +292,7 @@ function usePages<T>(route: string, params: Record<string, string | number | und
 type Sorted = { key: SortKey; up: boolean } | null;
 type Tools = { sorted: Sorted; notYet: boolean; onSort: (sort: string | null) => void; onNotYet: (on: boolean) => void };
 
-function View({ view, onOpen, failed, ...tools }: { view: ViewId; onOpen: OnOpen; failed: Failed } & Tools) {
+function View({ view, hidden, onOpen, failed, ...tools }: { view: ViewId; /** Facts that show nowhere because of what is held. */ hidden: number; onOpen: OnOpen; failed: Failed } & Tools) {
   if (view === "skills") return <Skills onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "roles") return <Facts kind="role" label="Roles" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "employers") return <Facts kind="employer" label="Employers" onOpen={onOpen} failed={failed} {...tools} />;
@@ -303,6 +305,14 @@ function View({ view, onOpen, failed, ...tools }: { view: ViewId; onOpen: OnOpen
   if (view === "recordings") return <Recordings held={undefined} failed={failed} />;
   return (
     <>
+      {hidden > 0 && (
+        <p>
+          <strong>
+            {hidden.toLocaleString("en")} {hidden === 1 ? "fact is" : "facts are"} not shown because of what is held.
+          </strong>{" "}
+          They show again once it is let go. Held papers are listed in <a href="#/add">Add</a>.
+        </p>
+      )}
       <Recordings held failed={failed} />
       <Evidence held onOpen={onOpen} failed={failed} />
     </>
@@ -447,7 +457,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
                     {arranged(items).map((fact) => (
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
-                        <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
+                        <td data-label="Level">{fact.level ? upper(fact.level) : fact.levelNotConfirmed ? `${upper(fact.levelNotConfirmed)}, not confirmed` : "Not set"}</td>
                         <ProofCell fact={fact} />
                         <td data-label="Last used">{lastUsed(fact)}</td>
                         <td data-label="Your yes">{yesOf(fact)}</td>
@@ -578,7 +588,7 @@ function Recordings({ held, failed }: { held: boolean | undefined; failed: Faile
                         <>
                           <span className="fact-name">A held recording</span>
                           <span className="soft">
-                            {day(row.date)} · {heldSays(row.held)}
+                            {[day(row.date), heldSays(row.held), notShown(row.hiddenFacts)].filter(Boolean).join(" · ")}
                           </span>
                         </>
                       )}

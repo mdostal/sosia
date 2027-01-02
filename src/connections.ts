@@ -13,8 +13,8 @@ import { sourceKeyOf } from "./distinct-sources.ts";
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHolds, originOf, reasonShown } from "./held.ts";
-import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown, statesFor, type PieceState } from "./state.ts";
+import { sourceHolds, type Holds } from "./recording-hold.ts";
+import { edgesShown, factHidden, statesFor, type PieceState } from "./state.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
@@ -147,9 +147,10 @@ class NameMatcher {
 }
 
 /** Every mention of every current theme, from what may be shown. */
-function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number> } {
+function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number>; holds: Holds; states: ReturnType<typeof statesFor> } {
+  const holds = sourceHolds(db), states = statesFor(db, holds), evidenceHeld = evidenceHolds(db, holds);
   const nodes = new Map<number, CareerNode>();
-  for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind]) nodes.set(node.id, node);
+  for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind] && !factHidden(states, node.id)) nodes.set(node.id, node);
   const matcher = new NameMatcher(nodes.values());
   const mentions: Mention[] = [];
   /** How many mentions each (theme, source) holds. */
@@ -168,7 +169,6 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     for (const row of db.prepare("SELECT id, occurred_at FROM episodes").iterate() as Iterable<{ id: number; occurred_at: string | null }>) dates.set(row.id, dateOf(row.occurred_at));
   }
 
-  const holds = sourceHolds(db), evidenceHeld = evidenceHolds(db, holds);
   // The owner's own turns, in recordings that are not held. Other people's words are not the owner's.
   if (hasTable(db, "passages")) {
     const turns = db.prepare(
@@ -217,9 +217,9 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     const until = endOfPeriod(opts.until);
     if (Number.isNaN(until)) throw new Error(`Not a date: ${opts.until}`);
     const kept = mentions.filter((m) => m.date !== null && startOf(m.date) <= until);
-    return { nodes, mentions: kept, counts: recount(kept, counts) };
+    return { nodes, mentions: kept, counts: recount(kept, counts), holds, states };
   }
-  return { nodes, mentions, counts };
+  return { nodes, mentions, counts, holds, states };
 }
 
 /** Counts again, for the mentions an `until` kept. */
@@ -284,9 +284,9 @@ const KINDS_ORDER: ThemeKind[] = ["skill", "role", "subject", "project"];
 
 /** Every current skill, role, subject and project, with its moments. Most often first. */
 export function themes(db: DatabaseSync, opts: Options = {}): Theme[] {
-  const { nodes, mentions, counts } = gather(db, opts);
+  const { nodes, mentions, counts, holds } = gather(db, opts);
   const moments = momentsOf(mentions, counts);
-  const stood = standings(db, nodes.values());
+  const stood = standings(db, nodes.values(), holds);
   const list = [...nodes.values()].map((node): Theme => {
     const own = moments.get(node.id) ?? [];
     const { years, undated } = byYear(own);
@@ -334,7 +334,7 @@ const DOCUMENT_RANK = 100;
  */
 export function connections(db: DatabaseSync, opts: Options & { of?: string } = {}): Connection[] {
   const of = opts.of === undefined ? null : idOfFact(opts.of);
-  const { nodes, mentions, counts } = gather(db, opts);
+  const { nodes, mentions, counts, holds: source, states } = gather(db, opts);
   // Pairs are counted in plain numbers, and reasons are made only for the pairs that are kept:
   // a twin can hold hundreds of thousands of pairs that came up together once.
   const ids = [...nodes.keys()];
@@ -350,7 +350,7 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
     const theme = Number(key.slice(0, key.indexOf("\u0000")));
     sourcesOf.set(theme, (sourcesOf.get(theme) ?? 0) + 1);
   }
-  const states = statesFor(db), shows = edgesShown(db, "owner", undefined, states);
+  const shows = edgesShown(db, "owner", undefined, states);
   const edges = (
     db.prepare("SELECT id, from_id, to_id, relation, rationale, confirmation_state, valid_from FROM career_edges WHERE invalidated_at IS NULL ORDER BY id").all() as Array<{
       id: number;
@@ -456,7 +456,7 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
     if (until !== null && edge.valid_from && startOf(edge.valid_from) > until) return false;
     return true;
   });
-  const holds = evidenceHolds(db);
+  const holds = evidenceHolds(db, source);
   const rationaleTargets = eligible.filter((edge) => RATIONALE_RELATIONS.includes(edge.relation)).map((edge) => `edge:${edge.id}`);
   const proofsByTarget = new Map<string, Array<{ id: number; source: string }>>();
   if (rationaleTargets.length) {

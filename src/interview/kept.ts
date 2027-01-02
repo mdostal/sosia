@@ -33,6 +33,8 @@ export interface Asked {
   followUp?: true;
   how: "waiting" | "answered" | "skipped" | "moved on";
   takenBack?: true;
+  /** Passed over because what it is about became held while it waited. Not asked, so it can be asked again once that is let go. */
+  passed?: true;
   /** Every chapter as it stood while this question waited: asked, status, how many things. For taking the answer back. */
   before: Array<[number, ChapterProgress["status"], number]>;
 }
