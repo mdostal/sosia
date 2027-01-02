@@ -1104,7 +1104,9 @@ function classifyFactCandidate(
     const hasEmployerOnFile = (row: FactRow): boolean =>
       (rules.facts.byId.get(row.id)?.some((entry) => entry.identity.employer) ?? false) ||
       (row.kind === "role" && Boolean(gluedRoleIdentity({ do: "fact", kind: "role", name: row.name }, rules.facts)));
-    const matchingOnFile = factMatches(change, rules.facts, { held: true }).sure.filter(
+    // A held certificate of the same name does not stop this one: the pass makes one of its own beside it, as a yes does,
+    // or the owner could tell from what was left out that there is a held one.
+    const matchingOnFile = factMatches(change, rules.facts, { held: line.kind !== "certification" }).sure.filter(
       (row) =>
         rules.states({ nodeId: row.id }).state !== "denied" &&
         (!NEEDS_EMPLOYER_KINDS.has(line.kind) || hasEmployerOnFile(row)),

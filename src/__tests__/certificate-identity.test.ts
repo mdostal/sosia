@@ -97,7 +97,12 @@ it('keeps combined contradictory date ranges separate and both remain acceptable
 it('an ambiguous active match never reuses a name-only existing identity key',()=>{
  add('sparse');accept(home,[waiting()[0]!.id]);
  const db=new DatabaseSync(twinDbPath(home));upsertCareerNode({kind:'certification',name:base.name,identityKey:'other',attributes:{issuer:'B'}},{db});db.close();
- add('third');expect(()=>accept(home,[waiting()[0]!.id])).not.toThrow();
+ add('third');const [asked]=waiting();
+ // It could be either of two, so it waits until the owner says which one it is, or that it is another one.
+ expect(()=>accept(home,[asked!.id])).toThrow('could be more than one fact');
+ expect(waiting().map(row=>row.id)).toEqual([asked!.id]);
+ expect(read(db=>listCareerNodes({kind:'certification'},{db}))).toHaveLength(2);
+ accept(home,[asked!.id],{target:'new'});
  expect(read(db=>listCareerNodes({kind:'certification'},{db}))).toHaveLength(3);
 });
 
