@@ -674,7 +674,7 @@ export function Waiting({
           {mirror && activeTab === "auto" && (
             <div className="auto-copy" role="note">
               This twin is a copy of what GigRadar holds, so nothing can be {judging ? "judged" : "undone"} here. Make it your own first, in{" "}
-              <a className="lk" href="#/settings">
+              <a className="lk" href="#/settings#own-records">
                 Settings
               </a>
               .

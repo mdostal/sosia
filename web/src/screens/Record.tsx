@@ -488,7 +488,7 @@ export function Record({
           {mirror && (
             <div className="rec-copy" role="note" aria-label="Copy of GigRadar">
               This twin is a copy of what GigRadar holds. You can read everything here; to answer or change it, make the twin your own.{" "}
-              <a className="lk" href="#/settings">
+              <a className="lk" href="#/settings#own-records">
                 Make it my own
               </a>
             </div>

@@ -115,6 +115,7 @@ import { readingRoute } from "./routes/reading.ts";
 import { sayWhereRoute } from "./routes/say-where.ts";
 import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
+import { ownRoute } from "./routes/own.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
@@ -1695,6 +1696,29 @@ async function restoreRoute(
   }
 }
 
+/** Ends what this app itself does with the twin's folder, before the twin in it becomes another one (rt-87). Gives what begins it again. */
+async function restOwnWork(opts: ServerOptions, paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> }, closingSignal: AbortSignal): Promise<(changed: boolean) => Promise<void>> {
+  const { home } = opts;
+  letKeyGo();
+  await stopIntakeRead(home);
+  await shutdownReading(home);
+  await paperLook.stop();
+  return async (changed) => {
+    if (changed) {
+      try { followHolds(home); } catch { /* the twin opens all the same */ }
+      try { closeStoppedPasses(home); } catch { /* the twin opens all the same */ }
+    }
+    await paperLook.restart(home);
+    if (closingSignal.aborted || process.env.SOSIA_UPDATE_PROBE === "1" || !needsResume(home)) return;
+    try {
+      const { setting } = savedModel(home);
+      resumeReading(home, setting ? clientFor(opts, setting) : null);
+    } catch {
+      /* reading stays stopped; Add says so */
+    }
+  };
+}
+
 const DraftInput = z.object({ text: z.string().min(1).max(20_000), side: sideId.optional(), meanIt: z.boolean().optional() });
 
 /**
@@ -2146,6 +2170,8 @@ async function handle(
     }
     return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
   }
+  // Before the folder's lock is looked at: while a switch runs this says how far it is.
+  if (pathname === "/api/own" || pathname === "/api/own/back") return ownRoute(req, res, { home: opts.home, demo: looking.on, rest: () => restOwnWork(opts, paperLook, closingSignal) }, pathname, Boolean(remote));
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
   if (pathname.startsWith("/api/upgrade/")) return upgradeRoute(req, res, opts, pathname, Boolean(remote));

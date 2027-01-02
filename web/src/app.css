@@ -2126,6 +2126,127 @@ html:has(.frame-phone) {
   }
 }
 
+/* A copy, or a paired device: what cannot be done here stands first. */
+.set-notes {
+  display: grid;
+  gap: 12px;
+  max-width: 792px;
+  margin-bottom: 18px;
+}
+
+.set-note {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--edge);
+  border-left-width: 4px;
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+
+.set-note.paired {
+  border-left-color: var(--twin);
+}
+
+.set-note .lk {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--twin-text);
+}
+
+@media (max-width: 1099px) {
+  .set-note .lk {
+    display: flex;
+    width: fit-content;
+    min-height: var(--min-target);
+    margin-left: 0;
+  }
+}
+
+/* The own button (parts/OwnRecords.tsx). */
+.own-lines {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.own-lines:empty {
+  display: none;
+}
+
+.own-lines li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.own-lines .mark-shape {
+  margin-top: 5px;
+}
+
+.own-lines .stops {
+  color: var(--stopped);
+  font-weight: var(--weight-bold);
+}
+
+.own h3 {
+  margin: 20px 0 var(--space-1);
+  font: var(--weight-bold) var(--text-sm) / 1.3 var(--font-body);
+}
+
+.own .way-asked h3 {
+  margin-top: 0;
+}
+
+.own form label:not(.tick) {
+  display: block;
+  margin-top: 10px;
+  font-weight: var(--weight-bold);
+}
+
+.own form input:not([type="checkbox"]) {
+  width: 100%;
+}
+
+.own form input:disabled {
+  border-style: dashed;
+  background: var(--paper);
+  color: var(--soft);
+}
+
+.own form .btn {
+  margin-top: 12px;
+}
+
+.own .btn-yes:disabled {
+  border-style: dashed;
+  background: var(--paper);
+}
+
+.own .way-failed {
+  overflow-wrap: anywhere;
+}
+
+.own .way-failed p + p {
+  margin-top: var(--space-2);
+}
+
+.own-whole {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-medium);
+  background: var(--done-pale);
+  color: var(--done);
+}
+
+.own-whole .mark-shape {
+  vertical-align: -3px;
+}
+
 .set {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);

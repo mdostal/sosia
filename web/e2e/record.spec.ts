@@ -625,7 +625,7 @@ test("rt-82 copy of GigRadar: single top banner with Make it my own, not repeate
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
   const banner = page.getByRole("note", { name: "Copy of GigRadar" });
   await expect(banner).toHaveCount(1);
-  await expect(banner.getByRole("link", { name: "Make it my own" })).toHaveAttribute("href", "#/settings");
+  await expect(banner.getByRole("link", { name: "Make it my own" })).toHaveAttribute("href", "#/settings#own-records");
   await page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first().click();
   const opened = page.locator("article.opened.pg");
   await expect(opened).toBeVisible();

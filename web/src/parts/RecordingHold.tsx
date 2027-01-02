@@ -100,7 +100,7 @@ export function RecordingChoices({ id, held, choice, speakers, asked, onShow, on
       )}
       {held !== null && !can && (
         <p className="soft">
-          This twin is a copy of what GigRadar holds, so this cannot be decided here. Change the recording in the program it comes from, and the next import brings it. Or make the twin your own first, in <a href="#/settings">Settings, Your records</a>.
+          This twin is a copy of what GigRadar holds, so this cannot be decided here. Change the recording in the program it comes from, and the next import brings it. Or make the twin your own first, in <a href="#/settings#own-records">Settings, Your records</a>.
         </p>
       )}
       {held === VOICE && who}

@@ -533,7 +533,7 @@ export function HeldPapers({
         </h2>
         <p>
           {HOLD_MIRROR_LIST}
-          <a href="#/settings">Settings, Your records</a>.
+          <a href="#/settings#own-records">Settings, Your records</a>.
         </p>
       </section>
     );
@@ -1015,7 +1015,7 @@ export function PaperHoldPanel({
         <>
           <p>{HOLD_MIRROR_PANEL}</p>
           <p>
-            <a href="#/settings">Settings, Your records</a>
+            <a href="#/settings#own-records">Settings, Your records</a>
           </p>
         </>
       ) : (

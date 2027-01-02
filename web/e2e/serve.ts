@@ -35,6 +35,7 @@ import { addDeck } from "../../src/voice/cards.ts";
 import { openVoice } from "../../src/voice/store.ts";
 import { madeUpSites } from "./made-up-sites.ts";
 import { NOTES_NAME, READER_MODEL, READER_SUGGESTIONS } from "./journey-material.ts";
+import { copyOf, makeGigradar } from "../../src/__tests__/made-gigradar.ts";
 import { makePieces } from "./pieces.ts";
 import { makePlaces } from "./places.ts";
 import { makeQuestions } from "./questions.ts";
@@ -43,7 +44,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces", "questions", "questions-many", "questions-copy", "questions-again", "places", "places-many", "places-none", "places-copy"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces", "questions", "questions-many", "questions-copy", "questions-again", "own", "own-asked", "places", "places-many", "places-none", "places-copy"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1823,6 +1824,20 @@ if (scenario === "record-certificates" || scenario === "record-certificates-mirr
   }
 }
 
+// The own button (rt-87): a copy of a made-up GigRadar whose program goes on collecting. "own-asked": it has asked Sosia
+// before, and its folder gives no sign.
+let gigradar: { source: string; gigradar: string } | undefined;
+if (scenario === "own" || scenario === "own-asked") {
+  fs.mkdirSync(demoParent, { recursive: true });
+  gigradar = makeGigradar(demoParent, { slow: 1500, sign: scenario === "own" });
+  copyOf(home, gigradar);
+  if (scenario === "own-asked") {
+    const db = new DatabaseSync(gigradar.source);
+    db.exec("CREATE TABLE sosia_switch (id INTEGER PRIMARY KEY, mode TEXT, checked_at TEXT)");
+    db.close();
+  }
+}
+
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.
 const noHeimdall = http.createServer();
 const heimdallPort = await listen(noHeimdall);
@@ -1853,7 +1868,7 @@ if (scenario === "desktop") {
   });
 }
 const server = await startServer({ ...sites, desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
-process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}), ...(links ? { links } : {}), ...(sites ? { pid: process.pid, folders: [home, demoParent] } : {}) })}\n`);
+process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(gigradar ? { gigradar: { ...gigradar, home } } : {}), ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}), ...(links ? { links } : {}), ...(sites ? { pid: process.pid, folders: [home, demoParent] } : {}) })}\n`);
 
 const stop = async () => {
   await server.close();

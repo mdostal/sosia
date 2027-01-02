@@ -1,11 +1,13 @@
 // Settings in five groups (rt-87, .pHive/design/career-forms): on a wide window the groups stand at the left and one is
 // open beside them; on a phone they are the first page and each opens its own, with a way back. What stands in a group is
 // in screens/settings/, which part stands where in parts/settings-groups.ts, and every old address still lands on its part.
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { ApiError, get } from "../api.ts";
+import type { OwnAnswer } from "../api/own.ts";
 import { usePhone } from "../parts/Frame.tsx";
 import { GROUPS, groupAt, headingOf } from "../parts/settings-groups.ts";
-import { SETTINGS_GROUP_WORDS, type SettingsGroup } from "../parts/states.ts";
+import { OWN_WORDS, SETTINGS_GROUP_WORDS, type SettingsGroup } from "../parts/states.ts";
 import { settingsGroupHref } from "../route.ts";
 import { ThisApp } from "./settings/ThisApp.tsx";
 import { WhoMaySeeIt } from "./settings/WhoMaySeeIt.tsx";
@@ -72,6 +74,47 @@ function useLanding(heading: string | null) {
   }, [heading]);
 }
 
+/** On a copy, and on a paired device, the page says first what cannot be done here. Until it is known nothing is said. */
+function Banner({ round, onSessionEnded }: { round: number; onSessionEnded: () => void }) {
+  const [is, setIs] = useState<{ copy: boolean; here: boolean } | null>(null);
+  useEffect(() => {
+    let live = true;
+    get<OwnAnswer>("/api/own")
+      .then((found) => live && !("running" in found) && setIs({ copy: found.mode === "mirror", here: found.here }))
+      .catch((error: unknown) => live && error instanceof ApiError && error.code === "session_ended" && onSessionEnded());
+    return () => {
+      live = false;
+    };
+  }, [round, onSessionEnded]);
+  if (!is || (!is.copy && is.here)) return null;
+  return (
+    <div className="set-notes">
+      {is.copy && (
+        <p className="set-note" role="note">
+          {OWN_WORDS.bannerCopy}{" "}
+          {is.here && (
+            <a
+              className="lk"
+              href="#/settings#own-records"
+              onClick={() => {
+                // Already at this address: nothing would move.
+                if (location.hash === "#/settings#own-records") put(document.getElementById("own-records"));
+              }}
+            >
+              {OWN_WORDS.go}
+            </a>
+          )}
+        </p>
+      )}
+      {!is.here && (
+        <p className="set-note paired" role="note">
+          <b>{OWN_WORDS.bannerPaired}</b> {OWN_WORDS.bannerPairedMore}
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface SettingsProps {
   section?: string | null;
   group?: string | null;
@@ -101,6 +144,8 @@ export function Settings({ section = null, group = null, onSessionEnded, onGoneB
     document.activeElement?.scrollIntoView?.({ block: "nearest" });
   }, [open, phone, section]);
   useLanding(headingOf(section));
+  const [owner, setOwner] = useState(0);
+  const ownChanged = useCallback(() => setOwner((was) => was + 1), []);
 
   const inGroup = phone && open !== null;
   return (
@@ -120,6 +165,7 @@ export function Settings({ section = null, group = null, onSessionEnded, onGoneB
         </a>
       )}
       <h1 ref={title}>{inGroup ? SETTINGS_GROUP_WORDS[open].name : "Settings"}</h1>
+      <Banner round={owner} onSessionEnded={onSessionEnded} />
       <div className="set">
         {!inGroup && (
           <nav className="set-groups" aria-label="Settings">
@@ -136,7 +182,7 @@ export function Settings({ section = null, group = null, onSessionEnded, onGoneB
             {open === "who" && <WhoThinks onSessionEnded={onSessionEnded} />}
             {open === "you" && <You />}
             {open === "see" && <WhoMaySeeIt />}
-            {open === "records" && <YourRecords section={section} onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} />}
+            {open === "records" && <YourRecords section={section} onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} onOwnChanged={ownChanged} />}
             {open === "app" && <ThisApp onSessionEnded={onSessionEnded} />}
           </div>
         )}

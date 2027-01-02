@@ -12,6 +12,7 @@ export const SECTIONS: ReadonlyArray<{ id: string; group: SettingsGroup; heading
   { id: "neighbours", group: "see" },
   { id: "other-devices", group: "see" },
   { id: "automatic", group: "records", heading: "automatic-h" },
+  { id: "own-records", group: "records" },
   { id: "automatic-backups", group: "records" },
   { id: "back-up", group: "records" },
   { id: "way-back", group: "records" },

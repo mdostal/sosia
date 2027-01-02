@@ -417,7 +417,7 @@ export function WebsitePages({ mirror, onClose, onChooseFiles, onGoRead, announc
       {mirror ? (
         <p>
           {W.mirrorBefore}
-          <a href="#/settings">{W.mirrorLink}</a>.
+          <a href="#/settings#own-records">{W.mirrorLink}</a>.
         </p>
       ) : now.state === "ask" ? (
         <>

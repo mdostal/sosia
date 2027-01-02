@@ -841,7 +841,7 @@ function ReadingCard({
           </h3>
           <p>{READ_MIRROR_BODY}</p>
           <div className="do1">
-            <a href="#/settings" className="btn mo-press">
+            <a href="#/settings#own-records" className="btn mo-press">
               Settings
             </a>
           </div>

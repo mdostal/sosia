@@ -11,6 +11,7 @@ import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { HomeReadingLine } from "../parts/ReadPapers.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { OWN_WORDS } from "../parts/states.ts";
 import { heldSays } from "../parts/Turns.tsx";
 import { askHref, openHref, recordHref } from "../route.ts";
 import { FirstRun } from "./FirstRun.tsx";
@@ -290,7 +291,13 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
   // One list, so a part that stands elsewhere in another window is moved and not made again: its answers stay.
   return (
     <>
-      {mirror && <State kind="mirror" />}
+      {mirror && (
+        <State kind="mirror">
+          <a className="lk" href="#/settings#own-records">
+            {OWN_WORDS.go}
+          </a>
+        </State>
+      )}
       <div ref={page} className={`home mo-appear${two ? " home-two" : ""}`}>
         {two ? [tryIt, rest, missing, asks, after] : [tryIt, asks, rest, missing, after]}
       </div>

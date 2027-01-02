@@ -20,6 +20,8 @@ export interface Served {
   /** The website scenarios only: the server, for a test that stops it, and what it then leaves behind. */
   pid?: number;
   folders?: string[];
+  /** "own" and "own-asked": where the made-up GigRadar and the twin are. */
+  gigradar?: { source: string; gigradar: string; home: string };
   /** "pieces" and the "questions" ones: each piece's address by its name. */
   links?: Record<string, string>;
 }

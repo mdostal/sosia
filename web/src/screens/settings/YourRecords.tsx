@@ -1,17 +1,25 @@
 // Settings, Your records: what is taken in by itself, the copies that are kept, and the way back.
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, backUp, get, restore, send } from "../../api.ts";
 import { AutoSwitch } from "../../parts/AutoSwitch.tsx";
+import { OwnRecords } from "../../parts/OwnRecords.tsx";
 import { WayBack } from "../../parts/WayBack.tsx";
 
-export function YourRecords({ section, onSessionEnded, onGoneBack }: { section: string | null; onSessionEnded: () => void; onGoneBack: () => void }) {
+export function YourRecords({ section, onSessionEnded, onGoneBack, onOwnChanged }: { section: string | null; onSessionEnded: () => void; onGoneBack: () => void; onOwnChanged: () => void }) {
+  // Another owner of the records is another twin for the parts beside it: they are read again.
+  const [round, setRound] = useState(0);
+  const changed = useCallback(() => {
+    setRound((was) => was + 1);
+    onOwnChanged();
+  }, [onOwnChanged]);
   return (
     <div className="set-cols">
       <div className="set-stack">
-        <AutoSwitch focusNow={section === "automatic"} onSessionEnded={onSessionEnded} />
+        <AutoSwitch key={round} focusNow={section === "automatic" && round === 0} onSessionEnded={onSessionEnded} />
+        <OwnRecords onChanged={changed} onSessionEnded={onSessionEnded} />
       </div>
-      <div className="set-stack">
+      <div className="set-stack" key={round}>
         <AutomaticBackups onSessionEnded={onSessionEnded} />
         <BackUp onSessionEnded={onSessionEnded} />
         <WayBack onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} />

@@ -1,3 +1,4 @@
+import type { OwnInput, OwnLine } from "./api/own.ts";
 import type { Hold } from "./api/papers.ts";
 
 // Talking to the local server. The key lives for this tab only (sessionStorage).
@@ -591,6 +592,31 @@ export type ChatEvent =
   | { kind: "stopped" }
   | { kind: "error"; code: string; message: string };
 
+/** Reads an answer that comes as one JSON value per line, until it ends. */
+async function eachLine<T>(body: NonNullable<Response["body"]>, onLine: (line: T) => void): Promise<void> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) rest += value;
+    const lines = rest.split("\n");
+    rest = done ? "" : (lines.pop() ?? "");
+    for (const line of lines) if (line.trim()) onLine(JSON.parse(line) as T);
+    if (done) return;
+  }
+}
+
+/** POST /api/own (rt-87): a line per check as it passes, and one at the end. */
+export async function makeOwn(input: OwnInput, onLine: (line: OwnLine) => void): Promise<void> {
+  const res = await fetch("/api/own", { method: "POST", headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  if (!res.ok || !res.body) return answer<never>(res);
+  await eachLine<OwnLine>(res.body, onLine);
+}
+
 /**
  * Asks in one chat: the owner's turn goes up, the answer comes back one
  * ChatEvent per line. Returns the chat's id, for the next question.
@@ -610,16 +636,7 @@ export async function talk(body: { id?: string; text: string; pasted?: boolean; 
   if (!res.ok || !res.body) return answer<never>(res);
   const id = res.headers.get("Sosia-Chat-Id");
   if (id) onId(id);
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (value) rest += value;
-    const lines = rest.split("\n");
-    rest = done ? "" : (lines.pop() ?? "");
-    for (const line of lines) if (line.trim()) onEvent(JSON.parse(line) as ChatEvent);
-    if (done) break;
-  }
+  await eachLine<ChatEvent>(res.body, onEvent);
   return id;
 }
 
