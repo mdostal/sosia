@@ -52,12 +52,13 @@ describe("what the leave-out list covers", () => {
   it("takes accents written either way, folder names, paths with folders, and folders above", async () => {
     const root = tree({
       ["re\u0301sume\u0301-old.txt"]: "One.",
-      "Private/diary.txt": "Two.",
+      // Do not match macOS's /private ancestor of the temporary directory.
+      "Excluded-diary/diary.txt": "Two.",
       "sub/secret.txt": "Three.",
       "deep/box/inner/far.txt": "Four.",
       "secret.txt": "Five, which is not the one in sub.",
     });
-    const report = await loadFolders(twin(), { folders: [root], leaveOut: ["r\u00e9sum\u00e9-OLD.txt", "private/", "sub/secret.txt", "box"] });
+    const report = await loadFolders(twin(), { folders: [root], leaveOut: ["r\u00e9sum\u00e9-OLD.txt", "excluded-diary/", "sub/secret.txt", "box"] });
     expect(names(report.cameIn)).toEqual(["secret.txt"]);
     expect(report.counts.refusedFolders).toBe(2);
     expect(JSON.stringify(report)).not.toMatch(/diary|far\.txt/);
