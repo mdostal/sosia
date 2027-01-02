@@ -81,6 +81,8 @@ for (const { width, scheme, text } of SIZES) {
       await fine(page, "asked");
       await shot(page, `own-asked-${width}-${scheme}-${text}`);
     }
+    // The window goes on looking at the twin: nothing may ask the server any more once it is closed.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 }
 

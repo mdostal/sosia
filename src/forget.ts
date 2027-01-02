@@ -256,20 +256,20 @@ function snapshotsIn(home: string): string[] {
   const live = path.resolve(twinDbPath(home));
   return fs
     .readdirSync(home, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && (entry.name.startsWith("twin.db.before-") || KEPT_TWIN.test(entry.name)))
+    .filter((entry) => entry.isFile() && (entry.name.startsWith("twin.db.before-") || KEPT_TWIN.test(entry.name)) && !/-(journal|wal|shm)$/.test(entry.name))
     .map((entry) => path.join(home, entry.name))
-    .filter((file) => path.resolve(file) !== live && isSqlite(file));
+    .filter((file) => path.resolve(file) !== live && mayHoldWords(file));
 }
 
 const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "latin1");
-function isSqlite(file: string): boolean {
-  const fd = fs.openSync(file, "r");
-  try {
-    const head = Buffer.alloc(16);
-    return fs.readSync(fd, head, 0, 16, 0) === 16 && head.equals(SQLITE_HEADER);
-  } finally {
-    fs.closeSync(fd);
-  }
+/** Any copy that is not empty. One that lost its first page is no database any more and can still hold every word: it counts, and is named as damaged. */
+const mayHoldWords = (file: string): boolean => fs.statSync(file).size > 0;
+
+/** What a forget works on outside its backup. One that was killed leaves it, with the words in it. */
+const SCRATCH = /^\.forget-\d+-[0-9a-f]{8}\.tmp/;
+/** Only under the folder's lock: no other forget is at work then. */
+function dropScratch(home: string): void {
+  for (const name of fs.readdirSync(home)) if (SCRATCH.test(name)) fs.rmSync(path.join(home, name), { force: true });
 }
 
 function backupsIn(home: string): string[] {
@@ -292,7 +292,7 @@ function backupsIn(home: string): string[] {
   return folders.flatMap(folder => fs.readdirSync(folder, { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith(".sosia"))
     .map(entry => path.join(folder, entry.name)))
-    .filter(isSqlite);
+    .filter(mayHoldWords);
 }
 
 const copiesIn = (home: string): string[] => [...snapshotsIn(home), ...backupsIn(home)];
@@ -748,6 +748,7 @@ export function forget(home: string, link: string, opts: { now?: string; /** Dam
       // Recheck under the mutation lock: a copy may have started after the upgrade.
       assertSoundIdle(home, "own");
       cleanupBackupLeftovers(home, { requireIdle: true });
+      dropScratch(home);
       dropCutOffSwitch(home);
       const asked = survey(home, link);
       // Before anything is changed or noted: a recording that is being worked on is refused.

@@ -83,7 +83,7 @@ const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgradin
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
 export function isLeftOut(rel: string): boolean {
   if (rel === "tools" || rel.startsWith("tools/") || rel.startsWith(".sound.lock") || rel.startsWith(READING_LOCK_FILE)) return true;
-  if (/^(speech\.bin$|\.(pending-sound|speech|decode)-)/.test(rel)) return true;
+  if (/^(speech\.bin$|\.(pending-sound|speech|decode|forget)-)/.test(rel)) return true;
   if (TOP_LEFT_OUT.has(rel.split("/")[0]!)) return true;
   const base = rel.split("/").pop()!;
   return REBUILT.some((pattern) => pattern.test(base));

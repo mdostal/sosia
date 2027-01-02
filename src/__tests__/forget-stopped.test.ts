@@ -120,6 +120,33 @@ describe("a forget that is stopped at any write", () => {
     expect(fs.existsSync(path.join(home, UNFINISHED_FORGET_FILE))).toBe(false);
   }, 30_000);
 
+  it("takes away what a killed forget was working on, and no backup takes that in", async () => {
+    const home = path.join(root, "killed");
+    fs.cpSync(start, home, { recursive: true });
+    const left = [".forget-4242-0a1b2c3d.tmp", ".forget-4242-0a1b2c3d.tmp-twin", ".forget-4242-0a1b2c3d.tmp-journal"];
+    for (const name of left) fs.copyFileSync(twinDbPath(home), path.join(home, name));
+    const made = await makeBackup({ home, now: new Date(at().now) });
+    const db = new DatabaseSync(made.file, { readOnly: true });
+    try { expect(db.prepare("SELECT path FROM files WHERE path LIKE '.forget-%'").all()).toEqual([]); } finally { db.close(); }
+    forget(home, a.link, at());
+    expect(fs.readdirSync(home).filter((name) => name.startsWith(".forget-"))).toEqual([]);
+    expect(traces(home, A.code)).toEqual([]);
+  }, 30_000);
+
+  it.each(["a snapshot", "a backup"])("names %s whose first page is gone: the words can still be in it", (which) => {
+    const home = path.join(root, `no-head-${which.slice(2)}`);
+    fs.cpSync(start, home, { recursive: true });
+    const name = which === "a snapshot" ? "twin.db.before-upgrade" : path.join("backups", fs.readdirSync(path.join(home, "backups")).find((file) => file.endsWith(".sosia"))!);
+    const bytes = fs.readFileSync(path.join(home, name));
+    fs.writeFileSync(path.join(home, name), bytes.fill(0, 0, 4096));
+    expect(bytes.includes(A.code)).toBe(true);
+    expect(() => forget(home, a.link, at())).toThrow(DamagedCopyError);
+    expect(read(home, (db) => db.prepare("SELECT 1 FROM documents WHERE id = ?").get(Number(a.link.split("/")[1])))).toBeDefined();
+    expect(forget(home, a.link, { ...at(), leave: [name] }).copiesLeft).toEqual([name]);
+    fs.rmSync(path.join(home, name));
+    expect(traces(home, A.code)).toEqual([]);
+  }, 30_000);
+
   it("says so, and leaves the chats of a source that is not done to the next one", () => {
     const home = path.join(root, "held");
     fs.cpSync(start, home, { recursive: true });
