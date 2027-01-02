@@ -2625,10 +2625,10 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
 
 /**
  * These suggestions wait again, with all that a pass made of them, inside a write that is running: the owner took back
- * the answer they went in with. It is no undo of the pass, so the next one may take them. Gives why something of it has to
- * stay, when the owner has worked on it since; then the caller changes nothing.
+ * the answer they went in with. It is no undo of the pass, so the next one may take them. Gives what of it has to stay and
+ * why, when the owner has worked on it since; then the caller changes nothing.
  */
-export function giveBackIn(db: DatabaseSync, suggestions: readonly number[], now: string): string | null {
+export function giveBackIn(db: DatabaseSync, suggestions: readonly number[], now: string): { target: string; reason: string } | null {
   const lines = db
     .prepare(
       `SELECT a.id FROM auto_accepts a WHERE a.state = 'active' AND a.id IN (SELECT accept_id FROM auto_accept_suggestions WHERE suggestion_id IN (SELECT value FROM json_each(?)))
@@ -2638,7 +2638,8 @@ export function giveBackIn(db: DatabaseSync, suggestions: readonly number[], now
   const step = undoStep(db, { hasUndone: false, sugsByAccept: new Map(), suggestionRows: new Map() }, "", now);
   for (const { id } of lines) undoLineIn(db, step, id);
   indexUndone(db, step.took);
-  return step.kept[0]?.reason ?? null;
+  const [stays] = step.kept;
+  return stays ? { target: (db.prepare("SELECT target FROM auto_accepts WHERE id = ?").get(stays.id) as { target: string }).target, reason: stays.reason } : null;
 }
 
 /** undoAuto(), for a caller that holds `undoing`. */
