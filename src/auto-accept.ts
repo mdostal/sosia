@@ -59,6 +59,8 @@ import { foldText, keyTokens } from "./graph/text-key.ts";
 import { bylinedBySomeoneElse, type HardlyShownChoices, readHardlyShown } from "./hardly-shown.ts";
 import { evidenceHolds, evidenceSetAside, indexEvidence } from "./held.ts";
 import { getMeta, LESSONS_FILE, openTwin, setMeta, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { joinedInto } from "./joined.ts";
+import { piecesThatGo } from "./own-marks.ts";
 import { alive, BusyError } from "./lock.ts";
 import { stripHiddenHtml } from "./material/suggest.ts";
 import { documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
@@ -1947,6 +1949,8 @@ function takeNext(db: DatabaseSync, rules: Rules, one: Todo, facts: Facts, opts:
   return took;
 }
 
+/** The fact that now stands for this one: another, once the owner joined it into that. */
+const keptOf = (db: DatabaseSync, id: number): number => joinedInto(db, id) ?? id;
 /** Whether a fact or a link can take a line back: it is not there, the owner said no or yes to it since, or it can. */
 const canTake = (row: { state: string; gone: string | null } | undefined): Why | boolean =>
   row !== undefined && (row.gone ? "refused" : row.state === "owner_confirmed" ? "confirmed" : true);
@@ -1956,7 +1960,7 @@ const canTake = (row: { state: string; gone: string | null } | undefined): Why |
  * another paper. Null when neither is there and it is made again.
  */
 function factAsItWas(db: DatabaseSync, rules: Rules, line: AutoFactCandidate, { was, asWas }: NonNullable<Todo["again"]>): number | null | Why {
-  const id = factOf({ target: was }), rowOf = db.prepare("SELECT confirmation_state AS state, invalidated_at AS gone FROM career_nodes WHERE id = ?");
+  const id = keptOf(db, factOf({ target: was })), rowOf = db.prepare("SELECT confirmation_state AS state, invalidated_at AS gone FROM career_nodes WHERE id = ?");
   const since = line.items
     .flatMap(({ change }) => (change.do === "fact" ? factMatches(change, rules.facts, { held: true, withdrawn: true }).sure : []))
     .map((row) => Number(row.id))
@@ -1968,12 +1972,14 @@ function factAsItWas(db: DatabaseSync, rules: Rules, line: AutoFactCandidate, { 
   return null;
 }
 
-/** The two ends that a tie as it stood was between, while both are there. */
+/** The two ends that a tie as it stood was between, while both are there, or what each was joined into since. */
 function endsAsTheyWere(db: DatabaseSync, line: AutoTieCandidate, again: NonNullable<Todo["again"]>): { nearId: number; farId: number; relation: NonNullable<ReturnType<typeof relationOf>>["relation"]; fromNear: boolean } | Why | null {
-  const ends = again.asWas?.ends[again.accept], rel = relationOf(line.nearKind, line.farKind);
+  const ends = again.asWas?.ends[again.accept]?.map((id) => keptOf(db, id)) as [number, number] | undefined, rel = relationOf(line.nearKind, line.farKind);
   if (!ends || !rel) return null;
   const at = db.prepare("SELECT confirmation_state AS state, invalidated_at AS gone FROM career_nodes WHERE id = ?");
-  if (!ends.every((id) => at.get(id))) return null;
+  const rows = ends.map((id) => at.get(id) as { gone: string | null } | undefined);
+  if (!rows.every(Boolean)) return null;
+  if (rows.some((row) => row!.gone)) return "refused";
   const [nearId, farId] = rel.fromNear ? ends : [ends[1], ends[0]];
   const edge = liveEdge(db, nearId, farId, rel.relation);
   const can = canTake(edge ? { state: edge.confirmationState, gone: edge.invalidatedAt } : undefined);
@@ -2479,7 +2485,7 @@ function undoStep(db: DatabaseSync, plan: UndoPlan, press: string, now: string) 
        ORDER BY a.id DESC`,
     ),
     getEdgeEnds: db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?"),
-    markUndone: db.prepare("UPDATE auto_accepts SET state = 'undone', added = '[]' WHERE id = ?"),
+    markUndone: db.prepare("UPDATE auto_accepts SET state = 'undone', added = ? WHERE id = ?"),
     insUndone: plan.hasUndone
       ? db.prepare('INSERT OR REPLACE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)')
       : null,
@@ -2516,6 +2522,8 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
     c.kept.push({ id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, c.lazyCtx()), reason });
     return;
   }
+  const undoOf = (sid: number): string | null => (c.plan.suggestionRows.get(sid) ?? (c.stmts.getAutoSug.get(sid) as SuggestionRow | undefined))?.undo ?? null;
+  const piecesOfLines = (some: readonly Logged[]) => some.map((line) => [line.id, piecesThatGo(db, JSON.parse(line.added) as number[], (c.plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id)).map(undoOf))] as const);
   // If undoing a made fact that still has active auto-accepted ties resting on it, undo those ties first in the same transaction.
   if (!("edge" in took) && took.made) {
     const tieRows = c.getTiesOnNode.all(took.fact, took.fact) as unknown as Logged[];
@@ -2529,13 +2537,14 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
       const tieEnds = tieTook.made
         ? (c.getEdgeEnds.get(tieTook.edge) as { from_id: number; to_id: number } | undefined)
         : undefined;
+      const tieGoes = piecesOfLines(tieLines);
       const restoredTies = undoTakenInIn(db, tieTook, tieSugIds, { suggestionRows: c.plan.suggestionRows, stmts: c.stmts });
       if (c.insUndone) {
         for (const sRow of restoredTies) {
           c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), c.press, c.now);
         }
       }
-      for (const line of tieLines) c.markUndone.run(line.id);
+      for (const [line, left] of tieGoes) c.markUndone.run(left(), line);
       if (tieEnds) {
         pruneEmptyAutoMadeEmployer(db, Number(tieEnds.from_id));
         pruneEmptyAutoMadeEmployer(db, Number(tieEnds.to_id));
@@ -2548,13 +2557,14 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
     "edge" in took && took.made
       ? (c.getEdgeEnds.get(took.edge) as { from_id: number; to_id: number } | undefined)
       : undefined;
+  const goes = piecesOfLines(lines);
   const restored = undoTakenInIn(db, took, sugIds, { suggestionRows: c.plan.suggestionRows, stmts: c.stmts });
   if (c.insUndone) {
     for (const sRow of restored) {
       c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), c.press, c.now);
     }
   }
-  for (const line of lines) c.markUndone.run(line.id);
+  for (const [line, left] of goes) c.markUndone.run(left(), line);
   if ("fact" in took && !took.made) {
     pruneEmptyAutoMadeEmployer(db, took.fact);
   } else if (edgeEnds) {
@@ -4038,6 +4048,7 @@ const UNDER: Record<string, string> = {
   "edited by the owner": "something under it is edited by the owner",
   "joined with another fact; undo the join first": "something under it is joined with another fact; undo the join first",
   "you said no to it since": "you said no to something under it since",
+  "its employer is joined with another; undo the join first": "something under it is joined with another fact; undo the join first",
 };
 const ELSE_RESTS = "something else on file rests on it";
 

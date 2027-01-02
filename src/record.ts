@@ -21,7 +21,7 @@ import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { anyFill, settleFills } from "./join-held.ts";
 import { saidSince } from "./join-fill.ts";
-import { carriedLife, carryMarks, dropCarried, marksOnEvidence, sameNumber, type Carried } from "./own-marks.ts";
+import { carriedLife, carryMarks, dropCarried, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
@@ -1369,6 +1369,7 @@ export function acceptTie(
       { db, now },
     );
     if (!had.has(evidence.id)) {
+      evidence.id = sameEvidence(db, evidence.id, "own", [row.id]);
       if (linkCopy && rootOf) {
         const orig = findOriginal.get(source.source, passage, evidence.id) as { id: number } | undefined;
         if (orig) {
@@ -1671,6 +1672,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   // The sources the lists show: what they hide, a yes does not take in.
   for (const source of madeForYes(row) ? [] : sources) {
     const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
+    if (!evidenceBefore.some((e) => Number(e.id) === evidence.id)) evidence.id = sameEvidence(db, evidence.id, "own", [row.id]);
     // The same words were on file already, not as a test.
     if (change.do === "test") db.prepare("UPDATE career_evidence SET source_kind = 'test' WHERE id = ?").run(evidence.id);
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
@@ -1716,7 +1718,6 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const later = afterRows.get(Number(item.id));
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance || later.source_kind !== item.source_kind);
   });
-  marksOnEvidence(db, [...added, ...employerEdges.flatMap((edge) => edge.added ?? []), ...(madeEmployer?.added ?? [])]);
   const beside = besideHeld(db, identities, node.id, change, namedEmployer, employerEdges);
   const carried = carryMarks(db, beside, [...(before ? [] : [node.id]), ...(madeEmployer && createdEmployer ? [madeEmployer.id] : [])], now);
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(carried.length ? { carried } : {}) };
@@ -2752,6 +2753,7 @@ export function takeInIn(
     for (const source of sourcesOf(row)) {
       if (holds(source.source) !== null || skipSource?.(source.source, source.passage) || known.get(target, source.source, source.passage.trim())) continue;
       const evidence = addCareerEvidence({ nodeId: fact }, { sourceKind: sourceKindOf(db, target, source.source), source: source.source, passage: source.passage, stance: said.do === "evidence" ? said.stance : null }, { db, now });
+      evidence.id = sameEvidence(db, evidence.id, "own", [row.id]);
       added.push(evidence.id);
       const program = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : origin);
       if (program) noteProgram(db, `sosia:evidence/${evidence.id}`, program);
@@ -2845,6 +2847,7 @@ export function takeInTieIn(
     const clean = passage.trim();
     if (holds(source) !== null || skipSource?.(source, clean) || known.get(target, source, clean)) return;
     const ev = addCareerEvidence({ edgeId: edge.id }, { sourceKind: sourceKindOf(db, target, source), source, passage: clean, ownerConfirmed: false }, { db, now });
+    ev.id = sameEvidence(db, ev.id, "own", line.rows.map((row) => row.id));
     added.push(ev.id);
     if (linkCopy && rootOf) {
       const orig = findOriginal.get(source, clean, ev.id) as { id: number } | undefined;
@@ -2893,7 +2896,6 @@ export function indexTakenIn(db: DatabaseSync, took: readonly TookIn[]): void {
     }
   }
   if (allAdded.length) holdEvidence(db, allAdded);
-  marksOnEvidence(db, allAdded);
   if (factIds.size) reindexFacts(db, factIds, []);
   if (edgeEvIds.length) {
     const links = edgeEvIds.map((id) => `sosia:evidence/${id}`);
@@ -3139,6 +3141,8 @@ export function workedOnSince(
         return "confirmed by the owner";
       }
       if (edge.invalidated_at !== null && info.entries.some((empEdge) => edge.invalidated_at !== empEdge.was)) {
+        // A join of its employer withdraws the link and makes one like it: no word of the owner's about the job.
+        if (activeJoins.some((join) => join.moved.some((e) => e.t === "edge_drop" && e.id === edgeId))) return "its employer is joined with another; undo the join first";
         return "you said no to it since";
       }
       if (

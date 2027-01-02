@@ -364,6 +364,7 @@ const KEPT_WHY: Record<string, string> = {
   "something under it is edited by the owner": "because you changed something that rests on it",
   "something under it is confirmed by the owner": "because something that rests on it has your yes",
   "you said no to something under it since": "because you said no to something that rests on it",
+  "its employer is joined with another; undo the join first": "because its employer was joined with another. Undo that join first to take it out",
   "something under it is joined with another fact; undo the join first": "because something that rests on it was joined with another fact. Undo that join first to take it out",
   "something else on file rests on it": "because something else on file rests on it",
 };

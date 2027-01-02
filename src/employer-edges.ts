@@ -13,7 +13,7 @@ import {
   type CareerEvidence,
 } from "./graph/index.ts";
 import { holdEvidence } from "./held.ts";
-import { sameNumber } from "./own-marks.ts";
+import { sameEvidence, sameNumber } from "./own-marks.ts";
 import { factIdentities, freeKey, SCOPED, suggestionIdentity, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 /** One employer edge touched by a yes, kept in Undo.employerEdges. */
@@ -185,6 +185,7 @@ function copyEvidenceTo(
   originals: readonly RawEvidenceRow[],
   target: { edgeId: number } | { nodeId: number },
   now: string,
+  suggestion: number,
 ): number[] {
   const targetStr = "edgeId" in target ? `edge:${target.edgeId}` : `node:${target.nodeId}`;
   const findExisting = db.prepare("SELECT id FROM career_evidence WHERE target = ? AND source = ? AND passage = ?");
@@ -208,6 +209,7 @@ function copyEvidenceTo(
       },
       { db, now },
     );
+    copy.id = sameEvidence(db, copy.id, "edgeId" in target ? "edge" : "employer", [suggestion]);
     const rootRow = rootOf.get(orig.id) as { original_id: number } | undefined;
     linkCopy.run(copy.id, rootRow ? Number(rootRow.original_id) : orig.id);
     added.push(copy.id);
@@ -437,8 +439,8 @@ export function writeEmployerEdge(
     }
   }
 
-  const edgeAdded = originals.length ? copyEvidenceTo(db, originals, { edgeId }, now) : [];
-  const employerAdded = isMadeEmployer && originals.length ? copyEvidenceTo(db, originals, { nodeId: employerId }, now) : [];
+  const edgeAdded = originals.length ? copyEvidenceTo(db, originals, { edgeId }, now, yes.id) : [];
+  const employerAdded = isMadeEmployer && originals.length ? copyEvidenceTo(db, originals, { nodeId: employerId }, now, yes.id) : [];
   const allAdded = [...edgeAdded, ...employerAdded];
   if (allAdded.length > 0 && !opts?.deferHold) holdEvidence(db, allAdded);
   if (edgeAdded.length > 0) edgeEntry.added = edgeAdded;

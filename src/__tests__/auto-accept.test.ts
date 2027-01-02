@@ -430,15 +430,18 @@ describe("undo", () => {
     expect(() => takeBack(home, one.id)).toThrow();
     expect(facts().filter((f) => f.kind === "role")).toHaveLength(1);
   });
-  it("keeps no evidence in an undone line, and outlives the forgetting of its paper", async () => {
+  it("keeps only numbers and prints of its evidence in an undone line, and outlives the forgetting of its paper", async () => {
     const [one, two] = both();
     await run();
     expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toHaveLength(2);
     await undoAuto(home, { line: 1 }, OPEN);
-    expect(rows("SELECT added, state FROM auto_accepts")).toEqual([{ added: "[]", state: "undone" }]);
+    const print = expect.stringMatching(/^[0-9a-f]{64}$/);
+    expect(rows("SELECT state FROM auto_accepts")).toEqual([{ state: "undone" }]);
+    expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toEqual(["own", "own", "edge", "employer", "edge", "employer"].map((at) => ({ id: expect.any(Number), at, print, ...(at === "own" ? {} : { of: expect.any(Number) }) })));
     // Two more papers say it later; then both that the line came from are forgotten.
     both({}, "-later");
     for (const { link } of [one, two]) await forget(home, link);
+    expect(rows("SELECT added FROM auto_accepts")).toEqual([{ added: "[]" }]);
     expect((await lookAuto(home, "careful", OPEN)).counts).toMatchObject({ take: 0, undone: 1 });
     expect(await run("wide")).toMatchObject({ taken: 0 });
     expect(await takeAgain(home, { line: 1 }, { ...at, ...OPEN })).toEqual({ taken: 1, leftOut: [], left: [], stopped: false });

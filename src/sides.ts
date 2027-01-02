@@ -69,9 +69,8 @@ export interface PieceInfo {
 const printOf = (...parts: Array<string | null>): string => createHash("sha256").update(parts.map((part) => part ?? "").join("\u0000")).digest("hex");
 const clip = (text: string, max = 160): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
-/** The print of a fact, and of a piece of evidence, from its words alone. */
+/** The print of a fact, from its words alone. */
 export const factPrint = (kind: string, name: string, summary: string | null): string => printOf(kind, name, summary);
-export const evidencePrint = (source: string, passage: string): string => printOf(source, passage);
 
 // infoOf also checks each own piece’s retained origin.
 export { fromGigradar };
@@ -102,7 +101,7 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
     if (!row) return null;
     const origin = originOf(db, { source: row.source, sourceKind: row.source_kind as never });
     const narrow: Source = origin.from === "recording" || origin.from === "recording that cannot be found" ? "recordings" : isSource(row.source_kind) ? row.source_kind : "document";
-    return { skill: false, sources: [...wide, narrow], print: evidencePrint(row.source, row.passage), title: evidenceName(db, row.source, origin), text: clip(row.passage) };
+    return { skill: false, sources: [...wide, narrow], print: printOf(row.source, row.passage), title: evidenceName(db, row.source, origin), text: clip(row.passage) };
   }
   const row = db.prepare(`SELECT title, occurred_at, body FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { title: string; occurred_at: string; body: string } | undefined;
   if (!row) return null;

@@ -8,14 +8,17 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { autoLog, judgeAgain, judgeHand, LESSONS_FILE, rateAuto, readLessons, runAuto, takeAgain, takeBackRating, undoAuto, writeLessons, type AutoLevel } from "../auto-accept.ts";
+import { makeBackup, restoreBackup } from "../backup.ts";
 import { addSide, choicesPath, openChoices, type Seen } from "../choices.ts";
-import { chooseSeen, nameClient, seenOf } from "../for-others.ts";
+import { chooseSeen, chooseSourceSeen, forOthers, nameClient, seenOf } from "../for-others.ts";
 import { forget } from "../forget.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { joinFacts, undoJoin } from "../join.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, sayOfFact, suggest, takeBack, type Change } from "../record.ts";
 import { chooseSide, letCross, sideOf } from "../sides.ts";
 import { statesFor } from "../state.ts";
+import { prove } from "../twin.ts";
 
 let root: string, home: string, clock: number;
 const fresh = (name = "twin"): void => {
@@ -57,6 +60,16 @@ const workshop = () => ({
   tie: both(TIE, "Raku firing as Glaze Maker at Quill Kilns."),
   project: both(PROJECT, "Print orders at Quill Kilns since 2019."),
 });
+/** Two papers that each say all of these in one sentence. */
+function together(changes: readonly Change[], words: string): Paper[] {
+  return ["One", "Two"].flatMap((who) => {
+    const passage = `${who} says: ${words}`, { id: doc, link } = addDocument(home, { name: `paper-${clock}.txt`, text: passage }, tick());
+    return changes.map((change) => {
+      expect(suggest(home, { source: link, change, passage }, tick()), JSON.stringify(change)).toBe("added");
+      return { doc, link, id: Number(rows("SELECT max(id) AS id FROM suggestions")[0]!.id) };
+    });
+  });
+}
 const run = (level: AutoLevel = "careful") => runAuto(home, { level, ...tick(), ...OPEN });
 const rate = (id: number, rating: "right" | "wrong" | "not_sure") => rateAuto(home, { id, rating }, { ...tick(), ...OPEN });
 const back = (id: number) => takeBackRating(home, id, { ...tick(), ...OPEN });
@@ -79,12 +92,16 @@ const TABLES = ["piece_seen", "piece_sides", "crossings", "client_names"];
 const marks = (): string[] => choosing((_, choices) => TABLES.flatMap((table) => (choices.prepare(`SELECT link FROM ${table} ORDER BY link`).all() as Array<{ link: string }>).map((row) => `${table} ${row.link}`)));
 
 const NODES = ["Quill Kilns", "Glaze Maker", "Raku firing", "Print orders"];
+/** What a piece of evidence is said of, by name. */
+const ON = "coalesce((SELECT name FROM career_nodes WHERE e.target = 'node:' || id), (SELECT f.name || ' > ' || t.name FROM career_edges g JOIN career_nodes f ON f.id = g.from_id JOIN career_nodes t ON t.id = g.to_id WHERE e.target = 'edge:' || g.id))";
 /** What is on file and who may see it, held or not, without the ids and times a new row gets. */
 const stands = () => {
   const facts = rows("SELECT id, kind, name, valid_from, valid_to, confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL ORDER BY kind, name, id");
   return {
     facts: facts.map(({ id, ...one }) => ({ ...one, held: read((db) => statesFor(db)({ nodeId: Number(id) }).state === "held"), ...seen(`sosia:fact/${id}`), side: side(`sosia:fact/${id}`) })),
-    evidence: rows("SELECT id, source, passage, source_kind, substr(target, 1, 4) AS on_ FROM career_evidence ORDER BY source, passage, on_, id").map(({ id, ...one }) => ({ ...one, ...seen(`sosia:evidence/${id}`), side: side(`sosia:evidence/${id}`) })),
+    // Each piece has its own number again, on the thing it was said of.
+    evidence: rows(`SELECT id, source, passage, source_kind, ${ON} AS on_ FROM career_evidence e ORDER BY id`).map((one) => ({ ...one, ...seen(`sosia:evidence/${one.id}`), side: side(`sosia:evidence/${one.id}`) })),
+    copies: rows("SELECT copy_id, original_id FROM piece_copy ORDER BY copy_id"),
     held: rows("SELECT e.source, e.passage, substr(e.target, 1, 4) AS on_, h.reason FROM held_evidence h JOIN career_evidence e ON e.id = h.evidence_id ORDER BY 1, 2, 3"),
     ties: rows("SELECT f.name AS a, e.relation, t.name AS b, e.confirmation_state AS state FROM career_edges e JOIN career_nodes f ON f.id = e.from_id JOIN career_nodes t ON t.id = e.to_id WHERE e.invalidated_at IS NULL ORDER BY a, relation, b"),
     suggestions: rows("SELECT id, state, accepted_by FROM suggestions ORDER BY id"),
@@ -145,6 +162,98 @@ describe("the owner's own marks", () => {
       expect(stands()).toEqual(before);
     });
   }
+
+  const GLAZING: Change = { do: "fact", kind: "skill", name: "Tin glazing" };
+  const lineOn = (name: string): number => Number(rows("SELECT l.accept_id AS id FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE json_extract(s.what, '$.do') = 'fact' AND json_extract(s.what, '$.name') = ? ORDER BY 1", name)[0]!.id);
+  const piecesOf = (name: string): string[] => rows("SELECT e.id FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id WHERE n.name = ? ORDER BY e.id", name).map((row) => `sosia:evidence/${row.id}`);
+  for (const [way, out] of Object.entries(WAYS)) {
+    it(`on evidence stay on the thing it proves, when an employer and its job are said in one sentence, after ${way}`, async () => {
+      together([SHOP, ROLE], "Glaze Maker at Quill Kilns, 2018 to 2021.");
+      await run();
+      const [work, nights] = choosing((_, choices) => [addSide(choices, { name: "Work", tone: "" }).id, addSide(choices, { name: "Kiln nights", tone: "" }).id]);
+      const own = piecesOf("Glaze Maker")[0]!;
+      see(own, "public");
+      choosing((db, choices) => { chooseSide(db, choices, own, work!); letCross(db, choices, own, nights!, true); });
+      const before = stands(), had = marks();
+      // The log undoes an employer only when nothing of it is left.
+      const jobBack = way.startsWith("the log") ? await out(lineOf("role")) : null, shopBack = await out(lineOf("employer"));
+      await shopBack();
+      await jobBack?.();
+      expect(marks()).toEqual(had);
+      expect(seen(own).seen).toBe("public");
+      expect(stands().evidence).toEqual(before.evidence);
+    });
+    for (const order of [[0, 1], [1, 0]]) it(`on evidence stay on their own skill of two in one sentence, the ${order[0] ? "second" : "first"} back first, after ${way}`, async () => {
+      together([SKILL, GLAZING], "Raku firing and Tin glazing.");
+      await run();
+      choosing((_, choices) => chooseSourceSeen(choices, "document", "public"));
+      for (const link of piecesOf("Raku firing")) see(link, "private");
+      const told = (skill: string) => choosing((db, choices) => forOthers(db, choices, { tool: "prove", result: prove(db, skill) })) as { answer: { proof: number }; passages: Array<{ text: string }> };
+      const words = (skill: string) => { const { answer, passages } = told(skill); return [answer.proof, passages.map((one) => one.text)]; };
+      const before = stands(), proof = [words("Raku firing"), words("Tin glazing")];
+      const backs = [await out(lineOn("Raku firing")), await out(lineOn("Tin glazing"))];
+      for (const one of order) await backs[one]!();
+      expect([words("Raku firing"), words("Tin glazing")]).toEqual(proof);
+      expect(stands().evidence).toEqual(before.evidence);
+    });
+    it(`on evidence are not taken by something else of the same sentence in between, after ${way}`, async () => {
+      const said = together([SKILL], "Raku firing and Tin glazing.");
+      await run();
+      choosing((_, choices) => chooseSourceSeen(choices, "document", "public"));
+      const own = piecesOf("Raku firing")[0]!;
+      see(own, "private");
+      const again = await out(lineOn("Raku firing")), passage = String(rows("SELECT passage FROM suggestions WHERE id = ?", said[0]!.id)[0]!.passage);
+      suggest(home, { source: said[0]!.link, change: GLAZING, passage }, tick());
+      accept(home, [Number(rows("SELECT max(id) AS id FROM suggestions")[0]!.id)], tick());
+      expect(seen(piecesOf("Tin glazing")[0]!)).toMatchObject({ seen: "public", from: "source" });
+      await again();
+      expect(piecesOf("Raku firing")).toContain(own);
+      expect(seen(own)).toMatchObject({ seen: "private", from: "piece" });
+    });
+    it(`on evidence hold for a link that says the same and stays, after ${way}`, async () => {
+      both(ROLE, "Glaze Maker at Quill Kilns, 2018 to 2021.");
+      together([SKILL, GLAZING, { ...TIE, name: "Tin glazing" } as Change], "Raku firing and Tin glazing as Glaze Maker at Quill Kilns.");
+      await run();
+      choosing((_, choices) => chooseSourceSeen(choices, "document", "public"));
+      const copies = rows("SELECT copy_id, original_id FROM piece_copy c JOIN career_evidence e ON e.id = c.copy_id JOIN career_edges g ON e.target = 'edge:' || g.id WHERE g.relation = 'uses_skill' ORDER BY 1");
+      expect(copies).toHaveLength(2);
+      const first = rows("SELECT n.name FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id WHERE e.id = ?", copies[0]!.original_id)[0]!.name as string;
+      for (const { original_id } of copies) see(`sosia:evidence/${original_id}`, "private");
+      // Only when the piece it is a copy of belongs to something else than its own two ends.
+      expect(first).toBe("Raku firing");
+      const before = stands(), limited = () => copies.map(({ copy_id }) => choosing((db, choices) => seenOf(db, choices, `sosia:evidence/${copy_id}`).seen)), was = limited();
+      const again = await out(lineOn("Raku firing"));
+      expect(rows("SELECT id FROM career_evidence WHERE id = ?", copies[0]!.copy_id)).toHaveLength(1);
+      expect(limited()).toEqual(was);
+      await again();
+      expect(stands()).toMatchObject({ evidence: before.evidence, copies: before.copies });
+      expect(marks()).toHaveLength(2);
+    });
+  }
+  it("on evidence of a forgotten paper are forgotten too, and the others wait", async () => {
+    const said = together([SKILL, GLAZING], "Raku firing and Tin glazing.");
+    await run();
+    const [gone, left] = piecesOf("Raku firing");
+    see(gone!, "private");
+    see(left!, "described");
+    await rate(lineOn("Raku firing"), "wrong");
+    const saved = path.join(home, "backups", "saved.sosia"), restored = path.join(root, "restored");
+    await makeBackup({ home, to: saved });
+    forget(home, said[0]!.link, tick());
+    await restoreBackup({ file: saved, home: restored });
+    expect(marks()).toEqual([`piece_seen ${left}`]);
+    for (const at of [home, restored]) {
+      const db = openTwin(at), choices = openChoices(at);
+      const { added } = db.prepare("SELECT added FROM auto_accepts WHERE state = 'undone'").get() as { added: string };
+      expect((JSON.parse(added) as Array<{ id: number }>).map((one) => `sosia:evidence/${one.id}`)).toEqual([left]);
+      expect(choices.prepare("SELECT link FROM piece_seen").all().map((row) => row.link)).toEqual([left]);
+      db.close();
+      choices.close();
+    }
+    await back(lineOn("Raku firing"));
+    expect(piecesOf("Raku firing")).toEqual([left]);
+    expect(seen(left!)).toMatchObject({ seen: "described", from: "piece" });
+  });
 
   it("stay with everything that goes along with an employer", async () => {
     workshop();
@@ -337,6 +446,46 @@ describe("undo when something happened in between", () => {
   });
 });
 
+describe("what was joined into another in between", () => {
+  const CRAFT: Change = { do: "fact", kind: "skill", name: "Raku kiln craft" };
+  const ties = () => rows("SELECT f.name AS a, f.invalidated_at AS gone, t.name AS b FROM career_edges e JOIN career_nodes f ON f.id = e.from_id JOIN career_nodes t ON t.id = e.to_id WHERE e.relation = 'uses_skill' AND e.invalidated_at IS NULL");
+  it("a tie comes back on the skill that is kept, as with take it in again", async () => {
+    workshop();
+    both(CRAFT, "Raku kiln craft.");
+    await run();
+    await rate(lineOf("tie"), "wrong");
+    joinFacts(home, idOf("Raku kiln craft")!, idOf("Raku firing")!, { now: new Date(tick().now) });
+    expect(await back(lineOf("tie"))).toEqual({ left: 0 });
+    expect(ties().map((row) => [row.a, row.b].sort())).toEqual([["Glaze Maker", "Raku kiln craft"]]);
+    expect(ties()[0]!.gone).toBeNull();
+  });
+  it("papers added to a skill come back on the one that is kept", async () => {
+    workshop();
+    await run();
+    paper(SKILL, "Three says: Raku firing.");
+    await run("wide");
+    const added = Number(rows("SELECT id FROM auto_accepts WHERE line_kind = 'skill' AND made = 0")[0]!.id);
+    both(CRAFT, "Raku kiln craft.");
+    await run();
+    await rate(added, "wrong");
+    joinFacts(home, idOf("Raku kiln craft")!, idOf("Raku firing")!, { now: new Date(tick().now) });
+    expect(await back(added)).toEqual({ left: 0 });
+    expect(rows(`SELECT ${ON} AS on_ FROM career_evidence e WHERE passage = 'Three says: Raku firing.'`)).toEqual([{ on_: "Raku kiln craft" }]);
+  });
+  it("a job whose employer was joined into another says that, and not that the owner said no", async () => {
+    workshop();
+    both({ do: "fact", kind: "employer", name: "Ferry Pottery" }, "Ferry Pottery.");
+    await run();
+    const { join } = joinFacts(home, idOf("Ferry Pottery")!, idOf("Quill Kilns")!, { now: new Date(tick().now) });
+    const why = "its employer is joined with another; undo the join first";
+    expect(card(lineOf("role"))).toMatchObject({ keeps: why });
+    expect(await rate(lineOf("role"), "wrong")).toEqual({ rating: "wrong", kept: why });
+    await back(lineOf("role"));
+    undoJoin(home, join, { now: new Date(tick().now) });
+    expect(await rate(lineOf("role"), "wrong")).not.toHaveProperty("kept");
+  });
+});
+
 describe("any marks and any holds", () => {
   /** A small repeatable dice. */
   const dice = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -344,7 +493,8 @@ describe("any marks and any holds", () => {
 
   async function play(seed: number): Promise<void> {
     const next = dice(seed), pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)]!, trail: string[] = [`seed ${seed}`];
-    const made = workshop(), all = Object.values(made).flat();
+    // In half of them one sentence says all of it, and the marks on a piece are only its own.
+    const all = next() < 0.5 ? Object.values(workshop()).flat() : [...together([SHOP, ROLE, SKILL, { do: "fact", kind: "skill", name: "Tin glazing" }, { ...TIE, name: "Tin glazing" } as Change], "Raku firing and Tin glazing as Glaze Maker at Quill Kilns."), ...both(PROJECT, "Print orders at Quill Kilns since 2019.")].filter((one, i, list) => list.findIndex((other) => other.doc === one.doc) === i);
     if (next() < 0.3) paper(pick([ROLE, SKILL, PROJECT]), "Third says: much the same of Quill Kilns.");
     await run();
     if (next() < 0.5) await run("wide");
@@ -355,6 +505,7 @@ describe("any marks and any holds", () => {
       if (next() < 0.4 && name !== "Raku firing") { trail.push(`${name} side`); choosing((db, choices) => { chooseSide(db, choices, link, pick(sides)); if (next() < 0.5) letCross(db, choices, link, pick(sides), true); }); }
     }
     for (const one of rows("SELECT id FROM career_evidence WHERE target LIKE 'node:%'")) if (next() < 0.15) see(`sosia:evidence/${one.id}`, pick(["private", "described", "public"] as const));
+    if (next() < 0.5) { trail.push("papers public"); choosing((_, choices) => chooseSourceSeen(choices, "document", "public")); }
     const held = new Set<Paper>();
     const turn = (one: Paper): void => { if (held.delete(one)) { trail.push(`let go ${one.link}`); releasePaper(home, one.doc); } else { trail.push(`hold ${one.link}`); held.add(one); holdPaper(home, one.doc); } };
     for (const one of all) if (next() < 0.2) turn(one);
@@ -364,6 +515,7 @@ describe("any marks and any holds", () => {
       if (!dealt.length) return;
       const line = pick(dealt), before = stands(), was = [...held];
       const level = new Map(rows("SELECT id, name FROM career_nodes").map(({ id, name }) => [String(name), seen(`sosia:fact/${id}`).seen]));
+      const proof = new Map(rows("SELECT id FROM career_evidence").map(({ id }) => [Number(id), seen(`sosia:evidence/${id}`).seen]));
       // What may be told of: on file, with a name, and with no held paper of its own.
       const onHeld = (id: number) => rows("SELECT s.from_source AS link FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ?", id).some(({ link }) => [...held].some((one) => one.link === link));
       const active = (): number[] => rows("SELECT id FROM auto_accepts WHERE state = 'active' ORDER BY id").map((one) => Number(one.id));
@@ -376,6 +528,7 @@ describe("any marks and any holds", () => {
       const left = active();
       expect(out.also ?? [], why()).toEqual(loud.filter((id) => id !== line.id && !left.includes(id)));
       for (const [name, width] of level) { const id = idOf(name); if (id) expect(WIDTH[seen(`sosia:fact/${id}`).seen], `${why()}: ${name}`).toBeLessThanOrEqual(WIDTH[width]); }
+      for (const { id } of rows("SELECT id FROM career_evidence")) expect(WIDTH[seen(`sosia:evidence/${id}`).seen], `${why()}: evidence ${id}`).toBeLessThanOrEqual(WIDTH[proof.get(Number(id))!]);
       // Something is held or let go in between, and then as it was again, at once or after the undo.
       const moved = all.filter(() => next() < 0.15);
       for (const one of moved) turn(one);

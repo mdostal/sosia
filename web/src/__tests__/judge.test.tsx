@@ -176,6 +176,7 @@ describe("a hand of cards", () => {
     ["something was added to it since", "Kept.", /because something was added to it since\./],
     ["something under it is confirmed by the owner", "Kept.", /stays, because something that rests on it has your yes\./],
     ["something under it is edited by the owner", "Kept.", /stays, because you changed something that rests on it\./],
+    ["its employer is joined with another; undo the join first", "Kept.", /because its employer was joined with another\. Undo that join first/],
     ["something under it is joined with another fact; undo the join first", "Kept.", /because something that rests on it was joined with another fact\. Undo that join first/],
     ["you said no to something under it since", "Kept.", /because you said no to something that rests on it\./],
     ["something else on file rests on it", "Kept.", /because something else on file rests on it\./],

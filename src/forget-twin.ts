@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { type ChoiceSaid, keptSays } from "./date-choice.ts";
 import { withoutWords } from "./facet-words.ts";
+import { forgetPieces } from "./gone-pieces.ts";
 import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
@@ -454,6 +455,8 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
  */
 function forgetInLog(db: DatabaseSync, p: Plan): void {
   if (!hasTable(db, "auto_accepts")) return;
+  const touched = db.prepare("SELECT from_source AS source, passage, sources FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...p.suggestions, ...p.retainedSuggestions.map((row) => row.id)])) as Array<{ source: string; passage: string; sources: string | null }>;
+  forgetPieces(db, touched.flatMap((row) => [row, ...(JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string }>)].filter((one) => isGone(p, one.source))));
   const IN = "IN (SELECT value FROM json_each(?))", suggestions = JSON.stringify(p.suggestions), evidence = JSON.stringify([...p.evidence]);
   const factsGone = new Set([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`)]);
   const proven = db.prepare(`SELECT DISTINCT target FROM career_evidence WHERE id ${IN}`).all(evidence) as Array<{ target: string }>;
@@ -467,8 +470,7 @@ function forgetInLog(db: DatabaseSync, p: Plan): void {
   for (const { id, target, state, added } of lines) {
     // An undone line no longer rests on its fact, so it outlives it.
     if (tied.get(id) && (state === "undone" || !factsGone.has(target))) {
-      const left = state === "undone" ? [] : (JSON.parse(added) as number[]).filter((one) => !p.evidence.has(one));
-      db.prepare("UPDATE auto_accepts SET added = ? WHERE id = ?").run(JSON.stringify(left), id);
+      if (state === "active") db.prepare("UPDATE auto_accepts SET added = ? WHERE id = ?").run(JSON.stringify((JSON.parse(added) as number[]).filter((one) => !p.evidence.has(one))), id);
       continue;
     }
     const maker = state === "active" && (made.get(id) as { made: number }).made;
