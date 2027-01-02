@@ -58,7 +58,7 @@ export interface TraysProps {
   onOpen: (link: string, from: HTMLElement) => void;
   onRetry: () => Promise<boolean>;
   /** Programmatically opens a tray and moves focus to its toggle button (e.g., from the top undated jump link). */
-  openTrayRequest?: { id: TrayId; seq: number } | null;
+  openTrayRequest?: { id: TrayId; seq: number; only?: string[]; what?: string } | null;
 }
 
 export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayRequest = null }: TraysProps) {
@@ -76,6 +76,8 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
   const rowBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const focusRowKey = useRef<string | null>(null);
   const handledRequest = useRef(0);
+  /** What the top sentence's link asked for: only these rows, until the tray is closed or asked for all. */
+  const [only, setOnly] = useState<{ id: TrayId; links: ReadonlySet<string>; what: string } | null>(null);
 
   // Error retry state (same 240 ms patience rule as YearsOfUse, motion.yaml).
   const [retrying, setRetrying] = useState(false);
@@ -93,7 +95,9 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
     // Once for each press: the screen hands the same request over again on every render.
     if (!openTrayRequest || openTrayRequest.seq === handledRequest.current) return;
     handledRequest.current = openTrayRequest.seq;
-    const { id } = openTrayRequest;
+    const { id, only: links, what } = openTrayRequest;
+    setOnly(links ? { id, links: new Set(links), what: what ?? "" } : null);
+    setQueries((prev) => ({ ...prev, [id]: "" }));
     setOpenTrays((prev) => {
       if (prev.has(id)) return prev;
       const next = new Set(prev);
@@ -192,6 +196,7 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
   if (visibleTrays.length === 0) return null;
 
   const toggleTray = (id: TrayId) => {
+    setOnly((was) => (was?.id === id ? null : was));
     setOpenTrays((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -207,6 +212,7 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
   };
 
   const closeTray = (id: TrayId) => {
+    setOnly((was) => (was?.id === id ? null : was));
     setOpenTrays((prev) => {
       if (!prev.has(id)) return prev;
       const next = new Set(prev);
@@ -270,13 +276,16 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
           const count = tray.rows.length;
           const rawQuery = queries[tray.id] ?? "";
           const q = rawQuery.trim().toLowerCase();
-          const keyedRows = tray.rows.map((row, origIdx) => ({ row, rowKey: `${tray.id}:${origIdx}:${row.link}` }));
+          const asked = only?.id === tray.id ? only : null;
+          const keyedRows = tray.rows
+            .map((row, origIdx) => ({ row, rowKey: `${tray.id}:${origIdx}:${row.link}` }))
+            .filter(({ row }) => !asked || (asked.links.has(row.link) && row.kind !== "moment"));
           const filtered = q
             ? keyedRows.filter(({ row }) => `${row.name} ${row.who ?? ""} ${row.why} ${row.dates ?? ""}`.toLowerCase().includes(q))
             : keyedRows;
-          const isFull = fullTrays.has(tray.id) || Boolean(q);
+          const isFull = fullTrays.has(tray.id) || Boolean(q) || Boolean(asked);
           const seen = isFull ? filtered : filtered.slice(0, TEN);
-          const left = (q ? filtered.length : count) - seen.length;
+          const left = (q || asked ? filtered.length : count) - seen.length;
           const statusText = q ? (filtered.length > 0 ? `${filtered.length} of ${count}` : NONE_FOUND) : "";
           const isFreshRow = (index: number) => freshFrom?.id === tray.id && index >= freshFrom.n;
 
@@ -302,6 +311,14 @@ export function Trays({ loaded, mirror, openLink, onOpen, onRetry, openTrayReque
                 {isOpen && (
                   <div className={freshTray === tray.id ? "mo-appear" : undefined}>
                     <p className="about1 soft">{tray.about}</p>
+                    {asked && (
+                      <p className="about1">
+                        Shown here: the {asked.what.replace(/ (has|have) no date$/, "")} with no date.{" "}
+                        <button type="button" className="btn mo-press" onClick={() => setOnly(null)}>
+                          Show all {count.toLocaleString("en")}
+                        </button>
+                      </p>
+                    )}
                     {(count >= SEARCH || Boolean(rawQuery)) && (
                       <div className="find1">
                         <label htmlFor={`q-${tray.id}`}>Search in “{tray.name}”</label>

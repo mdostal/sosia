@@ -215,7 +215,7 @@ test("employer order, full 1440 width, non-overlapping axis, 264 px names, lanes
   // Ongoing bar at Hollowbrook runs to today with a pointed tip.
   const hollowRow = chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Hollowbrook/ }) });
   await expect(hollowRow.locator(".tl-bar-tip")).toBeVisible();
-  await expect(hollowRow).toContainText(/still going/i);
+  await expect(hollowRow.locator("button.tl-emp")).toContainText("Since Jan 2021");
 
   // Item 11: School and certificates row + legend showing all rendered shapes.
   const learnedRow = chart.locator(".tl-rows-learned");
@@ -913,4 +913,88 @@ test("after Back the page stands in the row of the address, in the chart and on 
     await expect(first.locator("#tl-opened-page")).toContainText("Larkspur Maps");
     await expect(second.locator("#tl-opened-page")).toHaveCount(0);
   }
+});
+
+for (const width of [1440, 390]) {
+  test(`after every open, close, Back and Forward the focus is on the page's title or the pressed button (${width})`, async ({ page, serve }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openTimelineAny(page, await serve("drawn-timeline"));
+    const emp = (name: string) =>
+      width >= 1100
+        ? page.locator("li.tl-row-group", { hasText: name }).locator("button.tl-emp")
+        : page.locator("li.tl-em", { hasText: name }).locator("button.tl-emp-btn");
+    const larkspur = emp("Larkspur Maps"), hollow = emp("Hollowbrook");
+    const title = (name: string) => expect(page.locator("#tl-opened-page .pg-title:focus"), `title of ${name}`).toContainText(name);
+    const button = (of: Locator) => expect(of).toBeFocused();
+
+    await larkspur.press("Enter");
+    await title("Larkspur Maps");
+    await page.keyboard.press("Escape");
+    await button(larkspur);
+    await page.keyboard.press("Enter"); // the second opening
+    await title("Larkspur Maps");
+    await page.keyboard.press("Escape");
+    await button(larkspur);
+    await page.keyboard.press("Enter");
+    await title("Larkspur Maps");
+    await hollow.press("Enter");
+    await title("Hollowbrook");
+    for (let turn = 0; turn < 2; turn++) {
+      await page.goBack();
+      await title("Larkspur Maps");
+      await page.goForward();
+      await title("Hollowbrook");
+    }
+    await page.locator("#tl-opened-page").getByRole("button", { name: "Close" }).click();
+    await button(hollow);
+    await page.goBack();
+    await title("Hollowbrook");
+    await page.goForward();
+    await button(hollow);
+    // Pressing the open one again closes it.
+    await hollow.press("Enter");
+    await title("Hollowbrook");
+    await hollow.press("Enter");
+    await button(hollow);
+  });
+}
+
+test("a skill page followed from a job stays in that job's row after Forward and reload", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTimeline(page, await serve("drawn-timeline"));
+  const row = page.locator("li.tl-row-group", { hasText: "Corrigan & Vale Print" });
+  await row.locator("button.tl-emp").click();
+  await row.locator("#tl-opened-page").getByRole("link", { name: "Orderbase" }).or(row.locator("#tl-opened-page").getByRole("button", { name: "Orderbase" })).first().click();
+  await expect(row.getByRole("article", { name: /Orderbase/ })).toBeVisible();
+  await page.goBack();
+  await expect(row.getByRole("article", { name: /Corrigan/ })).toBeVisible();
+  await page.goForward();
+  await expect(row.getByRole("article", { name: /Orderbase/ })).toBeVisible();
+  await page.reload();
+  await expect(row.getByRole("article", { name: /Orderbase/ })).toBeVisible();
+});
+
+test("a scroll does not cut off the movement of the years-from line", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("drawn-timeline"));
+  const bar = chart.locator('section.yu button.it.use[aria-label^="Orderbase"]');
+  await bar.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await bar.hover();
+  await expect(chart.locator(".years-line.mo-pin")).toHaveCount(1);
+  await page.evaluate(() => new Promise<void>((done) => {
+    window.addEventListener("scroll", () => requestAnimationFrame(() => requestAnimationFrame(() => done())), { once: true });
+    window.scrollBy(0, 2);
+  }));
+  await expect(chart.locator(".years-line.mo-pin")).toHaveCount(1, { timeout: 100 });
+});
+
+test("in a contrast theme the outline of an open bar is the bar's", async ({ page, serve }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("drawn-timeline"));
+  const job = chart.locator('button.tl-it[aria-label^="Evening class teacher"]');
+  await job.click();
+  await expect(job).toHaveAttribute("aria-expanded", "true");
+  const outlines = () => job.evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el.querySelector(".tl-bar-track")!).outlineStyle]);
+  expect(await outlines()).toEqual(["none", "solid"]);
 });

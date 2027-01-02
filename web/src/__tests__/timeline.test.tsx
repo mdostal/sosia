@@ -468,7 +468,7 @@ describe("the drawn timeline (rt-80)", () => {
     expect(parseFloat(openBar.style.width)).toBe(44);
 
     const goingBtn = within(drawn).getByRole("button", { name: /Net mender, since Mar 2019/i });
-    expect(within(drawn).getByText(/Mar 2019, still going/i)).toBeTruthy();
+    expect(within(drawn).getByRole("button", { name: /^Harbour Co Since Mar 2019/ })).toBeTruthy();
     expect(goingBtn.querySelector(".tl-bar-tip")).toBeTruthy();
     expect(goingBtn.querySelector(".tl-bar-open")).toBeNull();
   });
@@ -707,6 +707,28 @@ describe("the drawn timeline (rt-80)", () => {
     window.location.hash = back;
     expect(await within(row(/Larkspur Maps/)).findByRole("article", { name: /Larkspur Maps/ })).toBeTruthy();
     expect(within(row(/Hollowbrook/)).queryByRole("article")).toBeNull();
+  });
+
+  it("counts the jobs without a date, and pressing the count shows exactly those", async () => {
+    const user = userEvent.setup();
+    const row = (id: number, kind: string, name: string) => ({ link: `sosia:fact/${id}`, kind, name, why: "no date in any source" });
+    show(
+      careerRoutes({
+        "/api/facts": factsOf([fact(950, "Dated Mill", { kind: "employer", validFrom: "2003", validTo: "2005", end: "known", ...YES })]),
+        "/api/spans": { body: { rows: [], held: 0, undrawn: 0, trays: { undated: [row(950, "employer", "Dated Mill"), row(951, "role", "Volunteer"), row(952, "client", "Hobnail Bakery"), row(953, "certification", "Rigging card")], untied: [], projectsFromRepositories: [] } } },
+      }),
+    );
+    await chart();
+    await user.click(screen.getByRole("button", { name: "1 job has no date" }));
+    const tray = document.getElementById("tray-work")!;
+    expect(tray.textContent).toContain("Volunteer");
+    for (const other of ["Dated Mill", "Hobnail Bakery", "Rigging card"]) expect(tray.textContent).not.toContain(other);
+    await user.click(within(tray).getByRole("button", { name: "Show all 3" }));
+    expect(tray.textContent).toContain("Hobnail Bakery");
+    expect(tray.textContent).not.toContain("Dated Mill"); // it is on the chart
+    await user.click(screen.getByRole("button", { name: "1 certificate has no date" }));
+    expect(tray.textContent).toContain("Rigging card");
+    expect(tray.textContent).not.toContain("Volunteer");
   });
 
   it("goes to the tray once for one press of the link, and leaves the focus alone after it", async () => {

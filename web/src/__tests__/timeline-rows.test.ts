@@ -102,7 +102,7 @@ describe("employerRows", () => {
     expect(result.hasFreelance).toBe(true);
   });
 
-  it("excludes withdrawn items, two-employer roles, and excluded repo-only links from drawn rows", () => {
+  it("puts a two-employer role under the first, and excludes withdrawn items and repo-only links", () => {
     const items: TimelineSpanInput[] = [
       span(1, "Lead developer", { employers: ["Gullwing Ferries"], validFrom: "2014-01", validTo: "2017-06", end: "known" }),
       span(2, "Consultant", { employers: ["Pennywhistle Labs", "Ostler & Finch"], validFrom: "2015-01", validTo: "2016-01", end: "known" }),
@@ -111,8 +111,11 @@ describe("employerRows", () => {
     ];
 
     const result = employerRows(items, { excludeLinks: new Set(["sosia:fact/4"]) });
-    expect(result.rows.map((r) => r.name)).toEqual(["Gullwing Ferries"]);
-    expect(result.undated.map((u) => u.name)).toEqual(["Consultant"]);
+    expect(result.rows.map((r) => [r.name, r.roles.map((x) => x.name)])).toEqual([
+      ["Pennywhistle Labs", ["Consultant"]],
+      ["Gullwing Ferries", ["Lead developer"]],
+    ]);
+    expect(result.undated).toEqual([]);
   });
 
   it("excludes owner-denied and held-state facts from rows, learned, undated, and employerCount (blocker 1)", () => {

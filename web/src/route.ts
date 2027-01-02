@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null; from?: string } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const stripped = hash.replace(/^#/, "");
@@ -37,7 +37,7 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/seen") return { screen: "seen" };
   if (path === "/public") return { screen: "public" };
   if (path === "/neighbours") return { screen: "neighbours" };
-  if (path === "/timeline") return { screen: "timeline", at: params.get("at"), open: params.get("open") };
+  if (path === "/timeline") return { screen: "timeline", at: params.get("at"), open: params.get("open"), ...(params.get("from") ? { from: params.get("from")! } : {}) };
   const recording = /^\/recording\/(\d+)$/.exec(path);
   if (recording) {
     const turn = params.get("turn");

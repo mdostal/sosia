@@ -8687,6 +8687,20 @@ html:has(.tl-axis) {
   text-underline-offset: 3px;
 }
 
+/* In a contrast theme an open job is outlined on its bar, as pointing and the keyboard are. */
+@media (forced-colors: active) {
+  .tl-it[data-explain][aria-expanded="true"],
+  .tl-it[data-explain][aria-expanded="true"]:focus-visible {
+    outline: none;
+  }
+
+  .tl-it[aria-expanded="true"] .tl-bar-track {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+    border-radius: 4px;
+  }
+}
+
 .tl-off-note {
   position: relative;
   z-index: 3;

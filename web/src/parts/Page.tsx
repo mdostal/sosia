@@ -32,6 +32,7 @@ import {
   type Explained,
   type Part,
   type Piece,
+  timeWords,
   type PieceKind,
 } from "./explain-words.ts";
 import { SureMark } from "./Marks.tsx";
@@ -96,6 +97,7 @@ export interface OpenedFact {
   conflict?: Question;
   /** Set by the timeline: a role lies outside this employer's own years. */
   differs?: boolean;
+  endDisputed?: boolean;
 }
 
 export interface Opened {
@@ -188,6 +190,8 @@ export interface PageProps {
   errorMessage?: string;
   /** Fallback heading shown while `state="opening"` or `state="failed"` before `opened` arrives. */
   headTitle?: string;
+  /** The screen around the page decides where the focus goes on open, Back and Forward. */
+  focusByParent?: boolean;
   /** Fact link to restore focus to when returning via Back (e.g., "sosia:fact/42"). */
   focusLink?: string | null;
   /** Play entry fade when opening; set false after first entry so resizes never replay it. */
@@ -282,26 +286,14 @@ function parseDateChoiceLabel(raw: string): ParsedDateChoice | null {
   return { kind: "range", from, to };
 }
 
-function formatShortDate(iso: string): string {
-  if (iso === "going") return "still going";
-  if (iso.length === 4) return iso;
-  const m = /^(\d{4})-(\d{2})/.exec(iso);
-  if (!m) return iso;
-  const month = MONTHS[Number(m[2]) - 1];
-  return month ? `${month} ${m[1]}` : iso;
-}
-
-function formatOpenedDates(from: string | null, to: string | null): string | null {
-  if (!from && !to) return null;
-  if (from && to === "going") return `since ${formatShortDate(from)}`;
-  if (from && to) {
-    const f = formatShortDate(from);
-    const t = formatShortDate(to);
-    if (f === t) return from.length === 4 ? `some time in ${f}` : f;
-    return `${f} to ${t}`;
-  }
-  if (from) return `from ${formatShortDate(from)}`;
-  return `until ${formatShortDate(to!)}`;
+/** A line's years, in the words every other place uses. */
+function formatOpenedDates(line: { from: string | null; to: string | null; endDisputed?: boolean }): string | null {
+  if (!line.from && !line.to) return null;
+  return timeWords({
+    from: line.from ? normalizeDateToken(line.from, false) : null,
+    to: line.to ? normalizeDateToken(line.to, true) : null,
+    endDisputed: line.endDisputed,
+  });
 }
 
 function mapNodeKind(kind: CareerNodeKind): PieceKind {
@@ -503,10 +495,12 @@ function openedToPiece(opened: Opened): Piece {
   const kind = mapNodeKind(fact.kind);
   const byKind = new Map(groups.map((g) => [g.kind, g.lines]));
   const firstEmployer = byKind.get("employers")?.[0]?.name ?? null;
+  // Work at two employers names both.
+  const everyEmployer = [...new Set((byKind.get("employers") ?? []).flatMap((line) => (line.name ? [line.name] : [])))].join(" and ") || null;
   const firstClient = byKind.get("clients")?.[0]?.name ?? null;
   const firstProject = byKind.get("projects")?.[0]?.name ?? null;
   const talks = byKind.get("talks")?.length ?? 0;
-  const state = fact.differs ? "conflict" : mapSureState(fact.state, fact.takenIn, fact.conflict, numbered.length);
+  const state = fact.differs || fact.endDisputed ? "conflict" : mapSureState(fact.state, fact.takenIn, fact.conflict, numbered.length);
   const normFrom = fact.from ? normalizeDateToken(fact.from, false) : null;
   const normTo = fact.to ? normalizeDateToken(fact.to, true) : null;
   const differ = questionToDiffer(fact.conflict, { kind, from: normFrom, to: normTo });
@@ -599,8 +593,9 @@ function openedToPiece(opened: Opened): Piece {
       name: fact.name,
       from: normFrom,
       to: normTo,
-      who: firstEmployer && !isFreelanceName(firstEmployer) ? firstEmployer : null,
-      freelance: isFreelanceName(firstEmployer ?? fact.name),
+      who: everyEmployer && !isFreelanceName(everyEmployer) ? everyEmployer : null,
+      freelance: isFreelanceName(everyEmployer ?? fact.name),
+      endDisputed: fact.endDisputed,
       state,
       differ,
       sources: numbered.length,
@@ -614,7 +609,8 @@ function openedToPiece(opened: Opened): Piece {
       name: fact.name,
       from: normFrom,
       to: normTo,
-      job: firstEmployer,
+      job: everyEmployer,
+      endDisputed: fact.endDisputed,
       forWhom: firstClient,
       state,
       differ,
@@ -811,6 +807,7 @@ export function Page({
   errorMessage,
   headTitle,
   focusLink = null,
+  focusByParent = false,
   animate = true,
   onEntryDone,
   linkHref = openOnTimelineHref,
@@ -917,7 +914,7 @@ export function Page({
   // Focus heading on page follow/ready, or restore focus to the link left by on Back.
   const focusedForKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!isOpenedMode) return;
+    if (!isOpenedMode || focusByParent) return;
     const key = `${activeFactLink ?? ""}|${pageState}|${focusLink ?? ""}`;
     if (focusedForKey.current === key) return;
     const transitionedToReady = prevPageState.current !== "ready" && pageState === "ready";
@@ -934,7 +931,7 @@ export function Page({
       }
     }
     localHeadingRef.current?.focus({ preventScroll: true });
-  }, [activeFactLink, focusLink, isOpenedMode, pageState]);
+  }, [activeFactLink, focusByParent, focusLink, isOpenedMode, pageState]);
 
   useEffect(() => {
     if (pendingFocusSource === null) return;
@@ -1047,7 +1044,7 @@ export function Page({
         name: line.name ?? CARD_WORDS.heldPieceTitle,
         link: line.link,
         suggestion: line.suggestion,
-        dates: formatOpenedDates(line.from, line.to),
+        dates: formatOpenedDates(line),
         sureState,
         refs: line.sources,
         nested,

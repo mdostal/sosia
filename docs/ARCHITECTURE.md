@@ -955,7 +955,12 @@ Format 11 adds the `joins` table (with partial index `joins_drop` on active rows
 
 Each role and project in `GET /api/facts` also carries `employerRefs`, its employers' links and names (never a held or denied one), worked out in `listFacts` with the names. So two employers of one name keep their own roles; where the field is absent, what cannot be told apart stands by itself, and dates never decide which employer it was.
 
-`employerYears` gives an employer's years to its row, box, page and list: its own where it has them, otherwise from its roles. A role outside its own years is not settled by a guess: the own years show, marked "Which one?" with "sources name different years". A role with no employer reads "employer not on file". The row that holds an opened page follows from the address (`findRowForOpenLink`), the same for a press, Back, Forward and a direct link. Facts the owner denied, withdrawn ones and held-only ones are left out before anything is drawn or counted.
+Four rules hold it together, each tested over generated careers (`web/src/__tests__/timeline-words.test.ts`, `src/__tests__/timeline-places.test.ts`):
+
+- **One wording of time.** `timeSaid`/`timeWords` (`explain-words.ts`) word when an employer, role or project was, for the top sentence, row, box, page and list. No range runs backwards and a missing side is named. `employerYears` takes each side from the employer itself, else from its roles, and never where that would end the years before they begin. A role outside the own years shows them marked "Which one?". "Still going" is said only when no employer the role names has ended (`disputedEnds`). Nothing is "at" itself.
+- **Everything has a place.** `employerRows` returns `placed`, what the chart shows; `trayLeft` takes that out of the tray of work without dates. Work at two employers stands under the first and names both. "N jobs have no date" counts the roles and projects left in that tray, and pressing it shows those.
+- **One place moves the focus** (`wantFocus` in `Timeline.tsx`): to the page's title on every open, Back and Forward, to the pressed button on close. The page's own Back returns to the link it left by.
+- **The address says the row** (`findRowForOpenLink`). A followed page with no row of its own, such as a skill's, carries `from=<link>`, so a reload keeps it where it was.
 
 ## Spoken words give ties
 

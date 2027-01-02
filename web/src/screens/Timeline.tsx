@@ -3,14 +3,14 @@
 // "What you worked with" (rt-50) in the same measures, "What came up" ribbons below,
 // and undated / untied trays (rt-05) at the bottom.
 // Pressing an employer name or a bar opens its Page (rt-79) directly under its row.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, type FactRow, type Moment, type Opened as SourceOpened, type Page as ApiPage, type Status, type Theme } from "../api.ts";
 import { getOpened, type Opened as FactOpened } from "../api/opened.ts";
 import type { SpansAnswer } from "../api/spans.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts";
-import { drawn, explainWords, type Piece } from "../parts/explain-words.ts";
+import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
 import { Explain, Explained, YearsLines, focusQuietly } from "../parts/Explain.tsx";
 import { SureMark } from "../parts/Marks.tsx";
 import { Page } from "../parts/Page.tsx";
@@ -24,6 +24,8 @@ import {
   OPEN_END_PX,
   centerFocusForYears,
   employerRows,
+  employersNamed,
+  trayLeft,
   findRowForOpenLink,
   focusForScale,
   isExcludedFact,
@@ -89,16 +91,8 @@ const longDay = (iso: string): string => {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 };
 
-const spanLabel = (from: string | null, to: string | null, end?: string | null): string => {
-  if (!from) return "Dates not on file";
-  if (end === "ongoing" || to === "going") return `${shortDate(from)}, still going`;
-  if (!to) return `${shortDate(from)}, end not on file`;
-  if (to === from) return shortDate(from);
-  return `${shortDate(from)} to ${shortDate(to)}`;
-};
-
 /** Under an employer's name, in the chart and in the list. */
-const rowYears = (row: EmployerRow<FactRow>) => spanLabel(row.fromIso, row.toIso);
+const rowYears = (row: EmployerRow<FactRow>) => timeSaid({ kind: "job", name: row.name, from: row.fromIso, to: row.toIso });
 const noEmployer = (row: EmployerRow<FactRow>) => (row.key.startsWith("solo:") && row.roles.length > 0 ? "employer not on file" : "");
 const DIFFER_WORDS = "sources name different years";
 
@@ -148,7 +142,13 @@ function isPastCertification(fact: FactRow, nowMs: number): boolean {
 }
 
 function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now()): Piece {
-  const state = factSureState(fact);
+  // The bar of an employer is the employer, not a role at itself.
+  if (fact.kind === "employer" && row) return rowToPiece(row);
+  const endDisputed = row?.disputedEnds.has(fact.link) ?? false;
+  const state = endDisputed ? "conflict" : factSureState(fact);
+  const solo = Boolean(row?.key.startsWith("solo:"));
+  const names = employersNamed(fact, row && !row.free && !solo ? row.name : null);
+  const at = names.length ? names.join(" and ") : null;
   if (fact.kind === "certification") {
     return {
       kind: "certificate",
@@ -174,27 +174,20 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now
       held: fact.held,
     };
   }
+  const to = fact.end === "ongoing" ? "going" : fact.validTo ?? null;
   if (fact.kind === "project") {
-    return {
-      kind: "project",
-      name: fact.name,
-      job: row && !row.key.startsWith("solo:") ? row.name : fact.employers[0] ?? null,
-      from: fact.validFrom,
-      to: fact.end === "ongoing" ? "going" : fact.validTo ?? null,
-      state,
-      sources: fact.evidence,
-      held: fact.held,
-    };
+    return { kind: "project", name: fact.name, job: at, from: fact.validFrom, to, endDisputed, state, sources: fact.evidence, held: fact.held };
   }
   // Without an employer a role is never "at <role>", and "freelance" only where it really is.
-  const solo = Boolean(row?.key.startsWith("solo:"));
+  const free = row ? row.free : fact.employers.length === 0 && isFreelanceName(fact.name);
   return {
     kind: "role",
     name: fact.name,
-    who: row ? (row.free || solo ? null : row.name) : fact.employers[0] ?? null,
-    freelance: row ? row.free : fact.employers.length === 0 && isFreelanceName(fact.name),
+    who: free && names.length < 2 ? null : at,
+    freelance: free && names.length < 2,
     from: fact.validFrom,
-    to: fact.end === "ongoing" ? "going" : fact.validTo ?? null,
+    to,
+    endDisputed,
     state,
     sources: fact.evidence,
     held: fact.held,
@@ -205,6 +198,21 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now
 function withEmployerRefs(f: FactRow): FactRow & { employerLinks?: string[] } {
   if (!Array.isArray(f.employerRefs)) return f;
   return { ...f, employers: f.employerRefs.map((r) => r.name), employerLinks: f.employerRefs.map((r) => r.link) };
+}
+
+/** An employer's page says the years its row says, and work whose end is disputed says so there too. */
+function asTheRowSays(opened: FactOpened, grouped: EmployerRowsResult<FactRow>): FactOpened {
+  const row = opened.fact.kind === "employer" ? grouped.rows.find((r) => r.employerFact?.link === opened.fact.link) : undefined;
+  const disputed = (link: string) => grouped.disputedEnds.has(link);
+  return {
+    ...opened,
+    fact: {
+      ...opened.fact,
+      ...(row ? { from: row.fromIso, to: row.toIso, differs: row.differs } : {}),
+      ...(disputed(opened.fact.link) ? { endDisputed: true } : {}),
+    },
+    groups: opened.groups.map((g) => ({ ...g, lines: g.lines.map((line) => (disputed(line.link) ? { ...line, endDisputed: true } : line)) })),
+  };
 }
 
 function setPx(el: HTMLElement | SVGSVGElement | null, box: { left?: number; top?: number; width?: number; height?: number }): void {
@@ -260,10 +268,12 @@ function stepFocus(scale: TimelineScale, focus: number, by: number): number {
   return scale === "months" ? Date.UTC(f.getUTCFullYear() + by, f.getUTCMonth(), 1) : Date.UTC(f.getUTCFullYear(), f.getUTCMonth() + by, 1);
 }
 
-function buildTimelineHash(at: string | null, open: string | null): string {
+/** `from`: the piece a followed page was reached from, so that its row is known after a reload. */
+function buildTimelineHash(at: string | null, open: string | null, from: string | null = null): string {
   const params = new URLSearchParams();
   if (at) params.set("at", at);
   if (open) params.set("open", open);
+  if (open && from && from !== open) params.set("from", from);
   const qs = params.toString();
   return qs ? `#/timeline?${qs}` : "#/timeline";
 }
@@ -310,6 +320,29 @@ interface OpenedPageState {
   error?: string;
 }
 
+/** Where the focus goes once what an action changed is on the screen: the page's title, or the button of a closed page. */
+type WantFocus =
+  | { kind: "title"; link: string; left?: string }
+  | { kind: "button"; link: string; opener?: HTMLElement | null; triggerId?: string | null };
+
+function elementFor(want: WantFocus, state: OpenedPageState["state"] | undefined): HTMLElement | null {
+  if (want.kind === "title") {
+    const page = document.getElementById("tl-opened-page");
+    // The page's own Back returns to the link it left by.
+    const left = want.left && state === "ready" ? page?.querySelector<HTMLElement>(`[data-link="${CSS.escape(want.left)}"]`) : null;
+    return left ?? page?.querySelector<HTMLElement>(".pg-title") ?? null;
+  }
+  if (want.opener?.isConnected) return want.opener;
+  const q = (selector: string) => document.querySelector<HTMLElement>(selector);
+  const link = CSS.escape(want.link);
+  return (
+    (want.triggerId ? q(`[data-explain="${CSS.escape(want.triggerId)}"]`) : null) ??
+    q(`[data-explain="${CSS.escape(`work:${want.link}`)}"]`) ??
+    q(`[data-employer="${link}"] [data-explain^="emp:"]`) ??
+    q(`[data-works~="${link}"] [data-explain^="emp:"]`)
+  );
+}
+
 /** What was pressed, so that closing goes back to it. Which row holds the page is never kept: the address says. */
 interface PageAnchor {
   link: string;
@@ -338,6 +371,24 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const openedCache = useRef<Map<string, FactOpened>>(new Map());
   const pageReqSeq = useRef(0);
   const lastHashWritten = useRef<string | null>(null);
+  // The one place that moves the focus for the opened page: every open, close, Back and Forward says what it wants here.
+  const wantFocus = useRef<WantFocus | null>(null);
+  /** Whether a piece has a row by itself. One that has none keeps, in the address, the piece it was followed from. */
+  const hasRow = useRef<(link: string) => boolean>(() => false);
+  const openNow = useRef<string | null>(null);
+  openNow.current = pageStack.at(-1)?.link ?? null;
+  const route = readRoute(window.location.hash);
+  const addressFrom = route.screen === "timeline" ? route.from ?? null : null;
+
+  useEffect(() => {
+    const want = wantFocus.current;
+    if (!want || (want.kind === "title" && pageState?.link !== want.link)) return;
+    const target = elementFor(want, pageState?.state);
+    if (!target) return;
+    if (document.activeElement !== target) focusQuietly(target);
+    // While the page is still opening its title is only the first stop.
+    if (want.kind === "button" || pageState?.state !== "opening") wantFocus.current = null;
+  });
 
   // Settle entry animation flag once opened so resizing the window never replays .mo-appear.
   useEffect(() => {
@@ -473,8 +524,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const isTied = useMemo(() => tiedCheck(spansLoaded), [spansLoaded, tiedCheck]);
 
   const writeHash = useCallback(
-    (nextOpen: string | null) => {
-      const next = buildTimelineHash(at, nextOpen);
+    (nextOpen: string | null, from: string | null = null) => {
+      const next = buildTimelineHash(at, nextOpen, from);
       if (window.location.hash !== next) {
         lastHashWritten.current = next;
         window.location.hash = next;
@@ -520,6 +571,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   // Sync from URL prop (`openProp` from App.tsx) and browser Back/Forward (`hashchange`).
   const syncFromOpenLink = useCallback(
     (targetLink: string | null) => {
+      const was = openNow.current;
+      wantFocus.current = targetLink ? { kind: "title", link: targetLink } : was ? { kind: "button", link: was } : null;
       if (!targetLink) {
         setPageStack([]);
         setPageAnchor(null);
@@ -584,10 +637,11 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         setPageState(null);
         setPageFocusLink(null);
         setFreshPageLink(null);
+        wantFocus.current = { kind: "button", link: req.link, opener: req.opener, triggerId: req.triggerId };
         writeHash(null);
-        if (req.opener?.isConnected) focusQuietly(req.opener);
         return;
       }
+      wantFocus.current = { kind: "title", link: req.link };
       setPageFocusLink(null);
       setFreshPageLink(req.link);
       setPageAnchor({ link: req.link, triggerId: req.triggerId, opener: req.opener });
@@ -608,10 +662,11 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         const updated = prev.length > 0 ? [...prev.slice(0, -1), { ...top!, title: topTitle }] : [];
         return [...updated, { link: nextLink }];
       });
-      writeHash(nextLink);
+      wantFocus.current = { kind: "title", link: nextLink };
+      writeHash(nextLink, hasRow.current(nextLink) ? null : addressFrom ?? pageStack.at(-1)?.link ?? null);
       void loadOpenedPage(nextLink);
     },
-    [loadOpenedPage, pageState, writeHash],
+    [addressFrom, loadOpenedPage, pageStack, pageState, writeHash],
   );
 
   const backPage = useCallback(() => {
@@ -622,27 +677,23 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       const target = next.at(-1)!;
       setPageFocusLink(popped.link);
       setFreshPageLink(target.link);
-      writeHash(target.link);
+      wantFocus.current = { kind: "title", link: target.link, left: popped.link };
+      writeHash(target.link, hasRow.current(target.link) ? null : addressFrom ?? prev[0]!.link);
       void loadOpenedPage(target.link);
       return next;
     });
-  }, [loadOpenedPage, writeHash]);
+  }, [addressFrom, loadOpenedPage, writeHash]);
 
   const closePage = useCallback(() => {
     const link = pageStack[0]?.link ?? "";
     const pressed = pageAnchor?.link === link ? pageAnchor : null;
-    const returnEl = pressed?.opener?.isConnected
-      ? pressed.opener
-      : (pressed?.triggerId ? document.querySelector<HTMLElement>(`[data-explain="${CSS.escape(pressed.triggerId)}"]`) : null) ??
-        document.querySelector<HTMLElement>(`[data-explain="${CSS.escape(`work:${link}`)}"]`) ??
-        document.querySelector<HTMLElement>(`[data-employer="${CSS.escape(link)}"] [data-explain^="emp:"]`);
+    wantFocus.current = link ? { kind: "button", link, opener: pressed?.opener, triggerId: pressed?.triggerId } : null;
     setPageStack([]);
     setPageAnchor(null);
     setPageState(null);
     setPageFocusLink(null);
     setFreshPageLink(null);
     writeHash(null);
-    if (returnEl) focusQuietly(returnEl);
   }, [pageAnchor, pageStack, writeHash]);
 
   const retryPage = useCallback(() => {
@@ -758,6 +809,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
             openId={openSourceState?.id ?? null}
             openLink={openSourceState?.link ?? null}
             pageStack={pageStack}
+            addressFrom={addressFrom}
+            hasRow={hasRow}
             pageState={pageState}
             pageFocusLink={pageFocusLink}
             freshPageLink={freshPageLink}
@@ -814,6 +867,8 @@ interface DrawnProps {
   openId: string | null;
   openLink: string | null;
   pageStack: StackEntry[];
+  addressFrom: string | null;
+  hasRow: React.MutableRefObject<(link: string) => boolean>;
   pageState: OpenedPageState | null;
   pageFocusLink: string | null;
   freshPageLink: string | null;
@@ -852,6 +907,8 @@ function Drawn(props: DrawnProps) {
     openId,
     openLink,
     pageStack,
+    addressFrom,
+    hasRow,
     pageState,
     pageFocusLink,
     freshPageLink,
@@ -880,7 +937,7 @@ function Drawn(props: DrawnProps) {
     onSessionEnded,
   } = props;
 
-  const [trayOpenReq, setTrayOpenReq] = useState(0);
+  const [trayRequest, setTrayRequest] = useState<{ id: "work"; seq: number; only: string[]; what: string } | null>(null);
   const ribbons = useMemo(() => shown.map((link) => themes.find((t) => t.link === link)).filter((t): t is Theme => t !== undefined), [shown, themes]);
   const repoLinks = useMemo(
     () => new Set(spansLoaded.state === "ready" ? (spansLoaded.data.trays?.projectsFromRepositories ?? []).map((r) => r.link) : []),
@@ -940,7 +997,8 @@ function Drawn(props: DrawnProps) {
         const free = isFreelanceName(f.name);
         map.set(f.link, { kind: f.kind, employer: free ? null : f.name, freelance: free });
       } else {
-        const emp = f.employers.map((e) => e.trim()).filter(Boolean)[0] ?? null;
+        const names = employersNamed(f);
+        const emp = names.length ? names.join(" and ") : null;
         const free = Boolean(emp && isFreelanceName(emp)) || (!emp && isFreelanceName(f.name));
         map.set(f.link, { kind: f.kind, employer: free ? null : emp, freelance: free });
       }
@@ -950,6 +1008,8 @@ function Drawn(props: DrawnProps) {
 
   // Resolve which row hosts the opened Page (for both clicks and direct #/timeline?open=<link> loads).
   const activePageLink = pageStack.at(-1)?.link ?? null;
+  hasRow.current = (link) => findRowForOpenLink(grouped, link) !== null;
+
   // The one way a row is found, for a press, Back, Forward and a direct address alike: the opened
   // piece's own row, else that of the page it was followed from.
   const resolvedPageRowKey = useMemo(() => {
@@ -960,39 +1020,32 @@ function Drawn(props: DrawnProps) {
       const row = findRowForOpenLink(grouped, link);
       if (row) return row;
     }
-    return null;
-  }, [activePageLink, grouped, pageStack, pageState]);
+    return addressFrom ? findRowForOpenLink(grouped, addressFrom) : null;
+  }, [activePageLink, addressFrom, grouped, pageStack, pageState]);
 
   const summary = useMemo(() => timelineSummary(grouped, span), [grouped, span]);
-  const undatedJump = useMemo(() => {
-    const trayItems =
-      spansLoaded.state === "ready" ? (spansLoaded.data.trays?.undated ?? []).filter((item) => item.kind !== "moment") : [];
-    const seen = new Set<string>();
-    const combined: Array<{ kind: string }> = [];
-    for (const item of trayItems) {
-      if (!seen.has(item.link)) {
-        seen.add(item.link);
-        combined.push({ kind: item.kind });
-      }
-    }
-    for (const item of grouped.undated) {
-      if (!seen.has(item.link)) {
-        seen.add(item.link);
-        combined.push({ kind: item.kind });
-      }
-    }
-    return undatedJumpLabel(combined);
-  }, [grouped.undated, spansLoaded]);
+  // The tray of work without dates holds what the chart does not show, and nothing it does.
+  const trayed = useMemo<SpansLoaded>(() => {
+    if (spansLoaded.state !== "ready" || !spansLoaded.data.trays) return spansLoaded;
+    const trays = spansLoaded.data.trays;
+    return { ...spansLoaded, data: { ...spansLoaded.data, trays: { ...trays, undated: trayLeft(trays.undated ?? [], grouped.placed) } } };
+  }, [grouped.placed, spansLoaded]);
+  // Jobs and certificates without a date, each counted by its own name.
+  const jumps = useMemo(() => {
+    const undated = trayed.state === "ready" ? trayed.data.trays?.undated ?? [] : [];
+    return [["role", "project"], ["certification"]].flatMap((kinds) => {
+      const items = [...new Map(undated.filter((item) => kinds.includes(item.kind)).map((item) => [item.link, item])).values()];
+      const label = undatedJumpLabel(items);
+      return label ? [{ label, only: items.map((item) => item.link) }] : [];
+    });
+  }, [trayed]);
 
   const backEntry = pageStack.length > 1 ? pageStack.at(-2) : undefined;
   const backLabel = backEntry?.title ? `Back to ${backEntry.title}` : "Back";
 
   const renderOpenedPage = (narrow: boolean, headingLevel: 3 | 4 = 4) => {
     if (!activePageLink || !pageState) return null;
-    let opened = pageState.data ?? null;
-    // An employer's page says the years its row says.
-    const row = opened?.fact.kind === "employer" ? grouped.rows.find((r) => r.employerFact?.link === opened!.fact.link) : undefined;
-    if (opened && row) opened = { ...opened, fact: { ...opened.fact, from: row.fromIso, to: row.toIso, differs: row.differs } };
+    const opened = pageState.data ? asTheRowSays(pageState.data, grouped) : null;
     return (
       <Page
         id="tl-opened-page"
@@ -1007,6 +1060,7 @@ function Drawn(props: DrawnProps) {
         animate={freshPageLink === activePageLink}
         onEntryDone={onPageEntryDone}
         focusLink={pageFocusLink}
+        focusByParent
         backLabel={backLabel}
         onBack={pageStack.length > 1 ? onBackPage : undefined}
         onClose={onClosePage}
@@ -1021,15 +1075,15 @@ function Drawn(props: DrawnProps) {
     <>
       <p className="tl-say">
         {summary}
-        {undatedJump && (
-          <>
+        {jumps.map(({ label, only }) => (
+          <Fragment key={label}>
             {" "}
-            <button type="button" className="tl-jump mo-press" onClick={() => setTrayOpenReq((n) => n + 1)}>
-              {undatedJump}
+            <button type="button" className="tl-jump mo-press" onClick={() => setTrayRequest((last) => ({ id: "work", seq: (last?.seq ?? 0) + 1, only, what: label }))}>
+              {label}
             </button>
             .
-          </>
-        )}
+          </Fragment>
+        ))}
       </p>
       {span && fullWin ? (
         <Chart
@@ -1086,10 +1140,10 @@ function Drawn(props: DrawnProps) {
       </div>
       <AddTheme themes={themes} shown={shown} isTied={isTied} onShow={onShow} />
       <Trays
-        loaded={spansLoaded}
+        loaded={trayed}
         mirror={mirror}
         openLink={openLink}
-        openTrayRequest={trayOpenReq > 0 ? { id: "work", seq: trayOpenReq } : null}
+        openTrayRequest={trayRequest}
         onOpen={onOpen}
         onRetry={onRetrySpans}
       />
@@ -1269,7 +1323,7 @@ function Chart(props: ChartProps) {
         const whenPart = item.validFrom ? shortDate(item.validFrom) : "";
         extraText = isPastCert && item.validTo ? `${whenPart}, ran out ${shortDate(item.validTo)}` : whenPart;
       } else {
-        extraText = spanLabel(item.validFrom, item.validTo, geom.isOngoing ? "ongoing" : null);
+        extraText = timeSaid(piece);
       }
 
       const markPx = hasMark ? 20 : 0;
@@ -1623,7 +1677,8 @@ function Chart(props: ChartProps) {
       };
 
       const next = yearsLines(jobRects, techRect, viewRect);
-      setYearsFromPlay(animate);
+      // A scroll or a resize moves the line; it never takes away a movement that has begun.
+      if (animate) setYearsFromPlay(true);
       updateLines(next);
     },
     [effectiveTechId, findJobBarEls, view, wide],
@@ -2305,7 +2360,7 @@ function EmployerList({
               const isEmpOpen = activePageLink === row.openLink;
               const empId = `emp:${row.key}`;
               return (
-                <li key={row.key} className="tl-em" data-row-key={row.key} data-employer={row.openLink}>
+                <li key={row.key} className="tl-em" data-row-key={row.key} data-employer={row.openLink} data-works={row.allLinks.join(" ")}>
                   <div className="tl-emh">
                     <h3>
                       <button
