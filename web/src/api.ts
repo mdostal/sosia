@@ -150,6 +150,8 @@ export interface Status {
   ownPassages: number;
   heldEvidence: number;
   held: Record<string, number>;
+  /** Facts that show nowhere because of what is held: a number, never a name. */
+  hiddenFacts?: number;
   mode: "own" | "mirror";
   importedAt: string | null;
   twinId?: string;
@@ -177,6 +179,8 @@ export interface FactRow {
   name: string;
   summary: string | null;
   level: string | null;
+  /** A level from another fact the owner said is this one. Their yes did not name it. */
+  levelNotConfirmed?: string;
   confirmation: string;
   confirmed: boolean;
   /** Imported confirmation awaiting the owner’s yes in Sosia. */
@@ -267,6 +271,38 @@ export interface Page<T> {
   next: string | null;
 }
 
+/** One of two facts of one name. */
+export interface SameSide {
+  id: number;
+  link: string;
+  name: string;
+  employer: string | null;
+  from: string | null;
+  to: string | null;
+  sources: number;
+}
+/** Two facts of one name that the owner is asked about (src/same-name.ts). `denied`: the first has the owner's no. */
+export interface SameName {
+  kind: string;
+  own: SameSide;
+  other: SameSide;
+  /** The owner said no to the name: "one" is then a second no, to the other one. */
+  denied: boolean;
+  /** They said no to the name and yes to the other one: the two cannot become one. */
+  onlyTwo?: boolean;
+  /** What the kept one gets from the other, since it has none. */
+  takes?: Told[];
+  /** What the other one says differently. It is not taken. */
+  differs?: Told[];
+}
+/** One value: `what` is the name of a column, an attribute or a side of it. */
+export interface Told {
+  what: string;
+  value: string;
+  /** What the kept one says. */
+  yours?: string;
+}
+
 export interface Hit {
   link: string;
   kind: "fact" | "evidence" | "recording";
@@ -294,7 +330,7 @@ export interface EvidenceRow {
 }
 
 export type RecordingRow =
-  | { link: string; source: string; date: string; held: string }
+  | { link: string; source: string; date: string; held: string; /** Facts that show nowhere while it is held. */ hiddenFacts?: number }
   | { link: string; source: string; date: string; held: null; title: string; url: string | null; turns: number; ownTurns: number };
 
 export interface RecordingTurn {
@@ -306,9 +342,19 @@ export interface RecordingTurn {
 }
 
 /** A whole recording. A held one gives no title or words until it is asked for with show. */
-export type Recording =
+export type Recording = RecordingChoice & (
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean; speakers?: Array<{ name: string; owner: boolean; said?: boolean }> }
+);
+/** What the owner can decide about it, and what hangs on that. A copy of another program's twin decides nothing here. */
+export interface RecordingChoice {
+  hiddenFacts?: number;
+  canChange?: boolean;
+  released?: boolean;
+  heldByOwner?: boolean;
+  /** Whether the twin searches recordings from this program at all. */
+  searched?: boolean;
+}
 
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
@@ -740,6 +786,7 @@ export interface AddedDocument {
   lineCount: number;
   held?: string | null;
   hold?: Hold;
+  hiddenFacts?: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -754,6 +801,7 @@ export interface AddedRecording {
   speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
   released: boolean;
   heldByOwner: boolean;
+  hiddenFacts?: number;
   onTheMap: string[];
 }
 export type AddedItem = AddedDocument | AddedRecording;

@@ -12,6 +12,7 @@ import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { prunePageList } from "./material/page-list-store.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
+import { settleFills } from "./join-held.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 import { factIdentities, gluedRoleIdentity, namedKey, saysTheSame } from "./suggestion-identity.ts";
@@ -420,9 +421,11 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
     }
     return false;
   };
+  // "Are these one?" (same-name.ts) is about two facts: with either one gone there is nothing left to take back.
+  const pairGone = (raw: string | null): boolean => raw !== null && raw.includes('"pair"') && (JSON.parse(raw) as { pair?: number[] }).pair?.some((id) => goneNodes.has(id)) === true;
   for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
-    if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
+    if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
     else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = NULL WHERE question = ?").run(JSON.stringify(left), row.question);
   }
@@ -646,6 +649,12 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
   }
 }
 
+/** What a kept fact got from one joined into it (join-fill.ts) is that one's: when all of that one is forgotten, it goes too, unless another says the same. */
+function forgetFills(db: DatabaseSync, p: Plan): void {
+  const going = new Set(p.suggestions), kept = new Map(p.retainedSuggestions.map((row) => [row.id, JSON.stringify((JSON.parse(row.sources) as Array<{ change: Change }>)[0]!.change)]));
+  settleFills(db, { nodes: new Set(p.nodesGone.map((node) => node.id)), versions: new Set(p.versionsGone), says: (id, what) => (going.has(id) ? null : kept.get(id) ?? what) });
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -654,6 +663,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  forgetFills(db, p);
   forgetUndone(db, p);
   forgetInLog(db, p);
   forgetAnswers(db, p);
@@ -785,6 +795,8 @@ export function apply(db: DatabaseSync, p: Plan): void {
     for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);
   }
   forgetJoins(db, p);
+  // A fact that lost its only free source is held now, and so is what a join took from it.
+  settleFills(db);
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);

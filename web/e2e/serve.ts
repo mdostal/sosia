@@ -24,9 +24,9 @@ import { careerAnswer } from "../../src/model/fake.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
-import { checkPapers, holdPaper } from "../../src/paper-hold.ts";
+import { checkPapers, holdPaper, releasePaper } from "../../src/paper-hold.ts";
 import { runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
-import { addDocument, noteProgram, suggest } from "../../src/record.ts";
+import { accept, addDocument, listSuggestions, noteProgram, sayYesToFact, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60", "held-recordings", "held-recordings-mirror", "same-name"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -68,6 +68,51 @@ if (scenario === "models") {
   process.env.SOSIA_PORTUNUS = command;
 }
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
+// Recordings another program wrote, one that may be private and one whose voice nobody named, and a held paper: each the only source of a fact.
+if (scenario === "held-recordings" || scenario === "held-recordings-mirror") {
+  makeDemo({ home, mode: scenario === "held-recordings" ? "own" : "mirror" });
+  const now = "2026-07-01T10:00:00.000Z", db = new DatabaseSync(twinDbPath(home));
+  const known = (name: string, source: string) => addCareerEvidence({ nodeId: upsertCareerNode({ kind: "skill", name }, { db, now }).id }, { sourceKind: "document", source, passage: `${name}, as it was said` }, { db, now });
+  const talk = (key: string, more: string) => {
+    db.prepare("INSERT INTO episodes (source, external_id, title, body, content_hash, occurred_at, ingested_at, updated_at, metadata) VALUES ('zoom', ?, 'Workshop call', ?, ?, '2026-06-01T09:00:00Z', ?, ?, '{}')").run(key, `# Call\n\n## Transcript\n\n- [0:05] **Speaker 1:** I did the lug filing on the tandem.\n- [0:12] **Marlow Fenwick:** ${more}\n`, key, now, now);
+  };
+  talk("private", "I was late, after the biopsy.");
+  known("Lug filing", "episode:zoom:private");
+  known("Tandem jigs", "episode:zoom:private");
+  talk("unnamed", "And the fork came out straight.");
+  known("Fork rakes", "episode:zoom:unnamed");
+  db.close();
+  if (scenario === "held-recordings") {
+    const paper = addDocument(home, { name: "Old workshop notes.txt", text: "Rim drilling by hand" });
+    const again = new DatabaseSync(twinDbPath(home));
+    addCareerEvidence({ nodeId: upsertCareerNode({ kind: "skill", name: "Rim drilling" }, { db: again, now }).id }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Rim drilling by hand" }, { db: again, now });
+    again.close();
+    holdPaper(home, paper.id);
+  }
+}
+// "Are these one?": a skill that came back with its paper after a yes to the same name, and one the owner said no to first.
+if (scenario === "same-name") {
+  makeDemo({ home, mode: "own" });
+  const now = "2026-07-01T10:00:00.000Z";
+  const both = (name: string, held: Record<string, unknown>, yes: Record<string, unknown>, then?: (other: number) => void) => {
+    const paper = addDocument(home, { name: `${name} then.txt`, text: `${name}, as it was` }), free = addDocument(home, { name: `${name} now.txt`, text: `${name}, as it is` });
+    const db = new DatabaseSync(twinDbPath(home)), other = upsertCareerNode({ kind: "skill", name, confirmationState: "inferred", ...held }, { db, now }).id;
+    addCareerEvidence({ nodeId: other }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: `${name}, as it was` }, { db, now });
+    db.close();
+    holdPaper(home, paper.id);
+    suggest(home, { source: `${free.link}#line=1`, change: { kind: "skill", name, ...yes } as never, passage: `${name}, as it is` });
+    const asked = new DatabaseSync(twinDbPath(home), { readOnly: true }), last = listSuggestions(asked, "waiting").at(-1)!.id;
+    asked.close();
+    accept(home, [last]);
+    const mine = new DatabaseSync(twinDbPath(home));
+    mine.prepare("UPDATE career_nodes SET fluency_tier = 'proficient' WHERE kind = 'skill' AND name = ? AND id <> ? AND invalidated_at IS NULL").run(name, other);
+    mine.close();
+    releasePaper(home, paper.id);
+    then?.(other);
+  };
+  both("Lug filing", { summary: "Lugs for touring frames", fluencyTier: "architect", lastPracticedAt: "2023-08" }, { do: "fact", summary: "Filing lugs by hand" });
+  both("Rim drilling", {}, { do: "evidence", stance: "denies" }, (other) => sayYesToFact(home, other));
+}
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");
   if (scenario === "newer") db.exec("PRAGMA user_version = 99");

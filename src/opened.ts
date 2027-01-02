@@ -14,7 +14,7 @@ import { listFacts, sourceNames, type FactRow } from "./owner.ts";
 import { RELATIONS, type Presence, type Relation } from "./presence.ts";
 import { roleWorkIn, TECH_KINDS, TECH_RELATIONS, type WorkTie } from "./role-work.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
+import { edgesShown, factHidden, statesFor, type PieceState, type Stated } from "./state.ts";
 import { firstDay } from "./suggestion-identity.ts";
 import { waitingTiesByFarEnd, type WaitingTieSource, type WaitingTieTarget } from "./ties.ts";
 
@@ -258,7 +258,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const states = statesFor(db, holds);
   const shows = edgesShown(db, "owner", undefined, states);
   const rootStated = states({ nodeId: id });
-  if (rootStated.state === "held") return null;
+  if (factHidden(states, id)) return null;
 
   const sourceKey = sourceKeyOf(db);
   const nameOf = sourceNames(db);
@@ -445,15 +445,12 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     const targetOtherKey = `${parentId}|${other.kind}|${careerNodeKey(other.kind, other.name)}`;
 
     if (!shows(edge.id)) {
-      if (edgeStated.state === "held" && otherStated.state !== "denied") {
-        heldPairCandidates.set(pk, targetOtherKey);
-      } else if (edgeStated.state === "denied") {
+      // A no comes first. Else: not shown because the tie is held, or the far end is hidden, and either way on file.
+      if (edgeStated.state === "denied") {
         deniedPairs.add(pk);
+      } else if ((edgeStated.state === "held" || factHidden(states, other.id)) && otherStated.state !== "denied") {
+        heldPairCandidates.set(pk, targetOtherKey);
       }
-      return null;
-    }
-    if (otherStated.state === "held") {
-      heldPairCandidates.set(pk, targetOtherKey);
       return null;
     }
     if (otherStated.state === "denied") return null;
@@ -604,8 +601,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     const standing = (nodeId: number): boolean => {
       const node = nodeCache.get(nodeId);
       if (!node || node.invalidated_at !== null) return false;
-      const { state } = states({ nodeId });
-      return state !== "held" && state !== "denied";
+      return !factHidden(states, nodeId) && states({ nodeId }).state !== "denied";
     };
     const tiesSeen = new Map<number, WorkTie[]>();
     const work = roleWorkIn({
@@ -704,10 +700,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   }
 
   const waitingTies = waitingTiesByFarEnd(db, tieTargets, holds, {
-    visible: (nodeId) => {
-      const st = states({ nodeId }).state;
-      return st !== "held" && st !== "denied";
-    },
+    visible: (nodeId) => !factHidden(states, nodeId) && states({ nodeId }).state !== "denied",
     shows,
   });
   const projectIdSet = new Set(visibleProjects.map((p) => p.id));

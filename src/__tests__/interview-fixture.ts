@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { addCareerEvidence, upsertCareerNode, type CareerNodeKind } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
-import { viewInterview, type InterviewView } from "../interview/session.ts";
+import { answerQuestion, openInterview, skipChapter, skipQuestion, viewInterview, type InterviewView } from "../interview/session.ts";
 import { listSuggestions } from "../record.ts";
 import { openWriting } from "../writing.ts";
 
@@ -45,6 +45,13 @@ export function read<T>(home: string, work: (db: DatabaseSync) => T): T {
 }
 
 export const view = (home: string, recording: number): InterviewView => read(home, (db) => viewInterview(db, recording))!;
+/** The turn of the question the window would show now. */
+export const turnNow = (home: string): number => read(home, (db) => viewInterview(db, openInterview(db)?.recording ?? 0)?.question?.turn ?? 0);
+type Answer = Parameters<typeof answerQuestion>[1];
+/** An answer or a skip, of the question that shows. */
+export const answerShown = (home: string, input: Omit<Answer, "turn">, opts: { now?: string } = {}) => answerQuestion(home, { ...input, turn: turnNow(home) }, opts);
+export const skipShown = (home: string, opts: { now?: string } = {}): void => skipQuestion(home, turnNow(home), opts);
+export const skipChapterShown = (home: string, opts: { now?: string } = {}): void => skipChapter(home, turnNow(home), opts);
 export const waiting = (home: string) => read(home, (db) => listSuggestions(db, "waiting"));
 export const all = (home: string) => read(home, (db) => listSuggestions(db));
 

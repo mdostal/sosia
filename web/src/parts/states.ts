@@ -147,7 +147,7 @@ export const STATES: Record<StateKind, StateWords> = {
   held: {
     title: "Held",
     tone: "held",
-    says: () => "This recording is held. It stays out of every answer.",
+    says: () => "This recording is held. Its words stay out of every answer.",
     todo: "Look at it and say whether it may be used.",
     action: "Show it to me",
   },

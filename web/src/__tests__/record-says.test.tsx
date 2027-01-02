@@ -108,7 +108,7 @@ const onlyHeld = (list: Near[]) => list.length > 0 && list.every((x) => x.hidden
 const notShown = (c: Ctx, ...kinds: string[]) => of(c, ...kinds).every((x) => x.hidden) && related(c.career, c.node, true).some((x) => kinds.includes(x.o.kind) && x.hidden);
 const EVERYTHING = [...WORK, ...TECH, "outcome", "certification", "education", "coursework", "domain", "deployment", "milestone"];
 
-const sealed = (c: Ctx) => c.node.fate === "sealed";
+const sealed = (c: Ctx) => c.node.fate === "sealed" || Boolean(c.node.alsoSealed);
 /** A paper of its own, or of a tie of it: held, or out of sight because the far end is. */
 const heldPaper = (c: Ctx) => sealed(c) || near(c.career, c.node.id).some((x) => x.tie.fate === "sealed" || x.tie.fate === "held" || (x.tie.fate === "paper" && x.o.fate === "held"));
 const openPaper = (c: Ctx) => c.node.fate === "paper" || near(c.career, c.node.id).some((x) => x.tie.fate === "paper" && !x.hidden);
@@ -215,7 +215,7 @@ const ROWS: Record<string, Rule[]> = {
   "tech where": [[/^N(?:(?: at|,| and) N)*(?: and # more)?$/, (c) => uses(c).some((x) => !x.hidden)], [/^Not on file$/, (c) => noneOnFile(uses(c)) && !waitingAt(c, "used")], [/^Not shown$/, (c) => onlyHeld(uses(c))]],
   "tech years": [dateSaid, [/^still going$/, going], [/^Not on file$/, (c) => noUseYears(false)(c) && !waitingAt(c, "used")], [/^Waits for your yes$/, (c) => waitingAt(c, "used") > 0 && !uses(c).some((x) => !x.hidden && dated(x))], [/^Not shown$/, noUseYears(true)], [/^end not on file$/, noUseEnd(false)], [/^end is not shown$/, noUseEnd(true)]],
   "tech meta": [
-    [/^Proof: (?:On a profile or in a document|Only mentioned)$/, () => true],
+    [/^Proof: (?:On a profile or in a document|Only mentioned|You said it)$/, () => true],
     [/^Last used: (?:\w{3} )?\d{4}(?:, rusty)?$/, (c) => Boolean(c.node.from || c.node.to) || uses(c).some((x) => !x.hidden && dated(x))],
   ],
   when: [

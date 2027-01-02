@@ -14,7 +14,7 @@ export interface Unfiltered {
   touching(id: number): ReadonlyArray<{ id: number; a: number; b: number; relation: string }>;
   edgeState(id: number): string;
   /** Null for a withdrawn or unknown piece. */
-  node(id: number): { kind: CareerNodeKind; state: string; from: boolean; to: boolean } | null;
+  node(id: number): { kind: CareerNodeKind; state: string; hidden: boolean; from: boolean; to: boolean } | null;
   /** Whether there is any paper on this tie at all, held or not. */
   hasPaper(target: string): boolean;
   /** Whether a paper on this piece or one of its ties is held. */
@@ -52,7 +52,8 @@ export function lookAround(graph: Unfiltered, root: number): Around {
       if (state === "denied" || !other || other.state === "denied") continue;
       // A colleague's things are not this role's, and not something this role's page is missing.
       if (rootKind === "role" && !direct && other.kind === "role") continue;
-      const hidden = from.hidden || state === "held" || other.state === "held";
+      // A tie that is held is not shown, and neither is a far end that is hidden (`factHidden`).
+      const hidden = from.hidden || state === "held" || other.hidden;
       // Deeper than the piece itself, a project or a client only looks for its employer.
       const only = !direct && (rootKind === "project" || rootKind === "client");
       // A role's employer is the one it is tied to itself, not one that a project of it names.

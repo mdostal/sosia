@@ -20,6 +20,8 @@ export interface MadeNode {
   fate: Fate;
   from: string | null;
   to: string | null;
+  /** Also has a paper that is held: one fact made of two, and the held one's paper held again. */
+  alsoSealed?: boolean;
 }
 export interface MadeTie {
   from: number;
@@ -49,8 +51,8 @@ const DATES: Array<[string | null, string | null]> = [
 ];
 
 export async function* careers(dir: string, first: number, count: number): AsyncGenerator<Career> {
-  const [store, home, openedMod, owner, holdMod, record] = await Promise.all(
-    ["graph/store.ts", "home.ts", "opened.ts", "owner.ts", "paper-hold.ts", "record.ts"].map(core),
+  const [store, home, openedMod, owner, holdMod, record, sameName] = await Promise.all(
+    ["graph/store.ts", "home.ts", "opened.ts", "owner.ts", "paper-hold.ts", "record.ts", "same-name.ts"].map(core),
   );
   const { DatabaseSync } = await import("node:sqlite");
   for (let n = first; n < first + count; n += 1) {
@@ -181,6 +183,46 @@ export async function* careers(dir: string, first: number, count: number): Async
     }
     holdMod.holdPaper(dir_, sealed.id);
 
+    // One career in three: a fact held, said again from a free paper, let go, made "one" with it, and held again (#299).
+    const joined: string[] = [];
+    if (n % 3 === 1) {
+      const kind: Kind = n % 2 ? "skill" : "employer";
+      const name = `Twice ${n}`;
+      const then = doc("then", `${name}, as it was.`), now = doc("now", `${name}, as it is.`);
+      const write = (work: (db: any) => number): number => {
+        const db = new DatabaseSync(home.twinDbPath(dir_));
+        try {
+          return work(db);
+        } finally {
+          db.close();
+        }
+      };
+      // A job has one employer: "one" never writes a second, so that tie goes to a job with none.
+      const job = standing(roles).find((role) => kind === "skill" || !write((db) => Number(db.prepare("SELECT COUNT(*) AS c FROM career_edges WHERE from_id = ? AND relation = 'role_at' AND invalidated_at IS NULL").get(role.id).c)));
+      const paper = { sourceKind: "document", source: `${then.link}#line=1`, passage: `${name}, as it was.` };
+      const other = write((db) => {
+        const id: number = store.upsertCareerNode({ kind, name, identityKey: `then${n}`, validFrom: "2009", confirmationState: "inferred" }, { db }).id;
+        store.addCareerEvidence({ nodeId: id }, paper, { db });
+        if (job) {
+          const edge = store.linkCareerNodes({ fromId: job.id, toId: id, relation: kind === "skill" ? "uses_skill" : "role_at", confirmationState: "proposed" }, { db }).id;
+          store.addCareerEvidence({ edgeId: edge }, paper, { db });
+        }
+        return id;
+      });
+      holdMod.holdPaper(dir_, then.id);
+      if (record.suggest(dir_, { source: `${now.link}#line=1`, passage: `${name}, as it is.`, change: { do: "fact", kind, name } }) !== "added") throw new Error(`not asked: ${name}`);
+      const asked = write((db) => record.listSuggestions(db, "waiting").at(-1).id);
+      record.accept(dir_, [asked]);
+      const own = write((db) => Number(db.prepare("SELECT id FROM career_nodes WHERE name = ? AND id <> ?").get(name, other).id));
+      holdMod.releasePaper(dir_, then.id);
+      sameName.answerSameName(dir_, own, other, true);
+      holdMod.holdPaper(dir_, then.id);
+      nodes.set(own, { id: own, kind, name, fate: "paper", from: null, to: null, alsoSealed: true });
+      nodes.set(other, { id: other, kind, name, fate: "gone", from: "2009", to: null });
+      if (job) ties.push({ from: job.id, to: own, relation: kind === "skill" ? "uses_skill" : "role_at", fate: "held" });
+      joined.push(name, `${name}, as it was.`, `${name}, as it is.`, "then.txt", "now.txt");
+    }
+
     const r = home.openTwin(dir_);
     const pieces: Career["pieces"] = [];
     try {
@@ -190,7 +232,7 @@ export async function* careers(dir: string, first: number, count: number): Async
     } finally {
       r.close();
     }
-    const names = [...[...nodes.values()].map((x) => x.name), "Hemp", "Flax", "Jute", "Sorrel", "waiting.txt", "open.txt", "against.txt", "sealed.txt", "Seen at work.", "Kept away.", "Not so.", ...passages, ...passages.map((_, i) => `waiting-${i + 1}.txt`)];
+    const names = [...joined, ...[...nodes.values()].map((x) => x.name), "Hemp", "Flax", "Jute", "Sorrel", "waiting.txt", "open.txt", "against.txt", "sealed.txt", "Seen at work.", "Kept away.", "Not so.", ...passages, ...passages.map((_, i) => `waiting-${i + 1}.txt`)];
     yield { n, nodes, ties, waiting, names, pieces };
   }
 }

@@ -29,7 +29,7 @@ import { holdEvidence, indexEvidence } from "../held.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { readOwnTurns } from "../interview/own-turns.ts";
 import { readAnswers } from "../interview/read.ts";
-import { answerQuestion, questionsView, snapshotOf, startInterview, viewInterview } from "../interview/session.ts";
+import { questionsView, snapshotOf, startInterview, viewInterview } from "../interview/session.ts";
 import { searchablePieces } from "../meaning.ts";
 import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
@@ -47,7 +47,7 @@ import { trays } from "../untied.ts";
 import { addWriting, openWriting } from "../writing.ts";
 import { bears, find, named, open, prove, readDocument, resumeFacts } from "../twin.ts";
 import { addEdges, EDGE_DOORS, letAllSee } from "./edge-doors.ts";
-import { read, view, waiting, weaver } from "./interview-fixture.ts";
+import { answerShown, read, view, waiting, weaver } from "./interview-fixture.ts";
 import { putTie } from "./tie-rows.ts";
 
 export const MARKER = "quillfeather";
@@ -440,9 +440,9 @@ it("hides and gives back evidence under both names of one recording at once", ()
 /** An interview with two answers. The word is in both; one has its yes, and the other waits. */
 function interviewed(): number {
   const recording = startInterview(home, { depth: "mid_career", now: NOW });
-  answerQuestion(home, { text: `It saved 3 hours a week with a ${MARKER} shuttle because the shed opens wider.` }, at);
+  answerShown(home, { text: `It saved 3 hours a week with a ${MARKER} shuttle because the shed opens wider.` }, at);
   accept(home, [waiting(home)[0]!.id], at);
-  answerQuestion(home, { text: `The ${MARKER} reed was my own idea, and it took 2 months.` }, at);
+  answerShown(home, { text: `The ${MARKER} reed was my own idea, and it took 2 months.` }, at);
   return recording;
 }
 
@@ -465,7 +465,7 @@ describe("an interview of the owner's that is held", () => {
   it("is held in its view by an answer that looks private, and goes on", () => {
     home = weaver(root);
     const recording = startInterview(home, { depth: "mid_career", now: NOW });
-    answerQuestion(home, { text: `The ${MARKER} prescription came late.` }, at);
+    answerShown(home, { text: `The ${MARKER} prescription came late.` }, at);
     expect(view(home, recording)).toMatchObject({ held: "may be private", turns: [] });
     expect(view(home, recording).question).not.toBeNull();
     expect(showing(home)).toEqual([]);

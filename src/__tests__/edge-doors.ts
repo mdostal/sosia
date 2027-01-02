@@ -129,6 +129,6 @@ export function everyDoor(db: DatabaseSync): string {
       skills: "skills" in skills ? skills.skills : skills,
       resume: resumeFacts(db, "Kiln watching wanted"),
       bears: bears(db, "Heat care"),
-    }, (key, value: unknown) => (["state", "employerStates", "freshness", "fresh", "daysSince"].includes(key) ? undefined : value));
+    }, (key, value: unknown) => (["state", "employerStates", "freshness", "fresh", "daysSince", "key"].includes(key) ? undefined : value));
   } finally { store.close(); choices.close(); }
 }

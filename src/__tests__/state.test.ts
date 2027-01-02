@@ -466,8 +466,9 @@ describe("what GigRadar brought", () => {
     fs.writeFileSync(path.join(gigradar, "capabilities.cjs"), "console.log(JSON.stringify({keepsCollecting:true,version:1}))");
     await switchNow({ home, source, gigradar, solid: true, now: new Date(NOW) } as Parameters<typeof switchNow>[0]);
   };
-  // What the code from before rt-51 (9f913b3) answered at every door, on the same two twins.
-  const BEFORE = { mirror: "8609ea7ca8cef4578b1c7b1bae06eecdacbcb5e9f14c6223b7758c55581ca260", switched: "c095c82f4966b981be3a03bd6b0b7a6e9bf87838837d7e4db748a745ebedd193" };
+  // What the code from before rt-51 (9f913b3) answered at every door, on the same two twins. Without a fact's `key`, which
+  // no door gives any more (it can name a held fact): the code from before that gives these two as well, once `key` is left out.
+  const BEFORE = { mirror: "21d76d36f642216e525cf246c45a37968045841e62bf32280a83cf1a60682bca", switched: "80387cf189461d20d8fba177300de9705aed589962c1c8172254afc0320e4c75" };
 
   it("is told at every door as before, in a mirror and after the switch", async () => {
     const source = exported();

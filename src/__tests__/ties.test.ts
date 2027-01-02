@@ -20,7 +20,7 @@ const to = (end: Tie["to"], near: Partial<Tie> = {}): Tie => TieSchema.parse({ d
 const role = (more: Partial<Tie["to"]> = {}): Tie => to({ kind: "role", name: "Systems developer", ...more });
 const certificate = (more: Partial<Tie["to"]> = {}): Tie => to({ kind: "certification", name: "Harbour Systems Certificate", ...more });
 
-const facts = (employers: Record<string, string> = {}): FactIdentities => ({ entries: [], byKey: new Map(), byId: new Map(), employerKeys: new Map(Object.entries(employers)) });
+const facts = (employers: Record<string, string> = {}): FactIdentities => ({ entries: [], byKey: new Map(), byId: new Map(), employerKeys: new Map(Object.entries(employers)), hidden: () => false, heldEmployerNames: new Map() });
 const NONE = facts();
 /** "Gullwing" is another name of the employer "Gullwing Ferries". */
 const ALIAS = facts({ "gullwing ferries": "node:7", gullwing: "node:7", "copperline transit": "node:8" });

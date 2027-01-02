@@ -558,7 +558,7 @@ function rulesNow(db: DatabaseSync) {
     const { from: _from, to: _to, ...undated } = change as FactChange;
     return (
       refusedAcross(db, change, { facts, found, ties: refusals.ties, withdrawnEdges: refusals.withdrawnEdges }, source) ||
-      factMatches(undated as Change, facts, { withdrawn: true }).maybe.some((row) => row.invalidated_at)
+      factMatches(undated as Change, facts, { withdrawn: true, held: true }).maybe.some((row) => row.invalidated_at)
     );
   };
   const holds = sourceHolds(db);
@@ -1104,7 +1104,7 @@ function classifyFactCandidate(
     const hasEmployerOnFile = (row: FactRow): boolean =>
       (rules.facts.byId.get(row.id)?.some((entry) => entry.identity.employer) ?? false) ||
       (row.kind === "role" && Boolean(gluedRoleIdentity({ do: "fact", kind: "role", name: row.name }, rules.facts)));
-    const matchingOnFile = factMatches(change, rules.facts).sure.filter(
+    const matchingOnFile = factMatches(change, rules.facts, { held: true }).sure.filter(
       (row) =>
         rules.states({ nodeId: row.id }).state !== "denied" &&
         (!NEEDS_EMPLOYER_KINDS.has(line.kind) || hasEmployerOnFile(row)),

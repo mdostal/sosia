@@ -320,6 +320,13 @@ describe("the record", () => {
     expect(screen.getByText(/“Not on file” does not mean no/)).toBeTruthy();
   });
 
+  it("shows a level their yes did not name as not confirmed", async () => {
+    fakeServer({ ...opens(), "/api/facts": page([fact(4, "Ash Glazing", { kind: "skill", confirmed: true, levelNotConfirmed: "expert", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) })]) });
+    render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Ash Glazing/ }));
+    expect(await screen.findByText("Level: Expert, not confirmed")).toBeTruthy();
+  });
+
   it("opens a technology's page, and gives focus back to the row on Escape", async () => {
     fakeServer(opens());
     render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);

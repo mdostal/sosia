@@ -10,13 +10,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import { answerCard, careerCards, groupLines, type CareerCard, type LineAnswer, type LineResult } from "../career-cards.ts";
 import { openTwin, twinDbPath } from "../home.ts";
-import { answerQuestion, catchUp, questionsView, startInterview } from "../interview/session.ts";
+import { catchUp, questionsView, startInterview } from "../interview/session.ts";
 import { readDocument } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
 import { listWaiting } from "../owner.ts";
 import { addDocument, holdRecording, KeptChangeSchema, releaseRecording, suggest, write } from "../record.ts";
 import { nextTalk, readBack, waitingGroups } from "../review.ts";
 import { makeLoad } from "./career-load.ts";
+import { answerShown } from "./interview-fixture.ts";
 
 const NOW = "2026-07-02T10:00:00.000Z", MANY = 30_000, FEW = 2_500;
 let root: string, few: string, many: string, copies = 0;
@@ -354,7 +355,7 @@ describe("the work is done once", () => {
   it("makes one batch for the answers of an interview that was held", () => {
     const home = copyOf(few), recording = startInterview(home, { now: NOW });
     holdRecording(home, recording);
-    for (const text of ["I made the first one of clay.", "The second one was made of glass.", "The third one is of wool."]) answerQuestion(home, { text, about: { kind: "project", name: text.split(" ").at(-1)! }, moveOn: true }, { now: NOW });
+    for (const text of ["I made the first one of clay.", "The second one was made of glass.", "The third one is of wool."]) answerShown(home, { text, about: { kind: "project", name: text.split(" ").at(-1)! }, moveOn: true }, { now: NOW });
     releaseRecording(home, recording);
     const waits = () => read(home, (db) => Number(db.prepare("SELECT count(*) AS n FROM suggestions WHERE from_source LIKE ?").get(`sosia:recording/${recording}#%`)!.n));
     expect(waits()).toBe(0);
@@ -397,6 +398,6 @@ describe(`the time it takes, at ${MANY.toLocaleString("en")} waiting`, () => {
   it("the next question of an interview", () => {
     const home = copyOf(many);
     startInterview(home, { now: NOW });
-    expect(cpu(() => { answerQuestion(home, { text: "Two of us made it in one winter." }, { now: NOW }); read(home, (db) => questionsView(db, { now: NOW })); })).toBeLessThan(2000);
+    expect(cpu(() => { answerShown(home, { text: "Two of us made it in one winter." }, { now: NOW }); read(home, (db) => questionsView(db, { now: NOW })); })).toBeLessThan(2000);
   }, 60_000);
 });

@@ -10,6 +10,7 @@ import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/d
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
 import { either, missing } from "../parts/missing.ts";
 import { Page, type PageLoadState } from "../parts/Page.tsx";
+import { notShown } from "../parts/RecordingHold.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
@@ -221,6 +222,12 @@ export function SkillMeta({ fact }: { fact: FactRow }) {
       {fact.level && (
         <>
           <span>Level: {upper(fact.level)}</span>
+          {" · "}
+        </>
+      )}
+      {!fact.level && fact.levelNotConfirmed && (
+        <>
+          <span>Level: {upper(fact.levelNotConfirmed)}, not confirmed</span>
           {" · "}
         </>
       )}
@@ -486,6 +493,7 @@ export function Record({
                 <View
                   key={`${view}-${revision}`}
                   view={view}
+                  hidden={(twin.state === "ready" && twin.twin.hiddenFacts) || 0}
                   sorted={sorted}
                   only={onlyFilters}
                   mirror={mirror}
@@ -602,7 +610,7 @@ type Tools = {
   onClearOnly: () => void;
 };
 
-function View({ view, onOpenSource, failed, ...tools }: { view: ViewId; onOpenSource: OnOpen; failed: Failed } & Tools) {
+function View({ view, hidden, onOpenSource, failed, ...tools }: { view: ViewId; /** Facts that show nowhere because of what is held. */ hidden: number; onOpenSource: OnOpen; failed: Failed } & Tools) {
   if (view === "jobs") return <CareerTab tab="jobs" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "projects") return <CareerTab tab="projects" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "technologies") return <CareerTab tab="technologies" onOpenSource={onOpenSource} failed={failed} {...tools} />;
@@ -613,6 +621,14 @@ function View({ view, onOpenSource, failed, ...tools }: { view: ViewId; onOpenSo
   if (view === "recordings") return <Recordings held={undefined} failed={failed} />;
   return (
     <>
+      {hidden > 0 && (
+        <p>
+          <strong>
+            {hidden.toLocaleString("en")} {hidden === 1 ? "fact is" : "facts are"} not shown because of what is held.
+          </strong>{" "}
+          They show again once it is let go. Held papers are listed in <a href="#/add">Add</a>.
+        </p>
+      )}
       <Recordings held failed={failed} />
       <Evidence held onOpen={onOpenSource} failed={failed} />
     </>
@@ -1494,7 +1510,7 @@ function Recordings({ held, failed }: { held: boolean | undefined; failed: Faile
                         <>
                           <span className="fact-name">A held recording</span>
                           <span className="soft">
-                            {day(row.date)} · {heldSays(row.held)}
+                            {[day(row.date), heldSays(row.held), notShown(row.hiddenFacts)].filter(Boolean).join(" · ")}
                           </span>
                         </>
                       )}
