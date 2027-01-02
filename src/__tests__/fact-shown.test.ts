@@ -81,11 +81,11 @@ it("shows what an open paper says of this very fact, and only as exactly as it s
   const id = fact("role", "Kiln keeper", DATES, [open, held]), other = fact("project", "Kiln keeper", DATES, [near, held]);
   holdPaper(home, held.id);
   expect(shown(id)).toMatchObject({ summary: null, from: "1951", to: "1957-08" });
-  // The years there are the glaze mixer's.
-  expect(shown(other)).toMatchObject(NOTHING);
+  // Nobody can tell whose years these are, but an open paper of this very fact has them: nothing comes out by showing them.
+  expect(shown(other)).toMatchObject({ summary: null, from: "1951-03", to: "1957-08" });
 });
 
-it.each<[string, boolean, object]>([["the owner typed", true, { from: "1951-03", to: "1957-08" }], ["the held paper gave, under the same yes", false, { from: null, to: null }]])("a yes: dates that %s", (_what, typed, dates) => {
+it.each<[string, boolean, object]>([["the owner typed", true, { from: "1951-03", to: "1957-08" }], ["stood on the card, from a paper that is held since", false, { from: "1951-03", to: "1957-08" }]])("a yes covers the dates that %s", (_what, typed, dates) => {
   const open = made("a.txt", "Kiln keeper"), held = made("b.txt", "Kiln keeper, March 1951 to August 1957");
   const plain: Change = { do: "fact", kind: "project", name: "Kiln keeper" }, full: Change = { ...plain, from: "1951-03", to: "1957-08" };
   const [done] = accept(home, [waits(typed ? plain : full, typed ? open : held)], { ...at, ...(typed ? { change: full as never } : {}) });
@@ -99,7 +99,7 @@ it("a yes that no person gave never passes for the owner's typing", () => {
   const open = made("a.txt", "Kiln keeper"), held = made("b.txt", "Kiln keeper, March 1951 to August 1957");
   const plain: Change = { do: "fact", kind: "project", name: "Kiln keeper" }, full: Change = { ...plain, from: "1951-03", to: "1957-08" };
   const suggestion = waits(plain, open), [done] = accept(home, [suggestion], { ...at, change: full as never }), id = Number(done!.link.split("/")[1]);
-  accept(home, [waits(full, held)], at);
+  write(home, (db) => void addCareerEvidence({ nodeId: id }, { sourceKind: "document", source: `${held.link}#line=1`, passage: held.text }, { db, ...at }));
   holdPaper(home, held.id);
   expect(shown(id).from).toBe("1951-03");
   write(home, (db) => {
@@ -111,7 +111,7 @@ it("a yes that no person gave never passes for the owner's typing", () => {
 it("a fact that was joined into another is judged by its own papers, which moved with it", () => {
   const open = made("a.txt", "Kiln keeper"), held = made("b.txt", "Kiln minder"), free = made("c.txt", "Kiln helper");
   const keep = fact("role", "Kiln keeper", { confirmationState: "owner_confirmed" }, [open]);
-  const drop = fact("role", "Kiln minder", { ...DATES, confirmationState: "owner_confirmed" }, [held]), other = fact("role", "Kiln helper", { summary: "Swept", confirmationState: "owner_confirmed" }, [free]);
+  const drop = fact("role", "Kiln minder", DATES, [held]), other = fact("role", "Kiln helper", { summary: "Swept", confirmationState: "owner_confirmed" }, [free]);
   joinFacts(home, keep, drop, { now: new Date(NOW) });
   joinFacts(home, keep, other, { now: new Date(NOW) });
   holdPaper(home, held.id);
@@ -138,7 +138,7 @@ it("the reason and the years of a tie, and who the employer is, stay back when o
 
 it.each(["skill", "education", "concept"] as const)("the panel and the Waiting card say that a detail of a %s is not shown", (kind) => {
   const open = made("a.txt", "Kiln keeper"), held = made("b.txt", "Kiln keeper of Zorvani Guild, March 1951 to August 1957");
-  const id = fact(kind, "Kiln keeper", { ...DATES, confirmationState: "owner_confirmed", attributes: { place: "Zorvani Guild" } }, [open, held]);
+  const id = fact(kind, "Kiln keeper", { ...DATES, attributes: { place: "Zorvani Guild" } }, [open, held]);
   waits({ do: "fact", kind, name: "Kiln keeper" }, made("d.txt", "Also: Kiln keeper"));
   const look = () => read((db) => {
     const row = listWaiting(db).items.find((one) => one.type === "suggestion")!;

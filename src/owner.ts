@@ -88,6 +88,8 @@ export interface FactRow {
   name: string;
   summary: string | null;
   level: Level | null;
+  /** There is a level, and only a held paper says it: then null is "not shown". */
+  levelNotShown?: true;
   /** A level from another fact the owner said is this one. Their yes did not name it. */
   levelNotConfirmed?: Level;
   confirmation: ConfirmationState;
@@ -926,6 +928,7 @@ export function listFacts(
       summary: row.summary,
       // The level that stands, as prove() gives it: not one that was only proposed since, and none for a withdrawn fact.
       level: stands?.level ?? null,
+      ...(stands && !stands.level && told.hides(row.id).levelNotShown ? { levelNotShown: true as const } : {}),
       ...(unsaid.has(row.id) ? { levelNotConfirmed: unsaid.get(row.id)! } : {}),
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",

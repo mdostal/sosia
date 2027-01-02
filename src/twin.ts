@@ -35,7 +35,7 @@ import { attributesShown, versionsShown } from "./held-names.ts";
 import { quietTurns } from "./interview/quiet.ts";
 import { isKeyOf } from "./suggestion-identity.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHold, evidenceHolds, evidenceSetAside, facetsShown, heldEvidence, originOf, shown } from "./held.ts";
+import { evidenceHold, type EvidenceHolds, evidenceHolds, evidenceSetAside, facetsShown, heldEvidence, originOf, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { joinedTrail, levelsFromJoins } from "./joined.ts";
 import { recordingHold, recordingHoldOf, sourceHolds, type Holds } from "./recording-hold.ts";
@@ -73,8 +73,11 @@ interface EdgeEvidenceGate {
   check: (evidenceId: number, target: string) => { allowed: boolean; ownerOnly: boolean; takenIn: boolean };
   states: () => ReturnType<typeof statesFor>;
   facts: () => FactsShown;
+  /** Why a piece of evidence is held, or null: one reading for the whole answer. */
+  holds: EvidenceHolds;
 }
 function edgeEvidenceGate(db: DatabaseSync): EdgeEvidenceGate {
+  const holds = evidenceHolds(db);
   let facts: FactsShown | undefined, loaded: { states: ReturnType<typeof statesFor>; owner: (id: number) => boolean; model: (id: number) => boolean; aside: Set<number> } | undefined;
   const load = () => {
     if (!loaded) {
@@ -98,7 +101,8 @@ function edgeEvidenceGate(db: DatabaseSync): EdgeEvidenceGate {
       return { allowed: true, ownerOnly: !state.model(edgeId), takenIn: state.states({ edgeId }).state === "taken_in" };
     },
     states: () => load().states,
-    facts: () => (facts ??= factsShown(db)),
+    facts: () => (facts ??= factsShown(db, { evHolds: holds })),
+    holds,
   };
 }
 
@@ -120,9 +124,8 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind, gate?: E
     const autoAccepted = states({ nodeId: node.id }).takenIn;
     return { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}), ...(autoAccepted ? { autoAccepted: true as const } : {}) };
   }
-  if (evidenceHold(db, id) !== null) return null;
   const row = db.prepare("SELECT target, source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { target: string; source_kind: string; source: string; passage: string; created_at: string } | undefined;
-  if (!row) return null;
+  if (!row || (gate ? gate.holds({ id, source: row.source }) : evidenceHold(db, id)) !== null) return null;
   const checked = (gate ?? edgeEvidenceGate(db)).check(id, row.target);
   if (!checked.allowed) return null;
   return { link, kind, title: row.source, text: clip(row.passage), date: row.created_at, standing: row.source_kind, ...(checked.ownerOnly ? { ownerOnly: true as const } : {}), ...(checked.takenIn ? { takenIn: true as const } : {}) };
@@ -138,18 +141,37 @@ const RANKED_AT_MOST = 4000;
 
 /** The words a fact is found by, as indexFacts() and reindex() write them. */
 const indexedWords = (node: CareerNode): string => `${node.name} ${node.summary ?? ""}${node.kind === "certification" ? ` certificate certificates ${typeof node.attributes.issuer === "string" ? node.attributes.issuer : ""}` : ""}`;
-/** Whether a question finds a text, read as find_index reads it. Only asked for a fact with a held paper. */
-function shownWords(): { match(text: string, match: string): boolean; close(): void } {
-  let words: DatabaseSync | undefined;
+/**
+ * How well a question fits a text, read and ranked as find_index does it (bm25, as SQLite documents it), or null when it
+ * does not find it. Only asked for a fact whose words are not all shown: the index has them all, and neither whether it
+ * is found nor where it stands may tell of the others. (How long a text is on average, over the whole index, still counts them all.)
+ */
+function shownWords(db: DatabaseSync): { rank(text: string, match: string, phrases: readonly string[]): number | null; close(): void } {
+  let words: DatabaseSync | undefined, all: { rows: number; length: number } | undefined;
+  const having = new Map<string, number>();
+  /** How many rows the index has, and how many words one has on average: its own record of it, numbers of seven bits a byte. */
+  const averages = (): { rows: number; length: number } => {
+    const { block } = db.prepare("SELECT block FROM find_index_data WHERE id = 1").get() as { block: Uint8Array }, numbers: number[] = [];
+    let value = 0;
+    for (const byte of block) { value = value * 128 + (byte & 127); if (byte < 128) { numbers.push(value); value = 0; } }
+    const [rows = 1, ...tokens] = numbers;
+    return { rows, length: tokens.reduce((a, b) => a + b, 0) / Math.max(rows, 1) };
+  };
   return {
-    match(text, match) {
+    rank(text, match, phrases) {
       if (!words) {
         words = new DatabaseSync(":memory:");
-        words.exec("CREATE VIRTUAL TABLE one USING fts5 (text, tokenize = 'porter unicode61 remove_diacritics 2')");
+        words.exec("CREATE VIRTUAL TABLE one USING fts5 (text, tokenize = 'porter unicode61 remove_diacritics 2'); CREATE VIRTUAL TABLE each USING fts5vocab (one, 'instance')");
       }
       words.exec("DELETE FROM one");
       words.prepare("INSERT INTO one (text) VALUES (?)").run(text);
-      return words.prepare("SELECT 1 FROM one WHERE one MATCH ?").get(match) !== undefined;
+      if (words.prepare("SELECT 1 FROM one WHERE one MATCH ?").get(match) === undefined) return null;
+      const { rows, length } = (all ??= averages()), own = (words.prepare("SELECT COUNT(*) AS n FROM each").get() as { n: number }).n, times = words.prepare("SELECT highlight(one, 0, char(1), '') AS text FROM one WHERE one MATCH ?");
+      return -phrases.reduce((sum, phrase) => {
+        if (!having.has(phrase)) having.set(phrase, Number((db.prepare("SELECT count(*) AS n FROM find_index WHERE find_index MATCH ?").get(phrase) as { n: number }).n));
+        const n = having.get(phrase)!, rare = Math.log((rows - n + 0.5) / (n + 0.5)), found = ((times.get(phrase) as { text: string } | undefined)?.text.split("\u0001").length ?? 1) - 1;
+        return sum + (rare > 0 ? rare : 1e-6) * ((found * 2.2) / (found + 1.2 * (0.25 + 0.75 * (own / length))));
+      }, 0);
     },
     close: () => words?.close(),
   };
@@ -170,22 +192,35 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   const kinds = opts.kind === undefined || opts.kind === "fact" ? kindsOf(tokens) : [];
   const kind = opts.kind ? [opts.kind] : [];
   const count = db.prepare("SELECT count(*) AS n FROM find_index WHERE find_index MATCH ?");
-  const ranked = db.prepare(`SELECT link, kind FROM find_index WHERE find_index MATCH ? ${opts.kind ? "AND kind = ?" : ""} ORDER BY rank`);
-  const newest = db.prepare(`SELECT link, kind FROM (SELECT link, kind, rank FROM find_index WHERE find_index MATCH ? ORDER BY rowid DESC LIMIT ${RANKED_AT_MOST}) ${opts.kind ? "WHERE kind = ?" : ""} ORDER BY rank`);
-  const gate = edgeEvidenceGate(db), byShown = shownWords();
+  const ranked = db.prepare(`SELECT link, kind, rank FROM find_index WHERE find_index MATCH ? ${opts.kind ? "AND kind = ?" : ""} ORDER BY rank`);
+  const newest = db.prepare(`SELECT link, kind, rank FROM (SELECT link, kind, rank FROM find_index WHERE find_index MATCH ? ORDER BY rowid DESC LIMIT ${RANKED_AT_MOST}) ${opts.kind ? "WHERE kind = ?" : ""} ORDER BY rank`);
+  const gate = edgeEvidenceGate(db), byShown = shownWords(db);
+  const matched = db.prepare("SELECT link, rank FROM find_index WHERE find_index MATCH ? AND kind = 'fact'");
   // What is held is left out before the limit and before the second try: a word only a held paper has finds what a word nobody wrote finds.
   const run = (match: string): Hit[] => {
     const many = Number((count.get(match) as { n: number }).n) > RANKED_AT_MOST, hits: Hit[] = [];
-    for (const row of (many ? newest : ranked).iterate(match, ...kind) as Iterable<{ link: string; kind: FindKind }>) {
-      const id = row.kind === "fact" ? Number(row.link.slice("sosia:fact/".length)) : 0;
-      if (id && gate.facts().touched(id)) {
-        const node = getCareerNode(id, { db });
-        if (!node || !byShown.match(indexedWords(gate.facts().node(node)), match)) continue;
-      }
+    // A fact whose words are not all shown stands where the shown ones put it, or nowhere.
+    const moved = new Set<string>(), again: Array<{ link: string; kind: FindKind; rank: number }> = [];
+    if ((!opts.kind || opts.kind === "fact") && gate.facts().some()) for (const { link } of matched.iterate(match) as Iterable<{ link: string }>) {
+      const id = Number(link.slice("sosia:fact/".length)), node = gate.facts().touched(id) ? getCareerNode(id, { db }) : null;
+      if (!node) continue;
+      const { summary } = gate.facts().row({ id, summary: node.summary }), shown = indexedWords(node.kind === "certification" ? gate.facts().node(node) : { ...node, summary: summary ?? null });
+      if (shown === indexedWords(node)) continue;
+      moved.add(link);
+      const rank = byShown.rank(shown, match, words);
+      if (rank !== null) again.push({ link, kind: "fact", rank });
+    }
+    again.sort((a, b) => b.rank - a.rank);
+    const take = (row: { link: string; kind: FindKind }): boolean => {
       const hit = readHit(db, row.link, row.kind, gate);
       if (hit) hits.push(hit);
-      if (hits.length === limit) break;
+      return hits.length === limit;
+    };
+    for (const row of (many ? newest : ranked).iterate(match, ...kind) as Iterable<{ link: string; kind: FindKind; rank: number }>) {
+      while (again.length && again.at(-1)!.rank <= row.rank) if (take(again.pop()!)) return hits;
+      if (!moved.has(row.link) && take(row)) return hits;
     }
+    while (again.length) if (take(again.pop()!)) break;
     return hits;
   };
   let hits = run(words.join(" AND "));
@@ -418,16 +453,17 @@ export const levelOf = (tier: FluencyTier | null): Level | null => (tier ? LEVEL
 export function levelsNotConfirmed(db: DatabaseSync, ids: Iterable<number>): Map<number, Level> {
   const joined = levelsFromJoins(db), found = new Map<number, Level>();
   if (!joined.size) return found;
+  const told = factsShown(db);
   const row = db.prepare("SELECT n.fluency_tier AS tier FROM career_nodes n JOIN owner_yes y ON y.node_id = n.id WHERE n.id = ? AND n.invalidated_at IS NULL AND n.confirmation_state = 'owner_confirmed' AND y.fluency_tier IS NULL");
   for (const id of ids) {
-    const level = joined.has(id) ? levelOf((row.get(id) as { tier: FluencyTier | null } | undefined)?.tier ?? null) : null;
+    const level = joined.has(id) ? levelOf(told.level(id, (row.get(id) as { tier: FluencyTier | null } | undefined)?.tier ?? null)) : null;
     if (level) found.set(id, level);
   }
   return found;
 }
 
 /** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
-function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates: LinkedCertificate[]; attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number> }) {
+function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates: LinkedCertificate[]; attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number>; told: FactsShown }) {
   const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
   const all = loaded?.all ?? shown(db, attached);
   // What the owner chose against when two sources disagreed (src/record.ts): it still opens, and backs or denies nothing.
@@ -445,7 +481,7 @@ function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates:
   const certificates = loaded?.certificates ?? linkedCertificates(db, node.id);
   const proof = Math.max(proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0, certificates.length ? 1 : 0);
   const conflict = denied.length > 0 && backing.length > 0;
-  return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, level: levelOf(tierSaid(node, yes)) };
+  return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, level: levelOf((loaded?.told ?? factsShown(db)).level(node.id, tierSaid(node, yes))) };
 }
 
 /** The ids of evidence set aside by the owner's yes, together with their copies. */
@@ -474,7 +510,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>, source?
   }
   const holds = evidenceHolds(db, source);
   const yeses = new Map((db.prepare("SELECT node_id, said_at, fluency_tier FROM owner_yes").all() as Array<{ node_id: number; said_at: string; fluency_tier: string | null }>).map((row) => [row.node_id, { saidAt: row.said_at, fluencyTier: row.fluency_tier }]));
-  const aside = setAside(db);
+  const aside = setAside(db), told = factsShown(db, { evHolds: holds, aside });
   const result = new Map<number, Standing>();
   const list = [...nodes];
   const certificates = linkedCertificatesFor(db, list.map(node => node.id));
@@ -484,7 +520,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>, source?
       continue;
     }
     const own = attached.get(`node:${node.id}`) ?? [];
-    result.set(node.id, standingFrom(standingOf(db, node, { certificates: certificates.get(node.id) ?? [], attached: own, all: own.filter((item) => holds(item) === null), yes: yeses.get(node.id) ?? null, aside })));
+    result.set(node.id, standingFrom(standingOf(db, node, { certificates: certificates.get(node.id) ?? [], attached: own, all: own.filter((item) => holds(item) === null), yes: yeses.get(node.id) ?? null, aside, told })));
   }
   return result;
 }
@@ -676,11 +712,20 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   };
 }
 
+/** How many current skills have a level that is not shown: for the window, so that it does not call them skills without one. */
+export function levelsNotShown(db: DatabaseSync, states = statesFor(db)): number {
+  const told = factsShown(db);
+  if (!told.some()) return 0;
+  const have = skillsWithLevel(db, states);
+  return listCareerNodes({ kind: "skill", current: true }, { db }).filter(({ id }) => told.touched(id) && !have.has(id) && !factHidden(states, id) && told.hides(id).levelNotShown).length;
+}
+
 /** The current skills with a level that stands, as prove() gives it: a level only proposed since the owner's yes is not one. */
 export function skillsWithLevel(db: DatabaseSync, states = statesFor(db)): Set<number> {
   const rows = db.prepare(`SELECT n.id, CASE WHEN n.confirmation_state = 'owner_confirmed' AND y.node_id IS NOT NULL THEN y.fluency_tier ELSE n.fluency_tier END AS tier
     FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id = n.id WHERE n.kind = 'skill' AND n.invalidated_at IS NULL`).all() as Array<{ id: number; tier: FluencyTier | null }>;
-  return new Set(rows.filter((row) => levelOf(row.tier) !== null && !factHidden(states, Number(row.id))).map((row) => Number(row.id)));
+  const told = factsShown(db);
+  return new Set(rows.filter((row) => levelOf(told.level(Number(row.id), row.tier)) !== null && !factHidden(states, Number(row.id))).map((row) => Number(row.id)));
 }
 
 /** What is in the twin and what is missing from it. */

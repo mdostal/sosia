@@ -37,14 +37,17 @@ function read<T>(home: string, work: (db: DatabaseSync) => T): T {
   const db = openTwin(home);
   try { return work(db); } finally { db.close(); }
 }
+/** The digests of the cards were taken again in PANT-5088: the key of a line with a held source is made from its free sources only. All else was the same. */
 /** Without the ids of choices, which dates got others later (date-choice.ts): all else has to be as it was. */
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value).replace(/"choice":"(?:y\.[0-9a-f]{12}|s\d+|node:\d+)"/g, '"choice":""')).digest("hex").slice(0, 16);
 /**
  * What the record holds, without the random name of a row a yes made for itself. Also without what came after the digests
  * were taken: who accepted a suggestion (format 9), and the demo's note of where its four edges are from (rt-51).
  */
+/** What each yes covered (PANT-5088), which came later: in a row, and in the row a yes kept. */
+const SAW = /,?\\+"ownerSaw\\+":\[(?:\{[^{}]*\{[^{}]*\}\},?)*\]/g;
 const record = (home: string): string => read(home, (db) => digest(["suggestions", "career_nodes", "career_evidence", "career_edges", "owner_yes", "evidence_set_aside", "piece_origin"].map((table) =>
-  db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all().filter((row) => !String(row.piece).startsWith("sosia:edge/")).map((row) => JSON.stringify({ ...row, fingerprint: undefined, accepted_by: undefined }).replace(/sosia:owner\/card\/[0-9a-f-]+/g, "sosia:owner/card/x")))));
+  db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all().filter((row) => !String(row.piece).startsWith("sosia:edge/")).map((row) => JSON.stringify({ ...row, fingerprint: undefined, accepted_by: undefined }).replace(/sosia:owner\/card\/[0-9a-f-]+/g, "sosia:owner/card/x").replace(SAW, "")))));
 /** Every page of Waiting, the way the window asks for them. */
 const pages = (home: string, limit: number) => read(home, (db) => {
   const all = [];
@@ -99,10 +102,10 @@ describe("the same answers as before", () => {
       [
         24,
         1033,
-        "8a3b16ff90ddac32",
+        "25afa56ade5e8bbb",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"c3d2f332727a2288"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"a4977f94137757ed"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -145,26 +148,26 @@ describe("the same answers as before", () => {
           45,
           3,
           4,
-          "5e163ed605dc75ed",
+          "b9256b889d0cc8fa",
         ],
         [
           "Quarry Firm 1",
           34,
           6,
           2,
-          "eb401975d3898060",
+          "3bc613c99b5749c7",
         ],
         [
           "Quarry Firm 7",
           45,
           1,
           3,
-          "c124852a6795e316",
+          "cdfcb56cadb1affa",
         ],
         "3bb22bf113f8f2c5",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"1682d8b2d6cfa39a"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"0f651b490aedef4f"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {

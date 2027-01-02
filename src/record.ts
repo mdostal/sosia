@@ -49,7 +49,8 @@ import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, sameTie, tieKey,
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 import { yesWent } from "./yes-went.ts";
-import { keepWhatOwnerSaw, watchOwnerSaw } from "./certificate-shown.ts";
+import { keepWhatOwnerSaw, shownNow } from "./certificate-shown.ts";
+import { type Details, detailsOfRow, watchOwnerSaw } from "./owner-saw.ts";
 import { followHolds } from "./writing-holds.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionIdentity, suggestionKey, gluedRoleIdentity, graphKey, freeKey, factIdentities, factMatches, factChoices, heldBeside, employerOf, matchingFact, changeKey, activeCertificates, certificateIdentity, normalizedDates, saysTheSame, undonePrint, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
@@ -130,10 +131,10 @@ export interface Suggestion {
 const TIER_OF: Readonly<Record<Level, FluencyTier>> = { entry: "exposure", intermediate: "working", advanced: "proficient", expert: "architect" };
 const LEVEL_RANK: Readonly<Record<Level, number>> = { entry: 0, intermediate: 1, advanced: 2, expert: 3 };
 
-/** The level on file for the fact with this key (changeKey), or null when there is none of the four, or only a held source gives the fact. */
+/** The level on file for the fact with this key (changeKey), or null when there is none of the four, or only a held source gives the fact or the level. */
 export function levelOnFile(db: DatabaseSync, kind: CareerNodeKind, key: string | null): Level | null {
   const row = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ?").get(kind, key) as { id: number } | undefined;
-  const level = levelOf(tierOnFile(db, row?.id ?? null));
+  const level = row ? levelOf(factsShown(db).level(row.id, tierOnFile(db, row.id))) : null;
   return level && factHidden(statesFor(db), row!.id) ? null : level;
 }
 
@@ -968,6 +969,8 @@ export interface Said {
   from: SuggestionSource;
   /** Every source that does not wait. */
   sources: SuggestionSource[];
+  /** Set when another source of it waits. */
+  waits?: true;
 }
 
 /**
@@ -983,8 +986,8 @@ export function saidFreely(row: SuggestionRow, holds: Holds): Said | null {
   const speak = sources.filter((source): source is SuggestionSource & { change: Change } => source.change !== undefined);
   const from = speak.find((source) => source.source === row.from_source) ?? speak[0];
   if (!from) return null;
-  if (own.do !== "fact" || own.kind !== "certification") return { change: from.change, from, sources };
-  return { change: (speak as Array<SuggestionSource & { change: CertificateFact }>).sort(byDetail).map((source) => source.change).reduce(together), from, sources };
+  if (own.do !== "fact" || own.kind !== "certification") return { change: from.change, from, sources, waits: true };
+  return { change: (speak as Array<SuggestionSource & { change: CertificateFact }>).sort(byDetail).map((source) => source.change).reduce(together), from, sources, waits: true };
 }
 /** saidFreely() for a yes, which needs something to say. */
 function freely(row: SuggestionRow, holds: Holds): Said {
@@ -1600,6 +1603,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const known = activeCertificates(db).find((node) => node.key === key);
     if (known) { certificate = exactCertificate(certificate, known); change = certificate; }
   }
+  const details: Details = before ? detailsOfRow(before as never) : {}, shownBefore = before && change.do === "fact" ? shownNow(db, Number(before.id)) : null;
   const target = before ? `node:${Number(before.id)}` : null;
   const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
   const yesBefore = before ? one(db, "SELECT * FROM owner_yes WHERE node_id = ?", Number(before.id)) : null;
@@ -1642,9 +1646,15 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     careerNodeKey(change.kind, change.name) !== careerNodeKey(change.kind, String(before.name)) &&
     Boolean(identities.joinedAliasOf?.get(`${change.kind}:${careerNodeKey(change.kind, change.name)}`)?.has(Number(before.id)));
   if (before && (edited || before.confirmation_state !== "owner_confirmed") && change.do === "fact" && kept.do === "fact") {
-    if(edited || change.kind!=="certification") db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.start', '$.end') WHERE id=?").run(node.id);
+    // What is on file and was not shown was not before the owner: a card without it says nothing about it, and takes nothing away.
+    const unseen = (field: "summary" | "from" | "to"): boolean => {
+      const filed = details[field] ?? (field === "to" ? details.going : null) ?? null, shown = shownBefore === null ? filed : field === "to" && !details.to ? shownBefore.going : shownBefore[field];
+      if (filed === null || shown === filed) return false;
+      return !change[field as "from"] || (shown !== undefined && shown !== null && change[field as "from"] === shown && filed.startsWith(shown));
+    };
+    if(edited || change.kind!=="certification") for (const [end, field] of [["start", "from"], ["end", "to"]] as const) if (!unseen(field)) db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, ?) WHERE id=?").run(`$.${end}`, node.id);
     for (const [field, column] of [["name", "name"], ["summary", "summary"], ["from", "valid_from"], ["to", "valid_to"]] as const) {
-      if (field === "name" && joinedNameMatch) continue;
+      if (field === "name" ? joinedNameMatch : unseen(field)) continue;
       // What the owner made private is private under the name it had as well.
       if (field === "name" && change.name !== String(before.name)) keepName(db, node.id, now);
       db.prepare(`UPDATE career_nodes SET ${column} = ? WHERE id = ?`).run(change[field] ?? null, node.id);
@@ -1692,7 +1702,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
   }
-  keepWhatOwnerSaw(db, node.id, row.id, ownerHad);
+  keepWhatOwnerSaw(db, node.id, row.id, before?.confirmation_state === "owner_confirmed", [...ownerHad.map(({ from, to, summary, issuer, credentialId, employer }) => ({ from, to, summary, issuer, credentialId, "attr.suggestionEmployer": employer && JSON.stringify(employer) })), ...(leaves ? [{ level: TIER_OF[leaves.level] }] : [])], before ? details : undefined);
   const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change, leaves)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   if (!evidenceBefore.some((e) => Number(e.id) === ownerEvidence.id)) ownerEvidence.id = sameEvidence(db, ownerEvidence.id, "own", [row.id]);
   if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);

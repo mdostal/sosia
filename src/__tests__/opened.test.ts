@@ -1052,7 +1052,7 @@ describe("opened from the other end (rt-81)", () => {
       const proof = { sourceKind: "document" as const, source: `${paper.link}#line=1`, passage: "Secret survey for Quiet client with Orderbase, Quiet Guild QG-9" };
       for (const target of [{ edgeId: edge.id }, { nodeId: ids["Secret survey"]! }, { nodeId: ids["Map Guild Certificate"]! }, { nodeId: ids["Quiet client"]! }]) addCareerEvidence(target, proof, on);
       addCareerEvidence({ nodeId: ids["Map Guild Certificate"]! }, { sourceKind: "document", source: "b.txt", passage: "Map Guild Certificate" }, on);
-      db.prepare("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id IN (?, ?)").run(ids["Secret survey"]!, ids["Quiet client"]!);
+      db.prepare("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id IN (?, ?, ?)").run(ids["Secret survey"]!, ids["Quiet client"]!, ids["Map Guild Certificate"]!);
     });
     addTalks(home, [
       { title: "Open talk", date: "2024-03-01T09:00:00Z", turns: [[1, "We moved it to Orderbase."]] },
@@ -1092,7 +1092,7 @@ describe("opened from the other end (rt-81)", () => {
 
   describe("a summary with a held paper", () => {
     /** Two papers name one project; each `says` is what that paper was read to say of it. The second is held. */
-    const two = (open: string | undefined, held: string | undefined, edit?: string) => {
+    const two = (open: string | undefined, held: string | undefined, edit?: string, saw = false) => {
       const { home, ids, look } = made({ "Larkspur Maps": { kind: "employer" } }, []);
       const papers = ["open-notes.txt", "quiet-paper.txt"].map((name, i) => addDocument(home, { name, text: `Order desk, paper ${i + 1}` }, AT));
       const change = { do: "fact" as const, kind: "project" as const, name: "Order desk" };
@@ -1101,6 +1101,8 @@ describe("opened from the other end (rt-81)", () => {
       const waiting = readTwin(home, (db) => db.prepare("SELECT id FROM suggestions WHERE state = 'waiting' ORDER BY instr(what, '\"summary\"') = 0, id DESC").all() as Array<{ id: number }>);
       const said = decide(home, { yes: waiting.map(({ id }) => ({ id, ...(edit ? { change: { ...change, summary: edit } } : {}) })), now: NOW }).yes;
       ids["Order desk"] = Number(said[0]!.link.slice("sosia:fact/".length));
+      // A yes that did not have it before it, as when the paper was held by then.
+      if (!saw) write(home, (db) => void db.prepare("UPDATE career_nodes SET attributes = json_set(attributes, '$.ownerSaw', json('[]')) WHERE id = ?").run(ids["Order desk"]!));
       holdPaper(home, papers[1]!.id);
       return { home, held: papers[1]!.id, page: () => look("Order desk") };
     };
@@ -1117,6 +1119,10 @@ describe("opened from the other end (rt-81)", () => {
     it("is shown when an open paper gave it too, or the held one gave none", () => {
       expect(two(BUILT, BUILT).page().fact.summary).toBe(BUILT);
       expect(two(BUILT, undefined).page().fact.summary).toBe(BUILT);
+    });
+
+    it("is shown when it stood on the card the owner said yes to, though only the held paper gave it", () => {
+      expect(two(undefined, BUILT, undefined, true).page().fact.summary).toBe(BUILT);
     });
 
     it("is shown when it is in the owner's own words", () => {
@@ -1137,7 +1143,10 @@ describe("opened from the other end (rt-81)", () => {
     it("is not shown when nothing on file tells who gave it, and its line on another page is silent too", () => {
       const { home, look, ids } = made({ "Larkspur Maps": { kind: "employer" }, "Order desk": { kind: "project", summary: BUILT, proof: [["notes.txt", "Order desk"]] } }, [["Order desk", "Larkspur Maps", "part_of"]]);
       const paper = addDocument(home, { name: "quiet-paper.txt", text: "Order desk" }, AT);
-      write(home, (db) => addCareerEvidence({ nodeId: ids["Order desk"]! }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Order desk" }, { db, now: NOW }));
+      write(home, (db) => {
+        db.prepare("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id = ?").run(ids["Order desk"]!);
+        addCareerEvidence({ nodeId: ids["Order desk"]! }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Order desk" }, { db, now: NOW });
+      });
       expect(look("Order desk").fact.summary).toBe(BUILT);
       holdPaper(home, paper.id);
       expect(look("Order desk").fact.summaryHeld).toBe(true);
@@ -1153,7 +1162,10 @@ describe("opened from the other end (rt-81)", () => {
     const line = (name: string) => brief(linesOf(look(name), "certificates"))[0];
     expect(line("Glazing")).toEqual(["Glaze Certificate", "2003-03", "2004", "yes"]);
     const paper = addDocument(home, { name: "quiet-paper.txt", text: "Glaze Certificate by Kiln Guild, KG-5, March 2003 until 2004" }, AT);
-    write(home, (db) => addCareerEvidence({ nodeId: ids["Glaze Certificate"]! }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Glaze Certificate by Kiln Guild, KG-5, March 2003 until 2004" }, { db, now: NOW }));
+    write(home, (db) => {
+      db.prepare("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id = ?").run(ids["Glaze Certificate"]!);
+      addCareerEvidence({ nodeId: ids["Glaze Certificate"]! }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Glaze Certificate by Kiln Guild, KG-5, March 2003 until 2004" }, { db, now: NOW });
+    });
     holdPaper(home, paper.id);
 
     const own = look("Glaze Certificate");

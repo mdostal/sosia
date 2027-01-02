@@ -124,14 +124,14 @@ const lines = (page: Opened): Line[] => {
 const uses = (c: Ctx) => near(c.career, c.node.id).filter((x) => WORK.includes(x.o.kind));
 const dated = (x: Near) => Boolean(x.o.from || x.o.to);
 
-/** Its paper is held and the yes says nothing of who gave its dates: none of them is shown (PANT-5088). */
-const kept = (o: MadeNode) => o.fate === "sealed" || Boolean(o.alsoSealed);
+/** Its paper is held, and was when the owner said yes: none of its details is shown (PANT-5088). A yes from before covers them. */
+const kept = (o: MadeNode) => Boolean(o.blind);
 /** The roles at an employer that has no years of its own: its years are theirs. */
 const roleYears = (c: Ctx) => (c.node.kind === "employer" && !c.node.from && !c.node.to ? near(c.career, c.node.id).filter((x) => x.o.kind === "role") : []);
 /** A date of the thing itself that is missing: "none" only with no paper of its own held, and with one nothing tells which date is on file. */
 const noDate = (held: boolean, ...which: Array<"from" | "to">) => (c: Ctx) => (held ? sealed(c) || roleYears(c).some((x) => (x.hidden || kept(x.o)) && which.some((w) => x.o[w])) : which.every((w) => !c.node[w]) && !sealed(c));
-/** A date of its own that may be shown. Of a certificate Sosia keeps what the owner saw when they said yes. */
-const ownDate = (c: Ctx, ...which: Array<"from" | "to">) => (!kept(c.node) || c.node.kind === "certification") && which.some((w) => c.node[w]);
+/** A date of its own that may be shown. */
+const ownDate = (c: Ctx, ...which: Array<"from" | "to">) => !kept(c.node) && which.some((w) => c.node[w]);
 /** The dates a piece of work gives a technology: its own, and for an employer those of the roles there. */
 const times = (c: Ctx, x: Near): Array<{ from: string | null; to: string | null; hidden: boolean }> => [
   { from: x.o.from, to: x.o.to && !unsure(c, x.o) ? x.o.to : null, hidden: x.hidden || kept(x.o) },
@@ -253,11 +253,11 @@ const HEAD: Record<string, Rule[]> = {
   ],
   // Nothing tells who gave the words, so a held paper keeps them back; where there are none, nothing is said.
   "pg-built": [
-    [/^Words about .+\.$/, (c) => c.node.built && !sealed(c) && c.said === `Words about ${c.node.name}.`],
-    [/^What was built is not shown\.$/, (c) => c.node.built && sealed(c) && c.node.kind === "project"],
-    [/^What it is about is not shown\.$/, (c) => c.node.built && sealed(c) && c.node.kind !== "project"],
+    [/^Words about .+\.$/, (c) => c.node.built && !kept(c.node) && c.said === `Words about ${c.node.name}.`],
+    [/^What was built is not shown\.$/, (c) => c.node.built && kept(c.node) && c.node.kind === "project"],
+    [/^What it is about is not shown\.$/, (c) => c.node.built && kept(c.node) && c.node.kind !== "project"],
   ],
-  "pg-built-line": [[/^Words about .+\.$/, (c) => [...c.career.nodes.values()].some((o) => o.kind === "project" && o.built && o.fate !== "sealed" && !o.alsoSealed && c.said === `Words about ${o.name}.`)]],
+  "pg-built-line": [[/^Words about .+\.$/, (c) => [...c.career.nodes.values()].some((o) => o.kind === "project" && o.built && !kept(o) && c.said === `Words about ${o.name}.`)]],
   // rt-104: none of the made-up papers is the certificate itself, held or not.
   "pg-paper": [[/^The certificate itself is not on file\. ?Add it$/, (c) => c.node.kind === "certification"]],
   "pg-held": [[/^(\d+) held pieces?, not shown\.$/, (c) => related(c.career, c.node, true).some((x) => x.hidden)]],
@@ -416,10 +416,7 @@ describe("every sentence of Record, against the record that was written (rt-82)"
     expect([...drawn].sort()).toEqual(["certification", "client", "concept", "coursework", "deployment", "domain", "education", "employer", "methodology", "milestone", "outcome", "project", "role", "skill"]);
     const table = [...Object.entries(HEAD), ...Object.entries(ROWS)].flatMap(([where, rules]) => rules.map(([shape]) => `${where} ${String(shape)}`));
     const missingSaid = table.filter((row) => /not on file|is not shown|are not shown|Not shown|no source|own word|Not on file|not tied/i.test(row));
-    // A start that is shown beside an end that is not needs an open paper that gives only the start; these careers have
-    // none such. src/__tests__/fact-shown.test.ts has one.
-    const startOnly = ["job years", "project years", "when"].map((where) => `${where} /^end is not shown$/`);
-    expect(missingSaid.filter((row) => !used.has(row) && !startOnly.includes(row))).toEqual([]);
+    expect(missingSaid.filter((row) => !used.has(row))).toEqual([]);
     // And a number of waiting things in every kind of cell that can have one.
     expect(["job work", "job tech", "project tech", "for whom", "tech where"].filter((where) => !used.has(`${where} waiting`))).toEqual([]);
   });

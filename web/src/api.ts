@@ -141,6 +141,8 @@ export function takeCodeFromAddress(): string | null {
 export interface Status {
   skills: number;
   skillsWithLevel: number;
+  /** Skills whose level is on file and not shown, because only a held paper says it. */
+  levelsNotShown?: number;
   facts: number;
   factsConfirmed: number;
   /** Suggestions and import proposals that wait for the owner's yes: Waiting lists them besides the facts. */
@@ -188,6 +190,8 @@ export interface FactRow {
   name: string;
   summary: string | null;
   level: string | null;
+  /** There is a level, and only a held paper says it. */
+  levelNotShown?: true;
   /** A level from another fact the owner said is this one. Their yes did not name it. */
   levelNotConfirmed?: string;
   confirmation: string;
@@ -552,6 +556,9 @@ export interface Theme {
   level: string | null;
   proof: 0 | 1 | 2 | 3;
   lastUsed: string | null;
+  /** On file, and only a held paper says it. */
+  levelNotShown?: true;
+  lastUsedNotShown?: true;
   confirmed: boolean;
   answer: "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
   strong: boolean;

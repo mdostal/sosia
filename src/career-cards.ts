@@ -250,9 +250,13 @@ function mergeCert(a: CertDetails, b: CertDetails): CertDetails {
   return merged;
 }
 
+/** What the key of a line is made from: all of the suggestion, and only what its free sources say while one of them is held. */
+const printOf = (row: SuggestionRow, { change, sources, waits }: Said): string =>
+  !waits ? `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}` : `${JSON.stringify(sources)}\n${JSON.stringify(change)}`;
+
 /** A waiting fact/denial suggestion as a card reads it: what its free sources say. */
-function itemOf(sourceKey: SourceKey, row: SuggestionRow, { change, sources }: Said, employer: string | null): Item {
-  const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
+function itemOf(sourceKey: SourceKey, row: SuggestionRow, free: Said, employer: string | null): Item {
+  const { change, sources } = free, print = printOf(row, free);
   const dates = (said: Change): Dates => {
     const read = normalizedDates(said);
     return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null };
@@ -274,9 +278,10 @@ function itemOf(sourceKey: SourceKey, row: SuggestionRow, { change, sources }: S
   return { id: row.id, read: readOf(row), change, employer, name: change.name, print, said, ...dates(change), ...(cert ? { cert } : {}) };
 }
 
-function tieItemOf(sourceKey: SourceKey, row: SuggestionRow, { change, sources }: Said): TieItem {
+function tieItemOf(sourceKey: SourceKey, row: SuggestionRow, free: Said): TieItem {
+  const { change, sources } = free;
   const tie = change as Tie;
-  const print = `${row.what}\n${row.sources ?? ""}\n${JSON.stringify(change)}`;
+  const print = printOf(row, free);
   const said = sources.map((source) => ({
     source: source.source,
     identity: sourceKey(source.source),

@@ -7,7 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { attachChoices } from "./choices.ts";
 import type { ChoiceSaid } from "./date-choice.ts";
-import { ownerCovers } from "./certificate-shown.ts";
+import { entriesCover } from "./owner-saw.ts";
 import { evidenceHolds, evidenceSetAside, heldOnRecord, type EvidenceHolds, type EvidencePiece } from "./evidence-held.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { attributesShown } from "./held-names.ts";
@@ -164,7 +164,7 @@ export function settleFills(db: DatabaseSync, going?: Going): Settled {
       return now !== null && [now, ...(forgetting ? [] : [JSON.stringify((parse(undo) as { change?: unknown }).change ?? {})])].some((one) => same(parse(one)[field], value));
     })) return true;
     // A yes to a certificate covers what was shown with it, also what a join had filled in.
-    if (field && !forgetting && valuesAt(cell).some((one) => same(one, value)) && ownerCovers(db, cell.id).some((yes) => yes[field as "issuer" | "credentialId" | "from" | "to"] === value)) return true;
+    if (field && !forgetting && valuesAt(cell).some((one) => same(one, value)) && entriesCover(db, cell.id).some((yes) => yes[field as "issuer" | "credentialId" | "from" | "to"] === value)) return true;
     // That yes is to what the fact says now: a value that has gone out since was not before them.
     return !forgetting && valuesAt(cell).some((one) => same(one, value)) && stepsInto(cell).some(({ join, entry }) => entry !== null && asItStands.get(`node:${cell.id}`, `sosia:fact/${cell.id}`, entry.y ?? 0, entry.y === undefined ? join.at : "") !== undefined);
   };

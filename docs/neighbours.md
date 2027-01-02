@@ -114,14 +114,14 @@ It was not given `suggest`, so it has no tool for that, and asking anyway gets n
 
 ### A coach: what is known, how fresh, and a test result
 
-Suada asks what is known about a skill and how fresh it is. `fresh.score` is between 0 and 1; a null score is unknown. It is null, and so is `rusty`, when only a source the owner holds says when the skill was last used, as here: one note about brazing is held.
+Suada asks what is known about a skill and how fresh it is. `fresh.score` is between 0 and 1; a null score is unknown.
 
 ```json example
 {
   "as": "Suada",
   "call": "twin_prove",
   "arguments": { "skill": "Brazing" },
-  "answer": { "answer": { "skill": "Brazing", "level": "intermediate", "proof": 0, "proofMeans": "only mentioned", "fresh": { "score": null, "rusty": null } } }
+  "answer": { "answer": { "skill": "Brazing", "level": "intermediate", "proof": 0, "proofMeans": "only mentioned", "fresh": { "rusty": false } } }
 }
 ```
 
@@ -198,6 +198,20 @@ Now the proof counts for Suada too, and the evidence says where it came from, ne
 - **Suggest; never decide.** Anything a program offers waits for the owner's yes.
 - **Unknown is not no.** A skill with no proof is "not proven yet", not "can't".
 - **Made-up data in examples and tests.** Nobody's real twin goes into a program's tests.
+
+### When the owner holds a source
+
+The owner can hold a paper or a recording. What only held sources say is then left out of every answer, at once, and comes back when the owner lets the source go. What an open source says too, what the owner typed or said yes to, and what was on file before the held source came stays. Every field stays in its place; a value that is not shown is null, or missing from its list. Null never says why, and never means "no".
+
+| Answer | What can be left out |
+|---|---|
+| `twin_find` | A fact is not found by words only a held source has, and they do not change the order. Its `date` is null and its `text` empty, by words and by meaning. |
+| `twin_open` of a fact | `summary`, `validFrom`, `validTo`, `lastPracticedAt`, `fluencyTier` and `confidence` are null; `end` is `unknown`; the giver, number and other `attributes`, and entries of `evidenceRefs`, are missing. The years of a skill's versions are null. |
+| `twin_open`, its ties | `rationale`, `validFrom`, `validTo`, `bridgeRef` and `confidence` are null and `evidenceRefs` is shorter, also when an open source backs the tie. `bears` leaves out a transfer whose reason is not shown. |
+| `twin_prove` | `level`, `fresh.score` and `fresh.rusty` are null; so are the giver and dates of a certificate under it, which then has `"datesHeld": true`. |
+| `twin_skills` | `level` and `lastUsed` are null. Holding or letting go is a change: the next page after `since` has the skill again. |
+
+When open and held sources differ, the open one's value is given.
 
 ### Reply drafts and the owner's edits
 

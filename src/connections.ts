@@ -8,7 +8,7 @@
 // mention, never proof: proof stays what the evidence says (src/twin.ts).
 import type { DatabaseSync } from "node:sqlite";
 
-import { factsShown } from "./fact-shown.ts";
+import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
@@ -67,6 +67,9 @@ export interface Theme {
   proof: Proof;
   /** When it was last used, or null: unknown. */
   lastUsed: string | null;
+  /** There is a level, or a last use, that only a held paper says: then null is "not shown". */
+  levelNotShown?: true;
+  lastUsedNotShown?: true;
   confirmed: boolean;
   answer: Standing["answer"];
   strong: boolean;
@@ -185,7 +188,7 @@ export function talksNaming(db: DatabaseSync, node: { id: number; name: string }
 }
 
 /** Every mention of every current theme, from what may be shown. */
-function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number>; holds: Holds; states: ReturnType<typeof statesFor> } {
+function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number>; holds: Holds; states: ReturnType<typeof statesFor>; told: FactsShown } {
   const holds = sourceHolds(db), states = statesFor(db, holds), evidenceHeld = evidenceHolds(db, holds);
   const nodes = new Map<number, CareerNode>(), told = factsShown(db, { evHolds: evidenceHeld });
   for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind] && !factHidden(states, node.id)) nodes.set(node.id, told.node(node));
@@ -255,9 +258,9 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     const until = endOfPeriod(opts.until);
     if (Number.isNaN(until)) throw new Error(`Not a date: ${opts.until}`);
     const kept = mentions.filter((m) => m.date !== null && startOf(m.date) <= until);
-    return { nodes, mentions: kept, counts: recount(kept, counts), holds, states };
+    return { nodes, mentions: kept, counts: recount(kept, counts), holds, states, told };
   }
-  return { nodes, mentions, counts, holds, states };
+  return { nodes, mentions, counts, holds, states, told };
 }
 
 /** Counts again, for the mentions an `until` kept. */
@@ -322,7 +325,7 @@ const KINDS_ORDER: ThemeKind[] = ["skill", "role", "subject", "project"];
 
 /** Every current skill, role, subject and project, with its moments. Most often first. */
 export function themes(db: DatabaseSync, opts: Options = {}): Theme[] {
-  const { nodes, mentions, counts, holds } = gather(db, opts);
+  const { nodes, mentions, counts, holds, told } = gather(db, opts);
   const moments = momentsOf(mentions, counts);
   const stood = standings(db, nodes.values(), holds);
   const list = [...nodes.values()].map((node): Theme => {
@@ -348,6 +351,7 @@ export function themes(db: DatabaseSync, opts: Options = {}): Theme[] {
       lastUsed: node.lastPracticedAt ?? node.validTo ?? null,
       confirmed: stands.confirmed,
       answer: stands.answer,
+      ...told.hides(node.id),
       strong: isStrong({ ...stands, sources }),
     };
   });

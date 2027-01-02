@@ -1,6 +1,6 @@
 // A made-up twin for the walk past every door (PANT-5088): for each kind of fact one that is known from an open paper
-// and a held one, one with an old yes whose only paper is held, one that only a held paper gives, and two that were
-// joined. Whatever only the held papers say carries one of the words, years or numbers below, and nothing else does.
+// and a held one, one with the owner's yes whose only paper is held, one that only a held paper gives, and two that were
+// joined. The yeses had none of what the held papers say before them (a yes that did covers it: owner-saw.ts). Whatever only the held papers say carries one of the words, years or numbers below, and nothing else does.
 import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -14,8 +14,8 @@ import { holdPaper } from "../paper-hold.ts";
 import { addDocument, suggestIn, write, type Change } from "../record.ts";
 
 export const WALK_NOW = "2026-07-01T10:00:00.000Z";
-/** What only held papers say. */
-export const SECRET = /zorvani|quibblewax|zz[- ]?4417|(?<![0-9a-z])(?:1951|1957|1958)(?![0-9a-z])/i;
+/** What only held papers say: a level too, where it is said of a fact and not in a question that names them all. */
+export const SECRET = /zorvani|quibblewax|zz[- ]?4417|(?<![0-9a-z])(?:1951|1957|1958)(?![0-9a-z])|(?:level|tier)[^0-9a-z]{1,16}(?:expert|architect)/i;
 /** Words to search for that only a held paper has. */
 export const SECRET_WORDS = ["Zorvani", "quibblewax", "ZZ-4417", "1951", "1957"];
 
@@ -54,15 +54,18 @@ export function makeWalkTwin(home: string, opts: { hold?: boolean } = {}): WalkT
   const says = (which: "open" | "held", name: string): string => (which === "open" ? openText : heldText).find((text) => text.includes(name))!;
 
   const facts: WalkTwin["facts"] = [];
+  /** As the owner's yes leaves it when nothing of these details was shown to them. */
+  const unseen = (db: DatabaseSync, id: number) => void db.prepare("UPDATE career_nodes SET attributes = json_set(attributes, '$.ownerSaw', json('[]')) WHERE id = ?").run(id);
   const on = (db: DatabaseSync) => ({ db, now: WALK_NOW });
   write(home, (db) => {
     const rest = (id: number, which: "open" | "held", name: string) => addCareerEvidence({ nodeId: id }, { sourceKind: "document", source: line(which, says(which, name)), passage: says(which, name) }, on(db));
     for (const kind of CAREER_NODE_KINDS) {
-      const details = { summary: "The quibblewax one", validFrom: "1951-03", validTo: "1957-08", lastPracticedAt: "1958-02", attributes: { issuer: "Zorvani Guild", credentialId: "ZZ-4417", start: "Mar 1951", end: "Aug 1957", url: "https://zorvani.example/", title: "Zorvani hand", metric: "ZZ-4417 boats", dateVariants: ["1951", "1957"], ...(kind === "employer" ? { aliases: [`Zorvani ${TITLE[kind]}`] } : {}) } };
+      const details = { summary: "The quibblewax one", validFrom: "1951-03", validTo: "1957-08", lastPracticedAt: "1958-02", fluencyTier: "architect" as const, evidenceRefs: ["zorvani-register.pdf"], confidence: 0.1957, attributes: { issuer: "Zorvani Guild", credentialId: "ZZ-4417", start: "Mar 1951", end: "Aug 1957", url: "https://zorvani.example/", title: "Zorvani hand", metric: "ZZ-4417 boats", dateVariants: ["1951", "1957"], ...(kind === "employer" ? { aliases: [`Zorvani ${TITLE[kind]}`] } : {}) } };
       for (const one of CASES) {
         const name = nameOf(kind, one), yes = one === "mixedyes" || one === "oldyes";
         const made = upsertCareerNode({ kind, name, ...(one === "kept" ? {} : details), ...(yes ? { confirmationState: "owner_confirmed" as const } : {}) }, on(db));
-        if (yes) db.prepare("INSERT OR REPLACE INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, NULL)").run(made.id, WALK_NOW);
+        if (yes) unseen(db, made.id);
+        if (yes) db.prepare("INSERT OR REPLACE INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, 'architect')").run(made.id, WALK_NOW);
         if (one !== "oldyes") rest(made.id, "open", name);
         if (one !== "kept") rest(made.id, "held", name);
         facts.push({ id: made.id, kind, case: one, name });
@@ -73,6 +76,7 @@ export function makeWalkTwin(home: string, opts: { hold?: boolean } = {}): WalkT
       // Joined into "west" below: its paper, and what it says, come along.
       if (JOINABLE_KINDS.includes(kind)) {
         const drop = upsertCareerNode({ kind, name: `${TITLE[kind]} far west`, ...details, confirmationState: "owner_confirmed" }, on(db));
+        unseen(db, drop.id);
         rest(drop.id, "held", nameOf(kind, "kept"));
         facts.push({ id: drop.id, kind, case: "dropped", name: drop.name });
       }
@@ -82,8 +86,10 @@ export function makeWalkTwin(home: string, opts: { hold?: boolean } = {}): WalkT
     for (const which of ["open", "held"] as const) addCareerEvidence({ versionId: version.id }, { sourceKind: "document", source: line(which, says(which, nameOf("skill", "mixed"))), passage: says(which, nameOf("skill", "mixed")) }, on(db));
     // Ties: each shown by an open paper or the owner's yes, while a held one says the reason and the years.
     const tie = (fromId: number, toId: number, relation: Parameters<typeof linkCareerNodes>[0]["relation"], yes: boolean, which: readonly ("open" | "held")[]) => {
-      const edge = linkCareerNodes({ fromId, toId, relation, rationale: "Both are quibblewax work", validFrom: "1951", validTo: "1957", ...(yes ? { confirmationState: "owner_confirmed" as const } : {}) } as never, on(db));
+      const edge = linkCareerNodes({ fromId, toId, relation, rationale: "Both are quibblewax work", bridgeRef: "zorvani-bridge", evidenceRefs: ["zorvani-register.pdf"], confidence: 0.1957, validFrom: "1951", validTo: "1957", ...(yes ? { confirmationState: "owner_confirmed" as const } : {}) } as never, on(db));
       for (const one of which) addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${papers[one].link}#line=1`, passage: one === "open" ? openText[0]! : heldText[0]! }, on(db));
+      // The line a yes to a card leaves. That card had none of this.
+      if (yes) addCareerEvidence({ edgeId: edge.id }, { sourceKind: "owner", source: "sosia:suggestion/900000", passage: "The owner said it.", stance: "affirms" }, on(db));
     };
     for (const one of ["mixed", "mixedyes", "oldyes"] as const) {
       const yes = one !== "mixed", which = one === "oldyes" ? (["held"] as const) : (["open", "held"] as const);

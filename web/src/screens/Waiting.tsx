@@ -929,7 +929,7 @@ export function Waiting({
                     <h2 id={heading}>{fact.name}</h2>
                     <p className="soft">
                       {fact.kind}
-                      {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
+                      {fact.level ? `, ${fact.level}` : fact.levelNotShown ? ", level not shown" : ", level not set"} · {fact.proofMeans}
                     </p>
                     {fact.saidByGigradar && <p className="soft">GigRadar says you confirmed this</p>}
                   </div>

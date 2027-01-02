@@ -160,7 +160,7 @@ it("keeps what another free source says, or the owner", () => {
     db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at, state, undo) VALUES ('https://example.org/list', ?, 'x', 'f1', ?, 'yes', ?)").run(JSON.stringify({ do: "fact", kind: "certification", name: "Harbour Safety", issuer: `${WORD} Board` }), NOW, JSON.stringify({ nodeId: own }));
   });
   holdPaper(home, secret.id);
-  expect(JSON.parse(String(row(own).attributes))).toEqual({ issuer: `${WORD} Board` });
+  expect(JSON.parse(String(row(own).attributes))).toEqual({ ownerSaw: [], issuer: `${WORD} Board` });
   expect(row(own)).toMatchObject({ summary: null, valid_from: null });
 });
 
@@ -169,7 +169,7 @@ it("since when, said of the kept fact itself, is the owner's and stays; taken aw
   answerSameName(home, own, other, true, later);
   saySince(home, own, "2011, when the kiln came");
   holdPaper(home, secret.id);
-  expect(JSON.parse(String(row(own).attributes))).toEqual({ since: "2011", sinceOwn: true, sinceWords: "2011, when the kiln came" });
+  expect(JSON.parse(String(row(own).attributes))).toEqual({ ownerSaw: [], since: "2011", sinceOwn: true, sinceWords: "2011, when the kiln came" });
   saySince(home, own, null);
   releasePaper(home, secret.id);
   expect(JSON.parse(String(row(own).attributes))).not.toHaveProperty("since");
