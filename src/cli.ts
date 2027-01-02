@@ -20,6 +20,7 @@ import { claudeClient } from "./model/claude-here.ts";
 import { modelClient } from "./model/client.ts";
 import { readModel } from "./model/config.ts";
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
+import { undoStoppedWrites } from "./stopped-writes.ts";
 import { followHolds } from "./writing-holds.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
@@ -283,6 +284,7 @@ async function main(): Promise<unknown> {
   }
   const home = values.home ? path.resolve(values.home) : twinHome();
   if (command && process.platform === "win32") privateFolder(home);
+  undoStoppedWrites(home);
   const text = rest.join(" ");
   // A restore stopped half way: the owner hears where the old twin is, on every start but sosia mcp's (another program reads that).
   if (command !== "mcp") for (const stopped of unfinishedRestores(home)) console.error(stopped.say);

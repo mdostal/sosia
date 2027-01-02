@@ -31,6 +31,7 @@ import { BusyError, takeLock, withLock } from "./lock.ts";
 import { documentHeld } from "./paper-held.ts";
 import { recordingHoldOf } from "./recording-hold.ts";
 import { factHidden, statesFor } from "./state.ts";
+import { undoStoppedWrites } from "./stopped-writes.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { dropCutOffSwitch, KEPT_TWIN } from "./switch-leftovers.ts";
@@ -750,6 +751,7 @@ export function forget(home: string, link: string, opts: { now?: string; /** Dam
       assertSoundIdle(home, "own");
       cleanupBackupLeftovers(home, { requireIdle: true });
       dropScratch(home);
+      undoStoppedWrites(home);
       dropCutOffSwitch(home);
       const asked = survey(home, link);
       // Before anything is changed or noted: a recording that is being worked on is refused.

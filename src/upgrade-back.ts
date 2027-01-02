@@ -17,6 +17,7 @@ import { choicesOf } from "./index-recordings.ts";
 import { alive, takeLock } from "./lock.ts";
 import { renameLocked } from "./private-folder.ts";
 import { MirrorError } from "./record.ts";
+import { undoStoppedWrite } from "./stopped-writes.ts";
 import { UpgradeError } from "./upgrade.ts";
 import { writeUpgradeHeld } from "./upgrade-held.ts";
 
@@ -226,6 +227,7 @@ export function upgradeBack(home: string, opts: { yes?: boolean; now?: Date; sto
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error("There is no twin here to take back");
   // Said before anything is taken or written, also with yes.
+  undoStoppedWrite(file);
   const today = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
   try {
     const report = look(home, today);

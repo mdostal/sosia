@@ -67,13 +67,15 @@ function printsOf(year: string, others: readonly string[]): string[] {
     ...scopes.flatMap((scope) => all.flatMap((some) => having.flatMap((with_) => [datesPrint(scope, some, with_), datesPrint(scope, with_, some)]))),
   ];
 }
+/** Without the prints: a random one has any four digits in it now and then. */
+const noPrints = (text: string): string => text.replace(/[0-9a-f]{12,}/g, "-");
 function expectNothingOf(year: string, others: readonly string[]): void {
   const prints = printsOf(year, others);
   for (const one of fs.readdirSync(home, { withFileTypes: true })) if (one.isFile()) {
     const text = fs.readFileSync(path.join(home, one.name)).toString("latin1");
     expect(prints.filter((print) => text.includes(print)), `${one.name}: a print of ${year}`).toEqual([]);
   }
-  for (const row of answers()) expect(JSON.stringify(row), `an answer has ${year}`).not.toContain(year);
+  for (const row of answers()) expect(noPrints(JSON.stringify(row)), `an answer has ${year}`).not.toContain(year);
 }
 /** As an earlier Sosia kept it: without who gave each side. */
 const old = (): void => write(home, (db) => void db.prepare("UPDATE question_answers SET undo = json_remove(undo, '$.sides') WHERE undo IS NOT NULL").run());
@@ -255,7 +257,7 @@ describe("the key of a thing a pass took in with an answer that was taken back s
       takeBackAnswer(home, one.print, one.question, tick());
       if (yes) addOwnFact(home, { ...ROLE, ...thing } as Parameters<typeof addOwnFact>[1], tick());
       drop(a);
-      expect(everything()).not.toContain("1994");
+      expect(noPrints(everything())).not.toContain("1994");
     });
 
     it("keeps a year that another paper gives", async () => {
@@ -480,7 +482,7 @@ describe("a thing on file", () => {
     accept(home, [b.id], tick());
     ownYes();
     drop(b);
-    for (const row of rows("SELECT undo FROM suggestions WHERE undo IS NOT NULL")) expect(row.undo).not.toContain("2014");
+    for (const row of rows("SELECT undo FROM suggestions WHERE undo IS NOT NULL")) expect(noPrints(String(row.undo))).not.toContain("2014");
   });
 
   it("is not asked the very question they answered because they said something else of the line since", () => {
