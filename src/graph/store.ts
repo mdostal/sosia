@@ -58,8 +58,20 @@ function open(opts: DbOption): DatabaseSync {
 
 const LEGAL_SUFFIX = /(?: (?:inc|incorporated|llc|llp|ltd|limited|corp|corporation|co|company|plc|gmbh|ag|sa|bv|pty))+$/;
 
+/** Keys made before, per name: one reading of a large twin asks for the same few names tens of thousands of times. */
+const keysMade = new Map<string, string>(), KEYS_KEPT = 20_000;
+
 /** The key two spellings of one name share. An employer or client also loses its legal suffix ("Northwind Ltd." is "Northwind"). */
 export function careerNodeKey(kind: CareerNodeKind, name: string): string {
+  const at = `${kind === "employer" || kind === "client" ? "firm" : "name"}|${name}`, before = keysMade.get(at);
+  if (before !== undefined) return before;
+  const key = makeKey(kind, name);
+  if (keysMade.size >= KEYS_KEPT) keysMade.clear();
+  keysMade.set(at, key);
+  return key;
+}
+
+function makeKey(kind: CareerNodeKind, name: string): string {
   const key = keyTokens(foldText(name.normalize("NFKC"))).join(" ") || name.trim().toLowerCase();
   return kind === "employer" || kind === "client" ? key.replace(LEGAL_SUFFIX, "") || key : key;
 }

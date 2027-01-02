@@ -18,12 +18,31 @@ afterEach(() => {
   delete document.documentElement.dataset.motion;
 });
 
-const open = (card: number) => ({ card, to: `To made-up friend ${card}`, about: `made-up moment ${card}`, plain: "A plain draft.", first: `Version one of note ${card}.`, second: `Version two of note ${card}.`, later: false, typing: null });
-const done = (card: number, answer: string) => ({ ...open(card), answer, words: null, round: 1, at: `2026-12-01T10:0${card}:00Z`, changed: 0 });
+const open = (card: number, extra: Record<string, unknown> = {}) => ({
+  card,
+  to: `To made-up friend ${card}`,
+  about: `made-up moment ${card}`,
+  plain: "A plain draft.",
+  first: `Version one of note ${card}.`,
+  second: `Version two of note ${card}.`,
+  fits: { first: [], second: [] },
+  later: false,
+  typing: null,
+  ...extra,
+});
+const done = (card: number, answer: string, extra: Record<string, unknown> = {}) => ({
+  ...open(card),
+  answer,
+  words: null,
+  round: 1,
+  at: `2026-12-01T10:0${card}:00Z`,
+  changed: 0,
+  ...extra,
+});
 const view = (answered: number, extra: Record<string, unknown> = {}) => ({
   round: 1,
   ended: answered === 5,
-  hand: [1, 2, 3, 4, 5].slice(answered).map(open),
+  hand: [1, 2, 3, 4, 5].slice(answered).map((n) => open(n)),
   answered: [1, 2, 3, 4, 5].slice(0, answered).map((n) => done(n, "first")),
   undo: answered > 0,
   waiting: 7,
@@ -56,10 +75,16 @@ describe("How you sound", () => {
     expect(rule.closest(".vc-main")).toBeTruthy();
     expect(rule.closest("header")).toBeNull();
     expect(screen.getByRole("button", { name: "Later" }).compareDocumentPosition(rule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.id).toBe("vc-card"));
     await userEvent.keyboard("{ArrowRight}");
     expect(screen.getByText("Version 2, in front")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Version 2 is me" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Version 1\s*bring it to the front$/ })).toBeTruthy();
+    // Left also swaps to the other version in a hand.
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(screen.getByText("Version 1, in front")).toBeTruthy();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(screen.getByText("Version 2, in front")).toBeTruthy();
   });
 
   it("shows no rule while loading or when loading fails", async () => {
@@ -181,5 +206,194 @@ describe("How you sound", () => {
     await userEvent.click(screen.getByRole("button", { name: "Five more" }));
     expect(await screen.findByText("Card 1 of 5")).toBeTruthy();
     expect(calls.some((c) => c.init.method === "POST" && c.url.pathname === "/api/voice/round")).toBe(true);
+  });
+
+  it("ticks For work and For friends at once, never finishes a card, and exposes optional and state to screen readers", async () => {
+    const fitsState: { first: string[]; second: string[] } = { first: [], second: [] };
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(0) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/fits": (_u, init): Reply => {
+        const { half, audience, marked } = body(init) as { half: 0 | 1; audience: "work" | "friends"; marked: boolean };
+        const key = half === 0 ? "first" : "second";
+        fitsState[key] = marked ? [...new Set([...fitsState[key], audience])] : fitsState[key].filter((a) => a !== audience);
+        return { body: { fits: { first: [...fitsState.first], second: [...fitsState.second] } } };
+      },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    await screen.findByText("Version one of note 1.");
+    const group = screen.getByRole("group", { name: /Version 1 is good: optional/i });
+    const work = within(group).getByRole("button", { name: "For work" });
+    const friends = within(group).getByRole("button", { name: "For friends" });
+    expect(work.getAttribute("aria-pressed")).toBe("false");
+    expect(friends.getAttribute("aria-pressed")).toBe("false");
+    const desc = (work.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(desc).toMatch(/Optional.*No tick means you have not said\./i);
+    expect(screen.getByText("No tick means you have not said.")).toBeTruthy();
+
+    await userEvent.click(work);
+    await waitFor(() => expect(work.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getByText("Mark saved")).toBeTruthy();
+    await userEvent.click(friends);
+    await waitFor(() => expect(friends.getAttribute("aria-pressed")).toBe("true"));
+    expect(work.getAttribute("aria-pressed")).toBe("true");
+    // Both ticks on never finishes the card.
+    expect(screen.getByText("Card 1 of 5")).toBeTruthy();
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(0);
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/fits").map((c) => body(c.init))).toEqual([
+      { card: 1, half: 0, audience: "work", marked: true },
+      { card: 1, half: 0, audience: "friends", marked: true },
+    ]);
+  });
+
+  it("ArrowDown is Later, and W and F tick only when focus is inside the card", async () => {
+    const fitsState: { first: string[]; second: string[] } = { first: [], second: [] };
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(0) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/answer": { body: view(0) },
+      "/api/voice/fits": (_u, init): Reply => {
+        const { half, audience, marked } = body(init) as { half: 0 | 1; audience: string; marked: boolean };
+        const key = half === 0 ? "first" : "second";
+        fitsState[key] = marked ? [...new Set([...fitsState[key], audience])] : fitsState[key].filter((a) => a !== audience);
+        return { body: { fits: { first: [...fitsState.first], second: [...fitsState.second] } } };
+      },
+    });
+    render(
+      <>
+        <nav>
+          <button type="button">Menu item</button>
+        </nav>
+        <HowYouSound onSessionEnded={() => {}} />
+      </>,
+    );
+    await waitFor(() => expect(document.activeElement?.id).toBe("vc-card"));
+
+    // Focus outside the card (in the menu): arrows, W and F do nothing.
+    screen.getByRole("button", { name: "Menu item" }).focus();
+    await userEvent.keyboard("{ArrowLeft}{ArrowRight}{ArrowUp}{ArrowDown}wf");
+    expect(screen.getByText("Version 1, in front")).toBeTruthy();
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(0);
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/fits")).toHaveLength(0);
+
+    // Focus inside the card: W ticks work, F ticks friends, Down is Later.
+    document.getElementById("vc-card")!.focus();
+    await userEvent.keyboard("w");
+    await waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/voice/fits")).toHaveLength(1));
+    await userEvent.keyboard("f");
+    await waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/voice/fits")).toHaveLength(2));
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(1));
+    expect(body(calls.find((c) => c.url.pathname === "/api/voice/answer")!.init)).toEqual({ card: 1, answer: "later" });
+
+    // Focus in Fix it textarea: arrows, W and F type into the box and never answer or tick.
+    await userEvent.click(screen.getByRole("button", { name: "Fix it" }));
+    const field = screen.getByLabelText("How would you say it?");
+    await userEvent.clear(field);
+    await userEvent.type(field, "wf{ArrowLeft}{ArrowDown}");
+    expect((field as HTMLTextAreaElement).value).toBe("wf");
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(1);
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/fits")).toHaveLength(2);
+  });
+
+  it("reverts a tick when saving fails, says so in an alert, and Try again saves it", async () => {
+    let fail = true;
+    fakeServer({
+      "/api/voice/round": { body: view(0) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/fits": (): Reply => (fail ? { status: 500, body: { error: { code: "internal", message: "No." } } } : { body: { fits: { first: ["work"], second: [] } } }),
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    await screen.findByText("Version one of note 1.");
+    const group = screen.getByRole("group", { name: /Version 1 is good: optional/i });
+    const work = within(group).getByRole("button", { name: "For work" });
+    await userEvent.click(work);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Not saved");
+    expect(alert.textContent).toContain("Your tick is as it was.");
+    expect(work.getAttribute("aria-pressed")).toBe("false");
+
+    fail = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(work.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names a failed tick by what the owner sees, never by the card's number in the store", async () => {
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this);
+    };
+    try {
+      // Card 1 was kept for later, so card 2 of the store was answered as "Card 1 of 5" and card 3 is in front now.
+      fakeServer({
+        "/api/voice/round": { body: view(1, { hand: [open(3), open(4), open(5), open(1)], answered: [done(2, "first")] }) },
+        "/api/voice/earlier": { body: { items: [done(2, "first")] } },
+        "/api/voice/fits": { status: 500, body: { error: { code: "internal", message: "No." } } },
+      });
+      render(<HowYouSound onSessionEnded={() => {}} />);
+      expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
+      const list = await screen.findByRole("complementary", { name: "Earlier answers" });
+      const words = async () => (await screen.findByRole("alert")).querySelector("span")!.textContent;
+      const fromList = "Not saved: For work, version 1, earlier answer \u201cTo made-up friend 2\u201d. Your tick is as it was.";
+
+      await userEvent.click(within(list).getByRole("button", { name: "For work" }));
+      expect(await words()).toBe(fromList);
+      // Someone who ticks without scrolling must still see it.
+      expect(shown).toContain(screen.getByRole("alert"));
+
+      // The same answer, opened with Change.
+      await userEvent.click(within(list).getByRole("button", { name: /^Change: / }));
+      const group = await screen.findByRole("group", { name: /Version 1 is good: optional/i });
+      await userEvent.click(within(group).getByRole("button", { name: "For work" }));
+      expect(await words()).toBe(fromList);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it("names a failed tick on the card in front by its place in the round", async () => {
+    fakeServer({
+      "/api/voice/round": { body: view(1, { hand: [open(3), open(4), open(5), open(1)], answered: [done(2, "first")] }) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/fits": { status: 500, body: { error: { code: "internal", message: "No." } } },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    await screen.findByText("Card 2 of 5");
+    await userEvent.click(within(screen.getByRole("group", { name: /Version 1 is good: optional/i })).getByRole("button", { name: "For work" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Not saved: For work, version 1, card 2. Your tick is as it was.");
+  });
+
+  it("keeps a tick when an answer is undone, and lets Earlier answers change ticks", async () => {
+    const marked = open(1, { fits: { first: ["work"], second: [] } });
+    let items = [done(2, "first", { fits: { first: ["work"], second: [] } })];
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(1, { hand: [open(2)], answered: [done(1, "first", { fits: { first: ["work"], second: [] } })] }) },
+      "/api/voice/undo": { body: view(0, { hand: [marked, open(2), open(3), open(4), open(5)] }) },
+      "/api/voice/earlier": (): Reply => ({ body: { items } }),
+      "/api/voice/fits": (_u, init): Reply => {
+        const { audience, marked: on } = body(init) as { audience: "work" | "friends"; marked: boolean };
+        const nextFirst = on ? ["work", audience] : ["work"].filter((a) => a !== audience);
+        items = [done(2, "first", { fits: { first: nextFirst, second: [] } })];
+        return { body: { fits: { first: nextFirst, second: [] } } };
+      },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    const earlier = await screen.findByRole("complementary", { name: "Earlier answers" });
+    const earlierFriends = within(earlier).getByRole("button", { name: "For friends" });
+    expect(earlierFriends.getAttribute("aria-pressed")).toBe("false");
+    await userEvent.click(earlierFriends);
+    await waitFor(() => expect(earlierFriends.getAttribute("aria-pressed")).toBe("true"));
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/fits").map((c) => body(c.init))).toEqual([{ card: 2, half: 0, audience: "friends", marked: true }]);
+
+    // Undo brings card 1 back with its tick still on.
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByText("Card 1 of 5");
+    const group = screen.getByRole("group", { name: /Version 1 is good: optional/i });
+    expect(within(group).getByRole("button", { name: "For work" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

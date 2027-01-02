@@ -10,28 +10,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PagesListAnswer, PagesTakeAnswer } from "../../web/src/api/pages.ts";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
-import type { TailscaleRunner } from "../app/tailscale.ts";
 import { makeDemo } from "../demo.ts";
 import type { PageAddress, PageLookup, PageRequest } from "../material/page.ts";
 import { PAGE_LIST_FILE } from "../material/page-list.ts";
+import { frontDoorStandIn, TAILNET_HOST as HOST, type FrontDoorStandIn } from "./front-door-stand-in.ts";
 import { answers } from "./material/decks.ts";
 
-const HOST = "example-box.example.test";
 const PUBLIC: PageAddress = { address: "93.184.216.34", family: 4 };
 const publicLookup: PageLookup = async () => [PUBLIC];
-
-function fakeTailscale(): TailscaleRunner {
-  const serve: { Web: Record<string, unknown>; TCP: Record<string, unknown> } = { Web: {}, TCP: {} };
-  const ok = (stdout = "") => ({ ok: true, stdout, stderr: "", code: 0 });
-  return async (args) => {
-    if (args[0] === "status") return ok(JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }));
-    if (args[1] === "status") return ok(JSON.stringify(serve));
-    const port = /--https=(\d+)/.exec(args.join(" "))![1]!;
-    serve.Web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
-    serve.TCP[port] = { HTTPS: true };
-    return ok();
-  };
-}
 
 function fakeSite(onRequest?: () => void): PageRequest {
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://marlo.example/</loc></url><url><loc>https://marlo.example/about</loc></url></urlset>`;
@@ -48,12 +34,15 @@ function fakeSite(onRequest?: () => void): PageRequest {
 
 let dir: string;
 let server: AppServer | null = null;
+let door: FrontDoorStandIn | null = null;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-app-pages-"));
 });
 afterEach(async () => {
   await server?.close();
   server = null;
+  await door?.close();
+  door = null;
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -72,21 +61,24 @@ async function started(mode: "own" | "mirror" | "none" = "own", pageRequest?: Pa
   const home = path.join(dir, `twin-${mode}`);
   if (mode !== "none") makeDemo({ home, mode });
   const session = new Session();
+  await door?.close();
+  const frontDoor = (door = frontDoorStandIn(path.join(dir, `names-${mode}`)));
   server = await startServer({
     home,
     demoHome: path.join(dir, "demo"),
     session,
-    tailscale: fakeTailscale(),
+    ...frontDoor.options,
     pageRequest: pageRequest ?? fakeSite(),
     pageLookup: publicLookup,
   });
   const port = server.port;
-  const asker = (host: string, scheme: string) => (method: string, route: string, sent: Sent = {}): Promise<Reply> =>
+  const asker = (host: string, scheme: string, proof: () => Record<string, string> = () => ({})) => (method: string, route: string, sent: Sent = {}): Promise<Reply> =>
     new Promise((resolve, reject) => {
       const payload = sent.raw !== undefined ? sent.raw : sent.body === undefined ? undefined : JSON.stringify(sent.body);
       const headers = {
         host,
         origin: `${scheme}://${host}`,
+        ...proof(),
         ...(sent.key ? { authorization: `Bearer ${sent.key}` } : {}),
         ...(payload === undefined
           ? {}
@@ -105,7 +97,7 @@ async function started(mode: "own" | "mirror" | "none" = "own", pageRequest?: Pa
       if (payload !== undefined) req.write(payload);
       req.end();
     });
-  return { home, key: session.key, here: asker(`127.0.0.1:${port}`, "http"), there: asker(HOST, "https") };
+  return { home, key: session.key, here: asker(`127.0.0.1:${port}`, "http"), there: asker(HOST, "https", () => frontDoor.vouch()) };
 }
 
 describe("/api/pages routes", () => {

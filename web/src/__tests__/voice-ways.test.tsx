@@ -23,6 +23,7 @@ const open = (card: number, extra: Record<string, unknown> = {}) => ({
   plain: "A plain draft.",
   first: `Version one of note ${card}.`,
   second: `Version two of note ${card}.`,
+  fits: { first: [], second: [] },
   later: false,
   typing: null,
   ...extra,
@@ -46,37 +47,44 @@ const body = (init: RequestInit) => JSON.parse(String(init.body)) as Record<stri
 const sent = (calls: { url: URL; init: RequestInit }[], route: string) => calls.filter((c) => c.url.pathname === `/api/voice/${route}`).map((c) => body(c.init));
 
 describe("both on one card", () => {
-  it("shows one version at a time; ← and → show 1 and 2, ↑ is later, a button keeps a version", async () => {
+  it("shows both versions on one card; ← picks 1, → picks 2, ↓ is later, ↑/W/F do nothing, and each version has its own ticks", async () => {
     let step = 0;
     const { calls } = fakeServer({
       "/api/voice/round": { body: both(0) },
       "/api/voice/earlier": { body: { items: [] } },
       "/api/voice/answer": (): Reply => ({ body: both(++step) }),
+      "/api/voice/fits": (_u, init): Reply => {
+        const { half, audience, marked } = body(init) as { half: 0 | 1; audience: "work" | "friends"; marked: boolean };
+        return { body: { fits: half === 0 ? { first: marked ? [audience] : [], second: [] } : { first: [], second: marked ? [audience] : [] } } };
+      },
     });
     render(<HowYouSound onSessionEnded={() => {}} />);
-    expect(await screen.findByRole("heading", { name: "Which one is less like you?" })).toBeTruthy();
-    const sides = screen.getByRole("group", { name: "Which version is shown" });
-    expect(within(sides).getByRole("button", { name: "Version 1 shown" }).getAttribute("aria-pressed")).toBe("true");
-    expect(document.getElementById("vc-msg")?.textContent).toBe("Version one of note 1.");
-    // No second card in a hand: the other version is not on the page until it is shown.
-    expect(document.body.textContent).not.toContain("Version two of note 1.");
+    expect(await screen.findByRole("heading", { name: "Which one is you?" })).toBeTruthy();
+    expect(screen.getByText("Version one of note 1.")).toBeTruthy();
+    expect(screen.getByText("Version two of note 1.")).toBeTruthy();
     expect(screen.queryByText(/bring it to the front/)).toBeNull();
 
-    await userEvent.keyboard("{ArrowRight}");
-    expect(document.getElementById("vc-msg")?.textContent).toBe("Version two of note 1.");
-    expect(within(sides).getByRole("button", { name: "Version 2 shown" }).getAttribute("aria-pressed")).toBe("true");
-    await userEvent.keyboard("{ArrowLeft}");
-    expect(document.getElementById("vc-msg")?.textContent).toBe("Version one of note 1.");
-    await userEvent.click(within(sides).getByRole("button", { name: "Version 2" }));
-    expect(document.getElementById("vc-msg")?.textContent).toBe("Version two of note 1.");
+    // Ticks stand under both versions; tapping version 2's For friends saves half 1 without answering.
+    const g1 = screen.getByRole("group", { name: /Version 1 is good: optional/i });
+    const g2 = screen.getByRole("group", { name: /Version 2 is good: optional/i });
+    await userEvent.click(within(g2).getByRole("button", { name: "For friends" }));
+    await waitFor(() => expect(within(g2).getByRole("button", { name: "For friends" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(within(g1).getByRole("button", { name: "For friends" }).getAttribute("aria-pressed")).toBe("false");
+    expect(sent(calls, "fits")).toEqual([{ card: 1, half: 1, audience: "friends", marked: true }]);
+    expect(sent(calls, "answer")).toEqual([]);
 
-    await userEvent.click(screen.getByRole("button", { name: "Keep version 1" }));
+    // Up, W and F do nothing in both mode.
+    document.getElementById("vc-card")!.focus();
+    await userEvent.keyboard("{ArrowUp}wf");
+    expect(sent(calls, "answer")).toEqual([]);
+    expect(sent(calls, "fits")).toHaveLength(1);
+
+    // Left picks version 1, Down is later, Right picks version 2, Neither still works.
+    await userEvent.keyboard("{ArrowLeft}");
     expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
-    // The next card starts on version 1 again.
-    expect(document.getElementById("vc-msg")?.textContent).toBe("Version one of note 2.");
-    await userEvent.keyboard("{ArrowUp}");
+    await userEvent.keyboard("{ArrowDown}");
     expect(await screen.findByText("Card 3 of 5")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Keep version 2" }));
+    await userEvent.keyboard("{ArrowRight}");
     expect(await screen.findByText("Card 4 of 5")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Neither" }));
     expect(await screen.findByText("Card 5 of 5")).toBeTruthy();
@@ -86,7 +94,7 @@ describe("both on one card", () => {
       { card: 3, answer: "second" },
       { card: 4, answer: "neither" },
     ]);
-    expect(screen.getByText("← show version 1, → show version 2, ↑ later, Ctrl Z undo")).toBeTruthy();
+    expect(document.querySelector(".vc-keys")?.textContent).toMatch(/While you are in the card:.*version 1 is me.*version 2 is me.*later.*Ctrl Z/);
   });
 
   it("claims a one-finger swipe, and leaves two fingers to the browser's zoom", async () => {
@@ -145,22 +153,34 @@ describe("a card that arrives late", () => {
 });
 
 describe("one card, yes or no", () => {
-  it("asks about one version: → sounds like me, ← not me, ↑ later, each with its version", async () => {
+  it("asks about one version: → sounds like me, ← not me, ↓ later, ↑ does nothing, W/F tick the shown version", async () => {
     let step = 0;
     const { calls } = fakeServer({
       "/api/voice/round": { body: one(0) },
       "/api/voice/earlier": { body: { items: [] } },
       "/api/voice/answer": (_u, init): Reply => ({ body: body(init).answer === "later" ? one(step) : one(++step) }),
+      "/api/voice/fits": (_u, init): Reply => {
+        const { half, audience, marked } = body(init) as { half: 0 | 1; audience: "work" | "friends"; marked: boolean };
+        return { body: { fits: half === 0 ? { first: marked ? [audience] : [], second: [] } : { first: [], second: marked ? [audience] : [] } } };
+      },
     });
     render(<HowYouSound onSessionEnded={() => {}} />);
     expect(await screen.findByRole("heading", { name: "Does this sound like you?" })).toBeTruthy();
     expect(screen.getByText("To made-up friend 1. Version 1.")).toBeTruthy();
     expect(document.getElementById("vc-msg")?.textContent).toBe("Version one of note 1.");
     expect(screen.getByRole("button", { name: "See version 2" })).toBeTruthy();
-    expect(screen.getByText("← not me, → sounds like me, ↑ later, Ctrl Z undo")).toBeTruthy();
+    expect(document.querySelector(".vc-keys")?.textContent).toMatch(/While you are in the card:.*not me.*sounds like me.*later.*W.*F.*Ctrl Z/);
     // No pick of two here, and no Neither: a no says it.
     expect(screen.queryByRole("button", { name: /is me$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Neither" })).toBeNull();
+
+    await waitFor(() => expect(document.activeElement?.id).toBe("vc-card"));
+    // Up does nothing in one way.
+    await userEvent.keyboard("{ArrowUp}");
+    expect(sent(calls, "answer")).toEqual([]);
+    // W ticks work on the shown half (0).
+    await userEvent.keyboard("w");
+    await waitFor(() => expect(sent(calls, "fits")).toEqual([{ card: 1, half: 0, audience: "work", marked: true }]));
 
     await userEvent.keyboard("{ArrowRight}");
     expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
@@ -171,7 +191,7 @@ describe("one card, yes or no", () => {
     await userEvent.keyboard("{ArrowLeft}");
     // Left was not a swap: the card is answered no and the next one comes.
     expect(await screen.findByText("Card 3 of 5")).toBeTruthy();
-    await userEvent.keyboard("{ArrowUp}");
+    await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(sent(calls, "answer")).toHaveLength(3));
     expect(sent(calls, "answer")).toEqual([
       { card: 1, half: 0, answer: "yes" },

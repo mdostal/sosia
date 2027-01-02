@@ -20,8 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
-import { TAILNET_NODE_DIR } from "./app/tailnet-node.ts";
-import { DEVICES_FILE } from "./app/devices.ts";
+import { DEVICES_FILE, OLD_NODE_DIR } from "./app/devices.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyErrorAsync, isBusy, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { SEEN_FILE } from "./intake-constants.ts";
 import { BusyError, LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
@@ -61,7 +60,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: READING_FILE, why: "where reading all papers stopped on this computer; a restore starts fresh" },
   { what: PAGE_LIST_FILE, why: "the last list of pages from the owner's website; listing the site again rebuilds it" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
-  { what: `${TAILNET_NODE_DIR}/`, why: "private Tailscale identity and keys belong to this computer and never travel in a backup" },
+  { what: `${OLD_NODE_DIR}/`, why: "an earlier Sosia's own Tailscale identity belongs to this computer and never travels in a backup" },
   { what: DEVICES_FILE, why: "paired device keys and this computer's tailnet settings belong to this computer only and never travel in a backup" },
   { what: "files being written (*.new, *.tmp, *.part-*, *.making-*, *.upgrading-*, *.restoring-*, *.stale-*)", why: "half-made files that are rebuilt or dropped" },
   { what: "database side files (*-journal, *-wal, *-shm)", why: "each database is copied whole through SQLite, so they are already in it" },
@@ -75,7 +74,7 @@ export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
 
 const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 
-const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, PAGE_LIST_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR, UPGRADE_HELD_FILE]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, READING_FILE, PAGE_LIST_FILE, OPENING_SEEN, DEVICES_FILE, OLD_NODE_DIR, UPGRADE_HELD_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */

@@ -8,7 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
-import { addDevice, setTailnetConfig } from "../app/devices.ts";
+import { addDevice, setDevicesEnabled } from "../app/devices.ts";
+import { frontDoorStandIn } from "./front-door-stand-in.ts";
 import { makeDemo } from "../demo.ts";
 import { addNeighbour, changeNeighbour, neighboursView, openNeighbours, ownerToken, setNames } from "../neighbours.ts";
 import { CALLER_GUIDE } from "../mcp.ts";
@@ -130,13 +131,24 @@ describe("the neighbour MCP HTTP door", () => {
     expect((await post(token, { host: "wrong.invalid" })).status).toBe(403);
     expect((await post(token, { origin: "https://wrong.invalid" })).status).toBe(403);
     expect((await post(token, { "tailscale-funnel-request": "true" })).status).toBe(403);
-    const host = "made-up.example.test";
-    setTailnetConfig(home, { enabled: true, hostname: host, port: app.port, servePort: 443 });
-    expect((await post(token, { host, origin: `https://${host}` })).status).toBe(200);
-    expect((await post(token, { host, origin: `http://${host}` })).status).toBe(403);
-    expect((await post(token, { host, "tailscale-funnel-request": "true" })).status).toBe(403);
-    setTailnetConfig(home, { enabled: false });
-    expect((await post(token, { host })).status).toBe(403);
+    await app.close();
+    const names = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-mcp-names-"));
+    try {
+      const door = frontDoorStandIn(names);
+      app = await startServer({ home, session, ...door.options });
+      const host = "sosia.example-tailnet.example.test";
+      setDevicesEnabled(home, true);
+      expect((await post(token, { host, origin: `https://${host}`, ...door.vouch() })).status).toBe(200);
+      expect((await post(token, { host, origin: `http://${host}`, ...door.vouch() })).status).toBe(403);
+      expect((await post(token, { host, "tailscale-funnel-request": "true", ...door.vouch() })).status).toBe(403);
+      expect((await post(token, { host, tailscale_funnel_request: "true", ...door.vouch() })).status).toBe(403);
+      // Without the front door's proof a tailnet Host is somebody else's name.
+      expect((await post(token, { host, "tailscale-user-login": "owner@example.test" })).status).toBe(403);
+      setDevicesEnabled(home, false);
+      expect((await post(token, { host, ...door.vouch() })).status).toBe(403);
+    } finally {
+      fs.rmSync(names, { recursive: true, force: true });
+    }
   });
 
   it("does not extend native missing-Origin permission to window APIs or normalized paths", async () => {
