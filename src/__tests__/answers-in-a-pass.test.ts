@@ -420,6 +420,18 @@ describe("papers with different ends and no answer", () => {
     expect(page("Lead printer").head.differed).toBeUndefined();
   });
 
+  it("with a third year of a held paper it stays away, as one choice would be missing; with a year another one gives too it is asked", async () => {
+    two(printer("2012")), two(printer("2014"));
+    const again = paper(printer("2014")), third = paper(printer("2016"));
+    await run();
+    const asked = () => list().questions.map((q) => q.choices.map((c) => c.label));
+    expect(asked()).toEqual([["2012", "2014", "2016"]]);
+    holdPaper(home, third.doc);
+    expect([asked(), page("Lead printer").fact.conflict]).toEqual([[], undefined]);
+    releasePaper(home, third.doc);
+    holdPaper(home, again.doc);
+    expect(asked()).toEqual([["2012", "2014", "2016"]]);
+  });
   it("says that none of the papers names the year only where that is true: one gives the start, another the end", async () => {
     two(role("Lead printer", "Ash Press", "2015"));
     two(role("Lead printer", "Ash Press", undefined, "2018"));
