@@ -366,6 +366,9 @@ test("long message opens Show all inside the card without shifting buttons, and 
     await page.keyboard.press("ArrowRight");
   }
   await expect(showAll).toBeVisible();
+  // Let the arriving/swapped card settle and do the click's scrolling before measuring.
+  await still(page);
+  await showAll.scrollIntoViewIfNeeded();
   const before = (await page.locator(".vc-answers").boundingBox())!;
   await showAll.click();
   const showLess = page.locator("#vc-card").getByRole("button", { name: /Show less/ });
