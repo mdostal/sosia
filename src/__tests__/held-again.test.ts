@@ -312,6 +312,7 @@ it("a twin whose join an earlier Sosia left showing it is put right at the start
   expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
 });
 
+const asked = () => read(home, (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line)));
 describe.each(["project", "role"] as const)("a date the owner picked on the card of a %s", (kind) => {
   const more = kind === "role" ? { employer: "Quill Kilns" } : {};
   const setUp = (year: string) => {
@@ -324,8 +325,6 @@ describe.each(["project", "role"] as const)("a date the owner picked on the card
     const answer = answerQuestion(home, { print: question.print, question: question.question, choice }, later);
     return { ...pair, question, answer };
   };
-  const asked = () => read(home, (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line)));
-
   it.each([["2019", "2019-04"], ["2020", "2020-01"]])("stays when the paper is held again: %s", (year, date) => {
     const { secret, own } = setUp(year);
     for (const turn of [holdPaper, releasePaper, holdPaper]) {
@@ -555,4 +554,62 @@ it("the notes and dates of a version that two joined facts give are the second o
   expect(versions()).toBe(filled);
   forget(home, second.doc);
   expect(versions()).not.toMatch(SECRET);
+});
+
+describe("after the paper of the first of two that give the same is forgotten", () => {
+  const GIVES = { validFrom: "2019-04", summary: `${WORD} summary` }, when = { now: new Date(LATER), sameName: true } as const;
+  /** The owner's own fact, the first joined into it, and what makes the next ones. */
+  const begin = () => {
+    const { secret, own, other } = pairOf("project", "Long Shelf", GIVES);
+    joinFacts(home, own, other, when);
+    const next = (name: string, gives: Record<string, unknown> = GIVES) => {
+      const from = paper(`${name}.txt`, `Ash ${name}, as it has it`), id = plant(from.link, "project", `Ash ${name}`, gives);
+      return { from, join: joinFacts(home, own, id, when).join };
+    };
+    return { secret, own, next };
+  };
+
+  it("what the owner said yes to in between stays when the second join is taken back", () => {
+    const { secret, own, next } = begin();
+    const words = paper("own.txt", "Long Shelf, and what it was");
+    expect(yesTo(words.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04", summary: GIVES.summary })).toBe(own);
+    const second = next("Second"), full = row(own);
+    forget(home, secret.doc);
+    undoJoin(home, second.join, when);
+    expect(row(own)).toMatchObject({ summary: full.summary, valid_from: "2019-04" });
+  });
+
+  it("another date, picked on a card, stays too", () => {
+    const { secret, own, next } = begin(), words = paper("own.txt", "Long Shelf, since 2020");
+    suggest(home, { source: words.link, change: { do: "fact", kind: "project", name: "Long Shelf", from: "2020-01" } as Change, passage: "Long Shelf" }, later);
+    const question = asked().find((one) => one.kind === "dates")!, { choice } = question.choices.find((one) => one.label.startsWith("2020"))!;
+    answerQuestion(home, { print: question.print, question: question.question, choice }, later);
+    const second = next("Second");
+    forget(home, secret.doc);
+    undoJoin(home, second.join, when);
+    expect(row(own)).toMatchObject({ summary: null, valid_from: "2020-01" });
+  });
+
+  it("a third one that gives the same keeps it when the second is taken back", () => {
+    const { secret, own, next } = begin(), second = next("Second"), third = next("Third"), full = row(own);
+    forget(home, secret.doc);
+    undoJoin(home, second.join, when);
+    expect(row(own)).toMatchObject({ summary: full.summary, valid_from: full.valid_from });
+    holdPaper(home, third.from.id);
+    expect(row(own)).toMatchObject({ summary: null, valid_from: null });
+  });
+
+  it.each([true, false])("a choice of who may see it, made while the words are out, does not cover them when they come back (made before too: %s)", (before) => {
+    const { secret, own, next } = begin(), second = next("Second"), link = `sosia:fact/${own}`, seen = () => choose((choices, db) => seenOf(db, choices, link));
+    const show = () => choose((choices, db) => chooseSeen(db, choices, link, "public"));
+    if (before) show();
+    for (const one of [secret, second.from]) holdPaper(home, one.id);
+    forget(home, secret.doc);
+    if (before) expect(seen()).toMatchObject({ seen: "public", again: false });
+    else show();
+    releasePaper(home, second.from.id);
+    expect(row(own)).toMatchObject({ summary: GIVES.summary });
+    if (before) expect(seen()).toMatchObject({ seen: "public", again: false });
+    else expect(seen()).not.toMatchObject({ seen: "public", again: false });
+  });
 });
