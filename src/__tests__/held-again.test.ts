@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { answerQuestion, conflictsOf, takeBackAnswer } from "../card-questions.ts";
+import { careerCards } from "../career-cards.ts";
 import { openChoices, pieceSeen } from "../choices.ts";
 import { askForOthers, chooseSeen, chooseSourceSeen, seenOf } from "../for-others.ts";
 import { forget } from "../forget.ts";
@@ -306,4 +308,58 @@ it("a twin whose join an earlier Sosia left showing it is put right at the start
   const before = fs.readFileSync(twinDbPath(home));
   settleAtStart(home);
   expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
+});
+
+describe.each(["project", "role"] as const)("a date the owner picked on the card of a %s", (kind) => {
+  const more = kind === "role" ? { employer: "Quill Kilns" } : {};
+  const setUp = (year: string) => {
+    const pair = pairOf(kind, "Long Shelf", { validFrom: "2019-04", ...(kind === "role" ? { attributes: { suggestionEmployer: "Quill Kilns" } } : {}) }, more);
+    answerSameName(home, pair.own, pair.other, true, later);
+    expect(row(pair.own)).toMatchObject({ valid_from: "2019-04" });
+    const third = paper("third.txt", "Long Shelf, from 2020");
+    suggest(home, { source: third.link, change: { do: "fact", kind, name: "Long Shelf", ...more, from: "2020-01" } as Change, passage: "Long Shelf" }, later);
+    const question = asked().find((one) => one.kind === "dates")!, choice = question.choices.find((one) => one.label.startsWith(year))!.choice;
+    const answer = answerQuestion(home, { print: question.print, question: question.question, choice }, later);
+    return { ...pair, question, answer };
+  };
+  const asked = () => read(home, (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line)));
+
+  it.each([["2019", "2019-04"], ["2020", "2020-01"]])("stays when the paper is held again: %s", (year, date) => {
+    const { secret, own } = setUp(year);
+    for (const turn of [holdPaper, releasePaper, holdPaper]) {
+      turn(home, secret.id);
+      expect(row(own)).toMatchObject({ valid_from: date });
+      expect(asked().filter((one) => one.kind === "dates")).toEqual([]);
+    }
+  });
+  it("taken back while the paper is held, the held date is out again, and comes back with the paper", () => {
+    const { secret, own, question, answer } = setUp("2019");
+    holdPaper(home, secret.id);
+    takeBackAnswer(home, answer.print, question.question, later);
+    expect(row(own)).toMatchObject({ valid_from: null });
+    releasePaper(home, secret.id);
+    expect(row(own)).toMatchObject({ valid_from: "2019-04" });
+  });
+  it("forgotten, the paper takes its date with it", () => {
+    const { secret, own } = setUp("2019");
+    forget(home, secret.doc);
+    expect(row(own)).toMatchObject({ valid_from: null });
+  });
+});
+
+it("a yes to the whole fact goes on counting when what a second join filled in goes and comes", () => {
+  const secret = paper("held.txt", "Oak Shelf, on that page"), free = paper("free.txt", "Long Shelf, as anybody may read");
+  const own = plant(free.link, "project", "Long Shelf"), other = plant(secret.link, "project", "Oak Shelf", { validFrom: "2019-04" });
+  joinFacts(home, own, other, { now: new Date(LATER) });
+  sayYesToFact(home, own, later);
+  const second = paper("second.txt", "Long Shelf, and its end"), end = plant(second.link, "project", "Ash Shelf", { validTo: "2021-11" });
+  joinFacts(home, own, end, { now: new Date(LATER) });
+  expect(row(own)).toMatchObject({ valid_to: "2021-11" });
+  holdPaper(home, second.id);
+  expect(row(own)).toMatchObject({ valid_from: "2019-04", valid_to: null });
+  releasePaper(home, second.id);
+  holdPaper(home, secret.id);
+  expect(row(own)).toMatchObject({ valid_from: "2019-04", valid_to: "2021-11" });
+  holdPaper(home, second.id);
+  expect(row(own)).toMatchObject({ valid_from: "2019-04", valid_to: null });
 });

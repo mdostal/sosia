@@ -11,10 +11,11 @@ import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { attributesShown } from "./held-names.ts";
 import { type FillEntry, keyPrint, lastPiece, SINCE, VERSION, valuePrint } from "./join-fill.ts";
 import { FILL_COLUMNS, originalPieces } from "./joined.ts";
+import type { Change } from "./record.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
 import { infoOf, printsOf } from "./sides.ts";
 import { fromGigradar, statesFor } from "./state.ts";
-import { firstDay, lastDay } from "./suggestion-identity.ts";
+import { firstDay, lastDay, normalizedDates } from "./suggestion-identity.ts";
 
 type DatesEntry = { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number };
 type Entry = FillEntry | DatesEntry;
@@ -116,8 +117,24 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
   const level = hasTable(db, "owner_yes") ? db.prepare("SELECT fluency_tier FROM owner_yes WHERE node_id = ?") : null;
   const asItStands = db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND source_kind = 'owner' AND source = ? AND id > ? AND created_at >= ? LIMIT 1"); // A join from before `y` was kept goes by its date.
   const FIELD: Record<string, string> = { summary: "summary", valid_from: "from", valid_to: "to", ".issuer": "issuer", ".credentialId": "credentialId" };
+  // The dates they picked on a card (card-questions.ts): of a suggestion, of this fact as it stood then, or of one joined into it.
+  const picks = hasTable(db, "question_answers") ? db.prepare("SELECT answer, undo, answered_at FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ?") : null;
+  const saidBy = db.prepare("SELECT what FROM suggestions WHERE id = ?");
+  const picked = (cell: Cell, value: unknown): boolean => ((picks?.all(`node:${cell.id}`) ?? []) as Array<{ answer: string; undo: string | null; answered_at: string }>).some(({ answer, undo, answered_at }) => {
+    const end = cell.key === "valid_from" ? "from" : "to";
+    if (/^s\d+$/.test(answer)) {
+      const id = Number(answer.slice(1)), what = (saidBy.get(id) as { what: string } | undefined)?.what, now = what === undefined ? null : going ? going.says(id, what) : what;
+      return now !== null && same((normalizedDates(JSON.parse(now) as Change) as { from?: string; to?: string })[end], value);
+    }
+    if (going || !answer.startsWith("node:")) return false;
+    const id = Number(answer.slice(5));
+    if (id !== cell.id) return valuesAt({ ...cell, id }).some((one) => same(one, value));
+    // What stood there is kept for taking the answer back. Forgetting another paper can have taken that away: then what was filled in before the answer is what they saw.
+    return undo ? same(parse(undo)[end === "from" ? "prevFrom" : "prevTo"], value) : stepsInto(cell).some(({ join, entry }) => entry !== null && join.at <= answered_at);
+  });
   const saidOf = (cell: Cell, value: unknown): boolean => {
     if (cell.version) return false;
+    if (cell.key.startsWith("valid_") && !isEmpty(cell.key, value) && picked(cell, value)) return true;
     if (cell.key === "fluency_tier") return (level?.get(cell.id) as { fluency_tier: string | null } | undefined)?.fluency_tier === value;
     const field = FIELD[cell.key];
     if (field && (yeses?.all(cell.id) as Said[] | undefined)?.some(({ id, what, undo }) => {
@@ -181,10 +198,12 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
       if (name && name !== OWNERS_MARK) names.add(SINCE.includes(name) ? "since" : name);
     }
     let touched = false;
+    const back = new Set<string>();
     for (const name of names) {
       const value = wanted({ version: false, id: keep, key: `.${name}` }, part(attributes, name));
       if (value === undefined) continue;
       touched = true;
+      if (value !== null) back.add(`.${name}`);
       for (const one of name === "since" ? SINCE : [name]) {
         const now = value === null ? undefined : name === "since" ? (value as Record<string, unknown>)[one] : value;
         if (now !== undefined) attributes[one] = now;
@@ -201,11 +220,11 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     rows.delete(`n${keep}`);
     if (hasTable(db, "find_index")) db.prepare("UPDATE find_index SET text = (SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END FROM career_nodes WHERE id = ?) WHERE link = ?").run(keep, `sosia:fact/${keep}`);
     if (going) continue;
-    const back = keys.some((key) => key === "attributes" ? touched : set[key] !== null && set[key] !== "[]");
-    // A yes to the whole fact counts from now on only when it is given with these values on the screen.
-    if (back) {
+    for (const key of keys) if (key !== "attributes" && !isEmpty(key, set[key])) back.add(key);
+    // A yes to the whole fact counts from now on only when it is given with these values on the screen. What another join filled in stood there all along.
+    if (back.size) {
       const last = lastPiece(db);
-      for (const join of filling) for (const entry of [...fillsOf(join), ...datesOfJoin(join)]) { entry.y = last; join.changed = true; }
+      for (const key of back) for (const join of filling) { const entry = entryFor(join, { version: false, id: keep, key }); if (entry) { entry.y = last; join.changed = true; } }
     }
     if ("summary" in set && (set.summary === null || row.summary === null)) followChoices(db, keep, filling, before.print);
   }
