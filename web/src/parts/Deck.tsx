@@ -6,7 +6,7 @@
 // How Settings shows cards (vt-06) and the twin's own cards (vt-23) use this same part. In a hand a
 // sideways throw swaps the two cards; on one card (both versions, or one version yes or no) it is an
 // answer like up, held until saved (swaps false), and with no card behind.
-import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, type ReactNode } from "react";
+import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { lessMotion } from "./Opening.tsx";
 
@@ -44,6 +44,8 @@ interface Props {
   onBack?: () => void;
   /** A press (not a drag) on the front card. */
   onPress?: () => void;
+  /** Keys pressed while focus is inside the card; called before arrow handling. */
+  onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
   /** No dragging, while a field is open on the card. */
   still?: boolean;
   /** Whether a sideways throw swaps the two cards (a hand) rather than answers. Default true. */
@@ -71,9 +73,11 @@ const canAnimate = (el: Element | null): el is HTMLElement => !!el && typeof (el
 /** Where the back card rests: aside and up, turned a little; with less motion not turned. */
 function backPose(side: -1 | 1): string {
   const less = lessMotion();
-  const aside = phone() ? (less ? 28 * 0.36 : 10) : 28;
-  const turn = less ? 0 : phone() ? 2 : 3;
-  return `translate(${side * aside}px, -50px) rotate(${side * turn}deg)`;
+  const isPhone = phone();
+  const aside = isPhone ? (less ? 28 * 0.36 : 10) : 28;
+  const up = isPhone ? -44 : -50;
+  const turn = less ? 0 : isPhone ? 2 : 3;
+  return `translate(${side * aside}px, ${up}px) rotate(${side * turn}deg)`;
 }
 
 /** Where a card waits beneath: a little down and smaller. */
@@ -96,7 +100,14 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
 
   // The back card rests at its pose, set through the CSSOM (no style attribute: the page's CSP).
   useLayoutEffect(() => {
-    if (behind.current) behind.current.style.transform = backPose(backSide);
+    const apply = () => {
+      if (behind.current) behind.current.style.transform = backPose(backSide);
+    };
+    apply();
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia(PHONE);
+    mq.addEventListener?.("change", apply);
+    return () => mq.removeEventListener?.("change", apply);
   }, [backSide, back]);
 
   const width = () => card.current?.getBoundingClientRect().width ?? 600;
@@ -163,10 +174,13 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
     let frames: Keyframe[];
     let duration = FLY_KEYS;
     if (way === "aside") {
+      const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(from);
+      const x = m ? Number(m[1]) : 0;
+      const y = m ? Number(m[2]) : 0;
       frames = [
         { transform: from, opacity: 1 },
         { opacity: 1, offset: 0.15 },
-        { transform: `translate(0px, ${step}px) scale(${css("--mo-down", 0.95)})`, opacity: 0 },
+        { transform: `translate(${x}px, ${y + step}px) scale(${css("--mo-down", 0.95)})`, opacity: 0 },
       ];
       duration = css("--mo-open", 420);
     } else {
@@ -247,7 +261,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
 
   const down = (e: React.PointerEvent<HTMLDivElement>) => {
     if (held.current || latest.current.still || e.button > 0 || drag.current) return;
-    if ((e.target as Element).closest("button, a, textarea, input, select")) return;
+    if ((e.target as Element).closest("button, a, textarea, input, select, [data-deck-scroll]")) return;
     const box = e.currentTarget.getBoundingClientRect();
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, on: false, low: e.clientY > box.top + box.height / 2, touch: e.pointerType === "touch", log: [], frame: 0 };
     moved.current = false;
@@ -316,7 +330,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
     const start = (e: TouchEvent) => {
       const at = e.touches[0];
       const target = e.target as Element;
-      from = at && e.touches.length === 1 && !target.closest("textarea, input, select") ? { id: at.identifier, x: at.clientX, y: at.clientY, strip: !!target.closest(".vc-strip"), ours: false } : null;
+      from = at && e.touches.length === 1 && !target.closest("textarea, input, select, [data-deck-scroll]") ? { id: at.identifier, x: at.clientX, y: at.clientY, strip: !!target.closest(".vc-strip"), ours: false } : null;
     };
     const slide = (e: TouchEvent) => {
       // Two fingers zoom or scroll the page, also when the second one lands beside the card.
@@ -348,8 +362,23 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
       moved.current = false;
       return;
     }
-    if ((e.target as Element).closest("button, a, textarea, input, select")) return;
+    if ((e.target as Element).closest("button, a, textarea, input, select, [data-deck-scroll]")) return;
     latest.current.onPress?.();
+  };
+
+  // Keys work only while focus is inside the card (WCAG 2.1.4), never in a text field, radio group or open scroll box.
+  const keyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    latest.current.onKeyDown?.(e);
+    if (e.defaultPrevented || held.current || latest.current.still || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    const target = e.target as Element | null;
+    if (target?.closest("textarea, input, select, [contenteditable], [data-deck-scroll], [role='radiogroup']")) return;
+    const way: Way | undefined =
+      e.key === "ArrowLeft" ? "left" : e.key === "ArrowRight" ? "right" : e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : undefined;
+    if (!way) return;
+    const act = latest.current.ways[way];
+    if (!act) return;
+    e.preventDefault();
+    act();
   };
 
   return (
@@ -370,7 +399,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
         ref={card}
         id="vc-card"
         className={`vc-card vc-front${still ? " vc-still" : ""}`}
-        tabIndex={-1}
+        tabIndex={0}
         role="group"
         aria-labelledby={frontLabel}
         aria-describedby={frontDescribed}
@@ -379,6 +408,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
         onPointerUp={(e) => stop(e, false)}
         onPointerCancel={(e) => stop(e, true)}
         onClick={click}
+        onKeyDown={keyDown}
       >
         {(Object.keys(badges) as Way[]).map((way) => (
           <span key={way} className={`vc-badge vc-badge-${way}`} data-way={way} aria-hidden="true">

@@ -912,10 +912,19 @@ export interface PublicPlan {
   copies: PublicCopyState[];
 }
 
+/** Who a voice card version fits: work or friends (rt-06, rt-07). */
+export type VoiceAudience = "work" | "friends";
+export interface VoiceFits {
+  first: VoiceAudience[];
+  second: VoiceAudience[];
+}
+
 /** A card in the hand of How you sound (src/voice/cards.ts OpenCard). */
 export interface VoiceCard {
+  /** Owner marks per displayed version: empty means not said, never "not good". */
+  fits?: VoiceFits;
   /** Missing or null on old decks means unknown. */
-  audience?: "work" | "friends" | null;
+  audience?: VoiceAudience | null;
   card: number;
   to: string;
   about: string;
