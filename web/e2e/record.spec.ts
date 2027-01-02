@@ -1185,16 +1185,10 @@ test("rt-103: with keys alone, in reading order; Escape closes one layer; less m
   expect(await page.evaluate(() => (window as unknown as { moved: string[] }).moved)).toEqual([]);
 });
 
-test("rt-103: a copy says why it cannot write; a certificate with no paper leads to the form", async ({ page, serve }) => {
+test("rt-103: a copy says why it cannot write", async ({ page, serve }) => {
   await onCertificates(page, await serve("record-certificates-mirror"));
   await page.getByRole("button", { name: "Type one in" }).click();
   await expect(typed(page).getByText("This twin is a copy of what GigRadar holds", { exact: false })).toBeVisible();
   await expect(typed(page).getByRole("button", { name: "Save" })).toBeDisabled();
   await typedAtEverySize(page, "cert-copy");
-
-  await onCertificates(page, await serve("record-certificates"));
-  await page.getByRole("button", { name: "First aid", exact: true }).click();
-  await page.getByRole("button", { name: "I have no paper of it" }).click();
-  await expect(typed(page).getByRole("heading", { name: "Type a certificate" })).toBeFocused();
-  await expect(field(page, /^Name/)).toHaveValue("");
 });

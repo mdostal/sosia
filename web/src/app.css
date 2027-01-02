@@ -11155,12 +11155,3 @@ html:has(.tl-axis) {
   margin: 0;
   overflow-wrap: anywhere;
 }
-
-.pg-paper .pg-nopaper {
-  border: 0;
-  background: none;
-  font: inherit;
-  font-weight: var(--weight-bold);
-  text-decoration: underline;
-  cursor: pointer;
-}

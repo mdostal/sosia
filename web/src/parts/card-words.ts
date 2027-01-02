@@ -430,7 +430,6 @@ export const apartWords = (kept: string, dropped: string): string => `Undone. ${
 // ---------- A certificate the owner types in (rt-103) ----------
 export const CERT_FORM_WORDS = {
   open: "Type one in",
-  noPaper: "I have no paper of it",
   title: "Type a certificate",
   lead: "For a certificate with no paper yet. What you type is kept as your own word; anything left blank stays “not on file”.",
   name: "Name",

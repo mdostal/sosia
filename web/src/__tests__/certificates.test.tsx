@@ -109,8 +109,7 @@ describe("Certificates in Record (rt-104)", () => {
     const page = await screen.findByRole("article");
     const written = within(page).getByRole("region", { name: /^Where it is written/ });
     expect(within(written).getByText(/course-list\.txt/)).toBeTruthy();
-    expect(written.lastElementChild!.textContent).toBe("The certificate itself is not on file. Add it I have no paper of it");
-    expect(within(written).getByRole("button", { name: "I have no paper of it" })).toBeTruthy();
+    expect(written.lastElementChild!.textContent).toBe("The certificate itself is not on file. Add it");
     expect(within(written).getByRole("link", { name: "Add it: Orderbase Administrator 4" }).getAttribute("href")).toBe("#/add?for=4");
     expect(within(page).getByText(/from Thistledown/)).toBeTruthy();
   });

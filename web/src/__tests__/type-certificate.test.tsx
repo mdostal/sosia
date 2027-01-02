@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { certificateKeep } from "../parts/certificate-form.ts";
-import { CertificatePaper } from "../parts/CertificateRow.tsx";
 import { Record } from "../screens/Record.tsx";
 import { fact, fakeServer, type Reply, STATUS } from "./fake-server.ts";
 
@@ -202,14 +201,5 @@ describe("Type a certificate", () => {
     expect(screen.getByText("This twin is a copy of what GigRadar holds, so you can open everything here and change nothing.")).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
     expect(box(/^Name/).disabled).toBe(true);
-  });
-
-  it("is reached from a certificate with no paper by I have no paper of it", async () => {
-    const opened = { fact: { id: 9, link: "sosia:fact/9", name: "Lathe safety" }, head: { certificate: { seen: { paper: "none" } } } } as never;
-    render(<CertificatePaper opened={opened} canAnswer />);
-    await userEvent.click(button("I have no paper of it"));
-    expect(certificateKeep.get().open).toBe(true);
-    expect(certificateKeep.get().draft.name).toBe("");
-    expect(location.hash).toBe("#/record?view=certificates");
   });
 });

@@ -81,7 +81,7 @@ export class CertificateKeep {
     for (const tell of this.hears) tell();
   }
 
-  /** "Type one in", and "I have no paper of it" from a certificate's page. What was typed before is still there. */
+  /** "Type one in". What was typed before is still there. */
   open(): void {
     this.next = "title";
     this.set({ open: true, saved: null });
