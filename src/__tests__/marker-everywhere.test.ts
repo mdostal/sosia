@@ -27,6 +27,7 @@ import { addCareerEvidence, getCareerNode, linkCareerNodes, saveCareerFacet, ups
 import { hardlyShown, markableDocuments, markPublic, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { holdEvidence, indexEvidence } from "../held.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
+import { readOwnTurns } from "../interview/own-turns.ts";
 import { readAnswers } from "../interview/read.ts";
 import { answerQuestion, questionsView, snapshotOf, startInterview, viewInterview } from "../interview/session.ts";
 import { searchablePieces } from "../meaning.ts";
@@ -74,6 +75,11 @@ const said = (db: DatabaseSync) => {
 const sentToRead = (db: DatabaseSync, recording: number): string[] => {
   const sent: string[] = [];
   void readAnswers(homeOf(db), recording, { ask: (prompt: string) => { sent.push(prompt); return new Promise(() => {}); } } as unknown as Parameters<typeof readAnswers>[2]);
+  return sent;
+};
+const sentToReadOwnTurns = (db: DatabaseSync, recording: number): string[] => {
+  const sent: string[] = [];
+  void readOwnTurns(homeOf(db), recording, { ask: (prompt: string) => { sent.push(prompt); return new Promise(() => {}); } } as unknown as Parameters<typeof readOwnTurns>[2]);
   return sent;
 };
 /** What a search is asked: the word itself, and words that stand beside it. */
@@ -142,6 +148,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("questionsView", (db) => questionsView(db, at)),
   place("snapshotOf", (db) => snapshotOf(db)),
   place("readAnswers", (db) => all(db, "recording").map((link) => sentToRead(db, Number(link.split("/")[1])))),
+  place("readOwnTurns", (db) => all(db, "recording").map((link) => sentToReadOwnTurns(db, Number(link.split("/")[1])))),
   place("goOn", (db) => goOn(db, said(db)).said),
   // Somebody else: another program, and the copy for the website.
   place("for others", (db) => withChoices(db, (choices) => [...links(db).map((link) => askForOthers(db, choices, { tool: "open", link })), ...ASKED.map((query) => askForOthers(db, choices, { tool: "find", query })), askForOthers(db, choices, { tool: "prove", skill: "Glazing" })])),

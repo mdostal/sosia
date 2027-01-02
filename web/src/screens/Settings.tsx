@@ -502,7 +502,7 @@ function YourSides() {
 
 const STYLES: { style: VoiceStyle; title: string; says: string }[] = [
   { style: "hand", title: "Hand of cards", says: "Two cards in your hand. Keep the one that is you." },
-  { style: "both", title: "Both on one card", says: "Both versions on one card. Throw away the one less like you." },
+  { style: "both", title: "Both on one card", says: "Both versions on one card. Pick the one that is you." },
   { style: "one", title: "One card yes or no", says: "One version at a time. Say whether it sounds like you." },
   { style: "mix", title: "Mix it up", says: "A different way each round." },
 ];
