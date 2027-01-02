@@ -1,12 +1,27 @@
 // Routes for automatic acceptance (rt-27b, rt-28a, rt-28b, D78): GET /api/auto, POST /api/auto/look|set|run|undo|again|notice.
+// Judging what was taken in (rt-86): GET /api/auto/judge, POST /api/auto/rate and /api/auto/rate/back.
 // Owner-only; never leaks paper words in any error response.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
-import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoSetResult, AutoUndo } from "../../../web/src/api/passes.ts";
+import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoRated, AutoRatingBack, AutoSetResult, AutoUndo, JudgeHand } from "../../../web/src/api/passes.ts";
 import * as autoAccept from "../../auto-accept.ts";
-import { answerAutoNotice, AUTO_LEVELS, autoOverview, lookAuto, setAuto, takeAgain, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
+import {
+  answerAutoNotice,
+  AUTO_LEVELS,
+  AUTO_RATINGS,
+  AUTO_REASONS,
+  autoOverview,
+  judgeHand,
+  lookAuto,
+  rateAuto,
+  setAuto,
+  takeAgain,
+  takeBackRating,
+  undoAuto,
+  type AutoOverviewOptions,
+} from "../../auto-accept.ts";
 import { getMeta, setMeta } from "../../home.ts";
 import { DecisionError, MirrorError, write } from "../../record.ts";
 import { AppError, badRequest, decisionError, fail, json, openForRequest, readJson, withTwin } from "../http.ts";
@@ -38,6 +53,8 @@ const AgainBody = z.union([
   WhichBody,
 ]);
 const NoticeBody = z.object({ pass: POSITIVE }).strict();
+const RateBody = z.object({ id: POSITIVE, rating: z.enum(AUTO_RATINGS), reason: z.enum(AUTO_REASONS).optional() }).strict();
+const RateBackBody = z.object({ id: POSITIVE }).strict();
 
 const defined = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
@@ -79,6 +96,8 @@ function restoreAutoMeta(home: string, prev: AutoMetaSnapshot): void {
  * - GET /api/auto?before=&limit=&pass=&job=&kind=&passes= : switch and log by pass and job, 50 lines a page, writes nothing (opens read-only on a copy of GigRadar)
  * - POST /api/auto/look : what a pass would do, counts per kind, wideWouldAdd, 3 examples, writes nothing (409 mirror on a copy of GigRadar)
  * - POST /api/auto/set | /run | /undo | /again | /notice : 409 mirror on a copy of GigRadar
+ * - GET /api/auto/judge : a hand of up to 20 lines to judge, writes nothing
+ * - POST /api/auto/rate { id, rating, reason? } | /rate/back { id } : 409 mirror on a copy of GigRadar
  */
 export async function passesRoute(
   req: IncomingMessage,
@@ -124,7 +143,28 @@ export async function passesRoute(
       const { value, importedAt } = withTwin(opts.home, (db): AutoLog => autoOverview(db, query));
       return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
     }
+    if (pathname === "/api/auto/judge" && req.method === "GET") {
+      const { value, importedAt } = withTwin(opts.home, (db): JudgeHand => judgeHand(db));
+      return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+    }
     if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+
+    if (pathname === "/api/auto/rate") {
+      const parsed = RateBody.safeParse(await readJson(req, 4096, "a rating"));
+      if (!parsed.success) throw badRequest("Name one line and say right, wrong or not sure.");
+      if (parsed.data.reason !== undefined && parsed.data.rating !== "wrong") throw badRequest("A reason goes with wrong only.");
+      assertNotMirror(opts.home);
+      const rated: AutoRated = await rateAuto(opts.home, defined(parsed.data), openOpt);
+      return json(res, 200, rated);
+    }
+
+    if (pathname === "/api/auto/rate/back") {
+      const parsed = RateBackBody.safeParse(await readJson(req, 4096, "a rating to take back"));
+      if (!parsed.success) throw badRequest("Name one line.");
+      assertNotMirror(opts.home);
+      const back: AutoRatingBack = await takeBackRating(opts.home, parsed.data.id, openOpt);
+      return json(res, 200, back);
+    }
 
     if (pathname === "/api/auto/look") {
       const parsed = LookBody.safeParse(await readJson(req, 4096, "what to look at"));

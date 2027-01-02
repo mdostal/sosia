@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
+import { rewriteLessons } from "./auto-accept.ts";
 import { clearDistinctSourcesCache } from "./distinct-sources.ts";
 import { dropSkillMarks } from "./neighbours.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
@@ -541,6 +542,7 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       }
       const copies = shrinkCopy(home, { now: at });
       if (copies.length) goes.publicCopies = copies;
+      rewriteLessons(home);
       return goes;
     });
   } finally {

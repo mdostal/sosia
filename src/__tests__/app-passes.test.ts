@@ -132,10 +132,10 @@ describe("automatic acceptance routes when passes are open (PASSES_OPEN = true)"
     expect(fs.readFileSync(twinDbPath(app.home)).equals(before)).toBe(true);
   });
 
-  it("rejects round on undo and returns 404 for rate", async () => {
+  it("rejects round on undo and a rating body that names no line", async () => {
     const app = await started();
     expect((await app.here("POST", "/api/auto/undo", { key: app.key, body: { round: 1 } })).status).toBe(400);
-    expect((await app.here("POST", "/api/auto/rate", { key: app.key, body: { line: 1 } })).status).toBe(404);
+    expect((await app.here("POST", "/api/auto/rate", { key: app.key, body: { line: 1 } })).status).toBe(400);
   });
 });
 
