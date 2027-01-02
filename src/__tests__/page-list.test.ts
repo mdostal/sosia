@@ -943,7 +943,7 @@ describe("security review regressions (rt-69)", () => {
     const elapsedMs = performance.now() - start;
     const heapDelta = process.memoryUsage().heapUsed - heapBefore;
 
-    expect(listed.pages.length).toBeGreaterThanOrEqual(1);
+    expect(listed).toEqual({ pages: [{ url: "https://marlo.example/", title: "Home" }], cut: true });
     expect(elapsedMs, `elapsed ${elapsedMs.toFixed(1)} ms`).toBeLessThan(500);
     expect(heapDelta, `heap delta ${(heapDelta / 1024 / 1024).toFixed(1)} MB`).toBeLessThan(30 * 1024 * 1024);
   });

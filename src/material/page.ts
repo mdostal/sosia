@@ -103,6 +103,21 @@ export class ByteBudgetError extends ReadError {
   }
 }
 
+/**
+ * An answer that settles what stands at an address: nothing ("missing"), a web page where
+ * something else was asked for ("web page"), another kind of file ("other type"), or a
+ * place Sosia does not ask ("refused"). Every other ReadError of a fetch (a limit, a
+ * failure of the site or of the line) leaves it unknown.
+ */
+export class SettledError extends ReadError {
+  readonly why: "missing" | "web page" | "other type" | "refused";
+  constructor(message: string, why: SettledError["why"]) {
+    super(message);
+    this.why = why;
+  }
+}
+const refused = (message: string): SettledError => new SettledError(message, "refused");
+
 /** True when two hostnames are the bare/www. pair for the same domain (exactly one leading www.). */
 export function isWwwPair(a: string, b: string): boolean {
   const left = normalizeHost(a);
@@ -185,16 +200,16 @@ export function parsePageUrl(raw: string): { url: URL; host: string; family: num
   } catch {
     throw new ReadError("That is not a valid web address.");
   }
-  if (url.protocol !== "https:") throw new ReadError("Only https:// addresses can be fetched.");
-  if (url.username || url.password) throw new ReadError("Addresses with a username or password are not allowed.");
-  if (url.port) throw new ReadError("Addresses with a port number cannot be fetched.");
+  if (url.protocol !== "https:") throw refused("Only https:// addresses can be fetched.");
+  if (url.username || url.password) throw refused("Addresses with a username or password are not allowed.");
+  if (url.port) throw refused("Addresses with a port number cannot be fetched.");
   url.hash = "";
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const family = net.isIP(host);
   if (family) {
-    if (isPrivateIp(host)) throw new ReadError(PRIVATE);
+    if (isPrivateIp(host)) throw refused(PRIVATE);
   } else if (isLocalHostname(host)) {
-    throw new ReadError(PRIVATE);
+    throw refused(PRIVATE);
   }
   return { url, host, family };
 }
@@ -211,7 +226,7 @@ export async function checkPageUrl(raw: string, lookup?: PageLookup): Promise<{ 
     throw new ReadError("That address could not be found.");
   }
   if (!addresses.length) throw new ReadError("That address could not be found.");
-  if (addresses.some((entry) => isPrivateIp(entry.address))) throw new ReadError(PRIVATE);
+  if (addresses.some((entry) => isPrivateIp(entry.address))) throw refused(PRIVATE);
   return { url, addresses: addresses.map(({ address }) => ({ address, family: net.isIP(address) })) };
 }
 
@@ -249,11 +264,33 @@ export function requestPage(url: URL, addresses: readonly PageAddress[], signal:
   });
 }
 
-/** Reads a body up to maxBytes, counted as it comes over the line and again as it unpacks. */
+/** Unpacks a body and hands on each piece at once, so that what came before a break is not lost with it. */
+function unpackBody(packed: () => AsyncGenerator<Uint8Array>, unpack: NodeJS.ReadWriteStream & Readable, take: (chunk: Uint8Array) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    unpack.on("data", (chunk: Uint8Array) => {
+      try {
+        take(chunk);
+      } catch (error) {
+        unpack.destroy(error as Error);
+      }
+    });
+    // Done is when the last piece is out. The pipeline calls itself done once all is in, before a missing end shows.
+    unpack.on("end", resolve);
+    unpack.on("error", reject);
+    pipeline(packed, unpack, (error) => {
+      if (error) reject(error);
+    });
+  });
+}
+
+/**
+ * Reads a body up to maxBytes, counted as it comes over the line and again as it unpacks.
+ * With `partial`, what was read stands there too, up to maxBytes, when this throws.
+ */
 async function readBody(
   answer: PageAnswer,
   maxBytes: number,
-  opts: { unpackGzipBody?: boolean; forceGzipBody?: boolean; onBytes?: (bytes: number) => void; baseCap?: number; byteBudget?: number } = {},
+  opts: { unpackGzipBody?: boolean; forceGzipBody?: boolean; onBytes?: (bytes: number) => void; baseCap?: number; byteBudget?: number; partial?: Uint8Array[] } = {},
 ): Promise<Buffer> {
   const limitMb = Math.max(1, Math.round(maxBytes / 1024 / 1024));
   const tooLarge = () => new ReadError(`This page is too large to fetch (limit is ${limitMb} MB).`);
@@ -262,13 +299,25 @@ async function readBody(
       ? new ByteBudgetError()
       : tooLarge();
   const contentLength = Number(answer.headers["content-length"] ?? 0);
-  if (contentLength > maxBytes) throw overLimit(contentLength);
+  // A body that may be kept in part is read up to the limit instead; the count below stops it there.
+  if (contentLength > maxBytes && !opts.partial) throw overLimit(contentLength);
   const encoding = (answer.headers["content-encoding"] ?? "").trim().toLowerCase();
   const headerUnpack = encoding && encoding !== "identity" ? (Object.hasOwn(UNPACK, encoding) ? UNPACK[encoding]!() : undefined) : null;
   if (headerUnpack === undefined) throw new ReadError("This page could not be read as text.");
 
   let wireTotal = 0;
   let outTotal = 0;
+  const chunks: Uint8Array[] = opts.partial ?? [];
+  const take = (chunk: Uint8Array): void => {
+    const room = maxBytes - outTotal;
+    outTotal += chunk.byteLength;
+    if (outTotal <= maxBytes) {
+      chunks.push(chunk);
+      return;
+    }
+    if (opts.partial && room > 0) chunks.push(chunk.subarray(0, room));
+    throw overLimit(outTotal);
+  };
   try {
     if (headerUnpack) {
       async function* counted(): AsyncGenerator<Uint8Array> {
@@ -278,14 +327,7 @@ async function readBody(
           yield chunk;
         }
       }
-      const chunks: Uint8Array[] = [];
-      // An error on the way in reaches the loop below through the stream it ends.
-      const body: AsyncIterable<Uint8Array> = pipeline(counted, headerUnpack, () => {}) as unknown as Readable;
-      for await (const chunk of body) {
-        outTotal += chunk.byteLength;
-        if (outTotal > maxBytes) throw overLimit(outTotal);
-        chunks.push(chunk);
-      }
+      await unpackBody(counted, headerUnpack, take);
       return Buffer.concat(chunks);
     }
 
@@ -299,7 +341,6 @@ async function readBody(
         if (step.done) break;
         const chunk = step.value;
         wireTotal += chunk.byteLength;
-        if (wireTotal > maxBytes) throw overLimit(wireTotal);
         headChunks.push(chunk);
         headLen += chunk.byteLength;
       }
@@ -307,6 +348,7 @@ async function readBody(
       const isGzip = Boolean(opts.forceGzipBody) || (head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b);
       if (isGzip) {
         async function* restCounted(): AsyncGenerator<Uint8Array> {
+          if (wireTotal > maxBytes) throw overLimit(wireTotal);
           if (head.length) yield head;
           for (;;) {
             const step = await iter.next();
@@ -317,35 +359,22 @@ async function readBody(
             yield chunk;
           }
         }
-        const chunks: Uint8Array[] = [];
-        const body: AsyncIterable<Uint8Array> = pipeline(restCounted, zlib.createGunzip(), () => {}) as unknown as Readable;
-        for await (const chunk of body) {
-          outTotal += chunk.byteLength;
-          if (outTotal > maxBytes) throw overLimit(outTotal);
-          chunks.push(chunk);
-        }
+        await unpackBody(restCounted, zlib.createGunzip(), take);
         return Buffer.concat(chunks);
       }
-      const chunks: Uint8Array[] = head.length ? [head] : [];
-      outTotal = head.length;
+      if (head.length) take(head);
       for (;;) {
         const step = await iter.next();
         if (step.done) break;
-        const chunk = step.value;
-        wireTotal += chunk.byteLength;
-        outTotal += chunk.byteLength;
-        if (wireTotal > maxBytes) throw overLimit(wireTotal);
-        chunks.push(chunk);
+        wireTotal += step.value.byteLength;
+        take(step.value);
       }
       return Buffer.concat(chunks);
     }
 
-    const chunks: Uint8Array[] = [];
     for await (const chunk of answer.body) {
       wireTotal += chunk.byteLength;
-      outTotal += chunk.byteLength;
-      if (wireTotal > maxBytes) throw overLimit(wireTotal);
-      chunks.push(chunk);
+      take(chunk);
     }
     return Buffer.concat(chunks);
   } finally {
@@ -373,11 +402,21 @@ export interface RawFetchedPage {
   contentType: string;
   /** Non-null only when `allowWwwRedirect` was enabled and a redirect crossed between www. and bare domain. */
   wwwRedirectHost: string | null;
+  /** True when the body did not come to its end: `bytes` is what came before a limit or a break. Only with `keepPartial`. */
+  cutOff: boolean;
 }
 
 export interface FetchRawOptions extends FetchPageOptions {
   /** Internal: allow a redirect between bare domain and www. on the first page of a site. */
   allowWwwRedirect?: boolean;
+  /** Internal: when a limit or a break ends the body early, give what came before it, marked `cutOff`, instead of an error. */
+  keepPartial?: boolean;
+}
+
+/** A body on its way in, for `keepPartial`. */
+interface PartialPage {
+  page: Omit<RawFetchedPage, "bytes" | "cutOff">;
+  chunks: Uint8Array[];
 }
 
 function classifyType(contentType: string, pathname: string, allowed: readonly PageType[] | undefined): { kind: PageType; forceGzipBody: boolean } {
@@ -409,10 +448,10 @@ function classifyType(contentType: string, pathname: string, allowed: readonly P
     if (allow.has("text")) return { kind: "text", forceGzipBody: false };
     if (allow.has("xml")) return { kind: "xml", forceGzipBody: false };
   }
-  throw new ReadError("That address did not return an allowed type.");
+  throw new SettledError("That address did not return an allowed type.", isHtml ? "web page" : "other type");
 }
 
-async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: AbortSignal): Promise<RawFetchedPage> {
+async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: AbortSignal, onBody: (partial: PartialPage) => void): Promise<RawFetchedPage> {
   const request = opts.request ?? ((url, addresses, stop) => requestPage(url, addresses, stop));
   const sameHost = opts.sameHost ? normalizeHost(opts.sameHost) : null;
   let sameHostAlt = opts.sameHostAlt && sameHost && isWwwPair(sameHost, opts.sameHostAlt) ? normalizeHost(opts.sameHostAlt) : null;
@@ -429,7 +468,7 @@ async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: Abo
           sameHostAlt = currentHost;
           wwwRedirectHost = currentHost;
         } else {
-          throw new ReadError(OTHER_HOST);
+          throw refused(OTHER_HOST);
         }
       }
     }
@@ -445,20 +484,25 @@ async function fetchRawWithin(rawUrl: string, opts: FetchRawOptions, signal: Abo
         next = new URL(location, url).href;
         continue;
       }
+      if (answer.status === 404 || answer.status === 410) throw new SettledError(`The page answered with status ${answer.status}.`, "missing");
       if (answer.status < 200 || answer.status >= 300) throw new ReadError(`The page answered with status ${answer.status}.`);
       const contentType = answer.headers["content-type"] ?? "";
       const { kind, forceGzipBody } = classifyType(contentType, url.pathname, opts.types);
       const defaultCap = kind === "pdf" ? MAX_PDF_BYTES : kind === "xml" ? MAX_SITEMAP_BYTES : MAX_PAGE_BYTES;
       const baseCap = opts.maxBytes ?? defaultCap;
       const maxBytes = opts.byteBudget !== undefined ? Math.min(baseCap, opts.byteBudget) : baseCap;
+      const page = { url: url.href, kind, contentType, wwwRedirectHost };
+      const partial: Uint8Array[] | undefined = opts.keepPartial ? [] : undefined;
+      if (partial) onBody({ page, chunks: partial });
       const bytes = await readBody(answer, maxBytes, {
         unpackGzipBody: kind === "xml",
         forceGzipBody,
         onBytes: opts.onBytes,
         baseCap,
         byteBudget: opts.byteBudget,
+        partial,
       });
-      return { url: url.href, kind, bytes, contentType, wwwRedirectHost };
+      return { ...page, bytes, cutOff: false };
     } finally {
       answer.close();
     }
@@ -473,10 +517,14 @@ export async function fetchRawPage(rawUrl: string, opts: FetchRawOptions = {}): 
   opts.signal?.addEventListener("abort", onParentAbort, { once: true });
   const late = new Promise<never>((_, reject) => limit.signal.addEventListener("abort", () => reject(new ReadError(TOO_SLOW)), { once: true }));
   const timer = setTimeout(() => limit.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  let begun: PartialPage | null = null;
+  const onBody = (partial: PartialPage): void => void (begun = partial);
   try {
     // A name lookup cannot be stopped, so the wait for it is.
-    return await Promise.race([fetchRawWithin(rawUrl, opts, limit.signal), late]);
+    return await Promise.race([fetchRawWithin(rawUrl, opts, limit.signal, onBody), late]);
   } catch (error) {
+    const came = begun as PartialPage | null;
+    if (came) return { ...came.page, bytes: Buffer.concat(came.chunks), cutOff: true };
     if (limit.signal.aborted) throw new ReadError(TOO_SLOW);
     throw error instanceof ReadError ? error : new ReadError(NOT_REACHED);
   } finally {

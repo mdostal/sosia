@@ -10,6 +10,7 @@ export interface ListedPage {
 export interface PagesListAnswer {
   list: string;
   pages: ListedPage[];
+  /** True when there are, or may be, more pages than these: a limit was reached, or a sitemap could not be read to its end. */
   cut: boolean;
 }
 

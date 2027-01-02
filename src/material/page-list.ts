@@ -23,6 +23,7 @@ import {
   parsePageUrl,
   requestPage,
   SCRIPT_ONLY_PAGE,
+  SettledError,
   type AddedPage,
   type PageLookup,
   type PageRequest,
@@ -48,8 +49,8 @@ const MAX_XML_ATTR_CHARS = 8192;
 const MAX_LOC_CHARS = 4096;
 const MAX_TITLE_CHARS = 200;
 const MAX_TITLE_STRIP_PASSES = 8;
-const MAX_SITEMAP_CANDIDATES = 5000;
-const MAX_PARSED_LOCS = MAX_SITEMAP_CANDIDATES + 1;
+/** Entries read from one sitemap, and kept from all of them. */
+const MAX_SITEMAP_ENTRIES = 5000;
 const SITEMAP_NAMESPACES = new Set([
   "http://www.sitemaps.org/schemas/sitemap/0.9",
   "https://www.sitemaps.org/schemas/sitemap/0.9",
@@ -109,10 +110,12 @@ export class PagesCancelledError extends Error {
 }
 
 class BudgetError extends ReadError {}
-class BadSitemapXml extends Error {}
-const badSitemap = (): never => {
-  throw new BadSitemapXml();
-};
+
+/** True when a page is left out because of a limit or a failure, which says nothing about the page itself. */
+const leftUnknown = (error: unknown): boolean => !(error instanceof SettledError);
+
+/** True when the site says that there is nothing at an address: no answer there, or its usual web page in place of the file. */
+const isNotThere = (error: unknown): boolean => error instanceof SettledError && (error.why === "missing" || error.why === "web page");
 
 /** App-wide concurrency-1 guard shared by listSite and takePages. */
 let pagesBusy = false;
@@ -228,177 +231,130 @@ function extractSameHostLinks(bytes: Uint8Array, baseUrl: string, canonicalHost:
   return links;
 }
 
-/** Parses Sitemap: directives from robots.txt, keeping only same-host https:// addresses. */
-function parseRobotsSitemaps(bytes: Uint8Array, canonicalHost: string, altHost: string | null): string[] {
+/** The addresses in the Sitemap: lines of a robots.txt, as they are written. */
+function parseRobotsSitemaps(bytes: Uint8Array): string[] {
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   const sitemaps: string[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.replace(/#.*$/, "").trim();
     const match = /^sitemap\s*:\s*(\S+)$/i.exec(line);
-    if (!match) continue;
-    let url: URL;
-    try {
-      url = new URL(match[1]!);
-    } catch {
-      continue;
-    }
-    if (url.protocol !== "https:") continue;
-    if (url.username || url.password || url.port) continue;
-    if (!isAllowedHost(url.hostname, canonicalHost, altHost)) continue;
-    url.hash = "";
-    sitemaps.push(url.href);
+    if (match) sitemaps.push(match[1]!);
   }
   return sitemaps;
 }
 
+/** What a sitemap names: pages of the site, or further sitemaps. */
+export interface SitemapEntry {
+  kind: "page" | "sitemap";
+  url: string;
+}
+
+/** What a namespace is to a sitemap. An element without one is "none". */
+type XmlNamespace = "sitemap" | "none" | "foreign";
+
 interface XmlFrame {
-  el: string;
-  inSitemap: boolean;
-  restores: Array<[string, boolean | undefined]> | null;
+  /** The local name when the element counts as the sitemap's own, else null. */
+  el: string | null;
+  /** The declarations this element replaced, to be put back when it ends. */
+  restores: Array<[prefix: string, before: XmlNamespace | undefined]>;
+}
+
+/** The one way to stop reading early: whatever the reason, the sitemap was not read to its end. */
+const stopSitemap = (): never => {
+  throw new Error("The sitemap was not read to its end.");
+};
+
+function namespaceOf(uri: string): XmlNamespace {
+  const name = uri.trim();
+  // Some generators write the sitemap's name with a slash at the end.
+  return !name ? "none" : SITEMAP_NAMESPACES.has(name.replace(/\/$/, "")) ? "sitemap" : "foreign";
 }
 
 /**
- * Parses an XML sitemap or sitemap index safely with xmlns: false (avoiding
- * namespace-URI × attribute amplification), tracking sitemap namespace bindings
- * in O(1) per element, and bounding depth, tag names, attribute count/length,
- * and <loc> length with immediate throw-and-catch abort on violation.
+ * Reads a sitemap or an index of sitemaps.
+ *
+ * `complete` is true only when the text was read to its end as well-formed XML, its root is
+ * one of a sitemap, and no entry was left out because of a limit. Everything else (a limit,
+ * broken or cut-off XML, a DOCTYPE, another kind of document) keeps the entries found
+ * before it and gives `complete: false`.
+ *
+ * An element counts when its own namespace, as declared at that place, is the sitemap's.
+ * Only when the root has no namespace at all (a "bare" sitemap) do elements without one
+ * count too. Saxes does not resolve names itself here (xmlns: false): it would copy the
+ * namespace's whole name for every attribute.
  */
-function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string[]; truncated: boolean } | null {
+export function parseSitemapXml(bytes: Uint8Array): { entries: SitemapEntry[]; complete: boolean } {
   const xml = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  const pages: string[] = [];
-  const sitemaps: string[] = [];
+  const entries: SitemapEntry[] = [];
+  let skipped = false;
+
   const stack: XmlFrame[] = [];
-  const nsMap = new Map<string, boolean>();
-  let sitemapNsCount = 0;
-  let locKind: "url" | "sitemap" | null = null;
-  let locText = "";
-  let locTooLong = false;
-  let truncated = false;
-
-  let tagAttrCount = 0;
-  let tagAttrChars = 0;
-  let pendingNs: Array<[string, boolean]> | null = null;
-
-  const setNs = (prefix: string, value: boolean): boolean | undefined => {
-    const prev = nsMap.get(prefix);
-    if (prev === true) sitemapNsCount -= 1;
-    if (value) sitemapNsCount += 1;
-    nsMap.set(prefix, value);
-    return prev;
-  };
-
-  const restoreNs = (prefix: string, prev: boolean | undefined): void => {
-    const cur = nsMap.get(prefix);
-    if (cur === true) sitemapNsCount -= 1;
-    if (prev === undefined) {
-      nsMap.delete(prefix);
-    } else {
-      if (prev) sitemapNsCount += 1;
-      nsMap.set(prefix, prev);
-    }
-  };
+  const namespaces = new Map<string, XmlNamespace>();
+  let bare = false;
+  let declared: Array<[string, XmlNamespace]> = [];
+  let attrCount = 0;
+  let attrChars = 0;
+  /** The address being read; null outside of one. Undefined once it is too long. */
+  let loc: string | null | undefined = null;
 
   const parser = new SaxesParser({ xmlns: false });
-  parser.on("doctype", badSitemap);
-  parser.on("error", badSitemap);
+  parser.on("doctype", stopSitemap);
+  parser.on("error", stopSitemap);
   parser.on("opentagstart", ({ name }) => {
-    if (stack.length >= MAX_XML_DEPTH) badSitemap();
-    if (name.length > MAX_XML_NAME_LEN) badSitemap();
-    tagAttrCount = 0;
-    tagAttrChars = 0;
-    pendingNs = null;
+    if (stack.length >= MAX_XML_DEPTH || name.length > MAX_XML_NAME_LEN) stopSitemap();
+    declared = [];
+    attrCount = 0;
+    attrChars = 0;
   });
   parser.on("attribute", ({ name, value }) => {
-    tagAttrCount += 1;
-    if (tagAttrCount > MAX_XML_ATTRS) badSitemap();
-    tagAttrChars += name.length + value.length;
-    if (tagAttrChars > MAX_XML_ATTR_CHARS) badSitemap();
-    if (name === "xmlns") {
-      (pendingNs ??= []).push(["", SITEMAP_NAMESPACES.has(value.trim())]);
-    } else if (name.startsWith("xmlns:")) {
-      const pfx = name.slice(6);
-      if (!pfx || pfx.includes(":")) badSitemap();
-      (pendingNs ??= []).push([pfx, SITEMAP_NAMESPACES.has(value.trim())]);
-    }
+    attrCount += 1;
+    attrChars += name.length + value.length;
+    if (attrCount > MAX_XML_ATTRS || attrChars > MAX_XML_ATTR_CHARS) stopSitemap();
+    if (name === "xmlns") declared.push(["", namespaceOf(value)]);
+    else if (name.startsWith("xmlns:")) declared.push([name.slice("xmlns:".length), namespaceOf(value)]);
   });
   parser.on("opentag", ({ name }) => {
-    const colon = name.indexOf(":");
-    if (colon === 0 || colon === name.length - 1 || (colon > 0 && name.indexOf(":", colon + 1) >= 0)) {
-      badSitemap();
-    }
-    let restores: Array<[string, boolean | undefined]> | null = null;
-    if (pendingNs) {
-      restores = [];
-      for (const [pfx, isSitemap] of pendingNs) {
-        restores.push([pfx, setNs(pfx, isSitemap)]);
-      }
-      pendingNs = null;
-    }
-    const prefix = colon >= 0 ? name.slice(0, colon) : "";
-    const el = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
-    const inSitemap = prefix === "" ? (nsMap.has("") ? nsMap.get("")! : sitemapNsCount === 0) : nsMap.get(prefix) === true;
-    stack.push({ el, inSitemap, restores });
-    if (stack.length > MAX_XML_DEPTH) badSitemap();
+    const parts = name.split(":");
+    if (parts.length > 2 || parts.includes("")) stopSitemap();
+    const local = parts.at(-1)!.toLowerCase();
+    const prefix = parts.length === 2 ? parts[0]! : "";
 
-    if (inSitemap && el === "loc" && stack.length === 3) {
-      const root = stack[0]!;
-      const parent = stack[1]!;
-      if (root.inSitemap && parent.inSitemap) {
-        if (root.el === "urlset" && parent.el === "url") {
-          locKind = "url";
-          locText = "";
-          locTooLong = false;
-        } else if (root.el === "sitemapindex" && parent.el === "sitemap") {
-          locKind = "sitemap";
-          locText = "";
-          locTooLong = false;
-        }
-      }
+    const restores: XmlFrame["restores"] = declared.map(([declaredPrefix, namespace]) => {
+      const before = namespaces.get(declaredPrefix);
+      namespaces.set(declaredPrefix, namespace);
+      return [declaredPrefix, before];
+    });
+    // A prefix nobody declared could mean anything; no prefix and no default is no namespace.
+    const namespace = namespaces.get(prefix) ?? (prefix ? "foreign" : "none");
+    if (!stack.length) {
+      bare = namespace === "none";
+      if (namespace === "foreign" || (local !== "urlset" && local !== "sitemapindex")) stopSitemap();
     }
+    const own = namespace === "sitemap" || (bare && namespace === "none");
+    stack.push({ el: own ? local : null, restores });
+
+    if (stack.length === 3 && own && local === "loc" && stack[1]!.el === (stack[0]!.el === "urlset" ? "url" : "sitemap")) loc = "";
   });
-  parser.on("text", (text) => {
-    if (!locKind || locTooLong) return;
-    if (locText.length + text.length > MAX_LOC_CHARS) {
-      locTooLong = true;
-      locText = "";
-      return;
-    }
-    locText += text;
-  });
-  parser.on("cdata", (text) => {
-    if (!locKind || locTooLong) return;
-    if (locText.length + text.length > MAX_LOC_CHARS) {
-      locTooLong = true;
-      locText = "";
-      return;
-    }
-    locText += text;
-  });
+  const onText = (text: string): void => {
+    // Only the words of <loc> itself, not of an element inside it.
+    if (typeof loc !== "string" || stack.length !== 3) return;
+    loc = loc.length + text.length > MAX_LOC_CHARS ? undefined : loc + text;
+  };
+  parser.on("text", onText);
+  parser.on("cdata", onText);
   parser.on("closetag", () => {
-    const closed = stack.pop();
-    if (!closed) return;
-    if (stack.length === 2 && closed.inSitemap && closed.el === "loc" && locKind) {
-      if (!locTooLong) {
-        const value = locText.trim();
-        if (value) {
-          if (locKind === "url") {
-            if (pages.length < MAX_PARSED_LOCS) pages.push(value);
-            else truncated = true;
-          } else {
-            if (sitemaps.length < MAX_PARSED_LOCS) sitemaps.push(value);
-            else truncated = true;
-          }
-        }
+    if (stack.length === 3 && loc !== null) {
+      const url = loc?.trim();
+      loc = null;
+      if (url === undefined) skipped = true;
+      else if (url) {
+        if (entries.length >= MAX_SITEMAP_ENTRIES) stopSitemap();
+        entries.push({ kind: stack[0]!.el === "urlset" ? "page" : "sitemap", url });
       }
-      locKind = null;
-      locText = "";
-      locTooLong = false;
     }
-    if (closed.restores) {
-      for (let i = closed.restores.length - 1; i >= 0; i -= 1) {
-        const [pfx, prev] = closed.restores[i]!;
-        restoreNs(pfx, prev);
-      }
+    for (const [prefix, before] of stack.pop()!.restores.reverse()) {
+      if (before === undefined) namespaces.delete(prefix);
+      else namespaces.set(prefix, before);
     }
   });
 
@@ -415,9 +371,9 @@ function parseSitemapXml(bytes: Uint8Array): { pages: string[]; sitemaps: string
     }
     parser.close();
   } catch {
-    return null;
+    return { entries, complete: false };
   }
-  return { pages, sitemaps, truncated };
+  return { entries, complete: !skipped };
 }
 
 function normalizeCandidateUrl(raw: string, canonicalHost: string, altHost: string | null): string | null {
@@ -519,7 +475,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
     const entryTextEmpty = entryRaw.kind === "html" ? !tidy(htmlText(entryRaw.bytes)) : false;
     const entryHasScript = entryRaw.kind === "html" ? hasScriptTag(entryRaw.bytes) : false;
 
-    const fetchSiteRaw = (targetUrl: string, types: readonly ("html" | "text" | "xml" | "pdf")[], maxBytes?: number): Promise<RawFetchedPage> =>
+    const fetchSiteRaw = (targetUrl: string, types: readonly ("html" | "text" | "xml" | "pdf")[], more: { maxBytes?: number; keepPartial?: boolean } = {}): Promise<RawFetchedPage> =>
       fetchRawPage(targetUrl, {
         request: countedRequest,
         lookup: opts.lookup,
@@ -527,7 +483,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
         sameHost: canonicalHost,
         sameHostAlt: altHost ?? undefined,
         types,
-        maxBytes,
+        ...more,
         signal: stop.signal,
         byteBudget: remainingBytes,
         onBytes,
@@ -535,43 +491,44 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
 
     // 2. Discover sitemaps via robots.txt and /sitemap.xml.
     let cut = false;
-    const sitemapQueue: Array<{ url: string; depth: number }> = [];
+    // `cut` stays false only while every sitemap the site names was read to its end. One that could
+    // not be asked for, did not answer, or stopped half way may name more pages: unknown is never "no".
+    const sitemapQueue: Array<{ url: string; depth: number; guessed: boolean }> = [];
     const queuedSitemaps = new Set<string>();
+    const visitedSitemaps = new Set<string>();
     let sitemapIdx = 0;
-    const enqueueSitemap = (rawUrl: string, depth: number): void => {
+    /** `guessed`: nobody named it, so that it is not there says that the site has none. */
+    const enqueueSitemap = (rawUrl: string, depth: number, guessed = false): void => {
       const normalized = normalizeCandidateUrl(rawUrl, canonicalHost, altHost);
-      if (!normalized || queuedSitemaps.has(normalized)) return;
-      if (sitemapQueue.length >= maxRequests) {
+      if (normalized && (queuedSitemaps.has(normalized) || visitedSitemaps.has(normalized))) return;
+      if (!normalized || depth > MAX_SITEMAP_DEPTH || sitemapQueue.length >= maxRequests) {
         cut = true;
         return;
       }
       queuedSitemaps.add(normalized);
-      sitemapQueue.push({ url: normalized, depth });
+      sitemapQueue.push({ url: normalized, depth, guessed });
     };
 
     if (opts.signal?.aborted) throw new PagesCancelledError();
     if (budgetLeft()) {
       try {
         const robots = await fetchSiteRaw(`https://${canonicalHost}/robots.txt`, ["text"]);
-        for (const sm of parseRobotsSitemaps(robots.bytes, canonicalHost, altHost)) {
+        for (const sm of parseRobotsSitemaps(robots.bytes)) {
           enqueueSitemap(sm, 0);
         }
       } catch (error) {
         if (opts.signal?.aborted) throw new PagesCancelledError();
-        if (isBudgetStop(error)) {
-          if (error instanceof ByteBudgetError) budgetExhausted = true;
-          cut = true;
-        }
-        // Missing or unreadable robots.txt is normal; fall through to /sitemap.xml.
+        if (error instanceof ByteBudgetError) budgetExhausted = true;
+        // A missing robots.txt is normal. One that could not be read may name sitemaps. Either way /sitemap.xml is asked for.
+        if (!isNotThere(error)) cut = true;
       }
     } else {
       cut = true;
     }
     if (!sitemapQueue.length) {
-      enqueueSitemap(`https://${canonicalHost}/sitemap.xml`, 0);
+      enqueueSitemap(`https://${canonicalHost}/sitemap.xml`, 0, true);
     }
 
-    const visitedSitemaps = new Set<string>();
     const sitemapCandidates: string[] = [];
     const seenSitemapKeys = new Set<string>();
     let sitemapBudgetHit = false;
@@ -588,7 +545,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
       visitedSitemaps.add(next.url);
       let raw: RawFetchedPage;
       try {
-        raw = await fetchSiteRaw(next.url, ["xml"], MAX_SITEMAP_BYTES);
+        raw = await fetchSiteRaw(next.url, ["xml"], { maxBytes: MAX_SITEMAP_BYTES, keepPartial: true });
       } catch (error) {
         if (opts.signal?.aborted) throw new PagesCancelledError();
         if (isBudgetStop(error)) {
@@ -597,33 +554,24 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
           sitemapBudgetHit = true;
           break;
         }
-        if (error instanceof ReadError && /too large/i.test(error.message)) {
-          cut = true;
-        }
+        if (!next.guessed || !isNotThere(error)) cut = true;
         continue;
       }
       visitedSitemaps.add(raw.url);
-      const parsed = parseSitemapXml(raw.bytes);
-      if (!parsed) continue;
-      if (parsed.truncated) cut = true;
+      const { entries, complete } = parseSitemapXml(raw.bytes);
+      if (raw.cutOff || !complete) cut = true;
 
-      for (const child of parsed.sitemaps) {
-        const normalized = normalizeCandidateUrl(child, canonicalHost, altHost);
-        if (!normalized || visitedSitemaps.has(normalized) || queuedSitemaps.has(normalized)) continue;
-        if (next.depth >= MAX_SITEMAP_DEPTH) {
-          cut = true;
+      for (const entry of entries) {
+        if (entry.kind === "sitemap") {
+          enqueueSitemap(entry.url, next.depth + 1);
           continue;
         }
-        enqueueSitemap(normalized, next.depth + 1);
-      }
-
-      for (const loc of parsed.pages) {
-        const normalized = normalizeCandidateUrl(loc, canonicalHost, altHost);
+        const normalized = normalizeCandidateUrl(entry.url, canonicalHost, altHost);
         if (!normalized) continue;
         const key = pageUrlKey(normalized, canonicalHost, altHost);
         if (!key || seenSitemapKeys.has(key)) continue;
         seenSitemapKeys.add(key);
-        if (sitemapCandidates.length < MAX_SITEMAP_CANDIDATES) {
+        if (sitemapCandidates.length < MAX_SITEMAP_ENTRIES) {
           sitemapCandidates.push(normalized);
         } else {
           cut = true;
@@ -680,8 +628,10 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
             cut = true;
             addedKeys.add(candidateKey);
             pages.push({ url: candidate, title: null });
+          } else if (leftUnknown(error)) {
+            cut = true;
           }
-          // Non-page, off-host redirect, private redirect, or broken URL is left out of the list.
+          // Not there, not a page, or leading off the site: left out of the list.
         }
       }
       if (index < sitemapCandidates.length) cut = true;
@@ -746,6 +696,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
             stoppedEarly = true;
             break;
           }
+          if (leftUnknown(error)) cut = true;
         }
       }
 
@@ -778,6 +729,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<{ l
               cut = true;
               break;
             }
+            if (leftUnknown(error)) cut = true;
           }
         }
       } else if (depth2.length > 0 && pages.length >= maxPages) {
