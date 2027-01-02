@@ -1,0 +1,23 @@
+step_id: research
+status: completed
+timestamp: "2027-01-01"
+artifacts:
+  - src/owner.ts
+  - src/app/server.ts
+  - src/opened.ts
+  - src/distinct-sources.ts
+  - src/state.ts
+  - src/spans.ts
+  - web/src/screens/Record.tsx
+  - web/src/parts/Page.tsx
+  - web/src/api.ts
+  - web/src/app.css
+  - src/__tests__/edge-doors.ts
+notes: |-
+  Inspected existing backend and frontend code:
+  - src/owner.ts listFacts currently pages career_nodes by id with kind/waiting/text filters; it does not yet group jobs, filter by only (not-yet, taken-in, one-source), count distinct sources via sourceKeyOf, count visible projects/technologies, list forWhom/where, or return state/takenIn/from/to/useSpans.
+  - src/distinct-sources.ts exports sourceKeyOf(db) for one-pass source grouping across close document versions; src/state.ts exports statesFor(db) and edgesShown(db, "owner", undefined, states); src/held.ts exports evidenceHolds(db) and evidenceSetAside(db).
+  - src/opened.ts (rt-78) and web/src/parts/Page.tsx (rt-79) are already present and expose GET /api/opened/:id and getOpened().
+  - src/__tests__/edge-doors.ts hashes everyDoor(db) against a pre-rt-51 digest in state.test.ts; new FactRow fields must be excluded in everyDoor's listFacts projection (like fresh, state, employerStates) so that golden invariant stays intact.
+  - src/app/server.ts QUERIES.facts validates GET /api/facts query params; adding optional group and only preserves response compatibility for existing callers.
+  - web/src/screens/Record.tsx keeps NotYet and usePages (to be extended to 3 filter chips and 50-row paging), keeps Certificates columns unchanged (owned by rt-104), and adds one dedicated CSS block at the end of web/src/app.css without touching Timeline files or CSS (owned by rt-80).

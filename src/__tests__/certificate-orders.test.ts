@@ -112,7 +112,6 @@ async function postCertificate(home: string, body: Record<string, unknown>): Pro
     setHeader() {},
     writeHead(code: number) {
       status = code;
-      this.statusCode = code;
       return this;
     },
     end(chunk?: string | Buffer) {
@@ -384,9 +383,9 @@ describe("certificate action order table (up to length 4)", () => {
               const beforeState = graphState(workHome);
               const pass = await runAuto(workHome, { level: "wide", now });
               if (hadDeniedNoLive) {
-                expect(pass.took, `${nextTrace.join(" -> ")}: auto-accepted denied cert`).toBe(0);
+                expect(pass.taken, `${nextTrace.join(" -> ")}: auto-accepted denied cert`).toBe(0);
               }
-              if (pass.took > 0) {
+              if (pass.taken > 0) {
                 next.undos.push({ label: `paperAuto#${seq}`, kind: "auto", id: pass.pass, stateBefore: beforeState });
                 next.lastImmediateUndo = { id: pass.pass, kind: "auto", stateBefore: beforeState };
                 progressed = true;
@@ -447,7 +446,7 @@ describe("certificate action order table (up to length 4)", () => {
                 takeBack(workHome, target.id);
               } else {
                 const u = await undoAuto(workHome, { pass: target.id }, { now });
-                if (u.undone === 0) refused = true;
+                if (u.undone.length === 0) refused = true;
               }
             } catch (error) {
               expect(error, `${nextTrace.join(" -> ")}: unexpected non-DecisionError on undo`).toBeInstanceOf(DecisionError);

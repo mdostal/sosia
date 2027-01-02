@@ -261,6 +261,12 @@ describe("the reads", () => {
     expect(new Set(several.items.map((row: { kind: string }) => row.kind))).toEqual(new Set(["role", "employer"]));
     expect((await get(server.port, key, "/api/facts?kind=role,nonsense")).status).toBe(400);
     expect((await get(server.port, key, "/api/facts?kind=")).status).toBe(400);
+    // A cursor of the other order, or a broken one, is said as such and is no fault of Sosia's.
+    for (const query of ["order=name&after=5", "after=5~YQ", "after=nonsense"]) {
+      const answer = await get(server.port, key, `/api/facts?${query}`);
+      expect(answer.status, query).toBe(400);
+      expect(answer.body, query).toContain("That is not a place in this list. Open the list again from the top.");
+    }
     expect((await get(server.port, key, "/api/evidence?fact=sosia%3Afact%2F1")).status).toBe(200);
     expect((await get(server.port, key, "/api/recordings?held=1")).json().items.length).toBeGreaterThan(0);
     expect((await get(server.port, key, "/api/waiting")).json().items.length).toBeGreaterThan(0);

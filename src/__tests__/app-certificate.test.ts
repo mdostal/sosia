@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
-import type { TailscaleRunner } from "../app/tailscale.ts";
 import { runAuto, setAuto } from "../auto-accept.ts";
 import { answerQuestion, CardQuestionError, conflictsOf, takeBackAnswer } from "../card-questions.ts";
 import { answerCard, careerCards } from "../career-cards.ts";
@@ -28,30 +27,20 @@ import { holdPaper } from "../paper-hold.ts";
 import { accept, addText, addTranscript, DecisionError, holdRecording, listSuggestions, refuse, sayNoToFact, suggest, takeBack, write } from "../record.ts";
 import { statesFor } from "../state.ts";
 import { find, open, proveNode, resumeFacts } from "../twin.ts";
+import { frontDoorStandIn, TAILNET_HOST as HOST, type FrontDoorStandIn } from "./front-door-stand-in.ts";
 
-const HOST = "example-box.example.test";
 const OWNER = "Marlo Quill";
 const GIVER = "Tidewell Institute";
 const NOW = "2026-07-01T10:00:00.000Z";
 
-function fakeTailscale(): TailscaleRunner {
-  const serve: { Web: Record<string, unknown>; TCP: Record<string, unknown> } = { Web: {}, TCP: {} };
-  const ok = (stdout = "") => ({ ok: true, stdout, stderr: "", code: 0 });
-  return async (args) => {
-    if (args[0] === "status") return ok(JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }));
-    if (args[1] === "status") return ok(JSON.stringify(serve));
-    const port = /--https=(\d+)/.exec(args.join(" "))![1]!;
-    serve.Web[`${HOST}:${port}`] = { Handlers: { "/": { Proxy: args.at(-1) } } };
-    serve.TCP[port] = { HTTPS: true };
-    return ok();
-  };
-}
-
 let dir: string;
 let server: AppServer | null = null;
+let door: FrontDoorStandIn | null = null;
 async function closeServer(): Promise<void> {
   await server?.close();
   server = null;
+  await door?.close();
+  door = null;
 }
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-app-certificate-"));
@@ -86,15 +75,17 @@ async function started(opts: { mode?: "own" | "mirror"; noTwin?: boolean; name?:
     }
   }
   const session = new Session();
-  server = await startServer({ home, demoHome: path.join(dir, "demo"), session, tailscale: fakeTailscale() });
+  const front = (door = frontDoorStandIn(path.join(dir, `names-${path.basename(home)}`)));
+  server = await startServer({ home, demoHome: path.join(dir, "demo"), session, ...front.options });
   await new Promise((resolve) => setImmediate(resolve));
   const port = server.port;
-  const asker = (host: string, scheme: string) => (method: string, route: string, sent: Sent = {}): Promise<Reply> =>
+  const asker = (host: string, scheme: string, proof: () => Record<string, string> = () => ({})) => (method: string, route: string, sent: Sent = {}): Promise<Reply> =>
     new Promise((resolve, reject) => {
       const payload = sent.raw !== undefined ? sent.raw : sent.body === undefined ? undefined : JSON.stringify(sent.body);
       const headers = {
         host,
         origin: `${scheme}://${host}`,
+        ...proof(),
         ...(sent.key ? { authorization: `Bearer ${sent.key}` } : {}),
         ...(payload === undefined
           ? {}
@@ -113,7 +104,7 @@ async function started(opts: { mode?: "own" | "mirror"; noTwin?: boolean; name?:
       if (payload !== undefined) req.write(payload);
       req.end();
     });
-  return { home, key: session.key, here: asker(`127.0.0.1:${port}`, "http"), there: asker(HOST, "https") };
+  return { home, key: session.key, here: asker(`127.0.0.1:${port}`, "http"), there: asker(HOST, "https", () => front.vouch()) };
 }
 
 function read<T>(home: string, fn: (db: DatabaseSync) => T): T {
@@ -1514,7 +1505,7 @@ describe("POST /api/certificate", () => {
     });
   });
 
-  it("never reuses or leaks a lone held or denied certificate in accept() or waiting(), and keeps D49 parity (review 3 blocker 1 + rule B)", async () => {
+  it("never reuses a denied certificate for a yes, with or without a held one beside it (review 3 blocker 1, A)", async () => {
     // Repro A: Twin A has denied #D; Twin B has #D + held #H. Accepting a free paper must leave #D denied and make a fresh cert on BOTH.
     const runReproA = async (withHeld: boolean) => {
       const app = await started({ name: withHeld ? "r3-a-held" : "r3-a-plain" });
@@ -1599,8 +1590,10 @@ describe("POST /api/certificate", () => {
     expect(plainA.deniedState).toBe("denied");
     expect(heldA).toEqual(plainA);
 
-    // Repro B: lone held cert must never show as existing in waiting() or be promoted/leaked by accept().
-    const app = await started({ name: "r3-bc" });
+  });
+
+  it("never shows or brings back a certificate that is only held (review 3 blocker 1, B)", async () => {
+    const app = await started();
     const secretDoc = addText(
       app.home,
       { name: "secret-beacon.txt", text: `Secret Board\nAwarded to ${OWNER}\nBeacon Secret\nCredential ID: SB-99\nIssued 2021` },
@@ -1656,7 +1649,10 @@ describe("POST /api/certificate", () => {
       expect(created.validFrom).toBeNull();
     });
 
-    // Repro C + Rule B: lone denied cert must not be auto-accepted by runAuto, and explicit accept() makes a fresh cert with the paper's own dates and zero denied details.
+  });
+
+  it("takes in nothing by itself after the owner's no, and makes a fresh certificate on their yes (review 3 blocker 1, C)", async () => {
+    const app = await started();
     const deniedC = write(app.home, (db) => {
       const node = upsertCareerNode(
         {
@@ -1696,7 +1692,7 @@ describe("POST /api/certificate", () => {
     // Rule B: automatic pass must NEVER take in a certificate the owner denied.
     setAuto(app.home, { enabled: true, level: "wide" }, { now: NOW });
     const pass = await runAuto(app.home, { level: "wide", now: NOW });
-    expect(pass.took).toBe(0);
+    expect(pass.taken).toBe(0);
     expect(read(app.home, (db) => statesFor(db)({ nodeId: deniedC }).state)).toBe("denied");
 
     // Explicit owner accept() creates a fresh cert with to = "2025" and none of #D's denied details.
@@ -1823,7 +1819,7 @@ describe("POST /api/certificate", () => {
 
       const page = opened(db, liveId);
       expect(page).not.toBeNull();
-      expect(page!.question?.kind).toBe("version");
+      expect(page!.fact.conflict?.kind).toBe("version");
     });
   });
 });

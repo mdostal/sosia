@@ -26,7 +26,7 @@ import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSou
 import { evidenceSetAside, originalOf } from "./held.ts";
 import { TAKEN_IN_NOTE, type Passage, type SideOf } from "./model/for-model.ts";
 import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
-import { edgesShown, statesFor } from "./state.ts";
+import { edgesShown, factHidden, statesFor } from "./state.ts";
 import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
 
 /** Sources that are out on the web already when Sosia first reads them: public until the owner says otherwise. */
@@ -100,6 +100,8 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync, states?: Retu
   const aside = evidenceSetAside(db);
   const known = new Map<string, Seen>();
   const targetOf = db.prepare("SELECT target FROM career_evidence WHERE id = ?");
+  let resolvedStates = states;
+  const statesOf = () => (resolvedStates ??= statesFor(db));
   let shows: ((edgeId: number) => boolean) | undefined;
   const limit: SeenLimit = (link) => {
     const piece = pieceOf(link);
@@ -118,12 +120,19 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync, states?: Retu
             const row = targetOf.get(evId) as { target: string } | undefined;
             if (row?.target.startsWith("edge:")) {
               const edgeId = Number(row.target.slice(5));
-              if (!Number.isInteger(edgeId) || !(shows ??= edgesShown(db, "neighbour", (factLink) => limit(factLink) !== "private", states ?? statesFor(db)))(edgeId)) {
+              if (!Number.isInteger(edgeId) || !(shows ??= edgesShown(db, "neighbour", (factLink) => limit(factLink) !== "private", statesOf()))(edgeId)) {
                 seen = "private";
                 break;
               }
             }
           }
+        }
+      }
+      if (!seen) {
+        const fact = /^sosia:fact\/(\d+)$/.exec(piece);
+        const origFact = orig !== piece ? /^sosia:fact\/(\d+)$/.exec(orig) : null;
+        if ((fact && factHidden(statesOf(), Number(fact[1]))) || (origFact && factHidden(statesOf(), Number(origFact[1])))) {
+          seen = "private";
         }
       }
       if (!seen) {
@@ -209,10 +218,13 @@ export function othersView(db: DatabaseSync, choices: DatabaseSync): OthersView 
     (info.print === choice.print ? own : again).push({ link: choice.link, title: back(choice.link, info).title, seen: choice.seen });
   }
   const yes = clientNames(choices);
-  const clients = (db.prepare("SELECT id, name FROM career_nodes WHERE kind = 'client' AND invalidated_at IS NULL ORDER BY name COLLATE NOCASE").all() as Array<{ id: number; name: string }>).map((row) => {
-    const link = `sosia:fact/${row.id}`;
-    return { link, name: row.name, named: yes.get(link) === infoOf(db, link, mirror)?.print };
-  });
+  const states = statesFor(db);
+  const clients = (db.prepare("SELECT id, name FROM career_nodes WHERE kind = 'client' AND invalidated_at IS NULL ORDER BY name COLLATE NOCASE").all() as Array<{ id: number; name: string }>)
+    .filter((row) => !factHidden(states, Number(row.id)))
+    .map((row) => {
+      const link = `sosia:fact/${row.id}`;
+      return { link, name: row.name, named: yes.get(link) === infoOf(db, link, mirror)?.print };
+    });
   return { sources, pieces: own, again, clients };
 }
 
@@ -458,7 +470,7 @@ export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersC
       answer = proveFor(db, call.result, limit, call.requestedSkill, states);
       break;
     case "status": {
-      const skills = (db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private"), levels = skillsWithLevel(db);
+      const skills = (db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private"), levels = skillsWithLevel(db, states);
       answer = { status: { skills: skills.length, skillsWithLevel: skills.filter(row => levels.has(Number(row.id))).length }, passages: [], described: [] };
       break;
     }

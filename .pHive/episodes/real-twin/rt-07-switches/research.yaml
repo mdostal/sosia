@@ -1,0 +1,5 @@
+step_id: research
+status: completed
+timestamp: "2027-01-01T23:40:00Z"
+artifacts:
+  - .pHive/episodes/real-twin/rt-07-switches/research.md

@@ -1,0 +1,13 @@
+step_id: implement
+status: completed
+timestamp: "2027-01-01T23:54:00Z"
+artifacts:
+  - web/src/api.ts
+  - web/src/parts/Deck.tsx
+  - web/src/screens/HowYouSound.tsx
+  - web/src/app.css
+  - web/src/__tests__/how-you-sound.test.tsx
+  - web/src/__tests__/voice-ways.test.tsx
+  - web/e2e/how-you-sound.spec.ts
+  - web/e2e/how-you-sound-ways.spec.ts
+  - docs/ARCHITECTURE.md

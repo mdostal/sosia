@@ -22,6 +22,7 @@ import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { planCopy } from "../public-copy.ts";
 import { accept, addDocument, addTranscript, holdRecording, noteProgram, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggest, takeBack, write } from "../record.ts";
+import { sameNames } from "../same-name.ts";
 import { stateOf } from "../state.ts";
 import { find, open, status } from "../twin.ts";
 
@@ -272,12 +273,8 @@ describe("the log and nameOfAccept", () => {
     expect(rows("SELECT source FROM career_evidence WHERE target = ?", `node:${heldId}`)).toEqual([{ source: `${talk.link}#turn=0` }]);
     expect(read((db) => find(db, "Glaze Maker", { kind: "fact" }))).toEqual([]);
     expect(read((db) => find(db, "Private held summary", { kind: "fact" }))).toEqual([]);
-    const opened = read((db) => open(db, `sosia:fact/${heldId}`));
-    expect(opened).toMatchObject({
-      link: `sosia:fact/${heldId}`,
-      fact: expect.objectContaining({ evidence: [] }),
-    });
-    expect(opened).not.toHaveProperty("autoAccepted");
+    // A held fact does not open at all, not even without its evidence: its name alone would tell.
+    expect(read((db) => open(db, `sosia:fact/${heldId}`))).toBeNull();
     expect(log().lines).toEqual([]);
 
     // Also guard the mid-pass race in takeOne: if the fact becomes held after judged() ran, takeOne rejects it.
@@ -324,13 +321,17 @@ describe("the log and nameOfAccept", () => {
     expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Quill Kilns" });
     expect(JSON.stringify(log())).not.toContain("Secret Quill Holding");
 
-    // Same when the employer node is denied rather than held.
+    // The pass made an employer of its own beside the held one. Once that one is let go the line stays as it was, and the owner is asked whether the two are one.
+    expect(read(sameNames)).toEqual([]);
     releaseRecording(home, talk.id);
-    expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Secret Quill Holding" });
+    expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Quill Kilns" });
+    expect(read(sameNames)).toMatchObject([{ kind: "employer", own: { name: "Quill Kilns" }, other: { id: empId, name: "Secret Quill Holding" } }]);
+    // A no to it leaves the line alone too, and there is nothing left to ask.
     sayNoToFact(home, empId, at);
     expect(read((db) => stateOf(db, { nodeId: empId }).state)).toBe("denied");
     expect(log().lines[0]).toMatchObject({ name: "Glaze Maker", employer: "Quill Kilns" });
     expect(JSON.stringify(log())).not.toContain("Secret Quill Holding");
+    expect(read(sameNames)).toEqual([]);
   });
   it("loses a line when everything it was read from is forgotten", async () => {
     const papers = both();
