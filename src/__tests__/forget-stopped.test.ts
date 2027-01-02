@@ -133,6 +133,33 @@ describe("a forget that is stopped at any write", () => {
     expect(traces(home, A.code)).toEqual([]);
   }, 30_000);
 
+  it.each(["a snapshot", "a backup"])("goes on when a kill left a journal beside %s", (which) => {
+    const home = path.join(root, `journal-${which.slice(2)}`);
+    fs.cpSync(start, home, { recursive: true });
+    const snapshot = which === "a snapshot", name = snapshot ? "twin.db.before-upgrade" : path.join("backups", fs.readdirSync(path.join(home, "backups")).find((file) => file.endsWith(".sosia"))!);
+    const file = path.join(home, name), db = new DatabaseSync(file);
+    // The file half written, with its journal beside it: what is on the disk when the process is killed here.
+    db.exec("PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; BEGIN IMMEDIATE");
+    db.exec(snapshot ? "UPDATE documents SET text = text || hex(zeroblob(20000))" : "UPDATE files SET data = zeroblob(length(data)) WHERE data IS NOT NULL");
+    for (const end of ["", "-journal"]) fs.copyFileSync(`${file}${end}`, path.join(root, `half${end}`));
+    db.exec("ROLLBACK");
+    db.close();
+    for (const end of ["", "-journal"]) fs.renameSync(path.join(root, `half${end}`), `${file}${end}`);
+    expect(forget(home, a.link, at()).copiesLeft).toBeUndefined();
+    expect(traces(home, A.code)).toEqual([]);
+    expect(traces(home, B.code)).not.toEqual([]);
+  }, 30_000);
+
+  it("is not stopped by what macOS writes beside a file, or by a folder with a name like its own", () => {
+    const home = path.join(root, "beside");
+    fs.cpSync(start, home, { recursive: true });
+    fs.writeFileSync(path.join(home, "backups", "._one.sosia"), "Mac OS X        attributes");
+    fs.mkdirSync(path.join(home, ".forget-1-0a1b2c3d.tmp"));
+    expect(forget(home, a.link, at()).copiesLeft).toBeUndefined();
+    fs.rmSync(path.join(home, "backups", "._one.sosia"));
+    expect(traces(home, A.code)).toEqual([]);
+  }, 30_000);
+
   it.each(["a snapshot", "a backup"])("names %s whose first page is gone: the words can still be in it", (which) => {
     const home = path.join(root, `no-head-${which.slice(2)}`);
     fs.cpSync(start, home, { recursive: true });

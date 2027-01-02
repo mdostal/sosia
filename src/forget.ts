@@ -269,7 +269,7 @@ const mayHoldWords = (file: string): boolean => fs.statSync(file).size > 0;
 const SCRATCH = /^\.forget-\d+-[0-9a-f]{8}\.tmp/;
 /** Only under the folder's lock: no other forget is at work then. */
 function dropScratch(home: string): void {
-  for (const name of fs.readdirSync(home)) if (SCRATCH.test(name)) fs.rmSync(path.join(home, name), { force: true });
+  for (const entry of fs.readdirSync(home, { withFileTypes: true })) if (entry.isFile() && SCRATCH.test(entry.name)) fs.rmSync(path.join(home, entry.name), { force: true });
 }
 
 function backupsIn(home: string): string[] {
@@ -290,7 +290,7 @@ function backupsIn(home: string): string[] {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   return folders.flatMap(folder => fs.readdirSync(folder, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith(".sosia"))
+    .filter(entry => entry.isFile() && entry.name.endsWith(".sosia") && !entry.name.startsWith("._")) // "._" is macOS's own note beside a file.
     .map(entry => path.join(folder, entry.name)))
     .filter(mayHoldWords);
 }
@@ -308,7 +308,8 @@ function damagedCopies(home: string): string[] {
   return copiesIn(home).filter((file) => {
     let db: DatabaseSync | null = null;
     try {
-      db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
+      // Not read-only: a forget that was killed can have left its journal beside the file, and only an opening that may write rolls it back.
+      db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
       if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok") return true;
       if (pragma(db, "application_id") !== BACKUP_APPLICATION_ID) return false;
       // What a backup holds can be damaged while the backup itself is a sound database.
