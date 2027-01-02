@@ -3401,10 +3401,6 @@ main:has(> .vc) {
   font-size: var(--text-sm);
   white-space: nowrap;
   cursor: pointer;
-  transition: transform var(--mo-touch) ease-out;
-}
-.vc-fit:active {
-  transform: scale(var(--mo-press));
 }
 .vc-fit i {
   display: grid;
@@ -3625,31 +3621,6 @@ main:has(> .vc) {
   min-height: 44px;
   font-size: var(--text-sm);
 }
-.vc-sides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin: 0 0 var(--space-3);
-  border-block: 1px solid var(--edge);
-}
-.vc-sides button {
-  min-height: 46px;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.vc-sides button + button {
-  border-left: 1px solid var(--edge);
-}
-.vc-sides [aria-pressed="true"] {
-  font-weight: var(--weight-bold);
-  border-bottom-color: currentColor;
-}
-.vc-sides button:focus-visible {
-  outline-offset: -4px;
-}
 .vc-corner {
   min-height: 44px;
   padding: 0;
@@ -3679,9 +3650,6 @@ main:has(> .vc) {
   font-family: var(--font-heading);
 }
 @media (forced-colors: active) {
-  .vc-sides [aria-pressed="true"] {
-    border-bottom-color: Highlight;
-  }
   .vc-fit[aria-pressed="true"] {
     border-color: Highlight;
   }
@@ -3739,10 +3707,12 @@ main:has(> .vc) {
 .vc-saved {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
   color: var(--done);
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
+  line-height: 1.3;
+  white-space: nowrap;
 }
 .vc-fit-err {
   display: block;
@@ -3929,6 +3899,13 @@ main:has(> .vc) {
   }
 }
 @media (max-width: 760px) {
+  .frame-phone:has(.vc) .side {
+    padding-block: 4px;
+  }
+  .frame-phone main:has(> .vc) {
+    padding-top: 2px;
+    padding-bottom: var(--space-4);
+  }
   .vc-main {
     --card-h: clamp(240px, calc(100svh - 420px), 380px);
     --lines: 5;
@@ -3937,23 +3914,47 @@ main:has(> .vc) {
     --lines: 3;
   }
   .vc-head {
-    margin-bottom: var(--space-1);
+    margin-bottom: 4px;
   }
   .vc-card {
-    padding: 0 18px 10px;
+    padding: 0 16px 8px;
     min-height: 0;
   }
+  .vc-both .vc-card {
+    padding-bottom: 4px;
+  }
   .vc-strip {
-    padding: 20px 0 8px;
+    padding: 16px 0 6px;
+  }
+  .vc-strip::before {
+    top: 6px;
+  }
+  .vc-q-h {
+    font-size: 1.25rem;
+    line-height: 1.2;
+  }
+  .vc-both .vc-strip {
+    padding: 10px 0 4px;
+  }
+  .vc-both .vc-strip::before {
+    top: 4px;
+  }
+  .vc-both .vc-q-h {
+    margin: 0;
+  }
+  .vc-both .vc-to {
+    margin: 2px 0 0;
+    line-height: 1.25;
   }
   .vc-msg.vc-huge,
   .vc-msg.vc-big {
-    font-size: 1.3125rem;
-    line-height: 1.36;
+    font-size: 1.25rem;
+    line-height: 1.34;
   }
   .vc-hand .vc-msg,
   .vc-one .vc-msg {
-    min-height: 120px;
+    min-height: 92px;
+    margin: 6px 0 8px;
   }
   .vc-card-foot {
     padding-top: var(--space-2);
@@ -3963,7 +3964,7 @@ main:has(> .vc) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
-    gap: 6px 10px;
+    gap: 4px 8px;
   }
   .vc-fits-lbl {
     grid-column: 1 / -1;
@@ -3977,26 +3978,26 @@ main:has(> .vc) {
   }
   .vc-pair {
     display: block;
-    margin: var(--space-1) -18px 0;
+    margin: 4px -16px 0;
   }
   .vc-pair section {
-    padding: 4px 18px 8px;
+    padding: 0 16px 4px;
   }
   .vc-pair section + section {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
   .vc-pair .vc-msg {
-    font-size: 1.125rem;
-    line-height: 1.32;
-    margin: 2px 0 0;
+    font-size: 1.0625rem;
+    line-height: 1.25;
+    margin: 0;
   }
   .vc-pair .vc-fits {
-    margin-top: 6px;
+    margin-top: 2px;
   }
   .vc-both .vc-unsaid {
-    margin-top: 6px;
-    padding-top: 6px;
+    margin-top: 2px;
+    padding-top: 3px;
   }
   .vc-answers {
     grid-template-columns: 1fr;
@@ -4024,33 +4025,69 @@ main:has(> .vc) {
     gap: var(--space-2);
   }
   .vc-answers .btn {
-    min-height: 50px;
+    min-height: 48px;
     min-width: 0;
     font-size: var(--text-base);
     padding-inline: var(--space-3);
+  }
+  .vc-both .vc-answers {
+    gap: 6px;
+  }
+  .vc-both .vc-answers .btn {
+    min-height: 44px;
+    font-size: var(--text-sm);
+  }
+  .vc-both .vc-both-sub {
+    gap: 6px;
+  }
+  .vc-both .vc-both-sub .btn {
+    min-height: 44px;
   }
   .vc-side {
     display: grid;
     grid-template-columns: 1fr auto;
   }
+  /* Reserve the second row for Mark saved / Not saved so saving a tick never shifts the foot height. */
   .vc-foot {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    gap: var(--space-1) var(--space-3);
-    margin-top: var(--space-2);
+    gap: 0 var(--space-3);
+    margin-top: 2px;
+    min-height: 0;
+  }
+  .vc-foot > .lk:first-child {
+    grid-column: 1;
+    grid-row: 1;
   }
   .vc-foot .vc-more {
-    margin-left: auto;
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    margin-left: 0;
   }
-  .vc-news:has(.vc-fit-err) {
-    order: 3;
-    flex-basis: 100%;
+  .vc-foot .vc-news {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 24px;
+    display: flex;
+    align-items: center;
+  }
+  .vc-fit-err {
+    font-size: var(--text-xs);
+    line-height: 1.25;
+  }
+  .vc-fit-err .vc-ic {
+    width: 16px;
+    height: 16px;
+    vertical-align: -3px;
   }
   .vc-fit-err .lk {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+    margin-top: -10px;
+    margin-bottom: -4px;
   }
   .vc-keys {
     display: none;
@@ -4061,11 +4098,21 @@ main:has(> .vc) {
   /* The deck reaches the edges of a phone, so the label on the tilted card behind is whole and only a
      card in the hand is cut by the edge; the page never scrolls sideways for it. */
   .vc-main {
-    --room: 28px;
+    --room: 14px;
   }
   .vc-hand .vc-deck {
+    padding: 44px var(--room) 0;
     margin-inline: calc(-1 * var(--space-4));
     overflow-x: clip;
+  }
+  .vc-hand .vc-back,
+  .vc-hand .vc-under {
+    inset: 44px var(--room) 0;
+  }
+  .vc-tab {
+    height: 44px;
+    left: 8px;
+    width: calc(100% - 16px);
   }
 }
 @media (max-width: 359px) {

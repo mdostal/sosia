@@ -73,9 +73,11 @@ const canAnimate = (el: Element | null): el is HTMLElement => !!el && typeof (el
 /** Where the back card rests: aside and up, turned a little; with less motion not turned. */
 function backPose(side: -1 | 1): string {
   const less = lessMotion();
-  const aside = phone() ? (less ? 28 * 0.36 : 10) : 28;
-  const turn = less ? 0 : phone() ? 2 : 3;
-  return `translate(${side * aside}px, -50px) rotate(${side * turn}deg)`;
+  const isPhone = phone();
+  const aside = isPhone ? (less ? 28 * 0.36 : 10) : 28;
+  const up = isPhone ? -44 : -50;
+  const turn = less ? 0 : isPhone ? 2 : 3;
+  return `translate(${side * aside}px, ${up}px) rotate(${side * turn}deg)`;
 }
 
 /** Where a card waits beneath: a little down and smaller. */
@@ -98,7 +100,14 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
 
   // The back card rests at its pose, set through the CSSOM (no style attribute: the page's CSP).
   useLayoutEffect(() => {
-    if (behind.current) behind.current.style.transform = backPose(backSide);
+    const apply = () => {
+      if (behind.current) behind.current.style.transform = backPose(backSide);
+    };
+    apply();
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia(PHONE);
+    mq.addEventListener?.("change", apply);
+    return () => mq.removeEventListener?.("change", apply);
   }, [backSide, back]);
 
   const width = () => card.current?.getBoundingClientRect().width ?? 600;

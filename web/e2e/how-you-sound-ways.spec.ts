@@ -278,16 +278,41 @@ for (const style of ["both", "one"] as const) {
     await expect(work).toHaveAttribute("aria-pressed", "true");
     await expect(friends).toHaveAttribute("aria-pressed", "true");
 
-    // Focus in the menu: arrows, W and F do nothing.
+    // Untick For friends so we verify both true (For work) and false (For friends) survive keys in the menu.
+    await friends.click();
+    await expect(friends).toHaveAttribute("aria-pressed", "false");
+
+    // Focus in the menu: arrows, W and F do nothing (same card stays, no later, no tick change, no request).
     const menuLink = page.getByRole("link", { name: "Home" });
     if (await menuLink.isVisible()) {
+      const beforeMenu = await placeOf(page);
+      const beforeMsg = await page.locator("#vc-msg").innerText();
+      let menuAnswers = 0;
+      let menuFits = 0;
+      const track = (req: { method: () => string; url: () => string }) => {
+        if (req.method() !== "POST") return;
+        const p = new URL(req.url()).pathname;
+        if (p === "/api/voice/answer") menuAnswers += 1;
+        if (p === "/api/voice/fits") menuFits += 1;
+      };
+      page.on("request", track);
       await menuLink.focus();
       await page.keyboard.press("ArrowLeft");
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("w");
+      await page.keyboard.press("f");
+      await page.waitForTimeout(100);
+      page.off("request", track);
+      expect(menuAnswers).toBe(0);
+      expect(menuFits).toBe(0);
+      expect(await placeOf(page)).toBe(beforeMenu);
+      await expect(page.locator("#vc-msg")).toHaveText(beforeMsg);
       await expect(pos(page)).toHaveText("Card 1 of 5");
       await expect(work).toHaveAttribute("aria-pressed", "true");
+      await expect(friends).toHaveAttribute("aria-pressed", "false");
+      const roundNow = (await call(page, "GET", "/api/voice/round")) as { hand?: { later?: boolean }[] };
+      expect((roundNow.hand ?? []).filter((c) => c.later)).toHaveLength(0);
     }
 
     // Focus in card: ArrowUp does nothing; ArrowDown lays the card aside for later.
@@ -339,6 +364,95 @@ for (const style of ["both", "one"] as const) {
       expect(answers.y - (card.y + card.height)).toBeGreaterThanOrEqual(16);
       const axe = await new AxeBuilder({ page }).analyze();
       expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+    });
+  }
+}
+
+/** Measures visible controls and messages against the fixed phone bottom bar. */
+async function measureAgainstBar(page: Page, selectors: string[], label: string): Promise<void> {
+  const barTop = (await page.locator("nav.bar").boundingBox())!.y;
+  const hidden = await page.evaluate(
+    ({ selectors, barTop }) => {
+      const bad: string[] = [];
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+          if (!el.checkVisibility()) continue;
+          const box = el.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0) continue;
+          if (box.bottom > barTop + 0.5) {
+            bad.push(`${sel} (${el.textContent?.trim().slice(0, 32) ?? ""}): bottom ${Math.round(box.bottom)} > barTop ${Math.round(barTop)}`);
+          }
+        }
+      }
+      return bad;
+    },
+    { selectors, barTop },
+  );
+  expect(hidden, label).toEqual([]);
+}
+
+const PHONE_CONTROLS = ["#vc-card", "#vc-card button", ".vc-answers", ".vc-answers button", ".vc-foot", ".vc-foot button", ".vc-saved", ".vc-fit-err", ".vc-fit-err button"];
+const PHONE_ALL = [...PHONE_CONTROLS, ".vc-main > .vc-fine"];
+
+for (const vp of [
+  { width: 390, height: 844 },
+  { width: 375, height: 667 },
+  { width: 320, height: 568 },
+] as const) {
+  for (const style of ["hand", "both", "one"] as const) {
+    test(`phone ${vp.width}x${vp.height} (${style}): controls and messages stay above the bar in saved, not saved and undo, with no foot jump`, async ({ page, serve }) => {
+      await page.setViewportSize(vp);
+      await openWindow(page, await serve("voice"));
+      await voiceAs(page, style);
+      await still(page);
+
+      const assertVisibleAboveBar = async (label: string) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `${label}: overflow`).toBe(false);
+        // At 390x844, everything the owner needs fits above the bottom bar without scrolling.
+        if (vp.width === 390 && vp.height === 844) {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await measureAgainstBar(page, PHONE_CONTROLS, `${label} (no scroll)`);
+        }
+        // On every phone viewport, scrolling to the bottom brings every control and message fully above the bar.
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await measureAgainstBar(page, PHONE_ALL, `${label} (scrolled)`);
+        await page.evaluate(() => window.scrollTo(0, 0));
+      };
+
+      // 1. Card 1 initial + saved tick: zero foot height jump.
+      const group1 = page.locator("#vc-card").getByRole("group", { name: /Version [12] is good: optional/i }).first();
+      const footBefore1 = (await page.locator(".vc-foot").boundingBox())!;
+      await group1.getByRole("button", { name: "For work" }).click();
+      await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
+      const footAfter1 = (await page.locator(".vc-foot").boundingBox())!;
+      expect(Math.abs(footAfter1.height - footBefore1.height), `${style} card 1 foot jump`).toBeLessThanOrEqual(1);
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} card 1 saved`);
+
+      // 2. Not saved alert + Try again.
+      await page.route("**/api/voice/fits", (r) => r.fulfill({ status: 500, json: { error: { code: "internal", message: "No." } } }));
+      await group1.getByRole("button", { name: "For friends" }).click();
+      await expect(page.getByRole("alert")).toContainText("Not saved");
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} card 1 not saved`);
+      await page.unroute("**/api/voice/fits");
+      await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+      await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
+
+      // 3. Answer Card 1 -> Card 2 (Undo visible) + saved tick (zero foot height jump) -> Undo back to Card 1.
+      await page.getByRole("button", { name: /^(Version 1 is me|Sounds like me)$/ }).click();
+      await expect(pos(page)).toHaveText("Card 2 of 5");
+      await still(page);
+      const group2 = page.locator("#vc-card").getByRole("group", { name: /Version [12] is good: optional/i }).first();
+      const footBefore2 = (await page.locator(".vc-foot").boundingBox())!;
+      await group2.getByRole("button", { name: "For work" }).click();
+      await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
+      const footAfter2 = (await page.locator(".vc-foot").boundingBox())!;
+      expect(Math.abs(footAfter2.height - footBefore2.height), `${style} card 2 foot jump`).toBeLessThanOrEqual(1);
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} card 2 saved`);
+
+      await page.getByRole("button", { name: "Undo" }).click();
+      await expect(pos(page)).toHaveText("Card 1 of 5");
+      await still(page);
+      await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} after undo`);
     });
   }
 }

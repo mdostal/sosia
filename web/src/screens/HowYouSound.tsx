@@ -725,7 +725,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                   <Icon name="no" />
                   Not me
                 </button>
-                <button type="button" className="btn vc-quiet" onClick={later}>
+                <button type="button" className="btn vc-quiet" onClick={(e) => (e.detail > 1 ? undefined : later())}>
                   <Icon name="down" />
                   {revisit ? "Leave it" : "Later"}
                 </button>
@@ -746,11 +746,11 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                   <Icon name="right" />
                 </button>
                 <div className="vc-both-sub">
-                  <button type="button" className="btn vc-quiet" onClick={later}>
+                  <button type="button" className="btn vc-quiet" onClick={(e) => (e.detail > 1 ? undefined : later())}>
                     <Icon name="down" />
                     {revisit ? "Leave it" : "Later"}
                   </button>
-                  <button type="button" className="btn vc-small" onClick={neither}>
+                  <button type="button" className="btn vc-small" onClick={(e) => (e.detail > 1 ? undefined : neither())}>
                     <Icon name="no" />
                     Neither
                   </button>
@@ -764,11 +764,11 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                   Version {at} is me
                 </button>
                 <div className="vc-side">
-                  <button type="button" className="btn vc-quiet" onClick={later}>
+                  <button type="button" className="btn vc-quiet" onClick={(e) => (e.detail > 1 ? undefined : later())}>
                     <Icon name="down" />
                     {revisit ? "Leave it" : "Later"}
                   </button>
-                  <button type="button" className="btn vc-small" onClick={neither}>
+                  <button type="button" className="btn vc-small" onClick={(e) => (e.detail > 1 ? undefined : neither())}>
                     <Icon name="no" />
                     Neither
                   </button>
@@ -795,7 +795,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
           <div className="vc-news">
             {saving && <span className="vc-fine">Saving…</span>}
             {savedLabel && !saving && !failed && !fitFailed && (
-              <span className="mark ok vc-saved">
+              <span className="vc-saved mo-appear">
                 <Icon name="yes" />
                 {savedLabel}
               </span>
@@ -916,7 +916,7 @@ function FitsGroup({
           <button
             key={a.id}
             type="button"
-            className="vc-fit"
+            className="vc-fit mo-press"
             aria-pressed={on}
             aria-describedby={describedBy}
             onClick={() => onToggle(a.id, !on)}

@@ -27,7 +27,8 @@ Self-review and visual QA complete. No `src/` files or forbidden screen files (`
 ## Visual QA fixes made
 
 1. Desktop `.vc-foot .vc-more` stayed visible because `.vc-foot .lk` had higher specificity than `.vc-more`; raised specificity to `.vc-foot .vc-more` inside `@media (min-width: 1061px)`.
-2. `.vc-fit-err` wrapped icon, message and `Try again` onto three stacked lines on desktop and did not span `.vc-foot` on 390 px; switched to inline flow on desktop and full-width row-2 flex item on mobile.
-3. On 390 px `one` view, `"Sounds like me"` wrapped and `"Nothing to undo"` + `"Mark saved"` overlapped `"Earlier answers"`; matched `1fr 1.35fr` column ratio and flex-wrapped `.vc-foot` on `<= 760px`.
-4. Tightened mobile card padding/type for `both` and `one` so cards and answer buttons fit cleanly above the bottom bar at 390x844 while keeping `>= 16px` gap between card and answers.
-5. Flushed `.vc-all-btn` (`Show all` / `Show less`) left to align with the message and ticks.
+2. `.vc-fit-err` wrapped icon, message and `Try again` onto three stacked lines on desktop and did not span `.vc-foot` on 390 px; switched to inline flow on desktop and dedicated row 2 on mobile.
+3. On 390 px `one` view, `"Sounds like me"` wrapped; matched `1fr 1.35fr` column ratio on `<= 760px`.
+4. Reserved `.vc-foot .vc-news` as row 2 (`min-height: 24px`) on `<= 760px`, switched `.vc-saved` to plain green bold inline text with `.mo-appear` (`note-saved`), and tightened mobile `both`/`hand`/`one` spacing + phone `backPose` (`-44px`, `2deg`, media-query reactive) so zero controls/messages sit behind the fixed bottom bar at `390x844` (saved, not saved, undo) and saving a tick causes 0 px foot height jump across `390x844`, `375x667`, and `320x568`.
+5. Aligned `.vc-all-btn` (`Show all` / `Show less`) flush left, added `e.detail > 1` guards on `Later`/`Neither`, and removed unused `.vc-sides` CSS.
+6. Strengthened `ArrowDown`/`f` leak tests in `how-you-sound.spec.ts` and `how-you-sound-ways.spec.ts` (asserting 0 requests, unchanged card text, `laterCount === 0`, `For friends` unchanged, `scrollTop > 0`, and verified intentional failures when `[data-deck-scroll]` or card-focus scoping is broken).
