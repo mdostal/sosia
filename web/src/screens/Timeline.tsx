@@ -3,7 +3,7 @@
 // "What you worked with" (rt-50) in the same measures, "What came up" ribbons below,
 // and undated / untied trays (rt-05) at the bottom.
 // Pressing an employer name or a bar opens its Page (rt-79) directly under its row.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, type FactRow, type Moment, type Opened as SourceOpened, type Page as ApiPage, type Status, type Theme } from "../api.ts";
 import { getOpened, type Opened as FactOpened } from "../api/opened.ts";
@@ -15,8 +15,10 @@ import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts
 import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
 import { Explain, Explained, YearsLines, focusQuietly } from "../parts/Explain.tsx";
 import { SureMark } from "../parts/Marks.tsx";
-import { mapSureState } from "../parts/head-words.ts";
+import { mapSureState, sourcesSaid } from "../parts/head-words.ts";
+import { CopyNote } from "../parts/CopyNote.tsx";
 import { Page } from "../parts/Page.tsx";
+import { NAMED, rowFact, rowHolds, stripLanes, techsByWork, type RowHolds } from "../parts/row-holds.ts";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { SURE, type SureState } from "../parts/states.ts";
@@ -46,7 +48,8 @@ import {
 } from "../parts/timeline-rows.ts";
 import { Trays } from "../parts/Trays.tsx";
 import { heldSays } from "../parts/Turns.tsx";
-import { skillKey, YearsOfUse, type OpenBarRequest, type SpansLoaded, type TechPage, type WorkPlace } from "../parts/YearsOfUse.tsx";
+import { techRowKeys } from "../parts/tech-groups.ts";
+import { spanToPiece, YearsOfUse, type OpenBarRequest, type SpansLoaded, type TechPage, type WorkPlace } from "../parts/YearsOfUse.tsx";
 import { missing } from "../parts/missing.ts";
 import { readRoute } from "../route.ts";
 
@@ -113,7 +116,8 @@ const DIFFER_WORDS = "sources name different years";
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const sourceSays = (m: Moment) => (m.source.startsWith("sosia:recording/") ? "a recording" : m.source);
-const ribbonFor = (theme: Theme) => theme.kind !== "role" && theme.kind !== "project" && theme.factKind !== "education" && theme.factKind !== "certification";
+/** What can stand on the years: one without a dated moment has nothing to draw there. */
+const ribbonFor = (theme: Theme) => theme.moments.some((m) => m.date !== null && parseWhen(m.date)) && theme.kind !== "role" && theme.kind !== "project" && theme.factKind !== "education" && theme.factKind !== "certification";
 
 function factIdFromLink(link: string): number | null {
   const m = /^sosia:fact\/(\d+)$/.exec(link.trim());
@@ -134,7 +138,7 @@ function factSureState(fact: FactRow | null | undefined): SureState {
 function rowToPiece(row: EmployerRow<FactRow>): Piece {
   // Work with no employer stands by itself, and says what it is.
   if (row.key.startsWith("solo:")) return factToPiece(row.datedItems[0] ?? row.roles[0] ?? row.projects[0]!, row);
-  const basis = row.employerFact ?? row.datedItems[0] ?? row.roles[0] ?? row.projects[0];
+  const basis = rowFact(row);
   return {
     kind: "job",
     name: row.name,
@@ -151,6 +155,13 @@ function rowToPiece(row: EmployerRow<FactRow>): Piece {
       sources: sourcesOf(r),
     })),
   };
+}
+
+/** How many sources say a job, in the words of its page's head. That one is held is told on the page only. */
+function rowSources(row: EmployerRow<FactRow>): string {
+  const fact = rowFact(row);
+  const seen = fact?.presence?.sources;
+  return fact ? sourcesSaid(sourcesOf(fact), seen === "not_shown" ? undefined : seen, factSureState(fact) === "yes") ?? "" : "";
 }
 
 function isPastCertification(fact: FactRow, nowMs: number): boolean {
@@ -380,6 +391,30 @@ function bringIntoView(el: HTMLElement): void {
   if (by) window.scrollBy({ top: by, behavior: "instant" as ScrollBehavior });
 }
 
+/** What a press opens, and the row it was pressed in. `from`: the job that names it, where the piece has no row of its own there. */
+interface PageRequest {
+  link: string;
+  rowKey: string;
+  triggerId: string;
+  opener: HTMLElement | null;
+  title?: string;
+  from?: string;
+}
+
+/** A name in a job's row, and the same name in another job's are two buttons. */
+const heldId = (rowKey: string, link: string) => `in:${rowKey}:${link}`;
+/** The name of the open piece in the row its page stands under, for when nothing else tells where the focus goes. */
+const nameOfOpen = (link: string): string | null => {
+  const key = document.getElementById("tl-opened-page")?.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
+  return key ? heldId(key, link) : null;
+};
+
+/** What was pressed to open the page of this entry of the browser's history. It is kept there, so that Back, Forward and a reload know it. */
+const pressedHere = (): string | null => {
+  const state: unknown = window.history.state;
+  return state !== null && typeof state === "object" && "pressed" in state && typeof state.pressed === "string" ? state.pressed : null;
+};
+
 /** What was pressed, so that closing goes back to it. Which row holds the page is never kept: the address says. */
 interface PageAnchor {
   link: string;
@@ -411,6 +446,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const pageReqSeq = useRef(0);
   /** The addresses this screen wrote whose change has not been heard yet, oldest first. */
   const written = useRef<string[]>([]);
+  /** What was pressed for the page that is open now; after a Back the history tells only that of the entry it came to. */
+  const pressed = useRef<string | null>(pressedHere());
   // The one place that moves the focus for the opened page: every open, close, Back and Forward says what it wants here.
   const wantFocus = useRef<WantFocus | null>(null);
   /** Whether a piece has a row by itself. One that has none keeps, in the address, the piece it was followed from. */
@@ -572,11 +609,13 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const isTied = useMemo(() => tiedCheck(spansLoaded), [spansLoaded, tiedCheck]);
 
   const writeHash = useCallback(
-    (nextOpen: string | null, from: string | null = null) => {
+    (nextOpen: string | null, from: string | null = null, by: string | null = null) => {
       const next = buildTimelineHash(at, nextOpen, from);
       if (window.location.hash !== next) {
         written.current.push(next);
         window.location.hash = next;
+        window.history.replaceState(by ? { pressed: by } : null, "");
+        pressed.current = by;
       }
     },
     [at],
@@ -631,9 +670,9 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
 
   // Sync from URL prop (`openProp` from App.tsx) and browser Back/Forward (`hashchange`).
   const syncFromOpenLink = useCallback(
-    (targetLink: string | null) => {
+    (targetLink: string | null, by: string | null = null) => {
       const was = openNow.current;
-      wantFocus.current = targetLink ? { kind: "title", link: targetLink } : was ? { kind: "button", link: was } : null;
+      wantFocus.current = targetLink ? { kind: "title", link: targetLink } : was ? { kind: "button", link: was, triggerId: by ?? nameOfOpen(was) } : null;
       if (!targetLink) {
         setPageStack([]);
         setPageAnchor(null);
@@ -681,14 +720,16 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       written.current = [];
       const route = readRoute(window.location.hash);
       if (route.screen !== "timeline") return;
-      syncFromOpenLink(route.open);
+      const by = pressed.current;
+      pressed.current = pressedHere();
+      syncFromOpenLink(route.open, by);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, [syncFromOpenLink]);
 
   const openJobPage = useCallback(
-    (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => {
+    (req: PageRequest) => {
       const rowEl =
         req.opener?.closest<HTMLElement>("[data-row-key]") ??
         document.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(req.rowKey)}"]`);
@@ -697,7 +738,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       }
       const currentTop = pageStack.at(-1)?.link;
       // A technology's page may stand open under a job it was followed from: a press on its own row brings it here.
-      const elsewhere = req.rowKey.startsWith("skill:") && document.getElementById("tl-opened-page")?.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey !== req.rowKey;
+      const elsewhere = !hasRow.current(req.link) && document.getElementById("tl-opened-page")?.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey !== req.rowKey;
       if (currentTop === req.link && !elsewhere) {
         // Pressing the already-open row/bar toggles it closed and restores focus.
         setPageStack([]);
@@ -714,7 +755,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       setFreshPageLink(req.link);
       setPageAnchor({ link: req.link, triggerId: req.triggerId, opener: req.opener });
       setPageStack([{ link: req.link, title: req.title }]);
-      writeHash(req.link);
+      writeHash(req.link, req.from, req.triggerId);
       void loadOpenedPage(req.link);
     },
     [loadOpenedPage, pageStack, writeHash],
@@ -755,8 +796,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   /** `to`: what was pressed, where that is not the page's own Close. */
   const closePage = useCallback((to?: HTMLElement | null) => {
     const link = pageStack[0]?.link ?? "";
-    const pressed = pageAnchor?.link === link ? pageAnchor : null;
-    wantFocus.current = link ? { kind: "button", link, opener: to ?? pressed?.opener, triggerId: pressed?.triggerId } : null;
+    const anchor = pageAnchor?.link === link ? pageAnchor : null;
+    wantFocus.current = link ? { kind: "button", link, opener: to ?? anchor?.opener, triggerId: anchor?.triggerId ?? pressed.current ?? nameOfOpen(link) } : null;
     askedKeep.current.clear();
     formsKeep.clear();
     setPageStack([]);
@@ -930,7 +971,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       )}
       {loaded.state === "ready" && (
         <div className="timeline mo-appear">
-          {mirror && <State kind="mirror" />}
+          {mirror && <CopyNote />}
           <Drawn
             themes={themes}
             did={loaded.did}
@@ -1009,7 +1050,7 @@ interface DrawnProps {
   freshPageLink: string | null;
   onPageEntryDone: () => void;
   pendingScrollAnchor: React.MutableRefObject<{ rowKey: string; beforeTop: number } | null>;
-  onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
+  onOpenJobPage: (req: PageRequest) => void;
   onFollowPage: (link: string) => void;
   onBackPage: () => void;
   onClosePage: (to?: HTMLElement | null) => void;
@@ -1081,7 +1122,7 @@ function Drawn(props: DrawnProps) {
   } = props;
 
   const [trayRequest, setTrayRequest] = useState<{ id: "work"; seq: number; only: string[]; what: string } | null>(null);
-  const ribbons = useMemo(() => shown.map((link) => themes.find((t) => t.link === link)).filter((t): t is Theme => t !== undefined), [shown, themes]);
+  const ribbons = useMemo(() => shown.map((link) => themes.find((t) => t.link === link)).filter((t): t is Theme => t !== undefined && ribbonFor(t)), [shown, themes]);
   const repoLinks = useMemo(
     () => new Set(spansLoaded.state === "ready" ? (spansLoaded.data.trays?.projectsFromRepositories ?? []).map((r) => r.link) : []),
     [spansLoaded],
@@ -1155,7 +1196,7 @@ function Drawn(props: DrawnProps) {
 
   /** Each technology that has a row under "What you worked with", by its link. */
   const techRows = useMemo(
-    () => new Map(spansLoaded.state === "ready" ? spansLoaded.data.rows.filter((row) => row.skill > 0 && row.spans.some((one) => one.from)).map((row) => [`sosia:fact/${row.skill}`, skillKey(row)]) : []),
+    () => techRowKeys(spansLoaded.state === "ready" ? spansLoaded.data.rows : []),
     [spansLoaded],
   );
   // The one way a row is found, for a press, Back, Forward and a direct address alike: the opened
@@ -1175,6 +1216,11 @@ function Drawn(props: DrawnProps) {
     for (const link of before) if (techRows.has(link)) return techRows.get(link)!;
     return data ? findRowForOpenLink(grouped, activePageLink, data.groups) : null;
   }, [activePageLink, addressFrom, grouped, pageStack, pageState, techRows]);
+
+  const holds = useMemo(() => {
+    const byWork = techsByWork(spansLoaded.state === "ready" ? spansLoaded.data.rows : []);
+    return new Map(datedRows.map((row) => [row.key, rowHolds(row, byWork)]));
+  }, [datedRows, spansLoaded]);
 
   const summary = useMemo(() => timelineSummary(grouped, span), [grouped, span]);
   // The tray of work without dates holds what the chart does not show, and nothing it does.
@@ -1255,6 +1301,8 @@ function Drawn(props: DrawnProps) {
         <Chart
           grouped={grouped}
           datedRows={datedRows}
+          holds={holds}
+          techRows={techRows}
           ribbons={ribbons}
           workKinds={workKinds}
           workPlaces={workPlaces}
@@ -1302,10 +1350,12 @@ function Drawn(props: DrawnProps) {
           />
         </>
       )}
-      <div className="tl-below">
-        <MomentWords themes={themes} picked={picked} onOpen={onOpen} onSessionEnded={onSessionEnded} />
-        <ThemeAbout theme={themes.find((t) => t.link === theme) ?? null} />
-      </div>
+      {(ribbons.length > 0 || picked) && (
+        <div className="tl-below">
+          <MomentWords themes={themes} picked={picked} onOpen={onOpen} onSessionEnded={onSessionEnded} />
+          <ThemeAbout theme={themes.find((t) => t.link === theme) ?? null} />
+        </div>
+      )}
       <AddTheme themes={themes} shown={shown} isTied={isTied} onShow={onShow} />
       <Trays
         loaded={trayed}
@@ -1322,6 +1372,8 @@ function Drawn(props: DrawnProps) {
 interface ChartProps {
   grouped: EmployerRowsResult<FactRow>;
   datedRows: EmployerRow<FactRow>[];
+  holds: ReadonlyMap<string, RowHolds>;
+  techRows: ReadonlyMap<string, string>;
   ribbons: Theme[];
   workKinds: ReadonlyMap<string, FactRow["kind"]>;
   workPlaces: ReadonlyMap<string, WorkPlace>;
@@ -1332,7 +1384,7 @@ interface ChartProps {
   resolvedPageRowKey: string | null;
   pendingScrollAnchor: React.MutableRefObject<{ rowKey: string; beforeTop: number } | null>;
   renderOpenedPage: (narrow: boolean, headingLevel?: 2 | 3 | 4) => React.ReactNode;
-  onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
+  onOpenJobPage: (req: PageRequest) => void;
   win: Window;
   fullWin: Window;
   scale: TimelineScale;
@@ -1351,7 +1403,7 @@ interface ChartProps {
   onSessionEnded: () => void;
 }
 
-function BarOngoingTip({ from, to, offset }: { from: number; to: number; offset: number }) {
+function BarOngoingTip({ from, to, offset, high }: { from: number; to: number; offset: number; high: number }) {
   const w = Math.max(18, to - from);
   const p = (w - 11).toFixed(1);
   const q = (w - 1).toFixed(1);
@@ -1359,13 +1411,13 @@ function BarOngoingTip({ from, to, offset }: { from: number; to: number; offset:
     <svg
       className="tl-bar-tip"
       width={w.toFixed(1)}
-      height={BAR_HEIGHT_PX}
-      viewBox={`0 0 ${w.toFixed(1)} ${BAR_HEIGHT_PX}`}
+      height={high}
+      viewBox={`0 0 ${w.toFixed(1)} ${high}`}
       aria-hidden="true"
       focusable="false"
       ref={(el) => setPx(el, { left: from - offset })}
     >
-      <path d={`M4 .75H${p}L${q} 12L${p} 23.25H4Q.75 23.25 .75 20V4Q.75 .75 4 .75Z`} />
+      <path d={`M4 .75H${p}L${q} ${high / 2}L${p} ${high - 0.75}H4Q.75 ${high - 0.75} .75 ${high - 4}V4Q.75 .75 4 .75Z`} />
     </svg>
   );
 }
@@ -1374,6 +1426,8 @@ function Chart(props: ChartProps) {
   const {
     grouped,
     datedRows,
+    holds,
+    techRows,
     ribbons,
     workKinds,
     workPlaces,
@@ -1415,7 +1469,17 @@ function Chart(props: ChartProps) {
   const svg = useRef<SVGSVGElement>(null);
 
   const [plotWidth, setPlotWidth] = useState(820);
-  const [rem, setRem] = useState(16);
+  // Known from the first drawing on: what is opened by its address is brought into view before a second one.
+  const [rem, setRem] = useState(() => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+  const barHigh = barHighPx(rem);
+  const names = useMemo(
+    () => new Map(datedRows.map((row) => [row.key, namesHeld(row, holds.get(row.key), workKinds, workPlaces, wide && view === "chart" ? "chart" : "list")])),
+    [datedRows, holds, workKinds, workPlaces, wide, view],
+  );
+  // The same function for as long as the chart stands: an opening draws again only the row it is in.
+  const openJob = useRef(onOpenJobPage);
+  openJob.current = onOpenJobPage;
+  const openHeld = useCallback((req: PageRequest) => openJob.current(req), []);
   const yuPiecesRef = useRef<ReadonlyMap<string, { piece: Piece; via?: string; work?: number; viaName?: string }>>(new Map());
   const handleYuPiecesChange = useCallback(
     (map: ReadonlyMap<string, { piece: Piece; via?: string; work?: number; viaName?: string }>) => {
@@ -1472,13 +1536,17 @@ function Chart(props: ChartProps) {
   const barTextLayout = useCallback(
     (
       item: FactRow,
-      geom: { aPx: number; bPx: number; isPoint: boolean; isOpenEnd: boolean; isOngoing: boolean; isYearOnlySpan: boolean },
+      geom: { aPx: number; bPx: number; isPoint: boolean; isOpenEnd: boolean; isOngoing: boolean; isYearOnlySpan: boolean; firmPx: number; hardPx: number },
       row?: EmployerRow<FactRow>,
     ) => {
       const piece = factToPiece(item, row);
       const barState = drawn(piece, "chart") ?? "waiting";
       const hasMark = Boolean(SURE[barState].shape);
       const visualWidth = geom.bPx - geom.aPx;
+      // A name stands in one piece of the bar: the edge of a dashed end never runs through it.
+      const firm = geom.hardPx > geom.firmPx;
+      const inLeft = firm ? geom.firmPx - geom.aPx : 0;
+      const inWidth = (firm ? geom.hardPx - geom.firmPx : visualWidth) - (geom.isOngoing ? 10 : 0);
       const isSoloDup = Boolean(row && row.key.startsWith("solo:") && row.name === item.name);
       // School and a certificate say whose they are, as drawn.
       const who = !row && (piece.kind === "certificate" || piece.kind === "school") ? piece.who : null;
@@ -1495,6 +1563,8 @@ function Chart(props: ChartProps) {
       } else {
         extraText = timeSaid(piece);
       }
+      // A lone role has the years its employer shows beside it. They are not said twice.
+      if (lone && !geom.isOpenEnd && row && nameText && extraText === rowYears(row)) extraText = "";
 
       const markPx = hasMark ? 20 : 0;
       const namePx = nameText ? nameText.length * (rem * 0.49) + markPx + 16 : markPx;
@@ -1504,10 +1574,10 @@ function Chart(props: ChartProps) {
       let placement: "in" | "beside" | "below";
       let showExtra: boolean;
       // With no name in it, the bar holds only its dates, and only if they fit.
-      if (!geom.isPoint && !geom.isOpenEnd && (nameText === "" ? visualWidth >= fullPx + 16 : !lone && visualWidth >= fullPx)) {
+      if (!geom.isPoint && !geom.isOpenEnd && (nameText === "" ? inWidth >= fullPx + 16 : !lone && inWidth >= fullPx)) {
         placement = "in";
         showExtra = Boolean(extraText);
-      } else if (!geom.isPoint && !geom.isOpenEnd && nameText && visualWidth >= namePx) {
+      } else if (!geom.isPoint && !geom.isOpenEnd && nameText && inWidth >= namePx) {
         placement = "in";
         showExtra = false;
       } else {
@@ -1545,6 +1615,8 @@ function Chart(props: ChartProps) {
         extraText,
         showExtra,
         placement,
+        inLeft,
+        inWidth,
         besideOffset,
         usedLabelPx,
         belowLeft,
@@ -1630,6 +1702,7 @@ function Chart(props: ChartProps) {
       for (const item of row.datedItems) {
         map.set(`work:${item.link}`, { piece: factToPiece(item, row) });
       }
+      for (const { id, piece } of names.get(row.key) ?? []) map.set(id, { piece });
     }
     for (const item of grouped.learned) {
       map.set(`work:${item.link}`, { piece: factToPiece(item) });
@@ -1646,7 +1719,7 @@ function Chart(props: ChartProps) {
       });
     });
     return map;
-  }, [datedRows, grouped.learned, ribbons, dots]);
+  }, [datedRows, grouped.learned, names, ribbons, dots]);
 
   const pieceById = useCallback((id: string) => chartPieces.get(id)?.piece ?? yuPiecesRef.current.get(id)?.piece ?? null, [chartPieces]);
 
@@ -1689,7 +1762,7 @@ function Chart(props: ChartProps) {
     const bar = root.querySelector(`[data-explain="${CSS.escape(id)}"]`);
     const rowEl = bar?.closest(".row, .tl-row");
     if (!rowEl) return [];
-    return Array.from(rowEl.querySelectorAll(".skill, .it.use, .tl-emp, .tl-it")).filter((el) => el !== bar);
+    return Array.from(rowEl.querySelectorAll(".skill, .it.use, .tl-emp, .tl-it, .tl-held")).filter((el) => el !== bar);
   }, []);
 
   const explainTop = useCallback(() => {
@@ -1892,7 +1965,7 @@ function Chart(props: ChartProps) {
       : scale === "months"
         ? `${win.periods.length} months of ${win.label}`
         : `${win.periods.length} days of ${win.label}`;
-  const label = `${units}: what you did, and how often ${plural(ribbons.length, "theme", "themes")} came up`;
+  const label = `${units}: what you did${ribbons.length > 0 ? `, and how often ${plural(ribbons.length, "theme", "themes")} came up` : ""}`;
   const yearsWin = useMemo(() => ({ label: win.label, periods: win.periods, start: win.start, end: win.end, scale }), [win, scale]);
   const fullYearsWin = useMemo(
     () => ({ label: fullWin.label, periods: fullWin.periods, start: fullWin.start, end: fullWin.end, scale: "years" as const }),
@@ -1918,9 +1991,14 @@ function Chart(props: ChartProps) {
     const hasSchool = allLearnedBars.some((b) => b.item.kind === "education");
     const hasActiveCert = allLearnedBars.some((b) => b.item.kind === "certification" && !isPastCertification(b.item, nowMs));
     const hasPastCert = allLearnedBars.some((b) => b.item.kind === "certification" && isPastCertification(b.item, nowMs));
-    const hasWaiting = allBars.some((b) => (drawn(factToPiece(b.item), "chart") ?? "waiting") === "waiting");
+    const shapes = new Set([
+      ...allWorkBars.map((b) => b.item).concat(allLearnedBars.map((b) => b.item)).map((item) => SURE[drawn(factToPiece(item), "chart") ?? "waiting"].shape),
+      ...rowLayouts.flatMap(({ row, layout }) => (layout.bars.length || layout.offWindowOpen.length ? names.get(row.key) ?? [] : [])).map(({ state }) => SURE[state].shape),
+    ]);
+    const hasWaiting = shapes.has("ask");
+    const hasTaken = shapes.has("half");
     return {
-      any: hasEnded || hasGoing || hasOpenEnd || hasYearOnly || hasSchool || hasActiveCert || hasPastCert || hasWaiting,
+      any: hasEnded || hasGoing || hasOpenEnd || hasYearOnly || hasSchool || hasActiveCert || hasPastCert || hasWaiting || hasTaken,
       hasEnded,
       hasGoing,
       hasOpenEnd,
@@ -1929,8 +2007,9 @@ function Chart(props: ChartProps) {
       hasActiveCert,
       hasPastCert,
       hasWaiting,
+      hasTaken,
     };
-  }, [learnedLayout.bars, nowMs, rowLayouts]);
+  }, [learnedLayout.bars, names, nowMs, rowLayouts]);
 
   // Determine which explain id currently has an open Page/SourcePanel.
   const activeExplainOpenId = useMemo(() => {
@@ -1941,16 +2020,17 @@ function Chart(props: ChartProps) {
       if (row.datedItems.some((item) => item.link === activePageLink)) return `work:${activePageLink}`;
     }
     if (grouped.learned.some((l) => l.link === activePageLink)) return `work:${activePageLink}`;
-    return resolvedPageRowKey === activePageLink.replace("sosia:fact/", "skill:") ? resolvedPageRowKey : null;
-  }, [activePageLink, datedRows, grouped.learned, openId, resolvedPageRowKey]);
+    if (resolvedPageRowKey && techRows.get(activePageLink) === resolvedPageRowKey) return activePageLink.replace("sosia:fact/", "skill:");
+    return resolvedPageRowKey ? heldId(resolvedPageRowKey, activePageLink) : null;
+  }, [activePageLink, datedRows, grouped.learned, openId, resolvedPageRowKey, techRows]);
 
   const renderBarButton = (bar: LaidBar<FactRow>, rowKey: string, row?: EmployerRow<FactRow>, laneTops?: number[]) => {
     const id = `work:${bar.item.link}`;
     const m = barTextLayout(bar.item, bar, row);
     const isOpen = activePageLink === bar.item.link;
     const visualWidth = bar.bPx - bar.aPx;
-    const topPx = laneTops ? laneTops[bar.lane]! : bar.lane * 50;
-    const heightPx = m.placement === "below" ? BAR_HEIGHT_PX + 2 + belowLinePx(rem) * m.belowLines : BAR_HEIGHT_PX + 2;
+    const topPx = laneTops ? laneTops[bar.lane]! : bar.lane * (barHigh + 26);
+    const heightPx = m.placement === "below" ? barHigh + 2 + belowLinePx(rem) * m.belowLines : barHigh + 2;
     const btnWidth =
       m.placement === "beside"
         ? Math.max(bar.width, m.besideOffset + m.usedLabelPx)
@@ -1982,12 +2062,12 @@ function Chart(props: ChartProps) {
         <span
           className="tl-bar-track"
           data-work-bar=""
-          ref={(el) => setPx(el, { left: 0, width: Math.max(bar.isOpenEnd ? OPEN_END_PX : bar.isPoint ? 20 : 12, visualWidth), height: BAR_HEIGHT_PX })}
+          ref={(el) => setPx(el, { left: 0, width: Math.max(bar.isOpenEnd ? OPEN_END_PX : bar.isPoint ? 20 : 12, visualWidth), height: barHigh })}
         >
           {bar.isPoint ? (
             <>
               {bar.isYearOnlySpan && (
-                <span className="tl-bar-s tl-bar-fuzzy" ref={(el) => setPx(el, { left: 0, width: Math.max(12, visualWidth), height: BAR_HEIGHT_PX })} />
+                <span className="tl-bar-s tl-bar-fuzzy" ref={(el) => setPx(el, { left: 0, width: Math.max(12, visualWidth), height: barHigh })} />
               )}
               <span
                 className={`tl-pt${bar.item.kind === "education" ? " is-school" : ""}${m.isPastCert ? " is-past" : ""}`}
@@ -1995,26 +2075,26 @@ function Chart(props: ChartProps) {
               />
             </>
           ) : bar.isOpenEnd ? (
-            <span className="tl-bar-s tl-bar-open" ref={(el) => setPx(el, { left: 0, width: OPEN_END_PX, height: BAR_HEIGHT_PX })} />
+            <span className="tl-bar-s tl-bar-open" ref={(el) => setPx(el, { left: 0, width: OPEN_END_PX, height: barHigh })} />
           ) : (
             <>
               {bar.firmPx > bar.aPx && (
-                <span className="tl-bar-s tl-bar-fuzzy" ref={(el) => setPx(el, { left: 0, width: Math.max(4, bar.firmPx - bar.aPx), height: BAR_HEIGHT_PX })} />
+                <span className="tl-bar-s tl-bar-fuzzy" ref={(el) => setPx(el, { left: 0, width: Math.max(4, bar.firmPx - bar.aPx), height: barHigh })} />
               )}
               {bar.isOngoing && !bar.cutRight ? (
-                <BarOngoingTip from={bar.firmPx} to={bar.bPx} offset={bar.aPx} />
+                <BarOngoingTip from={bar.firmPx} to={bar.bPx} offset={bar.aPx} high={barHigh} />
               ) : (
                 bar.hardPx > bar.firmPx && (
                   <span
                     className={`tl-bar-s tl-bar-solid${bar.cutLeft ? " cut-l" : ""}${bar.cutRight ? " cut-r" : ""}`}
-                    ref={(el) => setPx(el, { left: bar.firmPx - bar.aPx, width: Math.max(6, bar.hardPx - bar.firmPx), height: BAR_HEIGHT_PX })}
+                    ref={(el) => setPx(el, { left: bar.firmPx - bar.aPx, width: Math.max(6, bar.hardPx - bar.firmPx), height: barHigh })}
                   />
                 )
               )}
               {bar.bPx > bar.hardPx && (
                 <span
                   className="tl-bar-s tl-bar-fuzzy"
-                  ref={(el) => setPx(el, { left: bar.hardPx - bar.aPx, width: Math.max(4, bar.bPx - bar.hardPx), height: BAR_HEIGHT_PX })}
+                  ref={(el) => setPx(el, { left: bar.hardPx - bar.aPx, width: Math.max(4, bar.bPx - bar.hardPx), height: barHigh })}
                 />
               )}
             </>
@@ -2025,8 +2105,9 @@ function Chart(props: ChartProps) {
             className={`tl-bar-label${m.placement === "in" ? " is-in" : m.placement === "beside" ? " is-beside" : " is-below"}${wraps ? " is-wrapped" : ""}`}
             ref={(el) => {
               if (!el) return;
-              el.style.left = m.placement === "beside" ? `${m.besideOffset}px` : m.placement === "below" ? `${m.belowLeft.toFixed(1)}px` : "";
+              el.style.left = m.placement === "beside" ? `${m.besideOffset}px` : m.placement === "below" ? `${m.belowLeft.toFixed(1)}px` : `${(m.inLeft + 8).toFixed(1)}px`;
               el.style.width = wraps ? `${m.belowMax.toFixed(1)}px` : "";
+              el.style.maxWidth = m.placement === "in" ? `${Math.max(0, m.inWidth - 12).toFixed(1)}px` : "";
             }}
           >
             {m.hasMark && <SureMark state={m.barState} alone quiet />}
@@ -2040,11 +2121,11 @@ function Chart(props: ChartProps) {
   };
 
   const computeLaneMetrics = (bars: LaidBar<FactRow>[], lanes: number, row?: EmployerRow<FactRow>) => {
-    const laneHeights = Array.from({ length: lanes }, () => BAR_HEIGHT_PX + 8);
+    const laneHeights = Array.from({ length: lanes }, () => barHigh + 8);
     for (const bar of bars) {
       const m = barTextLayout(bar.item, bar, row);
       if (m.placement === "below") {
-        laneHeights[bar.lane] = Math.max(laneHeights[bar.lane]!, BAR_HEIGHT_PX + 8 + belowLinePx(rem) * m.belowLines);
+        laneHeights[bar.lane] = Math.max(laneHeights[bar.lane]!, barHigh + 8 + belowLinePx(rem) * m.belowLines);
       }
     }
     const laneTops: number[] = [];
@@ -2053,7 +2134,7 @@ function Chart(props: ChartProps) {
       laneTops.push(total);
       total += h;
     }
-    return { laneTops, totalHeight: Math.max(BAR_HEIGHT_PX + 8, total) };
+    return { laneTops, totalHeight: Math.max(barHigh + 8, total) };
   };
 
   const renderCameUpSvg = () => {
@@ -2188,6 +2269,9 @@ function Chart(props: ChartProps) {
         <>
           <EmployerList
             datedRows={datedRows}
+            holds={holds}
+            names={names}
+            openHeld={openHeld}
             learned={grouped.learned}
             win={fullWin}
             nowMs={nowMs}
@@ -2257,7 +2341,7 @@ function Chart(props: ChartProps) {
                     const subParts = [
                       rowYears(row),
                       noEmployer(row),
-                      row.projects.length > 0 ? plural(row.projects.length, "project", "projects") : "",
+                      rowSources(row),
                       row.differs ? DIFFER_WORDS : "",
                     ].filter(Boolean);
                     const hasVisibleBars = layout.bars.length > 0 || layout.offWindowOpen.length > 0;
@@ -2318,6 +2402,7 @@ function Chart(props: ChartProps) {
                                 </span>
                               </p>
                             ))}
+                            <Holds rowKey={row.key} rowLink={row.openLink} holds={holds.get(row.key)} names={names.get(row.key)} boxed mirror={mirror} openLink={isRowPageOpen ? activePageLink : null} onOpen={openHeld} />
                           </div>
                         </div>
                         {isRowPageOpen && <div className="tl-row-page">{renderOpenedPage(false, 4)}</div>}
@@ -2393,6 +2478,11 @@ function Chart(props: ChartProps) {
                   <i className="k-dm k-dm-past" /> Certificate that ran out
                 </span>
               )}
+              {legend.hasTaken && (
+                <span>
+                  <SureMark state="auto" alone quiet /> Taken in automatically
+                </span>
+              )}
               {legend.hasWaiting && (
                 <span>
                   <SureMark state="waiting" alone quiet /> {mirror ? "Not yet confirmed" : "Waiting for your yes"}
@@ -2435,7 +2525,7 @@ function Chart(props: ChartProps) {
       {view === "chart" && (
         <div className="tl-table">
           <table>
-            <caption>The same years and themes, as a table: moments in each period</caption>
+            <caption>{ribbons.length > 0 ? "The same years and themes, as a table: moments in each period" : "The same years, as a table"}</caption>
             <thead>
               <tr>
                 <th scope="col">{scale === "years" ? "Year" : scale === "months" ? "Month" : "Day"}</th>
@@ -2488,14 +2578,118 @@ function Chart(props: ChartProps) {
 }
 
 /** One line of a name under its bar: var(--text-xs) at 1.25, with the step the text size takes. */
+/** A bar is as high as its name needs: 24 px, and more with larger text. */
+const barHighPx = (rem: number) => Math.max(BAR_HEIGHT_PX, Math.ceil(rem * 1.5));
 const belowLinePx = (rem: number) => Math.ceil(rem * 1.25);
 
 function showExtraCheck(namePx: number, extraPx: number, fullPx: number): number {
   return extraPx > 0 ? fullPx : namePx;
 }
 
+interface HeldName {
+  id: string;
+  link: string;
+  name: string;
+  piece: Piece;
+  state: SureState;
+  what: "project" | "technology";
+}
+
+/** The names that stand in a job's row, each with the words and the mark it has everywhere else. */
+function namesHeld(row: EmployerRow<FactRow>, holds: RowHolds | undefined, workKinds: ReadonlyMap<string, string>, workPlaces: ReadonlyMap<string, WorkPlace>, on: keyof typeof NAMED = "chart"): HeldName[] {
+  if (!holds) return [];
+  const named = (link: string, what: HeldName["what"], piece: Piece): HeldName => ({ id: heldId(row.key, link), link, name: piece.name, piece, state: drawn(piece, "chart") ?? "waiting", what });
+  // Those with a mark after those without one: no name without a mark follows one, and seems to have it too.
+  const markedLast = (names: HeldName[]) => [...names].sort((a, b) => Number(Boolean(SURE[a.state].shape)) - Number(Boolean(SURE[b.state].shape)));
+  return [
+    ...markedLast(holds.projects.slice(0, NAMED[on].project).map((p) => named(p.link, "project", factToPiece(p, row)))),
+    ...markedLast(holds.techs.slice(0, NAMED[on].technology).map((t) => named(t.link, "technology", spanToPiece(t.name, t.span, workKinds, workPlaces)))),
+  ];
+}
+
+/** What a job holds, at rest: its first projects and its most used technologies, each a press away. The rest stands on the job's page. */
+const Holds = memo(function Holds({
+  rowKey,
+  rowLink,
+  holds,
+  names = [],
+  boxed = false,
+  mirror,
+  openLink,
+  onOpen,
+}: {
+  rowKey: string;
+  rowLink: string;
+  holds: RowHolds | undefined;
+  names: HeldName[] | undefined;
+  /** In the chart: each name has the explanation box. */
+  boxed?: boolean;
+  mirror: boolean;
+  /** What is open under this row. */
+  openLink: string | null;
+  onOpen: (req: PageRequest) => void;
+}) {
+  if (!holds || names.length === 0) return null;
+  const line = (what: HeldName["what"], label: string, total: number) => {
+    const all = names.filter((one) => one.what === what);
+    if (all.length === 0) return null;
+    const more = total - all.length;
+    return (
+      <p className={`tl-holds-${what}`}>
+        <span className="tl-holds-what">{label}</span>{" "}
+        {all.map((one, i) => {
+          const open = openLink === one.link;
+          const press = (opener: HTMLElement | null) =>
+            onOpen({ link: one.link, rowKey, triggerId: one.id, opener, title: one.name, ...(what === "technology" ? { from: rowLink } : {}) });
+          const inside = (
+            <>
+              {SURE[one.state].shape && <SureMark state={one.state} alone quiet />}
+              <span>{one.name}</span>
+            </>
+          );
+          return (
+            <Fragment key={one.link}>
+              <span className="tl-held-at">
+                {boxed ? (
+                  <Explained
+                    id={one.id}
+                    piece={one.piece}
+                    open={open}
+                    controls="tl-opened-page"
+                    canAnswer={!mirror}
+                    className="tl-held"
+                    onPress={() => press(document.querySelector<HTMLElement>(`[data-explain="${CSS.escape(one.id)}"]`))}
+                  >
+                    {inside}
+                  </Explained>
+                ) : (
+                  <button type="button" className="tl-held" data-explain={one.id} aria-expanded={open} aria-controls={open ? "tl-opened-page" : undefined} onClick={(e) => press(e.currentTarget)}>
+                    {inside}
+                    {SURE[one.state].shape && <span className="visually-hidden">, {SURE[one.state].spoken ?? SURE[one.state].word}</span>}
+                  </button>
+                )}
+                {i < all.length - 1 && ","}
+              </span>{" "}
+            </Fragment>
+          );
+        })}
+        {more > 0 && <span className="tl-held-at">and {more.toLocaleString("en")} more</span>}
+      </p>
+    );
+  };
+  return (
+    <div className="tl-holds">
+      {line("project", holds.projects.length === 1 ? "Project" : "Projects", holds.projects.length)}
+      {line("technology", "Used", holds.techs.length)}
+    </div>
+  );
+});
+
 interface EmployerListProps {
   datedRows: EmployerRow<FactRow>[];
+  holds: ReadonlyMap<string, RowHolds>;
+  names: ReadonlyMap<string, HeldName[]>;
+  openHeld: (req: PageRequest) => void;
   learned: FactRow[];
   win: Window;
   nowMs: number;
@@ -2503,12 +2697,15 @@ interface EmployerListProps {
   activePageLink: string | null;
   resolvedPageRowKey: string | null;
   renderOpenedPage: (headingLevel?: 3 | 4) => React.ReactNode;
-  onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
+  onOpenJobPage: (req: PageRequest) => void;
 }
 
 /** List view (used under 1100 px and when List is chosen on wide screens). Jobs first, full year window, no clamped bars. */
 function EmployerList({
   datedRows,
+  holds,
+  names,
+  openHeld,
   learned,
   win,
   nowMs,
@@ -2518,7 +2715,10 @@ function EmployerList({
   renderOpenedPage,
   onOpenJobPage,
 }: EmployerListProps) {
-  const spanMs = Math.max(1, win.end - win.start);
+  // The line ends today, as the word over it says, unless something on file is later.
+  const later = datedRows.some((row) => row.datedItems.some((item) => item.end !== "ongoing" && (parseEnd(item.validTo ?? item.validFrom) ?? 0) > nowMs));
+  const toToday = nowMs > win.start && nowMs <= win.end && !later;
+  const spanMs = Math.max(1, (toToday ? nowMs : win.end) - win.start);
   const pct = (ms: number) => Math.min(100, Math.max(0, ((ms - win.start) / spanMs) * 100));
   const visibleLearned = learned.filter((item) => {
     const w = parseWhen(item.validFrom);
@@ -2534,13 +2734,19 @@ function EmployerList({
           </h2>
           <div className="tl-list-scale" aria-hidden="true">
             <span>{win.periods[0]?.label}</span>
-            <span>{nowMs <= win.end ? "today" : win.periods.at(-1)?.label}</span>
+            <span>{toToday ? "today" : win.periods.at(-1)?.label}</span>
           </div>
           <ol className="tl-em-list" aria-label="Where you worked: still going first, then the newest start">
             {datedRows.map((row) => {
               const isRowPageOpen = resolvedPageRowKey === row.key && activePageLink !== null;
               const isEmpOpen = activePageLink === row.openLink;
               const empId = `emp:${row.key}`;
+              const years = rowYears(row);
+              // What is the row itself is named and dated in its head already.
+              const itself = row.datedItems.filter((item) => item.link === row.openLink);
+              const under = row.datedItems.filter((item) => item.link !== row.openLink);
+              const alone = itself.map((item) => drawn(factToPiece(item, row), "page") ?? "waiting").find((state) => SURE[state].shape);
+              const { lane, lanes } = stripLanes(row.datedItems, nowMs);
               return (
                 <li key={row.key} className="tl-em" data-row-key={row.key} data-employer={row.openLink} data-works={row.allLinks.join(" ")}>
                   <div className="tl-emh">
@@ -2559,7 +2765,13 @@ function EmployerList({
                       </button>
                     </h3>
                     <span className="soft">
-                      {[rowYears(row), noEmployer(row)].filter(Boolean).join(" · ")}
+                      {[years, noEmployer(row), rowSources(row)].filter(Boolean).join(" · ")}
+                      {alone && (
+                        <>
+                          {" · "}
+                          <SureMark state={alone} alone quiet /> {SURE[alone].word}
+                        </>
+                      )}
                       {row.differs && (
                         <>
                           {" · "}
@@ -2568,7 +2780,7 @@ function EmployerList({
                       )}
                     </span>
                   </div>
-                  <div className="tl-strip" aria-hidden="true">
+                  <div className="tl-strip" aria-hidden="true" ref={(el) => el?.style.setProperty("--lanes", String(lanes))}>
                     {row.datedItems.map((item) => {
                       const s = parseWhen(item.validFrom);
                       if (!s) return null;
@@ -2579,19 +2791,26 @@ function EmployerList({
                       return (
                         <i
                           key={item.link}
-                          className={isOpenEnd ? "is-open-end" : "is-bar"}
-                          ref={(el) => setPct(el, pct(s.t), isOpenEnd ? undefined : pct(e) - pct(s.t))}
+                          className={isOpenEnd ? "is-open-end" : item.end === "ongoing" ? "is-bar is-going" : "is-bar"}
+                          ref={(el) => {
+                            setPct(el, pct(s.t), isOpenEnd ? undefined : pct(e) - pct(s.t));
+                            el?.style.setProperty("--lane", String(lane.get(item.link) ?? 0));
+                          }}
                         />
                       );
                     })}
                   </div>
+                  {under.length > 0 && (
                   <ul className="tl-em-roles">
-                    {row.datedItems.map((item) => {
+                    {under.map((item) => {
                       const id = `work:${item.link}`;
                       const piece = factToPiece(item, row);
                       const words = explainWords(piece, { on: "page", canAnswer: !mirror });
                       const st = drawn(piece, "page") ?? "waiting";
                       const isOpen = activePageLink === item.link;
+                      // The head has the employer, and for a lone role its years as well.
+                      const time = timeSaid(piece);
+                      const when = employersNamed(item, null).length > 1 ? words.when : row.datedItems.length === 1 && time === years ? "" : time;
                       return (
                         <li key={item.link}>
                           <button
@@ -2605,20 +2824,24 @@ function EmployerList({
                             }
                           >
                             <b>{item.name}</b>
-                            <small>
-                              {words.when}
-                              {SURE[st].shape ? (
-                                <>
-                                  {" · "}
-                                  <SureMark state={st} alone quiet /> {SURE[st].word}
-                                </>
-                              ) : null}
-                            </small>
+                            {(when || SURE[st].shape) && (
+                              <small>
+                                {when}
+                                {SURE[st].shape ? (
+                                  <>
+                                    {when && " · "}
+                                    <SureMark state={st} alone quiet /> {SURE[st].word}
+                                  </>
+                                ) : null}
+                              </small>
+                            )}
                           </button>
                         </li>
                       );
                     })}
                   </ul>
+                  )}
+                  <Holds rowKey={row.key} rowLink={row.openLink} holds={holds.get(row.key)} names={names.get(row.key)} mirror={mirror} openLink={isRowPageOpen ? activePageLink : null} onOpen={openHeld} />
                   {isRowPageOpen && <div className="tl-em-page">{renderOpenedPage(4)}</div>}
                 </li>
               );

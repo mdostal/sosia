@@ -59,6 +59,8 @@ export interface Piece {
   projects?: number;
   clients?: number;
   lines?: Part[];
+  /** What a press opens, where it is not the piece itself. */
+  opens?: string;
   /** skill: every use of it. */
   uses?: Part[];
 }
@@ -384,6 +386,7 @@ const joined = (parts: SurePart[]) => upper(parts.map((part, i) => `${part.text}
 function pressWords(p: Piece): string {
   const one = p.kind === "skill" && p.uses?.length === 1 ? p.uses[0]! : p;
   if (p.state === "held") return "why it is held";
+  if (p.opens) return `open ${p.opens}`;
   if (one.differ) return "see what each one says";
   if (p.kind === "skill") return "where you used it";
   if (p.kind === "job") return "what you did there";
