@@ -451,3 +451,22 @@ it("a yes to the whole fact while the paper is held covers what it showed then, 
   holdPaper(home, secret.id);
   expect(row(own)).toMatchObject({ valid_from: null, summary: null });
 });
+
+it("what the owner said yes to stays when a paper that has nothing to do with it is forgotten", () => {
+  const { secret, free, own, other } = pairOf("project", "Long Shelf", ALL), unrelated = paper("z.txt", "Ember craft, on the list");
+  plant(unrelated.link, "skill", "Ember Craft");
+  answerSameName(home, own, other, true, later);
+  const second = paper("second.txt", "Oak Shelf, as the second has it"), third = plant(second.link, "project", "Oak Shelf");
+  joinFacts(home, own, third, { now: new Date(LATER) });
+  forget(home, free.doc);
+  sayYesToFact(home, own, later);
+  const full = row(own);
+  expect(full).toMatchObject({ valid_from: "2019-04", summary: `${WORD} summary` });
+  for (const step of [() => holdPaper(home, secret.id), () => forget(home, unrelated.doc), () => releasePaper(home, secret.id), () => holdPaper(home, secret.id)]) {
+    step();
+    expect(row(own)).toEqual(full);
+  }
+  // With the paper that gave them they do go.
+  forget(home, secret.doc);
+  expect(row(own)).toMatchObject({ valid_from: null, summary: null });
+});

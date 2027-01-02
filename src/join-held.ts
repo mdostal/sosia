@@ -154,14 +154,14 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     const steps = stepsInto(cell), been = new Set([...seen, at]), own = steps.some((step) => step.entry) ? saidOf(cell, value) : valuesAt(cell).some((one) => same(one, value));
     return (own && !isAway(cell, fact)) || others(steps, value, been);
   };
-  /** Where a filled value first stood: the other fact, or the one that one had it from. */
-  const sourcesOf = (cell: Cell, seen: ReadonlySet<string> = new Set()): Array<{ cell: Cell; fact: number }> => {
+  /** Where a filled value first stood: the other fact, or the one that one had it from. `goes`: that one, or one it came through, is being forgotten. */
+  const sourcesOf = (cell: Cell, seen: ReadonlySet<string> = new Set()): Array<{ cell: Cell; fact: number; goes: boolean }> => {
     const at = JSON.stringify(cell);
     if (seen.has(at)) return [];
     return stepsInto(cell).flatMap(({ join, entry, from }) => {
       if (!entry || !from) return [];
-      const before = sourcesOf(from, new Set([...seen, at]));
-      return before.length ? before : [{ cell: from, fact: join.drop }];
+      const before = sourcesOf(from, new Set([...seen, at])), goes = going !== undefined && (going.nodes.has(join.drop) || (from.version && going.versions.has(from.id)));
+      return before.length ? before.map((one) => ({ ...one, goes: one.goes || goes })) : [{ cell: from, fact: join.drop, goes }];
     });
   };
 
@@ -169,7 +169,10 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
   const wanted = (cell: Cell, current: unknown): unknown => {
     const sources = sourcesOf(cell), prints = stepsInto(cell).flatMap(({ entry }) => (entry?.t === "fill" ? entry.k.flatMap(([print, , value]) => (print === keyPrint(cell.key.slice(1)) && value ? [value] : [])) : []));
     if (!isEmpty(cell.key, current)) {
-      const filled = sources.some((one) => valuesAt(one.cell).some((value) => same(value, current))) || prints.includes(valuePrint(current));
+      const gave = sources.filter((one) => valuesAt(one.cell).some((value) => same(value, current)));
+      const filled = gave.length > 0 || prints.includes(valuePrint(current));
+      // Forgetting takes out what it takes away, and no more: one that gave it stays, or none that goes did. What is held is settled at the end of the write.
+      if (going && (gave.length ? gave.some((one) => !one.goes) : !sources.some((one) => one.goes))) return undefined;
       if (!filled || saidOf(cell, current) || others(stepsInto(cell), current, new Set())) return undefined;
     }
     for (const one of sources) {
