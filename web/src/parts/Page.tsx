@@ -36,6 +36,7 @@ import {
 import { formatDates } from "./dates.ts";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
+import { missing } from "./missing.ts";
 import { Question as QuestionBlock } from "./Question.tsx";
 import { SURE, type SureState, tieWords } from "./states.ts";
 
@@ -1322,11 +1323,11 @@ export function Page({
         </>
       ) : certificate.paperHeld ? (
         <>
-          <SureMark state="held" alone quiet /> <span>The certificate itself is on file, held, not shown.</span>
+          <SureMark state="held" alone quiet /> <span>{missing("not_shown", "paper")}.</span>
         </>
       ) : (
         <>
-          {certificate.ownWord ? "Only your own word. " : ""}The certificate itself is not on file.
+          {missing("none", certificate.ownWord ? "paperOwnWord" : "paper")}.
           {effectiveCanAnswer && (
             <>
               {" "}

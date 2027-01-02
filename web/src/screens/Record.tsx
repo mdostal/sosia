@@ -8,7 +8,7 @@ import { getOpened, type Opened } from "../api/opened.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
-import { either, missing } from "../parts/missing.ts";
+import { either, missing, paperSeen } from "../parts/missing.ts";
 import { Page, type PageLoadState } from "../parts/Page.tsx";
 import { notShown } from "../parts/RecordingHold.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -953,7 +953,7 @@ function VersionWords({ fact, onAsk }: { fact: FactRow; onAsk: (el: HTMLElement)
       </button>
     );
   }
-  return <>{fact.version ? `Version ${fact.version}` : "Not on file"}</>;
+  return <>{fact.version ? `Version ${fact.version}` : missing("none", "cell")}</>;
 }
 
 function GroupChevron() {
@@ -982,8 +982,9 @@ function GroupName({ group }: { group: GiverGroup }) {
 
 /** A soft note under a certificate whose paper is not on file. A held paper is on file, so it gets none. */
 function NoPaperNote({ fact }: { fact: FactRow }) {
-  if (fact.paper || fact.paperHeld) return null;
-  return <span className="rec-no-paper-note">The certificate itself is not on file</span>;
+  const seen = paperSeen(fact);
+  if (seen !== "none") return null;
+  return <span className="rec-no-paper-note">{missing(seen, "paper")}</span>;
 }
 
 function CareerTab({
@@ -1288,7 +1289,7 @@ function CareerTab({
             <NoPaperNote fact={fact} />
           </th>
           <td data-label="Version"><VersionWords fact={fact} onAsk={(el) => openRow(fact, el)} /></td>
-          <td data-label="Given by">{giverOf(fact) ?? "Not on file"}</td>
+          <td data-label="Given by">{giverOf(fact) ?? missing("none", "cell")}</td>
           <td data-label="Date">{span(fact)}</td>
           <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
           <td data-label="Your yes"><YourYesCell fact={fact} /></td>
@@ -1383,7 +1384,7 @@ function CareerTab({
               </div>
               <div>
                 <dt>Given by</dt>
-                <dd>{giverOf(fact) ?? "Not on file"}</dd>
+                <dd>{giverOf(fact) ?? missing("none", "cell")}</dd>
               </div>
               <div>
                 <dt>Date</dt>
@@ -1446,7 +1447,7 @@ function CareerTab({
         : tab === "projects"
           ? [formatForWhom(fact), yearsOf(fact)].join(" · ")
           : tab === "certificates"
-            ? [giverOf(fact) ?? "Given by: not on file", fact.versions ? `Version ${versionsSaid(fact.versions)}: which one?` : fact.version ? `Version ${fact.version}` : null].filter(Boolean).join(" · ")
+            ? [giverOf(fact) ?? missing("none", "giver"), fact.versions ? `Version ${versionsSaid(fact.versions)}: which one?` : fact.version ? `Version ${fact.version}` : null].filter(Boolean).join(" · ")
             : formatTechYears(fact);
     return (
       <li key={fact.link} className="rec-list-item">

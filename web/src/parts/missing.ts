@@ -19,6 +19,9 @@ const SENTENCES = {
   source: ["no source on file", "a source is not shown", "a source waits for your yes"],
   ownWord: ["only your own word", "a source is not shown", "a source waits for your yes"],
   jobEmpty: ["No source names a project here, or what you worked with. That does not mean there was none.", "What was done there is not shown.", "What was done there waits for your yes."],
+  giver: ["Given by: not on file", "Given by: not shown", "Given by: waits for your yes"],
+  paper: ["The certificate itself is not on file", "The certificate itself is on file, held, not shown", "The certificate itself waits for your yes"],
+  paperOwnWord: ["Only your own word. The certificate itself is not on file", "The certificate itself is on file, held, not shown", "The certificate itself waits for your yes"],
   nothingElse: ["Nothing else on file. That does not mean there was none.", "What is tied to it is not shown.", "What is tied to it waits for your yes."],
 } as const;
 
@@ -28,6 +31,11 @@ const SAID = { none: 0, not_shown: 1, waiting: 2 } as const;
 export function missing(seen: Seen | undefined, what: keyof typeof SENTENCES): string | null {
   if (seen === undefined || seen === "there") return null;
   return SENTENCES[what][SAID[seen]];
+}
+
+/** The certificate itself (rt-104): its free paper is there, a held one is not shown, else none is on file. */
+export function paperSeen(certificate: { paper?: unknown; paperHeld?: boolean }): Seen {
+  return certificate.paper ? "there" : certificate.paperHeld ? "not_shown" : "none";
 }
 
 /** Of several things said with one sentence: there if any is, else waiting, else not shown if any is held. */
