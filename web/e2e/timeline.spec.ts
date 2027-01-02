@@ -299,7 +299,7 @@ test("opened job under row: full (14 projects, 11 sources, held count, waiting, 
   await expect(margin.getByText("larkspur-note-11.txt")).toBeVisible();
 
   // Held source is counted only — never leaks held title or passage.
-  await expect(openedPage).toContainText(/1 held source/i);
+  await expect(openedPage).toContainText("2 held pieces, not shown.");
   await expect(openedPage).not.toContainText("SECRET_DRAWN_HELD_77");
   await expect(openedPage).not.toContainText("larkspur-private-draft.txt");
 
@@ -530,10 +530,38 @@ test("opening a row below a tall opened Page does not jump (normal motion, reduc
   await runCheck("keyboard");
 });
 
-test.fixme("whole timeline page stays silent about held fact names once fix-held-names-in-themes strips them from /api/facts and /api/themes (blocker 1)", async ({ page, serve }) => {
+test("what is held shows nowhere: no name, year, lane, count or reason, in the chart, the list, the table and the trays", async ({ page, serve }) => {
+  const served = await serve("drawn-timeline");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await openTimelineAny(page, served);
+    const main = page.locator("main");
+    await expect(page.locator(".tl-say")).toContainText("4 employers with dates since 2009");
+    await expect(page.locator(".tl-say")).toContainText("1 job has no date");
+    for (const tray of await page.locator("section.off button[aria-expanded='false']").all()) await tray.click();
+    await expect(main).not.toContainText("SECRET_DRAWN_HELD_77");
+    await expect(main).not.toContainText(/\bheld\b/i);
+    // The years begin with what is shown, not with what is held.
+    await expect(main).not.toContainText(/\b(199\d|200[01])\b/);
+    expect(await main.evaluate((el) => el.outerHTML)).not.toContain("SECRET_DRAWN_HELD_77");
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openTimeline(page, await serve("drawn-timeline"));
-  await expect(page.locator("main")).not.toContainText("SECRET_DRAWN_HELD_77");
+  const larkspur = page.locator("li.tl-row-group", { hasText: "Larkspur Maps" });
+  await expect(larkspur.locator(".tl-it")).toHaveCount(3);
+});
+
+test("a fact whose source is only gone is shown and waits, and is never called a held piece", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("drawn-edges"));
+  const row = chart.locator("li.tl-row-group", { hasText: "Buoy keeper" });
+  await expect(row.locator(".tl-it .mk-ask")).toBeVisible();
+  await expect(row.locator(".tl-it")).toHaveAttribute("aria-label", /waits for your yes/);
+  await page.getByRole("button", { name: /1 job has no date/ }).click();
+  await expect(page.locator("#tray-work")).toContainText("Lock hand");
+  await row.locator("button.tl-emp").click();
+  await expect(page.locator("#tl-opened-page .pg-title")).toHaveText("Buoy keeper");
+  await expect(page.locator("#tl-opened-page .pg-sure")).toContainText(/waits for your yes/i);
+  await expect(page.locator("main")).not.toContainText(/held piece/i);
 });
 
 test("few (one employer), empty (nothing on file), mirror (copy of GigRadar), and error + Try again states", async ({ page, serve }) => {

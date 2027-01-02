@@ -12,7 +12,7 @@ import { forget, whatGoes } from "../forget.ts";
 import { addCareerEvidence, listCareerFacets, saveCareerFacet } from "../graph/index.ts";
 import { TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { answerPrompt, readAnswers } from "../interview/read.ts";
-import { answerQuestion, catchUp, keepGoing, startInterview, takeBackAnswer, turnLink } from "../interview/session.ts";
+import { catchUp, keepGoing, startInterview, takeBackAnswer, turnLink } from "../interview/session.ts";
 import { readDocument } from "../material/suggest.ts";
 import type { ModelClient } from "../model/client.ts";
 import { fakeModel } from "../model/fake.ts";
@@ -20,7 +20,7 @@ import { accept, addDocument, holdRecording, nameSpeaker, refuse, releaseRecordi
 import { readRecording } from "../owner.ts";
 import { find, open } from "../twin.ts";
 import { twinFormat, upgradeTwin } from "../upgrade.ts";
-import { all, NOW, read, view, waiting, weaver, writings } from "./interview-fixture.ts";
+import { all, answerShown, NOW, read, view, waiting, weaver, writings } from "./interview-fixture.ts";
 
 // A whole interview is many small writes, each kept on disk before the next question.
 vi.setConfig({ testTimeout: 30_000 });
@@ -33,7 +33,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const at = { now: NOW };
 const start = (home: string) => startInterview(home, { depth: "mid_career", now: NOW });
-const say = (home: string, text: string) => answerQuestion(home, { text }, at);
+const say = (home: string, text: string) => answerShown(home, { text }, at);
 const json = (...suggestions: unknown[]) => JSON.stringify({ suggestions });
 const fact = (name: string, passage: string) => ({ do: "fact", kind: "skill", name, passage });
 const ANSWER = "I warped it with linen, and it saved 3 hours\na week because the shed opens wider.";

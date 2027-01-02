@@ -10,13 +10,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import { answerCard, careerCards, groupLines, type CareerCard, type LineAnswer, type LineResult } from "../career-cards.ts";
 import { openTwin, twinDbPath } from "../home.ts";
-import { answerQuestion, catchUp, questionsView, startInterview } from "../interview/session.ts";
+import { catchUp, questionsView, startInterview } from "../interview/session.ts";
 import { readDocument } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
 import { listWaiting } from "../owner.ts";
 import { addDocument, holdRecording, KeptChangeSchema, releaseRecording, suggest, write } from "../record.ts";
 import { nextTalk, readBack, waitingGroups } from "../review.ts";
 import { makeLoad } from "./career-load.ts";
+import { answerShown } from "./interview-fixture.ts";
 
 const NOW = "2026-07-02T10:00:00.000Z", MANY = 30_000, FEW = 2_500;
 let root: string, few: string, many: string, copies = 0;
@@ -35,7 +36,8 @@ function read<T>(home: string, work: (db: DatabaseSync) => T): T {
   const db = openTwin(home);
   try { return work(db); } finally { db.close(); }
 }
-const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+/** Without the ids of choices, which dates got others later (date-choice.ts): all else has to be as it was. */
+const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value).replace(/"choice":"(?:y\.[0-9a-f]{12}|s\d+|node:\d+)"/g, '"choice":""')).digest("hex").slice(0, 16);
 /**
  * What the record holds, without the random name of a row a yes made for itself. Also without what came after the digests
  * were taken: who accepted a suggestion (format 9), and the demo's note of where its four edges are from (rt-51).
@@ -96,10 +98,10 @@ describe("the same answers as before", () => {
       [
         24,
         1033,
-        "d169291074770650",
+        "8a3b16ff90ddac32",
       ]
     `);
-    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"219945c323743cd7"`);
+    expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"c3d2f332727a2288"`);
   }, 60_000);
 
   it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
@@ -161,7 +163,7 @@ describe("the same answers as before", () => {
         "3bb22bf113f8f2c5",
       ]
     `);
-    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"edcfc7f8169e5c40"`);
+    expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"1682d8b2d6cfa39a"`);
   }, 120_000);
 
   it("gives a line in one call what it gets in a call of its own", () => {
@@ -354,7 +356,7 @@ describe("the work is done once", () => {
   it("makes one batch for the answers of an interview that was held", () => {
     const home = copyOf(few), recording = startInterview(home, { now: NOW });
     holdRecording(home, recording);
-    for (const text of ["I made the first one of clay.", "The second one was made of glass.", "The third one is of wool."]) answerQuestion(home, { text, about: { kind: "project", name: text.split(" ").at(-1)! }, moveOn: true }, { now: NOW });
+    for (const text of ["I made the first one of clay.", "The second one was made of glass.", "The third one is of wool."]) answerShown(home, { text, about: { kind: "project", name: text.split(" ").at(-1)! }, moveOn: true }, { now: NOW });
     releaseRecording(home, recording);
     const waits = () => read(home, (db) => Number(db.prepare("SELECT count(*) AS n FROM suggestions WHERE from_source LIKE ?").get(`sosia:recording/${recording}#%`)!.n));
     expect(waits()).toBe(0);
@@ -397,6 +399,6 @@ describe(`the time it takes, at ${MANY.toLocaleString("en")} waiting`, () => {
   it("the next question of an interview", () => {
     const home = copyOf(many);
     startInterview(home, { now: NOW });
-    expect(cpu(() => { answerQuestion(home, { text: "Two of us made it in one winter." }, { now: NOW }); read(home, (db) => questionsView(db, { now: NOW })); })).toBeLessThan(2000);
+    expect(cpu(() => { answerShown(home, { text: "Two of us made it in one winter." }, { now: NOW }); read(home, (db) => questionsView(db, { now: NOW })); })).toBeLessThan(2000);
   }, 60_000);
 });

@@ -31,18 +31,12 @@ export interface TimelineSpanInput {
 }
 
 /**
- * Facts that must never appear on the drawn timeline (rows, list, table, counts, or axis span):
- * withdrawn, denied by the owner, or held-only.
+ * Facts that never appear on the drawn timeline (rows, list, table, counts, or axis span): withdrawn, or denied by
+ * the owner. What is hidden because it is held does not come here at all: `factHidden` (src/state.ts) says it for every
+ * read. A fact that does come and is called held has a source that is only gone, or a speaker not named: it waits.
  */
-export function isExcludedFact(
-  item: Pick<TimelineSpanInput, "withdrawn" | "answer" | "confirmation" | "confirmed" | "evidence" | "held" | "state">,
-): boolean {
-  if (item.withdrawn) return true;
-  if (item.answer === "denied by the owner" || item.answer === "withdrawn") return true;
-  if (item.confirmation === "denied") return true;
-  if (item.state === "held") return true;
-  if (!item.confirmed && (item.evidence ?? 0) === 0 && (item.held ?? 0) > 0) return true;
-  return false;
+export function isExcludedFact(item: Pick<TimelineSpanInput, "withdrawn" | "answer" | "confirmation" | "state">): boolean {
+  return Boolean(item.withdrawn) || item.answer === "denied by the owner" || item.answer === "withdrawn" || item.confirmation === "denied" || item.state === "denied";
 }
 
 export interface ParsedWhen {

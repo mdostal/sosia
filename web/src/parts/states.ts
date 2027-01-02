@@ -147,7 +147,7 @@ export const STATES: Record<StateKind, StateWords> = {
   held: {
     title: "Held",
     tone: "held",
-    says: () => "This recording is held. It stays out of every answer.",
+    says: () => "This recording is held. Its words stay out of every answer.",
     todo: "Look at it and say whether it may be used.",
     action: "Show it to me",
   },
@@ -195,6 +195,9 @@ export const sureSpoken = (state: SureState): string => SURE[state].spoken ?? SU
 
 /** What a waiting piece says in a sentence. Where nobody can answer (a version without answers, a copy), no word promises that it waits for one. */
 export const waitsWords = (canAnswer: boolean): string => (canAnswer ? "waits for your yes" : "not yet, you have not said yes");
+/** On a job's page the mark at a line is about the tie to the job, not about the thing itself. */
+const TIE_SAYS = { projects: "that it belongs to this job", technologies: "that you used it here", clients: "that they were a client here" } as const;
+export const tieWords = (canAnswer: boolean, kind: keyof typeof TIE_SAYS = "projects"): string => `${TIE_SAYS[kind]}${canAnswer ? " " : ": "}${waitsWords(canAnswer)}`;
 /** The same for a number of them, after the number. */
 export const waitCount = (n: number, canAnswer: boolean): string => (!canAnswer ? "without your yes so far" : n === 1 ? "waits for you" : "wait for you");
 

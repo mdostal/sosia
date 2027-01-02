@@ -118,19 +118,20 @@ describe("employerRows", () => {
     expect(result.undated).toEqual([]);
   });
 
-  it("excludes owner-denied and held-state facts from rows, learned, undated, and employerCount (blocker 1)", () => {
+  it("leaves out what the owner denied, and shows what is called held: what is hidden never comes here", () => {
     const items: TimelineSpanInput[] = [
       span(1, "Lead developer", { employers: ["Gullwing Ferries"], validFrom: "2014-01", validTo: "2017-06", end: "known", confirmed: true, evidence: 1 }),
       span(2, "Denied role", { employers: ["Denied Co"], validFrom: "2007-01", validTo: "2008-06", end: "known", answer: "denied by the owner", evidence: 1 }),
-      span(3, "Held role", { employers: ["Held Co"], validFrom: "2004-01", validTo: "2006-06", end: "known", confirmed: false, evidence: 0, held: 1 }),
-      span(4, "Held cert", { kind: "certification", validFrom: "2005", validTo: null, confirmed: false, evidence: 0, held: 1 }),
+      span(5, "Said no to", { employers: ["Denied Co"], validFrom: "2007-01", validTo: "2008-06", end: "known", state: "denied", evidence: 1 }),
+      span(3, "Gone role", { employers: ["Gone Co"], validFrom: "2004-01", validTo: "2006-06", end: "known", confirmed: false, state: "held", evidence: 0, held: 1 }),
+      span(4, "Gone cert", { kind: "certification", validFrom: "2005", validTo: null, confirmed: false, state: "held", evidence: 0, held: 1 }),
     ];
 
     const result = employerRows(items);
-    expect(result.rows.map((r) => r.name)).toEqual(["Gullwing Ferries"]);
-    expect(result.learned).toHaveLength(0);
+    expect(result.rows.map((r) => r.name)).toEqual(["Gullwing Ferries", "Gone Co"]);
+    expect(result.learned.map((x) => x.name)).toEqual(["Gone cert"]);
     expect(result.undated).toHaveLength(0);
-    expect(result.employerCount).toBe(1);
+    expect(result.employerCount).toBe(2);
   });
 
   it("keeps two distinct employers with the same name as two rows and never counts solo roles or undated rows as employers (blocker 4)", () => {

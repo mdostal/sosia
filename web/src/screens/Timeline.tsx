@@ -13,6 +13,7 @@ import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts
 import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
 import { Explain, Explained, YearsLines, focusQuietly } from "../parts/Explain.tsx";
 import { SureMark } from "../parts/Marks.tsx";
+import { mapSureState } from "../parts/head-words.ts";
 import { Page } from "../parts/Page.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
@@ -105,11 +106,14 @@ function factIdFromLink(link: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** Distinct sources, the number its page and the Record give. */
+const sourcesOf = (fact: FactRow): number => fact.sources ?? fact.evidence;
+
 function factSureState(fact: FactRow | null | undefined): SureState {
   if (!fact) return "waiting";
-  if (fact.confirmation === "denied" || fact.answer === "denied by the owner") return "youno";
-  if (fact.confirmed || fact.confirmation === "owner_confirmed") return "yes";
-  return "waiting";
+  // The same mark as the head of its page. A server before `state` tells only whether the owner said yes.
+  if (fact.state) return mapSureState(fact.state, Boolean(fact.takenIn), undefined, sourcesOf(fact));
+  return fact.confirmed || fact.confirmation === "owner_confirmed" ? "yes" : "waiting";
 }
 
 function rowToPiece(row: EmployerRow<FactRow>): Piece {
@@ -125,11 +129,11 @@ function rowToPiece(row: EmployerRow<FactRow>): Piece {
     roles: row.roles.length,
     projects: row.projects.length,
     state: row.differs ? "conflict" : factSureState(basis),
-    sources: Math.max(row.employerFact?.evidence ?? 0, ...row.roles.map((r) => r.evidence), ...row.projects.map((p) => p.evidence), 0),
+    sources: basis ? sourcesOf(basis) : 0,
     held: Math.max(row.employerFact?.held ?? 0, ...row.roles.map((r) => r.held), 0),
     lines: row.roles.map((r) => ({
       state: factSureState(r),
-      sources: r.evidence,
+      sources: sourcesOf(r),
       held: r.held,
     })),
   };
@@ -141,7 +145,7 @@ function isPastCertification(fact: FactRow, nowMs: number): boolean {
   return end !== null && end <= nowMs;
 }
 
-function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now()): Piece {
+function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
   // The bar of an employer is the employer, not a role at itself.
   if (fact.kind === "employer" && row) return rowToPiece(row);
   const endDisputed = row?.disputedEnds.has(fact.link) ?? false;
@@ -155,9 +159,9 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now
       name: fact.name,
       who: fact.certificate?.issuer ?? fact.employers[0] ?? null,
       at: fact.validFrom,
-      past: isPastCertification(fact, nowMs) ? fact.validTo : null,
+      past: fact.validTo,
       state,
-      sources: fact.evidence,
+      sources: sourcesOf(fact),
       held: fact.held,
     };
   }
@@ -170,13 +174,13 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now
       to: fact.validTo,
       at: fact.validFrom,
       state,
-      sources: fact.evidence,
+      sources: sourcesOf(fact),
       held: fact.held,
     };
   }
   const to = fact.end === "ongoing" ? "going" : fact.validTo ?? null;
   if (fact.kind === "project") {
-    return { kind: "project", name: fact.name, job: at, from: fact.validFrom, to, endDisputed, state, sources: fact.evidence, held: fact.held };
+    return { kind: "project", name: fact.name, job: at, from: fact.validFrom, to, endDisputed, state, sources: sourcesOf(fact), held: fact.held };
   }
   // Without an employer a role is never "at <role>", and "freelance" only where it really is.
   const free = row ? row.free : fact.employers.length === 0 && isFreelanceName(fact.name);
@@ -189,7 +193,7 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now
     to,
     endDisputed,
     state,
-    sources: fact.evidence,
+    sources: sourcesOf(fact),
     held: fact.held,
   };
 }
@@ -343,6 +347,20 @@ function elementFor(want: WantFocus, state: OpenedPageState["state"] | undefined
   );
 }
 
+/**
+ * What the focus went to has to be seen, and the rows stay where they are: nothing moves while it is in view, and else
+ * only as far as it must. The pressed row stands just above the title, so it stays in view with it. The page's own
+ * scrolling (`Page.tsx`, used by the Record) would put the title at the top and the row out of sight.
+ */
+function bringIntoView(el: HTMLElement): void {
+  const { top, bottom, height } = el.getBoundingClientRect();
+  if (height === 0) return;
+  const axis = document.querySelector(".tl-axis") ? 46 : 8;
+  // A phone's bottom bar covers what stands under nine tenths; then there is room for the first lines as well.
+  const by = top < axis ? top - axis : bottom > window.innerHeight * 0.9 ? Math.min(bottom - window.innerHeight * 0.7, top - axis) : 0;
+  if (by) window.scrollBy({ top: by, behavior: "instant" as ScrollBehavior });
+}
+
 /** What was pressed, so that closing goes back to it. Which row holds the page is never kept: the address says. */
 interface PageAnchor {
   link: string;
@@ -387,6 +405,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     const target = elementFor(want, pageState?.state);
     if (!target) return;
     if (document.activeElement !== target) focusQuietly(target);
+    bringIntoView(target);
     // While the page is still opening its title is only the first stop.
     if (want.kind === "button" || pageState?.state !== "opening") wantFocus.current = null;
   });
@@ -465,10 +484,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       };
       const [rawThemes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID_KINDS.map(all)]);
       if (!mounted.current || loadSeq.current !== seq) return;
-      const themes = rawThemes.filter((t) => {
-        const extra = t as Theme & { answer?: string; state?: string };
-        return extra.answer !== "denied by the owner" && extra.answer !== "withdrawn" && extra.state !== "held";
-      });
+      const themes = rawThemes.filter((t) => t.answer !== "denied by the owner" && t.answer !== "withdrawn");
       const facts = did.flat().filter((f) => !isExcludedFact(f)).map(withEmployerRefs);
       const isTied = tiedCheck(spansRes);
       setSpansLoaded(spansRes);
@@ -1309,7 +1325,7 @@ function Chart(props: ChartProps) {
       geom: { aPx: number; bPx: number; isPoint: boolean; isOpenEnd: boolean; isOngoing: boolean; isYearOnlySpan: boolean },
       row?: EmployerRow<FactRow>,
     ) => {
-      const piece = factToPiece(item, row, nowMs);
+      const piece = factToPiece(item, row);
       const barState = drawn(piece, "chart") ?? "waiting";
       const hasMark = Boolean(SURE[barState].shape);
       const visualWidth = geom.bPx - geom.aPx;
@@ -1462,11 +1478,11 @@ function Chart(props: ChartProps) {
     for (const row of datedRows) {
       map.set(`emp:${row.key}`, { piece: rowToPiece(row) });
       for (const item of row.datedItems) {
-        map.set(`work:${item.link}`, { piece: factToPiece(item, row, nowMs) });
+        map.set(`work:${item.link}`, { piece: factToPiece(item, row) });
       }
     }
     for (const item of grouped.learned) {
-      map.set(`work:${item.link}`, { piece: factToPiece(item, undefined, nowMs) });
+      map.set(`work:${item.link}`, { piece: factToPiece(item) });
     }
     ribbons.forEach((t, rowIdx) => {
       const total = t.moments.length;
@@ -1480,7 +1496,7 @@ function Chart(props: ChartProps) {
       });
     });
     return map;
-  }, [datedRows, grouped.learned, ribbons, dots, nowMs]);
+  }, [datedRows, grouped.learned, ribbons, dots]);
 
   const pieceById = useCallback((id: string) => chartPieces.get(id)?.piece ?? yuPiecesRef.current.get(id)?.piece ?? null, [chartPieces]);
 
@@ -1752,7 +1768,7 @@ function Chart(props: ChartProps) {
     const hasSchool = allLearnedBars.some((b) => b.item.kind === "education");
     const hasActiveCert = allLearnedBars.some((b) => b.item.kind === "certification" && !isPastCertification(b.item, nowMs));
     const hasPastCert = allLearnedBars.some((b) => b.item.kind === "certification" && isPastCertification(b.item, nowMs));
-    const hasWaiting = allBars.some((b) => (drawn(factToPiece(b.item, undefined, nowMs), "chart") ?? "waiting") === "waiting");
+    const hasWaiting = allBars.some((b) => (drawn(factToPiece(b.item), "chart") ?? "waiting") === "waiting");
     return {
       any: hasEnded || hasGoing || hasOpenEnd || hasYearOnly || hasSchool || hasActiveCert || hasPastCert || hasWaiting,
       hasEnded,
@@ -2410,7 +2426,7 @@ function EmployerList({
                   <ul className="tl-em-roles">
                     {row.datedItems.map((item) => {
                       const id = `work:${item.link}`;
-                      const piece = factToPiece(item, row, nowMs);
+                      const piece = factToPiece(item, row);
                       const words = explainWords(piece, { on: "page", canAnswer: !mirror });
                       const st = drawn(piece, "page") ?? "waiting";
                       const isOpen = activePageLink === item.link;
@@ -2457,7 +2473,7 @@ function EmployerList({
           <ul className="tl-em-roles">
             {visibleLearned.map((item) => {
               const id = `work:${item.link}`;
-              const piece = factToPiece(item, undefined, nowMs);
+              const piece = factToPiece(item);
               const words = explainWords(piece, { on: "page", canAnswer: !mirror });
               const isOpen = activePageLink === item.link;
               return (

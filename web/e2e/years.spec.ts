@@ -368,8 +368,8 @@ test("holding a paper from a Timeline bar SourcePanel refreshes bars and undrawn
   await panel.getByRole("button", { name: /Hold this paper/i }).click();
 
   // Without reloading, paper-backed bars vanish (leaving only the 2 owner-confirmed ties) and paper-backed undrawn ties leave the tray.
-  await expect(group.getByText(/are held, not shown/i)).toBeVisible();
   await expect(group.locator("button.it.use")).toHaveCount(2);
+  await expect(group).not.toContainText(/\bheld\b/i);
   await expect(group.getByRole("button", { name: "All 34 technologies" })).toHaveCount(0);
   await expect(workTray.locator(".n")).toHaveText("1");
   await expect(page.locator("#tray-work ul.pieces li")).toHaveCount(1);

@@ -6,27 +6,44 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { listAdded } from "../added.ts";
+import { Session } from "../app/launch.ts";
+import { startServer } from "../app/server.ts";
+import { autoOverview } from "../auto-accept.ts";
 import { answerCard, careerCards } from "../career-cards.ts";
 import { heldOf } from "../check/score.ts";
 import { addSide, openChoices, setPieceSide } from "../choices.ts";
-import { themes } from "../connections.ts";
+import { connections, themes } from "../connections.ts";
 import { DEMO_OWNER, makeDemo } from "../demo.ts";
-import { askForOthers, chooseSeen, othersView } from "../for-others.ts";
+import { askForOthers, chooseSeen, othersView, scrubText, seenLimit, unnamedClients } from "../for-others.ts";
+import { whatGoes } from "../forget.ts";
 import { addCareerEvidence, linkCareerNodes, listCareerFacets, upsertCareerNode } from "../graph/index.ts";
+import { hardlyShown, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { heldEvidence, holdEvidence } from "../held.ts";
 import { openTwin } from "../home.ts";
-import { answerQuestion, startInterview, viewInterview } from "../interview/session.ts";
+import { questionsView, startInterview, viewInterview } from "../interview/session.ts";
+import { buildServer } from "../mcp.ts";
+import { search } from "../meaning.ts";
 import { forModel } from "../model/for-model.ts";
+import { addNeighbour, openNeighbours, READS } from "../neighbours.ts";
+import { opened } from "../opened.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, openSource } from "../owner.ts";
-import { accept, addDocument, addTranscript, decide, DecisionError, holdRecording, listSuggestions, releaseRecording, refuse, saidFreely, sayYesToFact, suggest, takeBack, write, type Change, type SuggestionRow } from "../record.ts";
+import { holdPaper, releasePaper } from "../paper-hold.ts";
+import { planCopy } from "../public-copy.ts";
+import { accept, addDocument, addTranscript, decide, DecisionError, holdRecording, listSuggestions, releaseRecording, refuse, reindexFact, saidFreely, sayYesToFact, suggest, takeBack, write, type Change, type SuggestionRow } from "../record.ts";
 import { sourceHeld, sourceHolds } from "../recording-hold.ts";
 import { CHECKED_SOURCES } from "../recordings.ts";
-import { nextTalk } from "../review.ts";
-import { infoOf, pieces, sidesView } from "../sides.ts";
-import { find, open, prove, status } from "../twin.ts";
-import { read, waiting, weaver } from "./interview-fixture.ts";
+import { nextTalk, readBack } from "../review.ts";
+import { infoOf, pieces, pieceSideView, sidesView, sourcePieces } from "../sides.ts";
+import { skillsFor } from "../skills.ts";
+import { allSpans, spans, waitingSpans } from "../spans.ts";
+import { bears, find, named, open, prove, resumeFacts, status } from "../twin.ts";
+import { trays } from "../untied.ts";
+import { sayYes } from "../yes.ts";
+import { answerShown, read, waiting, weaver } from "./interview-fixture.ts";
 
 let root: string, home: string;
 beforeEach(() => {
@@ -87,6 +104,7 @@ const filed = (source: string): number => write(home, (db) => {
   addCareerEvidence({ nodeId: made.id }, { sourceKind: "document", source, passage: WORDS }, { db, now: NOW });
   return made.id;
 });
+const evidenceOf = (db: DatabaseSync, fact: number): number[] => (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${fact}`) as Array<{ id: number }>).map(({ id }) => id);
 /** A waiting role suggestion (shown on career cards) from this source. */
 const waits = (source: string): number => write(home, (db) => Number(db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(
   source, JSON.stringify({ do: "fact", kind: "role", name: `${SECRET} Smith`, employer: "Quill Kilns" }), WORDS, `print-${source}`, NOW).lastInsertRowid));
@@ -119,8 +137,8 @@ describe.each(states)("a source %s", (_what, make) => {
     const { link, why, free } = make();
     expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
     const fact = filed(link), _id = waits(link), skillId = waitsSkill(link);
-    // A yes to the fact indexes its evidence again: not this one.
-    sayYesToFact(home, fact, at);
+    // Indexing the fact again does not bring its evidence back: not this one. (Its number takes no yes now: held-yes.test.ts.)
+    write(home, (db) => { sayYes(db, fact, { now: NOW }); reindexFact(db, fact, evidenceOf(db, fact)); });
     write(home, (db) => { db.prepare("UPDATE career_nodes SET confirmation_state = 'proposed' WHERE id = ?").run(fact); });
     const choices = openChoices(home);
     try { read(home, (db) => { const piece = `sosia:evidence/${(db.prepare("SELECT id FROM career_evidence WHERE target = ?").get(`node:${fact}`) as { id: number }).id}`; chooseSeen(db, choices, piece, "public"); }); } finally { choices.close(); }
@@ -261,7 +279,7 @@ describe("the owner's own words on a facet", () => {
   const asked = () => {
     home = weaver(root);
     const recording = startInterview(home, { depth: "mid_career", now: NOW });
-    answerQuestion(home, { text: ANSWER }, at);
+    answerShown(home, { text: ANSWER }, at);
     const row = waiting(home).find((one) => one.change.do === "facet")!;
     const stored = () => read(home, (db) => JSON.stringify([db.prepare("SELECT * FROM career_facets").all(), db.prepare("SELECT * FROM career_evidence").all()]));
     const node = read(home, (db) => (db.prepare("SELECT id FROM career_nodes").get() as { id: number }).id);
@@ -528,7 +546,7 @@ describe("a suggestion that a held source and free ones say", () => {
   it("keeps a held source's words out of an interview's answer that says the same", () => {
     home = weaver(root);
     const interview = startInterview(home, { depth: "mid_career", now: NOW });
-    answerQuestion(home, { text: "I hold the Kiln Safety certificate." }, at);
+    answerShown(home, { text: "I hold the Kiln Safety certificate." }, at);
     const turn = read(home, (db) => (db.prepare("SELECT seq FROM passages WHERE recording_id = ? AND own = 1").get(interview) as { seq: number }).seq);
     const mine = `sosia:recording/${interview}#turn=${turn}`, other = "episode:circleback:gone";
     write(home, (db) => {
@@ -572,5 +590,417 @@ it("asks about each source once, over thousands of rows", () => {
     expect(careerCards(counted).cards.flatMap((card) => card.lines.flatMap((line) => line.places))).toEqual([]);
     expect(bodies).toBe(2);
     expect(listRecordings(db, { held: true }).items.length).toBeGreaterThan(0);
+  });
+});
+
+// A source that is not here, or has no words, is not held: its facts show (held-gone.test.ts).
+describe("a fact whose own name is the secret, known only from a held source", () => {
+  const NAME_SECRET = "quartzfinch77";
+  const HELD_KINDS = ["skill", "role", "project", "domain", "certification", "employer"] as const;
+  type HeldIds = Record<(typeof HELD_KINDS)[number] | "client" | "freeEmployer" | "freeRole" | "freeSkill" | "freeProject", number>;
+
+  const nameStates: Array<[string, () => Waits]> = [
+    ...states.filter(([what]) => !/^(not here|without a transcript)/.test(what)),
+    ["held paper in paper_holds", () => {
+      const { id, link } = addDocument(home, { name: "held-notes.txt", text: `Notes on ${NAME_SECRET} Skill and ${NAME_SECRET} Role.` }, at);
+      holdPaper(home, id);
+      return { link: `${link}#line=1`, why: "held by the owner", free: () => { releasePaper(home, id); } };
+    }],
+  ];
+
+  function plantHeldNamedFacts(source: string): { ids: HeldIds; freeDoc: string } {
+    const freeDoc = `${addDocument(home, { name: "free-notes.txt", text: "Free Kiln Lead used Free Firing on Free Vessel at Quill Kilns." }, at).link}#line=1`;
+    const ids = write(home, (db): HeldIds => {
+      const freeEmployer = upsertCareerNode({ kind: "employer", name: "Quill Kilns", confirmationState: "owner_confirmed" }, { db, now: NOW }).id;
+      const freeRole = upsertCareerNode({ kind: "role", name: "Free Kiln Lead", validFrom: "2021-01", validTo: "2024-01", confirmationState: "owner_confirmed" }, { db, now: NOW }).id;
+      const freeSkill = upsertCareerNode({ kind: "skill", name: "Free Firing", confirmationState: "owner_confirmed" }, { db, now: NOW }).id;
+      const freeProject = upsertCareerNode({ kind: "project", name: "Free Vessel", validFrom: "2022-01", confirmationState: "owner_confirmed" }, { db, now: NOW }).id;
+      for (const id of [freeEmployer, freeRole, freeSkill, freeProject]) {
+        addCareerEvidence({ nodeId: id }, { sourceKind: "document", source: freeDoc, passage: "Free Kiln Lead used Free Firing on Free Vessel at Quill Kilns.", ownerConfirmed: true }, { db, now: NOW });
+      }
+      linkCareerNodes({ fromId: freeRole, toId: freeEmployer, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      linkCareerNodes({ fromId: freeRole, toId: freeSkill, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db, now: NOW });
+
+      const makeHeld = (kind: (typeof HELD_KINDS)[number] | "client", label: string, extra: Record<string, unknown> = {}) => {
+        const node = upsertCareerNode({ kind, name: `${NAME_SECRET} ${label}`, confirmationState: "inferred", ...extra }, { db, now: NOW });
+        addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source, passage: `Worked on ${NAME_SECRET} ${label}.` }, { db, now: NOW });
+        // Simulate a fact already in find_index from before its source was held.
+        db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'fact')").run(`${NAME_SECRET} ${label}`, `sosia:fact/${node.id}`);
+        return node.id;
+      };
+      const skill = makeHeld("skill", "Skill");
+      const role = makeHeld("role", "Role", { validFrom: "2022-01", validTo: "2023-06" });
+      const project = makeHeld("project", "Project", { validFrom: "2022-03" });
+      const domain = makeHeld("domain", "Subject");
+      const certification = makeHeld("certification", "Cert", { validFrom: "2022-05" });
+      const employer = makeHeld("employer", "Employer");
+      const client = makeHeld("client", "Client");
+
+      // Edges linking free facts to held facts and held facts to free facts (must not leak held names).
+      const e1 = linkCareerNodes({ fromId: freeRole, toId: skill, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: e1.id }, { sourceKind: "document", source: freeDoc, passage: "Free Kiln Lead link.", ownerConfirmed: true }, { db, now: NOW });
+      const e2 = linkCareerNodes({ fromId: freeRole, toId: employer, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: e2.id }, { sourceKind: "document", source: freeDoc, passage: "Free Kiln Lead employer link.", ownerConfirmed: true }, { db, now: NOW });
+      const e3 = linkCareerNodes({ fromId: freeSkill, toId: domain, relation: "in_domain", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: e3.id }, { sourceKind: "document", source: freeDoc, passage: "Free Firing domain link.", ownerConfirmed: true }, { db, now: NOW });
+      const e4 = linkCareerNodes({ fromId: role, toId: freeEmployer, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: e4.id }, { sourceKind: "document", source: freeDoc, passage: "Role at Quill Kilns.", ownerConfirmed: true }, { db, now: NOW });
+      const e5 = linkCareerNodes({ fromId: role, toId: freeSkill, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: e5.id }, { sourceKind: "document", source: freeDoc, passage: "Role uses Free Firing.", ownerConfirmed: true }, { db, now: NOW });
+      const e6 = linkCareerNodes({ fromId: project, toId: freeProject, relation: "part_of", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      addCareerEvidence({ edgeId: e6.id }, { sourceKind: "document", source: freeDoc, passage: "Project part of Free Vessel.", ownerConfirmed: true }, { db, now: NOW });
+      const e7 = linkCareerNodes({ fromId: skill, toId: freeSkill, relation: "transfers_to", confirmationState: "owner_confirmed", rationale: "Shared kiln craft." }, { db, now: NOW });
+      addCareerEvidence({ edgeId: e7.id }, { sourceKind: "document", source: freeDoc, passage: "Transfer link.", ownerConfirmed: true }, { db, now: NOW });
+
+      return { skill, role, project, domain, certification, employer, client, freeEmployer, freeRole, freeSkill, freeProject };
+    });
+
+    // Give a held fact a chosen side so sidesView.pieces is also exercised.
+    const choices = openChoices(home);
+    try {
+      const side = addSide(choices, { name: "Work", tone: "plain" }).id;
+      read(home, (db) => {
+        const piece = `sosia:fact/${ids.role}`;
+        setPieceSide(choices, piece, side, infoOf(db, piece, false)!.print);
+      });
+    } finally {
+      choices.close();
+    }
+    return { ids, freeDoc };
+  }
+
+  async function readAllDirect(ids: HeldIds, sourceLink: string): Promise<Record<string, unknown>> {
+    const heldIds = [ids.skill, ids.role, ids.project, ids.domain, ids.certification, ids.employer, ids.client];
+    const heldLinks = new Set(heldIds.map((id) => `sosia:fact/${id}`));
+    const choices = openChoices(home);
+    const neighbours = openNeighbours(home);
+    const { neighbour } = addNeighbour(neighbours, { name: "Ledger Fox", reads: [...READS] });
+    neighbours.close();
+    try {
+      const db = openTwin(home);
+      try {
+        const baseLink = sourceLink.split("#")[0]!;
+        const canForget = /^sosia:(?:document|recording)\/\d+$/.test(baseLink) && (() => {
+          const [, k, n] = /^sosia:(document|recording)\/(\d+)$/.exec(baseLink)!;
+          return Boolean(db.prepare(k === "document" ? "SELECT 1 FROM documents WHERE id = ?" : "SELECT 1 FROM episodes WHERE id = ?").get(Number(n)));
+        })();
+        const listByKind = Object.fromEntries(HELD_KINDS.map((kind) => [kind, listFacts(db, { kind, limit: 200 })]));
+        const proveSkill = prove(db, `${NAME_SECRET} Skill`);
+        return {
+          themes: themes(db),
+          connections: connections(db),
+          connectionsOfFree: connections(db, { of: `sosia:fact/${ids.freeSkill}` }),
+          findBySecret: find(db, NAME_SECRET),
+          findByFact: find(db, "Skill", { kind: "fact" }),
+          searchBySecret: await search(db, NAME_SECRET),
+          openHeld: heldIds.map((id) => open(db, `sosia:fact/${id}`)),
+          openFreeLinked: [open(db, `sosia:fact/${ids.freeRole}`), open(db, `sosia:fact/${ids.freeSkill}`), open(db, `sosia:fact/${ids.freeEmployer}`)],
+          openSourceHeld: heldIds.map((id) => openSource(db, `sosia:fact/${id}`)),
+          proveFree: prove(db, "Free Firing"),
+          proveHeldMeta: { answer: proveSkill.answer, link: proveSkill.link ?? null, mentions: proveSkill.mentions, evidence: proveSkill.evidence },
+          named: named(db, `Used ${NAME_SECRET} Skill and ${NAME_SECRET} Role at ${NAME_SECRET} Employer`),
+          resumeFacts: resumeFacts(db, `Used ${NAME_SECRET} Skill and ${NAME_SECRET} Role`),
+          bears: bears(db, "Free Firing"),
+          listFactsAll: listFacts(db, { limit: 200 }),
+          listFactsByKind: listByKind,
+          listFactsWaiting: listFacts(db, { waiting: true, limit: 200 }),
+          listFactsSearch: listFacts(db, { text: NAME_SECRET, limit: 200 }),
+          listWaiting: listWaiting(db, { limit: 200 }),
+          listEvidence: heldIds.map((fact) => listEvidence(db, { fact })),
+          listAdded: listAdded(db),
+          careerCards: careerCards(db, { limit: 100 }),
+          nextTalk: nextTalk(db),
+          readBack: readBack(db, "yes"),
+          openedHeld: [opened(db, ids.employer), opened(db, ids.role)],
+          openedFree: opened(db, ids.freeEmployer),
+          spans: spans(db),
+          waitingSpans: waitingSpans(db),
+          allSpans: allSpans(db),
+          trays: trays(db),
+          sidesView: sidesView(db, choices, { list: 5000 }),
+          sourcePieces: sourcePieces(db, choices, "facts", { list: 5000 }),
+          pieceSideView: pieceSideView(db, choices, `sosia:fact/${ids.role}`),
+          piecesHasHeld: [...pieces(db)].filter((p) => heldLinks.has(p)),
+          hardlyShown: hardlyShown(db, readHardlyShown(home)),
+          othersHardlyShown: othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), words: true, clients: unnamedClients(db, choices), scrub: (text) => scrubText(text, unnamedClients(db, choices)) }),
+          planCopy: planCopy(home),
+          questionsView: questionsView(db),
+          autoOverview: autoOverview(db),
+          whatGoes: canForget ? whatGoes(home, baseLink) : null,
+          forModel: [
+            forModel({ tool: "find", result: find(db, NAME_SECRET) }),
+            forModel({ tool: "open", result: open(db, `sosia:fact/${ids.skill}`) }),
+            forModel({ tool: "open", result: open(db, `sosia:fact/${ids.freeRole}`) }),
+            forModel({ tool: "prove", result: prove(db, "Free Firing") }),
+            forModel({ tool: "resume", result: resumeFacts(db, `${NAME_SECRET} Skill`) }),
+          ],
+          askForOthers: [
+            askForOthers(db, choices, { tool: "find", query: NAME_SECRET }),
+            askForOthers(db, choices, { tool: "open", link: `sosia:fact/${ids.skill}` }),
+            askForOthers(db, choices, { tool: "open", link: `sosia:fact/${ids.freeRole}` }),
+            askForOthers(db, choices, { tool: "prove", skill: "Free Firing" }),
+            askForOthers(db, choices, { tool: "status" }),
+          ],
+          othersView: othersView(db, choices),
+          skillsFor: skillsFor(home, neighbour, {}),
+        };
+      } finally {
+        db.close();
+      }
+    } finally {
+      choices.close();
+    }
+  }
+
+  async function callMcp(server: ReturnType<typeof buildServer>, calls: Array<[string, Record<string, unknown>]>): Promise<Record<string, string>> {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "held-test", version: "1.0.0" });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const out: Record<string, string> = {};
+      for (const [i, [name, args]] of calls.entries()) {
+        const res = await client.callTool({ name, arguments: args });
+        out[`${name}#${i}`] = JSON.stringify(res);
+      }
+      return out;
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  }
+
+  async function readAllMcp(ids: HeldIds): Promise<Record<string, string>> {
+    const neighbours = openNeighbours(home);
+    const { token } = addNeighbour(neighbours, { name: "MCP Fox", reads: [...READS] });
+    neighbours.close();
+    const commonCalls: Array<[string, Record<string, unknown>]> = [
+      ["twin_find", { query: NAME_SECRET }],
+      ["twin_find", { query: "Skill", kind: "fact" }],
+      ["twin_open", { link: `sosia:fact/${ids.skill}` }],
+      ["twin_open", { link: `sosia:fact/${ids.freeRole}` }],
+      ["twin_prove", { skill: "Free Firing" }],
+      ["twin_status", {}],
+      ["twin_hardly_shown", {}],
+    ];
+    const owner = await callMcp(buildServer(home), [...commonCalls, ["twin_auto_look", { level: "safe" }]]);
+    const others = await callMcp(buildServer(home, undefined, { forOthers: true }), commonCalls);
+    const neighbour = await callMcp(buildServer(home, undefined, { as: "MCP Fox", token }), [...commonCalls, ["twin_skills", {}]]);
+    return {
+      ...Object.fromEntries(Object.entries(owner).map(([k, v]) => [`mcp:owner:${k}`, v])),
+      ...Object.fromEntries(Object.entries(others).map(([k, v]) => [`mcp:others:${k}`, v])),
+      ...Object.fromEntries(Object.entries(neighbour).map(([k, v]) => [`mcp:neighbour:${k}`, v])),
+    };
+  }
+
+  async function readAllGetRoutes(ids: HeldIds, sourceLink: string): Promise<Record<string, { status: number; body: string }>> {
+    const prevProbe = process.env.SOSIA_UPDATE_PROBE;
+    process.env.SOSIA_UPDATE_PROBE = "1";
+    const session = new Session();
+    const server = await startServer({ home, port: 0, session });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const traded = await fetch(`${origin}/api/start`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ code: session.pageCode }),
+      });
+      const { key } = (await traded.json()) as { key: string };
+      const headers = { authorization: `Bearer ${key}` };
+      const baseLink = sourceLink.split("#")[0]!;
+      const hasSourceRow = /^sosia:(?:document|recording)\/\d+$/.test(baseLink) && read(home, (db) => {
+        const [, k, n] = /^sosia:(document|recording)\/(\d+)$/.exec(baseLink)!;
+        return Boolean(db.prepare(k === "document" ? "SELECT 1 FROM documents WHERE id = ?" : "SELECT 1 FROM episodes WHERE id = ?").get(Number(n)));
+      });
+      const routes = [
+        "/api/themes",
+        "/api/connections",
+        `/api/connections?of=${encodeURIComponent(`sosia:fact/${ids.freeSkill}`)}`,
+        `/api/find?q=${NAME_SECRET}`,
+        `/api/find?q=Skill&kind=fact`,
+        `/api/search?q=${NAME_SECRET}`,
+        `/api/open?link=${encodeURIComponent(`sosia:fact/${ids.skill}`)}`,
+        `/api/open?link=${encodeURIComponent(`sosia:fact/${ids.freeRole}`)}`,
+        `/api/prove?skill=Free+Firing`,
+        "/api/status",
+        "/api/facts",
+        "/api/facts?waiting=1",
+        `/api/facts?text=${NAME_SECRET}`,
+        ...HELD_KINDS.map((k) => `/api/facts?kind=${k}`),
+        "/api/evidence",
+        "/api/recordings",
+        "/api/added",
+        "/api/waiting",
+        "/api/career-cards",
+        "/api/review",
+        "/api/spans",
+        "/api/spans/undrawn",
+        `/api/opened/${ids.employer}`,
+        `/api/opened/${ids.freeEmployer}`,
+        "/api/hardly-shown",
+        "/api/sides",
+        "/api/sides/sources/facts",
+        `/api/sides/piece?link=${encodeURIComponent(`sosia:fact/${ids.role}`)}`,
+        "/api/seen/sources",
+        "/api/public",
+        "/api/reading",
+        "/api/auto",
+        "/api/questions",
+        ...(hasSourceRow ? [`/api/forget?link=${encodeURIComponent(baseLink)}`] : []),
+      ];
+      const out: Record<string, { status: number; body: string }> = {};
+      for (const route of routes) {
+        const res = await fetch(`${origin}${route}`, { headers });
+        out[route] = { status: res.status, body: await res.text() };
+      }
+      return out;
+    } finally {
+      await server.close();
+      if (prevProbe === undefined) delete process.env.SOSIA_UPDATE_PROBE;
+      else process.env.SOSIA_UPDATE_PROBE = prevProbe;
+    }
+  }
+
+  describe.each(nameStates)("when the only source is %s", (_what, make) => {
+    it("hides the secret fact names everywhere, and restores them once let go", async () => {
+      const { link, why, free } = make();
+      expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
+      const { ids } = plantHeldNamedFacts(link);
+
+      // Counts/totals must not include the 7 held facts (including the held skill).
+      const countsHeld = read(home, (db) => {
+        const s = status(db);
+        const choices = openChoices(home);
+        try {
+          return { owner: s, others: askForOthers(db, choices, { tool: "status" }).status! };
+        } finally {
+          choices.close();
+        }
+      });
+      // Pagination across listFacts skips held facts without skipping visible ones or returning held names.
+      const pagedNames: string[] = [];
+      read(home, (db) => {
+        let after: string | undefined;
+        for (let i = 0; i < 100; i += 1) {
+          const page = listFacts(db, { limit: 2, ...(after !== undefined ? { after } : {}) });
+          for (const item of page.items) pagedNames.push(item.name);
+          if (page.next === null) break;
+          after = page.next;
+        }
+      });
+      expect(pagedNames.some((n) => n.includes(NAME_SECRET))).toBe(false);
+      expect(pagedNames).toEqual(expect.arrayContaining(["Quill Kilns", "Free Kiln Lead", "Free Firing", "Free Vessel"]));
+      const freeRoleRow = read(home, (db) => listFacts(db, { kind: "role", limit: 200 }).items.find((f) => f.link === `sosia:fact/${ids.freeRole}`));
+      expect(freeRoleRow?.employers).toEqual(["Quill Kilns"]);
+
+      const direct = await readAllDirect(ids, link);
+      const mcp = await readAllMcp(ids);
+      const http = await readAllGetRoutes(ids, link);
+
+      const leaked: string[] = [];
+      for (const [where, value] of Object.entries(direct)) {
+        if (JSON.stringify(value).includes(NAME_SECRET)) leaked.push(`direct:${where}`);
+      }
+      if ((direct.piecesHasHeld as string[]).length > 0) leaked.push("direct:piecesHasHeld");
+      if ((direct.proveHeldMeta as { answer: string }).answer !== "unknown") leaked.push("direct:proveHeldMeta.answer");
+      if ((direct.proveHeldMeta as { link: string | null }).link !== null) leaked.push("direct:proveHeldMeta.link");
+      for (const [where, value] of Object.entries(mcp)) {
+        if (value.includes(NAME_SECRET)) leaked.push(where);
+      }
+      for (const [route, res] of Object.entries(http)) {
+        if (res.body.includes(NAME_SECRET)) leaked.push(`http:${route}`);
+      }
+      expect(leaked).toEqual([]);
+      expect(http[`/api/open?link=${encodeURIComponent(`sosia:fact/${ids.skill}`)}`]?.status).toBe(404);
+      expect(http[`/api/opened/${ids.employer}`]?.status).toBe(404);
+
+      // Letting the source go brings the fact names and counts back.
+      free();
+      expect(read(home, (db) => sourceHeld(db, link))).toBeNull();
+      const countsFree = read(home, (db) => {
+        const s = status(db);
+        const choices = openChoices(home);
+        try {
+          return { owner: s, others: askForOthers(db, choices, { tool: "status" }).status! };
+        } finally {
+          choices.close();
+        }
+      });
+      expect(countsFree.owner.facts - countsHeld.owner.facts).toBe(7);
+      expect(countsFree.owner.skills - countsHeld.owner.skills).toBe(1);
+      expect(countsFree.others.skills - countsHeld.others.skills).toBe(1);
+      const back = read(home, (db) => ({
+        themes: themes(db).map((t) => t.name),
+        connections: connections(db),
+        listFacts: HELD_KINDS.flatMap((kind) => listFacts(db, { kind, limit: 200 }).items.map((f) => f.name)),
+        openSkill: open(db, `sosia:fact/${ids.skill}`),
+        openedEmployer: opened(db, ids.employer),
+        trays: trays(db),
+      }));
+      expect(back.themes).toEqual(expect.arrayContaining([
+        `${NAME_SECRET} Skill`, `${NAME_SECRET} Role`, `${NAME_SECRET} Project`, `${NAME_SECRET} Subject`,
+      ]));
+      expect(JSON.stringify(back.connections)).toContain(`${NAME_SECRET} Skill`);
+      expect(back.listFacts).toEqual(expect.arrayContaining([
+        `${NAME_SECRET} Skill`, `${NAME_SECRET} Role`, `${NAME_SECRET} Project`,
+        `${NAME_SECRET} Subject`, `${NAME_SECRET} Cert`, `${NAME_SECRET} Employer`,
+      ]));
+      expect(back.openSkill).not.toBeNull();
+      expect(back.openedEmployer).not.toBeNull();
+    });
+  });
+
+  it("becomes visible when a second free source backs it, while the first source stays held", () => {
+    const { link, why } = nameStates.at(-1)![1]();
+    expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
+    const { ids, freeDoc } = plantHeldNamedFacts(link);
+
+    // Add a second, free source as evidence on each held fact while the held paper stays held.
+    write(home, (db) => {
+      for (const kind of HELD_KINDS) {
+        addCareerEvidence({ nodeId: ids[kind] }, { sourceKind: "document", source: freeDoc, passage: `Free backup for ${kind}.` }, { db, now: NOW });
+      }
+    });
+    expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
+    const seen = read(home, (db) => ({
+      themes: themes(db).map((t) => t.name),
+      facts: HELD_KINDS.flatMap((kind) => listFacts(db, { kind, limit: 200 }).items.map((f) => f.name)),
+      openSkill: open(db, `sosia:fact/${ids.skill}`),
+    }));
+    expect(seen.themes).toEqual(expect.arrayContaining([
+      `${NAME_SECRET} Skill`, `${NAME_SECRET} Role`, `${NAME_SECRET} Project`, `${NAME_SECRET} Subject`,
+    ]));
+    expect(seen.facts).toEqual(expect.arrayContaining([
+      `${NAME_SECRET} Skill`, `${NAME_SECRET} Role`, `${NAME_SECRET} Project`,
+      `${NAME_SECRET} Subject`, `${NAME_SECRET} Cert`, `${NAME_SECRET} Employer`,
+    ]));
+    // The fact is visible, while the held paper's own evidence passage still stays hidden.
+    expect(JSON.stringify(seen.openSkill)).toContain("Free backup for skill.");
+    expect(JSON.stringify(seen.openSkill)).not.toContain(`Worked on ${NAME_SECRET} Skill.`);
+  });
+
+  it("stays visible when the owner confirmed it, even if its only evidence is held", () => {
+    const { link, why } = nameStates.at(-1)![1]();
+    expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
+    const { ids } = plantHeldNamedFacts(link);
+
+    // Owner's own yes makes the fact's state "yes" per src/state.ts, even while its only evidence stays held.
+    // One given before the source was held: while it is, a held fact takes none (held-yes.test.ts).
+    write(home, (db) => { for (const kind of HELD_KINDS) { sayYes(db, ids[kind], { now: NOW }); reindexFact(db, ids[kind], evidenceOf(db, ids[kind])); } });
+    expect(read(home, (db) => sourceHeld(db, link))).toBe(why);
+    const seen = read(home, (db) => ({
+      themes: themes(db).map((t) => t.name),
+      facts: HELD_KINDS.flatMap((kind) => listFacts(db, { kind, limit: 200 }).items.map((f) => f.name)),
+      openSkill: open(db, `sosia:fact/${ids.skill}`),
+    }));
+    expect(seen.themes).toEqual(expect.arrayContaining([
+      `${NAME_SECRET} Skill`, `${NAME_SECRET} Role`, `${NAME_SECRET} Project`, `${NAME_SECRET} Subject`,
+    ]));
+    expect(seen.facts).toEqual(expect.arrayContaining([
+      `${NAME_SECRET} Skill`, `${NAME_SECRET} Role`, `${NAME_SECRET} Project`,
+      `${NAME_SECRET} Subject`, `${NAME_SECRET} Cert`, `${NAME_SECRET} Employer`,
+    ]));
+    // The held paper's passage itself is still never shown.
+    expect(JSON.stringify(seen.openSkill)).not.toContain(`Worked on ${NAME_SECRET} Skill.`);
   });
 });

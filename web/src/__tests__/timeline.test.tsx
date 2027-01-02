@@ -829,7 +829,7 @@ describe("the drawn timeline (rt-80)", () => {
     expect(within(row).queryByRole("article")).toBeNull();
   });
 
-  it("leaves out denied and held-state facts, matches skills by work id only (one row span for project/employer skills), and never labels a solo role as at itself", async () => {
+  it("leaves out denied facts, lets one whose source is gone wait, matches skills by work id only (one row span for project/employer skills), and never labels a solo role as at itself", async () => {
     const empMulti = fact(300, "MultiRole Co", { kind: "employer", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
     const mr1 = fact(301, "Junior engineer", { kind: "role", employers: ["MultiRole Co"], validFrom: "2013-01", validTo: "2014-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
     const mr2 = fact(302, "Mid engineer", { kind: "role", employers: ["MultiRole Co"], validFrom: "2015-01", validTo: "2016-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
@@ -837,13 +837,14 @@ describe("the drawn timeline (rt-80)", () => {
     const subProj = fact(304, "SubProject X", { kind: "project", employers: ["MultiRole Co"], validFrom: "2015-01", validTo: "2016-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
     const soloRole = fact(305, "Independent Advisor", { kind: "role", employers: [], validFrom: "2015-06", validTo: "2016-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
     const deniedRole = fact(306, "Denied Job", { kind: "role", employers: ["Denied Co"], validFrom: "2007-01", validTo: "2008-06", end: "known", answer: "denied by the owner", evidence: 1 });
-    const heldRole = fact(307, "Held Job", { kind: "role", employers: ["Held Co"], validFrom: "2004-01", validTo: "2006-06", end: "known", confirmed: false, evidence: 0, held: 1 });
+    const goneRole = fact(307, "Gone Job", { kind: "role", employers: ["MultiRole Co"], validFrom: "2019-01", validTo: "2020-06", end: "known", confirmed: false, confirmation: "inferred", state: "held", evidence: 0, held: 1 });
+    const autoRole = fact(308, "Auto Job", { kind: "role", employers: ["MultiRole Co"], validFrom: "2021-01", validTo: "2022-06", end: "known", confirmed: false, confirmation: "inferred", state: "taken_in", takenIn: true, evidence: 5, sources: 2 });
     show(
       careerRoutes({
         "/api/facts": (url) => {
           const kind = url.searchParams.get("kind");
           if (kind === "employer") return { body: { items: [empMulti], next: null } };
-          if (kind === "role") return { body: { items: [mr1, mr2, mr3, soloRole, deniedRole, heldRole], next: null } };
+          if (kind === "role") return { body: { items: [mr1, mr2, mr3, soloRole, deniedRole, goneRole, autoRole], next: null } };
           if (kind === "project") return { body: { items: [subProj], next: null } };
           return { body: { items: [], next: null } };
         },
@@ -905,12 +906,14 @@ describe("the drawn timeline (rt-80)", () => {
       }),
     );
     const drawn = await chart();
-    // Blocker 1: denied and held-state facts are absent from chart, table, summary, and axis span.
+    // Denied facts are absent from chart, table, summary, and axis span. What Sosia sends is shown: its state is the mark.
     expect(document.body.textContent).not.toContain("Denied Job");
     expect(document.body.textContent).not.toContain("Denied Co");
-    expect(document.body.textContent).not.toContain("Held Job");
-    expect(document.body.textContent).not.toContain("Held Co");
-    expect(within(drawn).queryByText("2004")).toBeNull();
+    const said = (id: number) => drawn.querySelector<HTMLElement>(`[data-work="sosia:fact/${id}"]`)!;
+    expect(said(307).getAttribute("aria-label")).toMatch(/Gone Job.*waits for your yes/);
+    expect(said(307).textContent).not.toMatch(/held/i);
+    expect(said(308).querySelector(".mk-half")).toBeTruthy();
+    expect(said(308).getAttribute("aria-label")).toMatch(/taken in automatically/);
     expect(within(drawn).queryByText("2007")).toBeNull();
 
     // Blocker 4: Independent Advisor is NOT counted as an employer (only MultiRole Co = 1) and never says "at Independent Advisor".

@@ -72,10 +72,22 @@ it("Timeline draws a certificate at earning, never a bar to expiry, and leaves u
   expect(container.querySelector(".tl-pt")).toBeNull();
 });
 
-it("a skill shows its linked certificate in Record and SourcePanel", async () => {
+it("a skill shows its linked certificate on its opened page in Record and in SourcePanel", async () => {
   const certificates = [{ link: "sosia:fact/91", name: earned.name, issuer: "Ember Guild", validFrom: "2019", validTo: "2022" }];
-  fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates, fresh: { score: null } })], next: null } } });
+  fakeServer({
+    "/api/status": { body: { twin: STATUS } },
+    "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates, fresh: { score: null } })], next: null } },
+    "/api/opened/95": {
+      body: {
+        fact: { id: 95, link: "sosia:fact/95", kind: "skill", name: "Kiln safety", from: null, to: null, state: "waits", takenIn: false },
+        groups: [],
+        numbered: [],
+        held: 0,
+      },
+    },
+  });
   const record = render(<Record open={null} view="skills" onSessionEnded={() => {}} />);
+  await userEvent.click(await screen.findByRole("button", { name: /Kiln safety/ }));
   expect(await screen.findByText(/ran out in 2022/)).toBeTruthy();
   expect(screen.getByText(/Ember Guild/)).toBeTruthy();
   record.unmount();
@@ -118,6 +130,6 @@ it("SourcePanel shows the number supplied only by the owner source response", as
 it("a skill without a certificate says nothing about certificates", async () => {
   fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates: [], fresh: { score: null } }), fact(96, "Glazing", { ...proof, fresh: { score: null } })], next: null } } });
   render(<Record open={null} view="skills" onSessionEnded={() => {}} />);
-  const table = await screen.findByRole("table", { name: "Skills" });
+  const table = await screen.findByRole("table", { name: "Technologies" });
   expect(table.textContent).not.toMatch(/None on file|Giver|Certificate/);
 });

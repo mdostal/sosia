@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { HeldPapersAnswer, HoldChoiceAnswer, HoldReason, PaperHoldAnswer, ShownPaper } from "../../../web/src/api/papers.ts";
 import { twinDbPath } from "../../home.ts";
 import { slideNumbers } from "../../material/slides.ts";
+import { hiddenFacts } from "../../hidden-facts.ts";
 import { documentHeld, heldPaperDetails, paperHold } from "../../paper-held.ts";
 import { holdPaper, paperLookProgress, releasePaper } from "../../paper-hold.ts";
 import { DOCUMENT_LINES_MAX } from "../../twin.ts";
@@ -112,11 +113,11 @@ export async function papersRoute(
         .sort(compareHeld);
       const left = after ? all.filter((item) => compareHeld(item, after) > 0) : all;
       const page = left.slice(0, PAGE);
-      const last = page.at(-1);
+      const last = page.at(-1), hidden = hiddenFacts(db);
       return {
         look,
         held: all.length,
-        items: page.map(({ id, name, state, by, reason }) => ({ link: `sosia:document/${id}`, name, state, by, reason })),
+        items: page.map(({ id, name, state, by, reason }) => ({ link: `sosia:document/${id}`, name, state, by, reason, hiddenFacts: hidden.by.get(`sosia:document/${id}`) ?? 0 })),
         next: left.length > PAGE && last ? `${last.rank}.${last.id}` : null,
       };
     });

@@ -39,18 +39,23 @@ describe("the employers of a role, by id (rt-80)", () => {
     const work = (kind: "role" | "project", name: string, ...of: number[]) => {
       const made = node(kind, name);
       addCareerEvidence({ nodeId: made.id }, seen, at);
+      madeOf.set(name, made.id);
       for (const to of of) addCareerEvidence({ edgeId: linkCareerNodes({ fromId: made.id, toId: to, relation: kind === "role" ? "role_at" : "part_of", confirmationState: "inferred" }, at).id }, seen, at);
     };
+    const madeOf = new Map<string, number>();
     work("role", "Mate", first);
     work("role", "Pilot", second);
     work("role", "Both", first, second);
     work("role", "Hidden", held);
     work("role", "Refused", denied);
     work("project", "Chart table", second);
+    // Part of a job, and of no employer itself: it is at the employer of that job, as the Record says.
+    work("project", "Log book", madeOf.get("Mate")!);
+    work("project", "Shut book", madeOf.get("Hidden")!);
 
     const refs = Object.fromEntries(listFacts(db, { kind: ["role", "project"] }).items.map((f) => [f.name, f.employerRefs]));
     const ref = (id: number) => ({ link: `sosia:fact/${id}`, name: "North Star" });
-    expect(refs).toEqual({ Mate: [ref(first)], Pilot: [ref(second)], Both: [ref(first), ref(second)], Hidden: [], Refused: [], "Chart table": [ref(second)] });
+    expect(refs).toEqual({ Mate: [ref(first)], Pilot: [ref(second)], Both: [ref(first), ref(second)], Hidden: [], Refused: [], "Chart table": [ref(second)], "Log book": [ref(first)], "Shut book": [] });
     // Only roles and projects carry it.
     expect(listFacts(db, { kind: "employer" }).items.every((f) => f.employerRefs === undefined)).toBe(true);
     db.close();

@@ -1,6 +1,8 @@
 // The marks next to a fact. A shape and a word, never colour alone.
 // Mark is for what happened (done, a question, stopped, held). SureMark says how sure a piece of the
 // record is (rt-49, .pHive/design/career-marks/brief.md); its words are in states.ts.
+import { useLayoutEffect, useRef, useState } from "react";
+
 import { stateOf, type Part } from "./explain-words.ts";
 import { keyWords, SURE, sureSpoken, type MarkShape, type SureState, type Tone } from "./states.ts";
 
@@ -76,6 +78,54 @@ export function SureMark({ state, alone = false, quiet = false, onTwin = false }
       <span>
         {word}
         {more && <span className="visually-hidden">{more}</span>}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * A mark alone that says what it is about: to a pointer and to the keyboard in a small box, to a
+ * screen reader as its name. Escape puts the box away without closing anything behind it.
+ */
+export function ToldMark({ state, says }: { state: SureState; says: string }) {
+  const [over, setOver] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const shown = over || focused;
+  // Kept inside the window, however near its edge the mark stands.
+  useLayoutEffect(() => {
+    const tip = box.current;
+    if (!shown || !tip) return;
+    tip.style.transform = "";
+    const past = tip.getBoundingClientRect().right - document.documentElement.clientWidth + 8;
+    if (past > 0) tip.style.transform = `translateX(${-past}px)`;
+  }, [shown]);
+  const { shape } = SURE[state];
+  if (!shape) return null;
+  const close = () => {
+    setOver(false);
+    setFocused(false);
+  };
+  return (
+    <span
+      className={`mk-alone mk-${shape} mk-told`}
+      role="img"
+      aria-label={says}
+      tabIndex={0}
+      onMouseEnter={() => setOver(true)}
+      onMouseLeave={() => setOver(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={close}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !shown) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
+    >
+      <SureShape shape={shape} />
+      <span ref={box} className="mk-tip-box" aria-hidden="true" hidden={!shown}>
+        {says}
       </span>
     </span>
   );

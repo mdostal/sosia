@@ -702,8 +702,8 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
     );
   }
 
-  // Empty before/after paper (no drawn rows and no held; undrawn ties live in Work without dates tray)
-  if (rows.length === 0 && held === 0) {
+  // Nothing drawn (undrawn ties live in the tray of work without dates). What is held is not told here, and not denied either.
+  if (rows.length === 0) {
     return (
       <section ref={groupRef} className={sectionClass} aria-labelledby="yu-h">
         <div className="yu-head" key="yu-head">
@@ -714,6 +714,8 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
         <div className="yu-blank">
           {undrawnCount > 0 ? (
             <p className="mo-appear">The ties on file belong to jobs without dates, so they stand in Work without dates below.</p>
+          ) : held > 0 ? (
+            <p className="mo-appear">Nothing to show here. That does not mean there was none.</p>
           ) : loaded.hasPaper ? (
             <p className="mo-appear">Your papers name no technology together with a job. That does not mean there was none.</p>
           ) : (
@@ -740,11 +742,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
       <h2 id="yu-h" ref={headingRef} tabIndex={-1}>
         What you worked with
       </h2>
-      {(held > 0 || (mode === "list" && rows.length > 1)) && (
-        <p className="cnt">
-          {[held > 0 ? `${held} ${held === 1 ? "is" : "are"} held, not shown.` : "", mode === "list" && rows.length > 1 ? "Oldest first." : ""].filter(Boolean).join(" ")}
-        </p>
-      )}
+      {mode === "list" && rows.length > 1 && <p className="cnt">Oldest first.</p>}
       {rows.length > 0 && (
         <p className="say1">
           {mirror ? (

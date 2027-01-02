@@ -101,10 +101,13 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   await review.getByRole("button", { name: "Yes, store this" }).click();
   await expect(review).toContainText("Stored. One suggestion was settled, with your words as proof.");
 
-  // 6. Record: the skill has its level, the owner's word as proof, and the owner's yes. Search finds it.
-  await page.goto(`${served.url}#/record`);
-  const row = page.getByRole("table", { name: "Skills" }).getByRole("row", { name: new RegExp(SKILL) });
-  await expect(row.getByRole("cell")).toHaveText(["Expert", "You said it", /.*/, "Yes"]);
+  // 6. Record: the skill has the owner's yes under Technologies, and its opened page the level and the owner's word as proof. Search finds it.
+  await page.goto(`${served.url}#/record?view=technologies`);
+  const row = page.getByRole("table", { name: "Technologies" }).getByRole("row", { name: new RegExp(SKILL) });
+  await expect(row.getByRole("cell").last()).toHaveText("Yes");
+  await row.getByRole("button", { name: SKILL, exact: true }).click();
+  await expect(page.locator("main")).toContainText("Level: Expert");
+  await expect(page.locator("main")).toContainText("Proof: You said it");
   const box = page.getByRole("searchbox", { name: "Search the twin" });
   await box.fill(SKILL);
   await box.press("Enter");
