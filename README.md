@@ -12,7 +12,7 @@ node src/cli.ts demo --home /tmp/sosia-demo
 node src/cli.ts prove Terraform --home /tmp/sosia-demo
 ```
 
-The real answer, with a few empty fields left out (freshness, certificates, mentions):
+The real answer, shortened: `fresh`, `certificates`, `mentions`, `held`, and each source's `origin`, `counts` and `setAside` fields are left out:
 
 ```json
 {
