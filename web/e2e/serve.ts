@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "held-recordings", "held-recordings-mirror", "same-name"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "held-recordings", "held-recordings-mirror", "same-name"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1258,6 +1258,166 @@ if (scenario === "reading") {
   });
   readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
   saveModel(home, { provider: "address", model: "made-up-reader", address: readerAddress });
+}
+
+// "record-career": made-up career for rt-82 Record E2E:
+// - Larkspur Maps (2 roles, 3 projects including Print orders for Larkspur Maps + Tansy & Rook, 9 technologies, 2 distinct sources, owner yes)
+// - Thistledown Tools (2 close versions of one resume -> Sources = 1, waiting)
+// - Moorhen Press, Gullwing Ferries, Corrigan & Vale Print (for SQLite used at 4 jobs -> "and 1 more" + 2 use spans without "since")
+// - Orderbase taken in automatically via runAuto (Not yet + Taken in pill)
+// - One held paper + held project + held employer (must speak nowhere, counts included)
+if (scenario === "record-career") {
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Marlo Quill"]));
+  initDb.close();
+
+  const resumeBase = [
+    "Marlo Quill — Career Resume",
+    "Larkspur Maps — Senior software developer (2019-01 to 2023-06): led Print orders for Tansy & Rook, Route sheets, and Legend editor using Orderbase, TypeScript, SQLite, Python, Node.js, React, PostgreSQL, Redis, and Git.",
+    "Larkspur Maps — Software developer (2017-01 to 2018-12): built early map layers.",
+    "Thistledown Tools — Workshop manager (2015-01 to 2016-12): built Stock sheets.",
+    "Moorhen Press — Systems developer (2012-01 to 2014-06): ran SQLite print ledger.",
+    "Gullwing Ferries — Junior developer (2010-01 to 2011-12): kept SQLite timetable.",
+    "Corrigan & Vale Print — Apprentice builder (2008-06 to 2009-12): maintained SQLite job log.",
+  ].join("\n");
+  const resumeA = addDocument(home, { name: "marlo-resume-2024.txt", text: resumeBase });
+  const resumeB = addDocument(home, { name: "marlo-resume-2024-copy.txt", text: `${resumeBase}\nUpdated winter 2024.` });
+  const refLetter = addDocument(home, {
+    name: "reference-letter.txt",
+    text: "Marlo Quill worked at Larkspur Maps on Print orders for Tansy & Rook and used Orderbase across the print queue.",
+  });
+  const heldPaper = addDocument(home, {
+    name: "held-contract.txt",
+    text: "SECRET_HELD_RECORD_99 confidential work on Secret project at Held client firm.",
+  });
+
+  await checkPapers(home, { now: "2027-01-04T12:00:00Z" });
+  holdPaper(home, heldPaper.id);
+
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+
+  const larkspur = upsertCareerNode({ kind: "employer", name: "Larkspur Maps", validFrom: "2017-01", validTo: "2023-06", confirmationState: "owner_confirmed" }, at);
+  const seniorRole = upsertCareerNode({ kind: "role", name: "Senior software developer", validFrom: "2019-01", validTo: "2023-06", confirmationState: "owner_confirmed" }, at);
+  const devRole = upsertCareerNode({ kind: "role", name: "Software developer", validFrom: "2017-01", validTo: "2018-12", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: seniorRole.id, toId: larkspur.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  linkCareerNodes({ fromId: devRole.id, toId: larkspur.id, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+  sayYes(db, larkspur.id, { now: "2026-06-02T10:00:00.000Z" });
+  sayYes(db, seniorRole.id, { now: "2026-06-02T10:00:00.000Z" });
+  sayYes(db, devRole.id, { now: "2026-06-02T10:00:00.000Z" });
+  addCareerEvidence({ nodeId: larkspur.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: "Larkspur Maps — Senior software developer (2019-01 to 2023-06)" }, at);
+  addCareerEvidence({ nodeId: larkspur.id }, { sourceKind: "document", source: `${refLetter.link}#line=1`, passage: "Marlo Quill worked at Larkspur Maps on Print orders for Tansy & Rook" }, at);
+  addCareerEvidence({ nodeId: seniorRole.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: "Larkspur Maps — Senior software developer (2019-01 to 2023-06)" }, at);
+  addCareerEvidence({ nodeId: seniorRole.id }, { sourceKind: "document", source: `${refLetter.link}#line=1`, passage: "Marlo Quill worked at Larkspur Maps on Print orders for Tansy & Rook" }, at);
+  addCareerEvidence({ nodeId: devRole.id }, { sourceKind: "document", source: `${resumeA.link}#line=3`, passage: "Larkspur Maps — Software developer (2017-01 to 2018-12)" }, at);
+
+  const tansy = upsertCareerNode({ kind: "client", name: "Tansy & Rook", confirmationState: "owner_confirmed" }, at);
+  const printOrders = upsertCareerNode({ kind: "project", name: "Print orders", validFrom: "2020-02", validTo: "2022-08", confirmationState: "owner_confirmed" }, at);
+  const routeSheets = upsertCareerNode({ kind: "project", name: "Route sheets", validFrom: "2019-05", validTo: "2020-01", confirmationState: "owner_confirmed" }, at);
+  const legendEditor = upsertCareerNode({ kind: "project", name: "Legend editor", validFrom: "2018-01", validTo: "2019-04" }, at);
+  for (const proj of [printOrders, routeSheets, legendEditor]) {
+    linkCareerNodes({ fromId: proj.id, toId: larkspur.id, relation: "part_of" }, at);
+    linkCareerNodes({ fromId: proj.id, toId: seniorRole.id, relation: "part_of" }, at);
+    addCareerEvidence({ nodeId: proj.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: `led ${proj.name}` }, at);
+  }
+  linkCareerNodes({ fromId: printOrders.id, toId: tansy.id, relation: "client_of" }, at);
+  addCareerEvidence({ nodeId: printOrders.id }, { sourceKind: "document", source: `${refLetter.link}#line=1`, passage: "worked at Larkspur Maps on Print orders for Tansy & Rook" }, at);
+  sayYes(db, printOrders.id, { now: "2026-06-02T10:00:00.000Z" });
+  sayYes(db, routeSheets.id, { now: "2026-06-02T10:00:00.000Z" });
+
+  // 9 technologies on Larkspur Maps (Orderbase will be taken in automatically below).
+  const larkTechNames = ["TypeScript", "SQLite", "Python", "Node.js", "React", "PostgreSQL", "Redis", "Git"];
+  const techNodes = new Map<string, ReturnType<typeof upsertCareerNode>>();
+  for (const tName of larkTechNames) {
+    const node = upsertCareerNode({ kind: "skill", name: tName, fluencyTier: tName === "SQLite" ? "architect" : tName === "TypeScript" ? "proficient" : null, lastPracticedAt: tName === "SQLite" ? "2023-06" : null, confirmationState: "owner_confirmed" }, at);
+    sayYes(db, node.id, { now: "2026-06-02T10:00:00.000Z" });
+    techNodes.set(tName, node);
+    const eRole = linkCareerNodes({ fromId: seniorRole.id, toId: node.id, relation: "uses_skill" }, at);
+    addCareerEvidence({ edgeId: eRole.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: `using ${tName}` }, at);
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: `using ${tName}` }, at);
+  }
+  const ePrintTs = linkCareerNodes({ fromId: printOrders.id, toId: techNodes.get("TypeScript")!.id, relation: "uses_skill" }, at);
+  addCareerEvidence({ edgeId: ePrintTs.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: "Print orders using TypeScript" }, at);
+  const ePrintSql = linkCareerNodes({ fromId: printOrders.id, toId: techNodes.get("SQLite")!.id, relation: "uses_skill" }, at);
+  addCareerEvidence({ edgeId: ePrintSql.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: "Print orders using SQLite" }, at);
+
+  // Thistledown Tools: cited by resumeA AND close copy resumeB -> must count as 1 distinct source!
+  const thistle = upsertCareerNode({ kind: "employer", name: "Thistledown Tools", validFrom: "2015-01", validTo: "2016-12" }, at);
+  const thistleRole = upsertCareerNode({ kind: "role", name: "Workshop manager", validFrom: "2015-01", validTo: "2016-12" }, at);
+  linkCareerNodes({ fromId: thistleRole.id, toId: thistle.id, relation: "role_at" }, at);
+  addCareerEvidence({ nodeId: thistleRole.id }, { sourceKind: "document", source: `${resumeA.link}#line=4`, passage: "Thistledown Tools — Workshop manager (2015-01 to 2016-12)" }, at);
+  addCareerEvidence({ nodeId: thistleRole.id }, { sourceKind: "document", source: `${resumeB.link}#line=4`, passage: "Thistledown Tools — Workshop manager (2015-01 to 2016-12)" }, at);
+
+  // 3 more jobs using SQLite so SQLite is at 4 jobs ("and 1 more") with 2 distinct date spans.
+  const extraJobs = [
+    ["Moorhen Press", "Systems developer", "2012-01", "2014-06", 5],
+    ["Gullwing Ferries", "Junior developer", "2010-01", "2011-12", 6],
+    ["Corrigan & Vale Print", "Apprentice builder", "2008-06", "2009-12", 7],
+  ] as const;
+  const sqlite = techNodes.get("SQLite")!;
+  for (const [empName, roleName, from, to, line] of extraJobs) {
+    const emp = upsertCareerNode({ kind: "employer", name: empName, validFrom: from, validTo: to, confirmationState: "owner_confirmed" }, at);
+    const role = upsertCareerNode({ kind: "role", name: roleName, validFrom: from, validTo: to, confirmationState: "owner_confirmed" }, at);
+    linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at" }, at);
+    sayYes(db, emp.id, { now: "2026-06-02T10:00:00.000Z" });
+    sayYes(db, role.id, { now: "2026-06-02T10:00:00.000Z" });
+    addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${resumeA.link}#line=${line}`, passage: `${empName} — ${roleName}` }, at);
+    const es = linkCareerNodes({ fromId: role.id, toId: sqlite.id, relation: "uses_skill" }, at);
+    addCareerEvidence({ edgeId: es.id }, { sourceKind: "document", source: `${resumeA.link}#line=${line}`, passage: "SQLite" }, at);
+  }
+
+  // Held employer & held project backed ONLY by heldPaper -> must never show or be counted!
+  const heldEmp = upsertCareerNode({ kind: "employer", name: "Held client firm", validFrom: "2021-01", validTo: "2021-12" }, at);
+  const heldProj = upsertCareerNode({ kind: "project", name: "Secret project", validFrom: "2021-01", validTo: "2021-12" }, at);
+  linkCareerNodes({ fromId: heldProj.id, toId: larkspur.id, relation: "part_of" }, at);
+  addCareerEvidence({ nodeId: heldEmp.id }, { sourceKind: "document", source: `${heldPaper.link}#line=1`, passage: "Held client firm" }, at);
+  addCareerEvidence({ nodeId: heldProj.id }, { sourceKind: "document", source: `${heldPaper.link}#line=1`, passage: "Secret project" }, at);
+  db.close();
+
+  // Orderbase taken in automatically from 2 distinct free documents mentioning Marlo Quill.
+  suggest(home, {
+    source: `${resumeA.link}#line=2`,
+    change: { do: "fact", kind: "skill", name: "Orderbase" },
+    passage: "Larkspur Maps — Senior software developer (2019-01 to 2023-06): led Print orders for Tansy & Rook, Route sheets, and Legend editor using Orderbase, TypeScript, SQLite, Python, Node.js, React, PostgreSQL, Redis, and Git.",
+    place: "line 2",
+  });
+  suggest(home, {
+    source: `${refLetter.link}#line=1`,
+    change: { do: "fact", kind: "skill", name: "Orderbase" },
+    passage: "Marlo Quill worked at Larkspur Maps on Print orders for Tansy & Rook and used Orderbase across the print queue.",
+    place: "line 1",
+  });
+  await runAuto(home, { level: "careful", open: true });
+
+  // Tie Orderbase to Larkspur Maps & Print orders so Larkspur Maps has 9 technologies.
+  const db2 = new DatabaseSync(twinDbPath(home));
+  const ob = db2.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND name = 'Orderbase'").get() as { id: number } | undefined;
+  if (ob) {
+    const eObRole = linkCareerNodes({ fromId: seniorRole.id, toId: ob.id, relation: "uses_skill" }, { db: db2, now: "2026-06-03T09:00:00.000Z" });
+    addCareerEvidence({ edgeId: eObRole.id }, { sourceKind: "document", source: `${resumeA.link}#line=2`, passage: "using Orderbase" }, { db: db2, now: "2026-06-03T09:00:00.000Z" });
+    const eObProj = linkCareerNodes({ fromId: printOrders.id, toId: ob.id, relation: "uses_skill" }, { db: db2, now: "2026-06-03T09:00:00.000Z" });
+    addCareerEvidence({ edgeId: eObProj.id }, { sourceKind: "document", source: `${refLetter.link}#line=1`, passage: "used Orderbase across the print queue" }, { db: db2, now: "2026-06-03T09:00:00.000Z" });
+  }
+  db2.close();
+}
+
+// "record-60": 60 made-up jobs for AC 5 (50 rows + Show more -> 60 rows, focus moves to row 51).
+if (scenario === "record-60") {
+  createTwin(twinDbPath(home), "own").close();
+  const doc = addDocument(home, { name: "sixty-jobs.txt", text: "Sixty made-up workshop contracts." });
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  for (let i = 1; i <= 60; i++) {
+    const num = String(i).padStart(2, "0");
+    const year = 2026 - Math.floor((i - 1) / 3);
+    const emp = upsertCareerNode({ kind: "employer", name: `Workshop ${num}`, validFrom: `${year}-01`, validTo: `${year}-12`, confirmationState: "owner_confirmed" }, at);
+    const role = upsertCareerNode({ kind: "role", name: `Builder ${num}`, validFrom: `${year}-01`, validTo: `${year}-12`, confirmationState: "owner_confirmed" }, at);
+    linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at" }, at);
+    sayYes(db, emp.id, { now: "2026-06-02T09:00:00.000Z" });
+    sayYes(db, role.id, { now: "2026-06-02T09:00:00.000Z" });
+    addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: `Worked at Workshop ${num}.` }, at);
+  }
+  db.close();
 }
 
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.

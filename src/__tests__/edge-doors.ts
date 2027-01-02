@@ -102,7 +102,23 @@ export function everyDoor(db: DatabaseSync): string {
   try {
     const skills = skillsFor(home, addNeighbour(store, { name: `Reader ${Math.random()}`, reads: ["skills"] }).neighbour, {});
     return JSON.stringify({
-      listFacts: listFacts(db, { limit: 200 }).items.map(({ fresh: _fresh, ...rest }) => rest),
+      listFacts: listFacts(db, { limit: 200 }).items.map(({
+        fresh: _fresh,
+        sources: _sources,
+        state: _state,
+        takenIn: _takenIn,
+        from: _from,
+        to: _to,
+        useSpans: _useSpans,
+        projects: _projects,
+        clients: _clients,
+        technologies: _technologies,
+        forWhom: _forWhom,
+        where: _where,
+        technologyList: _technologyList,
+        presence: _presence,
+        ...rest
+      }) => rest),
       listEvidence: links.map((fact) => listEvidence(db, { fact })),
       connections: connections(db),
       open: links.map((link) => openSource(db, link)),

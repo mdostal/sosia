@@ -1,0 +1,18 @@
+step_id: review
+status: completed
+timestamp: "2027-01-01T18:13:00Z"
+kind: "Self-check by the implementer against .pHive/design/career-record/ brief and screenshots."
+compared: "Own screenshots from record-career at 1440 and 390, light and dark (Jobs full, Jobs open, Projects full, Technologies full, Error), beside .pHive/design/career-record/v2-*.png; Playwright checks at 1440, 1100, 390, 320, light and dark, 200% text, keys only, reduced motion, and axe."
+found_and_fixed:
+  - "PostgreSQL wrapped mid-word in Technologies because body sets overflow-wrap: anywhere; set overflow-wrap: break-word and min-width: 11rem on .rec-table tbody th."
+  - "Sortable column headers (Sources, Your yes) sat higher than non-sortable headers because .sort-button inherited min-height: 44px; scoped .rec-table thead th .sort-button to min-height: 24px with baseline alignment."
+  - "At 1440px, main's 980px max-width kept the opened Page below 47rem so Where it is written fell under the claims instead of into the right-hand margin; widened main:has(.rec-root) to max-width: 1240px at >=1100px so the 280px list, claims, and right-hand source margin sit side by side."
+  - "Added the Filter label before filter chips, 'Sources counts distinct sources' in the summary line, and the cross icon in ErrorBox to match v2-jobs-full and v2-error."
+differences:
+  - "Jobs Projects and Technologies columns show numeric counts (per AC 1 and AC 9 performance budget) instead of the drawing's inline '3 projects' / 'TypeScript, Orderbase, Python +11' preview text."
+  - "Search 'Only' dropdown preserves /api/search's existing kinds (Everything, Facts, Evidence, Recordings) rather than per-tab kinds."
+  - "Pagination uses 'Show more' (cursor paging without total count) instead of 'Showing 50 of 60 / Show 10 more'."
+  - "Certificates tab columns remain unchanged for rt-104."
+  - "Technologies keeps 'Sort by level' as a toggle button beside the filter chips after Level, Proof and Last used moved onto the opened Page (AC 7)."
+limitations:
+  - "Not run: a real screen reader, a real phone, Windows forced-colors hardware, or independent reviewer."

@@ -1,0 +1,13 @@
+step_id: test-spec
+status: completed
+timestamp: "2027-01-01"
+artifacts:
+  - src/__tests__/owner.test.ts
+  - web/src/__tests__/record.test.tsx
+  - web/src/__tests__/certificates.test.tsx
+  - web/src/__tests__/fake-server.ts
+notes: |-
+  Added failing tests before implementation for all rt-82 acceptance criteria:
+  - src/__tests__/owner.test.ts: AC 1 (Larkspur Maps 2 roles, 3 projects, 9 technologies, employer without role), AC 2 (close versions of one resume count as 1 distinct source and match only='one-source'), AC 3 (Orderbase taken in automatically in only='taken-in' until owner says yes), AC 8 & Projects (Where lists 3 jobs + more count, useSpans, forWhom, held pieces silent in counts and names), AC 9 (5,000 facts + 30,000 waiting suggestions under 0.5 s CPU), and GET /api/facts query validation.
+  - web/src/__tests__/record.test.tsx & certificates.test.tsx: Jobs/Projects/Technologies tabs and columns, URL aliases (view=roles, view=employers, view=skills), 3 filter chips, 50-row Show more with focus to row 51, opened Page with skill level/proof/last used/certificates, empty filter, nothing found, error with Try again, sort by level on Technologies.
+  Verified red phase: new backend and web tests fail on unchanged code. E2E Playwright specs in web/e2e/record.spec.ts will be added alongside serve.ts scenarios for visual & browser verification.

@@ -154,13 +154,25 @@ const limit = z.coerce.number().int().min(1).max(200).optional();
 const until = z.string().regex(/^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/).optional();
 const fact = z.string().regex(/^(\d+|sosia:fact\/\d+)$/);
 const flag = z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true").optional();
+const NOT_A_PLACE = "That is not a place in this list. Open the list again from the top.";
 const QUERIES = {
   added: z.object({ limit }),
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
-  // kind=role, or kind=client,domain for several.
-  facts: z.object({ kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
+  // kind=role, or kind=client,domain for several; group=jobs for Jobs; order=name; only=not-yet,taken-in,one-source.
+  facts: z.object({
+    kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(),
+    group: z.enum(["jobs"]).optional(),
+    order: z.enum(["name"]).optional(),
+    only: z.string().max(100).transform((v) => v.split(",")).pipe(z.array(z.enum(["not-yet", "taken-in", "one-source"])).min(1)).optional(),
+    waiting: flag,
+    text: z.string().max(200).optional(),
+    // By id; with order=name, the last id and name together.
+    after: z.string().regex(/^\d+(~[A-Za-z0-9_-]*)?$/).optional(),
+    limit,
+    // A cursor by name belongs to order=name, a cursor by id to the other order.
+  }).refine((q) => q.after === undefined || q.after.includes("~") === (q.order === "name"), { path: ["after"] }),
   evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.
@@ -172,7 +184,8 @@ const QUERIES = {
 
 function parse<T extends z.ZodType>(schema: T, params: URLSearchParams): z.infer<T> {
   const result = schema.safeParse(Object.fromEntries(params));
-  if (!result.success) throw badRequest();
+  // A cursor that does not fit its list is said as such.
+  if (!result.success) throw result.error.issues.some((issue) => issue.path[0] === "after") ? badRequest(NOT_A_PLACE) : badRequest();
   return result.data;
 }
 

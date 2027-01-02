@@ -78,6 +78,24 @@ test("a recording another program wrote is decided on its own page, by keys alon
   await look(page, "voice");
 });
 
+test("a fact that is not held does not open as held, and on a phone its page comes into view", async ({ page, serve }) => {
+  test.setTimeout(90_000);
+  await openWindow(page, await serve("held-recordings"));
+  await opened(page);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await go(page, "#/record?view=technologies");
+    await page.getByRole("button", { name: /^Fork rakes/ }).first().click();
+    const title = page.getByRole("heading", { name: "Fork rakes", exact: true });
+    await expect(title).toBeInViewport();
+    await expect(title).toBeFocused();
+    await expect(page.locator("main")).not.toContainText(/A held piece|kept out until you decide/i);
+    await expect(page.locator("main")).toContainText(/waits for your yes/i);
+    await look(page, `not-held-${size.width}`);
+    await go(page, "#/home");
+  }
+});
+
 test("a copy says where a held recording can be changed, and has no button that does nothing", async ({ page, serve }) => {
   await openWindow(page, await serve("held-recordings-mirror"));
   await opened(page);
