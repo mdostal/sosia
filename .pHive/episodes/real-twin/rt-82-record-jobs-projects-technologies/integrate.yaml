@@ -1,0 +1,10 @@
+step_id: integrate
+status: completed
+timestamp: "2027-01-01T18:13:00Z"
+result: "Draft pull request to dev from branch rt-82-record-jobs-projects; left in draft and unmerged per instructions."
+notes:
+  - "Did not touch Timeline.tsx, YearsOfUse.tsx, timeline-rows.ts, or the timeline part of app.css (owned by rt-80)."
+  - "Certificates tab columns left untouched for rt-104."
+  - "rt-81 can reuse the same opened Page / Record deep-link patterns; view=roles, view=employers and view=skills redirect in place."
+limitations:
+  - "Only named and touched test files were run (not the full repository suite), per instructions."

@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
-import { Mark, MarkKey, SureMark, YourYes } from "../parts/Marks.tsx";
+import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
 import { Page, type PageLoadState } from "../parts/Page.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
@@ -588,7 +588,10 @@ function View({ view, onOpenSource, failed, ...tools }: { view: ViewId; onOpenSo
 function ErrorBox({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="rec-err mo-appear" role="alert">
-      <div className="rec-err-head">Could not be read</div>
+      <div className="rec-err-head">
+        <Shape tone="no" />
+        <span>Could not be read</span>
+      </div>
       <p>Sosia could not read this just now. Nothing was changed.</p>
       <button type="button" className="btn mo-press" onClick={onRetry}>
         Try again

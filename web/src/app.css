@@ -8132,6 +8132,12 @@ html:has(.yu-axis) {
 }
 
 /* ---- Record: Jobs, Projects, Technologies (rt-82, Brief G) ---- */
+@media (min-width: 1100px) {
+  main:has(.rec-root) {
+    max-width: 1240px;
+  }
+}
+
 .rec-root {
   container: rec / inline-size;
   min-width: 0;
@@ -8291,6 +8297,7 @@ html:has(.yu-axis) {
   width: 100%;
   border-collapse: collapse;
   table-layout: auto;
+  overflow-wrap: break-word;
 }
 .rec-table thead th {
   font-weight: var(--weight-regular);
@@ -8301,6 +8308,14 @@ html:has(.yu-axis) {
   border-bottom: 1.5px solid var(--line);
   vertical-align: bottom;
 }
+.rec-table thead th .sort-button {
+  min-height: 24px;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  vertical-align: baseline;
+}
 .rec-table tbody td,
 .rec-table tbody th {
   padding: 8px 10px;
@@ -8310,6 +8325,9 @@ html:has(.yu-axis) {
   line-height: 1.35;
   text-align: left;
   font-weight: var(--weight-regular);
+}
+.rec-table tbody th {
+  min-width: 11rem;
 }
 .rec-table tbody td.num,
 .rec-table thead th.num {
@@ -8344,7 +8362,7 @@ html:has(.yu-axis) {
   text-decoration: underline;
   text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .rec-row-sub {
   font: var(--weight-regular) var(--text-xs) / 1.35 var(--font-body);
