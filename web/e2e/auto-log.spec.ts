@@ -186,6 +186,8 @@ test("mirror opens read-only with copy banner, zero write buttons, 44px touch ta
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
   await checkNoOverflow(page);
+  // The theme changes button colours through a transition, even with reduced motion.
+  await still(page);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
   // Verify reduced-motion leaves .auto-bar with zero transition/animation.
