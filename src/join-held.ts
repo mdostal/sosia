@@ -39,13 +39,22 @@ const part = (attributes: Record<string, unknown>, key: string): unknown => {
 const OWNERS_MARK = "life";
 
 /** Forgetting takes the same values out, for good: of facts and versions that go, and not what a yes says that goes too. */
-export interface Going { nodes: ReadonlySet<number>; versions: ReadonlySet<number>; /** What a suggestion says once the source is gone; null when it goes. */ says(suggestion: number, what: string): string | null; /** Whether a paper of it that stays gives the dates of that choice on a card. */ gives(suggestion: number, choice: string): boolean }
+export interface Going { nodes: ReadonlySet<number>; versions: ReadonlySet<number>; /** What a suggestion says once the source is gone; null when it goes. */ says(suggestion: number, what: string): string | null; /** Whether a paper of it that stays gives the dates of that choice on a card. */ gives(suggestion: number, choice: string): boolean; /** A join is taken back and nothing is forgotten: a yes to the whole fact goes on counting. */ undo?: true }
 
 const NODE_CELLS = [...FILL_COLUMNS, "valid_from", "valid_to"];
 
 /** Whether a join that stands took anything from the other fact. */
 export const anyFill = (db: DatabaseSync): boolean =>
   hasTable(db, "joins") && !!db.prepare(`SELECT 1 FROM joins WHERE undone_at IS NULL AND (instr(moved, '"t":"fill"') OR instr(moved, '"t":"dates"')) LIMIT 1`).get();
+
+/**
+ * Before a join is taken back: what came over to it from a forgotten one goes as if its fact went, so it stays where
+ * the owner says it or another joined fact gives it.
+ */
+export function giveUpFills(db: DatabaseSync, drop: number): void {
+  const versions = db.prepare("SELECT id FROM career_skill_versions WHERE skill_id = ?").all(drop) as Array<{ id: number }>;
+  settleFills(db, { nodes: new Set([drop]), versions: new Set(versions.map((one) => Number(one.id))), says: (_, what) => what, gives: () => true, undo: true });
+}
 
 export function settleFills(db: DatabaseSync, going?: Going): void {
   // Nearly every write ends here: no join filled anything.
@@ -113,6 +122,9 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     });
   };
 
+  /** What goes for good: a word of the owner's can go with it. Nothing does when a join is taken back. */
+  const forgetting = going?.undo ? undefined : going;
+
   // What the owner said of the fact itself: words in a suggestion they said yes to, or their yes to the fact as it stood.
   const yeses = hasTable(db, "suggestions") ? db.prepare("SELECT id, what, undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ?") : null;
   const level = hasTable(db, "owner_yes") ? db.prepare("SELECT fluency_tier FROM owner_yes WHERE node_id = ?") : null;
@@ -129,7 +141,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     // Only for the end the card asked about: of the other one they were told nothing.
     const { picked: dates, said } = parse(undo) as { picked?: { from?: string; to?: string }; said?: ChoiceSaid };
     if (!said || dates?.[cell.key === "valid_from" ? "from" : "to"] !== valuePrint(value)) return false;
-    return !going || said.n.some((id) => !going.nodes.has(id) && stillGives({ ...cell, id }, value)) || said.s.some((id) => going.gives(id, answer));
+    return !forgetting || said.n.some((id) => !forgetting.nodes.has(id) && stillGives({ ...cell, id }, value)) || said.s.some((id) => forgetting.gives(id, answer));
   });
   const saidOf = (cell: Cell, value: unknown): boolean => {
     if (cell.version) return false;
@@ -137,11 +149,11 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     if (cell.key === "fluency_tier") return (level?.get(cell.id) as { fluency_tier: string | null } | undefined)?.fluency_tier === value;
     const field = FIELD[cell.key];
     if (field && (yeses?.all(cell.id) as Said[] | undefined)?.some(({ id, what, undo }) => {
-      const now = going ? going.says(Number(id), what) : what;
-      return now !== null && [now, ...(going ? [] : [JSON.stringify((parse(undo) as { change?: unknown }).change ?? {})])].some((one) => same(parse(one)[field], value));
+      const now = forgetting ? forgetting.says(Number(id), what) : what;
+      return now !== null && [now, ...(forgetting ? [] : [JSON.stringify((parse(undo) as { change?: unknown }).change ?? {})])].some((one) => same(parse(one)[field], value));
     })) return true;
     // That yes is to what the fact says now: a value that has gone out since was not before them.
-    return !going && valuesAt(cell).some((one) => same(one, value)) && stepsInto(cell).some(({ join, entry }) => entry !== null && asItStands.get(`node:${cell.id}`, `sosia:fact/${cell.id}`, entry.y ?? 0, entry.y === undefined ? join.at : "") !== undefined);
+    return !forgetting && valuesAt(cell).some((one) => same(one, value)) && stepsInto(cell).some(({ join, entry }) => entry !== null && asItStands.get(`node:${cell.id}`, `sosia:fact/${cell.id}`, entry.y ?? 0, entry.y === undefined ? join.at : "") !== undefined);
   };
   const others = (steps: Step[], value: unknown, seen: ReadonlySet<string>): boolean => steps.some(({ join, from }) => from !== null && gives(from, join.drop, value, seen));
   /** Whether this fact, or one joined into it, says the same and is not held. */
@@ -189,6 +201,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
         const prints = (cell.key === ".since" ? SINCE : [cell.key.slice(1)]).map(keyPrint);
         heir.join.moved.push({
           t: "fill", id: heir.join.keep, at: String(rowOf(false, heir.join.keep)?.updated_at ?? at), ...rest,
+          ...(entry.out && cell.key === "summary" ? { out: entry.out } : {}), // So what the owner chose for these words still fits when they come back.
           c: !cell.version && !cell.key.startsWith(".") ? [FILL_COLUMNS.indexOf(cell.key as (typeof FILL_COLUMNS)[number])] : [],
           k: cell.key.startsWith(".") ? entry.k.filter(([print]) => prints.includes(print)).map((one): FillEntry["k"][number] => [...one]) : [],
           v: cell.version ? [[cell.id, at, [VERSION.indexOf(cell.key as (typeof VERSION)[number])]]] : [],
@@ -270,7 +283,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
       const last = lastPiece(db);
       for (const key of back) for (const join of filling) { const entry = entryFor(join, { version: false, id: keep, key }); if (entry) { entry.y = last; join.changed = true; } }
     }
-    if ("summary" in set && (set.summary === null || row.summary === null)) followChoices(db, keep, filling, before.print);
+    if ("summary" in set && (set.summary === null || row.summary === null)) followChoices(db, keep, filling, before.print, set.summary !== null);
   }
   for (const join of joins) for (const entry of fillsOf(join)) for (const [id, , columns] of entry.v) for (const at of columns) {
     const key = VERSION[at]!, row = rowOf(true, id), value = row && wanted({ version: true, id, key }, row[key]);
@@ -308,12 +321,14 @@ function allDrops(into: ReadonlyMap<number, Join[]>, keep: number): number[] {
  * out and come back are no reason to ask again, so what fitted them follows. A choice made while they were out is of the
  * fewer words: it does not cover what comes back, and waits for another look as after any change.
  */
-function followChoices(db: DatabaseSync, id: number, joins: readonly Join[], was: string): void {
+function followChoices(db: DatabaseSync, id: number, joins: readonly Join[], was: string, back: boolean): void {
   if (!attachChoices(db)) return;
   const link = `sosia:fact/${id}`, now = infoOf(db, link, fromGigradar(db))!.print, had = printsOf(was), gets = printsOf(now);
   const entries = joins.flatMap((join) => join.moved.flatMap((one) => (one.t === "fill" && (one as FillEntry).c.includes(FILL_COLUMNS.indexOf("summary")) ? [{ join, entry: one as FillEntry }] : [])));
   const kept = entries.find(({ entry }) => entry.out) ?? entries.at(-1);
   if (!kept) return;
+  // They come back, and nobody wrote down which choices fitted them: a choice there is now was made without them.
+  if (back && !kept.entry.out) return;
   const out = kept.entry.out, rows: string[] = [];
   // Only the very words that went out bring the choices back.
   if (!out || out.was === now)   for (const [table, said] of [["piece_seen", "set_at"], ["piece_sides", "set_at"], ["crossings", "said_at"], ["client_names", "said_at"]] as const) {

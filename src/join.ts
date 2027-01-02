@@ -33,6 +33,7 @@ import { edgesShown, statesFor } from "./state.ts";
 import { factIdentities } from "./suggestion-identity.ts";
 import { attributesShown } from "./held-names.ts";
 import { emptyAgain, fillFrom, lastPiece, type FillEntry } from "./join-fill.ts";
+import { giveUpFills } from "./join-held.ts";
 import { giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
 import { saidTwo } from "./same-name-key.ts";
 import { standing } from "./twin.ts";
@@ -758,8 +759,8 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
 
     const moved = JSON.parse(row.moved) as MovedEntry[];
     const meta = moved.find((e): e is Extract<MovedEntry, { t: "meta" }> => e.t === "meta");
-    const datesEntry = moved.find((e): e is Extract<MovedEntry, { t: "dates" }> => e.t === "dates");
-    const filled = datesEntry !== undefined || moved.some((e) => e.t === "fill");
+    // What came over from a forgotten join did not change the fact when this one was made.
+    const filled = moved.some((e) => (e.t === "dates" || e.t === "fill") && !e.over);
     const seqAtJoin = meta?.seq ?? 0;
 
     // Check whether a later active join rests on any edge, version, or date written by this join.
@@ -775,7 +776,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
           (e.t === "ev_edge" && createdEdgeIds.has(e.to)) ||
           (e.t === "edge_drop" && e.to !== undefined && createdEdgeIds.has(e.to)) ||
           (e.t === "ev_ver" && movedVersionIds.has(e.to)) ||
-          ((e.t === "dates" || e.t === "fill") && later.keep_id === keepId && filled),
+          ((e.t === "dates" || e.t === "fill") && !e.over && later.keep_id === keepId && filled),
       );
       if (touches) {
         throw new JoinError("refused", `A later join (join ${later.id}) rests on what this join moved; undo that join first`);
@@ -826,8 +827,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       throw new JoinError("refused", "A later yes changed the same fact; take that one back first");
     }
 
-    // What came over from a forgotten join did not change the fact when this one was made.
-    const expectedKeepAt = moved.some((e) => (e.t === "dates" || e.t === "fill") && !e.over) ? row.joined_at : meta?.keepAt;
+    const expectedKeepAt = filled ? row.joined_at : meta?.keepAt;
     if (expectedKeepAt && keepRow.updated_at !== expectedKeepAt) {
       throw new JoinError("refused", "A later edit changed the same fact; take that one back first");
     }
@@ -992,8 +992,10 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
     const restoreFacet = db.prepare("UPDATE career_facets SET node_id = ? WHERE node_id = ? AND facet = ?");
     const restoredEdgeIds: number[] = [];
 
+    if (moved.some((e) => (e.t === "dates" || e.t === "fill") && e.over)) giveUpFills(db, dropId);
     for (let i = moved.length - 1; i >= 0; i -= 1) {
       const entry = moved[i]!;
+      if ((entry.t === "fill" || entry.t === "dates") && entry.over) continue;
       switch (entry.t) {
         case "meta":
           break;
