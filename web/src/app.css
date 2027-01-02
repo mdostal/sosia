@@ -659,21 +659,48 @@ svg [data-lit]:not(:focus-visible) {
   margin: var(--space-1) 0 var(--space-3);
 }
 
-@media (min-width: 1100px) {
-  main:has(.home-q):not(:has(.source)) {
-    max-width: 1280px;
-  }
+/* Two columns (rt-87): what you can do and what is in it at the left, what needs you at the right. The left parts float,
+   so each column has its own height and the parts stay one list, in the order they are read. */
+main:has(> .home-two) {
+  max-width: 1272px;
+}
 
-  main:not(:has(.source)) .home:has(> .home-q) {
-    display: grid;
-    grid-template: auto 1fr / minmax(0, 1fr) 380px;
-    column-gap: var(--space-10);
-  }
+.home-two {
+  display: flow-root;
+}
 
-  main:not(:has(.source)) .home > .home-q {
-    grid-area: 1 / 2 / span 2;
-    align-self: start;
-  }
+.home-two > * {
+  margin-left: calc(100% - 380px);
+}
+
+.home-two > :is(.home-first, .home-rest) {
+  float: left;
+  clear: left;
+  width: calc(100% - 380px - var(--space-10));
+  margin-left: 0;
+}
+
+.home-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  gap: var(--space-4);
+}
+
+.home-pair:not(:empty) {
+  margin-bottom: var(--space-6);
+}
+
+.home .home-pair > section,
+.home-two > .home-first > section {
+  margin-bottom: 0;
+}
+
+.home-two > .home-first {
+  margin-bottom: var(--space-4);
+}
+
+.home h2 {
+  margin-top: 0;
 }
 
 /* Five cards about how you sound (vt-06, voice-cards/v2.html homecard). */
@@ -716,27 +743,30 @@ svg [data-lit]:not(:focus-visible) {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1.5px solid var(--edge);
 }
 
+.home-two .counts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* A count opens the record of what it counts (PANT-4401). */
 .count-card {
-  background: var(--lift);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-large);
-  padding: var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-}
-
-/* A count opens the record of what it counts (PANT-4401): it opens something, so its outline is edge, not line. */
-a.count-card {
-  height: 100%;
+  gap: 2px;
   box-sizing: border-box;
-  border-color: var(--edge);
+  height: 100%;
+  padding: 10px var(--space-4) 10px 0;
+  border-bottom: 1px solid var(--line);
   color: var(--ink);
   text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+main a.count-card {
+  color: var(--ink);
 }
 
 .count-go {
@@ -744,13 +774,14 @@ a.count-card {
   padding-top: var(--space-1);
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
+  color: var(--twin-text);
 }
 
 .count-card .big strong {
-  display: block;
   font-family: var(--font-heading);
-  font-size: var(--text-xl);
-  line-height: var(--leading-heading);
+  font-size: var(--text-lg);
+  line-height: 1.2;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .missing,
@@ -800,6 +831,35 @@ a.count-card {
 .home-ask > p {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* What waits stands in plain rows on Home, its name underlined, its Yes and No beside it. */
+.home .waiting > li {
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.home-ask > :is(.row-button, .row-text) {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.home-ask .fact-name {
+  overflow-wrap: anywhere;
+}
+
+.home-ask > .row-button .fact-name {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.home-ask .soft {
+  overflow-wrap: anywhere;
 }
 
 /* Links in a sentence on Home still get a full tap target. */
@@ -1945,9 +2005,6 @@ select {
     font-size: var(--text-lg);
   }
 
-  .counts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* ---------- the phone's bar ---------- */

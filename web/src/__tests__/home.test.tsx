@@ -382,3 +382,37 @@ describe("home: five cards about how you sound (vt-06)", () => {
     }
   });
 });
+
+describe("home in two columns (rt-87)", () => {
+  const order = () => [...document.querySelectorAll(".home h2")].map((h) => h.textContent);
+  const routes = {
+    "/api/status": { body: { twin: { ...STATUS, suggestionsWaiting: 0 } } },
+    "/api/facts": waitingFacts([fact(1, "Wheel truing")]),
+    "/api/voice/round": { body: { round: null, waiting: 3 } },
+    "/api/model": { body: { model: null } },
+    "/api/chats": { body: { items: [] } },
+  };
+  const wide = (width: number) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width >= 1100 ? width - 250 : width - 32);
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("what needs you stands in the second column, and is read after the first", async () => {
+    wide(1440);
+    fakeServer(routes);
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { name: "How you sound" });
+    expect(document.querySelector(".home-two")).not.toBeNull();
+    expect(order()).toEqual(["Try a question", "First steps", "How you sound", "In it", "What is missing", "Waiting for your yes"]);
+  });
+
+  it("on a copy of GigRadar there is no Yes and no No", async () => {
+    wide(390);
+    fakeServer({ ...routes, "/api/status": { body: { twin: { ...STATUS, mode: "mirror" } } } });
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("list", { name: "Waiting for your yes" });
+    expect(document.querySelector(".home-two")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Yes|No), / })).toBeNull();
+  });
+});

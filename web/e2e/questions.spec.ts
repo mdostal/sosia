@@ -457,11 +457,13 @@ test("keys alone: reading order, Escape closes one layer, Enter answers and undo
   const larkspur = question(page, "Larkspur Maps");
   await page.getByRole("link", { name: /What am I best at/ }).focus();
   const said: string[] = [];
-  for (let i = 0; i < 8; i += 1) {
+  // The left column first (rt-87): the four counts stand between the question to try and these.
+  for (let i = 0; i < 12; i += 1) {
     await page.keyboard.press("Tab");
     said.push(await page.evaluate(() => document.activeElement!.textContent!.trim()));
   }
-  expect(said).toEqual(["Larkspur Maps", "Open the paper", "Choose 2018", "Open the paper", "Choose 2019", "Something else", "I don't know", "Later"]);
+  expect(said.slice(0, 4).every((name) => name.endsWith("→"))).toBe(true);
+  expect(said.slice(4)).toEqual(["Larkspur Maps", "Open the paper", "Choose 2018", "Open the paper", "Choose 2019", "Something else", "I don't know", "Later"]);
   // A paper opens over it and gives the focus back.
   await larkspur.getByRole("button", { name: "Open the paper" }).first().focus();
   await page.keyboard.press("Enter");
