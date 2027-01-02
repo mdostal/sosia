@@ -39,7 +39,7 @@ import { nearFactKey, sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
 import { acceptLineIn, acceptTie, type Change, DecisionError, refuseLineIn, refuseTiesIn, type Said, saidFreely, sourcesOf, type SuggestionRow, writer } from "./record.ts";
 import { edgesShown, statesFor, type Piece, type Stated } from "./state.ts";
-import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
+import { certificateIdentity, datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
 import { certRowMatchesTieEnd, endOnFile, type Tie } from "./ties.ts";
 
@@ -60,6 +60,7 @@ const NONE_GROUP = "card:none";
 export interface DateCount { at: string; sources: number }
 /** One place a line was read: a link that opens it, the document's name, and the words. */
 export interface Place { link: string; name: string | null; passage: string; against?: true }
+export interface CertificateChoice { id: number; link: string; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null }
 export interface CareerLine {
   /** Names the line as it was shown. It changes when anything about the line does, so an answer to an older showing is refused. */
   key: string;
@@ -82,6 +83,8 @@ export interface CareerLine {
   under?: string;
   /** Keys of ends that are not on file yet and must be taken first. */
   needs?: string[];
+  /** Certificates on file that this line could be. The owner says which one (`LineAnswer.target`), or that it is another one. */
+  which?: CertificateChoice[];
   /** Print of an open question (filled by rt-64b). */
   question?: string;
   /** Open questions for this line, with `print` matching `key` (rt-18). */
@@ -2054,7 +2057,24 @@ function countDates(line: Line, end: "from" | "to"): DateCount[] {
   return [...counts].map(([at, sources]) => ({ at, sources: sources.size })).sort((a, b) => b.sources - a.sources || (a.at < b.at ? -1 : 1));
 }
 
-function shown(nameOf: ReturnType<typeof sourceNames>, line: Line): CareerLine {
+const certFieldsOf = (line: Line): Pick<CertDetails, "issuer" | "credentialId" | "skills"> =>
+  line.kind !== "certification"
+    ? {}
+    : {
+        ...(line.cert?.issuer ? { issuer: line.cert.issuer } : {}),
+        ...(line.cert?.credentialId ? { credentialId: line.cert.credentialId } : {}),
+        ...(line.cert?.skills?.length ? { skills: line.cert.skills } : {}),
+      };
+
+/** The certificates on file that a certificate line without a fact could be: never a withdrawn, denied or held one. */
+function certificatesFor(line: Line, facts: FactIdentities): FactRow[] {
+  if (line.kind !== "certification" || line.fact || !line.items.length) return [];
+  const sole = (end: "from" | "to"): string | undefined => { const dates = countDates(line, end); return dates.length === 1 ? dates[0]!.at : undefined; };
+  const from = sole("from"), to = sole("to");
+  return factMatches({ do: "fact", kind: "certification", name: line.name, ...certFieldsOf(line), ...(from ? { from } : {}), ...(to ? { to } : {}) }, facts).sure;
+}
+
+function shown(nameOf: ReturnType<typeof sourceNames>, line: Line, facts?: () => FactIdentities): CareerLine {
   const places = new Map<string, Place>();
   const add = (one: Words, against: boolean): void => {
     const key = JSON.stringify([one.source, one.passage, against]);
@@ -2070,6 +2090,7 @@ function shown(nameOf: ReturnType<typeof sourceNames>, line: Line): CareerLine {
     line.kind === "tie"
       ? [...(line.tieItems?.map((item) => item.id) ?? []), ...(line.ownedSkillIds ?? [])]
       : line.items.map((item) => item.id);
+  const which = facts && line.kind === "certification" && !fact && line.items.length ? certificatesFor(line, facts()) : [];
   return {
     key: line.key,
     kind: line.kind,
@@ -2077,7 +2098,7 @@ function shown(nameOf: ReturnType<typeof sourceNames>, line: Line): CareerLine {
     ids,
     fact: fact && { id: fact.row.id, link: `sosia:fact/${fact.row.id}`, name: fact.row.name, confirmed: fact.confirmed, from: fact.from, to: fact.to },
     sources: line.sources.size,
-    ticked: !against && !line.unplaced && !line.question,
+    ticked: !against && !line.unplaced && !line.question && !which.length,
     against,
     unplaced: line.unplaced,
     from: countDates(line, "from"),
@@ -2085,6 +2106,14 @@ function shown(nameOf: ReturnType<typeof sourceNames>, line: Line): CareerLine {
     places: [...places.values()],
     ...(line.under ? { under: line.under } : {}),
     ...(line.needs?.length ? { needs: line.needs } : {}),
+    ...(which.length
+      ? {
+          which: which.map((row) => {
+            const is = certificateIdentity(row);
+            return { id: row.id, link: `sosia:fact/${row.id}`, name: row.name, issuer: is.issuer ?? null, credentialId: is.credentialId ?? null, from: is.from ?? null, to: is.to ?? null };
+          }),
+        }
+      : {}),
     ...(line.question ? { question: line.question } : {}),
     ...(line.questions?.length ? { questions: line.questions } : {}),
   };
@@ -2309,14 +2338,20 @@ export function careerDate(text: string): string | null {
 
 export const MAX_SEEN = 300;
 
-function toCareerCard(nameOf: ReturnType<typeof sourceNames>, group: Group): CareerCard {
+/** Read only when a line asks for it, and then once. */
+const factsOnce = (db: DatabaseSync): (() => FactIdentities) => {
+  let facts: FactIdentities | undefined;
+  return () => (facts ??= factIdentities(db));
+};
+
+function toCareerCard(nameOf: ReturnType<typeof sourceNames>, group: Group, facts: () => FactIdentities): CareerCard {
   return {
     of: group.of,
     employer: group.employer,
     spellings: group.spellings,
     seen: group.seen,
     sources: group.sources.size,
-    lines: group.lines.map((line) => shown(nameOf, line)),
+    lines: group.lines.map((line) => shown(nameOf, line, facts)),
   };
 }
 
@@ -2365,9 +2400,9 @@ export function careerCards(db: DatabaseSync, { limit = 3, seen = [] }: { limit?
   if (seen.length > MAX_SEEN) throw new Error(`At most ${MAX_SEEN} seen employer keys may be sent`);
   const shownKeys = new Set(seen);
   const left = groupLines(db).groups.filter((group) => !group.seen.some((key) => shownKeys.has(key)));
-  const page = left.slice(0, limit), nameOf = sourceNames(db);
+  const page = left.slice(0, limit), nameOf = sourceNames(db), facts = factsOnce(db);
   return {
-    cards: page.map((group) => toCareerCard(nameOf, group)),
+    cards: page.map((group) => toCareerCard(nameOf, group, facts)),
     more: left.length > page.length,
   };
 }
@@ -2382,7 +2417,7 @@ export function careerCardForSuggestion(db: DatabaseSync, suggestionId: number):
         ? (line.tieItems?.some((item) => item.id === suggestionId) ?? false) || (line.ownedSkillIds?.includes(suggestionId) ?? false)
         : line.items.some((item) => item.id === suggestionId),
     );
-    if (has) return toCareerCard(nameOf, group);
+    if (has) return toCareerCard(nameOf, group, factsOnce(db));
   }
   return null;
 }
@@ -2958,7 +2993,8 @@ export function conflictsForEmployerFacts(
 }
 
 /** The owner's answer to one line. A date is one of the line's, one the owner typed, or null for "not known". */
-export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
+/** `target`: one of the line's `which`, or "new" when it is another one. */
+export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined; target?: number | "new" | undefined }
 export interface LineResult {
   key: string;
   /** `changed`: the line is no longer as it was shown. `conflict`: `message` says what is in the way. Neither stored anything. */
@@ -3171,14 +3207,7 @@ function answerIn(
 
   const { fact } = line;
   const employer = group.of === "employer" && SCOPED_FACT_KINDS.has(line.kind) ? { employer: line.employer } : {};
-  const certFields =
-    line.kind === "certification"
-      ? {
-          ...(line.cert?.issuer ? { issuer: line.cert.issuer } : {}),
-          ...(line.cert?.credentialId ? { credentialId: line.cert.credentialId } : {}),
-          ...(line.cert?.skills?.length ? { skills: line.cert.skills } : {}),
-        }
-      : {};
+  const certFields = certFieldsOf(line);
 
   if (!yes) {
     refuseLineIn(db, {
@@ -3209,6 +3238,28 @@ function answerIn(
   }
   const first = lead[0]?.change, summary = first?.do === "fact" ? first.summary : undefined;
   const change: FactChange = { do: "fact", kind: line.kind, name: line.name, ...employer, ...certFields, ...(summary ? { summary } : {}), ...dates };
+  if (line.kind === "certification") {
+    const could = certificatesFor(line, facts), fits = factMatches(change, facts).sure;
+    if (typeof answer.target === "number" && !could.some((row) => row.id === answer.target)) {
+      throw new DecisionError("decided", "That certificate no longer matches this line. Look at it again");
+    }
+    const onto = typeof answer.target === "number" ? could.find((row) => row.id === answer.target) : answer.target === undefined && fits.length === 1 ? fits[0] : undefined;
+    if (onto) {
+      // The dates on file stay, unless the owner typed others.
+      const is = certificateIdentity(onto);
+      const start = answer.from === undefined ? (is.from ?? null) : from, end = answer.to === undefined ? (is.to ?? null) : to;
+      if (!ordered({ from: start, to: end })) throw new DecisionError("decided", "Start must not be after end");
+      const kept: FactChange = {
+        do: "fact", kind: "certification", name: onto.name, ...certFields, ...(onto.summary ? { summary: onto.summary } : {}),
+        ...(is.issuer ? { issuer: is.issuer } : {}), ...(is.credentialId ? { credentialId: is.credentialId } : {}), ...(start ? { from: start } : {}), ...(end ? { to: end } : {}),
+      };
+      const result = acceptLineIn(db, { ids, fact: onto.id, change: kept, edit: start !== (is.from ?? null) || end !== (is.to ?? null) }, now);
+      return { key: line.key, state: "saved", ...result };
+    }
+    if (answer.target !== "new" && fits.length) throw new DecisionError("decided", "This could be more than one certificate on file. Say which one it is, or that it is another one");
+    const result = acceptLineIn(db, { ids, fact: null, apart: true, change, edit: true }, now);
+    return { key: line.key, state: "saved", ...result };
+  }
   const same = factMatches(change, facts);
   const sameStates = same.sure.length ? statesFor(db, sourceHolds(db)) : null;
   if (
@@ -3217,7 +3268,6 @@ function answerIn(
       if (st === "held" || st === "denied") return false;
       return (
         row.kind === "employer" ||
-        row.kind === "certification" ||
         row.kind === "client" ||
         group.of === "none" ||
         facts.byId.get(row.id)?.some((entry) => entry.identity.employer === group.key)

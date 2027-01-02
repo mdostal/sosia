@@ -26,7 +26,7 @@ import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { checkPapers, holdPaper, releasePaper } from "../../src/paper-hold.ts";
 import { runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
-import { accept, addDocument, listSuggestions, noteProgram, sayYesToFact, suggest } from "../../src/record.ts";
+import { accept, addDocument, addOwnFact, listSuggestions, noteProgram, sayYesToFact, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60", "held-recordings", "held-recordings-mirror", "same-name"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60", "held-recordings", "held-recordings-mirror", "same-name"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -513,6 +513,14 @@ if (scenario === "job-cards") {
   putTieAgain(`${p1.link}#line=4`, p1Lines[3]!, { kind: "skill", name: "Inkpress", to: { kind: "role", name: "Typesetter", employer: "Moorhen Press" } });
   putTieAgain(`${p2.link}#line=3`, p2Lines[2]!, { kind: "skill", name: "Inkpress", to: { kind: "role", name: "Typesetter", employer: "Moorhen Press" } });
   dbTies.close();
+}
+
+// "which-certificate": a paper that could be one of three certificates on file, two of which look the same.
+if (scenario === "which-certificate") {
+  createTwin(twinDbPath(home), "own").close();
+  for (const extra of [{ credentialId: "HW-12", from: "2019", to: "2021" }, {}, {}]) addOwnFact(home, { do: "fact", kind: "certification", name: "Harbour Watch", issuer: "Tidewell Institute", ...extra }, { another: true });
+  const words = "Harbour Watch, a certificate of the Tidewell Institute", paper = addDocument(home, { name: "watch.txt", text: words });
+  suggest(home, { source: `${paper.link}#line=1`, change: { do: "fact", kind: "certification", name: "Harbour Watch", issuer: "Tidewell Institute" }, passage: words, place: "line 1" });
 }
 
 // "job-cards-130": one employer card with 130 tickable lines (80 projects + 50 ties) for >100 batching E2E.

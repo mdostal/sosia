@@ -921,7 +921,7 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 const CareerDate = z.string().max(10).refine((text) => careerDate(text) === text).nullable().optional();
 const CareerNext = z.object({ seen: z.array(z.string().min(1).max(200)).max(MAX_SEEN).optional() }).strict();
 const CareerAnswer = z.object({
-  lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate }).strict()).min(1).max(100)
+  lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate, target: z.union([z.number().int().positive(), z.literal("new")]).optional() }).strict()).min(1).max(100)
     .refine((lines) => new Set(lines.map((line) => line.key)).size === lines.length),
 }).strict();
 
