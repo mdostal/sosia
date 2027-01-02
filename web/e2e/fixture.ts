@@ -52,8 +52,12 @@ export async function openWindow(page: Page, served: Served): Promise<void> {
 }
 
 
-/** Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. */
+/**
+ * Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. A page that is still
+ * opening fades in only when it has come, so that comes first; one a test holds back on purpose is not waited for long.
+ */
 export async function still(page: Page): Promise<void> {
+  await page.locator(".pg-wait").first().waitFor({ state: "hidden", timeout: 3_000 }).catch(() => undefined);
   await page.evaluate(() =>
     Promise.all(
       document
