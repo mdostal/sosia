@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 /** What the record shows: a view, a sort ("level", or "-level" for the other way) and a filter. */
 export type RecordState = { view: string | null; sort: string | null; only: string | null };
-export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | ({ screen: "record"; open: string | null } & RecordState) | { screen: "map" } | { screen: "add"; open?: string; read?: boolean; forName?: string } | { screen: "waiting"; card?: number | null; tab?: "auto" } | { screen: "voice" } | { screen: "settings"; section?: string | null } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null; open: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const stripped = hash.replace(/^#/, "");
@@ -16,7 +16,8 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/add") {
     const open = params.get("open");
     const read = params.get("read") === "1";
-    return { screen: "add", ...(open ? { open } : {}), ...(read ? { read: true } : {}) };
+    const forName = params.get("for")?.trim();
+    return { screen: "add", ...(open ? { open } : {}), ...(read ? { read: true } : {}), ...(forName ? { forName } : {}) };
   }
   if (path === "/waiting") {
     const rawCard = params.get("card") ?? "";
@@ -50,6 +51,8 @@ export function readRoute(hash: string = location.hash): Route {
 export const openHref = (link: string): string => `#/record?open=${encodeURIComponent(link)}`;
 /** The address that opens a paper in the source panel right on Add. */
 export const addOpenHref = (link: string): string => `#/add?open=${encodeURIComponent(link)}`;
+/** The address that opens Add with a certificate named, to add the certificate itself (rt-104). It changes nothing by itself. */
+export const addForHref = (name: string): string => `#/add?for=${encodeURIComponent(name)}`;
 /** The address that lands on Add at the Read my papers card. */
 export const addReadHref = (): string => "#/add?read=1";
 /** The address of the record as it is shown: its view, sort and filter. */

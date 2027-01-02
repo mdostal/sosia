@@ -20,7 +20,7 @@ import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { accept, addDocument, addText, listSuggestions, sayNoToFact, sayYesToFact, suggest, suggestFromLines, write } from "../record.ts";
-import { answerQuestion, conflictsOf } from "../card-questions.ts";
+import { answerQuestion } from "../card-questions.ts";
 import { careerCards } from "../career-cards.ts";
 import { certificateKey } from "../certificates.ts";
 import { prove, status } from "../twin.ts";
@@ -1124,12 +1124,14 @@ describe("certificates in Record (rt-104)", () => {
 
     expect(rowOf("Orderbase Administrator 4")).toMatchObject({ version: "4", versions: ["4", "5"] });
 
+    // The row leads to the opened page; its question is the one answered there.
     const db = openTwin(home);
-    const line = careerCards(db, { limit: 50 }).cards.flatMap((card) => card.lines).find((l) => l.kind === "certification")!;
-    const question = conflictsOf(db, line).find((q) => q.kind === "version")!;
+    const id = Number(rowOf("Orderbase Administrator 4").link.split("/").pop());
+    const question = opened(db, id)!.fact.conflict!;
     db.close();
+    expect(question.kind).toBe("version");
     const five = question.choices.find((c) => c.label === "Orderbase Administrator 5")!;
-    answerQuestion(home, { print: line.key, question: question.question, choice: five.choice }, { now: NOW });
+    answerQuestion(home, { print: question.print, question: question.question, choice: five.choice }, { now: NOW });
 
     const after = rowOf("Orderbase Administrator 5");
     expect(after.version).toBe("5");

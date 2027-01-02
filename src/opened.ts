@@ -379,7 +379,13 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     for (const ev of evMap.get(`node:${root.id}`) ?? []) {
       registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
     }
-    return { fact: factBase, groups: [], numbered: toNumbered(), held: 0, head: headOfRoot() };
+    // A certificate carries its question (rt-104): the Record row "Version 4 or 5: which one?" leads here.
+    const certConflict =
+      root.kind === "certification"
+        ? conflictsForEmployerFacts(db, [], new Set([root.id]), { holds, evHolds, aside, nameOf, sourceKey, states, shows }).get(root.id)
+        : undefined;
+    const fact = certConflict ? { ...factBase, conflict: certConflict } : factBase;
+    return { fact, groups: [], numbered: toNumbered(), held: 0, head: headOfRoot() };
   }
 
   // ---- Graph traversal (every edge gated by `shows(edge.id)`) ----

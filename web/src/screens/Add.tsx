@@ -42,7 +42,7 @@ function outcome(added: Added): string {
 
 const said = (error: unknown, fallback: string) => (error instanceof ApiError && error.code !== "internal" ? error.message : fallback);
 
-export function Add({ open = null, focusReading = false, onSessionEnded }: { open?: string | null; focusReading?: boolean; onSessionEnded: () => void }) {
+export function Add({ open = null, focusReading = false, forName = null, onSessionEnded }: { open?: string | null; focusReading?: boolean; forName?: string | null; onSessionEnded: () => void }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [list, setList] = useState<List>({ state: "loading" });
   const [pasting, setPasting] = useState(false);
@@ -55,6 +55,12 @@ export function Add({ open = null, focusReading = false, onSessionEnded }: { ope
   const openerRef = useRef<HTMLElement | null>(null);
   const latelyHeadingRef = useRef<HTMLHeadingElement>(null);
   const addedDoesId = useId();
+  const forRef = useRef<HTMLParagraphElement>(null);
+
+  // Add it on a certificate (rt-104) lands here with the certificate named: the focus goes to that line.
+  useEffect(() => {
+    if (forName) forRef.current?.focus();
+  }, [forName]);
 
   useEffect(() => {
     setOpenLink(open);
@@ -184,6 +190,11 @@ export function Add({ open = null, focusReading = false, onSessionEnded }: { ope
   return (
     <div className="add">
       <h1>Give your twin something to learn from</h1>
+      {forName && (
+        <p className="add-for" ref={forRef} tabIndex={-1}>
+          For <b>{forName}</b>: add the certificate itself here. Nothing changes until you add it.
+        </p>
+      )}
       <div
         className={`dz${over ? " over" : ""}`}
         onDragOver={(event) => {

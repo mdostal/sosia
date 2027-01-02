@@ -174,6 +174,18 @@ export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
   certificate?: { issuer: string | null; credentialId: string | null };
+  /** A certificate's version, read from its name (rt-104); null when the name has none. */
+  version?: string | null;
+  /** Who gave a certificate; null when not on file. */
+  issuer?: string | null;
+  /** The certificate itself, when a free paper of it is on file: opened at its line. */
+  paper?: Place | null;
+  /** A paper of the certificate itself is on file but held: neither its name nor its words come back. */
+  paperHeld?: boolean;
+  /** No paper, and the owner typed it: it rests on their own word. */
+  ownWord?: boolean;
+  /** The versions the sources disagree on, when "which one?" is asked about this certificate. */
+  versions?: string[];
   link: string;
   kind: string;
   name: string;
