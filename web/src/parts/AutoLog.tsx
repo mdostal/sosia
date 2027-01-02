@@ -1,12 +1,14 @@
 // The log of what Sosia took in automatically, grouped by pass and job, with undo and take-in-again (rt-28a, Brief D).
-// Always says "pass" / "passes", never "round". No ratings here (rt-86). No waiting-yes / mo-meet / mo-tick motion.
+// Always says "pass" / "passes", never "round". Ratings are given in the hand opened from here (Judge, rt-86), not on
+// the log's lines. No waiting-yes / mo-meet / mo-tick motion.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send } from "../api.ts";
 import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLogPass, AutoUndo, LeftLine, LeftOut } from "../api/passes.ts";
 import { settingsAutomaticHref } from "../route.ts";
 import { MarkKey, SureMark } from "./Marks.tsx";
-import { AUTO_LOG_WORDS, autoKindWord } from "./states.ts";
+import { Judge } from "./Judge.tsx";
+import { AUTO_LOG_WORDS, JUDGE_WORDS, autoKindWord } from "./states.ts";
 import { day } from "./Turns.tsx";
 
 const NARROW = "(max-width: 1099px)";
@@ -135,6 +137,8 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [liveMessage, setLiveMessage] = useState<string>("");
   const [lastPressByScope, setLastPressByScope] = useState<Record<string, string>>({});
+  /** The hand of cards is open in place of the log. */
+  const [judging, setJudging] = useState(false);
 
   const announce = useCallback((msg: string) => {
     setLiveMessage("");
@@ -860,6 +864,24 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
 
   const log = data!;
 
+  if (judging) {
+    return (
+      <div ref={rootRef} className="auto-root">
+        <Judge
+          mirror={mirror}
+          level={log.level}
+          onOpenSource={onOpenSource}
+          onSessionEnded={onSessionEnded}
+          onClose={() => {
+            setJudging(false);
+            scheduleFocus("[data-judge-open]");
+            void loadOverview({ silent: true });
+          }}
+        />
+      </div>
+    );
+  }
+
   if (log.passes.length === 0) {
     return (
       <div ref={rootRef} className="auto-root">
@@ -1005,6 +1027,14 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
         <div className="auto-top-text">
           <p className="soft">{AUTO_LOG_WORDS.lead}</p>
           <MarkKey states={["auto"]} />
+          <p className="auto-judge">
+            <button type="button" className="btn mo-press" data-judge-open aria-describedby="auto-judge-sub" onClick={() => setJudging(true)}>
+              {JUDGE_WORDS.open}
+            </button>{" "}
+            <span id="auto-judge-sub" className="soft sm">
+              {JUDGE_WORDS.openSub}
+            </span>
+          </p>
         </div>
         {!mirror && (
           <div className="auto-top-acts">
