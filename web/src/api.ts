@@ -174,6 +174,14 @@ export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
   certificate?: { issuer: string | null; credentialId: string | null };
+  /** Only on a certificate (rt-104): the version in its name, its giver, and its own paper at its line. */
+  version?: string | null;
+  issuer?: string | null;
+  paper?: Place | null;
+  /** Why one of those is null: nothing on file, or held. */
+  certificateSeen?: Record<"version" | "issuer" | "number" | "paper", "there" | "waiting" | "not_shown" | "none">;
+  /** Its sources say two versions: which, and a waiting suggestion whose card asks it. */
+  whichVersion?: { versions: string[]; card: number | null };
   link: string;
   kind: string;
   name: string;

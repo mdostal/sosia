@@ -26,7 +26,7 @@ import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { checkPapers, holdPaper, releasePaper } from "../../src/paper-hold.ts";
 import { runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
-import { accept, addDocument, listSuggestions, noteProgram, sayYesToFact, suggest } from "../../src/record.ts";
+import { accept, addDocument, addOwnFact, listSuggestions, noteProgram, sayYesToFact, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60", "held-recordings", "held-recordings-mirror", "same-name"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1371,6 +1371,47 @@ if (scenario === "record-60") {
     addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: `Worked at Workshop ${num}.` }, at);
   }
   db.close();
+}
+
+// "record-certificates": every state of a certificate in Record (rt-104), made up:
+// four by Ledgerline (the certificate itself on file; only in a resume; ran out; two sources), Harbour safety as version
+// 4 and 5, Kiln firing with its own paper held beside a list, one the owner typed, and one with no giver on file.
+if (scenario === "record-certificates" || scenario === "record-certificates-mirror") {
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
+  setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+  const now = "2026-06-01T09:00:00.000Z";
+  const resume = addDocument(home, {
+    name: "marlo-resume.txt",
+    text: "Marlo Quill\nResume\nCertificates: Orderbase Administrator 4, Orderbase Basics, Ledger closing v2, Stock counts\nAlso: First aid, Harbour safety 4 from Thistledown",
+  });
+  const letter = addDocument(home, { name: "reference-letter.txt", text: "Marlo Quill holds Stock counts and keeps the shelves in order.\nThey passed Harbour safety 5 at Thistledown." });
+  const own = addDocument(home, { name: "orderbase-administrator-4.txt", text: "Ledgerline\nCertificate of Completion\nAwarded to Marlo Quill\nOrderbase Administrator 4\nMay 2023 to May 2035" });
+  const list = addDocument(home, { name: "course-list.txt", text: "Courses of Marlo Quill\nOn the list: Kiln firing" });
+  const sealed = addDocument(home, { name: "SECRET_HELD_CERT_77.txt", text: "Ember Guild certifies that Marlo Quill passed Kiln firing in Feb 2018, number EG-4471, good to Feb 2021." });
+  await checkPapers(home, { now: "2027-01-04T12:00:00Z" });
+  const cert = (name: string, issuer: string | null, dates: [string | null, string | null], yes: boolean, said: Array<[string, number, string]>, credentialId: string | null = null) => {
+    const node = upsertCareerNode({ kind: "certification", name, validFrom: dates[0], validTo: dates[1], attributes: { issuer, credentialId }, ...(yes ? { confirmationState: "owner_confirmed" as const } : {}) }, { db, now });
+    for (const [link, line, passage] of said) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${link}#line=${line}`, passage }, { db, now });
+    if (yes) sayYes(db, node.id, { now });
+  };
+  const listed = "Certificates: Orderbase Administrator 4, Orderbase Basics, Ledger closing v2, Stock counts";
+  cert("Orderbase Administrator 4", "Ledgerline", ["2023-05", "2035-05"], true, [[resume.link, 3, listed], [own.link, 4, "Orderbase Administrator 4"]], "LL-2041");
+  cert("Orderbase Basics", "Ledgerline", [null, null], false, [[resume.link, 3, listed]]);
+  cert("Ledger closing v2", "Ledgerline", ["2019-03", "2022-03"], true, [[resume.link, 3, listed]]);
+  cert("Stock counts", "Ledgerline", ["2020", null], false, [[resume.link, 3, listed], [letter.link, 1, "Marlo Quill holds Stock counts"]]);
+  cert("First aid", null, [null, null], false, [[resume.link, 4, "Also: First aid"]]);
+  cert("Harbour safety 4", "Thistledown", ["2021-09", null], false, [[resume.link, 4, "Harbour safety 4 from Thistledown"]]);
+  cert("Kiln firing", "Ember Guild", ["2018-02", "2021-02"], false, [[list.link, 2, "On the list: Kiln firing"], [sealed.link, 1, "Marlo Quill passed Kiln firing in Feb 2018"]], "EG-4471");
+  db.close();
+  addOwnFact(home, { do: "fact", kind: "certification", name: "Ferry radio", issuer: "Gullwing Ferries", from: "2016" }, { now });
+  suggest(home, { source: `${letter.link}#line=2`, change: { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: "Thistledown", from: "2021-09" }, passage: "They passed Harbour safety 5 at Thistledown." }, { now });
+  holdPaper(home, sealed.id);
+  if (scenario === "record-certificates-mirror") {
+    const mirrored = new DatabaseSync(twinDbPath(home));
+    setMeta(mirrored, "mode", "mirror");
+    mirrored.close();
+  }
 }
 
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.

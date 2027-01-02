@@ -88,7 +88,9 @@ export async function* careers(dir: string, first: number, count: number): Async
       const fate = fateOf();
       let [from, to] = DATES[roll(DATES.length)]!;
       if (to === "going" && !["role", "employer", "client", "project", "education", "certification"].includes(kind)) to = null;
-      const name = `${NAMES[kind]} ${(serial += 1)}`;
+      const numbered = `${NAMES[kind]} ${(serial += 1)}`;
+      // A number at the end of a certificate's name is its version, so every other one has none (rt-104).
+      const name = kind === "certification" && serial % 2 ? `${numbered} pin` : numbered;
       const id: number = store.upsertCareerNode(
         { kind, name, identityKey: `k${serial}`, ...(from ? { validFrom: from } : {}), ...(to && to !== "going" ? { validTo: to } : {}), ...(to === "going" ? { attributes: { end: "present" } } : {}), ...confirmed(fate) },
         { db },

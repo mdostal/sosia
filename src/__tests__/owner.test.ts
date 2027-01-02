@@ -13,14 +13,16 @@ import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { runAuto, setAuto } from "../auto-accept.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/store.ts";
+import { answerQuestion } from "../card-questions.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
 import { opened, type OpenedLine } from "../opened.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
-import { holdPaper } from "../paper-hold.ts";
-import { addDocument, sayNoToFact, sayYesToFact, suggest } from "../record.ts";
+import { checkPapers, holdPaper, releasePaper } from "../paper-hold.ts";
+import { addDocument, addOwnFact, sayNoToFact, sayYesToFact, suggest } from "../record.ts";
 import { prove, status } from "../twin.ts";
+import { sayYes } from "../yes.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -1029,5 +1031,186 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
     } finally {
       r.close();
     }
+  });
+});
+
+describe("Record: Certificates (rt-104)", () => {
+  const at = "2026-07-01T10:00:00.000Z";
+  type Said = { paper: { link: string }; line?: number; passage: string };
+  function certTwin(name: string) {
+    const home = path.join(dir, name);
+    createTwin(twinDbPath(home), "own").close();
+    const db = new DatabaseSync(twinDbPath(home));
+    setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+    const paper = (file: string, text: string) => addDocument(home, { name: file, text });
+    const cert = (named: string, more: { issuer?: string; number?: string; from?: string; to?: string; yes?: boolean; said?: Said[] } = {}): number => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: named,
+          validFrom: more.from ?? null,
+          validTo: more.to ?? null,
+          attributes: { issuer: more.issuer ?? null, credentialId: more.number ?? null },
+          ...(more.yes ? { confirmationState: "owner_confirmed" as const } : {}),
+        },
+        { db, now: at },
+      );
+      for (const one of more.said ?? []) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${one.paper.link}${one.line ? `#line=${one.line}` : ""}`, passage: one.passage }, { db, now: at });
+      if (more.yes) sayYes(db, node.id, { now: at });
+      return node.id;
+    };
+    const row = (id: number) => listFacts(db, { kind: "certification", order: "name" }).items.find((r) => r.link === `sosia:fact/${id}`);
+    return { home, db, paper, cert, row };
+  }
+  const RESUME = "Marlo Quill\nResume\nCertificates: Orderbase Administrator 4, Ledgerline\nFirst aid";
+  const PAPER = "Ledgerline\nCertificate of Completion\nAwarded to Marlo Quill\nOrderbase Administrator 4\nIssued Mar 2019";
+
+  it("AC 1: the version is the one in the name by the rule of certificates.ts, and none when none is written", () => {
+    const t = certTwin("cert-version");
+    const resume = t.paper("marlo-resume.txt", RESUME);
+    const said = [{ paper: resume, line: 3, passage: "Orderbase Administrator 4, Ledgerline" }];
+    const four = t.cert("Orderbase Administrator 4", { said });
+    const basics = t.cert("Orderbase Basics", { said });
+    const level = t.cert("Brazing level 2", { said });
+    expect(t.row(four)).toMatchObject({ version: "4", certificateSeen: { version: "there" } });
+    expect(t.row(basics)).toMatchObject({ version: null, certificateSeen: { version: "none" } });
+    expect(t.row(level)).toMatchObject({ version: null, certificateSeen: { version: "none" } });
+    t.db.close();
+  });
+
+  it("gives the giver and the paper at its line, and null for a certificate a resume alone names", () => {
+    const t = certTwin("cert-paper");
+    const resume = t.paper("marlo-resume.txt", RESUME);
+    const own = t.paper("orderbase-4.txt", PAPER);
+    const withPaper = t.cert("Orderbase Administrator 4", {
+      issuer: "Ledgerline",
+      said: [{ paper: resume, line: 3, passage: "Orderbase Administrator 4, Ledgerline" }, { paper: own, line: 4, passage: "Orderbase Administrator 4" }],
+    });
+    const resumeOnly = t.cert("First aid", { said: [{ paper: resume, line: 4, passage: "First aid" }] });
+    expect(t.row(withPaper)).toMatchObject({
+      issuer: "Ledgerline",
+      paper: { link: `${own.link}#line=4`, name: "orderbase-4.txt, line 4", passage: "Orderbase Administrator 4" },
+      certificateSeen: { issuer: "there", paper: "there" },
+      sources: 2,
+    });
+    expect(t.row(resumeOnly)).toMatchObject({ issuer: null, paper: null, certificateSeen: { issuer: "none", paper: "none", number: "none" }, sources: 1 });
+    expect(opened(t.db, withPaper)!.head.certificate).toMatchObject({ issuer: "Ledgerline", paper: { link: `${own.link}#line=4` }, seen: { paper: "there" } });
+    expect(opened(t.db, resumeOnly)!.head.certificate).toMatchObject({ issuer: null, paper: null, seen: { paper: "none" } });
+    t.db.close();
+  });
+
+  it("a certificate the owner typed has no source and no paper, and is not said to be held", () => {
+    const t = certTwin("cert-own");
+    t.db.close();
+    const typed = addOwnFact(t.home, { do: "fact", kind: "certification", name: "Ferry radio", issuer: "Gullwing Ferries" }, { now: at });
+    const db = new DatabaseSync(twinDbPath(t.home));
+    const row = listFacts(db, { one: typed.id }).items[0]!;
+    expect(row).toMatchObject({ issuer: "Gullwing Ferries", paper: null, sources: 0, confirmed: true, certificateSeen: { paper: "none" } });
+    expect(row.presence!.sources).toBe("none");
+    expect(opened(db, typed.id)!).toMatchObject({ numbered: [], head: { sources: 0, certificate: { seen: { paper: "none" } } } });
+    db.close();
+  });
+
+  it("a certificate that only held papers name is in no row, no count and on no page", async () => {
+    const t = certTwin("cert-only-held");
+    const own = t.paper("secret-ledgerline.txt", PAPER);
+    const only = t.cert("Orderbase Administrator 4", { issuer: "Ledgerline", from: "2019-03", said: [{ paper: own, line: 4, passage: "Orderbase Administrator 4" }] });
+    await checkPapers(t.home, { now: at });
+    holdPaper(t.home, own.id);
+    const page = listFacts(t.db, { kind: "certification", order: "name" });
+    expect(page.items).toEqual([]);
+    expect(t.row(only)).toBeUndefined();
+    expect(opened(t.db, only)).toBeNull();
+    t.db.close();
+  });
+
+  it("a held paper beside a shown source: nothing only it says is given, and not how many are held", async () => {
+    const t = certTwin("cert-held-beside");
+    const list = t.paper("course-list.txt", "Courses of Marlo Quill\nOn the list: Orderbase Administrator");
+    const own = t.paper("secret-name.txt", "Zephyr Guild certifies that Marlo Quill passed Orderbase Administrator in Mar 2019, number ZG-7781, good to Apr 2022.");
+    const second = t.paper("secret-copy.txt", "Seen again: Zephyr Guild certifies that Marlo Quill passed Orderbase Administrator, number ZG-7781.");
+    const id = t.cert("Orderbase Administrator", {
+      issuer: "Zephyr Guild", number: "ZG-7781", from: "2019-03", to: "2022-04",
+      said: [{ paper: list, line: 2, passage: "On the list: Orderbase Administrator" }, { paper: own, line: 1, passage: "Marlo Quill passed Orderbase Administrator in Mar 2019" }, { paper: second, line: 1, passage: "Marlo Quill passed Orderbase Administrator" }],
+    });
+    await checkPapers(t.home, { now: at });
+    holdPaper(t.home, own.id);
+    holdPaper(t.home, second.id);
+    const row = t.row(id)!;
+    expect(row).toMatchObject({
+      version: null, issuer: null, paper: null, from: null, to: null, validFrom: null, validTo: null,
+      certificate: { issuer: null, credentialId: null },
+      certificateSeen: { version: "not_shown", issuer: "not_shown", number: "not_shown", paper: "not_shown" },
+      sources: 1, held: 1,
+    });
+    expect(row.presence).toMatchObject({ start: "not_shown", end: "not_shown" });
+    const page = opened(t.db, id)!;
+    expect(page.fact).toMatchObject({ from: null, to: null });
+    expect(page.head).toMatchObject({ heldSources: 1, certificate: { paper: null, seen: { paper: "not_shown" } } });
+    for (const answer of [row, page]) expect(JSON.stringify(answer)).not.toMatch(/secret|Zephyr|ZG-7781|2019|2022|confidential|document\/[23]/i);
+
+    // Let go again, everything is back.
+    releasePaper(t.home, own.id);
+    expect(t.row(id)).toMatchObject({ issuer: "Zephyr Guild", validFrom: "2019-03", certificateSeen: { paper: "there" } });
+    t.db.close();
+  });
+
+  it("what a shown source says too stays, to the day it says it: the year without the month", async () => {
+    const t = certTwin("cert-held-partly");
+    const list = t.paper("course-list.txt", "Certificates: First aid\nCourses of Marlo Quill\nOrderbase Administrator, Zephyr Guild, 2019");
+    const own = t.paper("secret-name.txt", "Zephyr Guild certifies that Marlo Quill passed Orderbase Administrator in Mar 2019.");
+    const said = [{ paper: list, line: 3, passage: "Orderbase Administrator, Zephyr Guild, 2019" }, { paper: own, line: 1, passage: "Marlo Quill passed Orderbase Administrator in Mar 2019" }];
+    const id = t.cert("Orderbase Administrator", { issuer: "Zephyr Guild", from: "2019-03", said });
+    await checkPapers(t.home, { now: at });
+    holdPaper(t.home, own.id);
+    expect(t.row(id)).toMatchObject({ issuer: "Zephyr Guild", validFrom: "2019", from: "2019", paper: null, certificateSeen: { issuer: "there", paper: "not_shown" } });
+    t.db.close();
+  });
+
+  it("the owner's own yes keeps its details as their word; the held paper is still not named", async () => {
+    const t = certTwin("cert-held-yes");
+    const own = t.paper("secret-name.txt", PAPER);
+    const id = t.cert("Orderbase Administrator 4", { issuer: "Ledgerline", from: "2019-03", yes: true, said: [{ paper: own, line: 4, passage: "Orderbase Administrator 4" }] });
+    await checkPapers(t.home, { now: at });
+    holdPaper(t.home, own.id);
+    const row = t.row(id)!;
+    expect(row).toMatchObject({ version: "4", issuer: "Ledgerline", validFrom: "2019-03", paper: null, certificateSeen: { paper: "not_shown" } });
+    expect(JSON.stringify([row, opened(t.db, id)])).not.toMatch(/secret-name|document\/1/);
+    t.db.close();
+  });
+
+  it("AC 6: sources that say 4 and 5 give the open question with both versions and its card; the answer puts the version in the name", () => {
+    const t = certTwin("cert-which");
+    const a = t.paper("list-a.txt", "Courses of Marlo Quill\nOrderbase Administrator 4, Ledgerline");
+    const b = t.paper("list-b.txt", "More courses of Marlo Quill\nOrderbase Administrator 5, Ledgerline");
+    const id = t.cert("Orderbase Administrator 4", { issuer: "Ledgerline", said: [{ paper: a, line: 2, passage: "Orderbase Administrator 4, Ledgerline" }] });
+    t.db.close();
+    suggest(t.home, { change: { do: "fact", kind: "certification", name: "Orderbase Administrator 5", issuer: "Ledgerline" }, passage: "Orderbase Administrator 5, Ledgerline", source: `${b.link}#line=2` }, { now: at });
+    const db = new DatabaseSync(twinDbPath(t.home));
+    const waits = Number((db.prepare("SELECT id FROM suggestions WHERE state = 'waiting'").get() as { id: number }).id);
+    const row = listFacts(db, { one: id }).items[0]!;
+    expect(row.whichVersion).toEqual({ versions: ["4", "5"], card: waits });
+    const page = opened(db, id)!;
+    expect(page.head.certificate!.which).toEqual({ versions: ["4", "5"], card: waits });
+    expect(page.fact.conflict!.kind).toBe("version");
+
+    const asked = page.fact.conflict!;
+    db.close();
+    answerQuestion(t.home, { print: asked.print, question: asked.question, choice: `s${waits}` }, { now: at });
+    const after = new DatabaseSync(twinDbPath(t.home));
+    const now = listFacts(after, { kind: "certification" }).items;
+    expect(now.some((r) => r.version === "5" && r.name === "Orderbase Administrator 5" && !r.whichVersion)).toBe(true);
+    after.close();
+  });
+
+  it("only a certificate has these fields, and a withdrawn one says nothing is missing", () => {
+    const t = certTwin("cert-other-kinds");
+    const skill = upsertCareerNode({ kind: "skill", name: "Orderbase" }, { db: t.db, now: at });
+    const gone = t.cert("Old badge");
+    t.db.prepare("UPDATE career_nodes SET invalidated_at = ? WHERE id = ?").run(at, gone);
+    const row = listFacts(t.db, { one: skill.id }).items[0]!;
+    for (const field of ["version", "issuer", "paper", "certificateSeen", "whichVersion"]) expect(row).not.toHaveProperty(field);
+    expect(t.row(gone)).toMatchObject({ paper: null, certificateSeen: { version: "there", issuer: "there", number: "there", paper: "there" } });
+    t.db.close();
   });
 });

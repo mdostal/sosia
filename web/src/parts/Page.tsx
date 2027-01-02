@@ -21,6 +21,7 @@ import {
   CARD_WORDS,
   closeVersionsWords,
   heldPiecesCount,
+  whichVersionWords,
   linesHereWords,
   sourceSays,
 } from "./card-words.ts";
@@ -34,6 +35,7 @@ import {
   type PieceKind,
 } from "./explain-words.ts";
 import { formatDates } from "./dates.ts";
+import { CertificatePaper, whichVersionHref } from "./CertificateRow.tsx";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
 import { SURE, type SureState, tieWords } from "./states.ts";
@@ -124,6 +126,15 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
+    /** Only of a certificate: what its row says of it (rt-104). */
+    certificate?: {
+      version: string | null;
+      issuer: string | null;
+      credentialId: string | null;
+      paper: Place | null;
+      seen: Record<"version" | "issuer" | "number" | "paper", "there" | "waiting" | "not_shown" | "none">;
+      which?: { versions: string[]; card: number | null };
+    };
     presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
     useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];
@@ -599,7 +610,8 @@ export function Page({
     const head = headOf(opened, effectiveCanAnswer);
     const conflictOnTop =
       opened.fact.conflict &&
-      opened.fact.state !== "yes" &&
+      // Which version it is, is asked after a yes too: another source came with another one.
+      (opened.fact.state !== "yes" || opened.fact.conflict.kind === "version") &&
       opened.fact.state !== "held" &&
       opened.fact.state !== "denied"
         ? opened.fact.conflict
@@ -1284,6 +1296,8 @@ export function Page({
 
   const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
   const showMargin = pageState === "ready" && sources.length > 0;
+  const paperLine = isOpenedMode && pageState === "ready" && opened ? <CertificatePaper opened={opened} canAnswer={effectiveCanAnswer} /> : null;
+  const which = topConflict?.kind === "version" ? opened?.head?.certificate?.which : undefined;
   // A page with no lines has nothing for its sources to stand beside: one column, and no line drawn across to them.
   const oneColumn = !showMargin || (isOpenedMode && groups.length === 0);
 
@@ -1379,7 +1393,7 @@ export function Page({
       {pageState === "ready" && topConflict && (
         <section className="pg-conflict" aria-labelledby={`${uid}-conflict-h`}>
           <SectionHeading id={`${uid}-conflict-h`} className="pg-conflict-h">
-            {topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
+            {which ? whichVersionWords(which.versions) : topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
           </SectionHeading>
           <div className="pg-sides">
             {topConflict.choices
@@ -1414,6 +1428,11 @@ export function Page({
                 </div>
               ))}
           </div>
+          {which && effectiveCanAnswer && (
+            <a className="lk mo-press pg-answer" href={whichVersionHref(which)}>
+              {CARD_WORDS.answerOnCard}
+            </a>
+          )}
         </section>
       )}
 
@@ -1496,6 +1515,7 @@ export function Page({
               ))}
 
               {empty && <p className="pg-none">{empty}</p>}
+              {!showMargin && paperLine}
               {isOpenedMode && sources.length === 0 && heldCount > 0 && (
                 <p className="pg-held">
                   <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
@@ -1542,6 +1562,7 @@ export function Page({
                       <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
                     </p>
                   )}
+                  {paperLine}
                 </section>
               </>
             )}

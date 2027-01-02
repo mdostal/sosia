@@ -8934,6 +8934,154 @@ html:has(.yu-axis) {
   min-width: 0;
 }
 
+/* ---- Record: Certificates (rt-104, Brief G) ---- */
+.rec-group-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--min-target);
+  padding: 10px 10px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.rec-group-ic {
+  flex: none;
+}
+.rec-group-btn[aria-expanded="true"] .rec-group-ic {
+  transform: rotate(90deg);
+}
+.rec-group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: var(--weight-bold) var(--text-base) / 1.25 var(--font-heading);
+  overflow-wrap: anywhere;
+}
+.rec-group-count {
+  color: var(--soft);
+  font: var(--weight-regular) var(--text-xs) / 1.35 var(--font-body);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+@media (hover: hover) {
+  .rec-group-btn:hover .rec-group-name {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+  }
+}
+.rec-table tbody .rec-group-row th {
+  padding: 0;
+  border-bottom: 1.5px solid var(--edge);
+}
+.rec-table tbody .rec-group-member > th:first-child {
+  padding-left: 34px;
+}
+.rec-list-group-btn {
+  border-bottom: 1.5px solid var(--edge);
+}
+.rec-list-group .rec-list-btn {
+  padding-left: 20px;
+}
+.rec-block-group,
+.rec-block-group-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.rec-block-group-head {
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+.rec-block-group-list {
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+}
+.rec-no-paper {
+  display: block;
+  color: var(--soft);
+  font-size: var(--text-xs);
+}
+.rec-which {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0;
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+.rec-ranout {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.rec-past {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 9px;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.rec-dia {
+  width: 9px;
+  height: 9px;
+  border: 2px solid currentColor;
+  transform: rotate(45deg);
+  flex: none;
+}
+.pg-paper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  margin: var(--space-3) 0 0;
+  color: var(--soft);
+  font-size: var(--text-xs);
+}
+.pg-paper .lk,
+.pg-answer {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  color: var(--twin-text);
+  font-weight: var(--weight-bold);
+}
+.pg-answer {
+  margin-top: var(--space-3);
+}
+.add-for {
+  max-width: 66ch;
+  margin: 0 0 var(--space-4);
+  padding: 10px 14px;
+  border-left: 4px solid var(--edge);
+  background: var(--lift);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1099px) {
+  .rec-which,
+  .pg-paper .lk,
+  .pg-answer {
+    min-width: var(--min-target);
+    min-height: var(--min-target);
+  }
+}
+@media (forced-colors: active) {
+  .rec-block-group-head {
+    border-color: CanvasText;
+  }
+}
+
 .rec-skill-meta {
   font-size: var(--text-xs);
   color: var(--soft);

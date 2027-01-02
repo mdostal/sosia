@@ -54,6 +54,8 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Feed** — a folder GigRadar writes and Sosia reads. Nothing in it is confirmed. The folder is emptied after the read.
 - **Document** — an original file kept with its extracted lines and links. Add and Intake read PDF, Word (.doc/.docx), slides (.pptx/.odp, with speaker's notes and `#slide=<n>` links), OpenDocument, RTF, HTML and text locally, and Add can fetch one owner-typed public `https://` page at a time (no local/private addresses, no followed links) or list pages on the owner's own website from its sitemap or one step of same-host links (strictly bounded, owner ticks each page before it is added, including PDFs up to 10 MB; changed versions are kept beside the old one and count as one source). A scan with images and no readable words says **Pictures only**, and stays on file.
 - **Moment** — one source at one time where something came up. Ten mentions in one call are one moment. Different document files with the same extracted words count as one source on the map and in frequent-word suggestions; both originals and their links stay.
+- **The certificate itself** — the paper the giver made out, not a resume or list that names the certificate (`paperOf`). "Not on file" when there is none; "held, not shown" when it is held.
+- **Giver's group** — three certificates or more by one giver, together in Record under the giver's name (`web/src/parts/CertificateRow.tsx`).
 - **Theme** — a skill, subject or project and its moments over the years.
 - **Connection** — two things that belong together, with the reasons why.
 - **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.
