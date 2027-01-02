@@ -315,3 +315,114 @@ export function formatLineDates(from: DateCount[], to: DateCount[]): string | nu
   if (t) return `until ${t}`;
   return null;
 }
+
+// ---------- "Say where" and "These two are one" on an opened page (rt-85) ----------
+
+/** What one piece of a kind is called, and more of them. */
+const PIECE_KIND: Record<string, [string, string]> = {
+  skill: ["skill", "skills"],
+  employer: ["employer", "employers"],
+  role: ["job title", "job titles"],
+  client: ["client", "clients"],
+  project: ["project", "projects"],
+};
+export const pieceKind = (kind: string): string => PIECE_KIND[kind]?.[0] ?? kind;
+const upper = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+const count = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
+
+const ADD_FIRST = "Add a paper that names one, such as your CV, then say it here.";
+export const WHERE_WORDS = {
+  say: "Say where",
+  another: "Say another place",
+  jobs: "Jobs, newest first",
+  projects: "Projects",
+  clients: "Clients",
+  list: "Places to choose from",
+  hint: "Choose one to turn on Save.",
+  reading: "Reading your jobs and projects…",
+  notRead: "Sosia could not read your jobs and projects just now. Nothing was changed.",
+  save: "Save",
+  saving: "Saving…",
+  notSaved: "Not saved.",
+  undoRefused: "Undo refused.",
+  undoFailed: "Not undone.",
+  unchanged: "Your twin did not change.",
+  undoAgain: "Your twin did not change. Try again.",
+  undoNoAnswer: "Sosia did not answer, so it is not known whether this was undone. Try again.",
+  noAnswer: "Sosia did not answer, so it is not known whether this was written. Your choice is still here.",
+  nothingLeft: "No evidence of that tie is left.",
+  nothingLeftUntied: "No evidence of that tie is left, and “Not tied to any work” is back.",
+  asBefore: "What your sources say of it stands as it did before.",
+  youSaid: "You said so.",
+} as const;
+
+export function whereWords(kind: string, name: string): { title: string; lead: string; filter: (n: number) => string; example: string; none: string } {
+  if (kind === "project")
+    return { title: `Which client was ${name} for?`, lead: "Nothing is chosen beforehand.", filter: (n) => `Filter clients (${n} to choose from)`, example: "Type a client’s name", none: `There is no other client on file. ${ADD_FIRST}` };
+  return {
+    title: kind === "client" ? `Where did you work for ${name}?` : `Where did you use ${name}?`,
+    lead: "Jobs are listed newest first, then their projects. Nothing is chosen beforehand.",
+    filter: (n) => `Filter jobs and projects (${n} to choose from)`,
+    example: "Type a firm or project name",
+    none: `There is no job or project to choose here. ${ADD_FIRST}`,
+  };
+}
+
+/** "Press tools was used at Larkspur Maps, 2012 to 2018. You said so." `years`: of the place, or null. */
+export function saidWhereWords(fact: { kind: string; name: string }, place: { kind: string; name: string }, years: string | null): string {
+  const when = years ? `, ${years}` : "";
+  const words = (): string => {
+    if (fact.kind === "project") return `${fact.name} was for ${place.name}`;
+    if (fact.kind === "client") return place.kind === "project" ? `${place.name}${when} was for ${fact.name}` : `${fact.name} was a client at ${place.name}${when}`;
+    return `${fact.name} was used ${place.kind === "project" ? "in" : place.kind === "role" ? "as" : "at"} ${place.name}${when}`;
+  };
+  return `${words()}. ${WHERE_WORDS.youSaid}`;
+}
+
+/** What else is true after a save; null when nothing is. */
+export function afterSaying({ drawn, years, leftTray }: { drawn: boolean; years: boolean; leftTray: boolean }): string | null {
+  const seen = drawn && years ? "now appears over those years on your timeline" : null;
+  const left = leftTray ? "has left “Not tied to any work”" : null;
+  return seen || left ? `It ${[seen, left].filter(Boolean).join(", and ")}.` : null;
+}
+export const untiedWords = (name: string, place: string, fresh: boolean): string => (fresh ? `Removed. ${name} is no longer tied to ${place}.` : `Taken back. Your yes to ${place} is gone.`);
+export const nothingMatches = (typed: string): string => `Nothing matches “${typed}”.`;
+export const moreToFind = (n: number): string => `${n} more. Type to find them.`;
+
+export const JOIN_WORDS = {
+  open: "These two are one",
+  find: "These two are one: find the other name",
+  findLead: "Look for the other piece on file. Both lists stand side by side before anything is joined.",
+  example: "Type its name",
+  reading: "Reading your record…",
+  notRead: "Sosia could not read this just now. Nothing was changed.",
+  check: "These two are one: check both before joining",
+  checkLead: "Read what each holds, then pick which name stays. Join stays off until you choose a name.",
+  ties: "Ties",
+  noTies: "none shown",
+  sources: "Sources",
+  dates: "Dates",
+  noDates: "none shown",
+  yes: "Your yes",
+  hasYes: "Yes, from you",
+  noYes: "not yet",
+  which: "Which name stays?",
+  join: "Join",
+  joining: "Joining…",
+  hint: "Pick which name stays to turn on Join.",
+  other: "Choose another",
+  notJoined: "Not joined.",
+  apart: "Each has its own ties, sources and dates as they were before the join.",
+} as const;
+export const findOther = (kind: string): string => `Find the other ${pieceKind(kind)}`;
+export const noOther = (kind: string): string => `There is no other ${pieceKind(kind)} on file.`;
+export const compareWith = (name: string): string => `Compare with ${name}`;
+export const otherRowWords = (o: { kind: string; at?: string; ties: number; sources: number }, years: string | null): string =>
+  [`${upper(pieceKind(o.kind))}${o.at ? ` at ${o.at}` : ""}`, o.ties ? count(o.ties, "tie") : "no ties shown", o.sources ? count(o.sources, "source") : "no source shown", years].filter(Boolean).join(" · ");
+export const papersWords = (n: number): string => (n === 0 ? "none shown" : count(n, "source"));
+export const sameTiesWords = (n: number): string => `${n === 1 ? "One tie stands" : `${n} ties stand`} on both. It is kept once.`;
+export const joinedWords = (dropped: string, kept: string): string => `Joined ${dropped} into ${kept}.`;
+/** `staysAt`: two projects of two employers were joined, and the kept one stays with its own. */
+export const joinedStands = (dropped: string, kept: string, staysAt?: string): string =>
+  `${staysAt ? `The sources of both now stand under ${kept}. It stays at ${staysAt}.` : `The ties and sources of both now stand under ${kept}.`} ${dropped} has no page of its own until you undo this.`;
+export const apartWords = (kept: string, dropped: string): string => `Undone. ${kept} and ${dropped} are two pages again.`;

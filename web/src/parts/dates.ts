@@ -42,3 +42,10 @@ export function formatDates(from: string | null, to: string | null, lasts = true
   if (!to) return null;
   return to === "going" ? "still going" : `until ${formatShortDate(to)}`;
 }
+
+/** Years only, for a place to choose or a receipt: "2012 to 2018", "2021 to now", "from 2012" where no end is on file. Null when neither is. */
+export function yearsSaid({ from, to }: { from: string | null; to: string | null }): string | null {
+  const a = from?.slice(0, 4), b = to === "going" ? "now" : to?.slice(0, 4);
+  if (a && b) return a === b ? a : `${a} to ${b}`;
+  return a ? `from ${a}` : to === "going" ? "still going" : b ? `until ${b}` : null;
+}

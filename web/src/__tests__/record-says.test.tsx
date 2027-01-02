@@ -301,6 +301,8 @@ const ROWS: Record<string, Rule[]> = {
 /** Blocks of a page that say nothing of their own: names, headings, the lines of the list and of the papers. */
 const PLAIN: Record<string, RegExp> = {
   "pg-title": /^N$/,
+  // What can be pressed under the head (rt-85).
+  "pf-row": /^(?:Say where|Say another place)?(?:These two are one)?$/,
   "pg-do": /^(?:Answer on the card)?(?:Undo what was taken in)?$/,
   "pg-sec-h": /^(?:Where you used it (?:#|in (?:# (?:jobs?|projects?|clients?)(?: and )?)+)|What you (?:used|did for them)|What it (?:says|shows that you know)|Where(?: it belongs)?|Certificates that show it|Technologies|Projects tied to it|Also tied to|Certificates|For whom|Projects|Roles|The job|Used there|What came of it|Tied to N itself) ?#?$/,
   "pg-sub-group": /^(?:(?:Projects|Technologies|For whom|for|result|used|certificate|role) ?#? ?)+$/,

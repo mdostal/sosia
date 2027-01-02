@@ -1038,6 +1038,137 @@ describe("rt-84: joining two names that are one", () => {
     });
   });
 
+  describe("rt-85: a tie both names have keeps the owner's yes, whichever of the two has it", () => {
+    const edgeOf = (id: number) => read((db) => ({ ...(db.prepare("SELECT * FROM career_edges WHERE id = ?").get(id) as Record<string, unknown>) }));
+    const stateOf = (id: number) => read((db) => statesFor(db)({ edgeId: id }).state);
+    const evidenceOn = (id: number) => read((db) => (db.prepare("SELECT source FROM career_evidence WHERE target = ? ORDER BY id").all(`edge:${id}`) as Array<{ source: string }>).map((row) => row.source));
+    /** Both names are tied to Dock 7. Only the second one's tie has the owner's yes, and it rests on its own paper. */
+    function both(yes = true) {
+      const dock = makeFact({ kind: "project", name: "Dock 7", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Dock 7." });
+      const keep = makeFact({ kind: "skill", name: "Chain hoist", confirmed: true, docText: "Chain hoist." });
+      const drop = makeFact({ kind: "skill", name: "ChainHoist", confirmed: true, docText: "ChainHoist." });
+      const paper = addDocument(home, { name: "dock-7.txt", text: "ChainHoist on Dock 7." }, { now: T0 });
+      const kept = linkWithEvidence(dock.id, keep.id, "uses_skill", keep.docLink!, "Chain hoist on Dock 7.");
+      const dropped = linkWithEvidence(dock.id, drop.id, "uses_skill", paper.link, "ChainHoist on Dock 7.", { confirmed: yes });
+      return { dock, keep, drop, paper, kept: kept.edgeId, dropped: dropped.edgeId };
+    }
+
+    it("the kept tie gets the yes with what it rests on, and Undo gives back both row for row", () => {
+      const { keep, drop, paper, kept, dropped } = both();
+      expect([stateOf(kept), stateOf(dropped)]).toEqual(["waits", "yes"]);
+      const before = dumpTables(undefined, ["joins"]);
+      const { join } = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+      expect(stateOf(kept)).toBe("yes");
+      expect(evidenceOn(kept)).toEqual([keep.docLink, paper.link, `sosia:edge/${dropped}`]);
+      undoJoin(home, join, { now: new Date(T2) });
+      expect(dumpTables(undefined, ["joins"])).toEqual(before);
+    });
+
+    it("gives no yes where neither has one, or where the owner said no to the kept tie", () => {
+      const plain = both(false);
+      joinFacts(home, plain.keep.id, plain.drop.id, { now: new Date(T1) });
+      expect(stateOf(plain.kept)).toBe("waits");
+    });
+
+    it("a no of the owner's on the kept tie is not turned into a yes", () => {
+      const { keep, drop, kept } = both();
+      write(home, (db) => void db.prepare("DELETE FROM career_evidence WHERE target = ?").run(`edge:${kept}`));
+      write(home, (db) => void addCareerEvidence({ edgeId: kept }, { sourceKind: "owner", source: "sosia:owner/1", passage: "Not there.", stance: "denies" }, { db, now: T0 }));
+      const was = edgeOf(kept);
+      expect(stateOf(kept)).toBe("denied");
+      joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+      expect(edgeOf(kept)).toEqual(was);
+    });
+
+    it("an employer tie that a pass made has the yes too", () => {
+      const firm = makeFact({ kind: "employer", name: "Harrow & Finch", confirmed: true, docText: "Harrow & Finch." });
+      const keep = makeFact({ kind: "role", name: "Night clerk", confirmed: false, docText: "Night clerk." });
+      const drop = makeFact({ kind: "role", name: "Nightclerk", confirmed: true, docText: "Nightclerk." });
+      const kept = linkWithEvidence(keep.id, firm.id, "role_at", keep.docLink!, "Night clerk at Harrow & Finch.");
+      linkWithEvidence(drop.id, firm.id, "role_at", drop.docLink!, "Nightclerk at Harrow & Finch.", { confirmed: true });
+      write(home, (db) =>
+        db
+          .prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at, state, accepted_by, undo) VALUES (?, '{}', 'x', 'auto-1', ?, 'yes', 'auto', ?)")
+          .run(keep.docLink!, T0, JSON.stringify({ seq: 1, nodeId: keep.id, employerEdges: [{ id: kept.edgeId }] })),
+      );
+      expect(stateOf(kept.edgeId)).toBe("taken_in");
+      const { join } = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+      expect(stateOf(kept.edgeId)).toBe("yes");
+      undoJoin(home, join, { now: new Date(T2) });
+      expect(stateOf(kept.edgeId)).toBe("taken_in");
+    });
+
+    it("the yes still waits for a later join to be undone first, and is given back in turn", () => {
+      const { dock, keep, drop, kept } = both();
+      const third = makeFact({ kind: "skill", name: "Hoisting chain", confirmed: true, docText: "Hoisting chain." });
+      linkWithEvidence(dock.id, third.id, "uses_skill", third.docLink!, "Hoisting chain on Dock 7.", { confirmed: true });
+      const before = dumpTables(undefined, ["joins"]);
+      const one = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+      const two = joinFacts(home, keep.id, third.id, { now: new Date(T2) });
+      expect(() => undoJoin(home, one.join, { now: new Date(T3) })).toThrow(/undo that join first/);
+      expect(stateOf(kept)).toBe("yes");
+      undoJoin(home, two.join, { now: new Date(T3) });
+      undoJoin(home, one.join, { now: new Date(T3) });
+      expect(dumpTables(undefined, ["joins"])).toEqual(before);
+    });
+
+    it("a yes that came with a later join blocks the undo of an earlier one with the true reason", () => {
+      const { dock, keep, drop, kept } = both();
+      const first = makeFact({ kind: "skill", name: "Hoisting chain", confirmed: true, docText: "Hoisting chain." });
+      linkWithEvidence(dock.id, first.id, "uses_skill", first.docLink!, "Hoisting chain on Dock 7.");
+      const before = dumpTables(undefined, ["joins"]);
+      const one = joinFacts(home, keep.id, first.id, { now: new Date(T1) });
+      const two = joinFacts(home, keep.id, drop.id, { now: new Date(T2) });
+      expect(stateOf(kept)).toBe("yes");
+      expect(() => undoJoin(home, one.join, { now: new Date(T3) })).toThrow(/undo that join first/);
+      undoJoin(home, two.join, { now: new Date(T3) });
+      undoJoin(home, one.join, { now: new Date(T3) });
+      expect(dumpTables(undefined, ["joins"])).toEqual(before);
+    });
+
+    it("forgetting the paper the yes rested on takes the yes away with it, and Undo still works", () => {
+      const { keep, drop, paper, kept, dropped } = both(false);
+      // The yes was given to a suggestion of that paper alone.
+      expect(suggest(home, { source: paper.link, change: { do: "tie", kind: "skill", name: "ChainHoist", to: { kind: "project", name: "Dock 7" } }, passage: "ChainHoist on Dock 7." }, { now: T0 })).toBe("added");
+      accept(home, [read((db) => Number((db.prepare("SELECT MAX(id) AS id FROM suggestions").get() as { id: number }).id))], { now: T0 });
+      expect(stateOf(dropped)).toBe("yes");
+      const was = edgeOf(kept);
+      const { join } = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+      forget(home, paper.link, { now: T2 });
+      expect(stateOf(kept)).toBe("waits");
+      expect(evidenceOn(kept)).toEqual([keep.docLink]);
+      undoJoin(home, join, { now: new Date(T3) });
+      expect(edgeOf(kept)).toEqual(was);
+      expect(read((db) => db.prepare("SELECT 1 FROM career_edges WHERE id = ?").get(dropped))).toBeUndefined();
+      expect(read((db) => getCareerNode(drop.id, { db })!.invalidatedAt)).toBeNull();
+    });
+
+    it("forgetting the kept tie's own paper leaves the yes, and Undo takes it back to the other name", () => {
+      const { keep, drop, kept, dropped } = both();
+      const own = addDocument(home, { name: "own-7.txt", text: "Hoist on Dock 7." }, { now: T0 });
+      write(home, (db) => void addCareerEvidence({ edgeId: kept }, { sourceKind: "document", source: own.link, passage: "Hoist on Dock 7." }, { db, now: T0 }));
+      const { join } = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+      forget(home, own.link, { now: T2 });
+      expect(stateOf(kept)).toBe("yes");
+      undoJoin(home, join, { now: new Date(T3) });
+      expect([stateOf(kept), stateOf(dropped)]).toEqual(["waits", "yes"]);
+    });
+
+    it("a tie only a held paper gives comes with the other name's yes, without the held words", () => {
+      const { keep, drop, kept, paper } = both();
+      const secret = addDocument(home, { name: "secret-7.txt", text: "Chain hoist, quietly, on Dock 7." }, { now: T0 });
+      write(home, (db) => void db.prepare("UPDATE career_evidence SET source = ?, passage = 'Chain hoist, quietly, on Dock 7.' WHERE target = ?").run(secret.link, `edge:${kept}`));
+      holdPaper(home, secret.id);
+      expect(read((db) => edgesShown(db, "owner")(kept))).toBe(false);
+      const { join } = joinFacts(home, keep.id, drop.id, { now: new Date(T1) });
+      expect(read((db) => edgesShown(db, "owner")(kept))).toBe(true);
+      expect(read((db) => db.prepare("SELECT 1 FROM find_index WHERE text LIKE '%quietly%'").get())).toBeUndefined();
+      expect(paper.link).toBeTruthy();
+      undoJoin(home, join, { now: new Date(T2) });
+      expect(read((db) => edgesShown(db, "owner")(kept))).toBe(false);
+    });
+  });
+
   it("Medium 7: existingWithdrawn check matches uses_skill/practiced_in pairs so denied ties are never revived", () => {
     const loomW = makeFact({ kind: "project", name: "Loom W", validFrom: "2020", validTo: "2021", confirmed: true, docText: "Loom W." });
     const keep = makeFact({ kind: "skill", name: "Shuttle craft", confirmed: true, docText: "Shuttle craft." });

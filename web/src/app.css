@@ -6839,6 +6839,312 @@ button.pg-talk {
   margin: 0 0 var(--space-1);
 }
 
+/* ---------- "Say where" and "These two are one" on an opened page (rt-85) ---------- */
+.pf {
+  container-type: inline-size;
+  container-name: pf;
+  margin: 0 0 var(--space-4);
+}
+
+.pf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.pf-row .pg-none {
+  margin: 0;
+}
+
+.pf-row .lk {
+  padding-inline: 0;
+}
+
+.pf .btn[aria-expanded="true"] {
+  background: var(--twin);
+  border-color: var(--twin);
+  color: var(--on-twin);
+}
+
+.pf-box {
+  max-width: 82ch;
+  box-sizing: border-box;
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  border: 1.5px solid var(--edge);
+  border-left: 4px solid var(--twin-text);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+
+.pf-h {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-heading);
+  overflow-wrap: anywhere;
+}
+
+.pf-h:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.pf-box p {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.pf-box .pf-lead {
+  margin-top: var(--space-1);
+}
+
+.pf-box .pf-none:empty {
+  margin: 0;
+}
+
+.pf-box .pf-err {
+  margin: var(--space-3) 0 0;
+}
+
+.pf-box .pf-err p {
+  margin: 0;
+}
+
+.pf-err .btn {
+  margin-top: var(--space-2);
+}
+
+.pf-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.pf-box .btn:disabled,
+.pf-box .btn[aria-disabled="true"] {
+  border-style: dashed;
+  border-color: var(--edge);
+  background: var(--paper);
+  color: var(--soft);
+}
+
+.pf-field {
+  margin-top: var(--space-3);
+}
+
+.pf-field label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.pf-field input {
+  box-sizing: border-box;
+  width: min(100%, 26rem);
+}
+
+.pf-list {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.pf-group {
+  margin: 0;
+  padding: var(--space-3) 0 var(--space-1);
+  color: var(--soft);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+
+.pf-pick,
+.pf-others li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: var(--min-target);
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.pf-pick {
+  cursor: pointer;
+}
+
+.pf-pick:has(input:checked) {
+  background: var(--paper);
+}
+
+.pf-pick input,
+.pf-stays input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: var(--ink);
+}
+
+.pf-pick:has(input:disabled),
+.pf-stays label:has(input:disabled) {
+  cursor: default;
+}
+
+.pf-pick span,
+.pf-others span {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pf-pick b,
+.pf-pick small,
+.pf-others b,
+.pf-others small {
+  display: block;
+}
+
+.pf-pick small,
+.pf-others small {
+  color: var(--soft);
+  font-size: var(--text-sm);
+}
+
+.pf-others li {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pf-others .btn {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Two sides beside each other, one below the other where the page is narrow. */
+.pf-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+@container pf (max-width: 38rem) {
+  .pf-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pf-side,
+.pf-stays {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-4);
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--paper);
+  overflow-wrap: anywhere;
+}
+
+.pf-side h4,
+.pf-side h5,
+.pf-side h6 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  line-height: var(--leading-heading);
+}
+
+.pf-side .soft {
+  margin-top: var(--space-1);
+}
+
+.pf-side dl {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+}
+
+.pf-side dt {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+
+.pf-side dd {
+  margin: 0;
+  padding-bottom: var(--space-2);
+}
+
+.pf-side ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pf-stays {
+  margin: var(--space-4) 0 0;
+  border-width: 1px;
+}
+
+.pf-stays legend {
+  padding: 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.pf-stays label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: var(--min-target);
+  box-sizing: border-box;
+  margin: 0 var(--space-3) var(--space-2) 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+/* The ring is a shadow, so that choosing moves nothing. */
+.pf-stays label:has(input:checked) {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.pf-stays input {
+  margin-top: 0;
+}
+
+@media (forced-colors: active) {
+  .pf-box,
+  .pf-side,
+  .pf-stays,
+  .pf-stays label {
+    border-color: CanvasText;
+  }
+
+  .pf-pick:has(input:checked),
+  .pf-stays label:has(input:checked) {
+    outline: 2px solid Highlight;
+  }
+}
+
 /* ---------- card question block (rt-18, Brief F) ---------- */
 .qb {
   container-type: inline-size;

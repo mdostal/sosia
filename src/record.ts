@@ -1318,7 +1318,7 @@ export function acceptTie(
   tie: Tie,
   now: string,
   by: "owner" | "auto" = "owner",
-  opts: { holds?: Holds; answer?: string; farId?: number } = {},
+  opts: { holds?: Holds; answer?: string; nearId?: number; farId?: number } = {},
 ): { id: number; link: string } {
   const rel = relationOf(tie.kind, tie.to.kind);
   if (!rel) throw new DecisionError("decided", "These two kinds have no tie");
@@ -1332,7 +1332,11 @@ export function acceptTie(
     const st = states({ nodeId }).state;
     return st !== "held" && st !== "denied";
   };
-  const near = endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts, { visible });
+  const picked = opts.nearId === undefined ? undefined : facts.byId.get(opts.nearId)?.[0]?.row;
+  const near =
+    opts.nearId === undefined
+      ? endOnFile({ kind: tie.kind, name: tie.name, ...(tie.employer ? { employer: tie.employer } : {}) }, facts, { visible })
+      : picked && !picked.invalidated_at && picked.kind === tie.kind && visible(picked.id) ? picked : "none";
   if (near === "none") throw new DecisionError("not_found", `${tie.name} is not on file yet`);
   if (near === "several") throw new DecisionError("decided", `${tie.name}: which stay?`);
   let far: ReturnType<typeof endOnFile>;
@@ -1867,6 +1871,60 @@ export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>
     const yes = acceptOne(db, row, checked, now, sourceHolds(db), undefined, true, undefined, false, target);
     indexYeses(db, [yes.id]);
     return yes;
+  });
+}
+
+/**
+ * The owner says where one piece belongs (rt-85): the tie and their yes to it in one write. Ties that already wait for
+ * the same two get this yes, all of them, and no row of its own is made (`waited`); `suggestions` is what sayWhereUndone() takes
+ * back. Never called by a program or a model.
+ */
+export function sayWhere(home: string, fact: number, to: number, opts: { now?: string } = {}): { suggestions: number[]; link: string; waited: boolean } {
+  const now = opts.now ?? new Date().toISOString();
+  return write(home, (db) => {
+    const holds = sourceHolds(db), states = statesFor(db, holds), facts = factIdentities(db);
+    const visible = (id: number): boolean => !factHidden(states, id) && states({ nodeId: id }).state !== "denied";
+    const rowOf = (id: number): FactRow => {
+      const row = facts.byId.get(id)?.[0]?.row;
+      if (!row || row.invalidated_at || !visible(id)) throw new DecisionError("not_found", `No fact ${id}`);
+      return row;
+    };
+    const ends = [rowOf(fact), rowOf(to)] as const;
+    const [near, far] = relationOf(ends[0].kind, ends[1].kind) ? ends : [ends[1], ends[0]];
+    const rel = relationOf(near.kind, far.kind);
+    if (!rel) throw new DecisionError("decided", "These two kinds have no tie");
+    const edge = liveEdge(db, near.id, far.id, rel.relation);
+    if (edge && !edge.invalidatedAt && states({ edgeId: edge.id }).state === "yes") throw new DecisionError("decided", "That is on file already, with your yes");
+
+    const waiting = (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'tie' ORDER BY id").all() as unknown as SuggestionRow[]).flatMap((row) => {
+      const own = saidFreely(row, holds)?.change;
+      if (own?.do !== "tie" || own.kind !== near.kind || own.to.kind !== far.kind) return [];
+      const a = endOnFile({ kind: own.kind, name: own.name, ...(own.employer ? { employer: own.employer } : {}) }, facts, { visible });
+      const b = endOnFile(own.to, facts, { visible });
+      return typeof a === "object" && typeof b === "object" && a.id === near.id && b.id === far.id ? [{ row, tie: own }] : [];
+    });
+    const waited = waiting.length > 0;
+    if (!waited) {
+      const tie: Tie = TieSchema.parse({ do: "tie", kind: near.kind, name: near.name, to: { kind: far.kind, name: far.name } });
+      const source = `sosia:owner/${randomUUID()}`;
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(source, JSON.stringify(tie), said(tie, null), createHash("sha256").update(source).digest("hex"), now);
+      waiting.push({ row: db.prepare("SELECT * FROM suggestions WHERE from_source = ?").get(source) as unknown as SuggestionRow, tie });
+    }
+    let link = "";
+    for (const { row, tie } of waiting) link = acceptTie(db, row, tie, now, "owner", { holds, nearId: near.id, farId: far.id }).link;
+    return { suggestions: waiting.map(({ row }) => row.id), link, waited };
+  });
+}
+
+/** Takes sayWhere() back: every yes it gave, in one write, or none. */
+export function sayWhereUndone(home: string, suggestions: readonly number[]): void {
+  write(home, (db) => {
+    for (const id of suggestions) {
+      const row = db.prepare("SELECT json_extract(what, '$.do') AS what FROM suggestions WHERE id = ?").get(id) as { what: string } | undefined;
+      if (row?.what !== "tie") throw new DecisionError("not_found", `No tie ${id}`);
+    }
+    // The last one first: each rests on what the one before it left.
+    for (const id of [...suggestions].reverse()) takeBackIn(db, id);
   });
 }
 

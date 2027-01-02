@@ -1249,12 +1249,13 @@ describe("the page of a technology, a project, a client, a certificate and every
   it.each([
     ["none", "Not tied to any work."],
     ["not_shown", "Where you used it is not shown."],
-  ] as const)("says once that a technology is tied to nothing (%s), with no button that does nothing", (used, said) => {
+  ] as const)("says once that a technology is tied to nothing (%s), beside the button that says where", (used, said) => {
     const { container } = render(<Page opened={pageOf("skill", "Press tools", [], { held: used === "none" ? 0 : 1 }, { used, under: used, start: used, end: used })} state="ready" onOpen={() => {}} onOpenSource={() => {}} />);
     expect(text(".pg-none")).toBe(said);
     expect(container.textContent!.toLowerCase().split(said.slice(0, -1).toLowerCase())).toHaveLength(2);
     expect(text(".pg-when")).toBeNull();
-    expect(screen.queryByRole("button", { name: /say where/i })).toBeNull();
+    // The sentence and what can be done about it are one line (rt-85).
+    expect(screen.getByText(said).parentElement!.contains(screen.getByRole("button", { name: "Say where" }))).toBe(true);
   });
 
   it("keeps the talks closed, says that they are no use, and opens a talk from its line", async () => {

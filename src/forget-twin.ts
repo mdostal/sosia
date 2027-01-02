@@ -700,6 +700,19 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
           continue;
         }
         next.push(e);
+      } else if (t === "edge_yes") {
+        if (typeof e.id === "number" && goneEdges.has(e.id)) {
+          changed = true;
+          continue;
+        }
+        // What the owner's yes rested on is forgotten: the kept tie lost it, and so did the one it came from.
+        if (row.undone_at === null && typeof e.id === "number" && weakerEdges.has(e.id) && !e.gone) {
+          if (typeof e.was === "number") db.prepare("UPDATE career_edges SET confirmation_state = 'proposed' WHERE id = ? AND confirmation_state = 'owner_confirmed'").run(e.was);
+          changed = true;
+          next.push({ ...e, gone: 1 });
+          continue;
+        }
+        next.push(e);
       } else if (t === "edge_new") {
         if (typeof e.id === "number" && goneEdges.has(e.id)) {
           changed = true;

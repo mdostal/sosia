@@ -99,12 +99,13 @@ function readYeses(db: DatabaseSync): { edges: Map<number, Yes[]>; autoFacts: Se
     if (activeJoins.length > 0) {
       const nodeRedirect = new Map<number, number>();
       const edgeRedirect = new Map<number, number>();
+      const gotYes: number[] = [];
       for (const row of activeJoins) {
         nodeRedirect.set(Number(row.drop_id), Number(row.keep_id));
-        let moved: Array<{ t?: string; id?: number; from?: number }>;
+        let moved: Array<{ t?: string; id?: number; from?: number; gone?: number }>;
         try {
           const parsed = JSON.parse(row.moved) as unknown;
-          moved = Array.isArray(parsed) ? (parsed as Array<{ t?: string; id?: number; from?: number }>) : [];
+          moved = Array.isArray(parsed) ? (parsed as typeof moved) : [];
         } catch {
           moved = [];
         }
@@ -112,6 +113,8 @@ function readYeses(db: DatabaseSync): { edges: Map<number, Yes[]>; autoFacts: Se
           if (entry.t === "edge_new" && typeof entry.from === "number" && typeof entry.id === "number") {
             edgeRedirect.set(entry.from, entry.id);
           }
+          // Of two ties that became one, the other one had the owner's yes (src/join.ts).
+          if (entry.t === "edge_yes" && typeof entry.id === "number" && !entry.gone) gotYes.push(entry.id);
         }
       }
       if (edgeRedirect.size > 0) {
@@ -131,6 +134,11 @@ function readYeses(db: DatabaseSync): { edges: Map<number, Yes[]>; autoFacts: Se
           const remapped = list.map((yes) => ({ ...yes, nodeId: resolveMap(nodeRedirect, yes.nodeId) }));
           edges.set(mappedEdge, [...(edges.get(mappedEdge) ?? []), ...remapped]);
         }
+      }
+      // Only an edge that yeses made is judged by them; any other has the yes stored on it. The fact at its near end is the kept one, or what moved with it.
+      for (const id of gotYes) {
+        const made = edges.get(id);
+        if (made) edges.set(id, [...made, ...[...new Set(made.map((yes) => yes.nodeId))].map((nodeId) => ({ auto: false, nodeId, sources: [] }))]);
       }
     }
   }
