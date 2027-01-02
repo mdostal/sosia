@@ -5,7 +5,7 @@
 // (5 min), concurrency (1), and per-page limits (2 MB HTML/text, 10 MB PDF).
 // Keeps the last list in page-list.json with an id; takePages accepts only
 // addresses from that list, re-checks every one, and adds it via addPage.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { Parser } from "htmlparser2";
 import { SaxesParser } from "saxes";
@@ -32,7 +32,7 @@ import {
   type PageRequest,
   type RawFetchedPage,
 } from "./page.ts";
-import { pageUrlKey, readPageList, savePageList, type ListedPage } from "./page-list-store.ts";
+import { readPageList, savePageList, urlKey, type ListedPage } from "./page-list-store.ts";
 import { ReadError, tidy } from "./read.ts";
 import { feedHtml, Pace, plainHost, runSteps, type Steps } from "./steps.ts";
 
@@ -52,13 +52,18 @@ const MAX_XML_ATTRS = 64;
 const MAX_XML_ATTR_CHARS = 8192;
 /** The longest address, and the longest line of a robots.txt, that is looked at. */
 const MAX_LOC_CHARS = 4096;
+/** The addresses that wait to be asked for, for a whole list: how many, and how long all together. */
+const MAX_WAITING = 5000;
+const MAX_WAITING_CHARS = 2 * 1024 * 1024;
+/** Addresses a list remembers to have seen, each by a short print of it. */
+const MAX_SEEN = 50_000;
 /** What is read of a title before its markup is taken out. */
 const MAX_RAW_TITLE_CHARS = 4096;
 /** How long a file that came only in part may still be read, when its own time is over. */
 const READ_ON_MS = 1000;
 const MAX_TITLE_CHARS = 200;
 const MAX_TITLE_STRIP_PASSES = 8;
-/** Entries read from one sitemap, links from one page, lines from robots.txt; and entries kept from all sitemaps. */
+/** Entries read from one sitemap, links from one page, lines from robots.txt. */
 const MAX_SITEMAP_ENTRIES = 5000;
 const SITEMAP_NAMESPACES = new Set([
   "http://www.sitemaps.org/schemas/sitemap/0.9",
@@ -164,7 +169,7 @@ interface SiteHosts {
  * The address to ask for, from one the site wrote: relative ones by where they stand, and
  * http:// as https://, for Sosia asks for nothing else. Otherwise why it is left out.
  */
-function siteAddress(raw: string, base: string, hosts: SiteHosts): { url: string; upgraded: boolean } | { left: LeftOutReason } {
+function siteAddress(raw: string, base: string, hosts: SiteHosts): { url: URL; upgraded: boolean } | { left: LeftOutReason } {
   const text = raw.trim();
   if (text.length > MAX_LOC_CHARS) return { left: "limit" };
   let url: URL;
@@ -181,8 +186,13 @@ function siteAddress(raw: string, base: string, hosts: SiteHosts): { url: string
   const upgraded = url.protocol === "http:";
   url.protocol = "https:";
   url.hash = "";
-  return { url: url.href, upgraded };
+  // It may have grown: by where it stands, and by signs that are written as %..
+  if (url.href.length > MAX_LOC_CHARS) return { left: "limit" };
+  return { url, upgraded };
 }
+
+/** A short print of a name, to know it again without keeping it. */
+const printOf = (name: string): string => createHash("sha256").update(name).digest("base64url").slice(0, 22);
 
 function stripHtmlOnce(input: string): string {
   let out = "";
@@ -201,7 +211,7 @@ function stripHtmlOnce(input: string): string {
     },
     { decodeEntities: false },
   );
-  parser.end(input);
+  runSteps(feedHtml(parser, input));
   return out;
 }
 
@@ -223,20 +233,23 @@ export function sanitizeTitle(raw: string): string | null {
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) return null;
-  return cleaned.length > MAX_TITLE_CHARS ? cleaned.slice(0, MAX_TITLE_CHARS).trimEnd() : cleaned;
+  // A copy: a piece of a text keeps the whole text in memory, here the page it stands on.
+  return Buffer.from(cleaned.slice(0, MAX_TITLE_CHARS).trimEnd()).toString();
 }
 
 /** What a list needs of one web page. */
 interface PageHead {
   title: string | null;
-  /** Each address once, as the page writes it, resolved to where the page says it stands. */
+  /** Each address once, as the page writes it. */
   links: string[];
+  /** Where the page says its addresses stand. */
+  base: string;
   hasScript: boolean;
   /** Why not all links were read; null when they were. */
   left: LeftOutReason | null;
 }
 
-/** Reads the title (as plain text, not one inside <svg>), the links of <a href> and whether there is a script, as deep as a page's text is read. */
+/** Reads the title (as plain text, not one inside <svg>), the links of <a href> and <area href> and whether there is a script, as deep as a page's text is read. */
 function* pageHeadSteps(bytes: Uint8Array, pageUrl: string): Steps<PageHead> {
   let html: string;
   try {
@@ -247,7 +260,7 @@ function* pageHeadSteps(bytes: Uint8Array, pageUrl: string): Steps<PageHead> {
     html = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   }
   const links = new Set<string>();
-  const head: PageHead = { title: null, links: [], hasScript: false, left: null };
+  const head: PageHead = { title: null, links: [], base: pageUrl, hasScript: false, left: null };
   let base: string | null = null;
   let depth = 0;
   let svgDepth = 0;
@@ -264,7 +277,7 @@ function* pageHeadSteps(bytes: Uint8Array, pageUrl: string): Steps<PageHead> {
         if (name === "svg") svgDepth += 1;
         else if (name === "title" && svgDepth === 0 && !found) inTitle = true;
         else if (name === "script") head.hasScript = true;
-        const href = name === "a" || name === "base" ? attributes.href?.trim() : undefined;
+        const href = name === "a" || name === "area" || name === "base" ? attributes.href?.trim() : undefined;
         if (!href) return;
         if (name === "base") {
           if (base === null && href.length <= MAX_LOC_CHARS && URL.canParse(href, pageUrl)) base = new URL(href, pageUrl).href;
@@ -296,11 +309,8 @@ function* pageHeadSteps(bytes: Uint8Array, pageUrl: string): Steps<PageHead> {
     if (!(error instanceof SlowError)) throw error;
     head.left = "time";
   }
-  const from = base ?? pageUrl;
-  for (const href of links) {
-    // Left as it is written when it cannot be resolved: whoever takes it says why it cannot.
-    head.links.push(URL.canParse(href, from) ? new URL(href, from).href : href);
-  }
+  head.base = base ?? pageUrl;
+  head.links = [...links];
   head.title = sanitizeTitle(raw);
   return head;
 }
@@ -440,7 +450,8 @@ function namespaceOf(uri: string): XmlNamespace {
  * one of a sitemap, and no entry was left out because of a limit. Everything else (a limit,
  * broken or cut-off XML, a DOCTYPE, another kind of document) keeps the entries found
  * before it and gives `complete: false`, with the reason in `left`. So does one that has
- * elements but names nothing Sosia can take.
+ * elements but names nothing Sosia can take, or a <loc> that stands where none may stand or
+ * has elements in it. One of another namespace (image:loc) means something else and is passed over.
  *
  * An element counts when its own namespace, as declared at that place, is the sitemap's.
  * Only when the root has no namespace at all (a "bare" sitemap) do elements without one
@@ -461,7 +472,7 @@ function* sitemapSteps(bytes: Uint8Array, cutOff: boolean): Steps<SitemapRead> {
   const xml = sitemapText(bytes, cutOff);
   if (xml === null) return { entries: [], complete: false, left: "unreadable" };
   const entries: SitemapEntry[] = [];
-  let skipped = false;
+  let skipped: LeftOutReason | null = null;
   let elements = 0;
 
   const stack: XmlFrame[] = [];
@@ -508,9 +519,12 @@ function* sitemapSteps(bytes: Uint8Array, cutOff: boolean): Steps<SitemapRead> {
       if (namespace === "foreign" || (local !== "urlset" && local !== "sitemapindex")) brokenSitemap();
     }
     const own = namespace === "sitemap" || (bare && namespace === "none");
+    if (loc !== null) skipped ??= "unreadable";
     stack.push({ el: own ? local : null, restores });
 
-    if (stack.length === 3 && own && local === "loc" && stack[1]!.el === (stack[0]!.el === "urlset" ? "url" : "sitemap")) loc = "";
+    if (local !== "loc" || namespace === "foreign") return;
+    if (stack.length === 3 && own && stack[1]!.el === (stack[0]!.el === "urlset" ? "url" : "sitemap")) loc = "";
+    else skipped ??= "unreadable";
   });
   const onText = (text: string): void => {
     // Only the words of <loc> itself, not of an element inside it.
@@ -523,7 +537,7 @@ function* sitemapSteps(bytes: Uint8Array, cutOff: boolean): Steps<SitemapRead> {
     if (stack.length === 3 && loc !== null) {
       const url = loc?.trim();
       loc = null;
-      if (url === undefined) skipped = true;
+      if (url === undefined) skipped ??= "limit";
       else if (url) {
         if (entries.length >= MAX_SITEMAP_ENTRIES) sitemapLimit();
         entries.push({ kind: stack[0]!.el === "urlset" ? "page" : "sitemap", url });
@@ -551,7 +565,7 @@ function* sitemapSteps(bytes: Uint8Array, cutOff: boolean): Steps<SitemapRead> {
   } catch (error) {
     return { entries, complete: false, left: error instanceof SlowError ? "time" : error instanceof SitemapStop ? error.left : "unreadable" };
   }
-  if (skipped) return { entries, complete: false, left: "limit" };
+  if (skipped) return { entries, complete: false, left: skipped };
   // Elements, and not one address: it names something in a way Sosia does not know.
   if (elements > 1 && !entries.length) return { entries, complete: false, left: "unreadable" };
   return { entries, complete: true };
@@ -645,13 +659,48 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
     const canonicalHost = finalHost;
     const altHost = entryRaw.wwwRedirectHost ? (finalHost === initialHost ? entryRaw.wwwRedirectHost : initialHost) : null;
     const hosts: SiteHosts = { canonical: canonicalHost, alt: altHost };
-    const keyOf = (address: string): string => pageUrlKey(address, canonicalHost, altHost)!;
+    /** What is the same page for the list: a print of its address without query and fragment. */
+    const keyOf = (address: URL | string): string => printOf(urlKey(typeof address === "string" ? new URL(address) : address, canonicalHost, altHost)!);
     const entryKey = keyOf(entryRaw.url);
 
     // Everything that is seen and not taken goes in here, with its reason. Nothing else decides `cut`.
     const leftOut: LeftOut = {};
     const leave = (reason: LeftOutReason | null, count = 1): void => {
       if (reason && count > 0) leftOut[reason] = (leftOut[reason] ?? 0) + count;
+    };
+
+    /**
+     * An address that waits to be asked for. All of them together have one limit, whatever they come
+     * from. An address over it, or one that is not to be followed, is only counted, and what was seen
+     * is known again by its print.
+     */
+    interface Waiting { url: string; key: string; upgraded: boolean }
+    let waitingCount = 0;
+    let waitingChars = 0;
+    /** By print: why it was only counted, or null when it waits or was asked for. */
+    const seen = new Map<string, LeftOutReason | null>();
+    const addedKeys = new Set<string>();
+    const see = (address: { url: URL; upgraded: boolean }, follow: boolean): Waiting | null => {
+      const key = keyOf(address.url);
+      if (seen.has(key) || addedKeys.has(key)) return null;
+      const url = address.url.href;
+      const over = waitingCount >= MAX_WAITING || waitingChars + url.length > MAX_WAITING_CHARS;
+      const left: LeftOutReason | null = seen.size >= MAX_SEEN ? "limit" : !follow ? "not followed" : over ? "limit" : null;
+      leave(left);
+      if (seen.size < MAX_SEEN) seen.set(key, left);
+      if (left) return null;
+      waitingCount += 1;
+      waitingChars += url.length;
+      return { url, key, upgraded: address.upgraded };
+    };
+    /** Puts a page's name into the list. One that was only counted before, and came by a redirect, is not left out after all. */
+    const add = (key: string): void => {
+      addedKeys.add(key);
+      const counted = seen.get(key);
+      if (!counted) return;
+      seen.set(key, null);
+      leftOut[counted]! -= 1;
+      if (!leftOut[counted]) delete leftOut[counted];
     };
     /** What stops the list as a whole now: its time, or one of its other limits. */
     const spent = (): LeftOutReason => (totalTimedOut ? "time" : "limit");
@@ -667,7 +716,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
       return new Pace(() => (opts.signal?.aborted || (totalTimedOut && !listOver) || performance.now() > until ? new SlowError() : null)).run(steps);
     };
     const headOf = async (raw: RawFetchedPage): Promise<PageHead> => {
-      const none: PageHead = { title: null, links: [], hasScript: false, left: null };
+      const none: PageHead = { title: null, links: [], base: raw.url, hasScript: false, left: null };
       if (raw.kind !== "html") return none;
       try {
         return await readIn(raw, pageHeadSteps(raw.bytes, raw.url));
@@ -722,11 +771,14 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
     const enqueueSitemap = (written: string, base: string, depth: number, guessed = false): void => {
       const address = siteAddress(written, base, hosts);
       if ("left" in address) return leave(address.left);
-      if (queuedSitemaps.has(address.url) || visitedSitemaps.has(address.url)) return;
+      const url = address.url.href;
+      if (queuedSitemaps.has(url) || visitedSitemaps.has(url)) return;
       if (depth > MAX_SITEMAP_DEPTH || sitemapQueue.length >= maxRequests) return leave("limit");
-      queuedSitemaps.add(address.url);
-      sitemapQueue.push({ url: address.url, depth, guessed });
+      queuedSitemaps.add(url);
+      sitemapQueue.push({ url, depth, guessed });
     };
+    /** How many sitemaps stand in the queue from here on that were not read by another name. */
+    const unread = (from: number): number => sitemapQueue.slice(from).filter(({ url }) => !visitedSitemaps.has(url)).length;
 
     cancelled();
     if (budgetLeft()) {
@@ -745,8 +797,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
     }
     if (!sitemapQueue.length) enqueueSitemap("/sitemap.xml", `https://${canonicalHost}/`, 0, true);
 
-    const sitemapCandidates: Array<{ url: string; key: string; upgraded: boolean }> = [];
-    const seenSitemapKeys = new Set<string>();
+    const sitemapCandidates: Waiting[] = [];
     let sitemapBudgetHit = false;
 
     while (sitemapIdx < sitemapQueue.length) {
@@ -755,7 +806,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
       if (visitedSitemaps.has(next.url)) continue;
       // Stop reading more sitemaps once there are more candidates than can be listed.
       if (!budgetLeft() || sitemapCandidates.length > maxPages) {
-        leave(spent(), sitemapQueue.length - sitemapIdx + 1);
+        leave(spent(), unread(sitemapIdx - 1));
         sitemapBudgetHit = !budgetLeft();
         break;
       }
@@ -765,7 +816,7 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
         raw = await fetchSiteRaw(next.url, ["xml"], { maxBytes: MAX_SITEMAP_BYTES, keepPartial: true });
       } catch (error) {
         if (ends(error)) {
-          leave(spent(), sitemapQueue.length - sitemapIdx + 1);
+          leave(spent(), 1 + unread(sitemapIdx));
           sitemapBudgetHit = true;
           break;
         }
@@ -790,22 +841,18 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
           leave(address.left);
           continue;
         }
-        const key = keyOf(address.url);
-        if (seenSitemapKeys.has(key)) continue;
-        seenSitemapKeys.add(key);
-        if (sitemapCandidates.length < MAX_SITEMAP_ENTRIES) sitemapCandidates.push({ ...address, key });
-        else leave("limit");
+        const candidate = see(address, true);
+        if (candidate) sitemapCandidates.push(candidate);
       }
     }
 
     const pages: ListedPage[] = [];
-    const addedKeys = new Set<string>();
     /** Takes a fetched page into the list, once. Gives what it says about itself, or null when it stands there already. */
     const take = async (key: string, fetched: RawFetchedPage): Promise<PageHead | null> => {
       const finalKey = keyOf(fetched.url);
       if (addedKeys.has(finalKey)) return null;
-      addedKeys.add(key);
-      addedKeys.add(finalKey);
+      add(key);
+      add(finalKey);
       const head = await headOf(fetched);
       pages.push({ url: fetched.url, title: head.title });
       return head;
@@ -815,14 +862,16 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
 
     if (sitemapCandidates.length > 0) {
       // 3a. Site has its own list of pages: take up to maxPages, fetching titles while budget allows.
+      // One place is kept for the given page, which Sosia knows whether the site's own list names it or not.
+      const full = (): boolean => pages.length + (addedKeys.has(entryKey) ? 0 : 1) >= maxPages;
       let index = 0;
-      for (; index < sitemapCandidates.length && pages.length < maxPages; index += 1) {
+      for (; index < sitemapCandidates.length && !full(); index += 1) {
         cancelled();
         const { url: candidate, key, upgraded } = sitemapCandidates[index]!;
         if (addedKeys.has(key)) continue;
 
         if (key === entryKey) {
-          addedKeys.add(entryKey);
+          add(entryKey);
           pages.push({ url: entryRaw.url, title: entryHead.title });
           continue;
         }
@@ -844,73 +893,71 @@ export async function listSite(url: string, opts: ListOptions = {}): Promise<Sit
         // Keep the sitemap's address with title: null, so that up to 60 pages are listed within the 60 requests.
         // It counts as not looked at; takePages checks every ticked address again before adding it.
         leave(spent());
-        addedKeys.add(key);
+        add(key);
         pages.push({ url: candidate, title: null });
       }
-      leave("limit", sitemapCandidates.slice(index).filter(({ key }) => !addedKeys.has(key)).length);
-      // The given page is one Sosia knows, whether the site's own list names it or not.
-      if (!addedKeys.has(entryKey)) {
-        if (pages.length < maxPages) pages.push({ url: entryRaw.url, title: entryHead.title });
-        else leave("limit");
-      }
+      leave("limit", sitemapCandidates.slice(index).filter(({ key }) => key !== entryKey && !addedKeys.has(key)).length);
+      if (!addedKeys.has(entryKey)) pages.push({ url: entryRaw.url, title: entryHead.title });
     } else {
       // 3b. No sitemap: collect links from the given page and one step further, same host only.
       if (entryHead.hasScript && entryHead.links.length === 0 && entryHead.left === null && !(await hasWords(entryRaw))) {
         throw new ReadError(SCRIPT_ONLY_PAGE);
       }
 
-      addedKeys.add(entryKey);
+      add(entryKey);
       pages.push({ url: entryRaw.url, title: entryHead.title });
 
-      const seenLinks = new Set<string>([entryKey]);
-      type Link = { url: string; key: string; upgraded: boolean };
-      /** The pages of the site a page links to that were not seen before. Links to elsewhere and to pictures and programs are no pages of the site. */
-      const newLinks = async (head: PageHead): Promise<Link[]> => {
+      /**
+       * Looks at the links of a page. Those to pages of the site that were not seen before wait in
+       * `into`; without it they are only counted. Links to elsewhere, to pictures and to programs are
+       * no pages of the site.
+       */
+      const look = async (head: PageHead, into: Waiting[] | null): Promise<void> => {
         leave(head.left);
-        const links: Link[] = [];
-        for (const written of head.links) {
+        for (const [index, written] of head.links.entries()) {
           await between.give();
-          const address = siteAddress(written, entryRaw.url, hosts);
+          cancelled();
+          if (totalTimedOut) return leave("time", head.links.length - index);
+          const address = siteAddress(written, head.base, hosts);
           if ("left" in address) {
-            const isWeb = written.startsWith("https:") || written.startsWith("http:");
-            if (address.left !== "other host" && (isWeb || address.left !== "refused") && !seenLinks.has(written)) {
-              seenLinks.add(written);
-              leave(address.left);
-            }
-            continue;
+            if (address.left === "other host") continue;
+            const name = URL.canParse(written, head.base) ? new URL(written, head.base).href : written;
+            if (address.left === "refused" && !/^https?:/.test(name)) continue;
+            const print = printOf(name);
+            if (seen.has(print)) continue;
+            if (seen.size < MAX_SEEN) seen.set(print, null);
+            leave(address.left);
+          } else if (!ASSET_EXTENSIONS.test(address.url.pathname)) {
+            const link = see(address, into !== null);
+            if (link) into!.push(link);
           }
-          const key = keyOf(address.url);
-          if (seenLinks.has(key) || addedKeys.has(key) || ASSET_EXTENSIONS.test(new URL(address.url).pathname)) continue;
-          seenLinks.add(key);
-          links.push({ ...address, key });
         }
-        return links;
       };
 
-      let step = await newLinks(entryHead);
+      let step: Waiting[] = [];
+      await look(entryHead, step);
       for (const last of [false, true]) {
-        const further: Link[] = [];
+        const further: Waiting[] = [];
         for (const [index, link] of step.entries()) {
           cancelled();
           if (addedKeys.has(link.key)) continue;
+          const rest = (): number => step.slice(index).filter(({ key }) => !addedKeys.has(key)).length;
           if (pages.length >= maxPages || !budgetLeft()) {
-            leave(pages.length >= maxPages ? "limit" : spent(), step.slice(index).filter(({ key }) => !addedKeys.has(key)).length);
+            leave(pages.length >= maxPages ? "limit" : spent(), rest());
             break;
           }
           try {
             const head = await take(link.key, await fetchSiteRaw(link.url, ["html", "text", "pdf"]));
-            if (head) further.push(...(await newLinks(head)));
+            if (head) await look(head, last ? null : further);
           } catch (error) {
             if (ends(error)) {
-              leave(spent(), step.length - index);
+              leave(spent(), rest());
               break;
             }
             leaveFailed(error, link.upgraded);
           }
         }
         step = further;
-        // The links of the last pages are seen and not followed.
-        if (last) leave("not followed", step.filter(({ key }) => !addedKeys.has(key)).length);
       }
     }
 

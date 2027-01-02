@@ -55,7 +55,7 @@ export class Pace {
 /**
  * Hands `text` to an HTML parser piece by piece, until it ends or `enough` says so. A piece ends
  * after a tag, or else before a character that is no space, so no run of spaces is split and the
- * words come out as if the text was given whole.
+ * words come out as if the text was given whole. A tag that is still open where the text ends is dropped.
  */
 export function* feedHtml(parser: Parser, text: string, enough: () => boolean = () => false): Steps<void> {
   for (let at = 0; at < text.length && !enough(); ) {
@@ -67,7 +67,16 @@ export function* feedHtml(parser: Parser, text: string, enough: () => boolean = 
     at = end;
     yield;
   }
-  if (!enough()) parser.end();
+  if (enough()) return;
+  // All whole text is out by now. What the parser still gives at its end is what was left open: a
+  // half entity, which is text, or a tag that never closes, which is not. It finds the start of some
+  // of those at -1, and would hand out its last piece from there, with markup, scripts and hidden words.
+  const give = parser.ontext.bind(parser);
+  parser.ontext = (start, end) => {
+    const unfinishedTag = start < 0 || text[start - 1] === "<" || text.slice(start, end) === "</";
+    if (!unfinishedTag) give(start, end);
+  };
+  parser.end();
 }
 
 /** A host name as it is compared: lower case, without brackets and dots at the end. Empty when it is too long to be one. */

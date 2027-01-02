@@ -35,6 +35,11 @@ export function pageUrlKey(raw: string, canonicalHost?: string, altHost?: string
   } catch {
     return null;
   }
+  return urlKey(url, canonicalHost, altHost);
+}
+
+/** The same for an address that is read already. */
+export function urlKey(url: URL, canonicalHost?: string, altHost?: string | null): string | null {
   if (url.protocol !== "https:") return null;
   const rawHost = plainHost(url.hostname);
   if (!rawHost) return null;

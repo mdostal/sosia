@@ -224,32 +224,33 @@ describe("a list is whole only when every sitemap was read to its end", () => {
 describe("an element counts by its own namespace", () => {
   const loc = (p: string, tag = "loc", extra = "") => `<${tag}${extra}>${SITE}/${p}</${tag}>`;
   const ns = (prefix: string, uri: string) => ` xmlns${prefix && `:${prefix}`}="${uri}"`;
-  const rows: Array<[name: string, xml: string, pages: string[]]> = [
+  // `false` at the end: a <loc> stands where none may stand, so the sitemap names more than Sosia can read.
+  const rows: Array<[name: string, xml: string, pages: string[], whole?: boolean]> = [
     ["default", `<urlset${ns("", SM)}><url>${loc("a")}</url></urlset>`, ["a"]],
     ["default, older and https names", `<urlset${ns("", "https://www.google.com/schemas/sitemap/0.84")}><url>${loc("a")}</url></urlset>`, ["a"]],
     ["default, written with a slash at the end", `<urlset${ns("", `${SM}/`)}><url>${loc("a")}</url></urlset>`, ["a"]],
     ["prefixed", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("a", "sm:loc")}</sm:url></sm:urlset>`, ["a"]],
     ["default and prefix mean the same", `<urlset${ns("", SM)}${ns("sm", SM)}><sm:url>${loc("a")}${loc("b", "sm:loc")}</sm:url></urlset>`, ["a", "b"]],
-    ["two prefixes, one redeclared", `<a:urlset${ns("a", SM)}${ns("b", SM)}><a:url${ns("a", OTHER)}>${loc("no")}</a:url><b:url${ns("a", OTHER)}>${loc("no", "a:loc")}${loc("b", "b:loc")}</b:url></a:urlset>`, ["b"]],
+    ["two prefixes, one redeclared", `<a:urlset${ns("a", SM)}${ns("b", SM)}><a:url${ns("a", OTHER)}>${loc("no")}</a:url><b:url${ns("a", OTHER)}>${loc("no", "a:loc")}${loc("b", "b:loc")}</b:url></a:urlset>`, ["b"], false],
     ["image:loc and video:loc beside loc", `<urlset${ns("", SM)}${ns("image", OTHER)}${ns("video", OTHER)}><url>${loc("no", "image:loc")}${loc("a")}${loc("no", "video:loc")}</url></urlset>`, ["a"]],
-    ["image:loc deeper", `<urlset${ns("", SM)}${ns("image", OTHER)}><url>${loc("a")}<image:image>${loc("no", "image:loc")}${loc("no")}</image:image></url></urlset>`, ["a"]],
-    ["prefixed: no prefix is no namespace", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("no")}${loc("a", "sm:loc")}</sm:url><url>${loc("no", "sm:loc")}</url></sm:urlset>`, ["a"]],
-    ["prefixed: prefix redeclared on loc without prefix", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("a", "sm:loc")}${loc("no", "loc", ns("sm", OTHER))}</sm:url></sm:urlset>`, ["a"]],
+    ["image:loc deeper", `<urlset${ns("", SM)}${ns("image", OTHER)}><url>${loc("a")}<image:image>${loc("no", "image:loc")}${loc("no")}</image:image></url></urlset>`, ["a"], false],
+    ["prefixed: no prefix is no namespace", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("no")}${loc("a", "sm:loc")}</sm:url><url>${loc("no", "sm:loc")}</url></sm:urlset>`, ["a"], false],
+    ["prefixed: prefix redeclared on loc without prefix", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("a", "sm:loc")}${loc("no", "loc", ns("sm", OTHER))}</sm:url></sm:urlset>`, ["a"], false],
     ["prefixed: prefix redeclared on loc itself", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("no", "sm:loc", ns("sm", OTHER))}${loc("a", "sm:loc")}</sm:url></sm:urlset>`, ["a"]],
-    ["prefixed: prefix redeclared on url", `<sm:urlset${ns("sm", SM)}><sm:url${ns("sm", OTHER)}>${loc("no", "sm:loc")}${loc("no")}</sm:url><sm:url>${loc("a", "sm:loc")}</sm:url></sm:urlset>`, ["a"]],
-    ["prefixed: default is the sitemap's on loc", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("a", "loc", ns("", SM))}${loc("no")}</sm:url></sm:urlset>`, ["a"]],
+    ["prefixed: prefix redeclared on url", `<sm:urlset${ns("sm", SM)}><sm:url${ns("sm", OTHER)}>${loc("no", "sm:loc")}${loc("no")}</sm:url><sm:url>${loc("a", "sm:loc")}</sm:url></sm:urlset>`, ["a"], false],
+    ["prefixed: default is the sitemap's on loc", `<sm:urlset${ns("sm", SM)}><sm:url>${loc("a", "loc", ns("", SM))}${loc("no")}</sm:url></sm:urlset>`, ["a"], false],
     ["another prefix redeclared to the sitemap's", `<urlset${ns("", SM)}${ns("x", OTHER)}><url>${loc("no", "x:loc")}${loc("a", "x:loc", ns("x", SM))}${loc("no", "x:loc")}</url></urlset>`, ["a"]],
     ["foreign default on loc", `<urlset${ns("", SM)}><url>${loc("no", "loc", ns("", OTHER))}${loc("a")}</url></urlset>`, ["a"]],
-    ["foreign default on url", `<urlset${ns("", SM)}><url${ns("", OTHER)}>${loc("no")}${loc("no", "loc", ns("", SM))}</url><url>${loc("a")}</url></urlset>`, ["a"]],
+    ["foreign default on url", `<urlset${ns("", SM)}><url${ns("", OTHER)}>${loc("no")}${loc("no", "loc", ns("", SM))}</url><url>${loc("a")}</url></urlset>`, ["a"], false],
     ["foreign default on url, prefixed inside", `<sm:urlset${ns("sm", SM)}><sm:url${ns("", OTHER)}>${loc("no")}${loc("a", "sm:loc")}</sm:url></sm:urlset>`, ["a"]],
-    ["default taken away on loc", `<urlset${ns("", SM)}><url>${loc("no", "loc", ns("", ""))}${loc("a")}</url></urlset>`, ["a"]],
+    ["default taken away on loc", `<urlset${ns("", SM)}><url>${loc("no", "loc", ns("", ""))}${loc("a")}</url></urlset>`, ["a"], false],
     ["an empty element ends its own declaration", `<urlset${ns("", SM)}><url><x${ns("", OTHER)}/>${loc("a")}</url></urlset>`, ["a"]],
     ["a prefix nobody declared", `<urlset${ns("", SM)}><url>${loc("no", "zz:loc")}${loc("a")}</url></urlset>`, ["a"]],
     ["a prefix called like something every object has", `<urlset${ns("", SM)}><url>${loc("no", "constructor:loc")}${loc("a")}</url></urlset>`, ["a"]],
     ["bare", `<urlset><url>${loc("a")}</url></urlset>`, ["a"]],
     ["bare, said aloud", `<urlset${ns("", "")}><url>${loc("a")}</url></urlset>`, ["a"]],
     ["bare, with image:loc", `<urlset${ns("image", OTHER)}><url>${loc("a")}${loc("no", "image:loc")}${loc("no", "zz:loc")}</url></urlset>`, ["a"]],
-    ["bare, foreign default inside", `<urlset><url>${loc("no", "loc", ns("", OTHER))}${loc("a")}</url><url${ns("", OTHER)}>${loc("no")}${loc("no", "loc", ns("", ""))}</url></urlset>`, ["a"]],
+    ["bare, foreign default inside", `<urlset><url>${loc("no", "loc", ns("", OTHER))}${loc("a")}</url><url${ns("", OTHER)}>${loc("no")}${loc("no", "loc", ns("", ""))}</url></urlset>`, ["a"], false],
     ["bare stays bare when a prefix is declared inside", `<urlset><url${ns("sm", SM)}>${loc("a")}</url><url>${loc("b")}</url></urlset>`, ["a", "b"]],
     ["bare, mixed with the sitemap's own namespace", `<urlset${ns("sm", SM)}><url>${loc("a")}${loc("b", "sm:loc")}</url><url${ns("", SM)}>${loc("c")}</url></urlset>`, ["a", "b", "c"]],
     ["comments in and around an address", `<!-- <loc>no</loc> --><urlset${ns("", SM)}><!-- x --><url><!-- ${loc("no")} --><loc>${SITE}/<!-- no -->a</loc></url></urlset><!-- x -->`, ["a"]],
@@ -257,14 +258,14 @@ describe("an element counts by its own namespace", () => {
     ["CDATA with a tag written in it", `<urlset${ns("", SM)}><url><x><![CDATA[${loc("no")}]]></x>${loc("a")}</url></urlset>`, ["a"]],
     ["entities, in text and in a namespace", `<urlset xmlns="http://www.sitemaps.org&#47;schemas/sitemap/0.9"><url><loc>${SITE}/a?x=1&amp;y=&#x32;</loc></url></urlset>`, ["a?x=1&y=2"]],
     ["processing instructions", `<?xml version="1.0"?><?xml-stylesheet href="a.xsl"?><urlset${ns("", SM)}><?x <loc>no</loc> ?><url><loc>${SITE}/<?x y?>a</loc></url></urlset><?x?>`, ["a"]],
-    ["words of an element inside loc are not the address", `<urlset${ns("", SM)}${ns("x", OTHER)}><url><loc>${SITE}/a<x:b>no<![CDATA[no]]></x:b></loc></url></urlset>`, ["a"]],
-    ["a loc inside loc", `<urlset${ns("", SM)}><url><loc>${SITE}/a<loc>no</loc></loc></url></urlset>`, ["a"]],
-    ["loc outside url", `<urlset${ns("", SM)}>${loc("no")}<sitemap>${loc("no")}</sitemap><url><x>${loc("no")}</x>${loc("a")}</url></urlset>`, ["a"]],
+    ["words of an element inside loc are not the address", `<urlset${ns("", SM)}${ns("x", OTHER)}><url><loc>${SITE}/a<x:b>no<![CDATA[no]]></x:b></loc></url></urlset>`, ["a"], false],
+    ["a loc inside loc", `<urlset${ns("", SM)}><url><loc>${SITE}/a<loc>no</loc></loc></url></urlset>`, ["a"], false],
+    ["loc outside url", `<urlset${ns("", SM)}>${loc("no")}<sitemap>${loc("no")}</sitemap><url><x>${loc("no")}</x>${loc("a")}</url></urlset>`, ["a"], false],
     ["an empty loc", `<urlset${ns("", SM)}><url><loc/><loc> </loc>${loc("a")}</url></urlset>`, ["a"]],
   ];
 
-  it.each(rows)("%s", (_name, text, pages) => {
-    const want = { entries: pages.map((p) => ({ kind: "page", url: `${SITE}/${p}` })), complete: true };
+  it.each(rows)("%s", (_name, text, pages, whole = true) => {
+    const want = { entries: pages.map((p) => ({ kind: "page", url: `${SITE}/${p}` })), complete: whole, ...(whole ? {} : { left: "unreadable" }) };
     expect(parseSitemapXml(Buffer.from(text))).toEqual(want);
     // The same rules hold for an index of sitemaps.
     const asIndex = text.replace(/\bsitemap>/g, "other>").replace(/\burlset\b/g, "sitemapindex").replace(/(<\/?(?:\w+:)?)url\b/g, "$1sitemap");
@@ -314,6 +315,13 @@ describe("every address that was seen and not taken is told with its reason", ()
     ["UTF-8 with a mark", { "/sitemap.xml": { body: `\uFEFF${cafe("utf-8")}` } }, {}, [CAFE, "/"]],
     ["a page that is gone, and one that is no page", { "/sitemap.xml": map(`${SITE}/gone`, `${SITE}/x`), "/gone": missing, "/x": { type: "image/png", body: "x" } }, {}, ["/"]],
     // One reason each
+    ["a link of a picture map", { "/": page('<map><area href="/a"></map>') }, {}, ["/", "/a"]],
+    ["unreadable: a <url> in an index", { "/sitemap.xml": { body: `<sitemapindex xmlns="${SM}"><sitemap><loc>/1.xml</loc></sitemap>${urls("/b")}</sitemapindex>` }, "/1.xml": map("/a") }, { unreadable: 1 }, ["/a", "/"]],
+    ["unreadable: a <sitemap> among pages", { "/sitemap.xml": { body: urlset(`${urls("/a")}<sitemap><loc>/1.xml</loc></sitemap>`) } }, { unreadable: 1 }, ["/a", "/"]],
+    ["unreadable: a <url> one level too deep", { "/sitemap.xml": { body: urlset(`${urls("/a")}<url>${urls("/b")}</url>`) } }, { unreadable: 1 }, ["/a", "/"]],
+    ["unreadable: an address in a tag inside <loc>", { "/sitemap.xml": { body: urlset(`${urls("/a")}<url><loc><b>/b</b></loc></url>`) } }, { unreadable: 1 }, ["/a", "/"]],
+    ["limit: an address that grows too long", { "/sitemap.xml": map("/a", `/${"\u00e9".repeat(1000)}`) }, { limit: 1 }, ["/a", "/"]],
+    ["not followed, and then reached by a redirect", { "/": page('<a href="/a">a</a>'), "/a": page('<a href="/b">b</a><a href="/c">c</a>'), "/b": page('<a href="/d">d</a>'), "/c": moved("/d") }, {}, ["/", "/a", "/b", "/d"]],
     ["not followed", { "/": page('<a href="/a">a</a>'), "/a": page('<a href="/b">b</a>'), "/b": page('<a href="/c">c</a>') }, { "not followed": 1 }, ["/", "/a", "/b"]],
     ["www twin, in a sitemap", { "/sitemap.xml": map("https://www.marlo.example/a", `${SITE}/b`) }, { "www twin": 1 }, ["/b", "/"]],
     ["www twin, as a link", { "/": page('<a href="https://www.marlo.example/a">a</a>') }, { "www twin": 1 }, ["/"]],
@@ -334,9 +342,9 @@ describe("every address that was seen and not taken is told with its reason", ()
     ["failed: http:// that is not there on https://", { "/sitemap.xml": map("http://marlo.example/a"), "/a": missing }, { failed: 1 }, ["/"]],
     ["failed: the line breaks", { "/sitemap.xml": { body: broken(`<urlset xmlns="${SM}">${urls("/b")}`) } }, { failed: 1 }, ["/b", "/"]],
     ["time: a page", { "/sitemap.xml": map(`${SITE}/a`), "/a": { type: "text/html", body: hanging("") } }, { time: 1 }, ["/"], { timeoutMs: 60 }],
-    ["limit: pages", { "/sitemap.xml": map(`${SITE}/a`, `${SITE}/b`, `${SITE}/c`) }, { limit: 2 }, ["/a", "/b"], { maxPages: 2 }],
+    ["limit: pages", { "/sitemap.xml": map(`${SITE}/a`, `${SITE}/b`, `${SITE}/c`) }, { limit: 2 }, ["/a", "/"], { maxPages: 2 }],
     ["limit: pages, as links", { "/": page('<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a>') }, { limit: 2 }, ["/", "/a"], { maxPages: 2 }],
-    ["limit: room for the given page", { "/sitemap.xml": map(`${SITE}/a`) }, { limit: 1 }, ["/a"], { maxPages: 1 }],
+    ["limit: one place is the given page's", { "/sitemap.xml": map(`${SITE}/a`) }, { limit: 1 }, ["/"], { maxPages: 1 }],
     ["limit: requests", { "/sitemap.xml": map(`${SITE}/a`, `${SITE}/b`) }, { limit: 1 }, ["/a", "/b", "/"], { maxRequests: 4 }],
     ["limit: a page too large", { "/sitemap.xml": map(`${SITE}/a`), "/a": { type: "text/html", body: "x".repeat(2 * 1024 * 1024 + 1) } }, { limit: 1 }, ["/"]],
     ["limit: links deeper than a page is read", { "/": page(`${"<i>".repeat(70)}<a href="/a">a</a>`) }, { limit: 1 }, ["/"]],

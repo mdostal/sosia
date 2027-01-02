@@ -86,7 +86,7 @@ const table: Array<[reader: string, text: string, read: (text: string) => unknow
 
 describe("hostile text takes time in proportion to its length", () => {
   it.each(table)("%s: %s", (_reader, _name, read, make) => {
-    const [small, large] = [make(100_000), make(200_000)];
+    const [small, large] = [make(50_000), make(200_000)];
     const time = (text: string): number => {
       const start = performance.now();
       quietly(() => read(text));
@@ -94,15 +94,17 @@ describe("hostile text takes time in proportion to its length", () => {
     };
     time(make(20_000)); // So that the first measure is no slower for being the first
     const best = [Infinity, Infinity];
+    // Four times the text takes about 4 times as long in proportion, and 16 times when it is squared.
+    // Under 2 ms the clock and the collector weigh more than the reader.
+    const most = () => 8 * Math.max(best[0]!, 2);
     // The best of three. A busy computer gets a few more tries; work that is not in proportion never passes.
     for (let round = 0; round < 8; round += 1) {
       best[0] = Math.min(best[0]!, time(small));
       best[1] = Math.min(best[1]!, time(large));
-      if (round >= 2 && best[1]! <= 3 * Math.max(best[0]!, 4)) break;
+      if (round >= 2 && best[1]! <= most()) break;
       if (best[1]! > 1500) break;
     }
-    // Under 4 ms the clock and the collector weigh more than the reader.
-    expect(best[1]!).toBeLessThanOrEqual(3 * Math.max(best[0]!, 4));
+    expect(best[1]!).toBeLessThanOrEqual(most());
   });
 
   it("text in pieces reads as text given whole", () => {
