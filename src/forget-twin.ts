@@ -7,6 +7,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { type ChoiceSaid, keptSays } from "./date-choice.ts";
+import { watchOwnerSaw } from "./certificate-shown.ts";
 import { withoutWords } from "./facet-words.ts";
 import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -680,6 +681,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  const settleOwnerSaw = watchOwnerSaw(db);
   forgetFills(db, p);
   forgetUndone(db, p);
   forgetInLog(db, p);
@@ -814,6 +816,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   forgetJoins(db, p);
   // A fact that lost its only free source is held now, and so is what a join took from it.
   settleFills(db);
+  settleOwnerSaw();
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);

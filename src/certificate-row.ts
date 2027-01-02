@@ -42,7 +42,8 @@ export function certificateSaid(
     .prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id")
     .all(`node:${fact.id}`) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
   const open = evidence.filter((e) => read.evHolds(e) === null && !read.aside.has(Number(e.id)) && e.stance !== "denies");
-  const { issuer, credentialId, from, to, held } = detailsShown(db, fact, read);
+  const held = evidence.some((e) => read.evHolds(e) !== null);
+  const { issuer, credentialId, from, to } = detailsShown(db, fact, read);
 
   const link = paperOf(db, fact.id);
   const at = link === null || link === "held" ? undefined : open.filter((e) => e.source === link || e.source.startsWith(`${link}#`)).sort((a, b) => Number(b.source.includes("#")) - Number(a.source.includes("#")))[0];

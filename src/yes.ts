@@ -22,7 +22,7 @@ export function sayYes(db: DatabaseSync, nodeId: number, opts: { now?: string } 
     if (!node) throw new Error(`No fact with id ${nodeId}`);
     if (node.invalidatedAt) throw new Error(`Fact ${nodeId} was withdrawn; a yes cannot bring it back`);
     confirmCareerRows({ nodeIds: [nodeId] }, { db, now });
-    keepWhatOwnerSaw(db, nodeId);
+    keepWhatOwnerSaw(db, nodeId, 0);
     db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
       .run(nodeId, now, node.fluencyTier);
     return { saidAt: now, fluencyTier: node.fluencyTier };

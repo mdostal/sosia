@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { attachChoices } from "./choices.ts";
 import type { ChoiceSaid } from "./date-choice.ts";
+import { ownerCovers } from "./certificate-shown.ts";
 import { evidenceHolds, evidenceSetAside, heldOnRecord, type EvidenceHolds, type EvidencePiece } from "./evidence-held.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { attributesShown } from "./held-names.ts";
@@ -152,6 +153,8 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
       const now = forgetting ? forgetting.says(Number(id), what) : what;
       return now !== null && [now, ...(forgetting ? [] : [JSON.stringify((parse(undo) as { change?: unknown }).change ?? {})])].some((one) => same(parse(one)[field], value));
     })) return true;
+    // A yes to a certificate covers what was shown with it, also what a join had filled in.
+    if (field && !forgetting && valuesAt(cell).some((one) => same(one, value)) && ownerCovers(db, cell.id).some((yes) => yes[field as "issuer" | "credentialId" | "from" | "to"] === value)) return true;
     // That yes is to what the fact says now: a value that has gone out since was not before them.
     return !forgetting && valuesAt(cell).some((one) => same(one, value)) && stepsInto(cell).some(({ join, entry }) => entry !== null && asItStands.get(`node:${cell.id}`, `sosia:fact/${cell.id}`, entry.y ?? 0, entry.y === undefined ? join.at : "") !== undefined);
   };
@@ -238,6 +241,28 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     return isEmpty(cell.key, current) ? undefined : null;
   };
 
+  // A yes keeps the fact as it was before it, to be taken back: what is forgotten goes from there too, or it would come back.
+  if (forgetting && hasTable(db, "suggestions")) for (const keep of into.keys()) {
+    const names = filledNames(keep);
+    for (const { id, undo: raw } of db.prepare("SELECT id, undo FROM suggestions WHERE undo IS NOT NULL AND json_extract(undo, '$.nodeId') = ? AND json_type(undo, '$.node') = 'object'").all(keep) as Array<{ id: number; undo: string }>) {
+      const undo = JSON.parse(raw) as { node: Record<string, unknown>; change?: Record<string, unknown> }, { node, change } = undo, attributes = parse(node.attributes);
+      for (const key of NODE_CELLS) if (!isEmpty(key, node[key])) {
+        const value = wanted({ version: false, id: keep, key }, node[key]);
+        if (value !== undefined) node[key] = value === null && key === "evidence_refs" ? "[]" : value;
+      }
+      for (const name of names) {
+        const had = part(attributes, name), value = isEmpty(name, had) ? undefined : wanted({ version: false, id: keep, key: `.${name}` }, had);
+        if (value === undefined) continue;
+        for (const one of name === "since" ? SINCE : [name]) delete attributes[one];
+        if (value !== null) Object.assign(attributes, name === "since" ? value : { [name]: value });
+      }
+      node.attributes = JSON.stringify(attributes);
+      // What the yes was said with has the details the fact had then, also those its own paper does not give.
+      if (change) for (const [key, field] of Object.entries(FIELD)) if (!isEmpty(key, change[field]) && wanted({ version: false, id: keep, key }, change[field]) !== undefined) delete change[field];
+      const left = JSON.stringify(undo);
+      if (left !== raw) db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(left, id);
+    }
+  }
   for (const keep of into.keys()) {
     const row = rowOf(false, keep), filling = into.get(keep)!.filter((join) => join.moved.some((entry) => entry.t === "fill" || entry.t === "dates"));
     if (!row || !filling.length) continue;

@@ -43,7 +43,7 @@ import { endsNamed } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, sameTie, tieKey, TieSchema, type Tie } from "./ties.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
-import { keepWhatOwnerSaw } from "./certificate-shown.ts";
+import { keepWhatOwnerSaw, watchOwnerSaw } from "./certificate-shown.ts";
 import { followHolds } from "./writing-holds.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, sameFactExceptSummary, oneMeant, suggestionIdentity, suggestionKey, gluedRoleIdentity, graphKey, freeKey, factIdentities, factMatches, factChoices, heldBeside, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates, saysTheSame, undonePrint, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
@@ -420,8 +420,10 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
         // Changes when another connection wrote, never for what this one wrote.
         const version = on && (db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
         if (on) on.untouched = on.version === version;
+        const settleOwnerSaw = watchOwnerSaw(db);
         const result = work(db);
         settleFills(db);
+        settleOwnerSaw();
         db.exec("COMMIT");
         // Read under the lock, kept only now: work that stopped half way may not have read what somebody else changed.
         if (on) on.version = version!;
@@ -1677,7 +1679,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
   }
-  keepWhatOwnerSaw(db, node.id, ownerHad);
+  keepWhatOwnerSaw(db, node.id, row.id, ownerHad);
   const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change, leaves)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
