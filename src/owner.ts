@@ -231,7 +231,7 @@ function monthOf(date: string, end: boolean): number | null {
  * Joins only the spans that touch or overlap, so that no month with nothing on file is filled in. A span with one date
  * stands by itself: it says neither where it stops or starts, nor that another covers it.
  */
-function mergeUseSpans(spans: readonly UseSpan[]): UseSpan[] {
+export function mergeUseSpans(spans: readonly UseSpan[]): UseSpan[] {
   const first = (s: UseSpan) => s.from ?? s.to!;
   const sorted = [...spans].sort((a, b) => (monthOf(first(a), false) ?? 0) - (monthOf(first(b), false) ?? 0) || first(a).localeCompare(first(b)));
   const out: UseSpan[] = [];
@@ -715,7 +715,7 @@ export function listFacts(
       if (!liveNodeIds.has(nodeId)) return null;
       const node = lightById.get(nodeId)!;
       const { from, to } = datesOfLight(node);
-      return { kind: node.kind, state: states({ nodeId }).state, hidden: factHidden(states, nodeId), from: from !== null, to: to !== null };
+      return { kind: node.kind, state: states({ nodeId }).state, hidden: factHidden(states, nodeId), from: from !== null, to: to !== null, ...datesHeldOf(node, { from, to }) };
     },
     hasPaper: (target) => papered.has(target),
     heldPaper: (target) => heldTargets.has(target),
@@ -747,6 +747,13 @@ export function listFacts(
   const datesOfLight = (ln: LightNode): { from: string | null; to: string | null } => {
     const d = datesOfRow({ id: ln.id, kind: ln.kind, valid_from: ln.validFrom, valid_to: ln.validTo, attributes: ln.attributes }, several);
     return { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
+  };
+
+  /** What a role's words say of its time, where it is left out for an employer that nobody is shown (src/presence.ts). */
+  const datesHeldOf = (ln: LightNode, read: { from: string | null; to: string | null }): { datesHeld?: { from: boolean; to: boolean } } => {
+    if (ln.kind !== "role" || (read.from !== null && read.to !== null) || !several(ln.id) || employersOfVisibleNode(ln.id).length > 1) return {};
+    const written = datesOfRow({ id: ln.id, kind: ln.kind, valid_from: ln.validFrom, valid_to: ln.validTo, attributes: ln.attributes }, () => false);
+    return { datesHeld: { from: read.from === null && written.from !== null, to: read.to === null && (written.to !== null || written.end === "ongoing") } };
   };
 
   /** The pieces a row counts or names: none of them is also counted as waiting. */

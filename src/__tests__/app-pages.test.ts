@@ -8,7 +8,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { PagesListAnswer, PagesTakeAnswer } from "../../web/src/api/pages.ts";
+import { SERVER_FORGOTTEN, SERVER_OTHER_HOST, SERVER_SCRIPT_ONLY } from "../../web/src/parts/states.ts";
 import { Session } from "../app/launch.ts";
+import { ForgottenError } from "../choices.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import { makeDemo } from "../demo.ts";
 import type { PageAddress, PageLookup, PageRequest } from "../material/page.ts";
@@ -122,6 +124,36 @@ describe("/api/pages routes", () => {
     expect(takeBody.added).toHaveLength(1);
     expect(takeBody.added[0]!.url).toBe("https://marlo.example/about");
     expect(takeBody.added[0]!.text).toContain("Wood-fired stoneware.");
+  });
+
+  it("says which listed pages are papers already, and only those", async () => {
+    const app = await started();
+    const url = "https://marlo.example/";
+    const first = (await app.here("POST", "/api/pages/list", { key: app.key, body: { url } })).json as PagesListAnswer;
+    expect(first.pages.some((page) => page.onFile)).toBe(false);
+    await app.here("POST", "/api/pages/take", { key: app.key, body: { list: first.list, urls: ["https://marlo.example/about"] } });
+    const again = (await app.here("POST", "/api/pages/list", { key: app.key, body: { url } })).json as PagesListAnswer;
+    expect(again.pages.map((page) => page.onFile ?? false)).toEqual([false, true]);
+  });
+
+  it("refuses another host in the sentence the window knows", async () => {
+    const away = await started("own", answers(async () => new Response("", { status: 302, headers: { location: "https://robins-shop.example/" } })));
+    const moved = await away.here("POST", "/api/pages/list", { key: away.key, body: { url: "https://marlo.example/" } });
+    expect(moved.json.error.message).toBe(SERVER_OTHER_HOST);
+  });
+
+  it("refuses a page without text in the sentence the window knows", async () => {
+    const empty = await started("own", answers(async (raw) =>
+      new URL(raw).pathname === "/"
+        ? new Response("<html><body><div id=app></div><script src=a.js></script></body></html>", { status: 200, headers: { "content-type": "text/html" } })
+        : new Response("", { status: 404 }),
+    ));
+    const scripts = await empty.here("POST", "/api/pages/list", { key: empty.key, body: { url: "https://marlo.example/" } });
+    expect(scripts.json.error.message).toBe(SERVER_SCRIPT_ONLY);
+  });
+
+  it("says forgotten in the sentence the window knows", () => {
+    expect(new ForgottenError("document").message).toBe(SERVER_FORGOTTEN);
   });
 
   it("refuses both routes with 401 when no key is sent", async () => {

@@ -2,7 +2,7 @@
 // Fed by /api/spans (rt-48); states, marks and words come from rt-49.
 // Wide chart: rows stand on the timeline's own scale between "What you did" and "What came up".
 // Narrow windows (< 1100 px), List view, and undated twins: list form with a thin line of years.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Span, SpanRow, SpansAnswer } from "../api/spans.ts";
 import { dateEnd, dateStart, drawn, explainWords, type Piece } from "./explain-words.ts";
@@ -43,6 +43,16 @@ export interface OpenBarRequest {
   fromBar: boolean;
   suggestion?: number | null;
   opener: HTMLElement | null;
+}
+
+/** The opened page, where it stands under a technology's row, and what opens and closes it. */
+export interface TechPage {
+  /** What is open now, and the row it stands under. */
+  link: string | null;
+  rowKey: string | null;
+  render: (headingLevel: 3 | 4) => ReactNode;
+  onOpen: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
+  onClose: (to?: HTMLElement | null) => void;
 }
 
 const WIDE_ROWS = 12;
@@ -445,6 +455,8 @@ interface YearsOfUseProps {
   openId: string | null;
   onOpen: (req: OpenBarRequest) => void;
   onCloseOpen?: (returnFocus?: HTMLElement | null) => void;
+  /** A technology on file opens its own page under its row. Without it, and for one that only waits, the paper opens. */
+  page?: TechPage;
   onRetry: () => Promise<boolean>;
   onSessionEnded: () => void;
   /** When true, the parent Timeline owns the single <Explain> box across all rows. */
@@ -453,14 +465,14 @@ interface YearsOfUseProps {
   onPiecesChange?: (map: ReadonlyMap<string, { piece: Piece; via?: string; work?: number; viaName?: string }>) => void;
 }
 
-export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry, explainHandled = false, onPiecesChange }: YearsOfUseProps) {
+export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, openId, onOpen, onCloseOpen, page, onRetry, explainHandled = false, onPiecesChange }: YearsOfUseProps) {
   const groupRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const allBtnRef = useRef<HTMLButtonElement>(null);
   const axisRef = useRef<HTMLDivElement>(null);
   const plotSampleRef = useRef<HTMLDivElement>(null);
 
-  const [allOpen, setAllOpen] = useState(false);
+  const [chosenOpen, setChosenOpen] = useState(false);
   const [freshRest, setFreshRest] = useState(false);
   const [plotWidth, setPlotWidth] = useState(798);
   const [rem, setRem] = useState(16);
@@ -553,6 +565,12 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
     return pickRows(rows, nowYear, mode === "chart" ? WIDE_ROWS : PHONE_ROWS);
   }, [rows, nowYear, mode, inYearZoom]);
 
+  // A page opened by its address may stand under a row of the closed list.
+  const pageInRest = page?.link != null && picked.rest.some((row) => skillKey(row) === page.rowKey);
+  useEffect(() => {
+    if (pageInRest) setChosenOpen(true);
+  }, [pageInRest]);
+  const allOpen = chosenOpen || pageInRest;
   const visibleRows = allOpen ? [...picked.first, ...picked.rest] : picked.first;
 
   const restIds = useMemo(() => {
@@ -565,13 +583,22 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   }, [picked.rest]);
 
   const closeAll = useCallback(() => {
-    setAllOpen(false);
-    if (openId && restIds.has(openId)) {
+    setChosenOpen(false);
+    if (pageInRest) page?.onClose(allBtnRef.current);
+    else if (openId && restIds.has(openId)) {
       onCloseOpen?.(allBtnRef.current);
     } else {
       allBtnRef.current?.focus();
     }
-  }, [openId, restIds, onCloseOpen]);
+  }, [openId, restIds, onCloseOpen, page, pageInRest]);
+
+  const pageAt = (row: SpanRow): boolean => page?.link != null && page.rowKey === skillKey(row);
+  const pageOf = (row: SpanRow): boolean => pageAt(row) && page!.link === `sosia:fact/${row.skill}`;
+  /** A press on a technology's name or on one of its bars. */
+  const press = (row: SpanRow, req: OpenBarRequest): void => {
+    if (page && row.skill > 0) page.onOpen({ link: `sosia:fact/${row.skill}`, rowKey: skillKey(row), triggerId: req.id, opener: req.opener, title: row.name });
+    else onOpen(req);
+  };
 
   const explainTop = useCallback(() => Math.max(0, axisRef.current?.getBoundingClientRect().bottom ?? 0), []);
 
@@ -825,7 +852,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
               closeAll();
             } else {
               setFreshRest(true);
-              setAllOpen(true);
+              setChosenOpen(true);
             }
           }}
         >
@@ -857,15 +884,16 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
       const sLink = skillLink(row);
       const sPiece = rowToPiece(row, workKinds, workPlaces);
       return (
-        <li key={row.skill} className="em">
+        <li key={row.skill} className="em" data-row-key={sId}>
           <div>
             <h3>
               <button
                 type="button"
                 className="skill mo-press"
                 data-explain={sId}
-                aria-expanded={openId === sId}
-                onClick={(e) => sLink && onOpen({ id: sId, link: sLink, about: sPiece, fromBar: false, opener: e.currentTarget })}
+                aria-expanded={openId === sId || pageOf(row)}
+                aria-controls={pageOf(row) ? "tl-opened-page" : undefined}
+                onClick={(e) => sLink && press(row, { id: sId, link: sLink, about: sPiece, fromBar: false, opener: e.currentTarget })}
               >
                 <b className={fresh ? "mo-appear" : undefined}>{row.name}</b>
               </button>
@@ -889,8 +917,9 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
                         type="button"
                         className="role"
                         data-explain={id}
-                        aria-expanded={openId === id}
-                        onClick={(e) => link && onOpen({ id, link, about: piece, fromBar: true, suggestion: span.suggestion, opener: e.currentTarget })}
+                        aria-expanded={openId === id || pageOf(row)}
+                        aria-controls={pageOf(row) ? "tl-opened-page" : undefined}
+                        onClick={(e) => link && press(row, { id, link, about: piece, fromBar: true, suggestion: span.suggestion, opener: e.currentTarget })}
                       >
                         <span className="m">{!isDispute && SURE[st].shape ? <SureMark state={st} alone quiet /> : null}</span>
                         <span className={fresh ? "w mo-appear" : "w"}>
@@ -916,6 +945,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
               </ul>
             </div>
           </div>
+          {pageAt(row) && <div className="tl-em-page">{page!.render(4)}</div>}
         </li>
       );
     };
@@ -944,22 +974,23 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   // ---- Wide chart form (aligned with Timeline.tsx's SVG scale: LEFT=150, RIGHT=968, W=988)
   const renderChartRow = (row: SpanRow, fresh: boolean, isFirstSample: boolean) => {
     const layout = layoutRow(row, win, plotWidth, rem, workKinds, workPlaces);
-    if (layout.bars.length === 0) return null;
+    if (layout.bars.length === 0 && !pageAt(row)) return null;
     const sId = skillKey(row);
     const sLink = skillLink(row);
     const sPiece = rowToPiece(row, workKinds, workPlaces);
     return (
-      <li key={row.skill} className="row">
+      <li key={row.skill} className={`row${pageAt(row) ? " is-open" : ""}`} data-row-key={sId}>
         <h3 className="nm">
           <Explained
             id={sId}
             piece={sPiece}
-            open={openId === sId}
+            open={openId === sId || pageOf(row)}
+            controls="tl-opened-page"
             canAnswer={!mirror}
             className="skill mo-press"
             onPress={() => {
               const opener = groupRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(sId)}"]`) ?? null;
-              if (sLink) onOpen({ id: sId, link: sLink, about: sPiece, fromBar: false, opener });
+              if (sLink) press(row, { id: sId, link: sLink, about: sPiece, fromBar: false, opener });
             }}
           >
             <b className={fresh ? "mo-appear" : undefined}>{row.name}</b>
@@ -976,13 +1007,14 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
                   key={bar.id}
                   id={bar.id}
                   piece={bar.piece}
-                  open={openId === bar.id}
+                  open={openId === bar.id || pageOf(row)}
+                  controls="tl-opened-page"
                   canAnswer={!mirror}
                   className={`it use${cutClass}`}
                   ref={(el) => setPx(el, { left: bar.left, top: bar.lane * bar.high + 1, width: bar.right - bar.left })}
                   onPress={() => {
                     const opener = groupRef.current?.querySelector<HTMLElement>(`[data-explain="${CSS.escape(bar.id)}"]`) ?? null;
-                    if (link) onOpen({ id: bar.id, link, about: bar.piece, fromBar: true, suggestion: bar.span.suggestion, opener });
+                    if (link) press(row, { id: bar.id, link, about: bar.piece, fromBar: true, suggestion: bar.span.suggestion, opener });
                   }}
                 >
                   {bar.hasShape && <SureMark state={bar.state} alone quiet />}
@@ -1004,6 +1036,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
             })}
           </div>
         </div>
+        {pageAt(row) && <div className="tl-row-page">{page!.render(4)}</div>}
       </li>
     );
   };
