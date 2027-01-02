@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { papersChosen, papersKept, suggestionOf } from "./date-choice.ts";
 import { withoutWords } from "./facet-words.ts";
 import { CAREER_FACETS } from "./graph/schema.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -391,8 +392,17 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
   if (!hasTable(db, "question_answers")) return;
   const goneNodes = new Set(p.nodesGone.map((node) => node.id));
   const weakerNodes = new Set(p.weaker.map((node) => node.id));
-  const gone = new Set([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`), ...p.suggestions.map((id) => `s${id}`)]);
-  const going = new Set(p.suggestions), rewritten = new Set(p.retainedSuggestions.map((row) => row.id));
+  const gone = new Set([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`)]);
+  const going = new Set(p.suggestions), rewritten = new Map(p.retainedSuggestions.map((row) => [row.id, row.sources]));
+  /** What it chose goes with the suggestion, or with the last paper of it that said so: the print is of that paper's years. */
+  const choiceGone = (answer: string | null): boolean => {
+    const of = answer === null ? null : suggestionOf(answer);
+    if (!of) return gone.has(answer ?? "");
+    const left = rewritten.get(of.id);
+    if (going.has(of.id) || of.print === null || left === undefined) return going.has(of.id);
+    const { own, papers } = papersKept(JSON.stringify((JSON.parse(left) as Array<{ change: Change }>)[0]!.change), left);
+    return !papersChosen(answer!, own, papers).length;
+  };
   const undoTouched = (raw: string | null): boolean => {
     if (!raw) return false;
     try {
@@ -432,7 +442,7 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
   };
   for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
-    if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
+    if (gone.has(row.about ?? "") || choiceGone(row.answer) || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
     else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = ? WHERE question = ?").run(JSON.stringify(left), endsOnly(row.undo), row.question);
   }
@@ -658,8 +668,8 @@ function forgetJoins(db: DatabaseSync, p: Plan): void {
 
 /** What a kept fact got from one joined into it (join-fill.ts) is that one's: when all of that one is forgotten, it goes too, unless another says the same. */
 function forgetFills(db: DatabaseSync, p: Plan): void {
-  const going = new Set(p.suggestions), kept = new Map(p.retainedSuggestions.map((row) => [row.id, JSON.stringify((JSON.parse(row.sources) as Array<{ change: Change }>)[0]!.change)]));
-  settleFills(db, { nodes: new Set(p.nodesGone.map((node) => node.id)), versions: new Set(p.versionsGone), says: (id, what) => (going.has(id) ? null : kept.get(id) ?? what) });
+  const going = new Set(p.suggestions), left = new Map(p.retainedSuggestions.map((row) => [row.id, row.sources])), kept = new Map(p.retainedSuggestions.map((row) => [row.id, JSON.stringify((JSON.parse(row.sources) as Array<{ change: Change }>)[0]!.change)]));
+  settleFills(db, { nodes: new Set(p.nodesGone.map((node) => node.id)), versions: new Set(p.versionsGone), says: (id, what) => (going.has(id) ? null : kept.get(id) ?? what), papers: (id, sources) => left.get(id) ?? sources });
 }
 
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */

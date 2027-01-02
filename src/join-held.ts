@@ -6,6 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { attachChoices } from "./choices.ts";
+import { papersChosen, papersKept, suggestionOf } from "./date-choice.ts";
 import { evidenceHolds, evidenceSetAside, heldOnRecord, type EvidenceHolds, type EvidencePiece } from "./evidence-held.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { attributesShown } from "./held-names.ts";
@@ -38,7 +39,7 @@ const part = (attributes: Record<string, unknown>, key: string): unknown => {
 const OWNERS_MARK = "life";
 
 /** Forgetting takes the same values out, for good: of facts and versions that go, and not what a yes says that goes too. */
-export interface Going { nodes: ReadonlySet<number>; versions: ReadonlySet<number>; /** What a suggestion says once the source is gone; null when it goes. */ says(suggestion: number, what: string): string | null }
+export interface Going { nodes: ReadonlySet<number>; versions: ReadonlySet<number>; /** What a suggestion says once the source is gone; null when it goes. */ says(suggestion: number, what: string): string | null; /** The papers it still has then. */ papers(suggestion: number, sources: string | null): string | null }
 
 const NODE_CELLS = [...FILL_COLUMNS, "valid_from", "valid_to"];
 
@@ -119,14 +120,17 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
   const FIELD: Record<string, string> = { summary: "summary", valid_from: "from", valid_to: "to", ".issuer": "issuer", ".credentialId": "credentialId" };
   // The dates they picked on a card (card-questions.ts): of a suggestion, of this fact as it stood then, or of one joined into it.
   const picks = hasTable(db, "question_answers") ? db.prepare("SELECT answer, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ?") : null;
-  const saidBy = db.prepare("SELECT what FROM suggestions WHERE id = ?");
+  const saidBy = db.prepare("SELECT what, sources FROM suggestions WHERE id = ?");
   const picked = (cell: Cell, value: unknown): boolean => ((picks?.all(`node:${cell.id}`) ?? []) as Array<{ answer: string; undo: string | null }>).some(({ answer, undo }) => {
     const end = cell.key === "valid_from" ? "from" : "to", kept = undo ? (parse(undo) as { ends?: string[]; prevFrom?: string | null; prevTo?: string | null; afterPrint?: string; gave?: { from?: number[]; to?: number[] } }) : null;
     // Only for the end the card asked about: of the other one they were told nothing.
     if (!kept?.ends?.includes(end)) return false;
-    if (/^s\d+$/.test(answer)) {
-      const id = Number(answer.slice(1)), what = (saidBy.get(id) as { what: string } | undefined)?.what, now = what === undefined ? null : going ? going.says(id, what) : what;
-      return now !== null && same((normalizedDates(JSON.parse(now) as Change) as { from?: string; to?: string })[end], value);
+    const of = suggestionOf(answer);
+    if (of) {
+      const row = saidBy.get(of.id) as { what: string; sources: string | null } | undefined, now = !row ? null : going ? going.says(of.id, row.what) : row.what;
+      if (!row || now === null) return false;
+      const { own, papers } = papersKept(now, going ? going.papers(of.id, row.sources) : row.sources);
+      return papersChosen(answer, own, papers).some((paper) => same(paper[end], value));
     }
     if (going || !answer.startsWith("node:")) return false;
     const id = Number(answer.slice(5));

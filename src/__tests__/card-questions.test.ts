@@ -75,6 +75,8 @@ const line = (employer: string, name: string): CareerLine => {
   return found;
 };
 const questionsFor = (l: CareerLine): Question[] => read((db) => conflictsOf(db, l));
+/** The choice with that label, as the owner picks it. */
+const pick = (q: Question, label: string): string => q.choices.find((c) => c.label === label)!.choice;
 
 interface AnswerRow {
   question: string;
@@ -136,8 +138,8 @@ describe("dates: conflict table and answering", () => {
     expect(q.print).toBe(before.key);
     expect(q.question).toBe(before.question);
     expect(q.choices).toHaveLength(2);
-    const c1 = q.choices.find((c) => c.choice === `s${s1}`)!;
-    const c2 = q.choices.find((c) => c.choice === `s${s2}`)!;
+    const c1 = q.choices.find((c) => c.choice.startsWith(`s${s1}.`))!;
+    const c2 = q.choices.find((c) => c.choice.startsWith(`s${s2}.`))!;
     expect(c1).toBeDefined();
     expect(c2).toBeDefined();
     expect(c1.label).toContain("2008");
@@ -146,7 +148,7 @@ describe("dates: conflict table and answering", () => {
     expect(c2.sources.map((p) => p.link)).toEqual([`${p2.link}#line=1`]);
 
     // Answer with the 2009 suggestion (s2).
-    const res = answerQuestion(home, { print: q.print, question: q.question, choice: `s${s2}` }, AT);
+    const res = answerQuestion(home, { print: q.print, question: q.question, choice: c2.choice }, AT);
     expect(res.state).toBe("answered");
 
     const after = line("Gullwing Ferries", "Systems developer");
@@ -159,7 +161,7 @@ describe("dates: conflict table and answering", () => {
     // question_answers.answer is s<id> and NO column holds a word of either paper.
     const rows = allAnswerRows();
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.answer).toBe(`s${s2}`);
+    expect(rows[0]!.answer).toBe(c2.choice);
     expect(rows[0]!.state).toBe("answered");
     const raw = JSON.stringify(rows);
     for (const word of ["Gullwing", "Ferries", "Systems", "developer", "ledger", "dossier", "Started"]) {
@@ -526,7 +528,7 @@ describe("later, unknown, print stability, held and forgotten sources", () => {
     const s2 = role(paper().link, "Systems developer", "Gullwing Ferries", "2009", "2011");
     const [q] = questionsFor(line("Gullwing Ferries", "Systems developer"));
 
-    answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s2}` }, AT);
+    answerQuestion(home, { print: q!.print, question: q!.question, choice: pick(q!, "2009") }, AT);
 
     // Third paper says 2008 again -> NOT asked again.
     role(paper().link, "Systems developer", "Gullwing Ferries", "2008", "2011");
@@ -560,7 +562,7 @@ describe("later, unknown, print stability, held and forgotten sources", () => {
     releasePaper(home, p1.id);
     releasePaper(home, p2.id);
     const [q] = questionsFor(line("Gullwing Ferries", "Systems developer"));
-    answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s2}` }, AT);
+    answerQuestion(home, { print: q!.print, question: q!.question, choice: pick(q!, "2009") }, AT);
 
     expect(JSON.parse(allAnswerRows()[0]!.suggestion_ids)).toEqual([s1, s2]);
 
@@ -589,17 +591,17 @@ describe("review edge cases and S2 performance", () => {
     const [q] = questionsFor(l);
 
     // 1. Choosing a suggestion belonging to another question is refused.
-    expect(() => answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${sOther1}` }, AT)).toThrow(CardQuestionError);
+    expect(() => answerQuestion(home, { print: q!.print, question: q!.question, choice: pick(questionsFor(line("Moorhen Press", "Harbour pilot"))[0]!, "2014") }, AT)).toThrow(CardQuestionError);
     expect(allAnswerRows()).toEqual([]);
 
     // 2. Answering an old/stale print is refused.
-    expect(() => answerQuestion(home, { print: "stale-print-00000000000000000000", question: q!.question, choice: `s${s2}` }, AT)).toThrow(CardQuestionError);
+    expect(() => answerQuestion(home, { print: "stale-print-00000000000000000000", question: q!.question, choice: pick(q!, "2009") }, AT)).toThrow(CardQuestionError);
     expect(allAnswerRows()).toEqual([]);
 
     // 3. Answer cleanly, then answering twice is refused.
-    const res = answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s2}` }, AT);
-    expect(() => answerQuestion(home, { print: q!.print, question: q!.question, choice: `s${s1}` }, AT)).toThrow(CardQuestionError);
-    expect(() => answerQuestion(home, { print: res.print, question: q!.question, choice: `s${s1}` }, AT)).toThrow(CardQuestionError);
+    const res = answerQuestion(home, { print: q!.print, question: q!.question, choice: pick(q!, "2009") }, AT);
+    expect(() => answerQuestion(home, { print: q!.print, question: q!.question, choice: pick(q!, "2008") }, AT)).toThrow(CardQuestionError);
+    expect(() => answerQuestion(home, { print: res.print, question: q!.question, choice: pick(q!, "2008") }, AT)).toThrow(CardQuestionError);
 
     // 4. After a later yes to the same line, taking back the question answer is refused cleanly.
     const settled = line("Gullwing Ferries", "Systems developer");
@@ -729,7 +731,7 @@ describe("PR #265 review blocker regressions", () => {
     const devBefore = line("Gullwing Ferries", "Systems developer");
     const datesQ = questionsFor(devBefore).find((q) => q.kind === "dates")!;
     expect(datesQ).toBeDefined();
-    answerQuestion(home, { print: datesQ.print, question: datesQ.question, choice: `s${s2009}` }, AT);
+    answerQuestion(home, { print: datesQ.print, question: datesQ.question, choice: pick(datesQ, "2009") }, AT);
 
     const devAfter = line("Gullwing Ferries", "Systems developer");
     expect(devAfter.from).toEqual([{ at: "2009", sources: 1 }]);
@@ -765,7 +767,7 @@ describe("PR #265 review blocker regressions", () => {
     const devBefore = line("Gullwing Ferries", "Systems developer");
     const datesQ = questionsFor(devBefore).find((q) => q.kind === "dates")!;
     expect(datesQ).toBeDefined();
-    answerQuestion(home, { print: datesQ.print, question: datesQ.question, choice: `s${s2009}` }, AT);
+    answerQuestion(home, { print: datesQ.print, question: datesQ.question, choice: pick(datesQ, "2009") }, AT);
 
     const devAfter = line("Gullwing Ferries", "Systems developer");
     expect(devAfter.from).toEqual([{ at: "2009", sources: 1 }]);

@@ -29,6 +29,7 @@ import {
   write,
 } from "./record.ts";
 import { edgesShown, factHidden, statesFor, type Piece, type Stated } from "./state.ts";
+import { type Asked, dateChoice, datesChosen, suggestionOf, yearsAsked } from "./date-choice.ts";
 import { employerOf, type FactIdentities, factIdentities, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
 import type { Tie } from "./ties.ts";
@@ -1215,12 +1216,12 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
         toDates: string[];
         places: Place[];
       }
+      const asked: Asked = { from: fromDisagrees, to: toDisagrees };
       const buckets = new Map<string, DateBucket>();
       const addBucket = (from: string | null, to: string | null, choice: string, places: readonly Place[]): void => {
-        const fy = fromDisagrees ? from?.slice(0, 4) ?? "" : "";
-        const ty = toDisagrees ? to?.slice(0, 4) ?? "" : "";
-        if (!fy && !ty) return;
-        const bk = `${fy}|${ty}`;
+        const bk = yearsAsked({ from, to }, asked);
+        if (bk === null) return;
+        const [fy, ty] = bk.split("|");
         let bucket = buckets.get(bk);
         if (!bucket) {
           bucket = { sortKey: `${fy || "9999"}|${ty || "9999"}`, repChoice: choice, fromDates: [], toDates: [], places: [] };
@@ -1236,7 +1237,7 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
 
       for (const sug of factSugs) {
         for (const s of sug.sources) {
-          addBucket(s.from, s.to, `s${sug.id}`, [{ link: s.link, name: ctx.nameOf(s.source), passage: s.passage }]);
+          addBucket(s.from, s.to, dateChoice(sug.id, asked, yearsAsked(s, asked) ?? ""), [{ link: s.link, name: ctx.nameOf(s.source), passage: s.passage }]);
         }
       }
       if (liveFact && (liveFact.from || liveFact.to)) {
@@ -1408,16 +1409,13 @@ function validateProvidedLine(db: DatabaseSync, line: CareerLine, ctx: QuestionC
   }
 }
 
-function readDatesFromChoice(db: DatabaseSync, choice: string, holds: Holds): { from: string | null; to: string | null } {
-  if (choice.startsWith("s")) {
-    const id = Number(choice.slice(1));
-    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
-    const free = row ? saidFreely(row, holds) : null;
-    if (!free || free.change.do !== "fact") {
-      throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
-    }
-    const norm = normalizedDates(free.change);
-    return norm.do === "fact" ? { from: norm.from ?? null, to: norm.to ?? null } : { from: null, to: null };
+function readDatesFromChoice(db: DatabaseSync, choice: string, ctx: QuestionContext): { from: string | null; to: string | null } {
+  const of = suggestionOf(choice);
+  if (of) {
+    const live = loadLiveSuggestions(db, [of.id], ctx)[0];
+    const dates = live?.change.do === "fact" ? datesChosen(choice, live, live.sources) : null;
+    if (!dates) throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
+    return dates;
   }
   if (choice.startsWith("node:")) {
     const id = Number(choice.slice(5));
@@ -1550,7 +1548,7 @@ export function answerQuestion(
 
       if (input.choice !== "unknown") {
         if (q.kind === "dates") {
-          const picked = readDatesFromChoice(db, input.choice, ctx.holds);
+          const picked = readDatesFromChoice(db, input.choice, ctx);
           undo.ends = [...(q.datesMeta?.fromDisagrees && picked.from ? ["from" as const] : []), ...(q.datesMeta?.toDisagrees && picked.to ? ["to" as const] : [])];
           if (target.fact) {
             const row = db

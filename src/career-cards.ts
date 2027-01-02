@@ -29,6 +29,7 @@ import {
 } from "./card-questions.ts";
 import { certificateNameKey, certificateVersionBase, exactCertificate, sameCertificate, type CertificateIdentity } from "./certificates.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
+import { datesChosen, papersKept, suggestionOf } from "./date-choice.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
@@ -3604,26 +3605,21 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
         } else if (ans.answer.startsWith("s") || ans.answer.startsWith("node:")) {
           let chosenFrom: string | null = null;
           let chosenTo: string | null = null;
-          if (ans.answer.startsWith("s")) {
-            const id = Number(ans.answer.slice(1));
-            const item = next.items.find((it) => it.id === id);
-            if (item) {
-              chosenFrom = item.from;
-              chosenTo = item.to;
-            } else {
-              const pre = qCtx.liveById.get(id);
-              const free = pre?.said ?? (() => {
-                const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
-                return row ? saidFreely(row, qCtx.holds) : null;
-              })();
-              if (free?.change.do === "fact") {
-                const norm = normalizedDates(free.change);
-                if (norm.do === "fact") {
-                  chosenFrom = norm.from ?? null;
-                  chosenTo = norm.to ?? null;
-                }
-              }
-            }
+          const of = suggestionOf(ans.answer);
+          if (of) {
+            const item = next.items.find((it) => it.id === of.id);
+            const free = item ? null : qCtx.liveById.get(of.id)?.said ?? (() => {
+              const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(of.id) as SuggestionRow | undefined;
+              return row ? saidFreely(row, qCtx.holds) : null;
+            })();
+            const kept = item
+              ? { own: { from: item.from, to: item.to }, papers: item.said }
+              : free?.change.do === "fact"
+                ? papersKept(JSON.stringify(free.change), JSON.stringify(free.sources))
+                : null;
+            const chosen = kept && datesChosen(ans.answer, kept.own, kept.papers);
+            chosenFrom = chosen?.from ?? null;
+            chosenTo = chosen?.to ?? null;
           } else if (next.fact && ans.answer === `node:${next.fact.row.id}`) {
             chosenFrom = next.fact.from;
             chosenTo = next.fact.to;
