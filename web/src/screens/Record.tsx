@@ -3,7 +3,7 @@
 // Read only: nothing here changes the twin. Unknown is "Not on file", never "no".
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
+import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Opened as Linked, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
@@ -40,6 +40,10 @@ const VIEW_ALIASES: Record<string, ViewId> = {
 /** Every kind of fact the graph holds without a tab of its own (concept & methodology now live in Technologies). */
 const OTHER_KINDS = ["client", "domain", "deployment", "outcome", "education", "coursework", "milestone"] as const;
 const TECH_KINDS = "skill,concept,methodology";
+
+/** The tab that lists a fact of this kind. */
+const viewFor = (kind: string): ViewId =>
+  kind === "role" || kind === "employer" ? "jobs" : kind === "project" ? "projects" : TECH_KINDS.split(",").includes(kind) ? "technologies" : kind === "certification" ? "certificates" : "other";
 const KIND_WORDS: Record<string, string> = { methodology: "Way of working", certification: "Certificate" };
 
 const KINDS = [
@@ -330,6 +334,21 @@ export function Record({
       history.replaceState(null, "", recordHref(next));
     }
   }, [askedView, askedSort, askedOnly]);
+
+  // A link to one fact names no tab: show the one that lists it, so its row stands beside its source.
+  useEffect(() => {
+    if (askedView || !asked?.startsWith("sosia:fact/")) return;
+    let live = true;
+    get<Linked>("/api/open", { link: asked })
+      .then(({ fact }) => {
+        if (live && fact) setShown((now) => (now.view ? now : { ...now, view: viewFor(fact.node.kind) }));
+      })
+      // The source panel asks for the same link and says what went wrong.
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [asked, askedView]);
 
   const show = (next: RecordState) => {
     setShown(next);
