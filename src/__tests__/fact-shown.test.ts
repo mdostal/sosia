@@ -121,6 +121,19 @@ it("a fact that was joined into another is judged by its own papers, which moved
   expect(shown(drop)).toMatchObject({ summary: DATES.summary, from: "1951-03" });
 });
 
+it("a fact that another one was joined into before it was joined on itself is judged by the papers of both", () => {
+  const open = made("a.txt", "Kiln keeper"), free = made("c.txt", "Kiln helper"), held = made("b.txt", "Kiln minder, March 1951 to August 1957: Kept the kilns warm"), named = made("d.txt", "Kiln minder");
+  const last = fact("role", "Kiln keeper", { confirmationState: "owner_confirmed" }, [open]), middle = fact("role", "Kiln helper", {}, [free]), first = fact("role", "Kiln minder", DATES, [named, held]);
+  joinFacts(home, middle, first, { now: new Date(NOW) });
+  joinFacts(home, last, middle, { now: new Date(NOW) });
+  expect(shown(middle)).toMatchObject({ from: "1951-03", to: "1957-08" });
+  holdPaper(home, held.id);
+  for (const id of [first, middle, last]) expect(shown(id), `fact ${id}`).toMatchObject(NOTHING);
+  for (const filter of [{}, { kind: "role" as const }]) expect(JSON.stringify(read((db) => listFacts(db, filter)))).not.toMatch(/1951|1957|kilns warm/);
+  releasePaper(home, held.id);
+  expect(shown(middle)).toMatchObject({ from: "1951-03", to: "1957-08" });
+});
+
 it("the reason and the years of a tie, and who the employer is, stay back when only a held paper says them", () => {
   const open = made("a.txt", "Kiln keeper"), held = made("b.txt", "Kiln keeper at Zorvani Ferries"), role = fact("role", "Kiln keeper", {}, [open, held]), employer = fact("employer", "Zorvani Ferries", {}, [made("c.txt", "Zorvani Ferries")]);
   const edge = write(home, (db) => {

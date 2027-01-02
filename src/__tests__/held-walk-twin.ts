@@ -143,9 +143,9 @@ export function makeQuestionTwin(home: string): WalkTwin {
   const facts: WalkTwin["facts"] = [], waits: Array<{ which: "open" | "held"; change: Change; passage: string }> = [], on: Array<{ id: number; which: "open" | "held"; passage: string }> = [], ties: Array<[number, number]> = [];
   const say = (which: "open" | "held", passage: string): string => { texts[which].push(passage); return passage; };
   const why = "Zorvani Guild, March 1951 to August 1957, number ZZ-4417, the quibblewax one";
-  const fact = (kind: CareerNodeKind, name: string, details: object = {}): number => {
+  const fact = (kind: CareerNodeKind, name: string, details: object = {}, open = `${name} is in the register`): number => {
     const id = write(home, (into) => upsertCareerNode({ kind, name, summary: "The quibblewax one", ...details } as never, { db: into, ...at }).id);
-    on.push({ id, which: "open", passage: say("open", `${name} is in the register`) }, { id, which: "held", passage: say("held", `${name}: ${why}`) });
+    on.push({ id, which: "open", passage: say("open", open) }, { id, which: "held", passage: say("held", `${name}: ${why}`) });
     facts.push({ id, kind, case: "mixed", name });
     return id;
   };
@@ -153,6 +153,9 @@ export function makeQuestionTwin(home: string): WalkTwin {
   // dates: the year on file is the held paper's.
   fact("employer", "Larkspur Maps", { validFrom: "1951-03", attributes: { title: "Zorvani hand" } });
   waiting("open", { do: "fact", kind: "employer", name: "Larkspur Maps", from: "1961" }, "Larkspur Maps, since 1961");
+  // dates again: both years are in open papers, and the held one has more to say of the firm.
+  fact("employer", "Moorhen Press", { validFrom: "1991" }, "Moorhen Press, since 1991");
+  waiting("open", { do: "fact", kind: "employer", name: "Moorhen Press", from: "1993" }, "Moorhen Press, since 1993");
   // employer_spelling
   fact("employer", "Gullwing Ferries", { attributes: { title: "Zorvani hand" } });
   waiting("open", { do: "fact", kind: "employer", name: "Gullwing Ferry Co" }, "Gullwing Ferry Co on the envelope");
