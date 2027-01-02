@@ -167,7 +167,7 @@ export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the o
 
 export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 
-export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
+export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null; datesHeld?: boolean }
 export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
@@ -214,7 +214,9 @@ export interface FactRow {
   /** End date on file, "going" when ongoing, or latest tied work year for a technology. */
   to?: string | null;
   /** Merged year spans of tied work for a technology. */
-  useSpans?: Array<{ from: string; to: string | null }>;
+  useSpans?: Array<{ from: string | null; to: string | null }>;
+  /** How many different things wait for the owner's yes around this row. Absent where nothing does. */
+  waiting?: Record<"technology" | "client" | "used", number>;
   /** Number of distinct visible projects under this role or employer. */
   projects?: number;
   /** Number of distinct visible clients under this role, employer or its projects. */
@@ -228,7 +230,7 @@ export interface FactRow {
   /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
   technologyList?: { names: string[]; more: number; kinds?: Array<string | null> };
   /** Shown, held, or nothing on file, for each thing the row can speak of (src/presence.ts). */
-  presence?: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "not_shown" | "none">;
+  presence?: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */

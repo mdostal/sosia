@@ -110,6 +110,9 @@ export interface OpenedPlace {
   kind: string;
   name: string;
   at?: OpenedPlace[];
+  /** Only where a technology was used: when, and whether every tie that says so still waits. */
+  spans?: Array<{ from: string | null; to: string | null }>;
+  waits?: boolean;
 }
 
 export interface Opened {
@@ -121,8 +124,8 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
-    presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "not_shown" | "none">;
-    useSpans?: Array<{ from: string; to: string | null }>;
+    presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
+    useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
   };
@@ -631,8 +634,9 @@ export function Page({
         dates: formatDates(line.from, line.to, LASTING.has(kind)),
         ...(line.sameName || line.ats ? { aside: [line.sameName, line.ats && `At ${line.ats.join(" and ")}`].filter(Boolean).join(" · ") } : {}),
         sureState,
-        ...(sureState === "waiting" && keyPrefix === "projects" && (opened.fact.kind === "role" || opened.fact.kind === "employer")
-          ? { markSays: tieWords(effectiveCanAnswer) }
+        // On a job's page the mark at a line is about the tie: to a project of it, or to what was used or met there.
+        ...(sureState === "waiting" && (kind === "projects" || kind === "technologies" || kind === "clients") && (opened.fact.kind === "role" || opened.fact.kind === "employer")
+          ? { markSays: tieWords(effectiveCanAnswer, kind) }
           : {}),
         refs: line.sources,
         nested,
@@ -1273,6 +1277,8 @@ export function Page({
 
   const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
   const showMargin = pageState === "ready" && sources.length > 0;
+  // A page with no lines has nothing for its sources to stand beside: one column, and no line drawn across to them.
+  const oneColumn = !showMargin || (isOpenedMode && groups.length === 0);
 
   const sourcesRegionLabel = isOpenedMode
     ? `${CARD_WORDS.whereItIsWritten} (${sources.length}) — ${displayTitle}`
@@ -1328,8 +1334,8 @@ export function Page({
                   typeof word === "string" ? (
                     <Fragment key={j}>{word}</Fragment>
                   ) : onOpen ? (
+                    <Fragment key={j}>
                     <a
-                      key={j}
                       className="pg-a"
                       href={linkHref(word.link)}
                       data-link={word.link}
@@ -1341,8 +1347,13 @@ export function Page({
                     >
                       {word.name}
                     </a>
+                    {word.waits && <ToldMark state="waiting" says={tieWords(effectiveCanAnswer, "technologies")} />}
+                    </Fragment>
                   ) : (
-                    <Fragment key={j}>{word.name}</Fragment>
+                    <Fragment key={j}>
+                      {word.name}
+                      {word.waits && <ToldMark state="waiting" says={tieWords(effectiveCanAnswer, "technologies")} />}
+                    </Fragment>
                   ),
                 )}
               </p>
@@ -1445,7 +1456,7 @@ export function Page({
         {pageState === "ready" && (
           <div
             key={activeFactLink ?? "card"}
-            className={`pg-cols${showMargin ? "" : " is-single"}${isOpenedMode ? " mo-appear" : ""}`}
+            className={`pg-cols${oneColumn ? " is-single" : ""}${isOpenedMode ? " mo-appear" : ""}`}
           >
             <div className="pg-claims">
               {groups
@@ -1487,9 +1498,11 @@ export function Page({
 
             {showMargin && (
               <>
-                <div ref={edgeRef} className="pg-edge" aria-hidden="true">
-                  <div ref={tieRef} className="pg-tie mo-tie" />
-                </div>
+                {!oneColumn && (
+                  <div ref={edgeRef} className="pg-edge" aria-hidden="true">
+                    <div ref={tieRef} className="pg-tie mo-tie" />
+                  </div>
+                )}
                 <section className="pg-margin" aria-label={sourcesRegionLabel}>
                   <SectionHeading id={`${uid}-sources`} tabIndex={-1} className="pg-margin-h">
                     {isOpenedMode ? (

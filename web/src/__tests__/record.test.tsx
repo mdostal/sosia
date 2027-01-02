@@ -1378,7 +1378,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     const techTable = await screen.findByRole("table", { name: "Technologies" });
     const sqlRow = within(techTable).getByRole("button", { name: /SQLite/ }).closest("tr")!;
     expect(sqlRow.textContent).toContain("Larkspur Maps, Moorhen Press, Gullwing Ferries and 1 more");
-    expect(sqlRow.textContent).toContain("2012 to 2015, 2018, still going");
+    expect(sqlRow.textContent).toContain("2012 to 2015; 2018, still going");
     expect(sqlRow.textContent).not.toMatch(/\bsince\b/i);
     const rustRow = within(techTable).getByRole("button", { name: /Rust/ }).closest("tr")!;
     expect(rustRow.textContent).toContain("some time in 2024");
@@ -1518,12 +1518,12 @@ describe("Record says only what is so (rt-82, review of b983e743)", () => {
       { from: "2018-07", to: "2018-08" },
     ];
     show("technologies", [fact(1, "Rust", { kind: "skill", proof: 0, proofMeans: "only mentioned", fresh: fresh(null), useSpans })], {
-      "/api/opened/1": { body: { fact: { id: 1, link: "sosia:fact/1", kind: "skill", name: "Rust", from: null, to: null, state: "yes", takenIn: false }, groups: [], numbered: [], held: 0 } },
+      "/api/opened/1": { body: { fact: { id: 1, link: "sosia:fact/1", kind: "skill", name: "Rust", from: null, to: null, state: "yes", takenIn: false }, groups: [], numbered: [], held: 0, head: { sources: 0, heldSources: 0, useSpans, presence: Object.fromEntries(["sources", "employer", "project", "client", "technology", "used", "under", "start", "end"].map((k) => [k, "there"])) } } },
     });
     const table = await screen.findByRole("table", { name: "Technologies" });
-    expect(rowOf(table, /Rust/).textContent).toContain("Jan 2010 to Feb 2010, Jul 2018 to Aug 2018 and 2 more");
+    expect(rowOf(table, /Rust/).textContent).toContain("Jan 2010 to Feb 2010; Jul 2018 to Aug 2018 and 2 more");
     await userEvent.click(within(table).getByRole("button", { name: /Rust/ }));
-    expect(await screen.findByText(/Years used: Jan 2010 to Feb 2010, Mar 2012 to Apr 2012, May 2015 to Jun 2015, Jul 2018 to Aug 2018/)).toBeTruthy();
+    expect(await screen.findByText(/Jan 2010 to Feb 2010; Mar 2012 to Apr 2012; May 2015 to Jun 2015; Jul 2018 to Aug 2018/)).toBeTruthy();
   });
 
   it.each([

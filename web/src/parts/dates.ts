@@ -17,8 +17,9 @@ export function expiryWords(to: string, now = new Date().toISOString()): string 
   return `${to.slice(0, 7) < now.slice(0, to.slice(0, 7).length) ? "ran out" : "runs out"} ${formatShortDate(to)}`;
 }
 
-/** The spans of a technology's use, as they are, never joined over a gap. */
-export const spansSaid = (spans: ReadonlyArray<{ from: string; to: string | null }>, ending?: string | null): string[] => spans.map((s) => formatDates(s.from, s.to, true, ending) ?? formatShortDate(s.from));
+/** The spans of a technology's use, as they are, never joined over a gap. A span with one date says which it is. */
+export const spansSaid = (spans: ReadonlyArray<{ from: string | null; to: string | null }>, ending?: string | null): string[] =>
+  spans.flatMap((s) => formatDates(s.from, s.to, true, ending) ?? []);
 
 /**
  * From one date to another. `to` is "going" only where a source says so. Null when neither is on file.

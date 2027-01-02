@@ -16,7 +16,8 @@ import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, sai
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
 import { careerStateSnapshot, edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
-import { lookAround, presenceOf, silent, type Presence, type Unfiltered } from "./presence.ts";
+import { waitingForRows, type Waiting } from "./row-waiting.ts";
+import { lookAround, presenceOf, silent, type Presence, type Relation, type Unfiltered } from "./presence.ts";
 import { roleWorkIn, TECH_RELATIONS } from "./role-work.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -113,11 +114,13 @@ export interface FactRow {
   /** For each thing a row or a page can speak of: shown, held, or nothing on file (src/presence.ts). */
   presence?: Presence;
   /** Only on one fact's own row (`one`): every place a technology was used. */
-  usedAt?: NamedFact[];
+  usedAt?: UsedPlace[];
   /** Only on one fact's own row: what a client is a client of. */
   clientOf?: Array<{ project?: NamedFact; at: NamedFact[] }>;
   /** Merged year spans of tied work for a technology (skill, concept, methodology). */
-  useSpans?: Array<{ from: string; to: string | null }>;
+  useSpans?: UseSpan[];
+  /** What waits for the owner's yes around this row (src/row-waiting.ts). Absent where nothing does. */
+  waiting?: Waiting;
   /** Distinct visible projects under this role or employer. */
   projects?: number;
   /** Distinct visible clients under this role, employer or its projects. */
@@ -134,12 +137,25 @@ export interface FactRow {
 
 const EMPLOYER_STATE_RANK: Record<PieceState, number> = { yes: 4, gigradar: 3, taken_in: 2, waits: 1, denied: 0, held: 0 };
 
-/** The employers of each fact, in one read, each with its state. A withdrawn, held or denied link names nobody. */
+/** From one date to another, as the work says. One of the two may not be on file. */
+export interface UseSpan {
+  from: string | null;
+  to: string | null;
+}
+
+/** A place a technology was used: when, and whether every tie that says so still waits for the owner's yes. */
+export interface UsedPlace extends NamedFact {
+  spans: UseSpan[];
+  waits?: boolean;
+}
+
+/** The employers of each fact, in one read, each with its state. Only a tie that shows, to an employer that stands. */
 function employersOf(
   db: DatabaseSync,
   ids: number[],
   shows: (edgeId: number) => boolean,
   states: (piece: { edgeId: number }) => Stated,
+  visible: (nodeId: number) => boolean,
 ): Map<number, Array<{ name: string; state: PieceState }>> {
   const found = new Map<number, Array<{ name: string; state: PieceState; employer: number }>>();
   if (!ids.length) return found;
@@ -151,7 +167,7 @@ function employersOf(
     )
     .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; employer: number; name: string }>;
   for (const { edge, id, employer, name } of rows) {
-    if (!shows(edge)) continue;
+    if (!shows(edge) || !visible(employer)) continue;
     const { state } = states({ edgeId: edge });
     const list = found.get(id);
     const existing = list?.find((entry) => entry.employer === employer);
@@ -192,16 +208,17 @@ function monthOf(date: string, end: boolean): number | null {
 }
 
 /**
- * Joins only the spans that touch or overlap, so that no month with nothing on file is filled in. A span whose end is
- * not on file stands by itself: it says neither where it stops nor that another covers it.
+ * Joins only the spans that touch or overlap, so that no month with nothing on file is filled in. A span with one date
+ * stands by itself: it says neither where it stops or starts, nor that another covers it.
  */
-function mergeUseSpans(spans: Array<{ from: string; to: string | null }>): Array<{ from: string; to: string | null }> {
-  const sorted = [...spans].sort((a, b) => (monthOf(a.from, false) ?? 0) - (monthOf(b.from, false) ?? 0) || a.from.localeCompare(b.from));
-  const out: Array<{ from: string; to: string | null }> = [];
-  let last: { from: string; to: string | null } | undefined; // the latest span with an end, or still going
+function mergeUseSpans(spans: readonly UseSpan[]): UseSpan[] {
+  const first = (s: UseSpan) => s.from ?? s.to!;
+  const sorted = [...spans].sort((a, b) => (monthOf(first(a), false) ?? 0) - (monthOf(first(b), false) ?? 0) || first(a).localeCompare(first(b)));
+  const out: UseSpan[] = [];
+  let last: UseSpan | undefined; // the latest span with both dates, or still going
   for (const cur of sorted) {
-    if (cur.to === null) {
-      if (!out.some((s) => s.to === null && s.from === cur.from)) out.push({ ...cur });
+    if (cur.from === null || cur.to === null) {
+      if (!out.some((s) => s.to === cur.to && s.from === cur.from)) out.push({ ...cur });
       continue;
     }
     const until = last === undefined ? null : last.to === "going" ? Number.POSITIVE_INFINITY : monthOf(last.to!, true);
@@ -407,6 +424,7 @@ export function listFacts(
 
   const snap = careerStateSnapshot(db);
   const states = snap.nodeStates;
+  const source = sourceHolds(db);
   const holds = evidenceHolds(db);
   const aside = evidenceSetAside(db);
   const keyOf = sourceKeyOf(db);
@@ -434,8 +452,8 @@ export function listFacts(
   };
 
   // Build visible adjacency once when needed for jobs/projects/technologies or group=jobs.
-  const visibleOut = new Map<number, Array<{ to: number; relation: CareerEdgeRelation }>>();
-  const visibleIn = new Map<number, Array<{ from: number; relation: CareerEdgeRelation }>>();
+  const visibleOut = new Map<number, Array<{ to: number; relation: CareerEdgeRelation; waits: boolean }>>();
+  const visibleIn = new Map<number, Array<{ from: number; relation: CareerEdgeRelation; waits: boolean }>>();
   const employersWithRole = new Set<number>();
   for (let i = 0; i < snap.edges.length; i += 1) {
     const edge = snap.edges[i]!;
@@ -444,10 +462,10 @@ export function listFacts(
     if (!isVisibleNode(edge.a) || !isVisibleNode(edge.b)) continue;
     let outList = visibleOut.get(edge.a);
     if (!outList) { outList = []; visibleOut.set(edge.a, outList); }
-    outList.push({ to: edge.b, relation: edge.relation as CareerEdgeRelation });
+    outList.push({ to: edge.b, relation: edge.relation as CareerEdgeRelation, waits: est.state === "waits" });
     let inList = visibleIn.get(edge.b);
     if (!inList) { inList = []; visibleIn.set(edge.b, inList); }
-    inList.push({ from: edge.a, relation: edge.relation as CareerEdgeRelation });
+    inList.push({ from: edge.a, relation: edge.relation as CareerEdgeRelation, waits: est.state === "waits" });
     if (edge.relation === "role_at" && lightById.get(edge.a)?.kind === "role" && lightById.get(edge.b)?.kind === "employer") {
       employersWithRole.add(edge.b);
     }
@@ -543,19 +561,20 @@ export function listFacts(
   const standing = standings(db, nodes);
   const now = new Date();
   const shows = edgesShown(db, "owner", undefined, states);
-  const employers = employersOf(db, pageIds, shows, states);
-  const certificates = linkedCertificatesFor(db, pageIds);
+  const employers = employersOf(db, pageIds, shows, states, isVisibleNode);
+  const certificates = new Map([...linkedCertificatesFor(db, pageIds)].map(([id, list]) => [id, list.filter((c) => isVisibleNode(Number(c.link.slice("sosia:fact/".length))))]));
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
     const ids = JSON.stringify(pageIds);
     const dated = [
-      ...db.prepare(`SELECT e.id AS edge, e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
-        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
-      ...db.prepare(`SELECT e.id AS edge, e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
-        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.from_id AS id, o.id AS other, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
+        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; other: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.to_id AS id, o.id AS other, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
+        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; other: number; from_at: string | null; to_at: string | null }>,
     ];
     // Only the owner's yes or GigRadar's own record adds years (D25, D68); taken-in, waiting, held and denied edges are left out.
     for (const row of dated) {
+      if (!isVisibleNode(row.other)) continue;
       const { state } = states({ edgeId: row.edge });
       if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
     }
@@ -626,6 +645,14 @@ export function listFacts(
     }
     return out;
   };
+  /** A project's employers that stand: its own, and those of the jobs it is part of. */
+  function employersForProject(nodeId: number): LightNode[] {
+    const found = new Map(employersOfVisibleNode(nodeId).map((e) => [e.id, e]));
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      if (e.relation === "part_of" && lightById.get(e.to)?.kind === "role") for (const at of employersOfVisibleNode(e.to)) found.set(at.id, at);
+    }
+    return [...found.values()];
+  }
   const named = (nodeId: number): NamedFact => {
     const node = lightById.get(nodeId)!;
     const fact: NamedFact = { id: nodeId, kind: node.kind, name: node.name };
@@ -652,6 +679,7 @@ export function listFacts(
   const papered = new Set<string>();
   const heldTargets = (() => {
     const targets = pageIds.flatMap((id) => [`node:${id}`, ...(unfiltered.get(id) ?? []).map((edge) => `edge:${edge.id}`)]);
+    for (const list of certificates.values()) targets.push(...list.map((c) => `node:${c.link.slice("sosia:fact/".length)}`));
     if (hasTable(db, "career_skill_versions")) {
       const versions = db.prepare("SELECT id, skill_id FROM career_skill_versions WHERE skill_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(pageIds)) as Array<{ id: number; skill_id: number }>;
       targets.push(...versions.map((v) => `version:${v.id}`));
@@ -710,7 +738,9 @@ export function listFacts(
     return { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
   };
 
-  const facts: FactRow[] = pageSlice.map((row) => {
+  /** The pieces a row counts or names: none of them is also counted as waiting. */
+  const has = new Map<number, number[]>();
+  const built: FactRow[] = pageSlice.map((row) => {
     const id = Number(row.id);
     const stands = standing.get(id);
     const node = nodeOf.get(id);
@@ -728,7 +758,7 @@ export function listFacts(
     let forWhom: string[] | undefined;
     let whereField: { names: string[]; more: number } | undefined;
     let technologyList: FactRow["technologyList"];
-    let useSpans: Array<{ from: string; to: string | null }> | undefined;
+    let useSpans: UseSpan[] | undefined;
     let usedAt: FactRow["usedAt"];
     let clientOf: FactRow["clientOf"];
 
@@ -752,9 +782,11 @@ export function listFacts(
       clients = clientIds.size;
       technologies = techIds.size;
       technologyList = summarizeTechs(techIds);
+      has.set(id, [...projIds, ...clientIds, ...techIds]);
     } else if (row.kind === "project") {
       const named = new Map<number, string>();
-      for (const emp of employersOfVisibleNode(id)) named.set(emp.id, emp.name);
+      // A project of a job is for that job's employer, whether or not it is tied to the employer itself.
+      for (const emp of employersForProject(id)) named.set(emp.id, emp.name);
       for (const e of visibleOut.get(id) ?? []) {
         const target = lightById.get(e.to);
         if (target?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) named.set(target.id, target.name);
@@ -764,26 +796,33 @@ export function listFacts(
         if (src?.kind === "client" && e.relation === "client_of") named.set(src.id, src.name);
       }
       forWhom = [...named.values()];
+      const forWhomIds = [...named.keys()];
       const techIds = new Set<number>();
       techsOfNode(id, techIds);
       technologies = techIds.size;
       technologyList = summarizeTechs(techIds);
+      has.set(id, [...forWhomIds, ...techIds]);
     } else if (TECH_KINDS.has(row.kind)) {
-      // A tie counts in either direction, as it does on a role's page.
-      const workIds = new Set<number>();
+      // A tie counts in either direction, as it does on a role's page. A piece of work waits while all its ties do.
+      const workIds = new Map<number, boolean>();
+      const use = (work: number, waits: boolean) => void workIds.set(work, waits && (workIds.get(work) ?? true));
       for (const e of visibleIn.get(id) ?? []) {
-        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.from)!.kind)) workIds.add(e.from);
+        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.from)!.kind)) use(e.from, e.waits);
       }
       for (const e of visibleOut.get(id) ?? []) {
-        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.to)!.kind)) workIds.add(e.to);
+        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.to)!.kind)) use(e.to, e.waits);
       }
-      const rawSpans: Array<{ from: string; to: string | null }> = [];
-      const jobEntries: Array<{ name: string; sortKey: number; id: number }> = [];
-      const placeEntry = (nodeId: number, sortKey: number) => jobEntries.push({ name: placeName(named(nodeId)), sortKey, id: nodeId });
-      for (const wid of workIds) {
+      const rawSpans: UseSpan[] = [];
+      const jobEntries: Array<{ name: string; sortKey: number; id: number; span: UseSpan | null; waits: boolean }> = [];
+      let span: UseSpan | null = null;
+      let waits = false;
+      const placeEntry = (nodeId: number, sortKey: number) => jobEntries.push({ name: placeName(named(nodeId)), sortKey, id: nodeId, span, waits });
+      for (const [wid, workWaits] of workIds) {
         const w = lightById.get(wid)!;
         const d = datesOfLight(w);
-        if (d.from) rawSpans.push({ from: d.from, to: d.to });
+        span = d.from || d.to ? { from: d.from, to: d.to } : null;
+        waits = workWaits;
+        if (span) rawSpans.push(span);
         const sortKey = d.to === "going" ? 9999 : (yearOf(d.to) ?? yearOf(d.from) ?? 0);
         if (w.kind === "role" || w.kind === "project") {
           const emps = employersOfVisibleNode(w.id);
@@ -800,11 +839,21 @@ export function listFacts(
       const jobs = new Map<number, string>();
       for (const entry of jobEntries) if (!jobs.has(entry.id)) jobs.set(entry.id, entry.name);
       const uniqueJobs = [...jobs.values()];
-      if (opts.one !== undefined) usedAt = [...jobs.keys()].map(named);
+      if (opts.one !== undefined) {
+        usedAt = [...jobs.keys()].map((place) => {
+          const here = jobEntries.filter((entry) => entry.id === place);
+          return {
+            ...named(place),
+            spans: mergeUseSpans(here.flatMap((entry) => (entry.span ? [entry.span] : []))),
+            ...(here.every((entry) => entry.waits) ? { waits: true } : {}),
+          };
+        });
+      }
+      has.set(id, [...jobs.keys(), ...workIds.keys()]);
       whereField = { names: uniqueJobs.slice(0, 3), more: Math.max(0, uniqueJobs.length - 3) };
       useSpans = mergeUseSpans(rawSpans);
       if (useSpans.length > 0) {
-        from = useSpans[0]!.from;
+        from = useSpans.find((s) => s.from !== null)?.from ?? null;
         to = useSpans.some((s) => s.to === "going")
           ? "going"
           : (useSpans[useSpans.length - 1]!.to ?? null);
@@ -813,27 +862,9 @@ export function listFacts(
 
     if (row.kind === "client" && opts.one !== undefined) clientOf = clientTies(id);
 
-    const around = lookAround(graph, id);
     const sources = sourceCounts.get(id) ?? 0;
-    const found = presenceOf(
-      // A role's row counts what is placed with it; what stands elsewhere in sight is not its own.
-      row.kind === "role" ? { ...around, project: { shown: false, held: around.project.held }, client: { shown: false, held: around.client.held }, technology: { shown: false, held: around.technology.held } } : around,
-      {
-        sources: sources > 0,
-        employer: employerEntries.length > 0,
-        project: (projects ?? 0) > 0,
-        client: (clients ?? 0) > 0,
-        technology: (technologies ?? 0) > 0,
-        used: (whereField?.names.length ?? 0) > 0,
-        start: from !== null,
-        end: to !== null,
-      },
-    );
-    // Of what the owner said no to, or withdrew, nothing is said to be missing: its work is left out, not absent.
-    const presence = row.invalidated_at !== null || stated.state === "denied" ? silent() : found;
 
     return {
-      presence,
       link: `sosia:fact/${id}`,
       kind: row.kind,
       name: row.name,
@@ -849,7 +880,7 @@ export function listFacts(
       end: node?.end ?? "unknown",
       datesRead: node?.datesRead ?? false,
       ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
-      certificates: (certificates.get(id) ?? []),
+      certificates: (certificates.get(id) ?? []).map((c) => (heldTargets.has(`node:${c.link.slice("sosia:fact/".length)}`) ? { ...c, datesHeld: true } : c)),
       employers: employerEntries.map((entry) => entry.name),
       employerStates: employerEntries.map((entry) => entry.state),
       lastPracticedAt: row.last_practiced_at,
@@ -876,6 +907,74 @@ export function listFacts(
       ...(forWhom !== undefined ? { forWhom } : {}),
       ...(whereField !== undefined ? { where: whereField } : {}),
       ...(technologyList !== undefined ? { technologyList } : {}),
+    };
+  });
+  // What waits around the rows of this page, and only of this page, in one scan.
+  const saidNo = new Map<number, number[]>();
+  for (const edge of snap.edges) {
+    if (snap.edgeStates.get(edge.id)?.state !== "denied") continue;
+    for (const [end, other] of [[edge.a, edge.b], [edge.b, edge.a]] as const) saidNo.set(end, [...(saidNo.get(end) ?? []), other]);
+  }
+  const waiting = waitingForRows(
+    db,
+    {
+      work: () =>
+        [...lightById.values()]
+          .filter((n) => (n.kind === "role" || n.kind === "employer" || n.kind === "project") && isVisibleNode(n.id))
+          .map((n) => ({ id: n.id, kind: n.kind, name: n.name, attributes: n.attributes, from: datesOfLight(n).from })),
+      employersOf: (nodeId) => (lightById.get(nodeId)!.kind === "project" ? employersForProject(nodeId) : employersOfVisibleNode(nodeId)).map((e) => e.id),
+      scope: (nodeId, kind) => {
+        if (kind === "project") return new Set([nodeId]);
+        if (kind === "role") return new Set([nodeId, ...roleWork(nodeId).all.projects]);
+        const found = new Set([nodeId]);
+        for (const e of visibleIn.get(nodeId) ?? []) {
+          const from = lightById.get(e.from)!.kind;
+          if ((e.relation === "role_at" && from === "role") || (e.relation === "part_of" && from === "project")) found.add(e.from);
+        }
+        return found;
+      },
+      node: (nodeId) => (liveNodeIds.has(nodeId) ? lightById.get(nodeId) : undefined),
+      tied: (nodeId) => [...(visibleOut.get(nodeId) ?? []).map((e) => e.to), ...(visibleIn.get(nodeId) ?? []).map((e) => e.from)],
+      refused: (nodeId) => saidNo.get(nodeId) ?? [],
+      visible: isVisibleNode,
+      shows,
+    },
+    pageSlice.map((row) => ({ id: Number(row.id), kind: row.kind, name: row.name, has: has.get(Number(row.id)) ?? [] })),
+    source,
+  );
+
+  const facts = built.map((fact, i): FactRow => {
+    const row = pageSlice[i]!;
+    const id = Number(row.id);
+    const around = lookAround(graph, id);
+    const here = waiting.get(id);
+    // A waiting line that is held is on file too, and not to be said to be missing.
+    for (const [relation, count] of Object.entries(here?.held ?? {}) as Array<[keyof Waiting, number]>) if (count) around[relation].held = around.under.held = true;
+    const waits: Partial<Record<Relation, boolean>> = {};
+    for (const [relation, count] of Object.entries(here?.waiting ?? {}) as Array<[keyof Waiting, number]>) if (count) waits[relation] = waits.under = true;
+    // A technology's years are those of its work: with no date at all, and work that waits, so do its years.
+    if (TECH_KINDS.has(row.kind) && waits.used && fact.from === null && fact.to === null) waits.start = waits.end = true;
+    const found = presenceOf(
+      // A role's row counts what is placed with it; what stands elsewhere in sight is not its own.
+      row.kind === "role" ? { ...around, project: { shown: false, held: around.project.held }, client: { shown: false, held: around.client.held }, technology: { shown: false, held: around.technology.held } } : around,
+      {
+        sources: fact.sources > 0,
+        employer: fact.employers.length > 0 || (row.kind === "project" && employersForProject(id).length > 0),
+        project: (fact.projects ?? 0) > 0,
+        client: (fact.clients ?? 0) > 0,
+        technology: (fact.technologies ?? 0) > 0,
+        used: (fact.where?.names.length ?? 0) > 0,
+        start: fact.from !== null,
+        end: fact.to !== null,
+      },
+      waits,
+    );
+    // Of what the owner said no to, or withdrew, nothing is said to be missing: its work is left out, not absent.
+    const quiet = row.invalidated_at !== null || fact.state === "denied";
+    return {
+      presence: quiet ? silent() : found,
+      ...fact,
+      ...(!quiet && here && Object.values(here.waiting).some(Boolean) ? { waiting: here.waiting } : {}),
     };
   });
   return {

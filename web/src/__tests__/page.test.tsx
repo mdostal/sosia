@@ -1016,7 +1016,7 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
       <Page opened={job([{ kind: "technologies", lines: [line(21, "Perl", { state: "gigradar" })] }], { state: "gigradar" })} state="ready" canAnswer />,
     );
     expect(textOf("Perl")).not.toMatch(/\bYes\b/);
-    expect(within(screen.getByText("Perl").closest("li")!).getByRole("img", { name: "Not yet" })).toBeTruthy();
+    expect(within(screen.getByText("Perl").closest("li")!).getByRole("img", { name: "that you used it here waits for your yes" })).toBeTruthy();
     expect(container.querySelector(".pg-sure")!.textContent).not.toMatch(/you said yes/i);
   });
 

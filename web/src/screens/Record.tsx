@@ -101,19 +101,27 @@ const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fa
 export function formatTechYears(fact: FactRow): string {
   if (!fact.useSpans || fact.useSpans.length === 0) return yearsOf(fact);
   const said = spansSaid(fact.useSpans, useEnding(fact));
-  return said.length > 3 ? `${said[0]}, ${said.at(-1)} and ${said.length - 2} more` : said.join(", ");
+  return said.length > 3 ? `${said[0]}; ${said.at(-1)} and ${said.length - 2} more` : said.join("; ");
 }
 
 const counted = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
+/** What a cell names, and how many more wait for the owner's yes: "Go, 3 waiting", and alone "3 waiting". */
+const andWaiting = (named: string, waiting: number): string => (waiting ? [named, `${waiting.toLocaleString("en")} waiting`].filter(Boolean).join(", ") : named);
+
 /** What stands under "Projects" on a job: its projects, or its clients where no project is on file. */
-export const jobWork = (fact: FactRow): string =>
-  fact.projects ? counted(fact.projects, "project") : fact.clients ? counted(fact.clients, "client") : (missing(either(fact.presence?.project, fact.presence?.client), "cell") ?? "");
+export const jobWork = (fact: FactRow): string => {
+  const named = fact.projects ? counted(fact.projects, "project") : fact.clients ? counted(fact.clients, "client") : "";
+  // Only a technology or a client can be waiting for its tie (src/row-waiting.ts): no project is.
+  const waiting = fact.projects ? 0 : (fact.waiting?.client ?? 0);
+  return andWaiting(named, waiting) || (missing(either(fact.presence?.project, fact.presence?.client), "cell") ?? "");
+};
 
 /** The first names and how many more, with the whole number said to a screen reader. */
 export function TechList({ fact }: { fact: FactRow }) {
   const list = fact.technologyList;
-  if (!list || list.names.length === 0) return <>{missing(fact.presence?.technology, "cell")}</>;
+  const waiting = fact.waiting?.technology ?? 0;
+  if (!list || list.names.length === 0) return <>{andWaiting("", waiting) || missing(fact.presence?.technology, "cell")}</>;
   return (
     <>
       {list.names.map((name, i) => (
@@ -124,24 +132,27 @@ export function TechList({ fact }: { fact: FactRow }) {
         </Fragment>
       ))}
       {list.more > 0 && <span aria-hidden="true"> +{list.more}</span>}
-      <span className="visually-hidden">, {counted(fact.technologies ?? 0, "technology", "technologies")}</span>
+      {list.more > 0 && <span className="visually-hidden">, {counted(fact.technologies ?? 0, "technology", "technologies")}</span>}
+      {waiting > 0 && andWaiting(", ", waiting).slice(1)}
     </>
   );
 }
 
 export function formatWhere(fact: FactRow): string {
   const where = fact.where;
-  if (!where || where.names.length === 0) return missing(fact.presence?.used, "cell") ?? "";
+  const waiting = fact.waiting?.used ?? 0;
+  if (!where || where.names.length === 0) return andWaiting("", waiting) || (missing(fact.presence?.used, "cell") ?? "");
   const head = where.names.join(", ");
-  return where.more > 0 ? `${head} and ${where.more} more` : head;
+  return andWaiting(where.more > 0 ? `${head} and ${where.more} more` : head, waiting);
 }
 
 export function formatForWhom(fact: FactRow): string {
   const list = fact.forWhom ?? fact.employers;
-  return list.length > 0 ? list.join(", ") : (missing(either(fact.presence?.client, fact.presence?.employer), "cell") ?? "");
+  const waiting = fact.waiting?.client ?? 0;
+  return andWaiting(list.join(", "), waiting) || (missing(either(fact.presence?.client, fact.presence?.employer), "cell") ?? "");
 }
 
-function jobPrimary(fact: FactRow): { main: string; sub: string | null } {
+export function jobPrimary(fact: FactRow): { main: string; sub: string | null } {
   if (fact.kind === "role" && fact.employers.length > 0) {
     return { main: fact.employers.join(", "), sub: fact.name };
   }
@@ -201,7 +212,7 @@ const lastUsed = (fact: FactRow): string => {
 };
 
 export const certLine = (c: NonNullable<FactRow["certificates"]>[number]): string =>
-  `${c.name} · Giver: ${c.issuer ?? missing("none", "cell")} · ${c.validFrom ? `Earned ${formatShortDate(c.validFrom)}` : upper(missing("none", "earned")!)} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : upper(missing("none", "expiry")!)}`;
+  `${c.name} · Giver: ${c.issuer ?? missing("none", "cell")} · ${c.validFrom ? `Earned ${formatShortDate(c.validFrom)}` : upper(missing(c.datesHeld ? "not_shown" : "none", "earned")!)} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : upper(missing(c.datesHeld ? "not_shown" : "none", "expiry")!)}`;
 
 /** Skill metadata kept on the opened page once Level, Proof and Last used leave the Technologies table (rt-82). */
 export function SkillMeta({ fact }: { fact: FactRow }) {
@@ -228,7 +239,6 @@ export function SkillMeta({ fact }: { fact: FactRow }) {
           <span>Last used: {lastUsed(fact)}</span>
         </>
       )}
-      {fact.useSpans && fact.useSpans.length > 0 && <p>Years used: {spansSaid(fact.useSpans, useEnding(fact)).join(", ")}</p>}
       {fact.certificates && fact.certificates.length > 0 && (
         <ul className="rec-skill-certs">
           {fact.certificates.map((c) => (

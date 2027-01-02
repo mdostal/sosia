@@ -53,6 +53,9 @@ export interface OpenedPlace {
   kind: string;
   name: string;
   at?: OpenedPlace[];
+  /** Only where a technology was used: when, and whether every tie that says so still waits. */
+  spans?: Array<{ from: string | null; to: string | null }>;
+  waits?: boolean;
 }
 
 export interface Opened {
@@ -74,8 +77,8 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
-    presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "not_shown" | "none">;
-    useSpans?: Array<{ from: string; to: string | null }>;
+    presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
+    useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
   };

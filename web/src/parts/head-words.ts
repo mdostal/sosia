@@ -7,7 +7,7 @@ import type { CareerNodeKind, GroupKind, Opened, OpenedGroup, OpenedLine } from 
 import { CARD_WORDS } from "./card-words.ts";
 import { expiryWords, formatShortDate, spansSaid } from "./dates.ts";
 import { dates, explainWords, type Differ, type Explained, type Part, type Piece, type PieceKind } from "./explain-words.ts";
-import { either, missing } from "./missing.ts";
+import { either, missing, type Seen } from "./missing.ts";
 import type { SureState } from "./states.ts";
 
 const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -428,7 +428,7 @@ function openedToPiece(opened: Opened): Piece {
 
 /** One sentence of a tie: words, and the names in it that are links. */
 export interface TieWords {
-  words: Array<string | { name: string; link: string }>;
+  words: Array<string | { name: string; link: string; waits?: boolean }>;
 }
 
 export interface Head {
@@ -440,16 +440,17 @@ export interface Head {
   name: string;
 }
 
-type Named = { id: number; kind: string; name: string; at?: Named[] };
+type Named = { id: number; kind: string; name: string; at?: Named[]; waits?: boolean };
 
 /** A place as words with links: a role at several employers is named with all of them. */
 function placed(facts: readonly Named[], own: boolean): TieWords["words"] {
   return facts.flatMap((fact, i) => {
     const to = (f: Named) => ({ name: f.name, link: `sosia:fact/${f.id}` });
     const before = i ? [", "] : [];
-    if (fact.kind !== "role") return [...before, to(fact)];
+    const named = { ...to(fact), ...(fact.waits ? { waits: true } : {}) };
+    if (fact.kind !== "role") return [...before, named];
     const at = (fact.at ?? []).flatMap((a, j) => [j ? " and " : ", at ", to(a)]);
-    return [...before, ...(own ? ["your role "] : []), to(fact), ...at];
+    return [...before, ...(own ? ["your role "] : []), named, ...at];
   });
 }
 
@@ -475,10 +476,14 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
   const month = (date: string) => formatShortDate(date);
   let said: Array<string | null | undefined | false>;
   const uses = piece.kind === "technology" || piece.kind === "skill";
-  const spans = uses ? spansSaid(opened.head?.useSpans ?? [], missing(seen && (seen.used === "not_shown" ? "not_shown" : "none"), "end")) : [];
+  const unshown: Seen | undefined = seen && (seen.used === "not_shown" ? "not_shown" : "none");
+  const spans = uses ? spansSaid(opened.head?.useSpans ?? [], missing(unshown, "end")) : [];
   // With no dated use, a date of its own is said as any other: the list's cell says it too.
   if (uses && (spans.length || !(opened.fact.from || opened.fact.to))) {
-    said = spans.length ? spans : tied ? [missing(either(seen?.start, seen?.end), "years")] : [missing(seen?.used, "used") ?? missing(either(seen?.start, seen?.end), "years")];
+    // Used in more than one place: each span is said with the place it is from.
+    const places = opened.head?.usedAt ?? [];
+    const each = places.length > 1 && places.some((place) => place.spans?.length) ? places.map((place) => `${place.name}: ${spansSaid(place.spans ?? [], missing(unshown, "end")).join("; ") || missing(unshown, "years")}`) : spans;
+    said = spans.length ? [each.join("; ")] : tied ? [missing(either(seen?.start, seen?.end), "years")] : [missing(seen?.used, "used") ?? missing(either(seen?.start, seen?.end), "years")];
   } else if (piece.kind === "certificate") {
     said = [
       piece.at ? `earned ${month(piece.at)}` : missing(seen?.start, opened.fact.to ? "earned" : "date"),
@@ -486,7 +491,8 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
       piece.who && `from ${piece.who}`,
     ];
   } else if (piece.kind === "school" || piece.kind === "result") {
-    said = [piece.at ? month(piece.at) : missing(seen?.start, "date")];
+    const until = opened.fact.to && opened.fact.to !== "going" ? `until ${month(opened.fact.to)}` : null;
+    said = [piece.at ? month(piece.at) : (until ?? missing(seen?.start, "date"))];
   } else {
     const disputed = piece.differ && (piece.differ.what === "from" || piece.differ.what === "to");
     const from = (uses ? opened.fact.from : piece.from) ?? (piece.differ?.what === "from" ? piece.differ.values[0]?.value : null);

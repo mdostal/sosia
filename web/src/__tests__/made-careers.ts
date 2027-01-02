@@ -27,9 +27,10 @@ export interface MadeTie {
   relation: string;
   fate: Fate;
 }
+/** A line that waits for the owner's yes: a technology or a client, at a piece on file. */
 export interface Waiting {
-  /** The piece on file the line would tie to. */
-  to: number;
+  /** The piece on file it would be tied to. */
+  at: number;
   kind: Kind;
   name: string;
 }
@@ -140,16 +141,42 @@ export async function* careers(dir: string, first: number, count: number): Async
     db.exec("COMMIT");
     db.close();
 
-    // Several waiting lines from one line of one source.
-    const lines = doc("waiting", "Marlo Quill used Hemp and Flax there.");
-    const places = [...roles, ...projects].filter((id) => !["gone", "denied", "held"].includes(nodes.get(id)!.fate));
+    // Waiting lines, each quoting its own line of a source: at jobs, projects and clients, some of what is on file already.
+    const passages: string[] = [];
+    const standing = (ids: number[]) => ids.map((id) => nodes.get(id)!).filter((x) => !["gone", "denied", "held"].includes(x.fate));
+    /** One line of the paper, kept only where the matcher has such a tie. */
+    const propose = (change: any, line: Waiting) => {
+      const passage = `Marlo Quill: ${change.name} at ${change.to.name}.`;
+      const lines = doc(`waiting-${passages.push(passage)}`, passage);
+      if (record.suggest(dir_, { source: `${lines.link}#line=1`, passage, change: { do: "tie", ...change } }) === "added") waiting.push(line);
+    };
+    const end = (place: MadeNode) => {
+      const employer = standing(employers).find((e) => ties.some((t) => t.from === place.id && t.to === e.id && t.fate !== "gone"));
+      return { kind: place.kind, name: place.name, ...(employer ? { employer: employer.name } : {}) };
+    };
+    const places = standing([...roles, ...projects, ...employers]);
     if (places.length && roll(2)) {
-      const place = nodes.get(places[roll(places.length)]!)!;
-      for (const name of ["Hemp", "Flax", "Jute"].slice(0, 2 + roll(2))) {
-        const employerName = employers.map((id) => nodes.get(id)!).find((e) => ties.some((t) => t.from === place.id && t.to === e.id));
-        const to = { kind: place.kind, name: place.name, ...(employerName ? { employer: employerName.name } : {}) };
-        record.suggest(dir_, { source: `${lines.link}#line=1`, passage: "Marlo Quill used Hemp and Flax there.", change: { do: "tie", kind: "skill", name, to } });
-        waiting.push({ to: place.id, kind: "skill", name });
+      const place = places[roll(places.length)]!;
+      for (const name of ["Hemp", "Flax", "Jute"].slice(0, 2 + roll(2))) propose({ kind: "skill", name, to: end(place) }, { at: place.id, kind: "skill", name });
+    }
+    for (const tech of standing(techs)) {
+      if (places.length && roll(3) === 0) {
+        const place = places[roll(places.length)]!;
+        propose({ kind: tech.kind, name: tech.name, to: end(place) }, { at: place.id, kind: tech.kind, name: tech.name });
+      }
+    }
+    for (const client of standing(clients)) {
+      const at = standing(employers);
+      if (at.length && roll(3) === 0) {
+        const place = at[roll(at.length)]!;
+        propose({ kind: "client", name: client.name, to: { kind: "employer", name: place.name } }, { at: place.id, kind: "client", name: client.name });
+      }
+    }
+    for (const project of standing(projects)) {
+      if (roll(4) === 0) {
+        const client = standing(clients)[0];
+        const name = client && roll(2) ? client.name : "Sorrel";
+        propose({ kind: "project", name: project.name, to: { kind: "client", name } }, { at: project.id, kind: "client", name });
       }
     }
     holdMod.holdPaper(dir_, sealed.id);
@@ -163,7 +190,7 @@ export async function* careers(dir: string, first: number, count: number): Async
     } finally {
       r.close();
     }
-    const names = [...[...nodes.values()].map((x) => x.name), "Hemp", "Flax", "Jute", "waiting.txt", "open.txt", "against.txt", "sealed.txt", "Seen at work.", "Kept away.", "Not so.", "Marlo Quill used Hemp and Flax there."];
+    const names = [...[...nodes.values()].map((x) => x.name), "Hemp", "Flax", "Jute", "Sorrel", "waiting.txt", "open.txt", "against.txt", "sealed.txt", "Seen at work.", "Kept away.", "Not so.", ...passages, ...passages.map((_, i) => `waiting-${i + 1}.txt`)];
     yield { n, nodes, ties, waiting, names, pieces };
   }
 }

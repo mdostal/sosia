@@ -2,8 +2,8 @@
 // withdrawn, so that "there is none" is never said of something that is only held. Names nothing.
 import type { CareerNodeKind } from "./graph/index.ts";
 
-/** "there": on file and shown. "not_shown": on file, but held. "none": nothing on file. */
-export type Seen = "there" | "not_shown" | "none";
+/** "there": on file and shown. "waiting": waits for the owner's yes. "not_shown": on file, but held. "none": nothing on file. */
+export type Seen = "there" | "waiting" | "not_shown" | "none";
 
 export const RELATIONS = ["sources", "employer", "project", "client", "technology", "used", "under", "start", "end"] as const;
 export type Relation = (typeof RELATIONS)[number];
@@ -82,9 +82,9 @@ export function lookAround(graph: Unfiltered, root: number): Around {
 }
 
 /** `listed`: the relations the row or the page itself shows something for. */
-export function presenceOf(around: Around, listed: Partial<Record<Relation, boolean>>): Presence {
+export function presenceOf(around: Around, listed: Partial<Record<Relation, boolean>>, waiting: Partial<Record<Relation, boolean>> = {}): Presence {
   return Object.fromEntries(
-    RELATIONS.map((r): [Relation, Seen] => [r, listed[r] || around[r].shown ? "there" : around[r].held ? "not_shown" : "none"]),
+    RELATIONS.map((r): [Relation, Seen] => [r, listed[r] || around[r].shown ? "there" : waiting[r] ? "waiting" : around[r].held ? "not_shown" : "none"]),
   ) as Presence;
 }
 
