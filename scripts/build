@@ -3,16 +3,21 @@
 // .ts files itself, but never under node_modules, so an installed copy (npx)
 // needs plain JavaScript. `node src/cli.ts` keeps working from a checkout.
 //
-//   scripts/build   dist/src/**/*.js, with the files the code reads beside it
+//   scripts/build               dist/src/**/*.js, with the files the code reads beside it
+//   scripts/build --out <dir>   the same into another folder (the tests use it)
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const dist = path.join(root, "dist");
+const { values } = parseArgs({ options: { out: { type: "string" } } });
+const dist = values.out ? path.resolve(values.out) : path.join(root, "dist");
+// The folder is emptied first, so it must not hold the repo itself.
+if (!path.relative(dist, root).startsWith("..")) throw new Error(`scripts/build will not empty ${dist}: the repo is inside it`);
 fs.rmSync(dist, { recursive: true, force: true });
-execFileSync(process.execPath, [path.join(root, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.build.json"], { cwd: root, stdio: "inherit" });
+execFileSync(process.execPath, [path.join(root, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.build.json", "--outDir", dist], { cwd: root, stdio: ["ignore", process.stderr, process.stderr] });
 
 // The files the code reads next to itself (the update key, the forty questions).
 const copied = [];
@@ -34,4 +39,5 @@ walk(path.join(root, "src"));
 const cli = path.join(dist, "src", "cli.js");
 if (!fs.readFileSync(cli, "utf8").startsWith("#!/usr/bin/env node\n")) throw new Error("dist/src/cli.js lost its #! line");
 fs.chmodSync(cli, 0o755);
-console.log(`BUILD OK dist/ (${copied.length} other files: ${copied.join(", ")})`);
+// stderr: npm pack --json (scripts/release) reads stdout, and prepack runs inside it.
+console.error(`BUILD OK ${path.relative(root, dist) || dist} (${copied.length} other files: ${copied.join(", ")})`);
