@@ -1029,3 +1029,97 @@ test("in a contrast theme the outline of an open bar is the bar's", async ({ pag
   const outlines = () => job.evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el.querySelector(".tl-bar-track")!).outlineStyle]);
   expect(await outlines()).toEqual(["none", "solid"]);
 });
+
+// Record brings an opened title, and on the way back the link one came from, into view. In the timeline a row stands above the page: nothing may jump.
+for (const width of [1440, 1180, 390]) {
+  for (const by of ["mouse", "keys"] as const) {
+    test(`${width} by ${by}: what is opened and what one comes back to stand in view, and nothing jumps`, async ({ page, serve }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await openTimelineAny(page, await serve("drawn-timeline"));
+      const opened = page.locator("#tl-opened-page");
+      const title = opened.locator(".pg-title");
+      const row =
+        width >= 1100
+          ? page.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Larkspur Maps/ }) }).locator("button.tl-emp")
+          : page.getByRole("list", { name: /Where you worked/i }).getByRole("button", { name: "Larkspur Maps", exact: true });
+      const act = async (target: Locator) => {
+        if (by === "mouse") return target.click();
+        await target.focus();
+        await page.keyboard.press("Enter");
+      };
+      /** Under the axis that stays at the top, above the bar at the bottom of a phone, and reached by no more than one move. */
+      const inView = async (target: Locator, what: string) => {
+        await expect(target, what).toBeVisible();
+        await still(page);
+        const seen = await target.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const axis = document.querySelector(".tl-axis")?.getBoundingClientRect();
+          const over = document.elementFromPoint(box.left + Math.min(20, box.width / 2), box.top + Math.min(12, box.height / 2));
+          return { top: box.top, bottom: box.bottom, axis: axis && axis.top <= 1 ? axis.bottom : 0, clear: Boolean(over && (el.contains(over) || over.contains(el))) };
+        });
+        expect(seen.top, `${what}: not above the window`).toBeGreaterThanOrEqual(seen.axis - 1);
+        expect(seen.bottom, `${what}: not below the window`).toBeLessThanOrEqual(800);
+        expect(seen.clear, `${what}: nothing lies over it`).toBe(true);
+      };
+      const watch = () =>
+        page.evaluate(() => {
+          const w = window as unknown as { places: number[] };
+          w.places = [];
+          const step = () => {
+            const y = Math.round(window.scrollY);
+            if (w.places.at(-1) !== y) w.places.push(y);
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+      const moves = () => page.evaluate(() => {
+        const w = window as unknown as { places: number[] };
+        const all = w.places;
+        w.places = all.slice(-1);
+        return all.length - 1;
+      });
+
+      await row.scrollIntoViewIfNeeded();
+      await still(page);
+      await watch();
+      await page.waitForTimeout(50);
+      const before = (await row.boundingBox())!.y;
+      await act(row);
+      await inView(title, "the opened title");
+      await expect(title).toBeFocused();
+      await inView(row, "the pressed row");
+      expect(await moves(), "opening moves at most once").toBeLessThanOrEqual(1);
+      if (before < 400) expect(Math.abs((await row.boundingBox())!.y - before), "the pressed row stays where it was").toBeLessThanOrEqual(1);
+
+      const link = opened.locator("a, button").filter({ hasText: /^Print orders/ }).first();
+      await link.scrollIntoViewIfNeeded();
+      await act(link);
+      await expect(title).toHaveText("Print orders");
+      await inView(title, "the title of what was followed");
+
+      await act(opened.locator(".pg-back"));
+      await expect(title).toHaveText("Larkspur Maps");
+      await expect(link).toBeFocused();
+      await inView(link, "the link one came from");
+
+      await act(link);
+      await expect(title).toHaveText("Print orders");
+      await page.goBack();
+      await expect(title).toHaveText("Larkspur Maps");
+      await inView(link, "the link, after the browser's Back");
+      await page.goForward();
+      await expect(title).toHaveText("Print orders");
+      await inView(title, "the title, after the browser's Forward");
+      await page.goBack();
+      await expect(title).toHaveText("Larkspur Maps");
+
+      await moves();
+      await act(opened.getByRole("button", { name: "Close", exact: true }));
+      await expect(opened).toHaveCount(0);
+      await expect(row).toBeFocused();
+      await inView(row, "the row, after closing");
+      expect(await moves(), "closing moves at most twice: the page is gone, then the row").toBeLessThanOrEqual(2);
+    });
+  }
+}
