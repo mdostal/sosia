@@ -344,13 +344,18 @@ describe("the head of an opened page says only what is so (rt-82, review of 4aab
       },
       (db, ids) => {
         const client = opened(db, ids.client)!;
-        expect(tieText(client)).toEqual(["A client of Print orders at Larkspur Maps"]);
+        // The list names them, so the head does not say them again (rt-81).
+        const listed = (page: Opened) => page.groups.map((g) => [g.kind, g.lines.map((l) => [l.name, ...(l.ats ?? [])])]);
+        expect(listed(client)).toEqual([["employers", [["Larkspur Maps"]]], ["projects", [["Print orders", "Larkspur Maps"]]]]);
+        expect(tieText(client)).toEqual([]);
         expect(text(client)).not.toContain("freelance");
         const sql = opened(db, ids.sql)!;
-        expect(tieText(sql)).toEqual(["Used at 2 jobs: Larkspur Maps, Harbor"]);
+        expect(tieText(sql)).toEqual([]);
+        expect(text(sql)).toMatch(/used in 2 jobs/i);
+        expect(listed(sql)).toEqual([["employers", expect.arrayContaining([["Larkspur Maps"], ["Harbor"]])]]);
         expect(text(sql)).not.toMatch(/not tied/i);
         expect(words.emptyWords(sql, false)).toBeNull();
-        expect(text(opened(db, ids.unused)!)).toMatch(/Not tied to any work/);
+        expect(words.emptyWords(opened(db, ids.unused)!, false)).toMatch(/^Not tied to any work\.$/);
       },
     );
   });

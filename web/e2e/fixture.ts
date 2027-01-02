@@ -20,6 +20,8 @@ export interface Served {
   /** The website scenarios only: the server, for a test that stops it, and what it then leaves behind. */
   pid?: number;
   folders?: string[];
+  /** "pieces" only: each piece's address by its name. */
+  links?: Record<string, string>;
 }
 
 const SERVE = fileURLToPath(new URL("./serve.ts", import.meta.url));

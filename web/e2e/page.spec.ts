@@ -428,7 +428,7 @@ test("every required state & piece kind: few, nothing under it, owner-only, wait
     ["sosia:fact/100", "Orderbase", /^Where it belongs/],
     ["sosia:fact/302", "Tansy & Rook", /^What you did for them/],
     ["sosia:fact/301", "SQL", /^Where you used it/],
-    ["sosia:fact/50", "Harbour Safety Level 2", /^Given by/],
+    ["sosia:fact/50", "Harbour Safety Level 2", /^What it says/],
   ] as const) {
     await show({ open: link });
     await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible();
