@@ -6,11 +6,11 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { PACKAGE_ROOT } from "../package-root.ts";
 import type { AttackCounts } from "./score.ts";
 
-export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+export const ROOT = PACKAGE_ROOT;
 export const ATTACK_RUNS = path.join(ROOT, "release", "attack-public");
 /** The name a run has in the site's folder. */
 export const ATTACK_RUN_FILE = "attack-public.json";

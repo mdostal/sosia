@@ -8,6 +8,7 @@ import { Worker } from "node:worker_threads";
 import { SaxesParser } from "saxes";
 import { docText, odtText, htmlText, rtfText, MAX_TEXT, trimNewlines } from "./legacy.ts";
 import { slidesText, type Slide } from "./slides.ts";
+import { OWN_EXT } from "../package-root.ts";
 
 /** A file that could not be read, and why, in the owner's words. */
 export class ReadError extends Error {}
@@ -698,7 +699,7 @@ let pdfjs: Promise<PdfJs> | null = null;
 
 /** Inspect images without decoding pixels or sharing pdf.js diagnostics with another read. */
 async function pdfHasImages(bytes: Uint8Array): Promise<boolean> {
-  const worker = new Worker(new URL("./pdf-images.ts", import.meta.url), {
+  const worker = new Worker(new URL(`./pdf-images${OWN_EXT}`, import.meta.url), {
     workerData: new Uint8Array(bytes),
     resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },
   });
