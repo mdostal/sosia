@@ -19,6 +19,7 @@ import { refuseFolder } from "../intake.ts";
 import { listNotesFolder, parseNote, readTickedNotes } from "../material/notes.ts";
 import { listWaiting } from "../owner.ts";
 import { accept, listSuggestions, MirrorError, refuse, suggest } from "../record.ts";
+import { statesFor } from "../state.ts";
 import { open } from "../twin.ts";
 
 let root: string;
@@ -512,7 +513,7 @@ describe("notes adapter (rt-20)", () => {
     const no = { do: "evidence" as const, kind: "certification" as const, name: "Kiln Safety Certified", stance: "denies" as const };
     const say = (change: Parameters<typeof suggest>[1]["change"], source: string) => suggest(home, { source, passage: "made up", change });
     const waiting = (match: (change: { do: string; from?: string }) => boolean) => read(home, (db) => listSuggestions(db, "waiting").filter((s) => match(s.change as never)).map((s) => s.id));
-    const onFile = () => read(home, (db) => db.prepare("SELECT valid_from, valid_to, attributes ->> 'issuer' AS issuer, attributes ->> 'credentialId' AS number FROM career_nodes WHERE kind = 'certification' AND name = 'Kiln Safety Certified' ORDER BY valid_from").all().map((row) => ({ ...row })));
+    const onFile = () => read(home, (db) => db.prepare("SELECT id, valid_from, valid_to, attributes ->> 'issuer' AS issuer, attributes ->> 'credentialId' AS number FROM career_nodes WHERE kind = 'certification' AND name = 'Kiln Safety Certified' ORDER BY valid_from").all().map(({ id, ...row }) => ({ ...row, denied: statesFor(db)({ nodeId: Number(id) }).state === "denied" })));
     say(cert("2022", { to: "2024", issuer: "Clay Guild", credentialId: "CG-42" }), "https://example.org/1");
     say(cert("2025", { issuer: "Clay Guild", credentialId: "CG-77" }), "https://example.org/2");
     expect(say(no, "https://example.org/3")).toBe("added");
@@ -520,8 +521,10 @@ describe("notes adapter (rt-20)", () => {
     const first = waiting((c) => c.from === "2022");
     accept(home, first);
     accept(home, waiting((c) => c.from === "2025"));
-    const both = [{ valid_from: "2022", valid_to: "2024", issuer: "Clay Guild", number: "CG-42" }, { valid_from: "2025", valid_to: null, issuer: "Clay Guild", number: "CG-77" }];
-    expect(onFile()).toEqual(both);
+    // The correction stays denied, with no detail of either; each yes makes a certificate of its own beside it.
+    const denied = { valid_from: null, valid_to: null, issuer: null, number: null, denied: true };
+    const both = [{ valid_from: "2022", valid_to: "2024", issuer: "Clay Guild", number: "CG-42", denied: false }, { valid_from: "2025", valid_to: null, issuer: "Clay Guild", number: "CG-77", denied: false }];
+    expect(onFile()).toEqual([denied, ...both]);
     // Two on file have that name: a no that does not say which one is not taken, whatever else waits.
     say(cert("2026", { issuer: "Clay Guild", credentialId: "CG-90" }), "https://example.org/4");
     expect(say(no, "https://example.org/5")).toBe("refused");
