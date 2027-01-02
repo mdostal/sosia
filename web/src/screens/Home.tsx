@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Accepted, type FactRow, type ModelAnswer, type Page, type Status, type VoiceRound, type WaitingRow } from "../api.ts";
+import type { OpenQuestionsReply } from "../api/card-questions.ts";
+import { HomeQuestions, readQuestions } from "../parts/AskedQuestions.tsx";
 import { AutoNotice } from "../parts/AutoNotice.tsx";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
@@ -19,10 +21,11 @@ type Loaded =
   | { state: "none"; film: boolean }
   | { state: "newer" }
   | { state: "failed"; why: string }
-  | { state: "ready"; twin: Status; waiting: Waits; made?: boolean };
+  | { state: "ready"; twin: Status; waiting: Waits; questions: OpenQuestionsReply | null; made?: boolean };
 
 /** What Home lists of what waits: suggestions (Waiting's order) and facts. */
 type Waits = { suggestions: WaitingRow[]; facts: FactRow[] };
+const NONE_ASKED: OpenQuestionsReply = { total: 0, questions: [], said: [] };
 const NONE_WAIT: Waits = { suggestions: [], facts: [] };
 /** How many things Home's list shows; the rest are a link away. */
 const SHORT = 5;
@@ -42,7 +45,10 @@ interface Said {
 export function Home({ onSessionEnded, onChanged = () => location.reload() }: { onSessionEnded: () => void; onChanged?: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [open, setOpen] = useState<string | null>(null);
-  const opener = useRef<HTMLButtonElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  /** Counts what was held, let go or forgotten in the open source: the questions are read again. */
+  const [again, setAgain] = useState(0);
+  const papersChanged = useCallback(() => setAgain((n) => n + 1), []);
 
   useEffect(() => {
     let live = true;
@@ -50,11 +56,18 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
       const { twin, opening } = await getStatus<Said>();
       if (!twin) return live && setLoaded({ state: "none", film: opening === "new" });
       // Every waiting suggestion is read, so the ones ready to decide come first whatever their place (PANT-4401).
-      const [facts, suggestions] = await Promise.all([
+      const [facts, suggestions, questions] = await Promise.all([
         twin.facts > twin.factsConfirmed + twin.factsDenied ? get<Page<FactRow>>("/api/facts", { waiting: 1, limit: SHORT }).then((page) => page.items) : [],
         twin.suggestionsWaiting > 0 ? get<Page<WaitingRow>>("/api/waiting", { limit: 100 }).then((page) => page.items) : [],
+        // Read with the rest, so the page does not move under the owner. When it fails, Home still opens.
+        twin.facts > 0 || twin.suggestionsWaiting > 0
+          ? readQuestions().catch((error: unknown) => {
+              if (error instanceof ApiError && error.code === "session_ended") throw error;
+              return null;
+            })
+          : NONE_ASKED,
       ]);
-      if (live) setLoaded({ state: "ready", twin, waiting: { facts, suggestions } });
+      if (live) setLoaded({ state: "ready", twin, waiting: { facts, suggestions }, questions });
     })().catch((error: unknown) => {
       if (!live) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -69,11 +82,12 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
 
   const close = useCallback(() => {
     setOpen(null);
-    opener.current?.focus();
+    // A paper that was held may have taken the question it was opened from with it.
+    (opener.current?.isConnected ? opener.current : document.getElementById("home-h"))?.focus();
   }, []);
 
   if (loaded.state === "none") {
-    return <FirstRun film={loaded.film} onMade={(twin) => setLoaded({ state: "ready", twin, waiting: NONE_WAIT, made: true })} onLooking={onChanged} onSessionEnded={onSessionEnded} />;
+    return <FirstRun film={loaded.film} onMade={(twin) => setLoaded({ state: "ready", twin, waiting: NONE_WAIT, questions: NONE_ASKED, made: true })} onLooking={onChanged} onSessionEnded={onSessionEnded} />;
   }
 
   return (
@@ -92,6 +106,8 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
         <Ready
           twin={loaded.twin}
           waiting={loaded.waiting}
+          questions={loaded.questions}
+          again={again}
           made={loaded.made ?? false}
           onSessionEnded={onSessionEnded}
           onOpen={(link, button) => {
@@ -100,16 +116,18 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
           }}
         />
       )}
-      {open && <SourcePanel link={open} mirror={loaded.state === "ready" && loaded.twin.mode === "mirror"} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={loaded.state === "ready" && loaded.twin.mode === "mirror"} onChanged={papersChanged} onForgotten={papersChanged} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
 
-type Opener = (link: string, button: HTMLButtonElement) => void;
+type Opener = (link: string, button: HTMLElement) => void;
 
-function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: Status; waiting: Waits; made: boolean; onOpen: Opener; onSessionEnded: () => void }) {
+function Ready({ twin: first, waiting, questions, again, made, onOpen, onSessionEnded }: { twin: Status; waiting: Waits; questions: OpenQuestionsReply | null; again: number; made: boolean; onOpen: Opener; onSessionEnded: () => void }) {
   // A yes or a no said here changes the counts: they are read again after each one.
   const [twin, setTwin] = useState(first);
+  /** How many questions are open now, as the block that asks them last read it. */
+  const [asked, setAsked] = useState(questions?.total ?? 0);
   // What Home's list counts against: the one count of what waits when it opened (PANT-4039).
   const [waits] = useState(first.facts - first.factsConfirmed - first.factsDenied + first.suggestionsWaiting);
   if (twin.facts === 0 && twin.evidence === 0 && twin.ownPassages === 0) {
@@ -158,78 +176,83 @@ function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: S
   );
   return (
     <div className="home mo-appear">
-      {twin.mode === "mirror" && <State kind="mirror" />}
-      <AutoNotice mirror={twin.mode === "mirror"} onSessionEnded={onSessionEnded} onChanged={refreshTwin} />
-      <TryAQuestion />
-      <FirstSteps twin={twin} />
-      <HowYouSoundCard />
-      <section aria-labelledby="in-it">
-        <h2 id="in-it">In it</h2>
-        <ul className="counts" aria-label="In your twin">
-          <Count n={twin.facts} one="fact" many="facts" sub={`${twin.factsConfirmed.toLocaleString("en")} confirmed by you`} href={recordHref({ view: "facts" })} />
-          <Count n={twin.skills} one="skill" many="skills" sub={`${twin.skillsWithLevel.toLocaleString("en")} with a level`} href={recordHref({ view: "technologies" })} />
-          <Count n={twin.evidence} one="piece of evidence" many="pieces of evidence" href={recordHref({ view: "evidence" })} />
-          {/* The passages in your own words are your turns in the recordings. */}
-          <Count n={twin.ownPassages} one="passage in your own words" many="passages in your own words" href={recordHref({ view: "recordings" })} />
-        </ul>
-      </section>
-      <section aria-labelledby="missing">
-        <h2 id="missing">What is missing</h2>
-        <ul className="missing" aria-label="What is missing">
-          {toConfirm > 0 && (
-            <li>
-              <Mark tone="ask" />
-              <span>
-                <strong>{toConfirm.toLocaleString("en")}</strong> {plural(toConfirm, "fact waits for your yes", "facts wait for your yes")}
-              </span>
-            </li>
+      <div className="home-first">
+        {twin.mode === "mirror" && <State kind="mirror" />}
+        <AutoNotice mirror={twin.mode === "mirror"} onSessionEnded={onSessionEnded} onChanged={refreshTwin} />
+        <TryAQuestion />
+      </div>
+      <HomeQuestions first={questions} mirror={twin.mode === "mirror"} again={again} onOpenSource={onOpen} onChanged={refreshTwin} onTotal={setAsked} onSessionEnded={onSessionEnded} />
+      <div className="home-rest">
+        <FirstSteps twin={twin} />
+        <HowYouSoundCard />
+        <section aria-labelledby="in-it">
+          <h2 id="in-it">In it</h2>
+          <ul className="counts" aria-label="In your twin">
+            <Count n={twin.facts} one="fact" many="facts" sub={`${twin.factsConfirmed.toLocaleString("en")} confirmed by you`} href={recordHref({ view: "facts" })} />
+            <Count n={twin.skills} one="skill" many="skills" sub={`${twin.skillsWithLevel.toLocaleString("en")} with a level`} href={recordHref({ view: "technologies" })} />
+            <Count n={twin.evidence} one="piece of evidence" many="pieces of evidence" href={recordHref({ view: "evidence" })} />
+            {/* The passages in your own words are your turns in the recordings. */}
+            <Count n={twin.ownPassages} one="passage in your own words" many="passages in your own words" href={recordHref({ view: "recordings" })} />
+          </ul>
+        </section>
+        <section aria-labelledby="missing">
+          <h2 id="missing">What is missing</h2>
+          <ul className="missing" aria-label="What is missing">
+            {toConfirm > 0 && (
+              <li>
+                <Mark tone="ask" />
+                <span>
+                  <strong>{toConfirm.toLocaleString("en")}</strong> {plural(toConfirm, "fact waits for your yes", "facts wait for your yes")}
+                </span>
+              </li>
+            )}
+            {suggested > 0 && (
+              <li>
+                <Mark tone="ask" />
+                <span>
+                  <strong>{suggested.toLocaleString("en")}</strong> {plural(suggested, "suggestion waits for your yes", "suggestions wait for your yes")}
+                </span>
+              </li>
+            )}
+            {noLevel > 0 && (
+              <li>
+                <Mark tone="ask" />
+                <span>
+                  <strong>{noLevel.toLocaleString("en")}</strong> {plural(noLevel, "skill has no level yet", "skills have no level yet")}
+                </span>
+              </li>
+            )}
+            {held > 0 && (
+              <li>
+                <Mark tone="held" />
+                <span>
+                  <strong>{held.toLocaleString("en")}</strong> {plural(held, "piece is held: it stays out of every answer", "pieces are held: they stay out of every answer")}
+                </span>
+              </li>
+            )}
+            {hidden > 0 && (
+              <li>
+                <Mark tone="held" />
+                <span>
+                  <strong>{hidden.toLocaleString("en")}</strong> {plural(hidden, "fact is not shown, because what it is known from is held.", "facts are not shown, because what they are known from is held.")}{" "}
+                  <a className="mo-link" href={recordHref({ view: "held" })}>
+                    See what is held
+                  </a>
+                </span>
+              </li>
+            )}
+            {toConfirm <= 0 && suggested <= 0 && noLevel <= 0 && held <= 0 && hidden <= 0 && <li>{asked ? "Nothing else waits for you." : "Nothing waits for you."}</li>}
+          </ul>
+          {toConfirm + suggested > 0 && (
+            <p>
+              <a className="btn mo-press" href="#/waiting">
+                See everything that waits for your yes
+              </a>
+            </p>
           )}
-          {suggested > 0 && (
-            <li>
-              <Mark tone="ask" />
-              <span>
-                <strong>{suggested.toLocaleString("en")}</strong> {plural(suggested, "suggestion waits for your yes", "suggestions wait for your yes")}
-              </span>
-            </li>
-          )}
-          {noLevel > 0 && (
-            <li>
-              <Mark tone="ask" />
-              <span>
-                <strong>{noLevel.toLocaleString("en")}</strong> {plural(noLevel, "skill has no level yet", "skills have no level yet")}
-              </span>
-            </li>
-          )}
-          {held > 0 && (
-            <li>
-              <Mark tone="held" />
-              <span>
-                <strong>{held.toLocaleString("en")}</strong> {plural(held, "piece is held: it stays out of every answer", "pieces are held: they stay out of every answer")}
-              </span>
-            </li>
-          )}
-          {hidden > 0 && (
-            <li>
-              <Mark tone="held" />
-              <span>
-                <strong>{hidden.toLocaleString("en")}</strong> {plural(hidden, "fact is not shown, because what it is known from is held.", "facts are not shown, because what they are known from is held.")}{" "}
-                <a className="mo-link" href={recordHref({ view: "held" })}>
-                  See what is held
-                </a>
-              </span>
-            </li>
-          )}
-          {toConfirm <= 0 && suggested <= 0 && noLevel <= 0 && held <= 0 && hidden <= 0 && <li>Nothing waits for you.</li>}
-        </ul>
-        {toConfirm + suggested > 0 && (
-          <p>
-            <a className="btn mo-press" href="#/waiting">
-              See everything that waits for your yes
-            </a>
-          </p>
-        )}
-        <Asks waiting={waiting} total={waits} mirror={twin.mode === "mirror"} onOpen={onOpen} onSessionEnded={onSessionEnded} onDecided={refreshTwin} />
-      </section>
+          <Asks waiting={waiting} total={waits} mirror={twin.mode === "mirror"} onOpen={onOpen} onSessionEnded={onSessionEnded} onDecided={refreshTwin} />
+        </section>
+      </div>
     </div>
   );
 }

@@ -13,6 +13,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { certificateKey, certificateNameKey } from "./certificates.ts";
+import { isAbout } from "./answers-taken.ts";
 import { type ChoiceSaid, keptSays } from "./date-choice.ts";
 import { careerNodeKey } from "./graph/index.ts";
 import { foldText } from "./graph/text-key.ts";
@@ -137,15 +138,19 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
     if (marksOn.size) noteGoing(changesOf(row.what, row.sources, p.isGone));
   }
   if (goingSays.size) for (const id of marksOn.keys()) ids.add(id);
-  const picksOn = new Map<number, Pick[]>();
-  if (hasAnswers) for (const row of db.prepare("SELECT question, about, answer, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about LIKE 'node:%' AND undo IS NOT NULL ORDER BY answered_at, rowid").all() as Array<{ question: string; about: string; answer: string; undo: string }>) {
-    const undo = parse(row.undo) as { picked?: Pick["picked"]; said?: ChoiceSaid; seqBefore?: number }, { picked, said } = undo, node = Number(row.about.slice("node:".length));
-    const pick: Pick = {
-      question: row.question, seq: (undo.seqBefore ?? -1) + 0.5, picked: picked ?? {}, said: said ?? { s: [], n: [] }, undo: undo as Record<string, unknown>,
+  const picksOn = new Map<number, Pick[]>(), made = db.prepare("SELECT id, created_at FROM career_nodes WHERE id = ?");
+  if (hasAnswers) for (const row of db.prepare("SELECT question, about, answer, answered_at, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about LIKE 'node:%' AND undo IS NOT NULL ORDER BY answered_at, rowid").all() as Array<{ question: string; about: string; answer: string; answered_at: string; undo: string }>) {
+    const undo = parse(row.undo) as { picked?: Pick["picked"]; said?: ChoiceSaid; own?: true; seqBefore?: number; taken?: number[] }, { picked, said, own: typed } = undo, node = Number(row.about.slice("node:".length));
+    // One about what had this number before tells nothing of what has it now.
+    const there = made.get(node) as { id: number; created_at: string } | undefined;
+    if (there && !isAbout({ answered_at: row.answered_at, undo }, there)) continue;
+    // A yes that was taken back between two answers leaves the later one with the lower number.
+    const earlier = picksOn.get(node) ?? [], pick: Pick = {
+      question: row.question, seq: Math.max((undo.seqBefore ?? -1) + 0.5, earlier.at(-1)?.seq ?? 0), picked: picked ?? {}, said: said ?? { s: [], n: [] }, undo: undo as Record<string, unknown>,
       touched: said?.s.some((id) => p.going.has(id) || p.kept.has(id)) ?? false,
-      stays: said?.s.some((id) => !p.going.has(id) && (!p.kept.has(id) || keptSays(row.answer, p.kept.get(id)!))) ?? false,
+      stays: typed ?? said?.s.some((id) => !p.going.has(id) && (!p.kept.has(id) || keptSays(row.answer, p.kept.get(id)!))) ?? false,
     };
-    picksOn.set(node, [...(picksOn.get(node) ?? []), pick]);
+    picksOn.set(node, [...earlier, pick]);
     if (pick.touched) ids.add(node);
   }
   const dropMark = hasMeta ? db.prepare("DELETE FROM twin_meta WHERE key = ?") : null;

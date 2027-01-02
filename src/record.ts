@@ -19,6 +19,7 @@ import { certificateTwins } from "./certificate-guard.ts";
 import { certificateNameKey, certificateKey, certificateCovers, sameCertificate, exactCertificate, type CertificateIdentity } from "./certificates.ts";
 import { unfinishedRestores } from "./backup-leftovers.ts";
 import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
+import { answersSaw, leaveAnswersIn, yearsSaidSince } from "./answers-taken.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { sweepGiven } from "./forget-given.ts";
 import { keepName, keepNamesOf } from "./kept-names.ts";
@@ -1466,13 +1467,13 @@ function indexYeses(db: DatabaseSync, ids: readonly number[]): void {
   reindexFacts(db, nodeIds, []);
 }
 
-/** Above every yes that stands, and above what a join saw: a yes that is taken back gives its number free, and a later one must not look older than the join. */
+/** Above every yes that stands, and above what a join or an answer saw: a yes that is taken back gives its number free, and a later one must not look older than those. */
 export const nextSeq = (db: DatabaseSync): number => {
   const yes = Number((db.prepare("SELECT MAX(COALESCE(MAX(json_extract(undo, '$.seq')), 0), COALESCE(MAX(json_extract(undo, '$.right.seq')), 0)) AS seq FROM suggestions").get() as { seq: number }).seq);
   const join = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get()
     ? Number((db.prepare("SELECT COALESCE(MAX(json_extract(moved, '$[0].seq')), 0) AS seq FROM joins WHERE undone_at IS NULL").get() as { seq: number }).seq)
     : 0;
-  return Math.max(yes, join) + 1;
+  return Math.max(yes, join, answersSaw(db)) + 1;
 };
 
 /** Whether a fact would end before it starts, compared at the precision both dates have. */
@@ -2445,6 +2446,8 @@ function takeBackYes(db: DatabaseSync, id: number): void {
         else delete restored[key];
       }
       undo.node.attributes = JSON.stringify(restored);
+      const years = yearsSaidSince(db, nodeId, undo.seq, { from: (undo.node.valid_from ?? null) as string | null, to: (undo.node.valid_to ?? null) as string | null });
+      Object.assign(undo.node, { valid_from: years.from, valid_to: years.to });
       const { id: restoredId, ...fields } = undo.node;
       const columns = Object.keys(fields);
       if (live && fields.name !== live.name) keepName(db, Number(restoredId ?? nodeId), new Date().toISOString());
@@ -3204,10 +3207,11 @@ export function workedOnSince(
   const carries = took.made ? (db.prepare("SELECT undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND json_type(undo, '$.carried') = 'array'").all(fact) as Array<{ undo: string }>) : [];
   const life = carries.map((row) => carriedLife((JSON.parse(row.undo) as Undo).carried, fact)).find((mark) => mark !== undefined);
   if (LIFE_KEYS.some((key) => (key === "life" ? attributes.life !== life : key in attributes))) return "edited by the owner";
-  // An answer on a card (a date, a spelling) changed the fact without a yes. "I do not know" changed nothing.
+  // An answer on a card (a date, a spelling) changed the fact without a yes. "I do not know" changed nothing, and an
+  // answer on the line before the pass took it in goes back to the line with it.
   if (
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_answers'").get() &&
-    db.prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND answer <> 'unknown' AND (about = ? OR json_extract(undo, '$.factId') = ?) LIMIT 1").get(target, fact)
+    db.prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND answer <> 'unknown' AND (undo IS NULL OR json_type(undo, '$.taken') IS NULL) AND (about = ? OR json_extract(undo, '$.factId') = ?) LIMIT 1").get(target, fact)
   ) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(fact)) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ? LIMIT 1").get(fact)) return "something was added to it since";
@@ -3332,6 +3336,7 @@ export function undoTakenInIn(
       s.dropOrigin.run(`sosia:edge/${took.edge}`);
     } else {
       s.dropNode.run(took.fact);
+      leaveAnswersIn(db, took.fact);
       s.dropOrigin.run(`sosia:fact/${took.fact}`);
     }
   }

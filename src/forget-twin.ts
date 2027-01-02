@@ -2,12 +2,13 @@
 // file: which documents and recordings a set of prints names, and everything
 // that hangs on them, then taking it out. The import uses it to leave a
 // forgotten source out, so this file imports nothing that opens the folder.
+import { isAbout, type TakenUndo } from "./answers-taken.ts";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { certificateTwins, shownCertificates } from "./certificate-guard.ts";
-import { type ChoiceSaid, keptSays } from "./date-choice.ts";
+import { type ChoiceSaid, isOwnDates, keptSays } from "./date-choice.ts";
 import { watchOwnerSaw } from "./certificate-shown.ts";
 import { withoutWords } from "./facet-words.ts";
 import { forgetPieces } from "./gone-pieces.ts";
@@ -483,6 +484,8 @@ function forgetAnswers(db: DatabaseSync, p: Plan, out: ReadonlySet<string>): voi
   /** Who still gives the dates they picked: the answer goes with the last one. */
   const stillSaid = (answer: string, said: ChoiceSaid, ends: readonly string[] = []): ChoiceSaid => ({ s: said.s.filter((id) => !going.has(id) && (!rewritten.has(id) || keptSays(answer, rewritten.get(id)!))), n: said.n.filter((id) => !goneNodes.has(id) && !(ends.length && ends.every((end) => out.has(`${id}:valid_${end}`)))) });
   const saidIn = (raw: string | null): ChoiceSaid | undefined => (raw?.includes('"said"') ? (JSON.parse(raw) as { said?: ChoiceSaid }).said : undefined);
+  /** Dates they typed themselves rest on no source. On a fact they stay as long as it does. */
+  const ownIn = (answer: string | null, raw: string | null): { ends: string[]; picked: Record<string, string>; also?: string } | null => (answer && raw && isOwnDates(answer) ? (JSON.parse(raw) as { ends: string[]; picked: Record<string, string>; also?: string }) : null);
   const endsIn = (raw: string | null): string[] => (JSON.parse(raw ?? "{}") as { ends?: string[] }).ends ?? [];
   const choiceGone = (answer: string | null, undo: string | null): boolean => {
     const said = saidIn(undo);
@@ -523,20 +526,36 @@ function forgetAnswers(db: DatabaseSync, p: Plan, out: ReadonlySet<string>): voi
   // Which end of the dates was asked about, a print of the date and who gives it: no words, and what the answer covers (join-held.ts).
   const endsOut = (about: string | null, raw: string | null): string[] => (about?.startsWith("node:") ? endsIn(raw).filter((end) => out.has(`${about.slice("node:".length)}:valid_${end}`)) : []);
   const pickOnly = (about: string | null, answer: string | null, raw: string | null): string | null => {
+    const typed = ownIn(answer, raw);
+    // The facts a pass made with it, the ends it was about, who gave the years in it, and which yeses it came after.
+    const { kind, taken, asked, covers, seen, seqBefore } = JSON.parse(raw ?? "{}") as { kind?: string; taken?: number[]; asked?: string[]; covers?: string[]; seen?: ChoiceSaid; seqBefore?: number }, with_ = { ...(taken ? { taken } : {}), ...(asked ? { asked } : {}), ...(covers ? { covers } : {}), ...(seen ? { seen } : {}), ...(seqBefore !== undefined ? { seqBefore } : {}) };
+    // A date they typed is theirs, whatever papers say or said: its print stays. `also` is looked at in question-sides.ts.
+    if (typed) return JSON.stringify({ kind: "dates", ends: typed.ends, picked: typed.picked, own: true, ...(typed.also ? { also: typed.also } : {}), ...with_ });
     const said = saidIn(raw);
-    if (!said) return null;
+    if (!said) return taken || asked || covers ? JSON.stringify({ kind, ...with_ }) : null;
     const { ends, picked } = JSON.parse(raw!) as { ends: string[]; picked: Record<string, string> };
     // An end whose date went: a date is soon guessed back from its print.
     for (const end of endsOut(about, raw)) delete picked[end];
-    return JSON.stringify({ kind: "dates", ends, picked, said: stillSaid(answer!, said, ends) });
+    return JSON.stringify({ kind: "dates", ends, picked, said: stillSaid(answer!, said, ends), ...with_ });
   };
   // A fact whose yes was taken back is gone: nobody can tell any more whose dates an answer about it keeps.
-  const factThere = db.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
-  for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
+  // So is one that got its number back since: what the answer found there was of the first.
+  const factThere = db.prepare("SELECT id, created_at FROM career_nodes WHERE id = ?");
+  const aboutGone = (row: { about: string | null; undo: string | null; answered_at: string }): boolean => {
+    if (!row.about?.startsWith("node:")) return false;
+    const fact = factThere.get(Number(row.about.slice("node:".length))) as { id: number; created_at: string } | undefined;
+    return !fact || !isAbout({ answered_at: row.answered_at, undo: row.undo ? JSON.parse(row.undo) as TakenUndo : null }, fact);
+  };
+  for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo, answered_at FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null; answered_at: string }>) {
+    // Another one can get the number of what goes.
+    const seen = row.undo?.includes('"seen"') ? (JSON.parse(row.undo) as { seen: ChoiceSaid }).seen : undefined, here = seen && { s: seen.s.filter((id) => !going.has(id)), n: seen.n.filter((id) => !goneNodes.has(id)) };
+    if (here && here.s.length + here.n.length < seen!.s.length + seen!.n.length) db.prepare("UPDATE question_answers SET undo = ? WHERE question = ?").run((row.undo = JSON.stringify({ ...(JSON.parse(row.undo!) as object), seen: here })), row.question);
+    // Dates on a fact were also asked between it and what is joined into it: while two of those stay, so does the answer.
+    const between = here !== undefined && here.s.length + here.n.length > 1;
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
-    if (gone.has(row.about ?? "") || choiceGone(row.answer, row.undo) || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
+    if (gone.has(row.about ?? "") || choiceGone(row.answer, row.undo) || pairGone(row.undo) || (ids.length && !left.length && !(row.about && (ownIn(row.answer, row.undo) || between)))) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
-    else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo) || (row.undo?.includes('"picked"') && endsOut(row.about, row.undo).length) || (row.about?.startsWith("node:") && !factThere.get(Number(row.about.slice("node:".length))))) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = ? WHERE question = ?").run(JSON.stringify(left), pickOnly(row.about, row.answer, row.undo), row.question);
+    else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo) || (row.undo?.includes('"picked"') && endsOut(row.about, row.undo).length) || aboutGone(row)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = ? WHERE question = ?").run(JSON.stringify(left), pickOnly(row.about, row.answer, row.undo), row.question);
   }
 }
 

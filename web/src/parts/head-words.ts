@@ -9,7 +9,7 @@ import { expiryWords, formatShortDate, spansSaid } from "./dates.ts";
 import { dates, explainWords, type Differ, type Explained, type Part, type Piece, type PieceKind } from "./explain-words.ts";
 import { either, missing, type Seen } from "./missing.ts";
 import { anyPlace, countedWords, countedYears, isTechnology, projectYears, usedPlaces, usesOf } from "./places.ts";
-import type { SureState } from "./states.ts";
+import { takenInWhy, type SureState } from "./states.ts";
 
 const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -560,6 +560,14 @@ export function headOf(opened: Opened, canAnswer: boolean): Head {
     const detail = conflictHeadDetail(onTop);
     parts = parts[0]?.state === "conflict" ? [parts[0], { text: detail }, ...parts.slice(2)] : [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];
   }
+  // After a yes the question under the head still asks: the head does not say above it that the sources agree.
+  if (fact.conflict && fact.state === "yes") {
+    const rest = parts.filter((part) => part.state !== "conflict" && !/\bagree\b/.test(part.text));
+    parts = [...rest.slice(0, 1), { text: "which one?", state: "conflict", heard: "which one?" }, ...rest.slice(1)];
+  }
+  // They picked one of what the sources say: how many there are, and not that they agree.
+  if (opened.head?.differed) parts = parts.map((part) => (/^\d+ sources agree$/.test(part.text) ? { ...part, text: part.text.replace(" agree", "") } : part));
+  parts = parts.map((part) => (part.text === "taken in automatically" ? { ...part, text: `${part.text}, ${takenInWhy(opened.head?.withAnswer === true)}` } : part));
   // Which version is not clear: the name stands without one, and the question under the head says both, once.
   const unsure = onTop?.kind === "version" ? opened.head?.certificate?.version : undefined;
   if (unsure) parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, ...(opened.head?.heldSources ? [{ text: missing("not_shown", "source")! }] : [])];

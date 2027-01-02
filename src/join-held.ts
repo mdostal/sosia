@@ -150,9 +150,9 @@ export function settleFills(db: DatabaseSync, going?: Going): Settled {
   };
   const picked = (cell: Cell, value: unknown): boolean => ((picks?.all(`node:${cell.id}`) ?? []) as Array<{ answer: string; undo: string }>).some(({ answer, undo }) => {
     // Only for the end the card asked about: of the other one they were told nothing.
-    const { picked: dates, said } = parse(undo) as { picked?: { from?: string; to?: string }; said?: ChoiceSaid };
-    if (!said || dates?.[cell.key === "valid_from" ? "from" : "to"] !== valuePrint(value)) return false;
-    return !forgetting || said.n.some((id) => !forgetting.nodes.has(id) && stillGives({ ...cell, id }, value)) || said.s.some((id) => forgetting.gives(id, answer));
+    const { picked: dates, said, own } = parse(undo) as { picked?: { from?: string; to?: string }; said?: ChoiceSaid; own?: true };
+    if ((!said && !own) || dates?.[cell.key === "valid_from" ? "from" : "to"] !== valuePrint(value)) return false;
+    return !forgetting || !said || said.n.some((id) => !forgetting.nodes.has(id) && stillGives({ ...cell, id }, value)) || said.s.some((id) => forgetting.gives(id, answer));
   });
   const saidOf = (cell: Cell, value: unknown): boolean => {
     if (cell.version) return false;

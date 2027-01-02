@@ -8,13 +8,16 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { certificateNameKey } from "./certificates.ts";
+import type { End } from "./answers-taken.ts";
+import { dateChoice, isDateChoice, ownDatesIn, type PaperDates, sourcesChosen, yearsAsked } from "./date-choice.ts";
 import { paperIn } from "./gone-pieces.ts";
 import { datesOf } from "./graph/dates.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
+import { valuePrint } from "./join-fill.ts";
 import { changesIn, employersIn, factsOfSuggestions, hasTable, suggestions } from "./kept-prints.ts";
 import { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versionPrint } from "./question-prints.ts";
 import type { Change } from "./record.ts";
-import { splitGluedRole } from "./suggestion-identity.ts";
+import { normalizedDates, splitGluedRole } from "./suggestion-identity.ts";
 
 const key = (kind: string, name: string): string => (kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind as CareerNodeKind, name));
 /** One name in a question. Years are `from:1992` and `to:1994`. */
@@ -44,6 +47,18 @@ function indexOf(db: DatabaseSync): Index {
   }
   return { by, on };
 }
+/** Every pair of dates that stands here for these: on file, in what the suggestions say, and in what a yes on them puts back. */
+function datesHere(db: DatabaseSync, onFile: OnFile, facts: readonly number[], ids: ReadonlySet<number>): PaperDates[] {
+  const text = (one: unknown): string | null => (typeof one === "string" && one ? one : null), pair = (from: unknown, to: unknown): PaperDates => ({ from: text(from), to: text(to) });
+  const filed = facts.flatMap((fact): PaperDates[] => { const row = onFile.get(fact) as FiledRow | undefined; return row ? [datesOf({ ...row, attributes: JSON.parse(row.attributes) as Record<string, unknown> })].map(({ from, to }) => pair(from, to)) : []; });
+  const said = [...suggestions(db)].filter((row) => ids.has(Number(row.id))).flatMap((row) => {
+    const node = row.undo?.includes('"node"') ? (JSON.parse(row.undo) as { node?: Omit<FiledRow, "validFrom" | "validTo"> & { valid_from: string | null; valid_to: string | null } | null }).node : null;
+    const before = node ? datesOf({ kind: node.kind, validFrom: node.valid_from, validTo: node.valid_to, attributes: JSON.parse(node.attributes) as Record<string, unknown> }) : null;
+    return [...changesIn(row).map((change) => normalizedDates(change)).map((change) => pair((change as { from?: unknown }).from, (change as { to?: unknown }).to)), ...(before ? [pair(before.from, before.to)] : [])];
+  });
+  return [...filed, ...said];
+}
+
 /** The fact a question is about, and what is joined into it. */
 function factsIn(db: DatabaseSync): (about: string | null) => number[] {
   const drops = hasTable(db, "joins") ? db.prepare("SELECT drop_id AS id FROM joins WHERE keep_id = ? AND undone_at IS NULL") : null;
@@ -54,18 +69,28 @@ function factsIn(db: DatabaseSync): (about: string | null) => number[] {
   };
 }
 type OnFile = ReturnType<DatabaseSync["prepare"]>;
+interface FiledRow { kind: CareerNodeKind; name: string; validFrom: string | null; validTo: string | null; attributes: string }
 const ON_FILE = "SELECT kind, name, valid_from AS validFrom, valid_to AS validTo, attributes FROM career_nodes WHERE id = ?";
 function valuesOnFile(onFile: OnFile, fact: number): string[] {
-  const row = onFile.get(fact) as { kind: CareerNodeKind; name: string; validFrom: string | null; validTo: string | null; attributes: string } | undefined;
+  const row = onFile.get(fact) as FiledRow | undefined;
   if (!row) return [];
   const attributes = JSON.parse(row.attributes) as Record<string, unknown>, { from, to } = datesOf({ ...row, attributes });
   return [...nameValues(row.kind, row.name), ...yearValues(from, to), ...[attributes.issuer].flatMap((one) => (typeof one === "string" ? [`issuer:${certificateNameKey(one)}`] : []))];
 }
 const saidAbout = (index: Index, facts: readonly number[], ids: readonly number[]): Said[] => [...new Set([...ids, ...facts.flatMap((fact) => index.on.get(fact) ?? [])])].flatMap((id) => index.by.get(id) ?? []);
 
+/** The years the owner typed on a card about these (rt-83): their own word, which no forget of a paper takes. `pres`: it goes on. */
+function yearsTyped(db: DatabaseSync, facts: readonly number[], ids: readonly number[]): string[] {
+  const rows = db.prepare("SELECT about, suggestion_ids, answer, undo FROM question_answers WHERE state = 'answered' AND answer GLOB 'own:*'").all() as unknown as Array<Omit<Answer, "question" | "kind"> & { answer: string }>;
+  return rows.filter((row) => (JSON.parse(row.suggestion_ids) as number[]).some((id) => ids.includes(id)) || facts.some((fact) => row.about === `node:${fact}` || parsed(row.undo).taken?.includes(fact))).flatMap(({ answer }) => {
+    const dates = ownDatesIn(answer)!;
+    return [...yearValues(dates.from, dates.to), ...(answer.endsWith("|present") ? ["to:pres"] : [])];
+  });
+}
+
 /** Who gave a side: papers by number, and 0 for what no forget of a paper takes, as the owner's own words. */
 export type Sides = Array<Array<string | 0>>;
-/** Undefined when a source has no number, or a side is in no suggestion, as a date that a join filled in: then the print itself is looked at later. */
+/** Undefined when a source has no number, or a side is in no suggestion, as a date that a join filled in or a year the owner typed: then the print itself is looked at later. */
 export function sidesOf(db: DatabaseSync, values: readonly string[], about: string | null, ids: readonly number[]): Sides | undefined {
   const said = saidAbout(indexOf(db), factsIn(db)(about), ids);
   const sides: Sides = [];
@@ -112,7 +137,9 @@ function madeOf(print: string, kind: string, about: string | null, values: Reado
 }
 
 interface Answer { question: string; kind: string; about: string | null; suggestion_ids: string; undo: string | null }
-const parsed = (undo: string | null): { sides?: Sides; pair?: unknown; was?: string; afterPrint?: string; shownPrint?: string } => JSON.parse(undo ?? "{}") as object;
+const parsed = (undo: string | null): { sides?: Sides; pair?: unknown; was?: string; afterPrint?: string; shownPrint?: string; also?: string; taken?: number[]; picked?: { from?: string; to?: string } } => JSON.parse(undo ?? "{}") as object;
+/** The fact a question was asked about. A pass puts an answer on the fact it makes of a line (answers-taken.ts): that one was asked about by its names. */
+const askedAbout = ({ about }: Pick<Answer, "about">, undo: { taken?: number[] }): string | null => (undo.taken?.some((fact) => about === `node:${fact}`) ? null : about);
 /** What an answer is taken back by, when it starts with this: a number of its own and no print. */
 export const ANSWER = "answer.";
 
@@ -120,7 +147,7 @@ export const ANSWER = "answer.";
 export function watchSides(db: DatabaseSync, isGone: (source: string) => boolean, gone: readonly Change[]): () => void {
   if (!hasTable(db, "question_answers")) return () => undefined;
   const factsAbout = factsIn(db), onFile = db.prepare(ON_FILE);
-  const all = (db.prepare("SELECT question, kind, about, suggestion_ids, undo FROM question_answers").all() as unknown as Answer[]).filter((row) => !parsed(row.undo).pair).map((row) => ({ ...row, had: parsed(row.undo).sides ? [] : factsAbout(row.about).flatMap((fact) => valuesOnFile(onFile, fact)) }));
+  const all = (db.prepare("SELECT question, kind, about, answer, suggestion_ids, undo FROM question_answers").all() as unknown as Array<Answer & { answer: string | null }>).filter((row) => !parsed(row.undo).pair).map((row) => ({ ...row, had: parsed(row.undo).sides ? [] : factsAbout(row.about).flatMap((fact) => valuesOnFile(onFile, fact)) }));
   const said = new Map<string, Set<string>>();
   for (const change of gone) said.set(change.kind, new Set([...(said.get(change.kind) ?? []), ...valuesIn(change)]));
   const kindOf = db.prepare("SELECT kind FROM career_nodes WHERE id = ?"), before = all.some((row) => !parsed(row.undo).sides) ? indexOf(db) : null;
@@ -131,16 +158,17 @@ export function watchSides(db: DatabaseSync, isGone: (source: string) => boolean
     return gone.some((change) => (row.kind === "employer_spelling" ? employersIn(change).flatMap((name) => nameValues("employer", name)) : nameValues(change.kind, change.name)).some((value) => names.has(value)));
   };
   const rows = all.map((row) => { const own = parsed(row.undo).sides ? [] : kindsOf(row); return { ...row, near: own.length > 0 && near(row), said: new Set([...row.had, ...(own.length ? own : [...said.keys()]).flatMap((kind) => [...(said.get(kind) ?? [])])]) }; });
+  const dated = gone.some((change) => { const { from, to } = change as { from?: string; to?: string }; return Boolean(from || to); });
   return () => {
     const read = db.prepare("SELECT about, suggestion_ids, undo FROM question_answers WHERE question = ?");
     let after: Index | undefined;
     for (const row of rows) {
       const now = read.get(row.question) as Pick<Answer, "about" | "suggestion_ids" | "undo"> | undefined;
       if (!now) continue;
-      const had = parsed(row.undo), ids = JSON.parse(now.suggestion_ids) as number[], holds = canHold(row.kind, row.about);
+      const had = parsed(row.undo), ids = JSON.parse(now.suggestion_ids) as number[], about = askedAbout(row, had), holds = canHold(row.kind, about);
       let values: Set<string> | undefined;
-      const here = (): Set<string> => { if (values) return values; after ??= indexOf(db); const facts = factsAbout(now.about); return values = new Set([...facts.flatMap((fact) => valuesOnFile(onFile, fact)), ...saidAbout(after, facts, ids).flatMap((one) => one.values)].filter((value) => holds.test(value))); };
-      const madeHere = (): boolean => madeOf(row.question, row.kind, row.about, here(), ids) !== null;
+      const here = (): Set<string> => { if (values) return values; after ??= indexOf(db); const facts = factsAbout(now.about); return values = new Set([...facts.flatMap((fact) => valuesOnFile(onFile, fact)), ...saidAbout(after, facts, ids).flatMap((one) => one.values), ...(row.kind === "dates" ? yearsTyped(db, facts, [...ids, ...facts.flatMap((fact) => after!.on.get(fact) ?? [])]) : [])].filter((value) => holds.test(value))); };
+      const madeHere = (): boolean => madeOf(row.question, row.kind, about, here(), ids) !== null;
       let ends: boolean, sides = had.sides;
       if (sides) {
         // One that is empty went before, and its print with it.
@@ -151,7 +179,7 @@ export function watchSides(db: DatabaseSync, isGone: (source: string) => boolean
         sides = went && !ends ? undefined : left;
       } else {
         const lost = [...row.said].filter((value) => holds.test(value) && !here().has(value));
-        const made = lost.length && !madeHere() ? madeOf(row.question, row.kind, row.about, new Set([...here(), ...lost]), ids) : [];
+        const made = lost.length && !madeHere() ? madeOf(row.question, row.kind, about, new Set([...here(), ...lost]), ids) : [];
         // Of what it is made cannot be told: then a paper that spoke of the same may be in it.
         ends = made === null ? row.near : made.some((value) => lost.includes(value));
       }
@@ -160,6 +188,25 @@ export function watchSides(db: DatabaseSync, isGone: (source: string) => boolean
       else delete undo.sides;
       // A window that is still open asks by this, and is told that part of the answer is gone.
       if (!now.undo?.includes('"afterPrint"') && was) undo.was = was;
+      if (dated && row.kind === "dates" && row.answer && isDateChoice(row.answer)) {
+        // A year they picked is known by prints of it, in the answer as well. With the last one that gives it the answer goes:
+        // nothing gives it, so it is none (card-questions.ts). `said` cannot tell, since the fact can have another date by now.
+        after ??= indexOf(db);
+        const facts = factsAbout(now.about), dates = datesHere(db, onFile, facts, new Set([...ids, ...facts.flatMap((fact) => after!.on.get(fact) ?? [])]));
+        const ends = undo as { asked?: End[]; ends?: End[]; covers?: End[] }, chosen = sourcesChosen(row.answer, dates).length > 0;
+        const yearOf = (end: End): string | undefined => dates.flatMap((one) => one[end] ?? []).find((date) => [4, 7, 10].some((length) => valuePrint(date.slice(0, length)) === undo.picked?.[end]))?.slice(0, 4);
+        const years = { from: yearOf("from"), to: yearOf("to") }, prints = Object.keys(undo.picked ?? {}) as End[], left = prints.filter((end) => years[end]);
+        for (const end of prints) if (!years[end]) delete undo.picked![end];
+        if (!chosen && !left.length) { db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question); continue; }
+        // The choice is a print of both years together. With one of them gone it is the other alone that they picked.
+        if (!chosen && left.length === 1) {
+          for (const key of ["asked", "ends", "covers"] as const) if (ends[key]) ends[key] = ends[key].filter((end) => end === left[0]);
+          const only = { from: left[0] === "from", to: left[0] === "to" };
+          db.prepare("UPDATE question_answers SET answer = ? WHERE question = ?").run(dateChoice(only, yearsAsked({ from: years.from ?? null, to: years.to ?? null }, only)!), row.question);
+        }
+      }
+      // The question as it reads with the year they typed on the fact: a second print, and nobody kept who gave its sides.
+      if (undo.also && madeOf(undo.also, row.kind, row.about, here(), ids) === null) delete undo.also;
       if (ends) { delete undo.shownPrint; if (!undo.afterPrint?.startsWith(ANSWER)) delete undo.afterPrint; }
       const next = Object.keys(undo).length ? JSON.stringify(undo) : null;
       if (ends) db.prepare("UPDATE question_answers SET question = ?, undo = ? WHERE question = ?").run(randomBytes(16).toString("hex"), next, row.question);

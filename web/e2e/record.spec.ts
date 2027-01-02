@@ -875,14 +875,16 @@ test("rt-104: every state of a certificate, in the list and on its page", async 
   await expect(page.getByText("For the certificate “Ferry radio”: choose its file here.")).toBeVisible();
 });
 
-test("rt-104: which version is asked on its card, and after the answer the name carries it", async ({ page, serve }) => {
+test("rt-104: which version is asked on its page and its card, and after the answer the name carries it", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openWindow(page, await serve("record-certificates"));
   await toCertificates(page);
   await certificates(page).getByRole("button", { name: "Harbour safety 4" }).click();
   const opened = page.locator("article.opened.pg");
   await expect(opened.getByRole("heading", { name: "Version 4 or 5: which one?" })).toBeVisible();
-  await opened.getByRole("link", { name: "Answer on the card" }).click();
+  await expect(opened.getByRole("button", { name: "Choose Harbour safety 5" })).toBeVisible();
+  await opened.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("link", { name: "Version 4 or 5: which one?" }).first().click();
   await expect(page).toHaveURL(/#\/waiting\?card=s\d+$/);
   await page.getByRole("button", { name: /Harbour safety 5/ }).or(page.getByRole("radio", { name: /Harbour safety 5/ })).first().click();
   await expect(page.getByText(/which version/i)).toHaveCount(0);
@@ -965,7 +967,7 @@ for (const width of [1440, 1100, 390, 320] as const) {
             const box = el.getBoundingClientRect();
             if (!box.width || el.closest(".visually-hidden")) continue;
             if (box.right > window.innerWidth + 1 || box.left < -1) out.push(`cut off: ${el.className} ${el.textContent?.slice(0, 30)}`);
-            if (el.matches(".rec-group-btn, .rec-which, .pg-paper .lk, .pg-answer") && Math.min(box.height, box.width) < least - 0.5) out.push(`small: ${el.className} ${Math.round(box.width)}x${Math.round(box.height)}`);
+            if (el.matches(".rec-group-btn, .rec-which, .pg-paper .lk") && Math.min(box.height, box.width) < least - 0.5) out.push(`small: ${el.className} ${Math.round(box.width)}x${Math.round(box.height)}`);
           }
           return out;
         }, width < 1100 ? 44 : 24);

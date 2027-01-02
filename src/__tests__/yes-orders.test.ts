@@ -1,6 +1,7 @@
 // Every order, up to four long, of what can happen to one thing the owner says yes to: yes to one paper and to another,
 // yes typed by themselves, each taken back, an automatic pass and its undo, judging it right or wrong and that taken back,
-// a hold, a let go, a join and its undo, an answer on its job card, a forget, and yes again. After each step: it is true only
+// a hold, a let go, a join and its undo, an answer on its job card, a year they type or pick there and that taken back, a
+// forget, and yes again. After each step: it is true only
 // while a yes stands, what the owner made private is private whenever it is on file and in every way somebody else can look,
 // an answered question is asked again only when one of its own sides was forgotten, a forgotten paper is in no file, no more than a print of what it
 // said (made beforehand from all the made-up values), and what they typed is there.
@@ -28,11 +29,12 @@ import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, addOwnFact, DecisionError, suggest, takeBack, type Change } from "../record.ts";
 import { chooseSide } from "../sides.ts";
 import { stopAt } from "./stop-at.ts";
+import { datesPrint } from "../question-prints.ts";
 import { printsOfName, printsOfValues } from "./value-prints.ts";
 
 type Kind = "job" | "skill" | "certificate" | "tie" | "project";
 type Fact = Extract<Change, { do: "fact" }>;
-type Step = "sheet2" | "yes1" | "yes2" | "typed" | "auto" | "undo" | "right" | "wrong" | "unrate" | "hold1" | "free1" | "join" | "part" | "ask" | "forget1" | "forget2" | `back ${number}`;
+type Step = "sheet2" | "yes1" | "yes2" | "typed" | "auto" | "undo" | "right" | "wrong" | "unrate" | "hold1" | "free1" | "join" | "part" | "ask" | "year" | "pick" | "unask" | "forget1" | "forget2" | `back ${number}`;
 /** A yes that was said: the papers it rests on, or the owner's own typing. */
 interface Yes { n: number; id: number; papers: number[]; typed: boolean }
 interface Paper { n: number; doc: number; words: string; state: "free" | "held" | "forgotten" }
@@ -49,6 +51,8 @@ interface Course {
   was?: string;
   /** The questions they answered: its print, and for each choice the papers that gave it, or 0. */
   asked: Array<{ print: string; sides: number[][] }>;
+  /** The same, for taking the last one back. `year`: they typed it; `on`: the thing on file it was about; `gone`: that left the file since, and a thing that gets its number later is another one. */
+  said: Array<{ n: number; back: string; question: string; year: boolean; on: string | null; gone?: true }>;
   /** By paper: on what its pieces were made private. */
   pieces: Record<number, string[]>;
   /** They typed it, and that yes, or the thing, stood while a paper was forgotten, or came after: then its name is their word, and no longer only the paper's. */
@@ -76,6 +80,11 @@ const PRINTS: Record<number, string[]> = Object.fromEntries(Object.entries(ONLY)
   kinds: ["project"], names: ["Long Shelf", "Longer Shelf"], summaries: summary ? [summary] : [], dates: [from, to].flatMap((date) => date ?? []),
   others: Object.entries(ONLY).flatMap(([other, one]) => (other === n ? [] : [one.from, one.to].flatMap((date) => date ?? []))).concat("2021-06"), facts: [1, 2, 3, 4, 5, 6],
 })]));
+/** What the owner types on a card. No paper says it. */
+const YEAR = { from: "1995", to: "1996" };
+const subsets = (values: readonly string[]): string[][] => Array.from({ length: 2 ** values.length }, (_, bits) => values.filter((__, i) => bits & (1 << i)));
+/** Every print of a question about the dates of a thing on file, also with years they typed, and the papers that alone give a year in it. */
+const QUESTIONS = new Map(subsets(["2018", "2019", "2021", YEAR.from]).flatMap((from) => subsets(["2020", YEAR.to, "pres"]).flatMap((to) => [1, 2, 3, 4, 5, 6].map((id) => [datesPrint(`node:${id}`, from, to), [...(from.includes("2018") ? [1] : []), ...(from.includes("2019") ? [2] : []), ...(to.includes("2020") ? [3] : [])]] as const))));
 /** Only what the owner typed has this number. */
 const TYPED = "TY-771";
 
@@ -219,12 +228,26 @@ async function act(home: string, kind: Kind, step: Step, at: Course): Promise<tr
     at.join = null;
     return true;
   }
-  if (step === "ask") {
+  if (step === "ask" || step === "year" || step === "pick") {
     const [q] = openQuestions(home);
-    if (!q) return null;
+    if (!q || (step !== "ask" && q.kind !== "dates")) return null;
     const sides = q.choices.map((choice) => [...new Set(choice.sources.map((one) => at.papers.find((sheet) => sheet.state !== "forgotten" && one.link.startsWith(`sosia:document/${sheet.doc}`))?.n ?? 0))]).filter((side) => side.length);
-    answerQuestion(home, { print: q.print, question: q.question, choice: "unknown" }, { now });
+    const say = step === "ask" ? { choice: "unknown" } : step === "pick" ? { choice: q.choices[0]!.choice } : { dates: { ...(q.ends === "end" ? {} : { from: YEAR.from }), ...(q.ends === "start" ? {} : { to: YEAR.to }) } };
+    const { print: back } = answerQuestion(home, { print: q.print, question: q.question, ...say }, { now });
+    at.said.push({ n: at.n, back, question: q.question, year: step === "year", on: read(home, (db) => onFile(db, kind))?.link ?? null });
     at.asked.push({ print: q.question, sides });
+    return true;
+  }
+  if (step === "unask") {
+    const last = at.said.at(-1);
+    if (!last) return null;
+    try { takeBackAnswer(home, last.back, last.question, { now }); } catch (error) {
+      if (error instanceof CardQuestionError) expect(last.n, `right after it: ${error.message}`).not.toBe(at.n - 1);
+      throw error;
+    }
+    at.said.pop();
+    at.asked = at.asked.filter((one) => one.print !== last.question);
+    if (last.n === at.n - 1) expect(openQuestions(home).map((one) => one.question), "it is asked again").toContain(last.question);
     return true;
   }
   const sheet = at.papers.find((one) => one.n === (step === "forget1" ? 1 : 2));
@@ -249,6 +272,17 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
     for (const trace of [...at.papers.flatMap((one) => (one.state === "forgotten" ? [...PRINTS[one.n]!, ...[ONLY[one.n]!.summary, ONLY[one.n]!.from, ONLY[one.n]!.to].flatMap((value) => value ?? [])] : [])), ...(at.papers.length ? named : [])]) {
       if (!gives.has(trace)) for (const [name, bytes] of files) expect(bytes.includes(trace), `${where}: ${name} has ${trace}, made of what is forgotten`).toBe(false);
     }
+  }
+  if (kind === "project" && at.papers.some((one) => one.state === "forgotten")) for (const [name, bytes] of files) for (const [run] of bytes.toString("latin1").matchAll(/[0-9a-f]{32,}/g)) for (let i = 0; i + 32 <= run.length; i += 1) {
+    const papers = QUESTIONS.get(run.slice(i, i + 32));
+    if (papers?.some((n) => gone(at, n))) expect.fail(`${where}: ${name} has the print of a question with a year that is forgotten`);
+  }
+  for (const one of at.said) if (one.on && read(home, (db) => onFile(db, kind))?.link !== one.on) one.gone = true;
+  const typed = at.said.at(-1);
+  if (typed?.year && typed.on && !typed.gone) {
+    const now = read(home, (db) => ({ on: onFile(db, kind)?.link, row: onFile(db, kind) ? rows(db, "SELECT valid_from, valid_to FROM career_nodes WHERE id = ?", Number(typed.on!.slice("sosia:fact/".length)))[0] : undefined, kept: rows(db, "SELECT answer FROM question_answers WHERE answer LIKE 'own:%'").length }));
+    // As long as the thing they said it of is there, so is their word. A later yes of theirs says what it is from then on.
+    expect([now.kept > 0, at.yeses.some((yes) => yes.n > typed.n) || now.row?.valid_from === YEAR.from || now.row?.valid_to === YEAR.to], `${where}: the year they typed`).toEqual([true, true]);
   }
   const open = at.asked.length ? openQuestions(home) : [];
   for (const one of at.asked) {
@@ -311,13 +345,14 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
   } finally { choices.close(); }
 }
 
-const STEPS: readonly Step[] = ["sheet2", "yes1", "yes2", "typed", "auto", "undo", "right", "wrong", "unrate", "hold1", "free1", "join", "part", "ask", "forget1", "forget2"];
+const STEPS: readonly Step[] = ["sheet2", "yes1", "yes2", "typed", "auto", "undo", "right", "wrong", "unrate", "hold1", "free1", "join", "part", "ask", "year", "pick", "unask", "forget1", "forget2"];
+const ON_CARD: readonly Step[] = ["ask", "year", "pick", "unask"];
 const copy = (from: string, to: string): void => {
   fs.rmSync(to, { recursive: true, force: true });
   fs.cpSync(from, to, { recursive: true });
 };
-const fresh = (): Course => ({ n: 0, papers: [], yeses: [], pass: null, rated: null, join: null, asked: [], pieces: {} });
-const refused = (error: unknown): boolean => error instanceof DecisionError || error instanceof JoinError || error instanceof ForgottenError;
+const fresh = (): Course => ({ n: 0, papers: [], yeses: [], pass: null, rated: null, join: null, asked: [], said: [], pieces: {} });
+const refused = (error: unknown): boolean => error instanceof DecisionError || error instanceof JoinError || error instanceof ForgottenError || error instanceof CardQuestionError;
 
 /** Does a step on a copy: what holds after it, or null when it means nothing or is refused. A refusal changes nothing. */
 async function go(from: string, to: string, kind: Kind, step: Step, course: Course, where: string): Promise<Course | null> {
@@ -343,7 +378,7 @@ describe("a yes, in every order up to four", () => {
     prepare(at(0), kind);
     let walked = 0;
     const walk = async (course: Course, trace: readonly string[]): Promise<void> => {
-      for (const step of [...STEPS.filter((one) => one !== "ask" || kind === "project"), ...course.yeses.map((yes): Step => `back ${yes.n}`)]) {
+      for (const step of [...STEPS.filter((one) => !ON_CARD.includes(one) || kind === "project"), ...course.yeses.map((yes): Step => `back ${yes.n}`)]) {
         const next = await go(at(trace.length), at(trace.length + 1), kind, step, course, [...trace, step].join(" > "));
         if (!next) continue;
         walked += 1;
@@ -352,6 +387,28 @@ describe("a yes, in every order up to four", () => {
     };
     await walk(fresh(), []);
     expect(walked).toBeGreaterThan(200);
+  }, 300_000);
+
+  // Longer ones by chance, always the same: where years typed on a card, passes, joins and forgets come after each other.
+  it.each([1, 2, 3, 4])("longer, by chance (%i)", async (seed) => {
+    const at = (depth: number): string => path.join(root, `chance-${seed}-${depth}`);
+    prepare(at(0), "project");
+    let state = (seed * 1_618_033_989) % 2147483648, answered = 0, forgotten = 0;
+    const chance = (): number => { state = (state * 1103515245 + 12345) % 2147483648; return state / 2147483648; };
+    for (let round = 0; round < 120; round += 1) {
+      let course = fresh();
+      const trace: string[] = [];
+      for (let tries = 0; tries < 30 && trace.length < 10; tries += 1) {
+        const steps: Step[] = [...STEPS, "year", "year", "auto", ...course.yeses.map((yes): Step => `back ${yes.n}`)], step = steps[Math.floor(chance() * steps.length)]!;
+        const from = trace.length % 2 ? 1 : trace.length ? 2 : 0, next = await go(at(from), at(from === 1 ? 2 : 1), "project", step, course, `seed ${seed}: ${[...trace, step].join(" > ")}`);
+        if (!next) continue;
+        course = next;
+        trace.push(step);
+      }
+      if (course.said.some((one) => one.year)) answered += 1;
+      if (course.papers.some((one) => one.state === "forgotten")) forgotten += 1;
+    }
+    expect([answered > 2, forgotten > 10]).toEqual([true, true]);
   }, 300_000);
 });
 

@@ -50,6 +50,8 @@ export interface AutoNoticeInfo {
   pass: number;
   /** Number of lines taken in during that pass. */
   taken: number;
+  /** How many of them went in with an answer of the owner's. */
+  answered: number;
 }
 
 /** Which lines of the log: one, those at an employer on file (optionally within one pass), those of one pass, or all. */

@@ -38,6 +38,7 @@ import {
   pairHasTitleRelation,
   type QuestionKind,
   type TitleClaimTuple,
+  readQuestionAnswers,
 } from "./card-questions.ts";
 import {
   type AutoCandidate,
@@ -47,7 +48,11 @@ import {
   type LineWords,
   readOf,
   waitingForAuto,
+  type LineAnswers,
 } from "./career-cards.ts";
+import { carryAnswersIn, type TakenAnswers } from "./answers-taken.ts";
+import { withAnswer } from "./came-with.ts";
+import { answersOn } from "./said-before.ts";
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { keepNamesOf } from "./kept-names.ts";
@@ -187,7 +192,8 @@ export function autoNotice(db: DatabaseSync, opts: { open?: boolean } = {}): Aut
   const passId = Number(first.id);
   const answered = Number(getMeta(db, "auto_notice_answered") ?? "0");
   if (Number.isFinite(answered) && answered >= passId) return null;
-  return { pass: passId, taken: Number(first.taken) };
+  const facts = (db.prepare("SELECT target FROM auto_accepts WHERE pass_id = ? AND state = 'active' AND target LIKE 'node:%'").all(passId) as Array<{ target: string }>).map((row) => Number(row.target.slice("node:".length)));
+  return { pass: passId, taken: Number(first.taken), answered: withAnswer(db, facts).size };
 }
 
 /** Records that the owner answered the Home notice for `pass`, so it does not come back for that pass. */
@@ -218,6 +224,7 @@ const WHY = {
   gone: "what it was read from is gone",
   answered: "it has an answer already",
   changed: "it changed in the meantime",
+  asked_again: "your answer does not cover all of it",
 } as const;
 export type Why = keyof typeof WHY;
 type FactChange = Extract<Change, { do: "fact" }>;
@@ -240,6 +247,8 @@ export type ClassifiedTake =
       change: FactChange;
       sources: number;
       openDates: Array<"from" | "to">;
+      /** The owner's answers that go with it. */
+      took?: TakenAnswers;
     }
   | {
       kind: "tie";
@@ -333,6 +342,7 @@ function passageSpans(doc: CachedDoc, passage: string): Array<{ from: number; to
 
 /** What the rules ask of the twin, read once for one look or across untouched transactions. */
 function rulesNow(db: DatabaseSync) {
+  const answers = readQuestionAnswers(db);
   const facts = factIdentities(db), refusals = refusalIndex(db, facts);
   const keyOf = (kind: string, name: string): string =>
     `${kind}|${kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind as Change["kind"], name)}`;
@@ -889,6 +899,8 @@ function rulesNow(db: DatabaseSync) {
     readDoc,
     otherEmployers,
     edgeEvidence,
+    /** Whether the owner's answers on a line are still those it was read with. */
+    sameAnswers: (words: LineAnswers | undefined): boolean => !words || answersOn(answers, words.ids).print === words.print,
     madeEmployerIds,
     seq: nextSeq(db),
   };
@@ -1064,6 +1076,8 @@ function classifyFactCandidate(
   // As it was, what speaks against the line since speaks against it there as well.
   if (!asWas && (line.against || hasBlockingQuestion(line.openQuestions))) return "against";
   if (!asWas && line.unplaced) return "unplaced";
+  // Something new was said since they answered, or what they picked is not here: the line waits for them.
+  if (!asWas && line.word?.cannot) return "asked_again";
   if (!again && line.items.some((item) => rules.isUndone(item.change))) return "undone";
   if (line.items.some((item) => item.said.some((one) => rules.refused(item.change, one.source)))) return "refused";
   // A job at an employer the owner said no to would put that employer on file again. A tie there is held by the same no.
@@ -1105,8 +1119,11 @@ function classifyFactCandidate(
   if (sources < 2 && !wideAllowed && !asWas) return "one_source";
 
   const need = level === "wide" || (asWas && sources < 2) ? 1 : 2;
-  const ends = { from: agreedEnd(said, "from", need), to: agreedEnd(said, "to", need) };
-  if (ends.from.at && ends.to.at && firstDay(ends.from.at) > lastDay(ends.to.at)) ends.from = ends.to = { at: null, open: true };
+  const bare = { from: agreedEnd(said, "from", need), to: agreedEnd(said, "to", need) };
+  if (bare.from.at && bare.to.at && firstDay(bare.from.at) > lastDay(bare.to.at)) bare.from = bare.to = { at: null, open: true };
+  // What the owner said of an end is what it is. Where the other end cannot be with it, that one stays open.
+  const ends = { ...bare, ...line.word?.ends };
+  if (ends.from.at && ends.to.at && firstDay(ends.from.at) > lastDay(ends.to.at)) for (const end of ["from", "to"] as const) if (!line.word?.ends[end]) ends[end] = { at: null, open: true };
 
   // Never a summary (D54): no two sources say the same one.
   const keepEmployer =
@@ -1145,7 +1162,15 @@ function classifyFactCandidate(
     if (matchingOnFile.length > 0) return "held";
   }
 
-  return { kind: "fact", change, sources, openDates: (["from", "to"] as const).filter((end) => ends[end].open) };
+  const openIn = (some: typeof bare) => (["from", "to"] as const).filter((end) => some[end].open);
+  const answers = line.words?.questions ?? [], own = line.word?.ends ?? {};
+  return {
+    kind: "fact",
+    change,
+    sources,
+    openDates: openIn(ends),
+    ...(answers.length ? { took: { questions: answers, ends: { ...(own.from ? { from: own.from.at } : {}), ...(own.to ? { to: own.to.at } : {}) }, bare: { from: bare.from.at, to: bare.to.at }, open: openIn(bare) } } : {}),
+  };
 }
 
 function classifyTieCandidate(
@@ -2014,6 +2039,7 @@ function takeOne(
       rows.push(row);
     }
     if (!rows.length) return "held";
+    if (!rules.sameAnswers(line.words)) return "changed";
     let liveSupport: StaySupport | undefined;
     if (staySupport?.extraSources.length) {
       const kept = staySupport.extraSources.filter((extra) => {
@@ -2072,6 +2098,7 @@ function takeOne(
     rows.push(row);
   }
   if (!rows.length) return "held";
+  if (!rules.sameAnswers(line.words)) return "changed";
   const own = line.items.map((item) => item.change.name);
   if (again?.asWas) {
     // Papers that came since can have put the line beside another title of the same stay, and that one is not it.
@@ -2095,6 +2122,7 @@ function takeOne(
   const asIt = again?.asWas && { number: factOf({ target: again.was }), alone: again.asWas.alone.includes(again.accept) };
   const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change, ...asIt }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource, madeEmployerIds: rules.madeEmployerIds, ...(opts.heldNow ? { heldNow: opts.heldNow } : {}) });
   rules.noteMade(took, said.change);
+  if (took.made && said.took) carryAnswersIn(db, took.fact, line.kind, said.took, opts.now);
   const values = [`node:${took.fact}`, took.made ? 1 : 0, took.added, JSON.stringify(said.openDates), said.sources, opts.now] as const;
   if (again) {
     backIn(db, again, values);
@@ -2586,6 +2614,24 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
   c.took.push(took);
   c.undone.push(...lines.map((line) => line.id));
   c.waits.push(...restored.map((one) => Number(one.id)));
+}
+
+/**
+ * These suggestions wait again, with all that a pass made of them, inside a write that is running: the owner took back
+ * the answer they went in with. It is no undo of the pass, so the next one may take them. Gives why something of it has to
+ * stay, when the owner has worked on it since; then the caller changes nothing.
+ */
+export function giveBackIn(db: DatabaseSync, suggestions: readonly number[], now: string): string | null {
+  const lines = db
+    .prepare(
+      `SELECT a.id FROM auto_accepts a WHERE a.state = 'active' AND a.id IN (SELECT accept_id FROM auto_accept_suggestions WHERE suggestion_id IN (SELECT value FROM json_each(?)))
+       ORDER BY CASE WHEN a.target LIKE 'edge:%' THEN 0 WHEN a.line_kind = 'employer' THEN 2 ELSE 1 END, a.id DESC`,
+    )
+    .all(JSON.stringify(suggestions)) as Array<{ id: number }>;
+  const step = undoStep(db, { hasUndone: false, sugsByAccept: new Map(), suggestionRows: new Map() }, "", now);
+  for (const { id } of lines) undoLineIn(db, step, id);
+  indexUndone(db, step.took);
+  return step.kept[0]?.reason ?? null;
 }
 
 /** undoAuto(), for a caller that holds `undoing`. */

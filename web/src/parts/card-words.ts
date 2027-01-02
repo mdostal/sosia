@@ -1,6 +1,6 @@
 // Shared plain words for job cards, opened pages, and card questions (rt-18, Briefs E & F).
 // Pure: no DOM, no API calls. Every screen reads these words from here.
-import type { CertificateChoice, DateCount, LineKind, QuestionKind } from "../api.ts";
+import type { CertificateChoice, DateCount, LineKind, Question, QuestionKind } from "../api.ts";
 
 export const CARD_WORDS = {
   oneSourceSoFar: "one source so far",
@@ -27,6 +27,18 @@ export const CARD_WORDS = {
   nothingAsks: "Nothing asks for you.",
   enoughForNow: "That is enough for now",
   nextThree: "Next three",
+  sourcesDisagree: "Your sources disagree",
+  threeAtATime: "Up to three at a time. Answer here or on the job card.",
+  tenMatterMost: "10 that matter most. The other differences stand at their jobs.",
+  moreIfYouGoOn: "More are waiting if you want to go on.",
+  couldNotReadQuestions: "Sosia could not read where your sources disagree just now. Nothing was changed.",
+  datesLike: "Use a year or month, or a range like 2019–2021 or 2019–present.",
+  otherDates: "Other dates (for example 2019, 2019-03, or 2019–2021)",
+  onlyTheStart: "Only the start is asked here. Write when it began, like 2019 or 2019-03.",
+  onlyTheEnd: "Only the end is asked here. Write when it ended, like 2019 or 2019-03.",
+  yourAnswer: "Your answer",
+  noneNamesTheYear: "On your record. None of these papers names the year.",
+  datesBothEnds: "Your sources differ on both start and end. Enter a range like 2019–2021 or 2019–present.",
   backToTimeline: "Back to timeline",
   openedFromTimeline: "Opened from your timeline",
   ticksRestored: "Your ticks from earlier are still here.",
@@ -115,11 +127,28 @@ export function certificateChoiceWords(choices: readonly CertificateChoice[], li
 export const QUESTION_LEAD: Record<QuestionKind, string> = {
   dates: "Your sources give different dates for this line.",
   one_or_two: "Your sources give different titles for the same time. Was this one job or two?",
-  employer_spelling: "Your sources spell this employer in more than one way. Are they the same firm?",
+  employer_spelling: "Your sources spell this employer in more than one way. Are they the same firm? If so, which name should it have?",
   source_no: "One source says so, and another source says no.",
   version: "Your sources name more than one version of this certificate.",
   which_stay: "This fits more than one stay at this employer. Which stay was it?",
 };
+
+/** Under the first three papers of one side. */
+export const showAllSources = (n: number): string => `Show all ${n} sources`;
+/** On the button of one side. Of two names of a firm, picking one says that they are one firm. */
+export const pickWords = (kind: QuestionKind, choice: string, label: string): string =>
+  choice === "other" ? label : kind === "employer_spelling" ? `They are the same: “${label}”` : `Choose ${label}`;
+/** In the receipt, where nothing else says what the pick meant. */
+export const pickedWords = (kind: QuestionKind, choice: string, label: string): string => (kind === "employer_spelling" && choice !== "other" ? `they are the same, “${label}”` : label);
+/** An answer that came too late, said once, also when the question is gone by then. */
+export const tooLateWords = (name: string): string => `Your answer about ${name} was not saved: something about it changed meanwhile.`;
+/** What a failed save leaves as it was picked. */
+export const youChoseWords = (label: string): string => `You chose “${label}”.`;
+/** Before the name a question is about: "Start at Larkspur Maps", "End of Map developer at Larkspur Maps". */
+export function questionAboutWords(ends: Question["ends"], itself: boolean): string {
+  if (!ends) return "";
+  return `${{ start: "Start", end: "End", both: "Start and end" }[ends]} ${itself ? "at" : "of"}`;
+}
 
 export const SECTION_LABEL: Record<LineKind, string> = {
   employer: "Employer",
@@ -250,6 +279,18 @@ export function parseCustomDateInput(raw: string): ParsedCustomDate | null {
     return { kind: "to", to: toOnly[1]! };
   }
   return null;
+}
+
+/** What typed dates answer: only the ends the sources differ on, and the words of the receipt say what was taken. */
+export function ownDates(ends: Question["ends"], typed: ParsedCustomDate): { dates: { from?: string; to?: string | null }; label: string } | { missing: string } {
+  const from = typed.kind === "to" ? undefined : typed.kind === "single" ? typed.at : typed.from;
+  const to = typed.kind === "from" ? undefined : typed.kind === "single" ? typed.at : typed.to;
+  if (ends === "both") {
+    if (typed.kind !== "range") return { missing: CARD_WORDS.datesBothEnds };
+    return { dates: { from: typed.from, to: typed.to }, label: `${typed.from}–${typed.to ?? "present"}` };
+  }
+  if (ends === "end") return to === undefined ? { missing: CARD_WORDS.onlyTheEnd } : { dates: { to }, label: to === null ? "it has not ended" : `${to} as the end` };
+  return from === undefined ? { missing: CARD_WORDS.onlyTheStart } : { dates: { from }, label: `${from} as the start` };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

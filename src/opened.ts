@@ -4,7 +4,8 @@
 // Never writes to the database, never invents screen prose, and never leaks held pieces.
 import type { DatabaseSync } from "node:sqlite";
 
-import type { Question } from "./card-questions.ts";
+import { withAnswer } from "./came-with.ts";
+import { answeredBetween, asksWithHeld, openBetween, type Question } from "./card-questions.ts";
 import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
 import { talksNaming } from "./connections.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
@@ -86,6 +87,10 @@ export interface OpenedHead {
   presence: Presence;
   /** Its own sources that are held; of a certificate only whether any is (1 or 0). */
   heldSources: number;
+  /** Its sources differ: the owner answered between them, or one of its dates is open for it. Nobody says that they agree. */
+  differed?: true;
+  /** It stands as it does with an answer of the owner's. */
+  withAnswer?: true;
   /** Only of a certificate: what its row says of it (src/certificate-row.ts). */
   certificate?: {
     version: string | null;
@@ -446,6 +451,8 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       sources: row?.sources ?? 0,
       presence,
       heldSources: row?.held ?? 0,
+      ...(answeredBetween(db, root.id) || openBetween(db, root.id) ? { differed: true as const } : {}),
+      ...(withAnswer(db, [root.id]).size ? { withAnswer: true as const } : {}),
       ...(row?.certificateSeen
         ? {
             certificate: {
@@ -1237,13 +1244,18 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   // ---- Evaluate card conflicts once for all facts on this page ----
   const reading = { holds, evHolds, aside, nameOf, sourceKey, states, shows };
-  const conflicts = conflictsForEmployerFacts(
+  const asked = conflictsForEmployerFacts(
     db,
     visibleEmployers.map((e) => e.id),
     // On another page the question stands where it is about: at the opened piece itself, and at a client's projects.
     isJob || root.kind === "client" ? pageFactIds : new Set([root.id]),
     reading,
   );
+
+  // While a paper of a question is held it is not asked, here as on Home.
+  const withHeld = asksWithHeld(db, evHolds, holds);
+  const free = (from: ReadonlyMap<number, Question>): Map<number, Question> => new Map([...from].filter(([, question]) => !withHeld(question)));
+  const conflicts = free(asked);
 
   // ---- Assign source numbers in display order and materialize OpenedLines ----
   const numberOwn = (): void => void numbersOf(evidenceByTarget.get(`node:${root.id}`));
@@ -1314,7 +1326,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       groups.push({ kind: "talks", lines: talks.shown.slice(0, TALKS_AT_MOST).map((talk) => ({ name: talk.title, link: talk.link, state: "waits", takenIn: false, from: talk.date, to: null, sources: [] })) });
   }
 
-  const rootConflict = root.kind === "certification" ? versionQuestions(db, [root.id], reading).get(root.id) : conflicts.get(root.id);
+  const rootConflict = root.kind === "certification" ? free(versionQuestions(db, [root.id], reading)).get(root.id) ?? conflicts.get(root.id) : conflicts.get(root.id);
   const fact: Opened["fact"] = rootConflict ? { ...factBase, conflict: rootConflict } : factBase;
 
   return {
