@@ -13,6 +13,7 @@ import {
   type CareerEvidence,
 } from "./graph/index.ts";
 import { holdEvidence } from "./held.ts";
+import { sameNumber } from "./own-marks.ts";
 import { factIdentities, freeKey, SCOPED, suggestionIdentity, type FactIdentities, type FactRow } from "./suggestion-identity.ts";
 
 /** One employer edge touched by a yes, kept in Undo.employerEdges. */
@@ -290,7 +291,7 @@ export function writeEmployerEdge(
 
   let createdEmployer = false;
   if (!employerRow) {
-    const made = upsertCareerNode(
+    const added = upsertCareerNode(
       {
         kind: "employer",
         name: trimmedName,
@@ -300,6 +301,7 @@ export function writeEmployerEdge(
       },
       { db, now },
     );
+    const made = { ...added, id: sameNumber(db, Number(added.id), { do: "fact", kind: "employer", name: trimmedName }, [], identities) };
     employerRow = { id: made.id, name: made.name, confirmation_state: made.confirmationState, invalidated_at: made.invalidatedAt };
     createdEmployer = true;
     const empKey = careerNodeKey("employer", trimmedName);

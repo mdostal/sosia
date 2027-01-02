@@ -255,6 +255,13 @@ test("a copy of GigRadar: every card can be read, and nothing is written", async
   await openWindow(page, await serve("auto-judge-copy"));
   await openJudge(page);
   await expect(page.locator(".auto-copy")).toContainText("nothing can be judged here");
+  // A switched-off Right is as readable as the other two, and not soft words on the owner's colour.
+  const look = (key: string) => page.locator(`[data-jg="${key}"]`).evaluate((el) => { const { color, backgroundColor } = getComputedStyle(el); return { color, backgroundColor }; });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await still(page);
+    expect(await look("right")).toEqual(await look("wrong"));
+  }
   for (const name of ["Right", "Wrong", "Not sure"]) await expect(page.getByRole("button", { name, exact: true })).toBeDisabled();
   await card(page).press("ArrowRight");
   await expect(page.locator("#jg-pos")).toContainText(`1 of ${LINES}`);

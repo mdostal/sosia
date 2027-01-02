@@ -560,7 +560,7 @@ describe("the way in and out", () => {
   it("takes the sentence and the mark in the log from the yes on file, not from the rating", () => {
     show([logLine(1, { rating: "right", yes: true }), logLine(2, { rating: "right", yesWent: true }), logLine(3, { rating: "wrong", kept: "something under it is confirmed by the owner" }), logLine(4, { yes: true })]);
     expect(row(1).textContent).toMatch(/You judged it right\. It counts as your yes\./);
-    expect(row(2).textContent).toMatch(/You judged it right\. That yes went with the paper you forgot\./);
+    expect(row(2).textContent).toMatch(/You judged it right, but that yes is no longer on file\./);
     expect(row(3).textContent).toMatch(/You judged it wrong\. It stays, because something that rests on it has your yes\./);
     expect([1, 2, 3, 4].map((id) => row(id).querySelector(".sure-mark, [data-state]")?.textContent ?? row(id).querySelector(".auto-line-meta")!.textContent)).toEqual([expect.stringMatching(/yes/i), expect.not.stringMatching(/your yes/i), expect.not.stringMatching(/your yes/i), expect.stringMatching(/yes/i)]);
     // Without a yes of theirs on file nothing holds it, so it can be undone here.

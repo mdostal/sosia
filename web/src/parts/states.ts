@@ -265,7 +265,7 @@ export const AUTO_LOG_WORDS = {
   settingsLink: "Settings",
   judge: "Judge what was taken in",
   ratedRight: "You judged it right. It counts as your yes.",
-  ratedRightWent: "You judged it right. That yes went with the paper you forgot.",
+  ratedRightWent: "You judged it right, but that yes is no longer on file.",
   ratedWrong: "You judged it wrong.",
   ratedNotSure: "You were not sure.",
   takeBackRating: "Take that back",

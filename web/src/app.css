@@ -2319,8 +2319,9 @@ textarea {
   color: var(--on-twin);
 }
 
-/* A twin button that cannot be pressed yet stays readable: soft words on the page, not grey on teal. */
-.btn-twin:disabled {
+/* A coloured button that cannot be pressed stays readable: soft words on the page, not grey on teal. */
+.btn-twin:disabled,
+.btn-yes:disabled {
   background: var(--lift);
   border-color: var(--edge);
   color: var(--soft);
@@ -8813,6 +8814,10 @@ main:has(.jg) {
 .jg-box p {
   margin: 2px 0 0;
   overflow-wrap: anywhere;
+}
+/* Room for the focus frame of the heading. */
+.jg-box h3 + p {
+  margin-top: 8px;
 }
 .jg-box .jg-why {
   margin-top: 12px;

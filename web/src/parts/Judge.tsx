@@ -463,7 +463,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
               <span>{JUDGE_WORDS.position(at, total)}</span>
               <span className="jg-dots" aria-hidden="true">
                 {Array.from({ length: DOTS }, (_, i) => (
-                  <i key={i} className={i < Math.ceil((at / total) * DOTS) ? "on" : undefined} />
+                  <i key={i} className={i < Math.max(1, Math.floor((at / total) * DOTS)) ? "on" : undefined} />
                 ))}
               </span>
             </p>

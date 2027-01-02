@@ -21,7 +21,7 @@ import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { anyFill, settleFills } from "./join-held.ts";
 import { saidSince } from "./join-fill.ts";
-import { carriedLife, carryMarks, dropCarried, type Carried } from "./own-marks.ts";
+import { carriedLife, carryMarks, dropCarried, marksOnEvidence, sameNumber, type Carried } from "./own-marks.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
@@ -1603,7 +1603,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const tier = leaves ? TIER_OF[leaves.level] : tierBefore;
 
   const employerEdges = before && edited && change.do === "fact" ? moveEmployer(db, Number(before.id), change, identities, cleared, now) : [];
-  const node = upsertCareerNode(
+  const upserted = upsertCareerNode(
     {
       kind: change.kind,
       name: before ? String(before.name) : change.name,
@@ -1620,6 +1620,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     },
     { db, now },
   );
+  const node = before ? upserted : { ...upserted, id: sameNumber(db, upserted.id, change, [row.id], identities) };
   const joinedNameMatch =
     !edited &&
     !!before &&
@@ -1715,6 +1716,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const later = afterRows.get(Number(item.id));
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance || later.source_kind !== item.source_kind);
   });
+  marksOnEvidence(db, [...added, ...employerEdges.flatMap((edge) => edge.added ?? []), ...(madeEmployer?.added ?? [])]);
   const beside = besideHeld(db, identities, node.id, change, namedEmployer, employerEdges);
   const carried = carryMarks(db, beside, [...(before ? [] : [node.id]), ...(madeEmployer && createdEmployer ? [madeEmployer.id] : [])], now);
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(carried.length ? { carried } : {}) };
@@ -2647,7 +2649,14 @@ export function suggestFromLines(home: string, input: { document: number; from: 
 // ---- taken in without the owner's yes (rt-27b, rt-66) ----
 
 /** One fact line a pass takes in: its waiting suggestions, and the fact on file it is about or null. */
-export interface AutoLine { rows: readonly SuggestionRow[]; fact: number | null; change: Extract<Change, { do: "fact" }> }
+export interface AutoLine {
+  rows: readonly SuggestionRow[];
+  fact: number | null;
+  change: Extract<Change, { do: "fact" }>;
+  /** As it was before a judgement took it out: the number its fact had, and whether it had no employer on file. */
+  number?: number;
+  alone?: boolean;
+}
 /** One tie line a pass takes in: its waiting tie suggestions, resolved ends, and any extra stay passages (D36). */
 export interface AutoTieLine {
   rows: readonly SuggestionRow[];
@@ -2679,7 +2688,7 @@ export type TookIn =
 export function takeInIn(
   db: DatabaseSync,
   line: AutoLine,
-  { now, holds, facts, seq, skipSource, madeEmployerIds }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number; skipSource?: (source: string, passage: string) => boolean; madeEmployerIds?: Set<number> },
+  { now, holds, facts, seq, skipSource, madeEmployerIds, heldNow = facts }: { now: string; holds: Holds; facts: ReturnType<typeof factIdentities>; seq: number; skipSource?: (source: string, passage: string) => boolean; madeEmployerIds?: Set<number>; /** The facts with what is held now, when `facts` looks past that. */ heldNow?: FactIdentities },
 ): Extract<TookIn, { fact: number }> {
   const { change } = line, made = line.fact === null;
   const employer = change.employer ? facts.employerKeys.get(careerNodeKey("employer", change.employer)) : undefined;
@@ -2689,7 +2698,7 @@ export function takeInIn(
       : change.employer
         ? { suggestionEmployer: change.employer, ...(employer?.startsWith("node:") ? { suggestionEmployerId: Number(employer.slice(5)) } : {}) }
         : undefined;
-  const fact = line.fact ?? upsertCareerNode({
+  const fact = line.fact ?? sameNumber(db, upsertCareerNode({
     kind: change.kind,
     name: change.name,
     identityKey: freeKey(change, db),
@@ -2697,7 +2706,7 @@ export function takeInIn(
     validTo: change.to ?? null,
     confirmationState: "proposed",
     ...(attributes ? { attributes } : {}),
-  }, { db, now }).id;
+  }, { db, now }).id, change, line.rows.map((row) => row.id), facts, line.number);
   if (made) {
     // Later lines and ties in the same pass see this end immediately without reloading factIdentities.
     if (change.kind === "employer") {
@@ -2733,7 +2742,7 @@ export function takeInIn(
   const target = `node:${fact}`, added: number[] = [];
   const known = db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND source = ? AND passage = ?");
   const updateSug = db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'auto' WHERE id = ?");
-  const namedEmployer = SCOPED.has(change.kind) && change.employer?.trim() ? change.employer.trim() : null;
+  const namedEmployer = !line.alone && SCOPED.has(change.kind) && change.employer?.trim() ? change.employer.trim() : null;
   let madeEmployer: { id: number; name: string; created: boolean; added: number[] } | undefined;
   let employerEdge: { id: number; created: boolean; added: number[] } | undefined;
   for (const row of line.rows) {
@@ -2785,7 +2794,7 @@ export function takeInIn(
         }
       }
     }
-    const beside = besideHeld(db, facts, fact, change, namedEmployer ?? undefined, rowEmployerEdges ?? []);
+    const beside = besideHeld(db, heldNow, fact, change, namedEmployer ?? undefined, rowEmployerEdges ?? []);
     // The first row makes the fact; the others find the marks on it already.
     const carried = carryMarks(db, beside, [...(made && row === line.rows[0] ? [fact] : []), ...(rowMadeEmployer && createdEmployer ? [rowMadeEmployer.id] : [])], now);
     const undo: Record<string, unknown> = {
@@ -2884,6 +2893,7 @@ export function indexTakenIn(db: DatabaseSync, took: readonly TookIn[]): void {
     }
   }
   if (allAdded.length) holdEvidence(db, allAdded);
+  marksOnEvidence(db, allAdded);
   if (factIds.size) reindexFacts(db, factIds, []);
   if (edgeEvIds.length) {
     const links = edgeEvIds.map((id) => `sosia:evidence/${id}`);

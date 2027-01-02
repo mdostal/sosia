@@ -10,8 +10,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { attachChoices, pieceSeen, pieceSide, setPieceSeen, setPieceSide, type Seen } from "./choices.ts";
 import { seenOf } from "./for-others.ts";
 import { lifeOf, LIFE_MARKS, type LifeMark } from "./graph/life.ts";
-import { infoOf } from "./sides.ts";
+import { originalOf } from "./evidence-held.ts";
+import { sourcesOf, type Change, type SuggestionRow } from "./record.ts";
+import { evidencePrint, factPrint, infoOf, printsOf } from "./sides.ts";
 import { fromGigradar } from "./state.ts";
+import { saysTheSame, type FactIdentities } from "./suggestion-identity.ts";
 
 const WIDTH: Readonly<Record<Seen, number>> = { private: 0, described: 1, public: 2 };
 /** A résumé, a job answer and the public copy leave out what is outside work, so of two marks that one holds. No mark and "both" narrow nothing. */
@@ -95,4 +98,75 @@ export const carriedLife = (carried: readonly Carried[] | undefined, id: number)
 export function dropCarried(db: DatabaseSync, carried: readonly Carried[] | undefined): void {
   const there = db.prepare("SELECT 1 FROM career_nodes WHERE id = ?");
   for (const { id, life: _life, gave: _gave, ...had } of carried ?? []) if (!there.get(id)) giveMarksBack(db, id, had);
+}
+
+// ---- what goes and comes back (rt-86) ----
+//
+// A line of a pass that is undone or judged wrong takes its fact off file, and the owner's marks stay in choices.db
+// under the number the fact had. When the same thing comes back, by an undo, by "take it in again" or by the owner's yes
+// to a paper of it, it gets that number back, so every mark is its own again and no more of it is seen than the owner
+// chose. Evidence gets a new number, and its marks follow by the print of its source and words.
+
+const MARKS = ["piece_seen", "piece_sides", "crossings", "client_names"] as const;
+interface GoneMark { id: number; link: string; print: string }
+/** The marks on facts, or on evidence, that is not on file now. */
+const goneMarks = (db: DatabaseSync, of: "fact" | "evidence"): GoneMark[] =>
+  db.prepare(
+    `SELECT DISTINCT CAST(substr(m.link, ?) AS INTEGER) AS id, m.link, m.print FROM (${MARKS.map((table) => `SELECT link, print FROM choices.${table}`).join(" UNION ALL ")}) m
+     WHERE m.link GLOB ? AND NOT EXISTS (SELECT 1 FROM ${of === "fact" ? "career_nodes" : "career_evidence"} p WHERE p.id = CAST(substr(m.link, ?) AS INTEGER)) ORDER BY 1 DESC`,
+  ).all(`sosia:${of}/`.length + 1, `sosia:${of}/[0-9]*`, `sosia:${of}/`.length + 1) as unknown as GoneMark[];
+const hasLines = (db: DatabaseSync): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get());
+/** What the suggestions of the lines said that were on this fact. */
+const saidOf = (db: DatabaseSync, fact: number): Array<{ id: number; change: Change }> =>
+  (db.prepare("SELECT DISTINCT s.id, s.what FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id JOIN suggestions s ON s.id = l.suggestion_id WHERE a.target = ? ORDER BY s.id").all(`node:${fact}`) as Array<{ id: number; what: string }>)
+    .map(({ id, what }) => ({ id: Number(id), change: JSON.parse(what) as Change }));
+
+/**
+ * A fact that was just made, before anything points at it: when it is one that went and has marks of the owner, it takes
+ * that one's number back. Gives the number it has. `suggestions`: those it is made from. `known`: the number it had.
+ */
+export function sameNumber(db: DatabaseSync, made: number, change: Change, suggestions: readonly number[], facts: FactIdentities, known?: number): number {
+  const take = (number: number): number => { db.prepare("UPDATE career_nodes SET id = ? WHERE id = ?").run(number, made); return number; };
+  if (known !== undefined && !db.prepare("SELECT 1 FROM career_nodes WHERE id = ?").get(known)) return take(known);
+  if (!attachChoices(db)) return made;
+  const gone = goneMarks(db, "fact");
+  if (!gone.length || change.do === "tie") return made;
+  const lines = hasLines(db) ? [...new Set(gone.map((mark) => mark.id))].map((id) => ({ id, said: saidOf(db, id).filter((one) => one.change.do !== "tie" && one.change.kind === change.kind) })) : [];
+  const was =
+    lines.find(({ said }) => said.some((one) => suggestions.includes(one.id)))?.id ??
+    lines.find(({ said }) => said.some((one) => saysTheSame(one.change, change, facts)))?.id ??
+    // An employer that only its jobs named has no line of its own, and one name is one employer.
+    (change.kind === "employer" ? gone.find((mark) => mark.print === factPrint("employer", change.name, null))?.id : undefined);
+  return was === undefined ? made : take(was);
+}
+
+/** Evidence that was just added, once its copies are known: marks on the same words of the same source, gone before, are on it. */
+export function marksOnEvidence(db: DatabaseSync, added: readonly number[]): void {
+  if (!added.length || !attachChoices(db)) return;
+  const gone = goneMarks(db, "evidence");
+  if (!gone.length) return;
+  const words = db.prepare("SELECT source, passage FROM career_evidence WHERE id = ?");
+  for (const link of new Set(added.map((id) => originalOf(db, `sosia:evidence/${id}`)))) {
+    const row = words.get(Number(link.slice("sosia:evidence/".length))) as { source: string; passage: string } | undefined;
+    if (!row) continue;
+    const prints = printsOf(evidencePrint(row.source, row.passage));
+    for (const mark of gone) if (prints.includes(mark.print)) for (const table of MARKS) db.prepare(`UPDATE OR IGNORE choices.${table} SET link = ? WHERE link = ?`).run(link, mark.link);
+  }
+}
+
+/** The links of what went and can still come back with the owner's marks, since a paper that said it is still here. Forgetting asks before and after: what is no longer among them goes. */
+export function marksThatWait(db: DatabaseSync): Set<string> {
+  const found = new Set<string>();
+  if (!attachChoices(db) || !hasLines(db)) return found;
+  const facts = goneMarks(db, "fact"), evidence = goneMarks(db, "evidence");
+  if (!facts.length && !evidence.length) return found;
+  const prints = new Set<string>();
+  for (const row of db.prepare("SELECT * FROM suggestions").iterate() as Iterable<unknown> as Iterable<SuggestionRow>) {
+    const change = JSON.parse(row.what) as Change;
+    for (const name of [change.kind === "employer" ? change.name : null, "employer" in change ? change.employer : null, change.do === "tie" ? (change.to.kind === "employer" ? change.to.name : change.to.employer) : null]) if (name) prints.add(factPrint("employer", name.trim(), null));
+    if (evidence.length) for (const one of sourcesOf(row)) for (const print of printsOf(evidencePrint(one.source, one.passage.trim()))) prints.add(print);
+  }
+  for (const mark of facts) if (prints.has(mark.print) || saidOf(db, mark.id).length) found.add(mark.link);
+  for (const mark of evidence) if (prints.has(mark.print)) found.add(mark.link);
+  return found;
 }

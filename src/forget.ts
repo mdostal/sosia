@@ -22,6 +22,7 @@ import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, LESSONS_FILE, openT
 import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
 import { letGoOfMarks } from "./hardly-shown.ts";
+import { marksThatWait } from "./own-marks.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
@@ -513,6 +514,11 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
           choices.close();
         }
         const twinFile = twinDbPath(home);
+        /** The owner's marks on a thing that was undone wait for it. With its last paper they go, here and in every backup. */
+        const waiting = (): Set<string> => {
+          const db = new DatabaseSync(twinFile, { readOnly: true });
+          try { return marksThatWait(db); } finally { db.close(); }
+        };
         const check = new DatabaseSync(twinFile, { readOnly: true });
         try {
           assertTwin(check, twinFile);
@@ -520,7 +526,9 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         } finally {
           check.close();
         }
+        const waited = waiting();
         scrubTwinFile(twinFile, work.prints, livePlan);
+        if (waited.size) { const still = waiting(); work.links.push(...[...waited].filter((link) => !still.has(link))); }
         notifyReadingForgot(home);
         for (const file of work.files) fs.rmSync(path.join(home, file), { force: true });
       }

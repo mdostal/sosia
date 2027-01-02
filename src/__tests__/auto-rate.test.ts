@@ -345,17 +345,32 @@ describe("wrong", () => {
     await rate(line!.id, "wrong");
     expect(ratings()).toEqual([{ id: line!.id, rating: "wrong", reason: null }]);
   });
-  it("cannot be taken back while its paper is held: it says so, and everything is as it was", async () => {
+  it("is taken back while its paper is held, and stays held; no other answer is taken until it is let go", async () => {
     const [one] = both();
     await run();
-    const [line] = active();
+    const [line] = active(), before = meaning();
     await rate(line!.id, "wrong");
     holdPaper(home, one.doc);
-    const before = everything();
-    await expect(back(line!.id)).rejects.toThrow(/held|one source/);
-    expect(everything()).toEqual(before);
+    const wrong = everything();
+    await expect(rate(line!.id, "right")).rejects.toMatchObject({ code: "not_in_use" });
+    expect(everything()).toEqual(wrong);
+    expect(await back(line!.id)).toEqual({ left: 0 });
+    expect(read((db) => judgeHand(db, { fewest: 1 })).lines).toEqual([]);
     releasePaper(home, one.doc);
-    await back(line!.id);
+    expect(meaning()).toEqual(before);
+  });
+  it("cannot be taken back once the owner said no to its employer: it says so, and everything is as it was", async () => {
+    both({ kind: "employer", name: "Quill Kilns", employer: undefined });
+    both();
+    await run();
+    const [shop, job] = active();
+    await rate(job!.id, "wrong");
+    await rate(shop!.id, "wrong");
+    const before = everything();
+    await expect(back(job!.id)).rejects.toThrow("It cannot be taken in again: you said no to its employer");
+    expect(everything()).toEqual(before);
+    await back(shop!.id);
+    await back(job!.id);
     expect(named("Glaze Maker")).toBeDefined();
   });
   it("is taken back with the one paper that is left, and an open date stays open", async () => {
@@ -965,17 +980,14 @@ describe("any order of what the owner can do", () => {
             // Papers that say the same, with a year and without, and passes over them.
             plot = [{ what: PAPER, of: name, dated: true, level: "wide" }, { what: PAPER, of: name, dated: false, level: "wide" }];
           } else if (!was && next() < 0.8) {
-            let left = 0, out: number[] = [];
-            expect(await attempt(`back ${id}`, async () => { ({ left, out = [] } = await back(id)); }), say("a wrong that was just given cannot be undone")).toBe(true);
+            let left = -1;
+            expect(await attempt(`back ${id}`, async () => { ({ left } = await back(id)); }), say("a wrong that was just given cannot be undone")).toBe(true);
             wrong.delete(id);
             along.clear();
             for (const one of outBefore) along.add(one);
-            // Only what has a held paper of its own, or a tie with one at an end, may stay out, and then it is said.
-            const underHeld = [name, ...(UNDER[name] ?? [])].filter((one) => (one === "tie" ? [one, "Glaze Maker", "Raku firing"] : [one]).some((end) => of[end]!.some((each) => held.has(each.link))));
-            const stayedOut = new Set(out.map(nameOfLine));
-            for (const one of stayedOut) { expect(underHeld, say(`${one} stayed out`)).toContain(one); if (!there(one)) along.add(one); }
-            if (left) expect(out, say("what stayed out is not named")).toHaveLength(left);
-            else expect(settled(meaning()), say(`undo of wrong is not what was there${kept ? ` (kept: ${kept})` : ""}`)).toEqual(settled(before));
+            // Whatever is held: it was so before too, and is so again.
+            expect(left, say("something stayed out")).toBe(0);
+            expect(settled(meaning()), say(`undo of wrong is not what was there${kept ? ` (kept: ${kept})` : ""}`)).toEqual(settled(before));
           }
         }
       } else if (what < 0.4) {
@@ -1033,7 +1045,7 @@ describe("any order of what the owner can do", () => {
         forget(home, one.link, tick());
         gone.add(one.link); held.delete(one.link);
         // A yes covers the fact as it stood: forgetting a paper of it takes the yes too, as it always did.
-        for (const [about, list] of Object.entries(of)) if (list.includes(one) && (about === "tie" || restsOnIt.has(about as (typeof NAMES)[number]))) { yes.delete(about); if (about !== "tie") for (const [line, name] of right) if (name === about) right.delete(line); if (!named(about)) marked.delete(about); }
+        for (const [about, list] of Object.entries(of)) if (list.includes(one) && (about === "tie" || restsOnIt.has(about as (typeof NAMES)[number]))) { yes.delete(about); for (const [line, name] of right) if (name === about) right.delete(line); if (!named(about)) marked.delete(about); }
         // An employer that only its jobs name has their papers, and its yes goes with one of them, unless other words of the owner stand behind it.
         if (!shopped && restsOnIt.has("Quill Kilns") && !saidThird) yes.delete("Quill Kilns");
         if (!named("Raku firing")) { yes.delete("Raku firing"); marked.delete("Raku firing"); }

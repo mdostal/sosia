@@ -291,7 +291,7 @@ interface Made { items: readonly Item[]; denied: readonly Words[]; print: string
 const NONE: readonly never[] = [];
 
 /** The waiting suggestions cards can hold. One from a held recording or paper is left out, words and count. Yields periodically so large twins stay responsive. */
-function* readWaitingSteps(db: DatabaseSync, sourceKey: SourceKey, holds: Holds, extraKinds = false, beside: readonly number[] = []): Generator<void, ReadWaiting> {
+function* readWaitingSteps(db: DatabaseSync, sourceKey: SourceKey, holds: Holds, extraKinds = false, beside: readonly number[] = [], only?: readonly number[]): Generator<void, ReadWaiting> {
   const facts: WaitingFact[] = [];
   const extraFacts: WaitingExtraFact[] = [];
   const ties: TieItem[] = [];
@@ -300,7 +300,9 @@ function* readWaitingSteps(db: DatabaseSync, sourceKey: SourceKey, holds: Holds,
   const tieNearKeys = new Set<string>();
   const liveById = new Map<number, PreloadedLiveRow>();
 
-  const rows = (beside.length
+  const rows = (only
+    ? db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND id IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify(only))
+    : beside.length
     ? db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' OR id IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify(beside))
     : db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all()) as unknown as SuggestionRow[];
   yield;
@@ -449,10 +451,10 @@ export function groupLines(db: DatabaseSync) {
   }
 }
 
-function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean; beside?: readonly number[] } = {}) {
+function* groupLinesSteps(db: DatabaseSync, opts: { extraKinds?: boolean; beside?: readonly number[]; only?: readonly number[] } = {}) {
   const sourceKey = sourceKeyOf(db);
   const holds = sourceHolds(db);
-  const waiting = yield* readWaitingSteps(db, sourceKey, holds, opts.extraKinds ?? false, opts.beside);
+  const waiting = yield* readWaitingSteps(db, sourceKey, holds, opts.extraKinds ?? false, opts.beside, opts.only);
   const keyOf = memo((kind: CareerNodeKind) => memo((name: string) => (kind === "certification" ? certificateNameKey(name) : careerNodeKey(kind, name))));
   const made = new Map<string, Made>();
   const builtGroups = new Map<string, { sig: string; group: Group }>();
@@ -2183,8 +2185,8 @@ export type AutoCandidate = AutoFactCandidate | AutoTieCandidate;
  * Everything that waits across every card kind, ties, education, and skills, grouped ONCE for a pass (rt-66, S1).
  * Yields cooperatively across reading, sorting, arranging, and extra-kind grouping so large twins never freeze the server.
  */
-export function* waitingForAuto(db: DatabaseSync, beside: readonly number[] = []): Generator<void, AutoCandidate[]> {
-  const grouped = yield* groupLinesSteps(db, { extraKinds: true, beside });
+export function* waitingForAuto(db: DatabaseSync, beside: readonly number[] = [], only?: readonly number[]): Generator<void, AutoCandidate[]> {
+  const grouped = yield* groupLinesSteps(db, { extraKinds: true, beside, ...(only ? { only } : {}) });
   const { extraFacts, denials, filed, groupOf } = grouped._auto();
   const out: AutoCandidate[] = [];
 

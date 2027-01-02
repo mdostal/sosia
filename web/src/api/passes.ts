@@ -61,7 +61,7 @@ export interface LeftLine {
   reason: string;
 }
 
-export type LeftOutWhy = "held" | "forgotten" | "refused" | "one source";
+export type LeftOutWhy = "held" | "forgotten" | "refused" | "employer refused" | "one source";
 
 export interface LeftOut {
   name: string | null;
