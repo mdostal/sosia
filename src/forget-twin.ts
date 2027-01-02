@@ -147,7 +147,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   const docText = hasTable(db, "documents") ? db.prepare("SELECT text FROM documents WHERE id = ?") : null;
   const talkText = hasTable(db, "episodes") ? db.prepare("SELECT id, source, body FROM episodes WHERE id = ?") : null;
   const saidByAnother = (source: string, passage: string): boolean => {
-    const at = /^sosia:(document|recording)\/(\d+)(?:#|$)/.exec(source);
+    const at = /^sosia:(document|recording)\/([1-9]\d*)(?:#|$)/.exec(source);
     if (!at || isGone(result, source)) return false;
     const key = `${at[1]}/${at[2]}`;
     let words = wordsThatStay.get(key);
@@ -689,6 +689,79 @@ function forgetFills(db: DatabaseSync, p: Plan): void {
   settleFills(db, { nodes: new Set(p.nodesGone.map((node) => node.id)), versions: new Set(p.versionsGone), says: (id, what) => (going.has(id) ? null : kept.get(id) ?? what), gives: (id, choice) => !going.has(id) && (!left.has(id) || keptSays(choice, left.get(id)!)) });
 }
 
+const GIVEN = { summary: "summary", from: "valid_from", to: "valid_to" } as const;
+type Given = Partial<Record<keyof typeof GIVEN, string>>;
+
+/**
+ * A fact that stays keeps no summary and no date that only the forgotten source gave it: a yes wrote them on the fact
+ * from that source's suggestion. What another yes gave it too stays, and so does what stood there before. The rows that
+ * other yeses keep for taking back are cleaned as well. Runs while the suggestions are still there.
+ */
+function forgetGiven(db: DatabaseSync, p: Plan, fields: ReadonlyArray<keyof typeof GIVEN>): void {
+  if (!p.weaker.length || !hasTable(db, "suggestions")) return;
+  const nodes = new Set(p.weaker.map((node) => node.id));
+  // A joined fact keeps its own row, and its evidence hangs on the one it went into.
+  const joins = hasTable(db, "joins") ? (db.prepare("SELECT keep_id AS keep, drop_id AS gave, moved FROM joins WHERE undone_at IS NULL ORDER BY id DESC").all() as Array<{ keep: number; gave: number; moved: string }>) : [];
+  for (const join of joins) if (nodes.has(join.keep)) nodes.add(join.gave);
+  for (const gone of p.nodesGone) nodes.delete(gone.id); // The joins settle what came from those.
+  const picked = hasTable(db, "question_answers") ? db.prepare("SELECT 1 FROM question_answers WHERE json_extract(undo, '$.factId') = ?") : null;
+  const going = new Set(p.suggestions), rewritten = new Map(p.retainedSuggestions.map((row) => [row.id, row.sources]));
+  type Undone = { nodeId?: number; seq?: number; node?: Record<string, unknown> | null; change?: Given };
+  type Yes = { id: number; undo: Undone; gone: Given[]; left: Given[] };
+  const byNode = new Map<number, Yes[]>();
+  const changesIn = (raw: string): Array<{ source: string; change?: Given }> => JSON.parse(raw) as Array<{ source: string; change?: Given }>;
+  const sources = hasColumn(db, "suggestions", "sources") ? "sources" : "'[]' AS sources";
+  for (const row of db.prepare(`SELECT id, what, undo, ${sources} FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL`).iterate() as Iterable<{ id: number; what: string; undo: string; sources: string }>) {
+    const undo = JSON.parse(row.undo) as Undone, id = Number(row.id);
+    if (typeof undo.nodeId !== "number" || !nodes.has(undo.nodeId)) continue;
+    const all = changesIn(row.sources), said = all.flatMap((one) => (one.change ? [one.change] : [])), what = JSON.parse(row.what) as Given, kept = rewritten.get(id);
+    const yes: Yes = going.has(id)
+      ? { id, undo, gone: [what, ...said], left: [] }
+      : kept !== undefined
+        ? { id, undo, gone: [what, ...all.filter((one) => isGone(p, one.source)).flatMap((one) => (one.change ? [one.change] : []))], left: changesIn(kept).flatMap((one) => (one.change ? [one.change] : [])) }
+        : { id, undo, gone: [], left: [what, ...said, ...(undo.change ? [undo.change] : [])] };
+    byNode.set(undo.nodeId, [...(byNode.get(undo.nodeId) ?? []), yes]);
+  }
+  const rowOf = db.prepare("SELECT * FROM career_nodes WHERE id = ?");
+  for (const [nodeId, list] of byNode) {
+    list.sort((a, b) => (a.undo.seq ?? 0) - (b.undo.seq ?? 0));
+    // A pass writes no row of what stood there: nothing can be told of what it gave, and it never gives a summary.
+    for (const yes of list) if (yes.undo.node === undefined) yes.gone = [];
+    const node = rowOf.get(nodeId) as Record<string, unknown> | undefined;
+    if (!node) continue;
+    let reindex = false;
+    for (const field of fields) {
+      const column = GIVEN[field];
+      const gone = new Set(list.flatMap((yes) => yes.gone.flatMap((one) => one[field] ?? []))), left = new Set(list.flatMap((yes) => yes.left.flatMap((one) => one[field] ?? [])));
+      for (const value of left) gone.delete(value);
+      // What stood there before the first yes of the forgotten source is not that source's.
+      const stood = list.find((yes) => yes.gone.length)?.undo.node?.[column];
+      if (typeof stood === "string") gone.delete(stood);
+      if (!gone.size) continue;
+      const free = (value: unknown): string | null => (typeof value === "string" && !gone.has(value) ? value : null);
+      if (typeof node[column] === "string" && gone.has(node[column])) {
+        const before = [...list].reverse().filter((yes) => yes.gone.length).map((yes) => free(yes.undo.node?.[column])).find((value) => value !== null) ?? null;
+        db.prepare(`UPDATE career_nodes SET ${column} = ? WHERE id = ?`).run(before, nodeId);
+        reindex = true;
+        // A date that a join handed on goes from the fact that got it too, unless a yes of its own or another joined fact gives it.
+        if (field !== "summary" && before === null) for (let at = nodeId, up = joins.find((join) => join.gave === at); up; at = up.keep, up = joins.find((join) => join.gave === at)) {
+          const keep = up.keep, filled = (JSON.parse(up.moved) as Array<{ t: string; f?: 0 | 1; to?: 0 | 1 }>).some((one) => one.t === "dates" && (field === "from" ? one.f : one.to));
+          const given = (byNode.get(keep) ?? []).some((yes) => yes.left.some((one) => one[field] === node[column])) || joins.some((join) => join.keep === keep && join.gave !== at && (rowOf.get(join.gave) as Record<string, unknown> | undefined)?.[column] === node[column]);
+          if (!filled || given || picked?.get(keep)) break; // A date the owner picked stands as long as the pick does.
+          db.prepare(`UPDATE career_nodes SET ${column} = NULL WHERE id = ? AND ${column} = ?`).run(keep, node[column] as string);
+        }
+      }
+      for (const yes of list) {
+        const was = yes.undo.node?.[column];
+        if (yes.gone.length || typeof was !== "string" || !gone.has(was)) continue;
+        yes.undo.node![column] = null;
+        db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(yes.undo), yes.id);
+      }
+    }
+    if (reindex && hasTable(db, "find_index")) db.prepare("UPDATE find_index SET text = (SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END FROM career_nodes WHERE id = ?) WHERE link = ?").run(nodeId, `sosia:fact/${nodeId}`);
+  }
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -697,10 +770,13 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  // The words before the joins settle, which hand them on; the dates after the owner's picks, which ask whose they were.
+  forgetGiven(db, p, ["summary"]);
   forgetFills(db, p);
   forgetUndone(db, p);
   forgetInLog(db, p);
   forgetAnswers(db, p);
+  forgetGiven(db, p, ["from", "to"]);
   const allGoneLinks = goneLinks(p);
   if (allGoneLinks.length && hasTable(db, "piece_origin")) {
     const dropOrigin = db.prepare("DELETE FROM piece_origin WHERE piece = ?");

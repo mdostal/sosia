@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { saveChat, openChats, listChats } from "../app/chats.ts";
+import { runAuto } from "../auto-accept.ts";
 import { makeBackup } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { forget, ForgottenError, whatGoes } from "../forget.ts";
@@ -18,7 +19,7 @@ import { openTwin, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { joinFacts, undoJoin } from "../join.ts";
-import { accept, addFile, addText, addTranscript, listSuggestions, sayYesToFact, suggestFromLines, write } from "../record.ts";
+import { accept, addFile, addText, addTranscript, listSuggestions, sayYesToFact, suggest, suggestFromLines, write } from "../record.ts";
 import { find, prove } from "../twin.ts";
 import { addWriting, listWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { gigradarDb, HELD_TURN, OWNER } from "./held-fixture.ts";
@@ -86,6 +87,63 @@ describe("forgetting a document", () => {
     forget(home, kept.link, { now: NOW });
     expect(rows()).toEqual([]);
     expect(holding(home, MARKER)).toEqual([]);
+  });
+
+  it("takes the summary and the years only the forgotten paper gave off a fact that stays, in the twin, a snapshot and a backup", async () => {
+    for (const order of ["first", "last"] as const) {
+      const home = path.join(root, `given-${order}`);
+      makeDemo({ home, mode: "own" });
+      const line = "Glaze Maker at Quill Kilns, led the kiln rebuild.";
+      const add = async (name: string, more = "") => (await addFile(home, { name, bytes: Buffer.from(`${line}\n${more}`) }, { now: NOW })).id;
+      const a = await add("a.md", `The ${MARKER} pit was lined with brick.`), b = await add("b.md", "Something else."), c = await add("c.md", "A third page.");
+      const yes = (doc: number, more: Record<string, string> = {}) => {
+        expect(suggest(home, { source: `sosia:document/${doc}#line=1`, place: "line 1", passage: line, change: { do: "fact", kind: "employer", name: "Quill Kilns", ...more } }, { now: NOW })).toBe("added");
+        const id = read(home, (db) => (db.prepare("SELECT max(id) AS id FROM suggestions").get() as { id: number }).id);
+        if (read(home, (db) => db.prepare("SELECT state FROM suggestions WHERE id = ?").get(id) as { state: string }).state === "waiting") accept(home, [id], { now: NOW });
+      };
+      const own = { summary: `The ${MARKER} pit was lined with brick.`, from: "2011", to: "2013" };
+      if (order === "first") yes(a, own);
+      yes(b);
+      yes(c, { to: "2013" });
+      if (order === "last") yes(a, own);
+      const row = () => read(home, (db) => db.prepare("SELECT summary, valid_from, valid_to FROM career_nodes WHERE name = 'Quill Kilns'").get());
+      fs.copyFileSync(twinDbPath(home), path.join(home, "twin.db.before-format-3-2026-06-30T10-00-00Z"));
+      await makeBackup({ home, now: new Date(NOW) });
+      const goes = forget(home, `sosia:document/${a}`, { now: NOW });
+      expect(goes.facts.weaker, order).toContain("Quill Kilns");
+      expect(holding(home, MARKER), order).toEqual([]);
+      expect(row(), order).toMatchObject({ summary: null, valid_from: null });
+      expect(read(home, (db) => find(db, MARKER)), order).toEqual([]);
+    }
+  });
+
+  it("takes only the forgotten paper's summary off a role a pass took in from two others, and off a fact joined to another", async () => {
+    const home = twin();
+    const line = "Glaze Maker at Quill Kilns, 2011 to 2013, led the kiln rebuild.", own = `The ${MARKER} pit was lined with brick.`;
+    const role = { do: "fact" as const, kind: "role" as const, name: "Glaze Maker", employer: "Quill Kilns", from: "2011", to: "2013" };
+    const docs: number[] = [];
+    for (const more of [own, "Something else.", "A third page."]) docs.push((await addFile(home, { name: `n${docs.length}.md`, bytes: Buffer.from(`${line}\n${more}`) }, { now: NOW })).id);
+    const say = (doc: number, change: Parameters<typeof suggest>[1]["change"]) => suggest(home, { source: `sosia:document/${doc}#line=1`, place: "line 1", passage: line, change }, { now: NOW });
+    const last = () => read(home, (db) => (db.prepare("SELECT max(id) AS id FROM suggestions").get() as { id: number }).id);
+    say(docs[1]!, role);
+    say(docs[2]!, role);
+    await runAuto(home, { level: "careful", now: NOW, open: true });
+    expect(read(home, (db) => db.prepare("SELECT confirmation_state AS s FROM career_nodes WHERE name = 'Glaze Maker'").get())).toMatchObject({ s: "proposed" });
+    say(docs[0]!, { ...role, summary: own });
+    accept(home, [last()], { now: NOW });
+    // Two names of one skill: the forgotten paper described one of them, and the owner said that they are one.
+    say(docs[1]!, { do: "fact", kind: "skill", name: "Kiln rebuilding" });
+    const [kept] = accept(home, [last()], { now: NOW });
+    say(docs[0]!, { do: "fact", kind: "skill", name: "Rebuilding kilns", summary: own, from: "1987" });
+    const [drop] = accept(home, [last()], { now: NOW });
+    say(docs[2]!, { do: "fact", kind: "skill", name: "Rebuilding kilns" });
+    accept(home, [last()], { now: NOW });
+    const id = (one: { link: string } | undefined) => Number(one!.link.split("/")[1]);
+    joinFacts(home, id(kept), id(drop), { now: new Date(NOW) });
+    forget(home, `sosia:document/${docs[0]}`, { now: NOW });
+    expect(holding(home, MARKER)).toEqual([]);
+    expect(read(home, (db) => db.prepare("SELECT name, summary, valid_from FROM career_nodes WHERE name IN ('Kiln rebuilding', 'Rebuilding kilns') AND (summary IS NOT NULL OR valid_from IS NOT NULL)").all())).toEqual([]);
+    expect(read(home, (db) => db.prepare("SELECT summary, valid_from AS f, valid_to AS t FROM career_nodes WHERE name = 'Glaze Maker'").get())).toMatchObject({ summary: null, f: "2011", t: "2013" });
   });
 
   it("takes out a quote of the forgotten paper that another source is named for but does not say", async () => {
