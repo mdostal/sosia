@@ -85,7 +85,7 @@ export type MovedEntry =
   | { t: "ver"; id: number; was: number; at: string }
   | { t: "ev_ver"; id: number; was: number; to: number }
   | { t: "facet"; id: number; f: number; at: string }
-  | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number }
+  | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number; over?: 1 }
   | FillEntry
   | ({ t: "marks"; id: number } & HadMarks)
   | { t: "drop"; id: number; at: string };
@@ -826,7 +826,8 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       throw new JoinError("refused", "A later yes changed the same fact; take that one back first");
     }
 
-    const expectedKeepAt = filled ? row.joined_at : meta?.keepAt;
+    // What came over from a forgotten join did not change the fact when this one was made.
+    const expectedKeepAt = moved.some((e) => (e.t === "dates" || e.t === "fill") && !e.over) ? row.joined_at : meta?.keepAt;
     if (expectedKeepAt && keepRow.updated_at !== expectedKeepAt) {
       throw new JoinError("refused", "A later edit changed the same fact; take that one back first");
     }

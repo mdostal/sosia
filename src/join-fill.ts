@@ -31,9 +31,9 @@ type VersionRow = Record<(typeof VERSION)[number], string | null> & { id: number
 /**
  * What a join filled, without a word of it: column numbers, one-way prints of attribute names (1: it was there and
  * empty) and of what each got, and version columns. `y`: the last piece of evidence when these values last came in.
- * `out`: the owner's choices that fitted the words while the summary is out (join-held.ts).
+ * `over`: it came over from the join of a forgotten fact that gave the same. `out`: the owner's choices that fitted the words while the summary is out (join-held.ts).
  */
-export type FillEntry = { t: "fill"; id: number; c: number[]; k: Array<[print: string, empty: 0 | 1, value?: string]>; v: Array<[id: number, at: string, columns: number[]]>; at: string; y?: number; out?: { was: string; rows: string[] } };
+export type FillEntry = { t: "fill"; id: number; c: number[]; k: Array<[print: string, empty: 0 | 1, value?: string]>; v: Array<[id: number, at: string, columns: number[]]>; at: string; y?: number; over?: 1; out?: { was: string; rows: string[] } };
 
 export const keyPrint = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 16);
 /** So what was filled is known again when the other fact shows it differently by then: a name in it can be held since. */

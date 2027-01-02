@@ -17,7 +17,7 @@ import { infoOf, printsOf } from "./sides.ts";
 import { fromGigradar, statesFor } from "./state.ts";
 import { firstDay, lastDay, normalizedDates } from "./suggestion-identity.ts";
 
-type DatesEntry = { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number };
+type DatesEntry = { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number; over?: 1 };
 type Entry = FillEntry | DatesEntry;
 interface Join { id: number; keep: number; drop: number; at: string; moved: Array<Entry | { t: string; id?: number; was?: number }>; changed?: boolean }
 type Row = Record<string, string | number | null> & { id: number };
@@ -155,15 +155,60 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     return (own && !isAway(cell, fact)) || others(steps, value, been);
   };
   /** Where a filled value first stood: the other fact, or the one that one had it from. `goes`: that one, or one it came through, is being forgotten. */
-  const sourcesOf = (cell: Cell, seen: ReadonlySet<string> = new Set()): Array<{ cell: Cell; fact: number; goes: boolean }> => {
+  interface Source { cell: Cell; fact: number; goes: boolean }
+  const sourcesOf = (cell: Cell, seen: ReadonlySet<string> = new Set()): Source[] => {
     const at = JSON.stringify(cell);
-    if (seen.has(at)) return [];
-    return stepsInto(cell).flatMap(({ join, entry, from }) => {
-      if (!entry || !from) return [];
-      const before = sourcesOf(from, new Set([...seen, at])), goes = going !== undefined && (going.nodes.has(join.drop) || (from.version && going.versions.has(from.id)));
-      return before.length ? before.map((one) => ({ ...one, goes: one.goes || goes })) : [{ cell: from, fact: join.drop, goes }];
-    });
+    return seen.has(at) ? [] : stepsInto(cell).flatMap((step) => (step.entry ? sourcesThrough(step, new Set([...seen, at])) : []));
   };
+  const sourcesThrough = ({ join, from }: Step, seen: ReadonlySet<string>): Source[] => {
+    if (!from) return [];
+    const before = sourcesOf(from, seen), goes = going !== undefined && (going.nodes.has(join.drop) || (from.version && going.versions.has(from.id)));
+    return before.length ? before.map((one) => ({ ...one, goes: one.goes || goes })) : [{ cell: from, fact: join.drop, goes }];
+  };
+
+  /** What joins filled in this fact, by name: an entry has only prints of them. */
+  const filledNames = (keep: number): Set<string> => {
+    const prints = new Set((into.get(keep) ?? []).flatMap((join) => fillsOf(join).flatMap((entry) => entry.k.map(([print]) => print))));
+    const names = prints.size ? [keep, ...allDrops(into, keep)].flatMap((id) => { const row = rowOf(false, id); return row ? Object.keys(parse(row.attributes)) : []; }) : [];
+    return new Set(names.filter((name) => prints.has(keyPrint(name)) && name !== OWNERS_MARK).map((name) => (SINCE.includes(name) ? "since" : name)));
+  };
+
+  /**
+   * Only the join that filled a value has an entry for it: one that came later found it there. When the first is forgotten,
+   * the value is from then on what the other one gives, held or not, so its join gets the entry.
+   */
+  const handOver = (cell: Cell): void => {
+    const steps = stepsInto(cell), seen = new Set([JSON.stringify(cell)]);
+    const says = (step: Step, goes: boolean): unknown[] => sourcesThrough(step, seen).filter((one) => one.goes === goes).flatMap((one) => valuesAt(one.cell)).filter((value) => !isEmpty(cell.key, value));
+    for (const step of steps) {
+      if (!step.entry) continue;
+      const lost = says(step, true), stays = (other: Step): boolean => says(other, false).some((value) => lost.some((one) => same(one, value)));
+      if (!lost.length || steps.some((other) => entryFor(other.join, cell) && stays(other))) continue;
+      const heir = steps.find(stays), row = rowOf(cell.version, cell.id);
+      if (!heir || !row) continue;
+      const { entry } = step, at = String(row.updated_at), rest = { ...(entry.y === undefined ? {} : { y: entry.y }), over: 1 as const };
+      if (entry.t === "dates") heir.join.moved.push({ t: "dates", id: cell.id, f: cell.key === "valid_from" ? 1 : 0, to: cell.key === "valid_to" ? 1 : 0, at, ...rest });
+      else {
+        const prints = (cell.key === ".since" ? SINCE : [cell.key.slice(1)]).map(keyPrint);
+        heir.join.moved.push({
+          t: "fill", id: heir.join.keep, at: String(rowOf(false, heir.join.keep)?.updated_at ?? at), ...rest,
+          c: !cell.version && !cell.key.startsWith(".") ? [FILL_COLUMNS.indexOf(cell.key as (typeof FILL_COLUMNS)[number])] : [],
+          k: cell.key.startsWith(".") ? entry.k.filter(([print]) => prints.includes(print)).map((one): FillEntry["k"][number] => [...one]) : [],
+          v: cell.version ? [[cell.id, at, [VERSION.indexOf(cell.key as (typeof VERSION)[number])]]] : [],
+        });
+      }
+      heir.join.changed = true;
+    }
+  };
+  if (going) {
+    // A fact that was joined on got all it has before that, so the ones joined first come first.
+    const left = new Map(joins.map((join) => [join.drop, join.id]));
+    for (const keep of [...into.keys()].sort((a, b) => (left.get(a) ?? Infinity) - (left.get(b) ?? Infinity) || a - b)) {
+      if (going.nodes.has(keep)) continue;
+      for (const key of [...NODE_CELLS, ...[...filledNames(keep)].map((name) => `.${name}`)]) handOver({ version: false, id: keep, key });
+      for (const id of new Set(into.get(keep)!.flatMap((join) => fillsOf(join).flatMap((entry) => entry.v.map(([one]) => Number(one)))))) if (!going.versions.has(id)) for (const key of VERSION) handOver({ version: true, id, key });
+    }
+  }
 
   /** What this cell should say now, or undefined when it stays as it is. */
   const wanted = (cell: Cell, current: unknown): unknown => {
@@ -198,11 +243,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     if (from && to && (set.valid_from || set.valid_to) && firstDay(from) > lastDay(to)) for (const key of ["valid_from", "valid_to"]) if (set[key]) delete set[key];
     const filled = new Map<string, 0 | 1>();
     for (const join of filling) for (const entry of fillsOf(join)) for (const [print, empty] of entry.k) if (!filled.has(print)) filled.set(print, empty);
-    const names = new Set<string>();
-    if (filled.size) for (const join of filling) for (const entry of fillsOf(join)) for (const [print] of entry.k) {
-      const name = [attributes, ...allDrops(into, keep).flatMap((id) => { const other = rowOf(false, id); return other ? [parse(other.attributes)] : []; })].flatMap((one) => Object.keys(one)).find((one) => keyPrint(one) === print);
-      if (name && name !== OWNERS_MARK) names.add(SINCE.includes(name) ? "since" : name);
-    }
+    const names = filledNames(keep);
     let touched = false;
     const back = new Set<string>();
     for (const name of names) {
