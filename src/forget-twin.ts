@@ -19,6 +19,7 @@ import { prunePageList } from "./material/page-list-store.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
 import { givenTo, sweepGiven, type Settled } from "./forget-given.ts";
 import { settleFills } from "./join-held.ts";
+import { watchPrints } from "./kept-prints.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 import { factIdentities, gluedRoleIdentity, namedKey, saysTheSame } from "./suggestion-identity.ts";
@@ -72,7 +73,7 @@ export interface Plan {
 export const startsWith = (value: string, link: string): boolean => value === link || value.startsWith(`${link}#`);
 
 /** Whether a source is one of those that go, by its link or by the name its program gives a recording (`episode:<program>:<id>`). Every column that names a source asks this. */
-const isGone = (p: Pick<Plan, "links" | "episodeNames">, source: string): boolean => p.episodeNames.has(source) || p.links.some((link) => startsWith(source, link));
+export const isGone = (p: Pick<Plan, "links" | "episodeNames">, source: string): boolean => p.episodeNames.has(source) || p.links.some((link) => startsWith(source, link));
 
 /** Finds every document and recording known by one of the prints, and everything that hangs on them. Reads only. */
 export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
@@ -773,7 +774,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
     if (hasTable(db, table)) run(sql, ...values);
   };
   const certificates = hasTable(db, "career_nodes") && hasTable(db, "career_evidence") ? { shown: new Set(shownCertificates(db).map((one) => one.id)), twins: certificateTwins(db) } : null;
-  const settleOwnerSaw = watchOwnerSaw(db);
+  const settleOwnerSaw = watchOwnerSaw(db), settlePrints = watchPrints(db, p, (source) => isGone(p, source));
   // What only the forgotten source gave a fact that stays. Asked while everything is there; the joins say what a joined fact gives too.
   const given = givenTo(db, { isGone: (source) => isGone(p, source), going: new Set(p.suggestions), kept: new Map([...p.retainedSuggestions, ...p.trimmed].map((row) => [row.id, row.sources])), nodesGone: new Set(p.nodesGone.map((node) => node.id)), edgesGone: new Set(p.edgesGone) });
   const out = given.takeOut(forgetFills(db, p, given.own));
@@ -830,7 +831,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
       ...(row.apart?.length ? { apart: row.apart } : {}),
       ...(row.rests ? { rests: true } : {}),
     };
-    run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?", first.source, JSON.stringify(first.change), first.passage, first.place, row.sources, JSON.stringify(keptUndo), row.id);
+    run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=?,fingerprint=? WHERE id=?", first.source, JSON.stringify(first.change), first.passage, first.place, row.sources, JSON.stringify(keptUndo), sha256(JSON.stringify([row.id, first.change, first.source, first.passage])), row.id);
   }
   for (const row of p.trimmed) {
     const sources = JSON.parse(row.sources) as Array<{ source: string; change: Change | Tie; passage: string; place: string | null }>, first = sources[0]!;
@@ -939,6 +940,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   }
   settleOwnerSaw();
   sweepGiven(db);
+  settlePrints();
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);

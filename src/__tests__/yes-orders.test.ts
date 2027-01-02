@@ -1,7 +1,8 @@
 // Every order, up to four long, of what can happen to one thing the owner says yes to: yes to one paper and to another,
 // yes typed by themselves, each taken back, an automatic pass and its undo, judging it right or wrong and that taken back,
 // a hold, a let go, a join and its undo, a forget, and yes again. After each step: it is true only while a yes stands, what
-// the owner made private is private whenever it is on file, a forgotten paper is in no file, and what they typed is there.
+// the owner made private is private whenever it is on file, a forgotten paper is in no file, no more than a print of what it
+// said (made beforehand from all the made-up values), and what they typed is there.
 // Every person, firm, product and paper here is made up.
 import fs from "node:fs";
 import os from "node:os";
@@ -11,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { rateAuto, runAuto, setAuto, takeBackRating, undoAuto } from "../auto-accept.ts";
-import { openChoices } from "../choices.ts";
+import { addSide, openChoices, pieceSide } from "../choices.ts";
 import { makeOwnTwin } from "../first-run.ts";
 import { chooseSeen, chooseSourceSeen, seenOf } from "../for-others.ts";
 import { forget, ForgottenError } from "../forget.ts";
@@ -21,8 +22,10 @@ import { JoinError, joinFacts, undoJoin } from "../join.ts";
 import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, addOwnFact, DecisionError, suggest, takeBack, type Change } from "../record.ts";
+import { chooseSide } from "../sides.ts";
+import { printsOfName, printsOfValues } from "./value-prints.ts";
 
-type Kind = "job" | "skill" | "certificate" | "tie";
+type Kind = "job" | "skill" | "certificate" | "tie" | "project";
 type Fact = Extract<Change, { do: "fact" }>;
 type Step = "yes1" | "yes2" | "typed" | "auto" | "undo" | "right" | "wrong" | "unrate" | "hold1" | "free1" | "join" | "part" | "forget1" | "forget2" | `back ${number}`;
 /** A yes that was said: the papers it rests on, or the owner's own typing. */
@@ -39,6 +42,8 @@ interface Course {
   kept: number[];
   /** By paper: on what its pieces were made private. */
   pieces: Record<number, string[]>;
+  /** They typed it, and that yes stood while a paper was forgotten, or came after: then its name is their word, and no longer only the paper's. */
+  own?: true;
 }
 
 const START = Date.parse("2026-07-01T10:00:00.000Z"), OPEN = { open: true } as const;
@@ -46,13 +51,21 @@ const THINGS: Record<Kind, Change> = {
   job: { do: "fact", kind: "role", name: "Glaze Maker", employer: "Quill Kilns", from: "2018" },
   skill: { do: "fact", kind: "skill", name: "Raku firing" },
   certificate: { do: "fact", kind: "certification", name: "Harbour Watch", issuer: "Tidewell Institute" },
+  project: { do: "fact", kind: "project", name: "Long Shelf" },
   tie: { do: "tie", kind: "skill", name: "Slip casting", to: { kind: "project", name: "Long Shelf" } } as Change,
 };
 const OTHERS: Partial<Record<Kind, Fact>> = {
   job: { do: "fact", kind: "role", name: "Glaze Lead", employer: "Quill Kilns" },
   skill: { do: "fact", kind: "skill", name: "Raku kiln work" },
+  project: { do: "fact", kind: "project", name: "Longer Shelf", from: "2021-06" },
 };
-const LINES: Record<Kind, string> = { job: "Glaze Maker at Quill Kilns since 2018", skill: "Raku firing", certificate: "Harbour Watch, Tidewell Institute", tie: "Slip casting for Long Shelf" };
+const LINES: Record<Kind, string> = { job: "Glaze Maker at Quill Kilns since 2018", skill: "Raku firing", certificate: "Harbour Watch, Tidewell Institute", tie: "Slip casting for Long Shelf", project: "Long Shelf" };
+/** What only one paper says of the project: short, so soon guessed back from a print. */
+const ONLY: Record<number, Partial<Fact>> = { 1: { summary: "code 4471", from: "2018-03" }, 2: { from: "2019-04" }, 3: { summary: "code 5582", to: "2020-07" } };
+const PRINTS: Record<number, string[]> = Object.fromEntries(Object.entries(ONLY).map(([n, { summary, from, to }]) => [n, printsOfValues({
+  kinds: ["project"], names: ["Long Shelf", "Longer Shelf"], summaries: summary ? [summary] : [], dates: [from, to].flatMap((date) => date ?? []),
+  others: Object.entries(ONLY).flatMap(([other, one]) => (other === n ? [] : [one.from, one.to].flatMap((date) => date ?? []))).concat("2021-06"), facts: [1, 2, 3, 4, 5, 6],
+})]));
 /** Only what the owner typed has this number. */
 const TYPED = "TY-771";
 /** In `kept`: the fact that was joined into this one, which keeps it on file too. */
@@ -92,7 +105,7 @@ function prepare(home: string, kind: Kind): void {
     }
   }
   const choices = openChoices(home);
-  try { for (const source of ["facts", "document", "owner"] as const) chooseSourceSeen(choices, source as never, "public"); } finally { choices.close(); }
+  try { for (const source of ["facts", "document", "owner"] as const) chooseSourceSeen(choices, source as never, "public"); if (kind === "project") addSide(choices, { name: "Shelves", tone: "" }); } finally { choices.close(); }
 }
 
 const gone = (at: Course, n: number): boolean => at.papers.some((one) => one.n === n && one.state === "forgotten");
@@ -107,8 +120,8 @@ async function act(home: string, kind: Kind, step: Step, at: Course): Promise<tr
   const paper = (n: number): Paper | null => {
     const had = at.papers.find((one) => one.n === n);
     if (had) return had.state === "forgotten" ? null : had;
-    const words = `Sheet zqpaper${n}x says: ${LINES[kind]}.`, { id: doc, link } = addDocument(home, { name: `sheet-${n}.txt`, text: words }, { now });
-    suggest(home, { source: link, change: thing, passage: words }, { now });
+    const only = kind === "project" ? ONLY[n]! : {}, words = `Sheet zqpaper${n}x says: ${[LINES[kind], ...Object.values(only)].join(", ")}.`, { id: doc, link } = addDocument(home, { name: `sheet-${n}.txt`, text: words }, { now });
+    suggest(home, { source: link, change: { ...thing, ...only } as Change, passage: words }, { now });
     const made: Paper = { n, doc, words, state: "free" };
     at.papers.push(made);
     return made;
@@ -132,6 +145,7 @@ async function act(home: string, kind: Kind, step: Step, at: Course): Promise<tr
     if (kind === "tie" || at.yeses.some((yes) => yes.typed)) return null;
     const { id } = addOwnFact(home, { ...(thing as Fact), ...(kind === "certificate" ? { credentialId: TYPED } : {}) }, { now });
     at.yeses.push({ n: at.n, id, papers: [], typed: true });
+    if (at.papers.some((one) => one.state === "forgotten")) at.own = true;
     return true;
   }
   if (step.startsWith("back ")) {
@@ -201,6 +215,9 @@ async function act(home: string, kind: Kind, step: Step, at: Course): Promise<tr
   sheet.state = "forgotten";
   at.kept = at.kept.filter((n) => n !== sheet.n);
   delete at.pieces[sheet.n];
+  if (at.yeses.some((yes) => yes.typed)) at.own = true;
+  // What they typed and took back was the forgotten paper's word too: with nothing left that says it, it goes with the paper.
+  else if (at.papers.every((one) => one.state === "forgotten") && !read(home, (db) => onFile(db, kind))) at.kept = at.kept.filter((n) => n !== 0);
   return true;
 }
 
@@ -208,6 +225,13 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
   const files = fs.readdirSync(home, { withFileTypes: true }).filter((one) => one.isFile()).map((one) => [one.name, fs.readFileSync(path.join(home, one.name))] as const);
   for (const sheet of at.papers) if (sheet.state === "forgotten") for (const [name, bytes] of files) for (const trace of [`zqpaper${sheet.n}x`, piecePrint(`sosia:document/${sheet.doc}`, sheet.words)]) {
     expect(bytes.includes(trace), `${where}: ${name} has ${trace} of a forgotten paper`).toBe(false);
+  }
+  if (kind === "project") {
+    const gives = new Set(at.papers.flatMap((one) => (one.state === "forgotten" ? [] : PRINTS[one.n]!)));
+    const named = at.papers.some((one) => one.state !== "forgotten") || at.own || at.yeses.length || read(home, (db) => onFile(db, kind)) ? [] : printsOfName("project", "Long Shelf");
+    for (const trace of [...at.papers.flatMap((one) => (one.state === "forgotten" ? [...PRINTS[one.n]!, ...[ONLY[one.n]!.summary, ONLY[one.n]!.from, ONLY[one.n]!.to].flatMap((value) => value ?? [])] : [])), ...(at.papers.length ? named : [])]) {
+      if (!gives.has(trace)) for (const [name, bytes] of files) expect(bytes.includes(trace), `${where}: ${name} has ${trace}, made of what is forgotten`).toBe(false);
+    }
   }
   const choices = openChoices(home);
   try {
@@ -239,6 +263,7 @@ function holdsTrue(home: string, kind: Kind, at: Course, where: string): void {
           chooseSeen(db, choices, now.link, "private");
         }
         at.kept = [...new Set([...at.kept, ...from])];
+        if (kind === "project" && !pieceSide(choices, now.link)) chooseSide(db, choices, now.link, 1);
       }
       for (const sheet of at.papers) if (sheet.state !== "forgotten") for (const row of rows(db, "SELECT id, target FROM career_evidence WHERE source = ?", `sosia:document/${sheet.doc}`)) {
         const marked = (at.pieces[sheet.n] ??= []), link = `sosia:evidence/${row.id}`, target = String(row.target).split(":")[0] === "node" ? String(row.target) : "edge";
@@ -280,7 +305,7 @@ describe("a yes, in every order up to four", () => {
   beforeAll(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-yes-orders-")); });
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it.each(["job", "skill", "certificate", "tie"] as const)("%s", async (kind) => {
+  it.each(["job", "skill", "certificate", "tie", "project"] as const)("%s", async (kind) => {
     const at = (depth: number): string => path.join(root, `${kind}-${depth}`);
     prepare(at(0), kind);
     let walked = 0;

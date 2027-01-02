@@ -601,9 +601,13 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
   }
   const own = records.find((item) => copyLocation(item.file) === ownLoc);
   const others = records.filter((item) => copyLocation(item.file) !== ownLoc);
-  if (!(own && fs.existsSync(file)) && !others.length) return [];
+  if (!records.length) return [];
   return withBoth(home, (db, choices) => {
     const { content } = contentOf(db, choices);
+    // What a copy held and is not so any more: its print goes, and the copy is still told apart from what is here.
+    const pieceNow = new Map(content.pieces.map((piece) => [piece.link, piecePrint(piece)])), skillNow = new Map(content.skills.map((skill) => [skill.link, skillPrint(skill)]));
+    const same = (now: ReadonlyMap<string, string>, was: PublicCopyRecord["pieces"]): PublicCopyRecord["pieces"] => was.map(([link, print]) => [link, now.get(link) === print ? print : ""]);
+    for (const item of records) if (!(item === own && fs.existsSync(file)) && item.print !== contentPrint(content)) recordPublicCopy(choices, { ...item, print: "", pieces: same(pieceNow, item.pieces), skills: same(skillNow, item.skills) });
     if (own && fs.existsSync(file)) {
       const keepPiece = new Map(own.pieces);
       const keepSkill = new Map(own.skills);

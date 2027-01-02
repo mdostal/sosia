@@ -2,7 +2,7 @@
 // Finds what sources disagree on for a job-card line, saves the owner's answer with atomic undo,
 // and keeps "later" and "unknown". Never stores paper words in question_answers; reads labels live
 // through the hold check (D30, D71, D81, D84).
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import type { CareerLine, Place } from "./career-cards.ts";
@@ -221,6 +221,8 @@ export function employerCore(name: string): string {
   return kept.map(singularWord).join(" ");
 }
 
+/** What an answer is taken back by starts with this. */
+const ANSWER = "answer.";
 const hashPrint = (parts: unknown): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 const sortedUnique = <T extends string | number>(values: Iterable<T>): T[] =>
   [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -1788,7 +1790,8 @@ export function answerQuestion(
         }
       }
 
-      const afterPrint = hashPrint(["answered", input.print, q.question, input.choice, now]);
+      // A number of its own and no print: it stays when the question's values are forgotten (kept-prints.ts).
+      const afterPrint = `${ANSWER}${randomBytes(16).toString("hex")}`;
       undo.afterPrint = afterPrint;
       upsertAnswer.run(q.question, q.kind, about, input.choice, JSON.stringify(q.suggestionIds), JSON.stringify(undo), "answered", now);
       return { print: afterPrint, state: "answered" };

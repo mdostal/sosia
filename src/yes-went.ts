@@ -73,14 +73,21 @@ export function settleKeptYeses(db: DatabaseSync, p: Going): void {
     if (row) for (const target of [String(row.target), ...(ways.get(id) ?? []).map((step) => step.target)]) targets.add(target);
   }
   const read = (rows: unknown): Yes[] => (rows as Array<{ id: number; by: string | null; undo: string }>).map((row) => ({ id: Number(row.id), auto: row.by === "auto", undo: JSON.parse(row.undo) as Undo })).sort((a, b) => (a.undo.seq ?? 0) - (b.undo.seq ?? 0));
-  const YESES = `SELECT id, ${by} AS by, undo FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL AND`, onNode = db.prepare(`${YESES} json_extract(undo, '$.nodeId') = ?`), onEdge = db.prepare(`${YESES} json_extract(undo, '$.edge.id') = ?`);
-  const ratings = db.prepare("SELECT DISTINCT json_extract(undo, '$.right') AS right FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.right.target') = ?");
+  // Which yeses are on a fact or a tie, and which judged it right: read once, since a paper can have given a thousand facts.
+  const yesesOn = new Map<string, number[]>(), rightOn = new Map<string, number[]>(), put = (map: Map<string, number[]>, key: string, id: number): void => { const list = map.get(key); if (list) list.push(id); else map.set(key, [id]); };
+  for (const row of db.prepare("SELECT id, json_extract(undo, '$.nodeId') AS node, json_extract(undo, '$.edge.id') AS edge, json_extract(undo, '$.right.target') AS right FROM suggestions WHERE state = 'yes' AND undo IS NOT NULL").iterate() as unknown as Iterable<{ id: number; node: number | null; edge: number | null; right: string | null }>) {
+    if (row.node !== null) put(yesesOn, `node:${row.node}`, Number(row.id));
+    if (row.edge !== null) put(yesesOn, `edge:${row.edge}`, Number(row.id));
+    if (row.right !== null) put(rightOn, row.right, Number(row.id));
+  }
+  const yesRow = db.prepare(`SELECT id, ${by} AS by, undo FROM suggestions WHERE id = ?`), onIt = (target: string): Yes[] => read((yesesOn.get(target) ?? []).map((id) => yesRow.get(id)));
+  const rightRow = db.prepare("SELECT json_extract(undo, '$.right') AS right FROM suggestions WHERE id = ?");
   const keepUndo = db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?");
 
   for (const target of targets) {
     const [of, raw] = target.split(":") as [string, string], id = Number(raw), node = of === "node";
     if ((of !== "node" && of !== "edge") || (node ? goneNodes : goneEdges).has(id)) continue;
-    const pieces = piecesOf(target), rated = (ratings.all(target) as Array<{ right: string }>).map((row) => JSON.parse(row.right) as { evidence: number; seq: number; beside?: true });
+    const pieces = piecesOf(target), rated = [...new Set((rightOn.get(target) ?? []).map((one) => (rightRow.get(one) as { right: string }).right))].map((right) => JSON.parse(right) as { evidence: number; seq: number; beside?: true });
 
     // A fact that was joined into another one, or a tie of it, still has its own row.
     if (movedFrom.has(target) && leftOf(pieces) === "no yes") lower(db, node, id);
@@ -97,7 +104,7 @@ export function settleKeptYeses(db: DatabaseSync, p: Going): void {
 
     // What each yes that stays found there, the last one first: without what it and those after it brought.
     let then = pieces;
-    for (const yes of read((node ? onNode : onEdge).all(id)).reverse()) {
+    for (const yes of onIt(target).reverse()) {
       if (going.has(yes.id) || yes.auto) continue;
       const { undo } = yes, seq = undo.seq ?? 0, added = node ? undo.added : undo.edge!.added, had = undo.evidence && new Set(undo.evidence.map((one) => Number(one.id)));
       const marked = new Map(((node ? undo.marked : undo.edge!.marked) ?? []).map((one) => [Number(one.id), one]));
@@ -119,15 +126,15 @@ export function settleKeptYeses(db: DatabaseSync, p: Going): void {
       db.prepare("UPDATE suggestions SET undo = json_set(undo, '$.right', json(?)) WHERE json_extract(undo, '$.right.target') = ? AND json_extract(undo, '$.right.evidence') = ?").run(JSON.stringify({ ...rest, state: "proposed" }), target, first.evidence);
     }
   }
-  settleEmployers(db, going, p.evidence, onNode, read, keepUndo);
+  settleEmployers(db, going, p.evidence, onIt, keepUndo);
 }
 
 /** The same for the link to an employer: a yes puts back how it stood, which an earlier yes can have made so. */
-function settleEmployers(db: DatabaseSync, going: ReadonlySet<number>, evidence: ReadonlySet<number>, onNode: ReturnType<DatabaseSync["prepare"]>, read: (rows: unknown) => Yes[], keepUndo: ReturnType<DatabaseSync["prepare"]>): void {
+function settleEmployers(db: DatabaseSync, going: ReadonlySet<number>, evidence: ReadonlySet<number>, onIt: (target: string) => Yes[], keepUndo: ReturnType<DatabaseSync["prepare"]>): void {
   const facts = db.prepare("SELECT DISTINCT json_extract(undo, '$.nodeId') AS id FROM suggestions WHERE id IN (SELECT value FROM json_each(?)) AND state = 'yes' AND json_type(undo, '$.employerEdges') = 'array' AND json_extract(undo, '$.nodeId') IS NOT NULL").all(JSON.stringify([...going])) as Array<{ id: number }>;
   const proof = db.prepare("SELECT id FROM career_evidence WHERE target = ?");
   for (const { id } of facts) {
-    const yeses = read(onNode.all(id));
+    const yeses = onIt(`node:${id}`);
     for (const [n, yes] of yeses.entries()) {
       if (going.has(yes.id) || yes.auto) continue;
       let changed = false;
