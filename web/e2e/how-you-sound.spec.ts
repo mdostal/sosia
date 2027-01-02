@@ -28,6 +28,15 @@ async function rows(page: Page): Promise<Row[]> {
   return items.map(({ card, answer }) => ({ card, answer })).sort((a, b) => a.card - b.card);
 }
 
+/** How many cards in the current round are marked as kept for later. */
+async function laterCount(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const res = await fetch("/api/voice/round", { headers: { Authorization: `Bearer ${sessionStorage.getItem("sosia-key") ?? ""}` } });
+    const data = (await res.json()) as { hand?: { later?: boolean }[] };
+    return (data.hand ?? []).filter((c) => c.later).length;
+  });
+}
+
 const PATTERN = ["first", "second", "first", "second", "first"];
 const expected = (rs: Row[]) => rs.map((r) => r.answer);
 
@@ -215,6 +224,170 @@ test("with reduced motion nothing flies and everything still works", async ({ pa
   await waitCard(page, 3);
   expect(await page.locator(".vc-ghost").count()).toBe(0);
   expect(expected(await rows(page))).toEqual(["first", "second"]);
+});
+
+test("ticks save across reload, never finish a card, survive undo, work in Earlier answers, and revert on error", async ({ page, serve }) => {
+  await openWindow(page, await serve("voice"));
+  await voice(page);
+  const group = page.locator("#vc-card").getByRole("group", { name: /Version 1 is good: optional/i });
+  const work = group.getByRole("button", { name: "For work" });
+  const friends = group.getByRole("button", { name: "For friends" });
+  await expect(work).toHaveAttribute("aria-pressed", "false");
+  await expect(friends).toHaveAttribute("aria-pressed", "false");
+
+  // Both ticks on: saved at once, card still waits for its pick after reload.
+  await work.click();
+  await expect(work).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".vc-saved")).toHaveText("Mark saved");
+  await friends.click();
+  await expect(friends).toHaveAttribute("aria-pressed", "true");
+  await expect(pos(page)).toHaveText("Card 1 of 5");
+
+  await page.reload();
+  await expect(pos(page)).toHaveText("Card 1 of 5");
+  await expect(work).toHaveAttribute("aria-pressed", "true");
+  await expect(friends).toHaveAttribute("aria-pressed", "true");
+
+  // Answer card 1, then undo: card 1 comes back with ticks kept.
+  await page.getByRole("button", { name: "Version 1 is me" }).click();
+  await waitCard(page, 2);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(pos(page)).toHaveText("Card 1 of 5");
+  await expect(work).toHaveAttribute("aria-pressed", "true");
+
+  // Failed tick save reverts the tick and alerts; Try again saves it.
+  await page.route("**/api/voice/fits", (route) => route.fulfill({ status: 500, json: { error: { code: "internal", message: "Disk full." } } }));
+  await work.click();
+  await expect(page.getByRole("alert")).toContainText("Not saved");
+  await expect(page.getByRole("alert")).toContainText("Your tick is as it was.");
+  await expect(work).toHaveAttribute("aria-pressed", "true");
+  await page.unroute("**/api/voice/fits");
+  await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+  await expect(work).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // Answer card 1, then change its tick in Earlier answers and reload.
+  await page.getByRole("button", { name: "Version 1 is me" }).click();
+  await waitCard(page, 2);
+  const toggle = page.getByRole("button", { name: "Earlier answers" });
+  if (await toggle.isVisible()) await toggle.click();
+  const earlier = page.getByRole("complementary", { name: "Earlier answers" });
+  const earlierWork = earlier.getByRole("button", { name: "For work" }).first();
+  await expect(earlierWork).toHaveAttribute("aria-pressed", "false");
+  await earlierWork.click();
+  await expect(earlierWork).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  if (await toggle.isVisible()) await toggle.click();
+  await expect(earlier.getByRole("button", { name: "For work" }).first()).toHaveAttribute("aria-pressed", "true");
+});
+
+test("keys work only inside the card (not in the menu or Fix it), and down throws/keys Later", async ({ page, serve }) => {
+  await openWindow(page, await serve("voice"));
+  await voice(page);
+  const first = await page.locator("#vc-card .vc-msg").innerText();
+  let answerPosts = 0;
+  let fitsPosts = 0;
+  page.on("request", (req) => {
+    if (req.method() !== "POST") return;
+    const p = new URL(req.url()).pathname;
+    if (p === "/api/voice/answer") answerPosts += 1;
+    if (p === "/api/voice/fits") fitsPosts += 1;
+  });
+
+  // Focus in the menu: arrows, W and F do nothing (same card stays, no later, neither tick changes, no request).
+  const menuLink = page.getByRole("link", { name: "Home" });
+  if (await menuLink.isVisible()) {
+    await menuLink.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("w");
+    await page.keyboard.press("f");
+    await page.waitForTimeout(100);
+    expect(answerPosts).toBe(0);
+    expect(fitsPosts).toBe(0);
+    await expect(page.locator("#vc-card .vc-which")).toHaveText("Version 1, in front");
+    await expect(page.locator("#vc-card .vc-msg")).toHaveText(first);
+    await expect(pos(page)).toHaveText("Card 1 of 5");
+    await expect(page.locator("#vc-card").getByRole("button", { name: "For work" })).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator("#vc-card").getByRole("button", { name: "For friends" })).toHaveAttribute("aria-pressed", "false");
+    expect(await laterCount(page)).toBe(0);
+  }
+
+  // Focus in Fix it textarea: arrows, W and F do not answer, lay aside or tick.
+  await page.getByRole("button", { name: "Fix it" }).click();
+  const box = page.getByLabel("How would you say it?");
+  await box.fill("");
+  await box.type("wf");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(100);
+  expect(answerPosts).toBe(0);
+  expect(fitsPosts).toBe(0);
+  await expect(box).toHaveValue("wf");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Drop it" }).click();
+  await expect(pos(page)).toHaveText("Card 1 of 5");
+  await expect(page.locator("#vc-card .vc-msg")).toHaveText(first);
+  expect(await laterCount(page)).toBe(0);
+
+  // Focus in card: ArrowLeft swaps to Version 2, W ticks it, ArrowDown is Later.
+  await page.locator("#vc-card").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator("#vc-card .vc-which")).toHaveText("Version 2, in front");
+  await page.keyboard.press("w");
+  await expect(page.locator("#vc-card").getByRole("button", { name: "For work" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#vc-card .vc-msg")).not.toHaveText(first);
+  await expect(pos(page)).toHaveText("Card 1 of 5");
+  expect(await laterCount(page)).toBe(1);
+
+  // Throwing down also keeps the next card for later.
+  const second = await page.locator("#vc-card .vc-msg").innerText();
+  await mouseDrag(page, 0, 260);
+  await expect(page.locator("#vc-card .vc-msg")).not.toHaveText(second);
+  await expect(pos(page)).toHaveText("Card 1 of 5");
+});
+
+test("long message opens Show all inside the card without shifting buttons, and scrolls with arrows", async ({ page, serve }) => {
+  await openWindow(page, await serve("voice"));
+  await voice(page);
+  // Answer round 1 (5 cards), then Five more to reach the long card (card 7, second card of round 2).
+  for (let i = 0; i < 5; i += 1) {
+    await page.getByRole("button", { name: "Version 1 is me" }).click();
+    await waitCard(page, i + 2);
+  }
+  await page.getByRole("button", { name: "Five more" }).click();
+  await expect(pos(page)).toHaveText("Card 1 of 5");
+  await page.getByRole("button", { name: "Version 1 is me" }).click();
+  await waitCard(page, 2);
+  const showAll = page.locator("#vc-card").getByRole("button", { name: /Show all/ });
+  if (!(await showAll.isVisible())) {
+    await page.locator("#vc-card").focus();
+    await page.keyboard.press("ArrowRight");
+  }
+  await expect(showAll).toBeVisible();
+  const before = (await page.locator(".vc-answers").boundingBox())!;
+  await showAll.click();
+  const showLess = page.locator("#vc-card").getByRole("button", { name: /Show less/ });
+  await expect(showLess).toBeVisible();
+  const after = (await page.locator(".vc-answers").boundingBox())!;
+  expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(4);
+  // Focus on the scrollable message: ArrowDown scrolls instead of laying the card aside.
+  const msg = page.locator("#vc-card .vc-msg.vc-all");
+  const longText = await msg.innerText();
+  let answerPosts = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/voice/answer") answerPosts += 1;
+  });
+  await msg.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => msg.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(answerPosts).toBe(0);
+  await expect(showLess).toBeVisible();
+  await expect(msg).toHaveText(longText);
+  await expect(pos(page)).toHaveText("Card 2 of 5");
+  expect(await laterCount(page)).toBe(0);
 });
 
 for (const width of [390, 1280]) {
