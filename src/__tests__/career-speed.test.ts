@@ -37,8 +37,11 @@ function read<T>(home: string, work: (db: DatabaseSync) => T): T {
   const db = openTwin(home);
   try { return work(db); } finally { db.close(); }
 }
-/** Without the ids of choices, which dates got others later (date-choice.ts): all else has to be as it was. */
-const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value).replace(/"choice":"(?:y\.[0-9a-f]{12}|s\d+|node:\d+)"/g, '"choice":""')).digest("hex").slice(0, 16);
+/**
+ * Without the ids of choices, which dates got others later (date-choice.ts), and without which end a question about dates
+ * means, which came later (rt-83): all else has to be as it was.
+ */
+const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value).replace(/"choice":"(?:y\.[0-9a-f]{12}|s\d+|node:\d+)"/g, '"choice":""').replace(/,"ends":"(?:start|end|both)"/g, "")).digest("hex").slice(0, 16);
 /**
  * What the record holds, without the random name of a row a yes made for itself. Also without what came after the digests
  * were taken: who accepted a suggestion (format 9), and the demo's note of where its four edges are from (rt-51).

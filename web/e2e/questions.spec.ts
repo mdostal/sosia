@@ -114,9 +114,12 @@ test("three: in the right column on a wide window, after Try a question on a pho
   expect(Math.round(wide.q.width)).toBe(380);
   expect(wide.rest.y - (wide.first.y + wide.first.height), "no gap in the left column").toBeLessThan(60);
   await page.setViewportSize({ width: 390, height: 844 });
-  const narrow = { q: (await here.boundingBox())!, first: (await first.boundingBox())!, rest: (await rest.boundingBox())! };
-  expect(narrow.q.y).toBeGreaterThanOrEqual(narrow.first.y + narrow.first.height);
-  expect(narrow.rest.y).toBeGreaterThanOrEqual(narrow.q.y + narrow.q.height);
+  const inOrder = () =>
+    page.evaluate(() => {
+      const [first, q, rest] = [".home-first", ".home-q", ".home-rest"].map((one) => document.querySelector(one)!.getBoundingClientRect());
+      return q!.top >= first!.bottom && rest!.top >= q!.bottom;
+    });
+  await expect.poll(inOrder).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await everySize(page, "home-three");
 });
@@ -244,6 +247,16 @@ test("a paper of it is held from Home: the question goes, and comes back when th
   await expect(block(page).locator("section.qb").first()).toContainText("Larkspur Maps, senior map maker, 2019 to 2022");
   await panel.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("heading", { level: 1 }), "what was pressed went with the question").toBeFocused();
+});
+
+test("after a paper is held no receipt stands that could still say what it said", async ({ page, serve }) => {
+  await openHome(page, await serve("questions"));
+  await question(page, "Lead printer").getByRole("button", { name: "Choose 2014" }).click();
+  await expect(page.getByText("Saved: 2014")).toBeFocused();
+  await question(page, "Larkspur Maps").getByRole("button", { name: "Open the paper" }).first().click();
+  await page.locator(".source").getByRole("button", { name: /^Hold this paper/ }).click();
+  await expect(question(page, "Larkspur Maps")).toHaveCount(0);
+  await expect(page.getByText("Saved: 2014")).toHaveCount(0);
 });
 
 test("a copy of GigRadar shows the questions and takes no answer", async ({ page, serve }) => {
