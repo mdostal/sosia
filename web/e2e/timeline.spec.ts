@@ -22,6 +22,16 @@ async function openTimelineAny(page: Page, url: Parameters<typeof openWindow>[1]
   await expect(page.locator(".timeline, .tl-error")).toBeVisible();
 }
 
+/** Every tray, one by one: a list of the closed ones would shrink while it is walked. */
+async function openTrays(page: Page): Promise<void> {
+  const all = page.locator("section.off h3 > button");
+  await expect(all.first()).toBeVisible();
+  for (let i = 0; i < (await all.count()); i += 1) {
+    if ((await all.nth(i).getAttribute("aria-expanded")) === "false") await all.nth(i).click();
+    await expect(all.nth(i)).toHaveAttribute("aria-expanded", "true");
+  }
+}
+
 const ribbons = (chart: Locator) => chart.locator('[role="button"][aria-label$="shown"]');
 const words = (page: Page) => page.getByRole("region", { name: "The moment" });
 
@@ -538,7 +548,7 @@ test("what is held shows nowhere: no name, year, lane, count or reason, in the c
     const main = page.locator("main");
     await expect(page.locator(".tl-say")).toContainText("4 employers with dates since 2009");
     await expect(page.locator(".tl-say")).toContainText("1 job has no date");
-    for (const tray of await page.locator("section.off button[aria-expanded='false']").all()) await tray.click();
+    await openTrays(page);
     await expect(main).not.toContainText("SECRET_DRAWN_HELD_77");
     await expect(main).not.toContainText(/\bheld\b/i);
     // The years begin with what is shown, not with what is held.
@@ -789,7 +799,7 @@ test("two employers of one name stay two with their own roles, and what the owne
   await expect(rows.filter({ hasText: "Harbour pilot" })).not.toContainText("Mate");
   await expect(rows.filter({ hasText: "Deck hand" })).toContainText("Mate");
   await expect(page.locator(".tl-say")).toContainText("2 employers with dates since 2005");
-  for (const tray of await page.locator("section.off button[aria-expanded='false']").all()) await tray.click();
+  await openTrays(page);
   await rows.filter({ hasText: "Deck hand" }).locator("button.tl-emp").click();
   await expect(page.locator("#tl-opened-page")).toContainText("Mate");
   await expect(page.locator("body")).not.toContainText("DENIED");
