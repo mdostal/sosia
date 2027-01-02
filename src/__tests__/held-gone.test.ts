@@ -69,7 +69,7 @@ const AWAY: Array<[string, (held: boolean) => { source: string; then: () => void
 
 /** Who shows the fact, by name. */
 const shownBy = (id: number, name: string): Record<string, unknown> => {
-  const store = openNeighbours(home), { neighbour } = addNeighbour(store, { name: `Reader ${Math.random()}`, reads: ["skills"] });
+  const store = openNeighbours(home), { neighbour } = addNeighbour(store, { name: `Reader ${++readers}`, reads: ["skills"] });
   store.close();
   return read(home, (db: DatabaseSync) => ({
     list: listFacts(db).items.map((row) => row.name), find: find(db, name).map((hit) => hit.link).filter((link) => link !== "sosia:evidence/1"), opens: open(db, `sosia:fact/${id}`) !== null, proves: prove(db, name).answer !== "unknown",
@@ -102,6 +102,7 @@ describe.each(AWAY)("a fact known only from %s", (_what, make) => {
   });
 });
 
+let readers = 0;
 it("a recording that comes back under its name is asked about itself, not about the one that went", () => {
   const first = episode("back-1", TALK), id = plant("episode:circleback:back-1", "Ash Glazing");
   holdRecording(home, first);

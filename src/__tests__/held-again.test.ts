@@ -89,8 +89,10 @@ const pairOf = (kind: CareerNodeKind, name: string, held: Record<string, unknown
 };
 
 /** Everything anybody is told of these facts, by who tells it. */
+/** Named by a count: a random number can hold one of the secret words. */
+let readers = 0;
 const outlets = (ids: number[], name: string): Record<string, string> => {
-  const store = openNeighbours(home), { neighbour } = addNeighbour(store, { name: `Reader ${Math.random()}`, reads: ["skills"] });
+  const store = openNeighbours(home), { neighbour } = addNeighbour(store, { name: `Reader ${++readers}`, reads: ["skills"] });
   store.close();
   const links = ids.map((id) => `sosia:fact/${id}`), text = (value: unknown): string => JSON.stringify(value) ?? "";
   return choose((choices, db) => ({
