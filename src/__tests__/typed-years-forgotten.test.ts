@@ -73,7 +73,8 @@ function expectNothingOf(year: string, others: readonly string[]): void {
     const text = fs.readFileSync(path.join(home, one.name)).toString("latin1");
     expect(prints.filter((print) => text.includes(print)), `${one.name}: a print of ${year}`).toEqual([]);
   }
-  for (const row of answers()) expect(JSON.stringify(row), `an answer has ${year}`).not.toContain(year);
+  // Without the prints, which were looked at above: a random one has any four digits in it now and then.
+  for (const row of answers()) expect(JSON.stringify(row).replace(/[0-9a-f]{12,}/g, "-"), `an answer has ${year}`).not.toContain(year);
 }
 /** As an earlier Sosia kept it: without who gave each side. */
 const old = (): void => write(home, (db) => void db.prepare("UPDATE question_answers SET undo = json_remove(undo, '$.sides') WHERE undo IS NOT NULL").run());
