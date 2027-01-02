@@ -28,6 +28,8 @@ type Said = { what: string; undo: string | null; id: number };
 
 const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** A list is filled without the names that are held then, so it can be a part of what the other fact says now. */
+const within = (part: unknown, whole: unknown): boolean => same(part, whole) || (Array.isArray(part) && Array.isArray(whole) && part.length > 0 && part.every((one) => whole.some((other) => same(one, other))));
 const isEmpty = (key: string, value: unknown): boolean => value === null || value === undefined || (key === "evidence_refs" && value === "[]");
 const parse = (raw: unknown): Record<string, unknown> => JSON.parse(String(raw ?? "{}")) as Record<string, unknown>;
 /** Since when is one value, with the owner's words for it. */
@@ -213,29 +215,45 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
   /**
    * A yes keeps the row as it was, for taking it back. What only the forgotten paper gave goes from there too, unless
    * the owner had said it before that yes. An answer about dates keeps those that stood there, in the same way.
+   * One from before the join cannot hold anything the join brought. A value that came over from a forgotten join
+   * (`over`) stood there longer than the join that has it now.
    */
   const cleanUndo = (keep: number): void => {
-    const rows = ((yeses?.all(keep) ?? []) as unknown as Said[]).map((row) => ({ ...row, undo: parse(row.undo) as { seq?: number; node?: Record<string, string | number | null> | null; yes?: { fluency_tier?: string | null } | null } }));
-    const answers = (hasTable(db, "question_answers") ? db.prepare("SELECT question, undo FROM question_answers WHERE kind = 'dates' AND about = ? AND undo IS NOT NULL").all(`node:${keep}`) : []) as Array<{ question: string; undo: string }>;
+    const rows = ((yeses?.all(keep) ?? []) as unknown as Said[]).map((row) => ({ ...row, undo: parse(row.undo) as { seq?: number; node?: Record<string, string | number | null> | null; yes?: { fluency_tier?: string | null } | null; change?: Record<string, unknown> } }));
+    const answers = (hasTable(db, "question_answers") ? db.prepare("SELECT question, undo, answered_at FROM question_answers WHERE kind = 'dates' AND about = ? AND undo IS NOT NULL").all(`node:${keep}`) : []) as Array<{ question: string; undo: string; answered_at: string }>;
     if (!rows.some((row) => row.undo.node) && !answers.length) return;
-    const gone = new Map<string, unknown[]>();
-    for (const key of [...NODE_CELLS, ...[...filledNames(keep)].map((name) => `.${name}`)]) {
-      const sources = sourcesOf({ version: false, id: keep, key }), values = (goes: boolean): unknown[] => sources.filter((one) => one.goes === goes).flatMap((one) => valuesAt(one.cell)).filter((value) => !isEmpty(key, value));
-      const left = values(false), lost = values(true).filter((value) => !left.some((one) => same(one, value)));
-      if (lost.length) gone.set(key, lost);
-    }
-    const saysIt = (row: { id: number; what: string }, field: string, value: unknown): boolean => { const says = forgetting!.says(Number(row.id), row.what); return says !== null && same(parse(says)[field], value); };
-    for (const { question, undo: raw } of answers) {
-      const undo = parse(raw), out = ([["prevFrom", "valid_from"], ["prevTo", "valid_to"]] as const).filter(([at, key]) => gone.get(key)?.some((one) => same(one, undo[at])) && !rows.some((row) => saysIt(row, FIELD[key]!, undo[at])));
+    const keys = [...NODE_CELLS, ...[...filledNames(keep)].map((name) => `.${name}`)];
+    /** By cell: whether a value there is one that only a forgotten paper gave, through a join that `reaches` this. */
+    const goneFor = (reaches: (join: Join) => boolean): Map<string, (value: unknown) => boolean> => {
+      const gone = new Map<string, (value: unknown) => boolean>();
+      for (const key of keys) {
+        const cell = { version: false, id: keep, key }, seen = new Set([JSON.stringify(cell)]), left: unknown[] = [], lost: unknown[] = [];
+        for (const step of stepsInto(cell)) {
+          if (!step.entry) continue;
+          const sources = sourcesThrough(step, seen), reached = step.entry.over === 1 || reaches(step.join);
+          for (const one of sources) if (!one.goes || reached) (one.goes ? lost : left).push(...valuesAt(one.cell).filter((value) => !isEmpty(key, value)));
+        }
+        if (lost.length) gone.set(key, (value) => !isEmpty(key, value) && !left.some((one) => within(value, one)) && lost.some((one) => within(value, one)));
+      }
+      return gone;
+    };
+    const seqOf = (join: Join): number => Number((join.moved.find((entry) => entry.t === "meta") as { seq?: number } | undefined)?.seq ?? 0);
+    /** The words of a yes that stays: its paper's, or the owner's own where they typed something else. */
+    const saysIt = (row: (typeof rows)[number], field: string, value: unknown): boolean => {
+      const says = forgetting!.says(Number(row.id), row.what), typed = row.undo.change?.[field];
+      return says !== null && (same(parse(says)[field], value) || (same(typed, value) && !same(parse(row.what)[field], value)));
+    };
+    for (const { question, undo: raw, answered_at } of answers) {
+      const undo = parse(raw), gone = goneFor((join) => join.at <= answered_at), out = ([["prevFrom", "valid_from"], ["prevTo", "valid_to"]] as const).filter(([at, key]) => gone.get(key)?.(undo[at]) && !picked({ version: false, id: keep, key }, undo[at]) && !rows.some((row) => saysIt(row, FIELD[key]!, undo[at])));
       if (out.length) db.prepare("UPDATE question_answers SET undo = ? WHERE question = ?").run(JSON.stringify({ ...undo, ...Object.fromEntries(out.map(([at]) => [at, null])) }), question);
     }
     for (const { id, undo } of rows) {
       if (!undo.node) continue;
-      const node = undo.node, had = parse(node.attributes), before = rows.filter((row) => (row.undo.seq ?? 0) < (undo.seq ?? 0));
+      const node = undo.node, had = parse(node.attributes), before = rows.filter((row) => (row.undo.seq ?? 0) < (undo.seq ?? 0)), gone = goneFor((join) => seqOf(join) < (undo.seq ?? Infinity));
       let changed = false;
-      for (const [key, lost] of gone) {
+      for (const [key, isGone] of gone) {
         const cell = { version: false, id: keep, key }, value = key.startsWith(".") ? part(had, key.slice(1)) : node[key], field = FIELD[key];
-        if (!lost.some((one) => same(one, value)) || (key === "fluency_tier" && undo.yes?.fluency_tier === value) || (key.startsWith("valid_") && picked(cell, value))) continue;
+        if (!isGone(value) || (key === "fluency_tier" && undo.yes?.fluency_tier === value) || (key.startsWith("valid_") && picked(cell, value))) continue;
         if (field && before.some((row) => saysIt(row, field, value))) continue;
         changed = true;
         if (key.startsWith(".")) for (const one of key === ".since" ? SINCE : [key.slice(1)]) delete had[one];
