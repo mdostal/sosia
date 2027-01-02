@@ -5,7 +5,11 @@
 #
 #   scripts/package-linux
 #
-# Needs podman or docker. Temporary files go to $TMPDIR.
+# Needs podman or docker. Temporary files go to $TMPDIR. What ships beside the
+# app (vendor/*.json) is fetched into SOSIA_VENDOR_CACHE, else
+# desktop/target/vendor, which the container shares; it checks every file. At
+# the end the packed llama-server is started on clean systems
+# (scripts/package-try --server); the build fails when it does not answer there.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 engine="$(command -v podman || command -v docker)" || { echo "package-linux: needs podman or docker" >&2; exit 2; }
@@ -16,7 +20,10 @@ trap 'rm -rf "$work"' EXIT
 git archive --format=tar -o "$work/source.tar" HEAD
 rm -rf release/linux
 mkdir -p release/linux
-"$engine" run --rm --security-opt label=disable -v "$work/source.tar:/source.tar:ro" -v "$PWD/release/linux:/out" "$image" bash -ceu '
+cache="${SOSIA_VENDOR_CACHE:-$PWD/desktop/target/vendor}"
+mkdir -p "$cache"
+cache="$(cd "$cache" && pwd)" # a relative name would be a volume, not a folder
+"$engine" run --rm --security-opt label=disable -v "$work/source.tar:/source.tar:ro" -v "$PWD/release/linux:/out" -v "$cache:/vendor-cache" -e SOSIA_VENDOR_CACHE=/vendor-cache "$image" bash -ceu '
   tar -xf /source.tar -C /sosia-package-source
   # npm pack and the tests read git; a fresh repo holds nothing of the real one.
   git init -q . && git add -A && git -c user.name=build -c user.email=build@example.com commit -qm build
@@ -25,3 +32,4 @@ mkdir -p release/linux
   cp desktop/target/release/bundle/*/*.AppImage desktop/target/release/bundle/*/*.deb /out/
 '
 ls -l release/linux
+scripts/package-try --server
