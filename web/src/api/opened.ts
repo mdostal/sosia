@@ -101,6 +101,7 @@ export interface Opened {
     };
     presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
     useSpans?: Array<{ from: string | null; to: string | null }>;
+    useDatesHeld?: { from: boolean; to: boolean };
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
   };

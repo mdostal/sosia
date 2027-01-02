@@ -103,7 +103,7 @@ export const yearsOf = (fact: FactRow): string =>
   spanWords(fact, fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
 
 /** What is said of a span of use with no end: held work may say it. */
-const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fact.presence.used === "not_shown" ? "not_shown" : "none"), "end");
+const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fact.useDatesHeld?.to || fact.presence.used === "not_shown" ? "not_shown" : "none"), "end");
 
 /** The spans of use as they are. More than three: the first, the last and how many more; the page has them all. */
 export function formatTechYears(fact: FactRow): string {

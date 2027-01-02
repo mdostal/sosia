@@ -135,7 +135,7 @@ describe("what only the forgotten paper gave goes", () => {
     accept(home, [id], at);
     expect(named(`${WORD} works`)).toBeTruthy();
     await forgotten(a);
-    expect(named("Long Shelf")).toMatchObject({ key: "long shelf", attributes: "{}" });
+    expect(named("Long Shelf")).toMatchObject({ key: "long shelf", attributes: '{"ownerSaw":[]}' });
     expect(holding(WORD)).toEqual([]);
   });
 

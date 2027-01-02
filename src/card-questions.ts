@@ -39,6 +39,7 @@ import {
 import { edgesShown, factHidden, statesFor, type Piece, type Stated } from "./state.ts";
 import { type Asked, type ChoiceSaid, dateChoice, datesChosen, datesTogether, isDateChoice, isOwnDates, type OwnDates, ownDatesAnswer, ownDatesIn, type PaperDates, yearsAsked } from "./date-choice.ts";
 import { valuePrint } from "./join-fill.ts";
+import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versionPrint, whichStayPrint } from "./question-prints.ts";
 import { ANSWER, nameValue, type Sides, sidesOf } from "./question-sides.ts";
 import { keepName, keepNamesOf } from "./kept-names.ts";
@@ -184,6 +185,8 @@ export interface QuestionContext {
   states: (piece: Piece) => Stated;
   shows: (edgeId: number) => boolean;
   facts: FactIdentities;
+  /** What may be shown of a fact while one of its papers is held. */
+  details: FactsShown;
   answers: Map<string, QuestionAnswerRow>;
   spellingClusters: EmployerSpellingCluster[];
   waitingDenials: WaitingDenialRow[];
@@ -660,6 +663,7 @@ export function buildQuestionContext(db: DatabaseSync, preloaded?: PreloadedQues
     states,
     shows,
     facts,
+    details: factsShown(db, { evHolds, aside }),
     answers,
     spellingClusters,
     waitingDenials,
@@ -779,9 +783,9 @@ function loadLiveFact(db: DatabaseSync, factId: number, ctx: QuestionContext): L
   const st = ctx.states({ nodeId: factId }).state;
   if (st === "held") return null;
   const { row } = entry;
-  const attr = parseAttr(row.attributes);
-  const { from, to } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr });
-  const employer = row.kind === "employer" ? row.name : employerOf(factId, ctx.facts);
+  const may = ctx.details.row(row), attr = parseAttr(may.attributes);
+  const { from, to } = datesOf({ kind: row.kind, validFrom: may.valid_from, validTo: may.valid_to, attributes: attr });
+  const employer = row.kind === "employer" ? row.name : ctx.details.employer(factId, employerOf(factId, ctx.facts));
   const issuer = row.kind === "certification" && typeof attr.issuer === "string" && attr.issuer.trim() ? attr.issuer.trim() : null;
   const pieces = ctx.evidenceStmt.all(`node:${factId}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>;
   const affirmPlaces: Place[] = [];
@@ -859,7 +863,7 @@ export function joinedDateAlternatives(db: DatabaseSync, factId: number, ctx: Qu
 
   const out: JoinedDateAlternative[] = [];
   for (const dropId of dropIds) {
-    const node = nodeStmt.get(dropId) as
+    const onFile = nodeStmt.get(dropId) as
       | {
           id: number;
           kind: CareerNodeKind;
@@ -869,7 +873,8 @@ export function joinedDateAlternatives(db: DatabaseSync, factId: number, ctx: Qu
           confirmation_state: string;
         }
       | undefined;
-    if (!node) continue;
+    if (!onFile) continue;
+    const node = ctx.details.row(onFile);
     const { from, to } = datesOf({
       kind: node.kind,
       validFrom: node.valid_from,

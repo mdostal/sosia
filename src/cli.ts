@@ -412,7 +412,7 @@ async function main(): Promise<unknown> {
     find: (db) => {
       const { kind } = values;
       if (kind !== undefined && kind !== "fact" && kind !== "evidence" && kind !== "recording") throw new Error(`Unknown kind: ${kind}`);
-      return search(db, text, { ...(kind ? { kind } : {}), meaning: meaningFor(home) });
+      return search(db, text, { ...(kind ? { kind } : {}), meaning: meaningFor(home), home });
     },
     open: (db) => open(db, text) ?? "Nothing is stored under that link",
     prove: (db) => prove(db, text),

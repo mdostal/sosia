@@ -1,7 +1,6 @@
 // "One" loses nothing (same-name.ts): the fact that stays gets what it lacks from the other, and the question says before
 // the answer what it gets, and what the other one says differently. Every column and attribute is gone through; none is
 // named to be kept, only the few that are no value of the fact are named to be left.
-import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { evidenceHolds } from "./evidence-held.ts";
@@ -9,7 +8,7 @@ import { lifeOf } from "./graph/life.ts";
 import { listCareerFacets, type FluencyTier } from "./graph/index.ts";
 import { attributesShown, versionsShown } from "./held-names.ts";
 import { facetsShown } from "./held.ts";
-import { FILL_COLUMNS as COLUMNS } from "./joined.ts"; // What says something of a fact. Its dates are filled by the join itself; the rest is its identity and its own history.
+import { FILL_COLUMNS as COLUMNS, keyPrint } from "./joined.ts"; // What says something of a fact. Its dates are filled by the join itself; the rest is its identity and its own history.
 import { narrowerLife } from "./own-marks.ts";
 import type { Holds } from "./recording-hold.ts";
 import type { statesFor } from "./state.ts";
@@ -19,7 +18,7 @@ import { levelOf } from "./twin.ts";
 export interface Told { what: string; value: string; /** What the kept one says, beside a value that is left out. */ yours?: string }
 
 const EMPTY = (column: string, value: unknown): boolean => value === null || value === undefined || (column === "evidence_refs" && value === "[]");
-/** `start` and `end` are dates as an older import wrote them, `autoMadeEmployer` says who made the row, and `ownerSaw` is what the yes to that fact covered (certificate-shown.ts). */
+/** `start` and `end` are dates as an older import wrote them, `autoMadeEmployer` says who made the row, and `ownerSaw` is what the yes to that fact covered (owner-saw.ts). */
 const NO_VALUE = new Set(["start", "end", "autoMadeEmployer", "ownerSaw"]);
 /** What the owner said about since when, and the year read from it, are one value. */
 export const SINCE = ["since", "sinceOwn", "sinceWords"];
@@ -37,7 +36,7 @@ type VersionRow = Record<(typeof VERSION)[number], string | null> & { id: number
 export type Stood = [print: string, seq: number, at: string];
 export type FillEntry = { t: "fill"; id: number; c: number[]; k: Array<[print: string, empty: 0 | 1, value?: string]>; v: Array<[id: number, at: string, columns: number[]]>; at: string; y?: number; over?: 1; stood?: Stood[]; out?: { was: string; rows: string[] } };
 
-export const keyPrint = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 16);
+export { keyPrint };
 /** So what was filled is known again when the other fact shows it differently by then: a name in it can be held since. */
 export const valuePrint = (value: unknown): string => keyPrint(JSON.stringify(value));
 /** The newest piece of evidence: a yes to the whole fact that comes later was given with the filled values there. */

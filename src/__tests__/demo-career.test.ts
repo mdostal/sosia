@@ -91,13 +91,13 @@ const PLAIN_COUNTS = {
   twin_meta: 3,
   undone: 0,
 };
-/** The words, dates and states of the plain demo, taken at the same moment. */
+/** The words, dates and states of the plain demo, taken at the same moment; without what each yes covered, which came later. */
 const PLAIN_WORDS = "a2fe86a7d71ee7eb5ff1070cff468069b49b90714a85fe19af11bc948c1b7a9b";
 const wordsOf = (home: string): string =>
   createHash("sha256")
     .update(
       JSON.stringify([
-        all(home, "SELECT id, kind, name, valid_from, valid_to, confirmation_state, attributes, created_at FROM career_nodes ORDER BY id"),
+        all(home, "SELECT id, kind, name, valid_from, valid_to, confirmation_state, json_remove(attributes, '$.ownerSaw') AS attributes, created_at FROM career_nodes ORDER BY id"),
         all(home, "SELECT id, from_id, to_id, relation, confirmation_state, created_at FROM career_edges ORDER BY id"),
         all(home, "SELECT id, target, source_kind, source, passage, owner_confirmed, created_at FROM career_evidence ORDER BY id"),
         all(home, "SELECT id, external_id, occurred_at, title, body FROM episodes ORDER BY id"),

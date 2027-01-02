@@ -9,7 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { certificateTwins, shownCertificates } from "./certificate-guard.ts";
 import { type ChoiceSaid, isOwnDates, keptSays } from "./date-choice.ts";
-import { watchOwnerSaw } from "./certificate-shown.ts";
+import { watchOwnerSaw } from "./owner-saw.ts";
 import { withoutWords } from "./facet-words.ts";
 import { forgetPieces } from "./gone-pieces.ts";
 import { careerNodeKey } from "./graph/index.ts";

@@ -268,6 +268,9 @@ describe("the reads", () => {
       expect(answer.body, query).toContain("That is not a place in this list. Open the list again from the top.");
     }
     expect((await get(server.port, key, "/api/evidence?fact=sosia%3Afact%2F1")).status).toBe(200);
+    const bare = await get(server.port, key, "/api/evidence?fact=1");
+    expect(bare.status).toBe(400);
+    expect(JSON.parse(bare.body)).toMatchObject({ error: { code: "bad_request", message: "That request is not one Sosia understands." } });
     expect((await get(server.port, key, "/api/recordings?held=1")).json().items.length).toBeGreaterThan(0);
     expect((await get(server.port, key, "/api/waiting")).json().items.length).toBeGreaterThan(0);
     expect(Array.isArray((await get(server.port, key, "/api/find?q=jig")).json())).toBe(true);

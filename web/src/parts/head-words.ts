@@ -474,14 +474,14 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
   const seen = opened.head?.presence;
   const month = (date: string) => formatShortDate(date);
   // Of one span among several nobody knows whether a held piece has its end: then nothing is said of it.
-  const unsaidEnd: Seen | undefined = seen?.end === "not_shown" ? "not_shown" : opened.held ? undefined : "none";
+  const unsaidEnd: Seen | undefined = seen?.end === "not_shown" || opened.head?.useDatesHeld?.to ? "not_shown" : opened.held ? undefined : "none";
   const places = isTechnology(opened.fact.kind) ? usedPlaces(opened) : [];
   const sure = countedWords(places), counted = sure ?? countedWords(places, anyPlace);
   if (counted) {
     // Only what counts has years here. What waits stands in the list with its question, and where nothing else does, it is a perhaps.
     const { spans, someWithout } = countedYears(places, sure ? undefined : anyPlace);
     const years = and(spansSaid(spans, missing(unsaidEnd, "end")));
-    const unknown = years ? (someWithout && !opened.held ? missing("none", "someYears") : null) : missing(either(seen?.start, seen?.end), "years");
+    const unknown = years ? (someWithout && opened.head?.useDatesHeld ? missing("not_shown", "someYears") : someWithout && !opened.held ? missing("none", "someYears") : null) : missing(either(seen?.start, seen?.end), "years");
     return [`${sure ? "Used" : "Perhaps used"} in ${counted}`, years, unknown].filter(Boolean).join(", ");
   }
   // The page says it once, where its list would stand.
@@ -492,7 +492,7 @@ function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
   }
   let said: Array<string | null | undefined | false>;
   const uses = piece.kind === "technology" || piece.kind === "skill";
-  const unshown: Seen | undefined = seen && (seen.used === "not_shown" ? "not_shown" : "none");
+  const unshown: Seen | undefined = seen && (opened.head?.useDatesHeld?.to || seen.used === "not_shown" ? "not_shown" : "none");
   const spans = uses ? spansSaid(opened.head?.useSpans ?? [], missing(unshown, "end")) : [];
   // With no dated use, a date of its own is said as any other: the list's cell says it too.
   if (uses && (spans.length || !(opened.fact.from || opened.fact.to))) {

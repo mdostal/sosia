@@ -494,11 +494,11 @@ function Facts({ theme }: { theme: Theme }) {
         {theme.undated ? `, ${theme.undated.toLocaleString("en")} without a date` : ""}
       </dd>
       <dt>Level</dt>
-      <dd>{theme.level ? theme.level.charAt(0).toUpperCase() + theme.level.slice(1) : "No level set"}</dd>
+      <dd>{theme.level ? theme.level.charAt(0).toUpperCase() + theme.level.slice(1) : theme.levelNotShown ? "Not shown" : "No level set"}</dd>
       <dt>Proof</dt>
       <dd>{PROOF_SAYS[theme.proof]}</dd>
       <dt>Last used</dt>
-      <dd>{theme.lastUsed ? day(theme.lastUsed) : "Not on file"}</dd>
+      <dd>{theme.lastUsed ? day(theme.lastUsed) : theme.lastUsedNotShown ? "Not shown" : "Not on file"}</dd>
       <dt>Your yes</dt>
       <dd>{theme.confirmed ? "Confirmed by you" : theme.answer === "denied by the owner" ? "Denied by you" : theme.answer === "withdrawn" ? "Withdrawn" : "Not confirmed by you yet"}</dd>
     </dl>
@@ -507,7 +507,7 @@ function Facts({ theme }: { theme: Theme }) {
 
 /** What is missing, with the way to add it. Until the owner can add it here, that way is the record. */
 function Stronger({ theme }: { theme: Theme }) {
-  const missing = [theme.proof < 2 ? "Nothing to show for it yet" : "", theme.level ? "" : "No level set", theme.confirmed ? "" : "Not confirmed by you yet"].filter(Boolean);
+  const missing = [theme.proof < 2 ? "Nothing to show for it yet" : "", theme.level || theme.levelNotShown ? "" : "No level set", theme.confirmed ? "" : "Not confirmed by you yet"].filter(Boolean);
   if (missing.length === 0 || OFF_MAP.has(theme.answer)) return null;
   return (
     <section className="map-stronger" aria-label={`Make ${theme.name} stronger`}>

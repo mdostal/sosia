@@ -63,7 +63,7 @@ import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInter
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
-import { find, prove, readDocument, status } from "../twin.ts";
+import { find, levelsNotShown, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
@@ -176,7 +176,7 @@ const QUERIES = {
     limit,
     // A cursor by name belongs to order=name, a cursor by id to the other order.
   }).refine((q) => q.after === undefined || q.after.includes("~") === (q.order === "name"), { path: ["after"] }),
-  evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
+  evidence: z.object({ fact: z.string().regex(/^sosia:fact\/\d+$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.
   waiting: z.object({ after: z.string().regex(/^s?\d+$/).optional(), limit }),
@@ -2131,8 +2131,8 @@ async function handle(
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
     // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
     const withWaiting = (db: DatabaseSync) => {
-      const twinId = getMeta(db, "twin_id");
-      return { ...status(db), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
+      const twinId = getMeta(db, "twin_id"), noLevelShown = levelsNotShown(db);
+      return { ...status(db), ...(noLevelShown ? { levelsNotShown: noLevelShown } : {}), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
     };
     let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
@@ -2231,7 +2231,7 @@ async function handle(
 
   if (pathname === "/api/search") {
     const { q, ...which } = parse(QUERIES.find, searchParams);
-    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home) }));
+    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home), home: opts.home }));
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);

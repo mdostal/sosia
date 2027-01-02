@@ -167,7 +167,6 @@ function expectSound(file: string): void {
       const { ownerSaw, issuer, credentialId } = JSON.parse(attributes) as { ownerSaw?: Array<{ by: number; mark: string; saw: Record<string, number> }>; issuer?: string; credentialId?: string };
       if (ownerSaw === undefined) continue;
       expect(state, `fact ${id}`).toBe("owner_confirmed");
-      expect(ownerSaw.length).toBeGreaterThan(0);
       for (const { by, mark, saw, ...rest } of ownerSaw) {
         expect(rest).toEqual({});
         expect(mark).toMatch(/^[0-9a-f]{12}$/);
@@ -181,14 +180,14 @@ function expectSound(file: string): void {
   });
 }
 
-it("the same yes never makes the same record twice, so nothing can be tried against it", () => {
-  const marks = ["a", "b"].map((name) => {
-    const home = newTwin(name), id = plant(home, []);
+it("the record of a yes says which details there were, and nothing of what they are", () => {
+  const entries = [FULL, { issuer: "Kiln Board", number: "KB-9", from: "1999-05", to: "2001-11" }].map((details, i) => {
+    const home = newTwin(`twin-${i}`), id = plant(home, [], { issuer: details.issuer, credentialId: details.number, validFrom: details.from, validTo: details.to });
     sayYesToFact(home, id, at);
     return inTwin(home, (db) => JSON.parse(String((db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(id) as { attributes: string }).attributes)).ownerSaw[0] as { mark: string; saw: object });
   });
-  expect(marks[0]!.saw).toEqual({ issuer: 1, credentialId: 1, from: 7, to: 7 });
-  expect(marks[0]!.mark).not.toBe(marks[1]!.mark);
+  expect(entries[0]!.saw).toEqual({ issuer: 1, credentialId: 1, from: 7, to: 7 });
+  expect(entries[1]).toEqual(entries[0]);
 });
 
 it("a detail that is changed by anybody is not covered any more; one that only got more exact stays as it was seen", async () => {

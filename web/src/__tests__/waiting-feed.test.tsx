@@ -49,6 +49,22 @@ it('shows both ambiguous records and marks unconfirmed on-file details honestly'
  render(<Waiting onSessionEnded={()=>{}}/>);await screen.findByRole('heading',{name:'Kiln upgrade 1'});expect(screen.getByText(/Which fact is this/)).toBeTruthy();expect(screen.getAllByRole('link',{name:'Kiln'})).toHaveLength(2);expect(screen.getByText(/On file, unconfirmed/)).toBeTruthy();
 });
 
+it('says not shown, and never not on file, for what only a held paper says', async () => {
+  const gaps = { summary: null, from: null, to: null, employer: null }, routes = (more: object) => ({ '/api/status': { body: { twin: { ...STATUS, mode: 'own' } } }, '/api/facts': { body: { items: [], next: null } }, '/api/waiting': { body: { items: [{ ...item(), existing: { name: 'Kiln', confirmed: true, ...gaps, ...more } }, { ...item(2), matches: [{ link: 'sosia:fact/1', name: 'Kiln', ...gaps, ...more }] }], next: null } } });
+  fakeServer(routes({ notShown: true }));
+  const held = render(<Waiting onSessionEnded={() => {}} />);
+  expect(await screen.findByText(/On file, with years that are not shown; this file says 2019 to 2022/)).toBeTruthy();
+  expect(screen.getByText(/On file: not shown\./)).toBeTruthy();
+  expect(screen.getByText(/Employer not shown · Start not shown to end not shown/)).toBeTruthy();
+  expect(screen.getByText('Summary not shown')).toBeTruthy();
+  expect(held.container.textContent).not.toMatch(/unknown|not on file|No summary on file/i);
+  held.unmount();
+  fakeServer(routes({}));
+  render(<Waiting onSessionEnded={() => {}} />);
+  expect(await screen.findByText(/You said unknown to unknown; this file says 2019 to 2022/)).toBeTruthy();
+  expect(screen.getByText('No summary on file')).toBeTruthy();
+  expect(screen.queryByText(/not shown/)).toBeNull();
+});
 it('sends the explicit record choice for an ambiguous source',async()=>{
  const {calls}=fakeServer({'/api/status':{body:{twin:{...STATUS,mode:'own'}}},'/api/facts':{body:{items:[],next:null}},'/api/waiting':{body:{items:[{...item(),matches:[{link:'sosia:fact/11',name:'Kiln',employer:'Northwind',from:'2018',to:null,summary:'Owner words',confirmed:true},{link:'sosia:fact/12',name:'Kiln',employer:'Southwind',from:'2019',to:null}]}],next:null}},'/api/suggestions/accept':{body:{id:1,fact:'sosia:fact/11',state:'yes',refused:[]}}});
  render(<Waiting onSessionEnded={()=>{}}/>);await screen.findByRole('heading',{name:'Kiln upgrade 1'});
