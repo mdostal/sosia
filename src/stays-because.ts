@@ -3,7 +3,7 @@
 // to the fact itself cannot. It never says that the thing came in with the answer: it can be there without it too.
 import type { DatabaseSync } from "node:sqlite";
 
-import { hasTable } from "./joined.ts";
+import { hasTable, joinedAway } from "./joined.ts";
 
 export const LATER_RESTS_ON_LINE = "A later change rests on this line; take that one back first.";
 export const YES_FIRST = "Undo would change something you said yes to. Take that yes back first.";
@@ -40,7 +40,18 @@ const goneByAnswer = (db: DatabaseSync, { target }: Said): boolean =>
   target.startsWith("node:") && hasTable(db, "question_answers") && one(db, "SELECT 1 FROM question_answers WHERE state = 'answered' AND (json_extract(undo, '$.invalidatedFactId') = ?1 OR (json_type(undo, '$.no') = 'object' AND json_extract(undo, '$.pair[1]') = ?1))", Number(target.slice("node:".length)));
 
 const yesWords = (db: DatabaseSync, said: readonly Said[]): string => (said.length && said.every(({ target }) => yesCanGo(db, target)) ? YES_FIRST : YES_STAYS);
-const noWords = (db: DatabaseSync, said: readonly Said[]): string => (said.length && said.every((one) => goneByAnswer(db, one)) ? NO_BY_ANSWER : NO_STAYS);
+/** What was joined into another is off file as well, and nobody said no to it. A tie goes with its end. */
+function joined(db: DatabaseSync, { target }: Said, away: ReadonlySet<number>): boolean {
+  const [of, raw] = target.split(":") as [string, string], id = Number(raw);
+  if (of === "node") return away.has(id);
+  const tie = db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(id) as { from_id: number; to_id: number } | undefined;
+  return tie !== undefined && (away.has(Number(tie.from_id)) || away.has(Number(tie.to_id)));
+}
+function noWords(db: DatabaseSync, said: readonly Said[]): string {
+  const away = joinedAway(db), no = said.filter((one) => !joined(db, one, away));
+  if (said.length && !no.length) return JOINED;
+  return no.length && no.every((one) => goneByAnswer(db, one)) ? NO_BY_ANSWER : NO_STAYS;
+}
 
 /** `reason`: as `giveBackIn` gives it, for what it could not give back. */
 export function staysBecause(db: DatabaseSync, { target, reason }: { target: string; reason: string }): string {

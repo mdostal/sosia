@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { autoNotice, rateAuto, runAuto, setAuto, takeAgain, takeBackRating, undoAuto, type AutoLevel } from "../auto-accept.ts";
 import { answerQuestion, openQuestions, takeBackAnswer, type AskedQuestion } from "../card-questions.ts";
 import { forget } from "../forget.ts";
+import { joinFacts, undoJoin } from "../join.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { opened } from "../opened.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
@@ -622,6 +623,22 @@ describe("a later job that went to the firm the owner said is the same", () => {
     expect(stands()).toEqual(before);
     if (!one.first) return;
     await one.first();
+    expect(takeBack, "what it says to do first is enough").not.toThrow();
+  });
+
+  for (const [way, taken] of Object.entries({ "said yes to": (id: number) => void accept(home, [id], tick()), "taken in by a pass": async () => void (await run("wide")) })) it(`a firm ${way} and joined into another since: that join first, nobody said no to it`, async () => {
+    const firm = (name: string, from: string): Paper => paper({ do: "fact", kind: "employer", name, from });
+    two({ do: "fact", kind: "employer", name: "Larkspur Maps", from: "2001" });
+    await taken(rows("SELECT id FROM suggestions WHERE state = 'waiting'")[0]!.id);
+    firm("Larkspur Maps", "2003");
+    const takeBack = answer(ask("dates"), { pick: "2003" });
+    firm("Tide Charts", "1999");
+    accept(home, [rows("SELECT id FROM suggestions WHERE state = 'waiting' ORDER BY id DESC")[0]!.id], tick());
+    const { join } = joinFacts(home, idOf("Tide Charts"), idOf("Larkspur Maps"), { now: new Date((clock += 1000)) });
+    const before = stands();
+    expect(takeBack).toThrow(expect.objectContaining({ code: "decided", message: "Undo would change something that is joined with another. Undo that join first." }));
+    expect(stands()).toEqual(before);
+    undoJoin(home, join, { now: new Date((clock += 1000)) });
     expect(takeBack, "what it says to do first is enough").not.toThrow();
   });
 
