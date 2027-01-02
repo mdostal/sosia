@@ -317,6 +317,9 @@ describe("the drawn timeline (rt-80)", () => {
     await chart();
     expect(document.body.outerHTML).toContain("From May 2010");
     expect(document.body.outerHTML).not.toMatch(/end not on file|not shown/);
+    // Months, far from its start: the same silence.
+    await userEvent.setup().click(screen.getByRole("button", { name: "Months" }));
+    expect(screen.getByText(/Workshop manager began in May 2010\./).textContent).not.toMatch(/still going/);
     cleanup();
     show(only({ presence: { ...base, employer: "there", end: "none" } }));
     await chart();
@@ -430,7 +433,7 @@ describe("the drawn timeline (rt-80)", () => {
     expect(legend).toBeTruthy();
     expect(legend.textContent).toContain("It ended");
     expect(legend.textContent).toContain("Still going: a source says so");
-    expect(legend.textContent).toContain("End not on file: it may have ended or not");
+    expect(legend.textContent).toContain("It may have ended or not");
     expect(legend.textContent).toContain("School");
     expect(legend.textContent).toContain("Certificate that ran out");
   });

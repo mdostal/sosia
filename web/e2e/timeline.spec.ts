@@ -238,7 +238,7 @@ test("employer order, full 1440 width, non-overlapping axis, 264 px names, lanes
   await expect(learnedRow.locator(".tl-pt.is-past")).toHaveCount(1);
   const legend = chart.locator(".tl-key");
   await expect(legend).toBeVisible();
-  for (const text of ["It ended", "Still going: a source says so", "End not on file: it may have ended or not", "School", "Certificate", "Certificate that ran out", "Waiting for your yes"]) {
+  for (const text of ["It ended", "Still going: a source says so", "It may have ended or not", "School", "Certificate", "Certificate that ran out", "Waiting for your yes"]) {
     await expect(legend).toContainText(text);
   }
 
@@ -599,6 +599,60 @@ for (const how of ["hold", "forget"] as const) {
     }
   });
 }
+
+for (const close of ["Close", "Escape"] as const) {
+  test(`after a hold two pages deep no held name is left to go back to, and ${close} closes the panel alone`, async ({ page, serve }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const chart = await openTimeline(page, await serve("drawn-timeline"));
+    const opened = page.locator("#tl-opened-page");
+    const title = opened.locator(".pg-title");
+    const source = page.getByRole("complementary", { name: "Source" });
+    const hold = async (paper: RegExp) => {
+      await opened.getByRole("button", { name: paper }).first().click();
+      await page.getByRole("button", { name: "Open the paper" }).first().click();
+      await source.getByRole("button", { name: /^Hold this paper/ }).click();
+      await expect(source.getByRole("button", { name: /^Let it go/ })).toBeVisible();
+    };
+    const shut = async () => {
+      if (close === "Close") await source.getByRole("button", { name: "Close", exact: true }).click();
+      else await page.keyboard.press("Escape");
+      await expect(source).toHaveCount(0);
+    };
+    const row = chart.locator("li.tl-row-group", { hasText: "Larkspur Maps" });
+    await row.getByRole("button", { name: /Interim operations lead/ }).click();
+    await opened.locator("[data-link]", { hasText: "Larkspur Maps" }).first().click();
+    await expect(title).toHaveText("Larkspur Maps");
+    await hold(/larkspur-note-03\.txt/);
+    await expect(page.locator("main")).not.toContainText("Interim operations lead");
+    await shut();
+    // The page stays, its title has the focus, and nothing leads back to what is held.
+    await expect(title).toHaveText("Larkspur Maps");
+    await expect(title).toBeFocused();
+    await expect(opened.getByText(/^Back/)).toHaveCount(0);
+
+    // A piece that is gone closes its page: the focus goes to the row it stood under.
+    await page.keyboard.press("Escape");
+    await expect(opened).toHaveCount(0);
+    await row.getByRole("button", { name: /Senior software developer/ }).click();
+    await expect(title).toHaveText("Senior software developer");
+  });
+}
+
+test("the page of a piece that goes with its paper closes, and the focus goes to its row", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("drawn-timeline"));
+  const opened = page.locator("#tl-opened-page");
+  const row = chart.locator("li.tl-row-group", { hasText: "Larkspur Maps" });
+  await row.getByRole("button", { name: /Interim operations lead/ }).click();
+  await opened.getByRole("button", { name: /larkspur-note-03\.txt/ }).first().click();
+  await page.getByRole("button", { name: "Open the paper" }).first().click();
+  const source = page.getByRole("complementary", { name: "Source" });
+  await source.getByRole("button", { name: /^Hold this paper/ }).click();
+  await expect(opened).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(source).toHaveCount(0);
+  await expect(row.locator("button.tl-emp")).toBeFocused();
+});
 
 test("a career whose jobs have no employer on file is counted, and says what is still going", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
