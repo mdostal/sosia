@@ -756,6 +756,8 @@ for (const vp of [
       });
       expect(nonTokenFonts).toEqual([]);
 
+      // Opening content can start its own fade after the initial layout checks.
+      await still(page);
       const { violations } = await new AxeBuilder({ page }).analyze();
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
       expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
