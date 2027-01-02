@@ -936,7 +936,7 @@ describe("Page widened opened mode (rt-79)", () => {
     rerender(<Page opened={cert} state="ready" mirror />);
     expect(screen.getByRole("heading", { level: 2, name: "Harbour Safety Level 2" })).toBeTruthy();
     expect(screen.getByText(/copy of what GigRadar holds/)).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 3, name: /^Given by\s+1$/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: /^Where it belongs\s+1$/ })).toBeTruthy();
   });
 
   it("explains the '?' mark on a project line of an opened job for pointer, keyboard focus and screen readers", () => {
@@ -1121,5 +1121,223 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
     const ids = [...container.querySelectorAll(".pg-sub-group")].map((el) => el.id);
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
+  });
+});
+
+describe("the page of a technology, a project, a client, a certificate and every other kind (rt-81)", () => {
+  const line = (id: number, name: string, more: Partial<OpenedLine> = {}): OpenedLine => ({ name, link: `sosia:fact/${id}`, state: "yes", takenIn: false, from: null, to: null, sources: [], ...more });
+  const there = Object.fromEntries(["sources", "employer", "project", "client", "technology", "used", "under", "start", "end"].map((k) => [k, "there"])) as NonNullable<Opened["head"]>["presence"];
+  const pageOf = (kind: Opened["fact"]["kind"], name: string, groups: Opened["groups"], more: Partial<Opened> = {}, presence: Partial<typeof there> = {}): Opened => ({
+    fact: { id: 1, link: "sosia:fact/1", kind, name, from: null, to: null, state: "yes", takenIn: false },
+    groups,
+    numbered: makeOpenedSources(2),
+    held: 0,
+    head: { sources: 1, heldSources: 0, presence: { ...there, ...presence } },
+    ...more,
+  });
+  const corrigan = line(2, "Corrigan & Vale Print", { from: "2009", to: "2012", sources: [1] });
+  const orders = line(4, "Print orders", { from: "2016", to: "2017", state: "taken_in", takenIn: true, sources: [2], under: [{ kind: "clients", lines: [line(5, "Tansy & Rook")] }, { kind: "results", lines: [line(6, "Half the turnaround")] }] });
+  const larkspur = line(3, "Larkspur Maps", { from: "2016", to: "2017", state: "taken_in", takenIn: true, under: [{ kind: "projects", lines: [orders] }] });
+  const waits = line(7, "Harrow & Finch", { from: "2020", to: "2021", state: "waits", suggestion: "s41", sources: [2] });
+  const text = (selector: string, root: ParentNode = document) => root.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? null;
+
+  it("says in how many jobs a technology was used and when, and lists each place once, oldest first", () => {
+    const { container } = render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines: [corrigan, larkspur, waits] }])} state="ready" onOpen={() => {}} />);
+    expect(text(".pg-when")).toBe("Used in 2 jobs, 2009 to 2012 and 2016 to 2017");
+    expect(text(".pg-ties")).toBeNull();
+    expect(text(".pg-sec-h")).toBe("Where you used it in 2 jobs");
+    const places = [...container.querySelectorAll(".pg-sec > .pg-list > .pg-line")];
+    expect(places.map((place) => text(".pg-a", place))).toEqual(["Corrigan & Vale Print", "Larkspur Maps", "Harrow & Finch"]);
+    for (const name of ["Corrigan & Vale Print", "Larkspur Maps"]) expect(container.textContent!.split(name)).toHaveLength(2);
+    // The employer is the heading of its part: what says so, and how sure it is, stands at the line under it.
+    expect(places[0]!.querySelector(":scope > .pg-row .pg-ref")).toBeNull();
+    expect(text(".pg-sub-list .pg-row", places[0]!)).toBe("From your time there 2009 to 2012Yes1");
+    expect(places[1]!.textContent).not.toContain("From your time there");
+    expect([...places[1]!.querySelectorAll(".pg-sub-k")].map((k) => k.textContent)).toEqual(["for", "result"]);
+    // What waits is listed with its mark, and followed like the rest.
+    expect(within(places[2] as HTMLElement).getByRole("img", { name: "that you used it here waits for your yes" })).toBeTruthy();
+    expect(within(places[2] as HTMLElement).getByRole("link", { name: "Harrow & Finch" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Answer on the card" }).getAttribute("href")).toBe("#/waiting?card=s41");
+    expect(screen.getByRole("link", { name: "Undo what was taken in" }).getAttribute("href")).toBe("#/waiting?tab=auto");
+  });
+
+  it("marks a source that says no at its number and in the margin, and the line that nobody decided as one sources disagree on", () => {
+    const numbered = makeOpenedSources(2, [2]);
+    const { container } = render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines: [line(2, "Corrigan & Vale Print", { from: "2009", to: "2012", state: "waits", sources: [1, 2] }), line(3, "Larkspur Maps", { sources: [1, 2] })] }], { numbered })} state="ready" />);
+    const [open, decided] = [...container.querySelectorAll(".pg-sec > .pg-list > .pg-line")];
+    expect(open!.textContent).toContain("Sources disagree");
+    expect(decided!.textContent).not.toContain("Sources disagree");
+    expect(within(open as HTMLElement).getByRole("button", { name: /^Source 2, .*, says no$/ })).toBeTruthy();
+    const [yes, no] = [...container.querySelectorAll("li.pg-src")];
+    expect(yes!.textContent).toContain("2 lines here");
+    expect(no!.textContent).toContain("Says no");
+    expect(no!.textContent).not.toMatch(/lines? here/);
+  });
+
+  it("offers nothing to answer on a copy of GigRadar", () => {
+    render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines: [waits] }])} state="ready" mirror />);
+    expect(screen.queryByRole("link", { name: "Answer on the card" })).toBeNull();
+  });
+
+  it("gives no year to what has none, and never fills a gap between two times", () => {
+    const at = (...lines: OpenedLine[]) => {
+      cleanup();
+      render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines }], {}, { start: lines.some((l) => l.from) ? "there" : "none", end: "none" })} state="ready" />);
+      return text(".pg-when");
+    };
+    expect(at(line(2, "Alder"))).toBe("Used in 1 job, years not on file");
+    expect(at(corrigan, line(2, "Alder"))).toBe("Used in 2 jobs, 2009 to 2012, some years not on file");
+    expect(at(line(2, "Alder", { from: "2009", to: "2012" }), line(3, "Birch", { from: "2013", to: "2014" }))).toBe("Used in 2 jobs, 2009 to 2014");
+    expect(at(line(2, "Alder", { from: "2009", to: "2012" }), line(3, "Birch", { from: "2014", to: "going" }))).toBe("Used in 2 jobs, 2009 to 2012 and 2014, still going");
+    // Two projects at one job with years between them: the stay is no single time of use.
+    const two = line(3, "Birch", { from: "2009", to: "2018", under: [{ kind: "projects", lines: [line(8, "First", { from: "2009", to: "2010" }), line(9, "Last", { from: "2017", to: "2018" })] }] });
+    expect(at(two)).toBe("Used in 1 job, 2009 to 2010 and 2017 to 2018");
+  });
+
+  it("counts a stay once, also with a tie to that employer or a project there of which nobody knows the stay", () => {
+    const first = line(3, "Larkspur Maps", { from: "2009", to: "2011", under: [{ kind: "projects", lines: [line(8, "First", { from: "2009", to: "2011" })] }] });
+    const second = line(3, "Larkspur Maps", { from: "2016", to: "2018", under: [{ kind: "projects", lines: [line(9, "Last", { from: "2016", to: "2018" })] }] });
+    const at = (...lines: OpenedLine[]) => {
+      cleanup();
+      render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines }])} state="ready" />);
+      // Counted or not, each is listed.
+      expect(document.querySelectorAll(".pg-sec > .pg-list > .pg-line")).toHaveLength(lines.length);
+      return [text(".pg-when"), text(".pg-sec-h")];
+    };
+    const itself = line(3, "Larkspur Maps", { noStay: true, sources: [1] });
+    // A tie to a dated stay itself has the years; an undated project in it takes none away.
+    expect(at({ ...first, sources: [1], under: undefined }, { ...corrigan, under: [{ kind: "projects", lines: [line(11, "Proof sheets")] }] })[0]).toBe("Used in 2 jobs, 2009 to 2012");
+    const undated = line(3, "Larkspur Maps", { noStay: true, under: [{ kind: "projects", lines: [line(10, "Some atlas")] }] });
+    for (const loose of [itself, undated]) {
+      expect(at(first, second, loose)).toEqual(["Used in 2 jobs, 2009 to 2011 and 2016 to 2018", "Where you used it in 2 jobs"]);
+      expect(at(first, loose)).toEqual(["Used in 1 job, 2009 to 2011", "Where you used it in 1 job"]);
+      // Where it is all there is, or the stay beside it only waits, it is a job.
+      expect(at(loose)[1]).toBe("Where you used it in 1 job");
+      expect(at({ ...first, state: "waits", under: [] }, loose)[1]).toBe("Where you used it in 1 job");
+      expect(at(corrigan, loose)[1]).toBe("Where you used it in 2 jobs");
+    }
+  });
+
+  it("says what was built right under a project's head, as plain text, and only the first line in a list", () => {
+    const built = "Built the order desk that prints labels for forty shops.";
+    const project = pageOf("project", "Order desk", []);
+    const of = (fact: Partial<Opened["fact"]>) => {
+      cleanup();
+      return render(<Page opened={{ ...project, fact: { ...project.fact, ...fact } }} state="ready" />).container;
+    };
+    const shown = of({ summary: `${built} <b>Bold</b>` });
+    expect(text(".pg-built", shown)).toBe(`${built} <b>Bold</b>`);
+    expect(shown.querySelector(".pg-head")!.nextElementSibling!.className).toBe("pg-built");
+    expect(text(".pg-built", of({ summaryHeld: true }))).toBe("What was built is not shown.");
+    expect(of({}).querySelector(".pg-built")).toBeNull();
+    cleanup();
+    const list = [{ kind: "projects" as const, lines: [line(4, "Order desk", { summary: built }), line(5, "Shelf labels")] }];
+    const { container } = render(<Page opened={pageOf("employer", "Larkspur Maps", list)} state="ready" />);
+    expect([...container.querySelectorAll(".pg-row")].map((row) => text(".pg-built-line", row))).toEqual([built, null]);
+    cleanup();
+    const { container: tech } = render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines: [line(3, "Larkspur Maps", { from: "2016", to: "2017", under: list })] }])} state="ready" />);
+    expect(text(".pg-built-line", tech)).toBe(built);
+  });
+
+  it("counts a project without an employer as a project, and a stay whose project has the yes", () => {
+    const stay = line(3, "Larkspur Maps", { from: "2012", to: "2018", state: "waits", suggestion: "s9", under: [{ kind: "projects", lines: [line(4, "Print orders", { from: "2016", to: "2017" })] }] });
+    render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines: [stay] }, { kind: "projects", lines: [line(8, "Evening atlas", { from: "2014", to: "2014" })] }])} state="ready" />);
+    expect(text(".pg-when")).toBe("Used in 1 job and 1 project, some time in 2014 and 2016 to 2017");
+    expect(screen.getByText("A project")).toBeTruthy();
+  });
+
+  it.each([
+    ["none", "Not tied to any work."],
+    ["not_shown", "Where you used it is not shown."],
+  ] as const)("says once that a technology is tied to nothing (%s), with no button that does nothing", (used, said) => {
+    const { container } = render(<Page opened={pageOf("skill", "Press tools", [], { held: used === "none" ? 0 : 1 }, { used, under: used, start: used, end: used })} state="ready" onOpen={() => {}} onOpenSource={() => {}} />);
+    expect(text(".pg-none")).toBe(said);
+    expect(container.textContent!.toLowerCase().split(said.slice(0, -1).toLowerCase())).toHaveLength(2);
+    expect(text(".pg-when")).toBeNull();
+    expect(screen.queryByRole("button", { name: /say where/i })).toBeNull();
+  });
+
+  it("keeps the talks closed, says that they are no use, and opens a talk from its line", async () => {
+    const onOpenSource = vi.fn();
+    const talks = Array.from({ length: 11 }, (_, i) => line(0, `Talk ${i + 1}`, { link: `sosia:recording/${i + 1}#turn=2`, state: "waits", from: "2024-01-05" }));
+    const opened = pageOf("skill", "Orderbase", [{ kind: "employers", lines: [corrigan] }, { kind: "talks", lines: talks }], { held: 2 });
+    const { rerender } = render(<Page opened={opened} state="ready" onOpenSource={onOpenSource} />);
+    const button = screen.getByRole("button", { name: "Also came up in 11 talks" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Talk 1")).toBeNull();
+    expect(text(".pg-sure")).not.toMatch(/talk|wait/);
+    await userEvent.click(button);
+    expect(screen.getByText("Talking about it is not using it, so these give no years.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Talk 1" }));
+    expect(onOpenSource.mock.calls[0]![0]).toBe("sosia:recording/1#turn=2");
+    expect(screen.getByText("2 held pieces, not shown.")).toBeTruthy();
+    rerender(<Page opened={{ ...opened, groups: [{ kind: "talks", lines: Array.from({ length: 50 }, (_, i) => talks[i % 11]!) }] }} state="ready" />);
+    expect(screen.getByRole("button", { name: "Also came up in 50 or more talks" })).toBeTruthy();
+  });
+
+  it("shows a project's employer, client, technologies and result under headings of its own", () => {
+    render(
+      <Page
+        opened={{
+          ...pageOf("project", "Print orders", [
+            { kind: "employers", lines: [line(3, "Larkspur Maps")] },
+            { kind: "clients", lines: [line(5, "Tansy & Rook")] },
+            { kind: "technologies", lines: [line(9, "Orderbase")] },
+            { kind: "results", lines: [line(6, "Half the turnaround")] },
+          ]),
+          fact: { id: 4, link: "sosia:fact/4", kind: "project", name: "Print orders", from: "2016-02", to: "2017-08", state: "yes", takenIn: false },
+        }}
+        state="ready"
+        onOpen={() => {}}
+      />,
+    );
+    expect(text(".pg-when")).toBe("Feb 2016 to Aug 2017");
+    expect([...document.querySelectorAll(".pg-sec-h")].map((h) => h.textContent)).toEqual(["Where it belongs 1", "For whom 1", "What you used 1", "What came of it 1"]);
+    for (const name of ["Larkspur Maps", "Tansy & Rook", "Orderbase", "Half the turnaround"]) expect(screen.getByRole("link", { name })).toBeTruthy();
+  });
+
+  it("gives a client the years of the work for them, and no job in the head that the list has", () => {
+    const opened = pageOf("client", "Tansy & Rook", [
+      { kind: "employers", lines: [line(3, "Larkspur Maps")] },
+      { kind: "projects", lines: [line(4, "Print orders", { ats: ["Larkspur Maps"], from: "2016", to: "2017", under: [{ kind: "technologies", lines: [line(9, "Orderbase")] }] })] },
+    ]);
+    opened.head!.clientOf = [{ project: { id: 4, kind: "project", name: "Print orders" }, at: [{ id: 3, kind: "employer", name: "Larkspur Maps" }] }];
+    render(<Page opened={opened} state="ready" />);
+    expect(text(".pg-when")).toBe("2016 to 2017");
+    expect(text(".pg-ties")).toBeNull();
+    expect([...document.querySelectorAll(".pg-sec-h")].map((h) => h.textContent)).toEqual(["Where 1", "What you did for them 1"]);
+    expect(screen.getByText("At Larkspur Maps")).toBeTruthy();
+  });
+
+  it("says what a certificate says, each with the papers that give it, and 'Not shown' for what only a held one gives", () => {
+    const certificate = (head: NonNullable<Opened["head"]>["certificate"], from: string | null = "2019-03-14"): Opened => {
+      const made = pageOf("certification", "Brazing level 2", [{ kind: "employers", lines: [line(3, "Ostler & Finch")] }, { kind: "technologies", lines: [line(9, "Brazing", { sources: [1] })] }]);
+      return {
+        ...made,
+        fact: { ...made.fact, name: "Brazing level 2", from, to: "2024-03" },
+        numbered: [
+          { n: 1, link: "sosia:document/5#line=1", name: "brazing-certificate.pdf", passage: "Brazing level 2, GSF-0419, 14 Mar 2019 to 2024-03. Guild of Small Forges", also: [] },
+          { n: 2, link: "sosia:document/6#line=4", name: "profile.txt", passage: "Guild of Small Forges, 2019", also: [] },
+        ],
+        head: { ...made.head!, certificate: head },
+      };
+    };
+    const { container } = render(<Page opened={certificate({ version: "2", issuer: "Guild of Small Forges", credentialId: "GSF-0419", paper: null, seen: { version: "there", issuer: "there", number: "there", paper: "there" } })} state="ready" />);
+    expect(text(".pg-when")).toBe("Earned Mar 2019, ran out Mar 2024, from Guild of Small Forges, number GSF-0419");
+    const says = () => [...container.querySelector(".pg-sec")!.querySelectorAll(".pg-row")].map((row) => [row.querySelector(".pg-lead")!.textContent!.trim(), text(".pg-name", row), [...row.querySelectorAll(".pg-ref")].map((ref) => ref.textContent)]);
+    expect(says()).toEqual([["Earned", "Mar 2019", ["1"]], ["Ran out", "Mar 2024", ["1"]], ["Number", "GSF-0419", ["1"]], ["Given by", "Guild of Small Forges", ["1", "2"]]]);
+    // An employer it is tied to did not give it.
+    expect([...container.querySelectorAll(".pg-sec-h")].map((h) => h.textContent)).toEqual(["What it says", "Where it belongs 1", "What it shows that you know 1"]);
+    cleanup();
+    const held = render(<Page opened={certificate({ version: "2", issuer: null, credentialId: null, paper: null, seen: { version: "there", issuer: "not_shown", number: "not_shown", paper: "not_shown" } })} state="ready" />);
+    expect(held.container.textContent).toContain("Number Not shown");
+    expect(held.container.textContent).toContain("Given by Not shown");
+    expect(held.container.textContent).not.toMatch(/not on file/i);
+  });
+
+  it("lists what another kind is tied to by what it is", () => {
+    render(<Page opened={pageOf("milestone", "Drew two atlases", [{ kind: "employers", lines: [larkspur] }, { kind: "technologies", lines: [line(9, "Lettering")] }, { kind: "others", lines: [line(12, "Type school", { sameName: "education" })] }])} state="ready" />);
+    expect([...document.querySelectorAll(".pg-sec-h")].map((h) => h.textContent)).toEqual(["Where it belongs 1", "Technologies 1", "Also tied to 1"]);
+    expect(screen.getByText("School")).toBeTruthy();
   });
 });

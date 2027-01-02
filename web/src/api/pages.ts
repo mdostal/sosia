@@ -4,6 +4,8 @@
 export interface ListedPage {
   url: string;
   title: string | null;
+  /** True when a page of this address is a paper of the twin already (rt-70). Left out otherwise. */
+  onFile?: true;
 }
 
 /** Why an address was left out; explained in src/material/page-list.ts. */

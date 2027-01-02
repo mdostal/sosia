@@ -101,7 +101,7 @@ describe("Read my papers on Add (rt-74)", () => {
     expect(readRoute("#/add")).toEqual({ screen: "add" });
   });
 
-  it("renders before-start state with dynamic model label, source kinds, certificate paper statuses, and no pre-rt-70/rt-103 buttons", async () => {
+  it("renders before-start state with dynamic model label, source kinds, certificate paper statuses, the website's button and no pre-rt-103 buttons", async () => {
     const view = makeView({
       model: { who: "the model on this computer", here: true, provider: "ollama", model: "llama3" },
     });
@@ -121,9 +121,9 @@ describe("Read my papers on Add (rt-74)", () => {
     expect(within(section).getByText(/Kiln inspection/)).toBeTruthy();
     expect(within(section).getByText(/held, not shown/)).toBeTruthy();
 
-    // Website note before rt-70: no "Find its pages" button
+    // The website: its pages are found from here (rt-70), and one page is still added by its address
     expect(within(section).getByRole("button", { name: "Add another page by its address." })).toBeTruthy();
-    expect(within(section).queryByText(/Find its pages|Find more pages/i)).toBeNull();
+    expect(within(section).getByRole("button", { name: "Find more pages" })).toBeTruthy();
   });
 
   it("shows Choose a model before reading when no model is saved", async () => {
