@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Opened as Linked, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
 import type { AskedKeep } from "../parts/asked.ts";
+import type { FormsKeep } from "../parts/piece-forms.ts";
 import { byGiver, CertificateSources, certificateSub, closedGivers, earnedWords, GiverHead, type GiverGroup, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
@@ -985,6 +986,7 @@ function CareerTab({
   /** After an answer on the page, or its Undo: the page and its row say what is true now, and the page stays where it is. */
   const rereadSeq = useRef(0);
   const askedKeep = useRef<AskedKeep>(new Map());
+  const formsKeep = useRef<FormsKeep>(new Map());
   const openId = useRef<number | null>(null);
   openId.current = currentOpen?.id ?? null;
   const onAnswered = useCallback(() => {
@@ -999,6 +1001,20 @@ function CareerTab({
     );
     void reread();
   }, [failed, reread]);
+
+  /** The open piece was joined into another: that one stands in its place, also on the way back. */
+  const onReplaced = useCallback(
+    (from: string, to: string) => {
+      const id = factIdOf(to);
+      if (id === null) return;
+      if (openedOpenerLink.current === from) openedOpenerLink.current = to;
+      setFocusBackLink(null);
+      setPresses((n) => n + 1);
+      setStack((prev) => prev.map((entry) => (entry.link === from ? { id, link: to, name: "" } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
+      void reread();
+    },
+    [reread],
+  );
 
   const items = useMemo(() => {
     if (rows.state !== "ready") return [];
@@ -1073,6 +1089,7 @@ function CareerTab({
 
   const closePage = useCallback(() => {
     askedKeep.current.clear();
+    formsKeep.current.clear();
     setStack([]);
     setOpenedData(null);
     setFocusBackLink(null);
@@ -1136,6 +1153,8 @@ function CareerTab({
         onOpenSource={onOpenSource}
         onAnswered={onAnswered}
         askedKeep={askedKeep.current}
+        formsKeep={formsKeep.current}
+        onReplaced={onReplaced}
         onSessionEnded={onSessionEnded}
         canAnswer={!mirror}
         mirror={false}

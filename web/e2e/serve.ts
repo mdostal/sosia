@@ -36,13 +36,14 @@ import { openVoice } from "../../src/voice/store.ts";
 import { madeUpSites } from "./made-up-sites.ts";
 import { NOTES_NAME, READER_MODEL, READER_SUGGESTIONS } from "./journey-material.ts";
 import { makePieces } from "./pieces.ts";
+import { makePlaces } from "./places.ts";
 import { makeQuestions } from "./questions.ts";
 import { VOICE_DECK } from "./voice-deck.ts";
 import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces", "questions", "questions-many", "questions-copy", "questions-again"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces", "questions", "questions-many", "questions-copy", "questions-again", "places", "places-many", "places-none", "places-copy"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1777,6 +1778,8 @@ const links =
     ? await makePieces(home)
     : scenario === "questions" || scenario === "questions-many" || scenario === "questions-copy" || scenario === "questions-again"
       ? await makeQuestions(home, { many: scenario === "questions-many", copy: scenario === "questions-copy", again: scenario === "questions-again" })
+      : scenario.startsWith("places")
+        ? await makePlaces(home, { many: scenario === "places-many", none: scenario === "places-none", copy: scenario === "places-copy" })
       : undefined;
 
 // "record-certificates": every state of a certificate in Record (rt-104), made up:

@@ -106,11 +106,13 @@ import { addressFor, pickName, register, registryDir, tailnetView, unregister, t
 import { cardQuestionsRoute, openQuestionsRoute } from "./routes/card-questions.ts";
 import { certificateRoute } from "./routes/certificate.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
+import { joinRoute } from "./routes/join.ts";
 import { openedRoute } from "./routes/opened.ts";
 import { pagesRoute } from "./routes/pages.ts";
 import { papersRoute } from "./routes/papers.ts";
 import { passesRoute } from "./routes/passes.ts";
 import { readingRoute } from "./routes/reading.ts";
+import { sayWhereRoute } from "./routes/say-where.ts";
 import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
 
@@ -2221,6 +2223,8 @@ async function handle(
   if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return passesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/opened" || pathname.startsWith("/api/opened/")) return openedRoute(req, res, opts, pathname);
+  if (pathname === "/api/say-where" || pathname.startsWith("/api/say-where/")) return sayWhereRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/join" || pathname.startsWith("/api/join/")) return joinRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/certificate" || pathname.startsWith("/api/certificate/")) return certificateRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");

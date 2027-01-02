@@ -44,6 +44,8 @@ import { CertificatePaper } from "./CertificateRow.tsx";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
 import { missing } from "./missing.ts";
+import type { FormsKeep } from "./piece-forms.ts";
+import { hasForms, PieceForms } from "./PieceForms.tsx";
 import { countedWords, isTechnology, usedPlaces } from "./places.ts";
 import { SURE, type SureState, tieWords } from "./states.ts";
 
@@ -289,6 +291,10 @@ export interface PageProps {
   onAnswered?: () => void;
   /** Keeps what was answered here while the page is drawn in another place, as when the window gets narrow. */
   askedKeep?: AskedKeep;
+  /** Keeps the receipts of "Say where" and "These two are one" likewise. Another map: a paper changed, and they go. */
+  formsKeep?: FormsKeep;
+  /** The open piece was joined into another: that one takes its place, and no way leads back to it. */
+  onReplaced?: (from: string, to: string) => void;
   onSessionEnded?: () => void;
   className?: string;
   /** Show in-page jump buttons when total lines >= this threshold (Brief E: 25). */
@@ -513,6 +519,8 @@ export function Page({
   onOpenSource,
   onAnswered,
   askedKeep,
+  formsKeep,
+  onReplaced,
   onSessionEnded,
   className = "",
   jumpThreshold = 25,
@@ -1464,6 +1472,10 @@ export function Page({
   const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
   // Of a technology it says where its first list would stand: above what there is beside it.
   const emptyFirst = Boolean(opened && isTechnology(opened.fact.kind));
+  /** One the owner said no to has nothing to say where, and is never joined. */
+  const offers = Boolean(opened && opened.fact.state !== "denied" && hasForms(opened.fact.kind));
+  /** Where it was used, or whose it is, is shown already: then another place is said. */
+  const tiedAlready = Boolean(opened && (emptyFirst ? usedPlaces(opened).length : opened.fact.kind === "client" ? opened.head?.clientOf?.length : opened.groups.some((g) => g.kind === "clients" && g.lines.length)));
   // What waits on a job's page is answered from its rows; every other page says where.
   const acts = (() => {
     if (!opened || pageState !== "ready" || !effectiveCanAnswer || opened.fact.kind === "employer" || opened.fact.kind === "role") return null;
@@ -1578,6 +1590,22 @@ export function Page({
 
       {isOpenedMode && pageState === "ready" && built && <p className="pg-built">{built}</p>}
 
+      {isOpenedMode && pageState === "ready" && opened && (offers || emptyFirst) && (
+        <PieceForms
+          key={`forms:${opened.fact.link}`}
+          fact={{ id: opened.fact.id, link: opened.fact.link, kind: opened.fact.kind, name: opened.fact.name }}
+          offered={offers}
+          empty={emptyFirst ? empty : null}
+          tied={tiedAlready}
+          readOnly={!effectiveCanAnswer}
+          level={headingLevel === 2 ? 3 : headingLevel === 3 ? 4 : 5}
+          keep={formsKeep}
+          onChanged={onAnswered}
+          onReplaced={onReplaced}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
+
       {isOpenedMode && pageState === "ready" && opened && (
         <PageQuestion
           key={opened.fact.link}
@@ -1652,7 +1680,6 @@ export function Page({
             }}
           >
             <div className="pg-claims">
-              {empty && emptyFirst && <p className="pg-none">{empty}</p>}
               {groups
                 .filter((g) => g.at === undefined)
                 .map((g) => g.kind === "talks" ? renderTalks(g) : (
