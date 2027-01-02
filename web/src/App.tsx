@@ -92,21 +92,29 @@ export function App() {
   // The menu, More and the Waiting screen say one number: what waits for the owner's yes, the lines of the job cards
   // too. It is read again on every screen, and soon after a change.
   const [waiting, setWaiting] = useState<WaitingTotal | null>(null);
-  const [changes, setChanges] = useState(0);
-  useEffect(() => onChanged(() => setChanges((n) => n + 1)), []);
   useEffect(() => {
     if (phase !== "ready" || goneBack) return;
-    let live = true;
-    const soon = setTimeout(() => {
+    let asked = 0;
+    const read = () => {
+      const mine = ++asked;
       get<{ waiting: number }>("/api/waiting/count")
-        .then((answer) => live && setWaiting({ n: answer.waiting }))
+        .then((answer) => mine === asked && setWaiting({ n: answer.waiting }))
         .catch(() => undefined);
-    }, changes ? 200 : 0);
-    return () => {
-      live = false;
-      clearTimeout(soon);
     };
-  }, [phase, goneBack, round, route.screen, changes]);
+    read();
+    // Nothing is drawn at the change itself: the screen that made it is just then putting its focus where it belongs.
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const stop = onChanged(() => {
+      asked += 1;
+      clearTimeout(soon);
+      soon = setTimeout(read, 200);
+    });
+    return () => {
+      asked = -1;
+      clearTimeout(soon);
+      stop();
+    };
+  }, [phase, goneBack, round, route.screen]);
 
   const ended = useCallback(() => setPhase("ended"), []);
   const started = useCallback(() => {
