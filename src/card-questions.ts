@@ -95,6 +95,8 @@ interface QuestionUndo {
   prevTo?: string | null;
   /** The ends of the dates the card asked about and the choice gave a date for. Forgetting leaves these two words of an undo it clears (forget-twin.ts). */
   ends?: Array<"from" | "to">;
+  /** For a pick of this fact as it stood: the joined facts that gave the date it showed for each end. Ids only; forgetting leaves these too. */
+  gave?: { from?: number[]; to?: number[] };
   prevUpdatedAt?: string | null;
   oldNameFrom?: number | null;
   renamed?: true;
@@ -1430,6 +1432,15 @@ function readDatesFromChoice(db: DatabaseSync, choice: string, holds: Holds): { 
   throw new CardQuestionError("bad_request", "That choice does not belong to this question.");
 }
 
+/** Which facts joined into this one say the date it shows, for each end that was asked about. */
+function whoGave(db: DatabaseSync, factId: number, shown: { from: string | null; to: string | null }, ends: ReadonlyArray<"from" | "to">): { from?: number[]; to?: number[] } {
+  const joined = activeJoinedSources(db, factId).flatMap((id) => {
+    const row = db.prepare("SELECT kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?").get(id) as { kind: CareerNodeKind; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
+    return row ? [{ id, dates: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttr(row.attributes) }) }] : [];
+  });
+  return Object.fromEntries(ends.map((end) => [end, joined.filter((one) => one.dates[end] === shown[end]).map((one) => one.id)]));
+}
+
 function readNameFromChoice(db: DatabaseSync, choice: string, holds: Holds): string {
   if (choice.startsWith("s")) {
     const id = Number(choice.slice(1));
@@ -1549,6 +1560,7 @@ export function answerQuestion(
             undo.factId = target.fact.id;
             undo.prevFrom = row.valid_from;
             undo.prevTo = row.valid_to;
+            if (input.choice === `node:${target.fact.id}`) undo.gave = whoGave(db, target.fact.id, picked, undo.ends);
             undo.prevUpdatedAt = row.updated_at;
             const nextFrom = q.datesMeta?.fromDisagrees ? picked.from : row.valid_from;
             const nextTo = q.datesMeta?.toDisagrees ? picked.to : row.valid_to;
