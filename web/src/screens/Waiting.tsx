@@ -23,9 +23,10 @@ import {
 } from "../api.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { CARD_WORDS, oneSourceLinkWords } from "../parts/card-words.ts";
-import { openHref, recordHref, waitingAutoHref } from "../route.ts";
+import { openHref, readRoute, recordHref, waitingAutoHref } from "../route.ts";
 import type { AutoLog as AutoLogData } from "../api/passes.ts";
 import { AutoLog } from "../parts/AutoLog.tsx";
+import { Judge } from "../parts/Judge.tsx";
 import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
@@ -177,15 +178,31 @@ export function failure(error: unknown): string {
 export function Waiting({
   card = null,
   tab = null,
+  judge = false,
   onSessionEnded,
 }: {
   card?: number | null;
   tab?: "auto" | null;
+  judge?: boolean;
   onSessionEnded: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<"for-you" | "auto">(tab === "auto" ? "auto" : "for-you");
   const [hasAutoTab, setHasAutoTab] = useState<boolean>(tab === "auto");
   const [autoInitial, setAutoInitial] = useState<AutoLogData | null>(null);
+  // Judging (rt-86) opens in this tab. What it changes makes the log read before it old.
+  const [judging, setJudging] = useState(judge);
+  const [judged, setJudged] = useState(judge);
+  useEffect(() => {
+    const moved = () => {
+      const now = readRoute();
+      if (now.screen !== "waiting") return;
+      setJudging(now.judge === true);
+      if (now.judge) setJudged(true);
+      if (now.tab === "auto") setActiveTab("auto");
+    };
+    window.addEventListener("hashchange", moved);
+    return () => window.removeEventListener("hashchange", moved);
+  }, []);
   const prevTabProp = useRef<"auto" | null>(tab);
   const tabForYouRef = useRef<HTMLButtonElement>(null);
   const tabAutoRef = useRef<HTMLButtonElement>(null);
@@ -340,6 +357,7 @@ export function Waiting({
 
   const pickTab = useCallback((next: "for-you" | "auto", focusTab = false) => {
     setActiveTab(next);
+    setJudging(false);
     if (typeof window !== "undefined") {
       const targetHash = next === "auto" ? waitingAutoHref() : "#/waiting";
       if (window.location.hash !== targetHash) {
@@ -655,7 +673,7 @@ export function Waiting({
           {mirror && activeTab === "for-you" && <State kind="mirror" />}
           {mirror && activeTab === "auto" && (
             <div className="auto-copy" role="note">
-              This twin is a copy of what GigRadar holds, so nothing can be undone here. Make it your own first, in{" "}
+              This twin is a copy of what GigRadar holds, so nothing can be {judging ? "judged" : "undone"} here. Make it your own first, in{" "}
               <a className="lk" href="#/settings">
                 Settings
               </a>
@@ -711,13 +729,18 @@ export function Waiting({
           )}
           {activeTab === "auto" ? (
             <div id="panel-auto" role="tabpanel" aria-labelledby="tab-auto">
-              <AutoLog
-                initial={autoInitial}
-                mirror={mirror}
-                onOpenSource={onOpen}
-                onJumpForYou={() => pickTab("for-you", true)}
-                onSessionEnded={onSessionEnded}
-              />
+              {judging ? (
+                <Judge mirror={mirror} level={autoInitial?.level ?? null} everTaken={(autoInitial?.totalLines ?? 1) > 0} onOpenSource={onOpen} onSessionEnded={onSessionEnded} />
+              ) : (
+                <AutoLog
+                  initial={judged ? null : autoInitial}
+                  judged={judged}
+                  mirror={mirror}
+                  onOpenSource={onOpen}
+                  onJumpForYou={() => pickTab("for-you", true)}
+                  onSessionEnded={onSessionEnded}
+                />
+              )}
             </div>
           ) : (
             <div

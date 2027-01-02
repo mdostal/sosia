@@ -3,6 +3,12 @@
 # as an ordinary user, with a real window on a screen nobody sees.
 #
 #   scripts/package-linux && scripts/package-try [folder for pictures]
+#   scripts/package-try --server    only the first part, which scripts/package-linux runs by itself
+#
+# First the packed llama-server alone, from the .deb and from the AppImage, on
+# Ubuntu 22.04, 24.04 and Debian 12 as they come: nothing installed, no
+# network, and OpenSSL, OpenMP and Vulkan taken away where the image has them.
+# It must answer one made-up sentence with the key and none without it.
 #
 # For the .deb and the AppImage it installs, opens Sosia, opens it a second
 # time (one window, one server), closes it (nothing left a second later) and
@@ -13,8 +19,79 @@ cd "$(dirname "$0")/.."
 engine="$(command -v podman || command -v docker)" || { echo "package-try: needs podman or docker" >&2; exit 2; }
 packages="$PWD/release/linux"
 [ -n "$(ls "$packages"/*.deb "$packages"/*.AppImage 2>/dev/null)" ] || { echo "package-try: run scripts/package-linux first" >&2; exit 2; }
+only_server=; if [ "${1:-}" = --server ]; then only_server=1; shift; fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+cat > "$work/server.sh" <<'SERVER'
+# As an ordinary user: server.sh <name> <unpacked package>
+set -u
+name="$1"; tree="$2"; port=
+me="$(mktemp -d)"; cd "$me"
+fail() { echo "FAIL llama-server-$name: $*"; tail -20 "$me/log" 2>/dev/null | sed 's/^/  | /'; exit 1; }
+program="$(find "$tree" -path '*/server/vendor/llama-server/llama-server' -type f)"
+[ -n "$program" ] && [ "$(wc -l <<<"$program")" = 1 ] || fail "expected one packed llama-server, found: $program"
+here="$(dirname "$program")"
+model="$(echo "$here"/../model/*.gguf)"
+[ -s "$here/NOTICES" ] && [ -s "$here/LICENSE" ] || fail "no licence or notices beside it"
+for file in "$here"/llama-server "$here"/*.so*; do
+  missing="$(ldd "$file" | grep "not found")" && fail "$(basename "$file") lacks $missing"
+done
+key="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+(umask 077; echo "$key" > "$me/key")
+mkdir "$me/home"
+# As the app starts it (docs/ARCHITECTURE.md, "What ships beside the app").
+env -i PATH=/nowhere HOME="$me/home" TMPDIR="$me" "$program" --host 127.0.0.1 --port 0 --embedding --no-ui --offline --cors-origins localhost -m "$model" --api-key-file "$me/key" >"$me/log" 2>&1 &
+server=$!
+for _ in $(seq 300); do
+  port="$(sed -nE 's#.*listening on http://[^/ ]+:([0-9]+).*#\1#p' "$me/log" | head -1)"
+  [ -n "$port" ] && break
+  kill -0 "$server" 2>/dev/null || { wait "$server"; fail "stopped ($?) before it printed a port"; }
+  sleep 0.2
+done
+[ -n "$port" ] || fail "printed no port"
+# It prints "localhost"; what counts is the address it took: 127.0.0.1 (0100007F) and no other.
+bound="$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p="$(printf ':%04X' "$port")" '$4 == "0A" && substr($2, length($2) - 4) == p { print $2 }')"
+[ "$bound" = "$(printf '0100007F:%04X' "$port")" ] || fail "it listens on ${bound:-nothing}, not on 127.0.0.1 alone"
+# No curl here either: bash speaks enough HTTP.
+ask() { # <method> <path> <body> [header]
+  timeout 30 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1" && printf "%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s" "$2" "$3" "$5" "${#4}" "$4" >&3 && cat <&3' ask "$port" "$1" "$2" "$3" "${4:+$4$'\r\n'}"
+}
+status() { head -1 | tr -d '\r' | cut -d' ' -f2; }
+for _ in $(seq 120); do [ "$(ask GET /health "" | status)" = 200 ] && break; sleep 0.5; done
+[ "$(ask GET /health "" | status)" = 200 ] || fail "/health does not answer"
+sentence='{"input":"Ada Kiln restores clay ovens for a made-up bakery in Fernwick."}'
+[ "$(ask POST /v1/embeddings "$sentence" | status)" = 401 ] || fail "an embedding without the key is not refused"
+page="$(ask GET / "" | status)"
+[ "$page" != 200 ] && [ -n "$page" ] || fail "it serves a page"
+answer="$(ask POST /v1/embeddings "$sentence" "Authorization: Bearer $key")"
+[ "$(status <<<"$answer")" = 200 ] || fail "the sentence with the key: $(head -1 <<<"$answer")"
+numbers="$(grep -oE '"embedding":\[[^]]*' <<<"$answer" | tr ',' '\n' | wc -l)"
+[ "$numbers" = 384 ] || fail "expected 384 numbers, got $numbers"
+if grep -qF -e "$key" -e "Fernwick" "$me/log"; then fail "the key or the sentence is in its log"; fi
+kill "$server"
+for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$server" 2>/dev/null; then fail "still there five seconds after it was stopped"; fi
+echo "OK llama-server-$name: starts, refuses without the key, a $numbers-number vector with it, gone after stop"
+SERVER
+
+for system in ubuntu:22.04 ubuntu:24.04 debian:bookworm-slim; do
+  "$engine" run --rm --network none --security-opt label=disable -v "$packages:/packages:ro" -v "$work/server.sh:/server.sh:ro" -e ON="${system/:/-}" "docker.io/library/$system" bash -ceu '
+    find / -xdev \( -name "libgomp.so*" -o -name "libssl.so*" -o -name "libcrypto.so*" -o -name "libvulkan.so*" \) -delete 2>/dev/null || true
+    ldconfig
+    if ldconfig -p | grep -E "lib(gomp|ssl|crypto|vulkan)\.so"; then echo "FAIL: this system is not clean"; exit 1; fi
+    install -d -o 1000 -g 1000 /try
+    as() { setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/try TMPDIR=/try "$@"; }
+    as dpkg-deb -x /packages/*.deb /try/deb
+    as bash /server.sh "deb-on-$ON" /try/deb
+    cd /try
+    install -o 1000 -g 1000 /packages/*.AppImage /try/Sosia.AppImage
+    as ./Sosia.AppImage --appimage-extract >/dev/null
+    as bash /server.sh "AppImage-on-$ON" /try/squashfs-root
+  '
+done
+if [ -n "$only_server" ]; then echo "TRY SERVER OK"; exit 0; fi
+
 shots="${1:-$work/shots}"
 mkdir -p "$shots"
 shots="$(cd "$shots" && pwd)"

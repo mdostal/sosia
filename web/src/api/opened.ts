@@ -31,6 +31,10 @@ export interface OpenedLine {
   sources: number[];
   conflict?: Question;
   endDisputed?: boolean;
+  /** Of a project: the first line of what was built. */
+  summary?: string;
+  /** An employer the owner was at more than once, and nothing on file says in which stay. */
+  noStay?: boolean;
   under?: OpenedGroup[];
   /** Tied to more than one of the role's employers: all of them, by name. */
   ats?: string[];
@@ -38,7 +42,7 @@ export interface OpenedLine {
   sameName?: string;
 }
 
-export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks";
+export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks" | "others";
 
 export interface OpenedGroup {
   kind: GroupKind;
@@ -70,18 +74,31 @@ export interface Opened {
     state: OpenedPieceState;
     takenIn: boolean;
     conflict?: Question;
+    /** What was built, in the words on file. `summaryHeld`: there are some, and they may not be shown. */
+    summary?: string;
+    summaryHeld?: boolean;
     /** Set by the timeline: a role lies outside this employer's own years. */
     differs?: boolean;
     /** Set by the timeline: still going by a source, after an employer it names ended. */
     endDisputed?: boolean;
   };
   groups: OpenedGroup[];
-  numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[] }>;
+  /** `against`: it says no to what its number stands at. */
+  numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[]; against?: true }>;
   held: number;
   /** The opened thing itself: its row of the list, and what is tied to it. */
   head?: {
     sources: number;
     heldSources: number;
+    /** Only of a certificate: what its row says of it (rt-104). */
+    certificate?: {
+      version: string | null;
+      issuer: string | null;
+      credentialId: string | null;
+      paper: QuestionPlace | null;
+      seen: Record<"version" | "issuer" | "number" | "paper", "there" | "waiting" | "not_shown" | "none">;
+      which?: { versions: string[]; card: number | null };
+    };
     presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
     useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];

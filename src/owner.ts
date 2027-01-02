@@ -1,5 +1,6 @@
 import { CHECKED_SOURCES } from "./recordings.ts";
 import { certificateNameKey } from "./certificates.ts";
+import { certificateSaid, versionQuestions, whichVersion, type CertificateSaid, type WhichVersion } from "./certificate-row.ts";
 import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact, sameSuggestionIdentity } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
 // owner's eyes only. Never offered through src/mcp.ts or to a model. All of
@@ -73,6 +74,14 @@ export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
   certificate?: { issuer: string | null; credentialId: string | null };
+  /** Only on a certificate (src/certificate-row.ts): the version in its name, its giver, and its own paper at its line. */
+  version?: string | null;
+  issuer?: string | null;
+  paper?: CertificateSaid["paper"];
+  /** Why one of those is null: nothing on file, or held. */
+  certificateSeen?: CertificateSaid["seen"];
+  /** Its sources say two versions, and the owner has not answered yet. */
+  whichVersion?: WhichVersion;
   link: string;
   kind: CareerNodeKind;
   name: string;
@@ -103,7 +112,7 @@ export interface FactRow {
   answer: Standing["answer"];
   /** Computed on read; a null score is unknown, never forgotten. */
   fresh: Freshness;
-  /** Evidence on the fact itself that may be shown, and how many pieces are held. */
+  /** Evidence on the fact itself that may be shown, and how many pieces are held; of a certificate only whether any is (1 or 0). */
   evidence: number;
   held: number;
   /** The owner's mark, or null when not said. Never guessed. */
@@ -222,7 +231,7 @@ function monthOf(date: string, end: boolean): number | null {
  * Joins only the spans that touch or overlap, so that no month with nothing on file is filled in. A span with one date
  * stands by itself: it says neither where it stops or starts, nor that another covers it.
  */
-function mergeUseSpans(spans: readonly UseSpan[]): UseSpan[] {
+export function mergeUseSpans(spans: readonly UseSpan[]): UseSpan[] {
   const first = (s: UseSpan) => s.from ?? s.to!;
   const sorted = [...spans].sort((a, b) => (monthOf(first(a), false) ?? 0) - (monthOf(first(b), false) ?? 0) || first(a).localeCompare(first(b)));
   const out: UseSpan[] = [];
@@ -706,7 +715,7 @@ export function listFacts(
       if (!liveNodeIds.has(nodeId)) return null;
       const node = lightById.get(nodeId)!;
       const { from, to } = datesOfLight(node);
-      return { kind: node.kind, state: states({ nodeId }).state, hidden: factHidden(states, nodeId), from: from !== null, to: to !== null };
+      return { kind: node.kind, state: states({ nodeId }).state, hidden: factHidden(states, nodeId), from: from !== null, to: to !== null, ...datesHeldOf(node, { from, to }) };
     },
     hasPaper: (target) => papered.has(target),
     heldPaper: (target) => heldTargets.has(target),
@@ -740,13 +749,31 @@ export function listFacts(
     return { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
   };
 
+  /** What a role's words say of its time, where it is left out for an employer that nobody is shown (src/presence.ts). */
+  const datesHeldOf = (ln: LightNode, read: { from: string | null; to: string | null }): { datesHeld?: { from: boolean; to: boolean } } => {
+    if (ln.kind !== "role" || (read.from !== null && read.to !== null) || !several(ln.id) || employersOfVisibleNode(ln.id).length > 1) return {};
+    const written = datesOfRow({ id: ln.id, kind: ln.kind, valid_from: ln.validFrom, valid_to: ln.validTo, attributes: ln.attributes }, () => false);
+    return { datesHeld: { from: read.from === null && written.from !== null, to: read.to === null && (written.to !== null || written.end === "ongoing") } };
+  };
+
   /** The pieces a row counts or names: none of them is also counted as waiting. */
   const has = new Map<number, number[]>();
   const unsaid = levelsNotConfirmed(db, nodeOf.keys());
+  const certificateIds = pageSlice.filter((row) => row.kind === "certification").map((row) => Number(row.id));
+  const reading = { holds: source, evHolds: holds, aside, nameOf: sourceNames(db), sourceKey: keyOf, states, shows };
+  const versionAsked = certificateIds.length ? versionQuestions(db, certificateIds, reading) : null;
+  const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
   const built: FactRow[] = pageSlice.map((row) => {
     const id = Number(row.id);
     const stands = standing.get(id);
-    const node = nodeOf.get(id);
+    let node = nodeOf.get(id);
+    const said =
+      row.kind === "certification" && node
+        ? certificateSaid(db, { id, name: row.name, issuer: text(node.attributes.issuer), credentialId: text(node.attributes.credentialId), from: node.validFrom, to: node.validTo, quiet: row.invalidated_at !== null || states({ nodeId: id }).state === "denied" }, reading)
+        : null;
+    // What only a held paper says of a certificate is in no field of its row.
+    if (said && node) node = { ...node, validFrom: said.from, validTo: said.to };
+    const which = versionAsked?.get(id);
     const proof = stands?.proof ?? 0;
     const evidence = pieces.all(`node:${id}`) as Array<{ id: number; source: string }>;
     const held = evidence.filter((piece) => holds(piece) !== null).length;
@@ -865,7 +892,7 @@ export function listFacts(
 
     if (row.kind === "client" && opts.one !== undefined) clientOf = clientTies(id);
 
-    const sources = sourceCounts.get(id) ?? 0;
+    const sources = Math.max(0, (sourceCounts.get(id) ?? 0) - (said?.typed ?? 0));
 
     return {
       link: `sosia:fact/${id}`,
@@ -883,7 +910,8 @@ export function listFacts(
       validTo: node?.validTo ?? null,
       end: node?.end ?? "unknown",
       datesRead: node?.datesRead ?? false,
-      ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
+      ...(said ? { certificate: { issuer: said.issuer, credentialId: said.credentialId }, version: said.version, issuer: said.issuer, paper: said.paper, certificateSeen: said.seen } : {}),
+      ...(which ? { whichVersion: whichVersion(which) } : {}),
       certificates: (certificates.get(id) ?? []).map((c) => (heldTargets.has(`node:${c.link.slice("sosia:fact/".length)}`) ? { ...c, datesHeld: true } : c)),
       employers: employerEntries.map((entry) => entry.name),
       employerStates: employerEntries.map((entry) => entry.state),
@@ -894,7 +922,7 @@ export function listFacts(
       answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
       fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
       evidence: evidence.length - held + (certificates.get(id) ?? []).length,
-      held,
+      held: said ? Math.min(held, 1) : held,
       life: lifeOf(node?.attributes),
       lifeWords: lifeWords(lifeOf(node?.attributes)),
       ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(id) ?? [], now.toISOString())),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Your website** under Read my papers: give one address, tick the pages and take them with one press. Pages already on file say so and are not ticked.
+- A technology, project, client, certificate and every other piece now opens a page of its own on the timeline: what was built, where you used it or whom it was for, in which years, what came of it, and the papers that say so. Names on it can be followed and Back returns; a source that says no is marked, and what you hold is only counted.
 - The npm package now holds compiled JavaScript, so running it with `npx` works. Before, Node refused to start it from the package (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). Nothing is published yet.
 - **Breaking:** Sosia no longer starts a Tailscale device of its own, nor a `tailscale serve` entry on this computer. Its name on your tailnet now comes from Vulcan: turn on **Settings → On my other devices**, then run `vulcan local-names tailnet on sosia`. Each device still needs pairing. The old node passed other ports of this computer on to whoever could reach it on the tailnet.
 - If you used the old setup, Settings says how to move over: remove the offline `sosia` device in the Tailscale admin console (Machines), or run the `tailscale serve ... off` command it shows, then remove the leftovers with one button. See [moving from Sosia's own node](docs/install.md#moving-from-sosias-own-tailnet-node).

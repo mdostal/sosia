@@ -61,7 +61,7 @@ export interface LeftLine {
   reason: string;
 }
 
-export type LeftOutWhy = "held" | "forgotten" | "refused" | "one source";
+export type LeftOutWhy = "held" | "forgotten" | "refused" | "employer refused" | "one source";
 
 export interface LeftOut {
   name: string | null;
@@ -96,6 +96,64 @@ export interface AutoLogSource {
   title: string;
   place: string | null;
   passage: string;
+  /** The other places of the same source that say it. */
+  more?: AutoLogSource[];
+}
+
+export type AutoRating = "right" | "wrong" | "not_sure";
+export type AutoReason = "wrong_date" | "wrong_employer" | "not_me" | "doubled" | "says_too_much" | "other";
+
+/** One line of a hand (rt-86): what was taken in, for which job, and its papers. Never a held or a disputed one. */
+export interface JudgeLine {
+  id: number;
+  pass: number;
+  level: AutoLevel;
+  kind: string;
+  name: string;
+  employer: string | null;
+  when: string | null;
+  link: string;
+  /** False when the fact was on file before and the pass only added papers: "wrong" takes those out, and the fact stays. */
+  made: boolean;
+  /** How many things that came in with it rest only on it, and go with it when it is wrong. */
+  under: number;
+  /** Why "wrong" would not take it out now, or null. */
+  keeps: string | null;
+  /** The two ends of a tie. */
+  ends: { from: string; to: string; fromKind: string; toKind: string; relation: string } | null;
+  sourcesList: AutoLogSource[];
+}
+
+export interface JudgeHand {
+  /** Up to 20, or empty when fewer than five are open. */
+  lines: JudgeLine[];
+  rated: number;
+  right: number;
+  /** How many could be judged now. */
+  open: number;
+  /** Enough lines taken in at wide were judged, and too few of them were right. */
+  careful: boolean;
+}
+
+/** A card that is left of a hand, as it stands after an answer: what "wrong" would do to it now. */
+export type JudgeRest = Pick<JudgeLine, "id" | "under" | "keeps">;
+
+/** POST /api/auto/rate. `also`: the other lines that went out with a wrong one, `under` how many things they say. `kept`: why it stays. `stays`: it was on file before, so only what was added is out. */
+export interface AutoRated {
+  rating: AutoRating;
+  also?: number[];
+  under?: number;
+  /** The cards asked about that can still be judged. Absent when nothing was asked, or it could not be read. */
+  rest?: JudgeRest[];
+  kept?: string;
+  stays?: true;
+}
+
+/** POST /api/auto/rate/back. `left`: how many lines that rested on it did not come back, and `out` which. */
+export interface AutoRatedBack {
+  left: number;
+  out?: number[];
+  rest?: JudgeRest[];
 }
 
 export interface AutoLogJob {
@@ -146,6 +204,14 @@ export interface AutoLogLine {
   jobKey: string;
   /** Unheld sources for this line, opening in SourcePanel (always empty when held). */
   sourcesList: AutoLogSource[];
+  /** What the owner said of it, or null (always null when held). */
+  rating: AutoRating | null;
+  /** Whether the owner's yes is on file for it now. */
+  yes: boolean;
+  /** They judged it right, and that yes went with a paper that was forgotten. */
+  yesWent: boolean;
+  /** Why a line they judged wrong is still in use, or null. */
+  kept: string | null;
 }
 
 export interface AutoLog extends AutoSettings {

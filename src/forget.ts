@@ -11,16 +11,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { writeLessons } from "./auto-accept.ts";
 import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
 import { clearDistinctSourcesCache } from "./distinct-sources.ts";
 import { dropSkillMarks } from "./neighbours.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
-import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, LESSONS_FILE, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
 import { letGoOfMarks } from "./hardly-shown.ts";
+import { marksThatWait } from "./own-marks.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
@@ -500,6 +502,9 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
           }
         }
       }
+      // The lessons of automatic acceptance (rt-86) name lines by id. They go first and are written anew at the end.
+      const lessons = fs.existsSync(path.join(home, LESSONS_FILE));
+      if (lessons) fs.rmSync(path.join(home, LESSONS_FILE));
       // The prints first: if anything below stops half way, the source still never comes back.
       if (kind !== "writing" && kind !== "draft") {
         const choices = openChoices(home);
@@ -509,6 +514,11 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
           choices.close();
         }
         const twinFile = twinDbPath(home);
+        /** The owner's marks on a thing that was undone wait for it. With its last paper they go, here and in every backup. */
+        const waiting = (): Set<string> => {
+          const db = new DatabaseSync(twinFile, { readOnly: true });
+          try { return marksThatWait(db); } finally { db.close(); }
+        };
         const check = new DatabaseSync(twinFile, { readOnly: true });
         try {
           assertTwin(check, twinFile);
@@ -516,7 +526,9 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
         } finally {
           check.close();
         }
+        const waited = waiting();
         scrubTwinFile(twinFile, work.prints, livePlan);
+        if (waited.size) { const still = waiting(); work.links.push(...[...waited].filter((link) => !still.has(link))); }
         notifyReadingForgot(home);
         for (const file of work.files) fs.rmSync(path.join(home, file), { force: true });
       }
@@ -546,6 +558,8 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       }
       const copies = shrinkCopy(home, { now: at });
       if (copies.length) goes.publicCopies = copies;
+      // The old file is gone already: when this cannot write, nothing stale is left, and the command makes it again.
+      if (lessons) try { writeLessons(home); } catch { /* as above */ }
       return goes;
     });
   } finally {

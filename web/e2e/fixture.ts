@@ -17,6 +17,11 @@ export interface Served {
   readerAddress?: string;
   /** "release-d" only: expected number of free non-close papers read on the rich career. */
   expectedRead?: number;
+  /** The website scenarios only: the server, for a test that stops it, and what it then leaves behind. */
+  pid?: number;
+  folders?: string[];
+  /** "pieces" only: each piece's address by its name. */
+  links?: Record<string, string>;
 }
 
 const SERVE = fileURLToPath(new URL("./serve.ts", import.meta.url));
@@ -38,7 +43,7 @@ export const test = base.extend<{ serve: (scenario: Scenario) => Promise<Served>
       children.map(
         (child) =>
           new Promise<void>((resolve) => {
-            if (child.exitCode !== null) return resolve();
+            if (child.exitCode !== null || child.signalCode !== null) return resolve();
             child.once("exit", () => resolve());
             child.kill("SIGTERM");
           }),
@@ -52,8 +57,12 @@ export async function openWindow(page: Page, served: Served): Promise<void> {
 }
 
 
-/** Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. */
+/**
+ * Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. A page that is still
+ * opening fades in only when it has come, so that comes first; one a test holds back on purpose is not waited for long.
+ */
 export async function still(page: Page): Promise<void> {
+  await page.locator(".pg-wait").first().waitFor({ state: "hidden", timeout: 3_000 }).catch(() => undefined);
   await page.evaluate(() =>
     Promise.all(
       document

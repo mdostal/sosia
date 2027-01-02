@@ -135,6 +135,109 @@ test("search finds by words, and nothing found never says no", async ({ page, se
   await expect(source(page).getByRole("alert")).toHaveText(/not on file.*does not mean no/i);
 });
 
+test("a page that is still opening does not take the focus out of the search box", async ({ page, serve }) => {
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=technologies");
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route("**/api/opened/*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("table", { name: "Technologies" }).locator("tbody").getByRole("button").first().click();
+  const article = page.locator("main article").first();
+  await expect(article).toBeVisible();
+  const box = page.getByRole("searchbox", { name: "Search the twin" });
+  await box.fill("Larkspur");
+  await expect(box).toBeFocused();
+  letGo();
+  await expect(article.locator(".pg-cols, .pg-wait").first()).toBeVisible();
+  await expect(article.locator(".pg-wait")).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("list", { name: "Found" })).toContainText("Larkspur");
+});
+
+for (const width of [1440, 390]) {
+  test(`${width}: each press in the list brings the focus to the page it opens, and only the owner takes it away`, async ({ page, serve }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openWindow(page, await serve("record-career"));
+    await ready(page);
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=technologies");
+    // Each answer waits until the test lets it go; "fail" answers with an error.
+    let gate: Promise<void> = Promise.resolve();
+    let letGo = () => {};
+    let fail = false;
+    const hold = () => (gate = new Promise<void>((resolve) => (letGo = resolve)));
+    await page.route("**/api/opened/*", async (route) => {
+      await gate;
+      if (fail) await route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"internal","message":"boom"}}' });
+      else await route.continue();
+    });
+    const rows = width === 1440 ? page.getByRole("table", { name: "Technologies" }).locator("tbody").getByRole("button") : page.locator("main .rec-block-btn");
+    await expect(rows.first()).toBeVisible();
+    const names = (await (width === 1440 ? rows : rows.locator(".rec-row-name")).allTextContents()).slice(0, 4).map((name) => name.trim());
+    const row = (i: number) => page.locator("main button").filter({ hasText: names[i]! }).first();
+    const box = page.getByRole("searchbox", { name: "Search the twin" });
+    const opened = page.getByRole("article").filter({ has: page.locator(".pg-title") }).last();
+    const title = opened.locator(".pg-title:focus");
+    const open = async () => expect(opened.locator(".pg-wait")).toHaveCount(0);
+
+    hold();
+    await row(0).click();
+    await expect(opened).toBeVisible();
+    await box.focus();
+    letGo();
+    await open();
+    await still(page);
+    await expect(box).toBeFocused();
+
+    // The next ones go to their title again, also pressed while another still opens, and when it is the open one.
+    await row(1).click();
+    await expect(title).toContainText(names[1]!.trim());
+    hold();
+    await row(2).click();
+    await row(3).click();
+    letGo();
+    await expect(title).toContainText(names[3]!.trim());
+    await open();
+    await expect(title).toContainText(names[3]!.trim());
+    await row(3).click();
+    await expect(title).toContainText(names[3]!.trim());
+    const top = await opened.locator(".pg-title").evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top).toBeLessThan(900 * 0.8);
+
+    // With a page open already: who goes on to the search box stays there.
+    hold();
+    await row(0).click();
+    await box.focus();
+    letGo();
+    await expect(opened.locator(".pg-title")).toContainText(names[0]!.trim());
+    await open();
+    await still(page);
+    await expect(box).toBeFocused();
+
+    // One that fails says so under its own title.
+    fail = true;
+    await row(1).click();
+    await expect(opened.getByRole("alert")).toBeVisible();
+    await expect(title).toContainText(names[1]!.trim());
+
+    // So does one that was followed from a page and is no row of this tab: its name is not known, its title is not empty.
+    fail = false;
+    await opened.getByRole("button", { name: "Try again" }).click();
+    await open();
+    const on = opened.locator("[data-link]").first();
+    await expect(on).toBeVisible();
+    fail = true;
+    await on.click();
+    await expect(opened.getByRole("alert")).toBeVisible();
+    await expect(title).toHaveText(/\S/);
+  });
+}
+
 test("in a mirror, an opened record says GigRadar owns it", async ({ page, serve }) => {
   await openWindow(page, await serve("mirror"));
   await ready(page);
@@ -653,6 +756,8 @@ for (const vp of [
       });
       expect(nonTokenFonts).toEqual([]);
 
+      // Opening content can start its own fade after the initial layout checks.
+      await still(page);
       const { violations } = await new AxeBuilder({ page }).analyze();
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
       expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
@@ -705,3 +810,186 @@ test("rt-82 going back to a page shows the link it was left by, and an opened ti
     expect(box.y + box.height).toBeLessThan(844 - 62);
   }
 });
+
+// ---------- rt-104: Certificates in Record (Brief G) ----------
+
+const certificates = (page: Page) => page.getByRole("table", { name: "Certificates" });
+async function toCertificates(page: Page): Promise<void> {
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=certificates");
+}
+/** Nothing of the held paper: not its name, its giver, its number, its years, and not how many are held. */
+const HELD_CERT = /SECRET_HELD|Ember Guild|EG-4471|2018|2021-02|Feb 2021|\d+ held/;
+
+test("rt-104: every state of a certificate, in the list and on its page", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("record-certificates"));
+  await toCertificates(page);
+  const row = (name: string) => certificates(page).getByRole("row", { name: new RegExp(name) });
+  const said = async (name: string) => (await row(name).locator("td").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+  const none = "The certificate itself is not on file.";
+
+  await expect(certificates(page).getByRole("button", { name: "Ledgerline 4 certificates" })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".rec-group-btn")).toHaveCount(1);
+  expect(await said("Orderbase Administrator 4")).toEqual(["4", "Ledgerline", "May 2023", "May 2035", "2", "Yes"]);
+  expect(await said("Orderbase Basics")).toEqual(["Not on file", "Ledgerline", "Not on file", "Not on file", `1 ${none}`, "? Not yet"]);
+  expect(await said("Ledger closing v2")).toEqual(["2", "Ledgerline", "Mar 2019", "Ran out Mar 2022", `1 ${none}`, "Yes"]);
+  expect(await said("First aid")).toEqual(["Not on file", "Not on file", "Not on file", "Not on file", `1 ${none}`, "? Not yet"]);
+  expect(await said("Ferry radio")).toEqual(["Not on file", "Gullwing Ferries", "2016", "Not on file", `Your own word ${none}`, "Yes"]);
+  expect(await said("Kiln firing")).toEqual(["Not shown", "Not shown", "Not shown", "Not shown", "1 The certificate itself is held, not shown.", "? Not yet"]);
+  expect((await said("Harbour safety 4"))[0]).toBe("Version 4 or 5: which one?");
+
+  // No answer the window was given says more than the window does.
+  const answers = await page.evaluate(async () => {
+    const headers = { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}` };
+    const list = await (await fetch("/api/facts?kind=certification&order=name", { headers })).json();
+    const kiln = list.items.find((item: { name: string }) => item.name === "Kiln firing");
+    return [kiln, await (await fetch(`/api/opened/${kiln.link.split("/").at(-1)}`, { headers })).json()].map((one) => JSON.stringify(one));
+  });
+  for (const answer of answers) expect(answer).not.toMatch(HELD_CERT);
+
+  const pageOf = async (name: string) => {
+    await page.locator(".rec-list-btn, .rec-row-btn").filter({ hasText: name }).click();
+    const opened = page.locator("article.opened.pg");
+    await expect(opened.getByRole("heading").first()).toContainText(name);
+    await expect(opened.getByText(/Where it is written|only your own word/).first()).toBeVisible();
+    return opened;
+  };
+  let opened = await pageOf("Orderbase Administrator 4");
+  await expect(opened).not.toContainText("certificate itself");
+  await expect(opened).toContainText("Earned May 2023, runs out May 2035, from Ledgerline, number LL-2041");
+  await opened.getByRole("button", { name: /orderbase-administrator-4\.txt, line 4/ }).click();
+  await opened.getByRole("button", { name: "Open the paper" }).click();
+  await expect(source(page)).toContainText("Orderbase Administrator 4");
+  await page.keyboard.press("Escape");
+
+  opened = await pageOf("Kiln firing");
+  await expect(opened).toContainText("The certificate itself is held, not shown.");
+  await expect(opened.getByRole("link", { name: /Add it/ })).toHaveCount(0);
+  expect(await page.locator("main").innerText()).not.toMatch(HELD_CERT);
+  expect(await page.locator("main").innerHTML()).not.toMatch(HELD_CERT);
+
+  opened = await pageOf("Ferry radio");
+  await expect(opened).toContainText(/You said yes · only your own word/i);
+
+  // Add it only names the certificate on Add.
+  await opened.getByRole("link", { name: "Add it: Ferry radio" }).click();
+  await expect(page.getByText("For the certificate “Ferry radio”: choose its file here.")).toBeVisible();
+});
+
+test("rt-104: which version is asked on its card, and after the answer the name carries it", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("record-certificates"));
+  await toCertificates(page);
+  await certificates(page).getByRole("button", { name: "Harbour safety 4" }).click();
+  const opened = page.locator("article.opened.pg");
+  await expect(opened.getByRole("heading", { name: "Version 4 or 5: which one?" })).toBeVisible();
+  await opened.getByRole("link", { name: "Answer on the card" }).click();
+  await expect(page).toHaveURL(/#\/waiting\?card=s\d+$/);
+  await page.getByRole("button", { name: /Harbour safety 5/ }).or(page.getByRole("radio", { name: /Harbour safety 5/ })).first().click();
+  await expect(page.getByText(/which version/i)).toHaveCount(0);
+  await toCertificates(page);
+  await expect(certificates(page).getByRole("button", { name: "Harbour safety 5" })).toBeVisible();
+  await expect(certificates(page).getByRole("row", { name: /Harbour safety 5/ }).locator("td").first()).toHaveText("5");
+  await expect(page.getByText(/which one/)).toHaveCount(0);
+});
+
+test("rt-104: keys alone open and close a group, a certificate and its paper, with less motion", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openWindow(page, await serve("record-certificates"));
+  await toCertificates(page);
+  const group = page.getByRole("button", { name: "Ledgerline 4 certificates" });
+  await group.focus();
+  await page.keyboard.press("Enter");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await expect(group).toBeFocused();
+  await expect(page.getByRole("button", { name: "Orderbase Basics" })).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  const moves = await page.locator("tbody.mo-appear").evaluate((el) => ({ name: getComputedStyle(el).animationName, time: getComputedStyle(el).animationDuration }));
+  expect(Number.parseFloat(moves.time)).toBeLessThanOrEqual(0.12);
+  await page.keyboard.press("Tab");
+  const first = certificates(page).getByRole("button", { name: "Ledger closing v2" });
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Enter");
+  const opened = page.locator("article.opened.pg");
+  await expect(opened.getByRole("link", { name: "Add it: Ledger closing v2" })).toBeVisible();
+  await opened.getByRole("link", { name: "Add it: Ledger closing v2" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(opened).toHaveCount(0);
+  await expect(first).toBeFocused();
+
+  // Closed stays closed for the visit: another tab and back.
+  await group.press("Enter");
+  await page.getByRole("button", { name: "Projects", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Certificates", exact: true }).press("Enter");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+});
+
+test("rt-104: a copy reads the same and asks for nothing; empty and failed say what happened", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("record-certificates-mirror"));
+  await toCertificates(page);
+  await expect(certificates(page)).toContainText("Version 4 or 5: which one?");
+  await certificates(page).getByRole("button", { name: "Orderbase Basics" }).click();
+  await expect(page.locator("article.opened.pg")).toContainText("The certificate itself is not on file.");
+  await expect(page.getByRole("link", { name: /Add it|which one|Answer on the card/ })).toHaveCount(0);
+
+  await openWindow(page, await serve("empty"));
+  await toCertificates(page);
+  await expect(page.getByRole("heading", { name: "No certificates to show" })).toBeVisible();
+
+  let fail = true;
+  await page.route("**/api/facts?*", (route) => (fail ? route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"internal","message":"x"}}' }) : route.continue()));
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("Nothing was changed.");
+  fail = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "No certificates to show" })).toBeVisible();
+});
+
+for (const width of [1440, 1100, 390, 320] as const) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`rt-104 ${width}px ${scheme}: every opened state fits, targets are large enough, axe finds nothing`, async ({ page, serve }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openWindow(page, await serve("record-certificates"));
+      await toCertificates(page);
+      const open = page.locator(width < 1100 ? ".rec-block-btn" : ".rec-row-btn, .rec-list-btn");
+      await expect(open).toHaveCount(8);
+      const check = async (state: string) => {
+        await still(page);
+        const faults = await page.evaluate((least) => {
+          const out: string[] = [];
+          if (document.documentElement.scrollWidth > window.innerWidth) out.push(`sideways: ${document.documentElement.scrollWidth}`);
+          for (const el of document.querySelectorAll<HTMLElement>(".rec-root :is(a, button, h2, h3, p, td, th, dd, span)")) {
+            const box = el.getBoundingClientRect();
+            if (!box.width || el.closest(".visually-hidden")) continue;
+            if (box.right > window.innerWidth + 1 || box.left < -1) out.push(`cut off: ${el.className} ${el.textContent?.slice(0, 30)}`);
+            if (el.matches(".rec-group-btn, .rec-which, .pg-paper .lk, .pg-answer") && Math.min(box.height, box.width) < least - 0.5) out.push(`small: ${el.className} ${Math.round(box.width)}x${Math.round(box.height)}`);
+          }
+          return out;
+        }, width < 1100 ? 44 : 24);
+        expect(faults, state).toEqual([]);
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), state).toEqual([]);
+      };
+      await check("list");
+      for (const name of ["Orderbase Administrator 4", "Orderbase Basics", "Kiln firing", "Ferry radio", "Harbour safety 4"]) {
+        await open.filter({ hasText: name }).click();
+        await expect(page.locator("article.opened.pg").getByRole("heading").first()).toContainText(name.replace("Harbour safety 4", "Harbour safety"));
+        // The dates come with the page itself; before them only its name stands there.
+        await expect(page.locator("article.opened.pg .pg-when")).toBeVisible();
+        await check(name);
+        await page.keyboard.press("Escape");
+        await expect(page.locator("article.opened.pg")).toHaveCount(0);
+      }
+      if (width === 1440) {
+        await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+        await expect(page.locator(".rec-block-group-head")).toBeVisible();
+        await check("text at 200 %");
+      }
+    });
+  }
+}

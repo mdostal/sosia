@@ -79,3 +79,15 @@ The rows for `7f78bf14` and `600dce5c` are made up too: the home folder of the t
 The rows for `12b6722`, `76fe8c8` and `799d0f2` are on branches that were never merged as they were: a tool's name with its version (`name@1`), an icon file name with `@2x` in it, and a made-up token in a test.
 
 The sound-test row is a JavaScript property access mistaken for a private hostname. A later commit calls a destructured function instead.
+
+## Topics on GitHub (owner step)
+
+The repository has no topics yet, so people who search GitHub by topic do not find it. Adding them is the owner's step; nothing here sets them. The list, in one command for the owner to run:
+
+```sh
+gh repo edit mdostal/sosia \
+  --add-topic digital-twin --add-topic mcp --add-topic mcp-server \
+  --add-topic model-context-protocol --add-topic claude-code --add-topic codex \
+  --add-topic provenance --add-topic citations --add-topic local-first \
+  --add-topic personal-knowledge-base --add-topic sqlite --add-topic typescript
+```

@@ -19,8 +19,8 @@ import { levelOf } from "./twin.ts";
 export interface Told { what: string; value: string; /** What the kept one says, beside a value that is left out. */ yours?: string }
 
 const EMPTY = (column: string, value: unknown): boolean => value === null || value === undefined || (column === "evidence_refs" && value === "[]");
-/** `start` and `end` are dates as an older import wrote them, and `autoMadeEmployer` says who made the row. */
-const NO_VALUE = new Set(["start", "end", "autoMadeEmployer"]);
+/** `start` and `end` are dates as an older import wrote them, `autoMadeEmployer` says who made the row, and `ownerSaw` is what the yes to that fact covered (certificate-shown.ts). */
+const NO_VALUE = new Set(["start", "end", "autoMadeEmployer", "ownerSaw"]);
 /** What the owner said about since when, and the year read from it, are one value. */
 export const SINCE = ["since", "sinceOwn", "sinceWords"];
 export const VERSION = ["start", "end", "note"] as const;

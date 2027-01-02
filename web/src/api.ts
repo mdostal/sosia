@@ -77,9 +77,10 @@ export async function get<T>(route: string, params: Record<string, string | numb
 }
 
 /** A change: PUT, POST or DELETE, with a JSON body or none. Like get, a key the server no longer takes is dropped. */
-export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, body?: unknown): Promise<T> {
+export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(route, {
     method,
+    ...(signal ? { signal } : {}),
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -174,6 +175,14 @@ export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
   certificate?: { issuer: string | null; credentialId: string | null };
+  /** Only on a certificate (rt-104): the version in its name, its giver, and its own paper at its line. */
+  version?: string | null;
+  issuer?: string | null;
+  paper?: Place | null;
+  /** Why one of those is null: nothing on file, or held. */
+  certificateSeen?: Record<"version" | "issuer" | "number" | "paper", "there" | "waiting" | "not_shown" | "none">;
+  /** Its sources say two versions: which, and a waiting suggestion whose card asks it. */
+  whichVersion?: { versions: string[]; card: number | null };
   link: string;
   kind: string;
   name: string;

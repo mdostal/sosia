@@ -1,10 +1,11 @@
 // Everything on file: Jobs, Projects, Technologies, Certificates, every other kind of fact,
 // evidence, recordings and what is held, with search and the opened page (Brief G, rt-82).
 // Read only: nothing here changes the twin. Unknown is "Not on file", never "no".
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Opened as Linked, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
+import { byGiver, CertificateSources, certificateSub, closedGivers, earnedWords, GiverHead, type GiverGroup, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
@@ -168,6 +169,7 @@ function sureStateOf(fact: FactRow): SureState | null {
   if (fact.withdrawn || fact.answer === "withdrawn") return null;
   if (fact.confirmed || fact.state === "yes") return "yes";
   if (fact.answer === "denied by the owner" || fact.state === "denied") return "youno";
+  if (fact.whichVersion) return "conflict";
   if (fact.saidByGigradar) return null;
   if (fact.state === "taken_in" || fact.takenIn) return "auto";
   if (fact.state === "gigradar") return null;
@@ -191,6 +193,8 @@ function YourYesCell({ fact }: { fact: FactRow }) {
   if (fact.withdrawn || fact.answer === "withdrawn") return <span className="rec-yes-cell soft">Withdrawn</span>;
   if (fact.confirmed || fact.state === "yes") return <span className="rec-yes-cell"><SureMark state="yes" /></span>;
   if (fact.answer === "denied by the owner" || fact.state === "denied") return <span className="rec-yes-cell">Denied by you</span>;
+  // Two versions of one certificate: no yes can be given before it is clear which.
+  if (fact.whichVersion) return <span className="rec-yes-cell"><SureMark state="conflict" /></span>;
   // Only GigRadar's own record of a yes is said as one (`saidByGigradar`); its state alone says where the piece came from.
   if (fact.saidByGigradar) return <span className="rec-yes-cell">{SAID_BY_GIGRADAR}</span>;
   if (fact.state === "taken_in" || fact.takenIn) {
@@ -216,7 +220,7 @@ const lastUsed = (fact: FactRow): string => {
 };
 
 export const certLine = (c: NonNullable<FactRow["certificates"]>[number]): string =>
-  `${c.name} · Giver: ${c.issuer ?? missing("none", "cell")} · ${c.validFrom ? `Earned ${formatShortDate(c.validFrom)}` : upper(missing(c.datesHeld ? "not_shown" : "none", "earned")!)} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : upper(missing(c.datesHeld ? "not_shown" : "none", "expiry")!)}`;
+  `${c.name} · Giver: ${c.issuer ?? missing(c.datesHeld ? "not_shown" : "none", "cell")} · ${c.validFrom ? `Earned ${formatShortDate(c.validFrom)}` : upper(missing(c.datesHeld ? "not_shown" : "none", "earned")!)} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : upper(missing(c.datesHeld ? "not_shown" : "none", "expiry")!)}`;
 
 /** Skill metadata kept on the opened page once Level, Proof and Last used leave the Technologies table (rt-82). */
 export function SkillMeta({ fact }: { fact: FactRow }) {
@@ -632,7 +636,7 @@ function View({ view, hidden, onOpenSource, failed, ...tools }: { view: ViewId; 
   if (view === "jobs") return <CareerTab tab="jobs" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "projects") return <CareerTab tab="projects" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "technologies") return <CareerTab tab="technologies" onOpenSource={onOpenSource} failed={failed} {...tools} />;
-  if (view === "certificates") return <Facts kind="certification" label="Certificates" onOpen={onOpenSource} failed={failed} {...tools} />;
+  if (view === "certificates") return <CareerTab tab="certificates" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
   if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
   if (view === "evidence") return <Evidence held={false} onOpen={onOpenSource} failed={failed} />;
@@ -716,7 +720,7 @@ function Loading<T>({
   );
 }
 
-/** The Proof cell, kept for Certificates, Other and All facts. */
+/** The Proof cell, kept for Other and All facts. */
 const ProofCell = ({ fact }: { fact: FactRow }) => (
   <td data-label="Proof">
     {PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}
@@ -871,12 +875,13 @@ function EmptyFilter({ noun, only, onClear }: { noun: string; only: OnlyFilter[]
   );
 }
 
-type CareerTabKind = "jobs" | "projects" | "technologies";
+type CareerTabKind = "jobs" | "projects" | "technologies" | "certificates";
 
 const CAREER_META: Record<CareerTabKind, { title: string; noun: string; params: Record<string, string | undefined>; colCount: number }> = {
   jobs: { title: "Jobs", noun: "jobs", params: { group: "jobs" }, colCount: 6 },
   projects: { title: "Projects", noun: "projects", params: { kind: "project", order: "name" }, colCount: 6 },
   technologies: { title: "Technologies", noun: "technologies", params: { kind: TECH_KINDS, order: "name" }, colCount: 5 },
+  certificates: { title: "Certificates", noun: "certificates", params: { kind: "certification", order: "name" }, colCount: 7 },
 };
 
 function CareerTab({
@@ -895,7 +900,7 @@ function CareerTab({
   const meta = CAREER_META[tab];
   const onlyParam = formatOnly(only) ?? undefined;
   const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}) }), [meta.params, onlyParam]);
-  const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+  const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates");
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
@@ -907,6 +912,8 @@ function CareerTab({
   const [openedData, setOpenedData] = useState<Opened | null>(null);
   const [openedState, setOpenedState] = useState<PageLoadState>("ready");
   const [openedAttempt, setOpenedAttempt] = useState(0);
+  /** One more for each press that opens, follows, goes back or tries again. */
+  const [presses, setPresses] = useState(0);
   const [focusBackLink, setFocusBackLink] = useState<string | null>(null);
   const openedOpenerLink = useRef<string | null>(null);
   const openedOpenerEl = useRef<HTMLElement | null>(null);
@@ -944,7 +951,11 @@ function CareerTab({
       })
       .catch((error: unknown) => {
         if (!live) return;
-        failed(error, () => setOpenedState("failed"));
+        failed(error, () => {
+          // Else the error would stand under the title of the piece that was open before.
+          setOpenedData(null);
+          setOpenedState("failed");
+        });
       });
     return () => {
       live = false;
@@ -956,6 +967,29 @@ function CareerTab({
     // The server gives the order. Only a column the owner picked is sorted here, and then every page is in.
     return sorted ? arrange(rows.items, sorted) : rows.items;
   }, [rows, sorted]);
+
+  // A giver with three certificates or more stands as a group that opens and closes. Every page is in, so its number is whole.
+  const { groups, alone } = useMemo(() => (tab === "certificates" ? byGiver(items) : { groups: [], alone: items }), [tab, items]);
+  const [, setToggled] = useState(0);
+  const justOpened = useRef<string | null>(null);
+  const giverBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const uid = useId();
+  const giverHead = (group: GiverGroup, at: number, className?: string) => (
+    <GiverHead
+      group={group}
+      open={!closedGivers.has(group.key)}
+      controls={`${uid}-g${at}`}
+      className={className}
+      buttonRef={(el) => void (el ? giverBtnRefs.current.set(group.key, el) : giverBtnRefs.current.delete(group.key))}
+      onToggle={() => {
+        justOpened.current = closedGivers.delete(group.key) ? group.key : null;
+        if (!justOpened.current) closedGivers.add(group.key);
+        setToggled((n) => n + 1);
+      }}
+    />
+  );
+  /** A group's rows come in with motion only when the owner opens it, not with the page. */
+  const groupMotion = (group: GiverGroup) => (justOpened.current === group.key ? " mo-appear" : "");
 
   // After Show more appends rows, focus the first newly revealed row button.
   useLayoutEffect(() => {
@@ -973,6 +1007,7 @@ function CareerTab({
     openedOpenerLink.current = fact.link;
     openedOpenerEl.current = el;
     setFocusBackLink(null);
+    setPresses((n) => n + 1);
     setStack([{ id, link: fact.link, name: fact.name, fact }]);
   }, []);
 
@@ -982,12 +1017,14 @@ function CareerTab({
       if (id === null) return;
       const found = items.find((r) => r.link === link);
       setFocusBackLink(null);
+      setPresses((n) => n + 1);
       setStack((prev) => [...prev, { id, link, name: found?.name ?? "", fact: found }]);
     },
     [items],
   );
 
   const goBack = useCallback(() => {
+    setPresses((n) => n + 1);
     setStack((prev) => {
       if (prev.length <= 1) return prev;
       const popped = prev[prev.length - 1]!;
@@ -1009,9 +1046,12 @@ function CareerTab({
     returnFocus.current = false;
     const link = openedOpenerLink.current;
     const byLink = link ? (layout === "blocks" ? blockBtnRefs.current.get(link) : wideBtnRefs.current.get(link)) : null;
+    const group = link ? groups.find((g) => g.rows.some((row) => row.link === link)) : undefined;
     if (byLink?.isConnected) byLink.focus();
+    // Its group was closed while the page stood open: the group's own button is where it is.
+    else if (group && giverBtnRefs.current.get(group.key)) giverBtnRefs.current.get(group.key)!.focus();
     else if (openedOpenerEl.current?.isConnected) openedOpenerEl.current.focus();
-  }, [stack, layout]);
+  }, [stack, layout, groups]);
 
   // Escape closes one layer when SourcePanel is not on top (Page handles its own open quote first).
   useEffect(() => {
@@ -1050,11 +1090,15 @@ function CareerTab({
         onBack={prevEntry ? goBack : null}
         backLabel={prevEntry ? `Back to ${prevEntry.name || "previous"}` : undefined}
         onClose={closePage}
-        onRetry={() => setOpenedAttempt((v) => v + 1)}
+        onRetry={() => {
+          setPresses((n) => n + 1);
+          setOpenedAttempt((v) => v + 1);
+        }}
         onOpenSource={onOpenSource}
         canAnswer={!mirror}
         mirror={false}
         focusLink={focusBackLink}
+        opening={presses}
       />
     );
   };
@@ -1145,6 +1189,33 @@ function CareerTab({
         </>
       );
     }
+    if (tab === "certificates") {
+      return (
+        <>
+          <th scope="row">
+            <button
+              ref={(el) => setWideBtn(fact.link, el)}
+              type="button"
+              className="rec-row-btn mo-press"
+              aria-expanded={isOpen}
+              onClick={(e) => openRow(fact, e.currentTarget)}
+            >
+              <span className="rec-row-name">{fact.name}</span>
+            </button>
+            {/* Beside the button and not in it: the question is a link of its own. */}
+            <span className="rec-fold rec-fold-cert">
+              <VersionCell fact={fact} mirror={mirror} named /> · <CertificateSources fact={fact} short />
+            </span>
+          </th>
+          <td className="col-fold-1" data-label="Version"><VersionCell fact={fact} mirror={mirror} /></td>
+          <td data-label="Given by">{fact.issuer ?? missing(fact.certificateSeen?.issuer, "cell")}</td>
+          <td data-label="Earned">{earnedWords(fact)}</td>
+          <td data-label="Runs out"><RunsOutCell fact={fact} /></td>
+          <td className="col-fold-1" data-label="Sources"><CertificateSources fact={fact} /></td>
+          <td data-label="Your yes"><YourYesCell fact={fact} /></td>
+        </>
+      );
+    }
     return (
       <>
         <th scope="row">
@@ -1224,6 +1295,30 @@ function CareerTab({
               </div>
             </>
           )}
+          {tab === "certificates" && (
+            <>
+              <div>
+                <dt>Version</dt>
+                <dd><VersionCell fact={fact} mirror={mirror} /></dd>
+              </div>
+              <div>
+                <dt>Given by</dt>
+                <dd>{fact.issuer ?? missing(fact.certificateSeen?.issuer, "cell")}</dd>
+              </div>
+              <div>
+                <dt>Earned</dt>
+                <dd>{earnedWords(fact)}</dd>
+              </div>
+              <div>
+                <dt>Runs out</dt>
+                <dd><RunsOutCell fact={fact} /></dd>
+              </div>
+              <div>
+                <dt>Sources</dt>
+                <dd><CertificateSources fact={fact} /></dd>
+              </div>
+            </>
+          )}
           {tab === "technologies" && (
             <>
               <div>
@@ -1249,6 +1344,54 @@ function CareerTab({
         </dl>
         {isOpen && layout === "blocks" && <div className="rec-block-open">{renderPage()}</div>}
       </article>
+    );
+  };
+
+  const renderListItem = (fact: FactRow, inGroup = false) => {
+    const active = rootOpen?.link === fact.link;
+    const { main, sub } = tab === "jobs" ? jobPrimary(fact) : { main: fact.name, sub: null };
+    const subText =
+      tab === "jobs"
+        ? [sub, yearsOf(fact)].filter(Boolean).join(" · ")
+        : tab === "projects"
+          ? [formatForWhom(fact), yearsOf(fact)].join(" · ")
+          : tab === "certificates"
+            ? certificateSub(fact, inGroup)
+            : formatTechYears(fact);
+    return (
+      <li key={fact.link} className="rec-list-item">
+        <button
+          ref={(el) => setWideBtn(fact.link, el)}
+          type="button"
+          className="rec-list-btn mo-press"
+          aria-current={active ? "true" : undefined}
+          onClick={(e) => openRow(fact, e.currentTarget)}
+        >
+          <span className="rec-list-name">{main}{kindWords(fact)}</span>
+          {subText && <span className="rec-list-sub">{subText}</span>}
+          <span className="rec-list-meta">
+            <span>
+              {tab === "certificates" ? <CertificateSources fact={fact} short /> : `${fact.sources ?? 0} ${(fact.sources ?? 0) === 1 ? "source" : "sources"}`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <YourYesCell fact={fact} />
+          </span>
+        </button>
+      </li>
+    );
+  };
+
+  const renderTableRow = (fact: FactRow, inGroup = false) => {
+    const isOpen = rootOpen?.link === fact.link;
+    return (
+      <Fragment key={fact.link}>
+        <tr className={inGroup ? "rec-group-member" : undefined} aria-current={isOpen ? "true" : undefined}>{renderRowCells(fact)}</tr>
+        {isOpen && layout === "inline" && (
+          <tr className="rec-inline-row">
+            <td colSpan={meta.colCount}>{renderPage()}</td>
+          </tr>
+        )}
+      </Fragment>
     );
   };
 
@@ -1284,37 +1427,17 @@ function CareerTab({
                 <div className="rec-split">
                   <div className="rec-list-col" aria-label={`${meta.title} list`}>
                     <ul className="rec-list">
-                      {items.map((fact) => {
-                        const active = rootOpen.link === fact.link;
-                        const { main, sub } = tab === "jobs" ? jobPrimary(fact) : { main: fact.name, sub: null };
-                        const subText =
-                          tab === "jobs"
-                            ? [sub, yearsOf(fact)].filter(Boolean).join(" · ")
-                            : tab === "projects"
-                              ? [formatForWhom(fact), yearsOf(fact)].join(" · ")
-                              : formatTechYears(fact);
-                        return (
-                          <li key={fact.link} className="rec-list-item">
-                            <button
-                              ref={(el) => setWideBtn(fact.link, el)}
-                              type="button"
-                              className="rec-list-btn mo-press"
-                              aria-current={active ? "true" : undefined}
-                              onClick={(e) => openRow(fact, e.currentTarget)}
-                            >
-                              <span className="rec-list-name">{main}{kindWords(fact)}</span>
-                              <span className="rec-list-sub">{subText}</span>
-                              <span className="rec-list-meta">
-                                <span>
-                                  {fact.sources ?? 0} {(fact.sources ?? 0) === 1 ? "source" : "sources"}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <YourYesCell fact={fact} />
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
+                      {groups.map((group, at) => (
+                        <li key={group.key} className="rec-list-group">
+                          {giverHead(group, at, "rec-list-group-btn")}
+                          {!closedGivers.has(group.key) && (
+                            <ul id={`${uid}-g${at}`} className={`rec-list${groupMotion(group)}`}>
+                              {group.rows.map((fact) => renderListItem(fact, true))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                      {alone.map((fact) => renderListItem(fact))}
                     </ul>
                   </div>
                   <div className="rec-page-col">{renderPage()}</div>
@@ -1344,6 +1467,17 @@ function CareerTab({
                             <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
                           </>
                         )}
+                        {tab === "certificates" && (
+                          <>
+                            <th scope="col">Certificate</th>
+                            <th scope="col" className="col-fold-1">Version</th>
+                            <th scope="col">Given by</th>
+                            <th scope="col">Earned</th>
+                            <th scope="col">Runs out</th>
+                            <SortHead id="sources" label="Sources" className="col-fold-1" sorted={sorted} onSort={onSort} />
+                            <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
+                          </>
+                        )}
                         {tab === "technologies" && (
                           <>
                             <th scope="col">Name</th>
@@ -1355,26 +1489,38 @@ function CareerTab({
                         )}
                       </tr>
                     </thead>
-                    <tbody>
-                      {items.map((fact) => {
-                        const isOpen = rootOpen?.link === fact.link;
-                        return (
-                          <Fragment key={fact.link}>
-                            <tr aria-current={isOpen ? "true" : undefined}>{renderRowCells(fact)}</tr>
-                            {isOpen && layout === "inline" && (
-                              <tr className="rec-inline-row">
-                                <td colSpan={meta.colCount}>{renderPage()}</td>
-                              </tr>
-                            )}
-                          </Fragment>
-                        );
-                      })}
-                    </tbody>
+                    {groups.map((group, at) => (
+                      <Fragment key={group.key}>
+                        <tbody>
+                          <tr className="rec-group-row">
+                            <th scope="rowgroup" colSpan={meta.colCount}>{giverHead(group, at)}</th>
+                          </tr>
+                        </tbody>
+                        {!closedGivers.has(group.key) && (
+                          <tbody id={`${uid}-g${at}`} className={groupMotion(group).trim() || undefined}>
+                            {group.rows.map((fact) => renderTableRow(fact, true))}
+                          </tbody>
+                        )}
+                      </Fragment>
+                    ))}
+                    {alone.length > 0 && <tbody>{alone.map((fact) => renderTableRow(fact))}</tbody>}
                   </table>
                 </div>
               ) : (
                 <div className="rec-blocks-wrap is-active">
-                  <div className="rec-blocks">{items.map(renderBlock)}</div>
+                  <div className="rec-blocks">
+                    {groups.map((group, at) => (
+                      <section key={group.key} className="rec-block-group" aria-label={group.giver}>
+                        {giverHead(group, at, "rec-block-group-head")}
+                        {!closedGivers.has(group.key) && (
+                          <div id={`${uid}-g${at}`} className={`rec-block-group-list${groupMotion(group)}`}>
+                            {group.rows.map(renderBlock)}
+                          </div>
+                        )}
+                      </section>
+                    ))}
+                    {alone.map(renderBlock)}
+                  </div>
                 </div>
               )}
             </>

@@ -9,6 +9,8 @@ export const CARD_WORDS = {
   giverNote: "Certificate giver — every certificate from this giver stands together here.",
   whichOne: "Which one is right?",
   openThePaper: "Open the paper",
+  addIt: "Add it",
+  answerOnCard: "Answer on the card",
   somethingElse: "Something else",
   iDontKnow: "I don't know",
   later: "Later",
@@ -50,14 +52,45 @@ export const CARD_WORDS = {
   heldPieceTitle: "A held piece",
   showFewer: "Show fewer",
   withoutDates: "Without dates",
+  fromYourTimeThere: "From your time there",
+  yourRole: "Your role",
+  aProject: "A project",
+  aClient: "A client",
+  whatItSays: "What it says",
+  earned: "Earned",
+  ranOut: "Ran out",
+  runsOut: "Runs out",
+  certificateNumber: "Number",
+  givenBy: "Given by",
+  talkingIsNotUsing: "Talking about it is not using it, so these give no years.",
+  undoTakenIn: "Undo what was taken in",
 } as const;
 
 /** What an opened page keeps back: lines and ties, not papers. */
+export const versionWords = (version: string): string => `Version ${version}`;
+/** "Version 4 or 5: which one?" */
+export const whichVersionWords = (versions: readonly string[]): string => `Version ${[versions.slice(0, -1).join(", "), versions.at(-1)].filter(Boolean).join(" or ")}: which one?`;
+/** On Add, when it was opened for one certificate. */
+export const addForWords = (name: string): string => `For the certificate “${name}”: choose its file here. Nothing about it changes until you say yes.`;
+
 export const heldPiecesCount = (n: number): string => (n === 1 ? "1 held piece, not shown." : `${n} held pieces, not shown.`);
 
 export function heldSourcesCount(n: number): string {
   return n === 1 ? "1 held source, not shown." : `${n} held sources, not shown.`;
 }
+
+/** A page lists the newest 50 talks at most, so at 50 there may be more. */
+export const talksWords = (n: number): string => `Also came up in ${n >= 50 ? "50 or more talks" : n === 1 ? "1 talk" : `${n} talks`}`;
+
+/** What a piece is, where a list holds several kinds. */
+const OTHER_KIND: Record<string, string> = {
+  domain: "Field",
+  deployment: "Deployment",
+  education: "School",
+  coursework: "Course",
+  milestone: "Milestone",
+};
+export const otherKindWords = (kind: string): string => OTHER_KIND[kind] ?? kind;
 
 export function linesHereWords(n: number): string {
   return n === 1 ? "1 line here" : `${n} lines here`;

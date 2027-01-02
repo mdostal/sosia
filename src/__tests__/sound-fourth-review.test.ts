@@ -23,7 +23,8 @@ function tool(name: string, code: string) {
   fs.writeFileSync(path.join(root, name), "#!/bin/sh\n" + code, { mode: 0o700 });
 }
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "sound-"));
+  // Intake walks canonical paths; manually seeded resume markers must use them too.
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sound-")));
   home = path.join(root, "twin");
   makeDemo({ home });
   db = new DatabaseSync(twinDbPath(home));

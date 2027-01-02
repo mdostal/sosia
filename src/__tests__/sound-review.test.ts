@@ -36,6 +36,7 @@ beforeEach(() => {
 echo '{"transcription":[{"offsets":{"from":7200},"text":"Glass kiln"},{"offsets":{"from":12000},"text":"New clay"}]}' > "$2.json"`);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   db.close();
   vi.unstubAllEnvs();
   fs.rmSync(root, { recursive: true, force: true });
@@ -100,7 +101,14 @@ echo '{"transcription":[{"offsets":{"from":0},"text":"Made up words"}]}' > "$2.j
 });
 
 it("lists every missing prerequisite in one plain checklist (review 6)", async () => {
-  // Explicitly inaccessible tools on PATH must not hide a missing model.
+  // Hide tools in every lookup directory, including Homebrew outside PATH.
+  const access = fs.accessSync;
+  vi.spyOn(fs, "accessSync").mockImplementation((file, mode) => {
+    if (mode === fs.constants.X_OK && /^(ffprobe|ffmpeg|whisper-cli)(\.exe)?$/.test(path.basename(String(file)))) {
+      throw Object.assign(new Error("Unavailable test tool"), { code: "ENOENT" });
+    }
+    return access(file, mode);
+  });
   for (const name of ["ffprobe", "ffmpeg", "whisper-cli"]) fs.unlinkSync(path.join(root, name));
   vi.stubEnv("PATH", root);
   fs.unlinkSync(path.join(home, "speech.bin"));
