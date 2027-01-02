@@ -127,6 +127,11 @@ function factIdFromLink(link: string): number | null {
 
 /** Distinct sources, the number its page and the Record give. */
 const sourcesOf = (fact: FactRow): number => fact.sources ?? fact.evidence;
+/** The number for the box. Where there is none to count and one is not shown or waits, "only your own word" would not be true: nothing is said. */
+const counted = (fact: FactRow): { sources: number; quiet?: true } => {
+  const sources = sourcesOf(fact), seen = fact.presence?.sources;
+  return { sources, ...(!sources && seen && seen !== "none" ? { quiet: true as const } : {}) };
+};
 
 function factSureState(fact: FactRow | null | undefined): SureState {
   if (!fact) return "waiting";
@@ -150,10 +155,10 @@ function rowToPiece(row: EmployerRow<FactRow>): Piece {
     roles: row.roles.length,
     projects: row.projects.length,
     state: row.differs ? "conflict" : factSureState(basis),
-    sources: basis ? sourcesOf(basis) : 0,
+    ...(basis ? counted(basis) : { sources: 0 }),
     lines: row.roles.map((r) => ({
       state: factSureState(r),
-      sources: sourcesOf(r),
+      ...counted(r),
     })),
   };
 }
@@ -187,7 +192,7 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
       at: fact.validFrom,
       past: fact.validTo,
       state,
-      sources: sourcesOf(fact),
+      ...counted(fact),
     };
   }
   if (fact.kind === "education") {
@@ -199,12 +204,12 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
       to: fact.validTo,
       at: fact.validFrom,
       state,
-      sources: sourcesOf(fact),
+      ...counted(fact),
     };
   }
   const to = fact.end === "ongoing" ? "going" : fact.validTo ?? null;
   if (fact.kind === "project") {
-    return { kind: "project", name: fact.name, job: at, from: fact.validFrom, to, ...unsaid(fact), endDisputed, state, sources: sourcesOf(fact) };
+    return { kind: "project", name: fact.name, job: at, from: fact.validFrom, to, ...unsaid(fact), endDisputed, state, ...counted(fact) };
   }
   // Without an employer a role is never "at <role>", and "freelance" only where it really is.
   const free = row ? row.free : fact.employers.length === 0 && isFreelanceName(fact.name);
@@ -219,7 +224,7 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
     ...unsaid(fact),
     endDisputed,
     state,
-    sources: sourcesOf(fact),
+    ...counted(fact),
   };
 }
 

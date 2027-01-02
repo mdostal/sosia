@@ -326,6 +326,18 @@ describe("the drawn timeline (rt-80)", () => {
     expect(document.body.outerHTML).toContain("From May 2010, end not on file");
   });
 
+  it.each([["none", true], ["not_shown", false], ["waiting", false]] as const)("says of work without a paper to count that it is only the owner's word, where its sources are %s: %s", async (sources, own) => {
+    const made = fact(118, "Workshop manager", { kind: "role", employers: ["Thistledown Tools"], validFrom: "2010-05", validTo: "2012-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 0, sources: 0 });
+    show(careerRoutes({
+      "/api/facts": (url) => ({ body: { items: url.searchParams.get("kind") === "role" ? [{ ...made, presence: { ...made.presence, sources } }] : [], next: null } }),
+      "/api/spans": { body: { rows: [], held: 0, undrawn: 0, trays: DEFAULT_TRAYS } },
+    }));
+    await chart();
+    const bar = screen.getAllByRole("button", { name: /Workshop manager/ })[0]!;
+    await userEvent.setup().hover(bar);
+    expect(/only your own word|what you said/i.test(document.body.outerHTML)).toBe(own);
+  });
+
   it("orders employer rows Hollowbrook -> Freelance -> Larkspur Maps -> Corrigan & Vale Print and never counts freelance as an employer", async () => {
     show(careerRoutes());
     const drawn = await chart();

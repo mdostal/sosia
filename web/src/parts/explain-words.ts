@@ -391,7 +391,7 @@ function pressWords(p: Piece): string {
   if (p.kind === "skill") return "where you used it";
   if (p.kind === "job") return "what you did there";
   if (p.kind === "talk") return "where you said it";
-  return p.state === "yes" && !p.sources ? "what you said" : "where it is written";
+  return p.state === "yes" && !p.sources && !p.quiet ? "what you said" : "where it is written";
 }
 
 /**

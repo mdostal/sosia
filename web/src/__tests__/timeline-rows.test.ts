@@ -11,6 +11,7 @@ import {
   focusForScale,
   layoutRowBars,
   timelineSummary,
+  undatedJumpLabel,
   visibleAxisLabels,
   type TimelineSpanInput,
 } from "../parts/timeline-rows.ts";
@@ -26,7 +27,27 @@ const span = (id: number, name: string, extra: Partial<TimelineSpanInput> = {}):
   ...extra,
 });
 
+describe("undatedJumpLabel", () => {
+  it("counts each kind by its own name: a project is no job", () => {
+    const of = (...kinds: string[]) => undatedJumpLabel(kinds.map((kind) => ({ kind })));
+    expect(of("employer", "role", "project", "project", "project", "education", "certification")).toBe("2 jobs, 3 projects, 1 school and 1 certificate have no date");
+    expect(of("project")).toBe("1 project has no date");
+    expect(of("certification", "certification")).toBe("2 certificates have no date");
+    expect(of("role", "talk")).toBe("1 job and 1 other thing have no date");
+    expect(of()).toBeNull();
+  });
+});
+
 describe("employerRows", () => {
+  it("gives no row a key with a name in it: the key stands in the browser's history", () => {
+    const of = (items: TimelineSpanInput[]) => employerRows(items).rows.map((row) => row.key);
+    const role = (id: number, name: string) => span(id, name, { employers: ["Larkspur Maps"] });
+    const keys = of([role(1, "Tester"), role(2, "Lead"), span(3, "Elder", { employers: ["Hollowbrook"] })]);
+    expect(keys.sort()).toEqual(["named:sosia:fact/1", "named:sosia:fact/3"]);
+    const two = [span(8, "Larkspur Maps", { kind: "employer" }), span(9, "Larkspur Maps", { kind: "employer" })];
+    expect(JSON.stringify(of([...two, role(1, "Tester"), role(2, "Lead")]))).not.toMatch(/larkspur/i);
+  });
+
   it("sorts still-going-on first, then newest start first, unknown start last", () => {
     const items: TimelineSpanInput[] = [
       span(1, "Software developer", { employers: ["Corrigan & Vale Print"], validFrom: "2009-03", validTo: "2012-08", end: "known" }),

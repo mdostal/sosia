@@ -228,13 +228,14 @@ export function employerRows<T extends TimelineSpanInput>(
   }
 
   const buckets = new Map<string, Bucket>();
-  const ensureBucket = (key: string, name: string, free: boolean, countsAsEmployer: boolean, employerFact: T | null): Bucket => {
+  // `shownKey`: what the row is known by outside. It stands in the browser's history, so it is made of links and holds no name.
+  const ensureBucket = (key: string, name: string, free: boolean, countsAsEmployer: boolean, employerFact: T | null, shownKey = key): Bucket => {
     const existing = buckets.get(key);
     if (existing) {
       if (!existing.employerFact && employerFact) existing.employerFact = employerFact;
       return existing;
     }
-    const created: Bucket = { key, name, free, countsAsEmployer, employerFact, more: [], roles: [], projects: [] };
+    const created: Bucket = { key: shownKey, name, free, countsAsEmployer, employerFact, more: [], roles: [], projects: [] };
     buckets.set(key, created);
     return created;
   };
@@ -259,9 +260,9 @@ export function employerRows<T extends TimelineSpanInput>(
     // Two of this name and no id: each stands by itself. No two are put together by a guess.
     if (named.length > 1) {
       if (parseWhen(item.validFrom)) unknownNames.add(norm);
-      return ensureBucket(`emp-name:${norm}:${item.link}`, named[0]!.name, false, false, null);
+      return ensureBucket(`emp-name:${norm}:${item.link}`, named[0]!.name, false, false, null, `named:${item.link}`);
     }
-    return ensureBucket(`emp-name:${norm}`, empName, false, true, null);
+    return ensureBucket(`emp-name:${norm}`, empName, false, true, null, `named:${item.link}`);
   };
 
   for (const item of active) {
@@ -669,23 +670,20 @@ export function visibleAxisLabels(
   return shown;
 }
 
-/** Label for the top jump link to undated jobs and certificates, or null when none exist. */
+/** What is counted among the things without a date, in the order it is said. */
+const UNDATED: Array<[one: string, many: string, kinds: readonly string[]]> = [
+  ["job", "jobs", ["employer", "role"]],
+  ["project", "projects", ["project"]],
+  ["school", "schools", ["education"]],
+  ["certificate", "certificates", ["certification"]],
+];
+/** Label for the jump link to what has no date, each kind by its own name and number, or null when there is nothing. */
 export function undatedJumpLabel(items: ReadonlyArray<{ kind: string }>): string | null {
   if (items.length === 0) return null;
-  const certs = items.filter((i) => i.kind === "certification").length;
-  const jobs = items.length - certs;
-  const noun =
-    certs > 0 && jobs > 0
-      ? "jobs and certificates"
-      : certs > 0
-        ? certs === 1
-          ? "certificate"
-          : "certificates"
-        : jobs === 1
-          ? "job"
-          : "jobs";
-  const verb = items.length === 1 ? "has" : "have";
-  return `${items.length.toLocaleString("en")} ${noun} ${verb} no date`;
+  const named = UNDATED.map(([one, many, kinds]) => ({ one, many, n: items.filter((i) => kinds.includes(i.kind)).length }));
+  named.push({ one: "other thing", many: "other things", n: items.length - named.reduce((sum, { n }) => sum + n, 0) });
+  const parts = named.filter(({ n }) => n).map(({ one, many, n }) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`);
+  return `${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]} ${items.length === 1 ? "has" : "have"} no date`;
 }
 
 /** Top summary sentence counting employers (never counting freelance), earliest year, and ongoing roles. */
