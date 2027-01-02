@@ -41,24 +41,53 @@ it("Record has Certificates with giver, number, earned date and expiry, preservi
   expect(within(table).getByText("Earned 2019; expiry 2022")).toBeTruthy();
   expect(within(table).getByText("Earned date not on file; expiry not on file")).toBeTruthy();
 });
+function setWide(matches: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((q: string) => ({
+      matches: q.includes("min-width: 1100px") || q.includes("hover: hover") ? matches : false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })),
+  );
+}
+
 it("Timeline draws a certificate at earning, never a bar to expiry, and leaves undated certificates unplaced", async () => {
+  setWide(true);
   server();
   const { container } = render(<Timeline at={null} onSessionEnded={() => {}} />);
   await screen.findAllByText("Kiln Safety Certificate");
-  const point = container.querySelector("circle.job");
+  const point = container.querySelector(".tl-pt");
   expect(point).toBeTruthy();
-  expect(point?.parentElement?.querySelector("title")?.textContent).toBe("Kiln Safety Certificate, earned 2019; expiry 2022");
-  expect(container.querySelector("rect.job")).toBeNull();
+  const btn = point!.closest("button")!;
+  expect(btn.getAttribute("aria-label")).toMatch(/Kiln Safety Certificate.*2019.*2022/i);
+  expect(container.querySelector(".tl-bar-solid")).toBeNull();
   await userEvent.click(await screen.findByRole("button", { name: /Work without dates/ }));
   expect(screen.getByText("Glaze Chemistry Certificate")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Months" }));
-  expect(container.querySelector("circle.job")).toBeNull();
+  expect(container.querySelector(".tl-pt")).toBeNull();
 });
 
-it("a skill shows its linked certificate in Record and SourcePanel", async () => {
+it("a skill shows its linked certificate on its opened page in Record and in SourcePanel", async () => {
   const certificates = [{ link: "sosia:fact/91", name: earned.name, issuer: "Ember Guild", validFrom: "2019", validTo: "2022" }];
-  fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates, fresh: { score: null } })], next: null } } });
+  fakeServer({
+    "/api/status": { body: { twin: STATUS } },
+    "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates, fresh: { score: null } })], next: null } },
+    "/api/opened/95": {
+      body: {
+        fact: { id: 95, link: "sosia:fact/95", kind: "skill", name: "Kiln safety", from: null, to: null, state: "waits", takenIn: false },
+        groups: [],
+        numbered: [],
+        held: 0,
+      },
+    },
+  });
   const record = render(<Record open={null} view="skills" onSessionEnded={() => {}} />);
+  await userEvent.click(await screen.findByRole("button", { name: /Kiln safety/ }));
   expect(await screen.findByText(/ran out in 2022/)).toBeTruthy();
   expect(screen.getByText(/Ember Guild/)).toBeTruthy();
   record.unmount();
@@ -67,17 +96,26 @@ it("a skill shows its linked certificate in Record and SourcePanel", async () =>
   expect(await screen.findByText(/ran out in 2022/)).toBeTruthy();
   expect(screen.queryByText(/Nothing on file shows it yet/)).toBeNull();
 });
-it("year-only certificates stay out of finer table and list periods and chart labels are clipped", async () => {
+it("year-only certificates stay out of finer chart/table periods, List hides scale buttons, and chart labels do not use SVG clip-path", async () => {
+  setWide(true);
   server();
   const { container } = render(<Timeline at="2019" onSessionEnded={() => {}} />);
   await screen.findAllByText("Kiln Safety Certificate");
-  expect(container.querySelector(".tl-job-name")?.getAttribute("clip-path")).toBeTruthy();
+  expect(container.querySelector(".tl-pt")).toBeTruthy();
+  const labelEl = container.querySelector(".tl-bar-label");
+  expect(labelEl).toBeTruthy();
+  expect(labelEl?.getAttribute("clip-path")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Months" }));
   expect(within(screen.getByRole("table")).queryByText("Kiln Safety Certificate")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "List" }));
-  expect(screen.queryByText("Kiln Safety Certificate")).toBeNull();
+  expect(container.querySelector(".tl-pt")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Days" }));
-  expect(screen.queryByText("Kiln Safety Certificate")).toBeNull();
+  expect(within(screen.getByRole("table")).queryByText("Kiln Safety Certificate")).toBeNull();
+  expect(container.querySelector(".tl-pt")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "List" }));
+  // List view always shows the full year span with no Years / Months / Days scale buttons (rt-80).
+  expect(screen.queryByRole("button", { name: "Months" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Days" })).toBeNull();
+  expect(screen.getByText("Kiln Safety Certificate")).toBeTruthy();
 });
 
 it("SourcePanel shows the number supplied only by the owner source response", async () => {
@@ -92,6 +130,6 @@ it("SourcePanel shows the number supplied only by the owner source response", as
 it("a skill without a certificate says nothing about certificates", async () => {
   fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates: [], fresh: { score: null } }), fact(96, "Glazing", { ...proof, fresh: { score: null } })], next: null } } });
   render(<Record open={null} view="skills" onSessionEnded={() => {}} />);
-  const table = await screen.findByRole("table", { name: "Skills" });
+  const table = await screen.findByRole("table", { name: "Technologies" });
   expect(table.textContent).not.toMatch(/None on file|Giver|Certificate/);
 });

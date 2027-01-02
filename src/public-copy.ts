@@ -32,7 +32,7 @@ import { evidenceSetAside, heldEvidence, originalOf, originOf } from "./held.ts"
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { fromGigradar, heldBack, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
-import { edgesShown } from "./state.ts";
+import { edgesShown, statesFor } from "./state.ts";
 import { getCareerNode } from "./graph/index.ts";
 import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, proveNode } from "./twin.ts";
 
@@ -264,11 +264,13 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
     else out[mark] += 1;
   }
 
-  const visible = seenLimit(db, choices);
+  const states = statesFor(db);
+  const visible = seenLimit(db, choices, states);
   const showsEdge = edgesShown(
     db,
     "public",
     (link) => marked.has(link) || (infoOf(db, link, mirror)?.skill === true && visible(link) !== "private" && !hiddenFromWork(db, choices, link)),
+    states,
   );
   const found: PublicPiece[] = [];
   // The owner's no is an answer: such a fact waits for nothing.

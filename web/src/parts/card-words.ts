@@ -1,6 +1,6 @@
 // Shared plain words for job cards, opened pages, and card questions (rt-18, Briefs E & F).
 // Pure: no DOM, no API calls. Every screen reads these words from here.
-import type { DateCount, LineKind, QuestionKind } from "../api.ts";
+import type { CertificateChoice, DateCount, LineKind, QuestionKind } from "../api.ts";
 
 export const CARD_WORDS = {
   oneSourceSoFar: "one source so far",
@@ -33,6 +33,12 @@ export const CARD_WORDS = {
   notedLater: "Saved for later.",
   disputedNote: "Your sources differ.",
   unplacedNote: "Which stay was this?",
+  whichCertificate: "Which certificate is this?",
+  whichCertificateWhy: "More than one on file could be it.",
+  oneCertificateWhy: "One on file could be it.",
+  anotherCertificate: "Another one, not on file yet",
+  leaveWaiting: "Leave it waiting",
+  lookAtIt: "Look at it",
   sourcesHeading: "Sources",
   whereItIsWritten: "Where it is written",
   toTheLine: "To the line",
@@ -40,15 +46,14 @@ export const CARD_WORDS = {
   close: "Close",
   readingWhereWritten: "Reading where it is written",
   couldNotOpenPage: "Sosia could not read this just now. Nothing was changed.",
-  noProjectNamed: "No source names a project here, or what you worked with. That does not mean there was none.",
-  nothingElseOnFile: "Nothing else on file. That does not mean there was none.",
-  onlyYourOwnWord: "Only your own word",
-  onlyYourOwnWordSentence: "Only your own word. No paper on file for this.",
   mirrorPageNotice: "This twin is a copy of what GigRadar holds, so you can open everything here and change nothing.",
   heldPieceTitle: "A held piece",
   showFewer: "Show fewer",
   withoutDates: "Without dates",
 } as const;
+
+/** What an opened page keeps back: lines and ties, not papers. */
+export const heldPiecesCount = (n: number): string => (n === 1 ? "1 held piece, not shown." : `${n} held pieces, not shown.`);
 
 export function heldSourcesCount(n: number): string {
   return n === 1 ? "1 held source, not shown." : `${n} held sources, not shown.`;
@@ -60,6 +65,18 @@ export function linesHereWords(n: number): string {
 
 export function closeVersionsWords(n: number): string {
   return n === 1 ? "1 close version" : `${n} close versions`;
+}
+
+/** What tells one certificate on file from another: giver, number and dates, and its name where it is not the line's. Two that say the same get a place in the row. */
+export function certificateChoiceWords(choices: readonly CertificateChoice[], lineName: string): string[] {
+  const said = choices.map((one) => {
+    const on = (at: string | null): DateCount[] => (at ? [{ at, sources: 1 }] : []);
+    return [...(one.name === lineName ? [] : [one.name]), one.issuer ?? "no giver on file", ...(one.credentialId ? [`number ${one.credentialId}`] : []), formatLineDates(on(one.from), on(one.to)) ?? "no dates"].join(", ");
+  });
+  return said.map((words, at) => {
+    const alike = said.filter((other) => other === words).length;
+    return alike > 1 ? `${words} (${said.slice(0, at + 1).filter((other) => other === words).length} of ${alike} that look the same)` : words;
+  });
 }
 
 export const QUESTION_LEAD: Record<QuestionKind, string> = {

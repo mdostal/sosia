@@ -43,10 +43,11 @@ import { UpgradeHeldError } from "../upgrade-held.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, countOneSourceFacts, MAX_SEEN } from "../career-cards.ts";
+import { hiddenFacts } from "../hidden-facts.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, settleAtStart, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { addPage, type PageRequest, type PageLookup } from "../material/page.ts";
@@ -56,6 +57,8 @@ import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../materia
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readAnswers } from "../interview/read.ts";
+import { JoinError } from "../join.ts";
+import { answerSameName, sameNames, takeBackSameName } from "../same-name.ts";
 import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInterview, openInterview, pauseInterview, questionsView, resumeInterview, skipChapter, skipQuestion, startInterview, takeBackAnswer, viewInterview, wrapUp } from "../interview/session.ts";
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
@@ -101,6 +104,7 @@ import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, tailnetView, unregister, type LocalNameEntry } from "./local-names.ts";
 import { cardQuestionsRoute } from "./routes/card-questions.ts";
+import { certificateRoute } from "./routes/certificate.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { openedRoute } from "./routes/opened.ts";
 import { pagesRoute } from "./routes/pages.ts";
@@ -151,13 +155,25 @@ const limit = z.coerce.number().int().min(1).max(200).optional();
 const until = z.string().regex(/^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/).optional();
 const fact = z.string().regex(/^(\d+|sosia:fact\/\d+)$/);
 const flag = z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true").optional();
+const NOT_A_PLACE = "That is not a place in this list. Open the list again from the top.";
 const QUERIES = {
   added: z.object({ limit }),
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
-  // kind=role, or kind=client,domain for several.
-  facts: z.object({ kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
+  // kind=role, or kind=client,domain for several; group=jobs for Jobs; order=name; only=not-yet,taken-in,one-source.
+  facts: z.object({
+    kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(),
+    group: z.enum(["jobs"]).optional(),
+    order: z.enum(["name"]).optional(),
+    only: z.string().max(100).transform((v) => v.split(",")).pipe(z.array(z.enum(["not-yet", "taken-in", "one-source"])).min(1)).optional(),
+    waiting: flag,
+    text: z.string().max(200).optional(),
+    // By id; with order=name, the last id and name together.
+    after: z.string().regex(/^\d+(~[A-Za-z0-9_-]*)?$/).optional(),
+    limit,
+    // A cursor by name belongs to order=name, a cursor by id to the other order.
+  }).refine((q) => q.after === undefined || q.after.includes("~") === (q.order === "name"), { path: ["after"] }),
   evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.
@@ -169,7 +185,8 @@ const QUERIES = {
 
 function parse<T extends z.ZodType>(schema: T, params: URLSearchParams): z.infer<T> {
   const result = schema.safeParse(Object.fromEntries(params));
-  if (!result.success) throw badRequest();
+  // A cursor that does not fit its list is said as such.
+  if (!result.success) throw result.error.issues.some((issue) => issue.path[0] === "after") ? badRequest(NOT_A_PLACE) : badRequest();
   return result.data;
 }
 
@@ -198,7 +215,12 @@ const READS: Record<string, Read> = {
   "/api/evidence": (db, p) => listEvidence(db, defined(parse(QUERIES.evidence, p))),
   "/api/recordings": (db, p) => listRecordings(db, defined(parse(QUERIES.recordings, p))),
   "/api/added": (db, p) => listAdded(db, defined(parse(QUERIES.added, p))),
-  "/api/waiting": (db, p) => listWaiting(db, defined(parse(QUERIES.waiting, p))),
+  "/api/waiting": (db, p) => {
+    const asked = defined(parse(QUERIES.waiting, p)), page = listWaiting(db, asked);
+    // "Are these one?" comes with the first page, and only when there is one to ask.
+    const same = "after" in asked ? [] : sameNames(db);
+    return { ...page, ...(same.length ? { same } : {}) };
+  },
   "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
   "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
 };
@@ -899,7 +921,7 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 const CareerDate = z.string().max(10).refine((text) => careerDate(text) === text).nullable().optional();
 const CareerNext = z.object({ seen: z.array(z.string().min(1).max(200)).max(MAX_SEEN).optional() }).strict();
 const CareerAnswer = z.object({
-  lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate }).strict()).min(1).max(100)
+  lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate, target: z.union([z.number().int().positive(), z.literal("new")]).optional() }).strict()).min(1).max(100)
     .refine((lines) => new Set(lines.map((line) => line.key)).size === lines.length),
 }).strict();
 
@@ -966,6 +988,27 @@ async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts:
 }
 
 const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+const SameNameAnswer = z.union([
+  z.object({ own: z.number().int().positive(), other: z.number().int().positive(), same: z.boolean() }).strict(),
+  z.object({ takeBack: z.union([z.object({ join: z.number().int().positive() }).strict(), z.object({ own: z.number().int().positive(), other: z.number().int().positive() }).strict()]) }).strict(),
+]);
+
+/** POST /api/same-name: the owner's answer to "are these one?" for two facts of one name (same-name.ts), or takes it back. */
+async function sameNameRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const parsed = SameNameAnswer.safeParse(await readJson(req, 4096, "an answer"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "Say which two, and whether they are the same.");
+  try {
+    if (!("takeBack" in parsed.data)) return json(res, 200, answerSameName(opts.home, parsed.data.own, parsed.data.other, parsed.data.same));
+    takeBackSameName(opts.home, parsed.data.takeBack);
+    return json(res, 200, {});
+  } catch (error) {
+    if (error instanceof JoinError) return fail(res, error.code === "not_found" ? 404 : 409, error.code === "not_found" ? "not_found" : "decided", error.message);
+    throw decisionError(error);
+  }
+}
+
 /** What is left out stays as it is; null takes it back to not said. */
 const FactMark = z.object({ id: z.number().int().positive(), life: z.enum(LIFE_MARKS).nullable().optional(), since: z.string().trim().min(1).max(200).nullable().optional() }).strict();
 
@@ -1191,11 +1234,13 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 
+/** The question an answer or a skip is about, as it was shown. */
+const Turn = z.number().int().min(0);
 const QUESTION_STEPS = {
   start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional(), topic: z.enum(["outside"]).optional() }).strict(),
-  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
-  skip: z.object({}).strict(),
-  "skip-chapter": z.object({}).strict(),
+  answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), turn: Turn, about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
+  skip: z.object({ turn: Turn }).strict(),
+  "skip-chapter": z.object({ turn: Turn }).strict(),
   "keep-going": z.object({}).strict(),
   pause: z.object({}).strict(),
   resume: z.object({}).strict(),
@@ -1211,6 +1256,7 @@ const readingAnswers = new Set<string>();
  * Story so-24, the career interview. Code asks; what an answer shows waits for the owner's yes.
  * - GET /api/questions: the depth guessed, the interview that goes on or is paused, and past ones.
  * - GET /api/questions/<recording>, /api/questions/gigradar/<id>: one interview, to read.
+ * - POST /api/questions/{answer,skip,skip-chapter} {turn}: `turn` names the question as it was shown; when another one waits by now, nothing is changed.
  * - POST /api/questions/{start,answer,skip,skip-chapter,keep-going,pause,resume,wrap-up,take-back}: one step; gives the
  *   same view back, with `yes` (suggestions the owner said yes to from an answer now taken back) or `waiting`.
  * - POST /api/questions/read {recording?}: the owner's model reads the answers nobody read, of a finished interview too; `{ ok: false, error }` when it cannot.
@@ -1228,7 +1274,7 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
   const which = pathname.slice("/api/questions/".length) as keyof typeof QUESTION_STEPS;
   if (req.method !== "POST" || !Object.hasOwn(QUESTION_STEPS, which)) return fail(res, 404, "not_found", "Nothing is here.");
   const input = QUESTION_STEPS[which].safeParse(await readJson(req, 128 * 1024, "an answer"));
-  if (!input.success) return fail(res, 400, "bad_request", which === "answer" ? `That is not an answer: send its words, up to ${ANSWER_MAX_CHARS} characters.` : "That is not a step of an interview.");
+  if (!input.success) return fail(res, 400, "bad_request", which === "answer" ? `That is not an answer: send its words, up to ${ANSWER_MAX_CHARS} characters, with the turn of its question.` : which === "skip" || which === "skip-chapter" ? "Say which question: send its turn." : "That is not a step of an interview.");
   if (look((db) => getMeta(db, "mode")) !== "own") throw new AppError(409, "mirror", "This twin is a mirror: GigRadar asks until the switch, so no interview starts here.");
   const view = (recording: number) => ({ interview: look((db) => viewInterview(db, recording)) });
   const current = (): number => {
@@ -1261,10 +1307,10 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
     const recording = current();
     let also: { yes?: number[]; waiting?: number } = {};
     if (which === "answer") {
-      const { text, pasted, moveOn, about } = input.data as z.infer<typeof QUESTION_STEPS.answer>;
-      answerQuestion(opts.home, { text, ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
-    } else if (which === "skip") skipQuestion(opts.home);
-    else if (which === "skip-chapter") skipChapter(opts.home);
+      const { text, pasted, moveOn, about, turn } = input.data as z.infer<typeof QUESTION_STEPS.answer>;
+      answerQuestion(opts.home, { text, turn, ...(pasted ? { pasted } : {}), ...(moveOn ? { moveOn } : {}), ...(about ? { about: { name: about.name, ...(about.kind ? { kind: about.kind } : {}) } } : {}) });
+    } else if (which === "skip") skipQuestion(opts.home, (input.data as z.infer<typeof QUESTION_STEPS.skip>).turn);
+    else if (which === "skip-chapter") skipChapter(opts.home, (input.data as z.infer<typeof QUESTION_STEPS.skip>).turn);
     else if (which === "keep-going") keepGoing(opts.home);
     else if (which === "pause") pauseInterview(opts.home);
     else if (which === "resume") resumeInterview(opts.home);
@@ -2043,6 +2089,7 @@ async function handle(
         await paperLook.stop();
         current.home = home;
         try { followHolds(home); } catch { /* the picked twin opens all the same */ }
+        try { settleAtStart(home); } catch { /* the same: the next write does it */ }
         try { closeStoppedPasses(home); } catch { /* the picked twin opens all the same */ }
         await paperLook.restart(home);
         if (!closingSignal.aborted && process.env.SOSIA_UPDATE_PROBE !== "1" && needsResume(home)) {
@@ -2083,7 +2130,7 @@ async function handle(
     // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
     const withWaiting = (db: DatabaseSync) => {
       const twinId = getMeta(db, "twin_id");
-      return { ...status(db), suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
+      return { ...status(db), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
     };
     let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
@@ -2160,6 +2207,7 @@ async function handle(
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
   if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
   if (pathname === "/api/career-cards/answer-question") return cardQuestionsRoute(req, res, opts);
+  if (pathname === "/api/same-name") return sameNameRoute(req, res, opts);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);
@@ -2172,6 +2220,7 @@ async function handle(
   if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return passesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/opened" || pathname.startsWith("/api/opened/")) return openedRoute(req, res, opts, pathname);
+  if (pathname === "/api/certificate" || pathname.startsWith("/api/certificate/")) return certificateRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
@@ -2282,6 +2331,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (opts.home === initial) clearHalfMade(opts.home);
   // What a stop or an earlier version left behind in the writing store. A twin that cannot be read says so on its own screens.
   try { followHolds(opts.home); } catch { /* the app opens all the same */ }
+  try { settleAtStart(opts.home); } catch { /* the same: the next write does it */ }
   // Any automatic pass left "running" by a process that is gone becomes "stopped" so a new pass can run (rt-67).
   try { closeStoppedPasses(opts.home); } catch { /* the app opens all the same */ }
   const looking: Looking = { demo, on: false };

@@ -150,6 +150,8 @@ export interface Status {
   ownPassages: number;
   heldEvidence: number;
   held: Record<string, number>;
+  /** Facts that show nowhere because of what is held: a number, never a name. */
+  hiddenFacts?: number;
   mode: "own" | "mirror";
   importedAt: string | null;
   twinId?: string;
@@ -167,7 +169,7 @@ export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the o
 
 export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 
-export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
+export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null; datesHeld?: boolean }
 export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
@@ -177,6 +179,8 @@ export interface FactRow {
   name: string;
   summary: string | null;
   level: string | null;
+  /** A level from another fact the owner said is this one. Their yes did not name it. */
+  levelNotConfirmed?: string;
   confirmation: string;
   confirmed: boolean;
   /** Imported confirmation awaiting the owner’s yes in Sosia. */
@@ -192,6 +196,8 @@ export interface FactRow {
   employers: string[];
   /** The state of each employer link, beside `employers`. */
   employerStates?: PieceState[];
+  /** Roles and projects: their employers by id. Absent on a server before this field. */
+  employerRefs?: Array<{ link: string; name: string }>;
   lastPracticedAt: string | null;
   proof: 0 | 1 | 2 | 3;
   proofMeans: string;
@@ -203,6 +209,34 @@ export interface FactRow {
   lifeWords?: string;
   years?: number | null;
   practiceWords?: string | null;
+  /** Distinct sources (rt-62). */
+  sources?: number;
+  /** Piece state from src/state.ts (rt-51). */
+  state?: PieceState;
+  /** Whether an automatic acceptance rests on this fact. */
+  takenIn?: boolean;
+  /** Start date on file, or earliest tied work year for a technology. */
+  from?: string | null;
+  /** End date on file, "going" when ongoing, or latest tied work year for a technology. */
+  to?: string | null;
+  /** Merged year spans of tied work for a technology. */
+  useSpans?: Array<{ from: string | null; to: string | null }>;
+  /** How many different things wait for the owner's yes around this row. Absent where nothing does. */
+  waiting?: Record<"technology" | "client" | "used", number>;
+  /** Number of distinct visible projects under this role or employer. */
+  projects?: number;
+  /** Number of distinct visible clients under this role, employer or its projects. */
+  clients?: number;
+  /** Number of distinct visible technologies under this role, employer or project. */
+  technologies?: number;
+  /** Visible employer and client names for a project. */
+  forWhom?: string[];
+  /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
+  where?: { names: string[]; more: number };
+  /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
+  technologyList?: { names: string[]; more: number; kinds?: Array<string | null> };
+  /** Shown, held, or nothing on file, for each thing the row can speak of (src/presence.ts). */
+  presence?: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */
@@ -239,6 +273,38 @@ export interface Page<T> {
   next: string | null;
 }
 
+/** One of two facts of one name. */
+export interface SameSide {
+  id: number;
+  link: string;
+  name: string;
+  employer: string | null;
+  from: string | null;
+  to: string | null;
+  sources: number;
+}
+/** Two facts of one name that the owner is asked about (src/same-name.ts). `denied`: the first has the owner's no. */
+export interface SameName {
+  kind: string;
+  own: SameSide;
+  other: SameSide;
+  /** The owner said no to the name: "one" is then a second no, to the other one. */
+  denied: boolean;
+  /** They said no to the name and yes to the other one: the two cannot become one. */
+  onlyTwo?: boolean;
+  /** What the kept one gets from the other, since it has none. */
+  takes?: Told[];
+  /** What the other one says differently. It is not taken. */
+  differs?: Told[];
+}
+/** One value: `what` is the name of a column, an attribute or a side of it. */
+export interface Told {
+  what: string;
+  value: string;
+  /** What the kept one says. */
+  yours?: string;
+}
+
 export interface Hit {
   link: string;
   kind: "fact" | "evidence" | "recording";
@@ -266,7 +332,7 @@ export interface EvidenceRow {
 }
 
 export type RecordingRow =
-  | { link: string; source: string; date: string; held: string }
+  | { link: string; source: string; date: string; held: string; /** Facts that show nowhere while it is held. */ hiddenFacts?: number }
   | { link: string; source: string; date: string; held: null; title: string; url: string | null; turns: number; ownTurns: number };
 
 export interface RecordingTurn {
@@ -278,9 +344,19 @@ export interface RecordingTurn {
 }
 
 /** A whole recording. A held one gives no title or words until it is asked for with show. */
-export type Recording =
+export type Recording = RecordingChoice & (
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean; speakers?: Array<{ name: string; owner: boolean; said?: boolean }> }
+);
+/** What the owner can decide about it, and what hangs on that. A copy of another program's twin decides nothing here. */
+export interface RecordingChoice {
+  hiddenFacts?: number;
+  canChange?: boolean;
+  released?: boolean;
+  heldByOwner?: boolean;
+  /** Whether the twin searches recordings from this program at all. */
+  searched?: boolean;
+}
 
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
@@ -712,6 +788,7 @@ export interface AddedDocument {
   lineCount: number;
   held?: string | null;
   hold?: Hold;
+  hiddenFacts?: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -726,6 +803,7 @@ export interface AddedRecording {
   speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
   released: boolean;
   heldByOwner: boolean;
+  hiddenFacts?: number;
   onTheMap: string[];
 }
 export type AddedItem = AddedDocument | AddedRecording;
@@ -996,6 +1074,8 @@ export type CardOf = "employer" | "giver" | "none";
 export type LineKind = "employer" | "role" | "project" | "outcome" | "client" | "certification" | "tie";
 export interface DateCount { at: string; sources: number }
 export interface Place { link: string; name: string | null; passage: string; against?: true }
+/** A certificate on file that a waiting line could be. */
+export interface CertificateChoice { id: number; link: string; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null }
 export interface CareerLine {
   key: string;
   kind: LineKind;
@@ -1011,6 +1091,7 @@ export interface CareerLine {
   places: Place[];
   under?: string;
   needs?: string[];
+  which?: CertificateChoice[];
   question?: string;
   questions?: Question[];
 }
@@ -1024,7 +1105,7 @@ export interface CareerCard {
 }
 export interface CareerCards { cards: CareerCard[]; more: boolean; oneSource?: number }
 export interface CareerCardOne { card: CareerCard }
-export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined }
+export interface LineAnswer { key: string; yes: boolean; from?: string | null | undefined; to?: string | null | undefined; target?: number | "new" | undefined }
 export interface LineResult {
   key: string;
   state: "saved" | "changed" | "conflict";

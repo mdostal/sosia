@@ -2,7 +2,8 @@
 // belongs to, and where the owner let it cross (so-17); who besides the owner
 // may see it, and which clients may be named (so-03). Kept in its own file,
 // choices.db, by link, so it works on a mirror and outlives every import.
-// This file is the only writer of choices.db, and it never opens twin.db.
+// This file is the only writer of choices.db, and it never opens twin.db. A write of the twin that has to carry a
+// choice along asks for it beside its own file (`attachChoices`), so both are written or neither.
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -130,6 +131,24 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
   return open;
 }
 
+/**
+ * Lets a write that is running on the twin read and write the choices too, in the same transaction: every function here
+ * then takes the twin's connection. False when there are none yet. `write()` in record.ts lets go of them afterwards.
+ */
+export function attachChoices(twin: DatabaseSync): boolean {
+  const open = twin.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>;
+  if (open.some((one) => one.name === "choices")) return true;
+  const file = open.find((one) => one.name === "main")?.file, home = file && path.dirname(file);
+  if (!home || !fs.existsSync(choicesPath(home))) return false;
+  // Checked, and brought to this format, as everywhere else.
+  openChoices(home).close();
+  twin.prepare("ATTACH DATABASE ? AS choices").run(choicesPath(home));
+  return true;
+}
+export function detachChoices(twin: DatabaseSync): void {
+  if ((twin.prepare("PRAGMA database_list").all() as Array<{ name: string }>).some((one) => one.name === "choices")) twin.exec("DETACH DATABASE choices");
+}
+
 const now = (): string => new Date().toISOString();
 type SideRow = { id: number; name: string; tone: string; asks: SideAsks | null };
 const rowToSide = (row: SideRow): Side => ({ id: Number(row.id), name: row.name, tone: row.tone, asks: row.asks });
@@ -209,18 +228,18 @@ export function sourceSides(db: DatabaseSync): Map<string, number> {
 }
 
 /** Gives one piece its own side, or with null lets it follow its source again. */
-export function setPieceSide(db: DatabaseSync, link: string, sideId: number | null, print: string): void {
+export function setPieceSide(db: DatabaseSync, link: string, sideId: number | null, print: string, at = now()): void {
   if (sideId === null) {
     db.prepare("DELETE FROM piece_sides WHERE link = ?").run(link);
     return;
   }
   mustExist(db, sideId);
-  db.prepare("INSERT INTO piece_sides (link, side_id, print, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (link) DO UPDATE SET side_id = excluded.side_id, print = excluded.print, set_at = excluded.set_at").run(link, sideId, print, now());
+  db.prepare("INSERT INTO piece_sides (link, side_id, print, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (link) DO UPDATE SET side_id = excluded.side_id, print = excluded.print, set_at = excluded.set_at").run(link, sideId, print, at);
 }
 
-export function pieceSide(db: DatabaseSync, link: string): { side: number; print: string } | null {
-  const row = db.prepare("SELECT side_id, print FROM piece_sides WHERE link = ?").get(link) as { side_id: number; print: string } | undefined;
-  return row ? { side: Number(row.side_id), print: row.print } : null;
+export function pieceSide(db: DatabaseSync, link: string): { side: number; print: string; at: string } | null {
+  const row = db.prepare("SELECT side_id, print, set_at FROM piece_sides WHERE link = ?").get(link) as { side_id: number; print: string; set_at: string } | undefined;
+  return row ? { side: Number(row.side_id), print: row.print, at: row.set_at } : null;
 }
 
 export function pieceSides(db: DatabaseSync): Array<{ link: string; side: number; print: string }> {
@@ -265,17 +284,17 @@ export function sourceSeen(db: DatabaseSync): Map<string, Seen> {
 }
 
 /** Says who may see one piece, as its words are now, or with null lets it follow its source again. */
-export function setPieceSeen(db: DatabaseSync, link: string, seen: Seen | null, print: string): void {
+export function setPieceSeen(db: DatabaseSync, link: string, seen: Seen | null, print: string, at = now()): void {
   if (seen === null) {
     db.prepare("DELETE FROM piece_seen WHERE link = ?").run(link);
     return;
   }
-  db.prepare("INSERT INTO piece_seen (link, seen, print, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (link) DO UPDATE SET seen = excluded.seen, print = excluded.print, set_at = excluded.set_at").run(link, seen, print, now());
+  db.prepare("INSERT INTO piece_seen (link, seen, print, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (link) DO UPDATE SET seen = excluded.seen, print = excluded.print, set_at = excluded.set_at").run(link, seen, print, at);
 }
 
-export function pieceSeen(db: DatabaseSync, link: string): { seen: Seen; print: string } | null {
-  const row = db.prepare("SELECT seen, print FROM piece_seen WHERE link = ?").get(link) as { seen: Seen; print: string } | undefined;
-  return row ? { seen: row.seen, print: row.print } : null;
+export function pieceSeen(db: DatabaseSync, link: string): { seen: Seen; print: string; at: string } | null {
+  const row = db.prepare("SELECT seen, print, set_at FROM piece_seen WHERE link = ?").get(link) as { seen: Seen; print: string; set_at: string } | undefined;
+  return row ? { seen: row.seen, print: row.print, at: row.set_at } : null;
 }
 
 export function piecesSeen(db: DatabaseSync): Array<{ link: string; seen: Seen; print: string }> {

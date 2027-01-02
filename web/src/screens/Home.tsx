@@ -151,6 +151,7 @@ function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: S
   const suggested = twin.suggestionsWaiting;
   const noLevel = twin.skills - twin.skillsWithLevel;
   const held = twin.heldEvidence + Object.values(twin.held).reduce((a, b) => a + b, 0);
+  const hidden = twin.hiddenFacts ?? 0;
   const refreshTwin = useCallback(
     () => get<{ twin: Status | null }>("/api/status").then(({ twin: now }) => now && setTwin(now), () => undefined),
     [],
@@ -166,7 +167,7 @@ function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: S
         <h2 id="in-it">In it</h2>
         <ul className="counts" aria-label="In your twin">
           <Count n={twin.facts} one="fact" many="facts" sub={`${twin.factsConfirmed.toLocaleString("en")} confirmed by you`} href={recordHref({ view: "facts" })} />
-          <Count n={twin.skills} one="skill" many="skills" sub={`${twin.skillsWithLevel.toLocaleString("en")} with a level`} href={recordHref({})} />
+          <Count n={twin.skills} one="skill" many="skills" sub={`${twin.skillsWithLevel.toLocaleString("en")} with a level`} href={recordHref({ view: "technologies" })} />
           <Count n={twin.evidence} one="piece of evidence" many="pieces of evidence" href={recordHref({ view: "evidence" })} />
           {/* The passages in your own words are your turns in the recordings. */}
           <Count n={twin.ownPassages} one="passage in your own words" many="passages in your own words" href={recordHref({ view: "recordings" })} />
@@ -207,7 +208,18 @@ function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: S
               </span>
             </li>
           )}
-          {toConfirm <= 0 && suggested <= 0 && noLevel <= 0 && held <= 0 && <li>Nothing waits for you.</li>}
+          {hidden > 0 && (
+            <li>
+              <Mark tone="held" />
+              <span>
+                <strong>{hidden.toLocaleString("en")}</strong> {plural(hidden, "fact is not shown, because what it is known from is held.", "facts are not shown, because what they are known from is held.")}{" "}
+                <a className="mo-link" href={recordHref({ view: "held" })}>
+                  See what is held
+                </a>
+              </span>
+            </li>
+          )}
+          {toConfirm <= 0 && suggested <= 0 && noLevel <= 0 && held <= 0 && hidden <= 0 && <li>Nothing waits for you.</li>}
         </ul>
         {toConfirm + suggested > 0 && (
           <p>

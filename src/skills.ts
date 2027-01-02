@@ -6,6 +6,8 @@ import { backsDirectly, getCareerNode, getCareerNodeDetail, listCareerNodes } fr
 import { proveFor, withinSide, seenLimit, scrubText, unnamedClients } from "./for-others.ts";
 import { proveNode } from "./twin.ts";
 import { evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
+import { attributesShown } from "./held-names.ts";
+import { sourceHolds } from "./recording-hold.ts";
 import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
 import { edgesShown, statesFor } from "./state.ts";
@@ -50,9 +52,10 @@ const USED = new Set(["uses_skill", "practiced_in", "learned_in", "evidenced_by"
 const SHARED_WORDS = new Set(["repo", "site", "linkedin", "document"]);
 
 function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neighbour): Present[] {
+  const states = statesFor(db);
   const side = neighbour.side === null ? undefined : sideLimit(db, choices, neighbour.side);
   // The same limits as twin_prove, made once for the whole list.
-  const limit = side ? withinSide(seenLimit(db, choices), side) : seenLimit(db, choices);
+  const limit = side ? withinSide(seenLimit(db, choices, states), side) : seenLimit(db, choices, states);
   const visible = (link: string) => limit(link) !== "private";
   const clients = unnamedClients(db, choices);
   const clean = (text: string) => scrubText(text, clients);
@@ -64,7 +67,7 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
   };
   const aside = evidenceSetAside(db);
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
-  const holds = evidenceHolds(db), states = statesFor(db), shows = edgesShown(db, "neighbour", visible, states);
+  const sources = sourceHolds(db), holds = evidenceHolds(db, sources), shows = edgesShown(db, "neighbour", visible, states);
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
     if (!visible(link)) continue;
@@ -97,7 +100,8 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
         if (visible(origin.link)) addPiece(origin.link, link);
       } else if (SHARED_WORDS.has(origin.from) && item.passage.trim()) addPiece(JSON.stringify([item.sourceKind, item.source, item.passage.normalize("NFC").replace(/\s+/g, " ").trim()]), link);
     }
-    result.push({ link, state: "present", name: clean(node.name), otherNames: otherNamesOf(clean(node.name), [...strings(node.attributes.otherNames), ...strings(node.attributes.aliases)].map(clean)),
+    const { otherNames, aliases } = node.attributes, names = otherNames || aliases ? attributesShown(db, node.name, { otherNames, aliases }, states, sources) : {};
+    result.push({ link, state: "present", name: clean(node.name), otherNames: otherNamesOf(clean(node.name), [...strings(names.otherNames), ...strings(names.aliases)].map(clean)),
       kind: node.kind === "methodology" ? "method" : node.kind as "skill" | "concept", life: lifeOf(node.attributes), how: HOW.filter(h => how.has(h)),
       lastUsed: node.lastPracticedAt ?? node.validTo ?? null, level: proof.level ?? null, proof: proof.proof ?? null,
       proofMeans: proof.proofMeans ?? null, confirmed: disputed ? false : proof.confirmed ?? null, disputed, usedWith: [] });

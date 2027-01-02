@@ -30,14 +30,33 @@ export interface OpenedLine {
   to: string | null;
   sources: number[];
   conflict?: Question;
+  endDisputed?: boolean;
   under?: OpenedGroup[];
+  /** Tied to more than one of the role's employers: all of them, by name. */
+  ats?: string[];
+  /** Another line in the same list has this name. */
+  sameName?: string;
 }
 
 export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks";
 
 export interface OpenedGroup {
   kind: GroupKind;
+  /** On a role's page: tied to this employer and to no role. */
+  at?: string;
+  atId?: number;
   lines: OpenedLine[];
+}
+
+/** A fact a sentence of the head names and links to; a role at several employers comes with them. */
+export interface OpenedPlace {
+  id: number;
+  kind: string;
+  name: string;
+  at?: OpenedPlace[];
+  /** Only where a technology was used: when, and whether every tie that says so still waits. */
+  spans?: Array<{ from: string | null; to: string | null }>;
+  waits?: boolean;
 }
 
 export interface Opened {
@@ -51,10 +70,23 @@ export interface Opened {
     state: OpenedPieceState;
     takenIn: boolean;
     conflict?: Question;
+    /** Set by the timeline: a role lies outside this employer's own years. */
+    differs?: boolean;
+    /** Set by the timeline: still going by a source, after an employer it names ended. */
+    endDisputed?: boolean;
   };
   groups: OpenedGroup[];
   numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[] }>;
   held: number;
+  /** The opened thing itself: its row of the list, and what is tied to it. */
+  head?: {
+    sources: number;
+    heldSources: number;
+    presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "waiting" | "not_shown" | "none">;
+    useSpans?: Array<{ from: string | null; to: string | null }>;
+    usedAt?: OpenedPlace[];
+    clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
+  };
 }
 
 export function getOpened(id: number): Promise<Opened> {

@@ -13,6 +13,8 @@ async function waiting(page: Page): Promise<void> {
 }
 
 const card = (page: Page, name: string) => page.getByRole("listitem", { name, exact: true });
+/** A technology on the Record: a table row, or a card where the source panel leaves no room for a table. */
+const technology = (page: Page, name: string) => page.locator("main").locator("tr, article").filter({ has: page.getByRole("button", { name, exact: true }) });
 
 test("a suggestion stands beside its words, and its source opens", async ({ page, serve }) => {
   await openWindow(page, await serve("waiting"));
@@ -58,7 +60,7 @@ test("a yes shows on the record at once", async ({ page, serve }) => {
   await expect(one).toContainText("It is on your record now.");
   await one.getByRole("link", { name: "See it on the record" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Everything on file" })).toBeVisible();
-  await expect(page.getByRole("row", { name: new RegExp(SUGGESTED[0]!) })).toContainText("Yes");
+  await expect(technology(page, SUGGESTED[0]!)).toContainText("Yes");
   await page.goBack();
   await expect(page.getByRole("heading", { level: 1, name: /wait for your yes/ })).toBeVisible();
 });
@@ -72,7 +74,8 @@ test("change it first says yes in the owner's own words", async ({ page, serve }
   await one.getByRole("button", { name: "Yes, as changed" }).click();
   await expect(one).toContainText("It is on your record now.");
   await page.getByRole("link", { name: /Record/ }).click();
-  await expect(page.getByRole("row", { name: /Tubeless rim taping/ })).toContainText("Yes");
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Technologies", exact: true }).click();
+  await expect(technology(page, "Tubeless rim taping")).toContainText("Yes");
 });
 
 test("a dispute is settled by picking one source, and the other still opens", async ({ page, serve }) => {

@@ -10,52 +10,14 @@
 // recording can be checked again at any time and comes out the same.
 import type { DatabaseSync } from "node:sqlite";
 
-import { holdEvidence, indexEvidence } from "./held.ts";
+import { holdEvidenceAgain, indexEvidence } from "./held.ts";
 import { INTERVIEW, takenBackIn } from "./interview/kept.ts";
-import { CHECKED_SOURCES, holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
+import { CHECKED_SOURCES, choicesOf, HELD_BY_OWNER, isOwner, looksPrivate, metadataOf, parseTranscript, reasonFor, type Turn } from "./recordings.ts";
 import { holdAnswers } from "./writing-holds.ts";
 
+export { choicesOf, HELD_BY_OWNER, metadataOf, reasonFor, type Choices } from "./recordings.ts";
+
 export const CHECKED_SQL = `source IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`;
-
-/** Held because the owner said so. */
-export const HELD_BY_OWNER = "held by the owner";
-
-/** What the owner said about one recording. */
-export interface Choices {
-  /** Speakers the owner said are them, as the transcript names them. */
-  ownerSpeakers?: string[];
-  /** The owner looked and it is not private. */
-  notPrivate?: true;
-  /** The owner holds it, whatever else is true. */
-  heldByOwner?: true;
-}
-
-export function metadataOf(raw: string | null): Record<string, unknown> {
-  try {
-    const value = JSON.parse(raw ?? "{}") as unknown;
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function choicesOf(raw: string | null): Choices {
-  const sosia = metadataOf(raw).sosia;
-  if (!sosia || typeof sosia !== "object") return {};
-  const s = sosia as Record<string, unknown>;
-  const speakers = Array.isArray(s.ownerSpeakers) ? s.ownerSpeakers.filter((name): name is string => typeof name === "string") : [];
-  return { ...(speakers.length ? { ownerSpeakers: speakers } : {}), ...(s.notPrivate === true ? { notPrivate: true } : {}), ...(s.heldByOwner === true ? { heldByOwner: true } : {}) };
-}
-
-/** Why this recording waits, by the import's rules and the owner's choices. Null when it may be searched. */
-export function reasonFor(title: string, turns: readonly Turn[], ownerNames: readonly string[], choices: Choices = {}): string | null {
-  if (choices.heldByOwner) return HELD_BY_OWNER;
-  const names = [...ownerNames, ...(choices.ownerSpeakers ?? [])];
-  if (!choices.notPrivate) return holdReason(title, turns, names);
-  if (!turns.length) return "no transcript";
-  if (!turns.some((turn) => isOwner(turn.speaker, names))) return "owner's voice not named";
-  return null;
-}
 
 /** Whether anything in it looks private, for the owner deciding. */
 export const looksPrivateIn = (title: string, turns: readonly Turn[]): boolean => looksPrivate(title) || turns.some((turn) => looksPrivate(turn.text));
@@ -123,8 +85,7 @@ export function reindexRecording(db: DatabaseSync, id: number, ownerNames: reado
   db.prepare("DELETE FROM find_index WHERE link LIKE ?").run(`sosia:recording/${id}#%`);
   const result = indexOne(db, { ...recording, id: Number(recording.id) }, ownerNames);
   // Evidence that quotes this recording is held, or let go, with it.
-  db.exec("DELETE FROM held_evidence");
-  holdEvidence(db);
+  holdEvidenceAgain(db);
   indexEvidence(db);
   if (recording.source === INTERVIEW && result.held) holdAnswers(db, recording.external_id);
   return { held: result.held, searchable: result.own };

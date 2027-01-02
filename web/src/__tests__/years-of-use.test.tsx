@@ -502,11 +502,11 @@ describe("What you worked with (rt-50)", () => {
     history.replaceState(null, "", "/#/timeline");
     fakeServer(baseRoutes());
     render(<Timeline at={null} onSessionEnded={() => {}} />);
-    await screen.findByRole("heading", { level: 2, name: "What you worked with" });
-    const skipPhone = screen.getByRole("link", { name: "Skip to your jobs, year by year" });
-    await user.click(skipPhone);
-    expect(location.hash).toBe("#/timeline");
-    expect(document.activeElement).toBe(document.getElementById("tl-years-view"));
+    const worked = await screen.findByRole("heading", { level: 2, name: "Where you worked" });
+    const withHeading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
+    // On phone, jobs stand first before What you worked with, so no phone skip link is needed (rt-80).
+    expect(worked.compareDocumentPosition(withHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Skip to your jobs/i })).toBeNull();
   });
 
   it("closes an orphaned SourcePanel and returns focus to All when collapsing #yu-rest", async () => {

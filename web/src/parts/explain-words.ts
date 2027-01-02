@@ -2,6 +2,7 @@
 // (rt-49, .pHive/design/career-marks/brief.md, part 2). One function, explainWords, writes the words
 // for the box, for the button's name and for the head of the opened page. No screen writes them itself.
 // Pure: no DOM here.
+import { expiryWords } from "./dates.ts";
 import { SURE, waitCount, waitsWords, type SureState } from "./states.ts";
 
 export type PieceKind = "job" | "role" | "project" | "client" | "result" | "technology" | "skill" | "certificate" | "school" | "talk";
@@ -27,17 +28,27 @@ export interface Piece {
   from?: string | null;
   /** "2017", "2017-02", "going" (a source says so), or null: not on file. */
   to?: string | null;
+  /** That side is on file but not shown: where it is missing, nothing is said of it. */
+  fromUnsaid?: boolean;
+  toUnsaid?: boolean;
   /** certificate, school, talk: "2017" or "2017-02". */
   at?: string | null;
   /** certificate: when it ran out. */
   past?: string | null;
-  /** role (without it: freelance), certificate, school. */
+  /** A source says it is still going, and an employer it names has ended by its own years. */
+  endDisputed?: boolean;
+  /** role (without it and without `freelance`: the employer is not on file), certificate, school. */
   who?: string | null;
+  /** role: said in the place of an employer that cannot be named (missing.ts). Empty: nothing is said. */
+  whoMissing?: string;
   /** project, client, result, technology. */
   job?: string | null;
   /** technology: then the dates are the project's. result. */
   project?: string | null;
+  /** Only where a source says the work was freelance. */
   freelance?: boolean;
+  /** Nothing is said of sources where there is none: the opened page says that itself (head-words.ts). */
+  quiet?: boolean;
   forWhom?: string | null;
   /** talk: moment nth of `of`; tied to work or not. */
   nth?: number;
@@ -137,12 +148,18 @@ const sides = (p: Part, what: "from" | "to" | "at", years: boolean) =>
   list(unique(some<string>(valuesOf(p, what)).filter((v) => v !== "going").map((v) => (years ? yearOf(v) : say(v)))), "or");
 
 /** Dates as they are on file, never filled in. `years`: only the years, for what takes them from a job. */
-function dates(p: Part, years = false): string[] {
+export function dates(p: Part, years = false): string[] {
   const from = sides(p, "from", years);
   if (p.differ?.what === "to" && ends(p).includes("going")) return [`${from} to ${sides(p, "to", years)}, or still going`];
+  // A side that nothing gives is named as missing, never left as a gap in a sentence.
+  const noStart = p.fromUnsaid ? [] : ["start not on file"];
+  if (!from) return p.to === "going" ? ["still going", ...noStart] : p.to ? [`until ${sides(p, "to", years)}`, ...noStart] : p.fromUnsaid || p.toUnsaid ? [] : [NO_YEARS];
+  if (p.endDisputed && p.to === "going") return [`from ${from}`, "sources differ on whether it is still going"];
   if (p.to === "going") return [`since ${from}`];
-  if (!p.to) return [`from ${from}`, "end not on file"];
+  if (!p.to) return [`from ${from}`, ...(p.toUnsaid ? [] : ["end not on file"])];
   const to = sides(p, "to", years);
+  // No range runs backwards: where what is on file would, each side is said by itself.
+  if (!p.differ && dateStart(p.from!) >= dateEnd(p.to)) return [`start ${from}`, `end ${to}`];
   if (from === to) return [!years && isYear(p.from ?? "") ? `some time in ${from}` : from];
   return [`${from} to ${to}`];
 }
@@ -169,13 +186,15 @@ function spans(uses: Part[]): Span[] {
   return out;
 }
 
-const jobsOf = (uses: Part[]) => unique(uses.map((u) => u.job ?? ""));
+/** A use with no job that is not freelance work: where it was is not on file. */
+const NOWHERE = "?";
+const jobsOf = (uses: Part[]) => unique(uses.map((u) => u.job || (u.freelance ? "" : NOWHERE)));
 
 /** Where, with the jobs that a source denies as "perhaps". */
 function whereWords(uses: Part[]): string {
   const sure = jobsOf(uses.filter((u) => !doubted(u)));
   const maybe = jobsOf(uses.filter(doubted)).filter((job) => !sure.includes(job));
-  const name = (job: string) => job || "your freelance work";
+  const name = (job: string) => (job === NOWHERE ? "work whose employer is not on file" : job || "your freelance work");
   const at = (sure[0] ?? maybe[0]) ? "at" : "in";
   const names = [...sure.map(name), ...maybe.map((job) => (sure.length ? `perhaps ${name(job)}` : name(job)))];
   return `${sure.length ? "" : "perhaps "}${at} ${list(names)}`;
@@ -229,20 +248,30 @@ function technologyWhen(p: Part): string[] {
   return [...dates(p, true), `from your ${p.job ? `${time} at ${p.job}` : "freelance work"}`];
 }
 
+/**
+ * The one wording of when an employer, a role or a project was. The top sentence, a row, a box, a page
+ * and a list all take it from here.
+ */
+const timeParts = (p: Part): string[] => (p.from || p.to ? dates(p) : p.fromUnsaid || p.toUnsaid ? [] : [NO_YEARS]);
+export const timeWords = (p: Part): string => timeParts(p).join(", ");
+export const timeSaid = (p: Part): string => upper(timeWords(p));
+
 function plainWhen(p: Piece): string[] {
-  const time = p.from ? dates(p) : [NO_YEARS];
-  const at = p.job ? `at ${p.job}` : "";
+  const time = timeParts(p);
+  // Nothing is "at" itself.
+  const at = p.job && p.job !== p.name ? `at ${p.job}` : "";
+  const who = p.who && p.who !== p.name ? p.who : null;
   // A month says enough; a bare year does not.
   const on = () => `${some<string>(valuesOf(p, "at")).every(isYear) ? "some time in " : ""}${sides(p, "at", false)}`;
   switch (p.kind) {
     case "job":
       return some<string>([...time, list(some<string>([p.roles && count(p.roles, "role"), p.projects && count(p.projects, "project"), p.clients && count(p.clients, "client")]))]);
     case "role":
-      return [...time, p.who ? `at ${p.who}` : "freelance"];
+      return some<string>([...time, who ? `at ${who}` : p.who ? "" : p.freelance ? "freelance" : (p.whoMissing ?? "employer not on file")]);
     case "project":
       return [...time, some<string>(["a project", at, p.forWhom && `for ${p.forWhom}`]).join(" ")];
     case "client":
-      return [...time, at ? `a client ${at}` : "a client of your freelance work"];
+      return [...time, at ? `a client ${at}` : p.freelance ? "a client of your freelance work" : "a client"];
     case "result":
       return [p.project ? `from ${some<string>([p.project, at]).join(" ")}` : at || "not tied to any work"];
     case "technology":
@@ -250,9 +279,9 @@ function plainWhen(p: Piece): string[] {
     case "skill":
       return skillWhen(p);
     case "certificate":
-      return some<string>([p.at ? `earned ${on()}` : "date not on file", p.at && p.past && `ran out ${say(p.past)}`, p.who && `from ${p.who}`]);
+      return some<string>([p.at ? `earned ${on()}` : "date not on file", p.at && p.past && expiryWords(p.past), p.who && `from ${p.who}`]);
     case "school":
-      return some<string>([p.at ? on() : "date not on file", p.who && `at ${p.who}`]);
+      return some<string>([p.at ? on() : "date not on file", who && `at ${who}`]);
     case "talk":
       return [p.at ? say(p.at) : "date not on file", (p.of ?? 1) > 1 ? `moment ${p.nth} of ${p.of} in your recordings` : "in a recording"];
   }
@@ -302,19 +331,22 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
   }
   if (p.kind === "job") {
     more.unshift(...counts(p.lines ?? [], { on, canAnswer, yes: true })); // after a dispute about the job itself
-    if (!p.differ) return more;
+    if (!p.differ && state !== "conflict") return more;
   }
 
   const there = p.kind === "technology" && Boolean(p.job || p.project || p.freelance);
   const about = there ? `${count(n, "source")} ${n === 1 ? "says" : "say"} you used it there` : n > 1 ? `${n} sources agree` : "1 source";
   const says = (text: string, heard = text): SurePart => ({ text, state, heard });
+  const none = p.quiet ? "" : "only your own word";
+  const counted = n || !p.quiet ? about : "";
+  const first = (text: string): SurePart[] => (text ? [{ text }] : []);
   switch (state) {
     case "yes":
-      return [says("you said yes"), { text: n ? about : "only your own word" }, ...more];
+      return [says("you said yes"), ...first(n ? about : none), ...more];
     case "auto":
-      return [{ text: about }, says("taken in automatically"), ...more];
+      return [...first(counted), says("taken in automatically"), ...more];
     case "waiting":
-      return [{ text: n > 1 ? about : n ? "1 source so far" : "only your own word" }, says(waitsWords(canAnswer)), ...more];
+      return [...first(n > 1 ? about : n ? "1 source so far" : none), says(waitsWords(canAnswer)), ...more];
     case "one":
       return [{ text: "one source so far" }, ...more];
     case "conflict": {
@@ -326,7 +358,7 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
       return [says("sources disagree:", "sources disagree"), { text: `${yes} ${yes === 1 ? "says" : "say"} ${there ? "you used it there" : "it is so"}, ${no} ${no === 1 ? "says" : "say"} no` }, ...more];
     }
     case "youno":
-      return [says("you said no"), { text: n ? about : "no source" }, ...more];
+      return [says("you said no"), ...first(n ? about : p.quiet ? "" : "no source"), ...more];
     default:
       return more; // "Says no" belongs to one source, not to a piece: that piece is in dispute
   }

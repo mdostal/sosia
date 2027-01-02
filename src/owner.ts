@@ -1,3 +1,4 @@
+import { CHECKED_SOURCES } from "./recordings.ts";
 import { certificateNameKey } from "./certificates.ts";
 import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact, sameSuggestionIdentity } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
@@ -7,14 +8,24 @@ import { certificateIdentity, employerOf, factChoices, factIdentities, factMatch
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
-import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
+import { sourceKeyOf } from "./distinct-sources.ts";
+import { careerNodeKey, type CareerEdgeRelation, computeFreshness, datesOfRow, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
+import { severalEmployers } from "./graph/store.ts";
 import { evidenceHolds, evidenceSetAside, originOf, type EvidenceHolds, type Origin } from "./held.ts";
 import { getMeta, WAITING_NOT_TIED } from "./home.ts";
-import { metadataOf } from "./index-recordings.ts";
+import { type HiddenFacts, hiddenFacts } from "./hidden-facts.ts";
+import { choicesOf, metadataOf } from "./index-recordings.ts";
+import { INTERVIEW } from "./interview/kept.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
-import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
-import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
-import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
+import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, speakersIn, type EpisodeRow, type Holds } from "./recording-hold.ts";
+import { quietTurns } from "./interview/quiet.ts";
+import { heldDrops } from "./join-held.ts";
+import { careerStateSnapshot, edgesShown, factHidden, statesFor, type PieceState, type Stated } from "./state.ts";
+import { facetsOfHeld } from "./waiting-facets.ts";
+import { open, clock, deniedFacts, levelsNotConfirmed, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
+import { waitingForRows, type Waiting } from "./row-waiting.ts";
+import { lookAround, presenceOf, silent, type Presence, type Relation, type Unfiltered } from "./presence.ts";
+import { roleWorkIn, TECH_RELATIONS } from "./role-work.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
 export interface Page<T> {
@@ -34,6 +45,14 @@ function afterOf(after: string | undefined): number {
   if (!/^\d+$/.test(after)) throw new Error(`Not a cursor from this list: ${after}`);
   return Number(after);
 }
+/** A page by name goes on after the last row's name and id, which the cursor carries itself. */
+const nameCursor = (id: number, name: string): string => `${id}~${Buffer.from(name, "utf8").toString("base64url")}`;
+function nameCursorOf(after: string | undefined): { id: number; name: string } | undefined {
+  if (after === undefined) return undefined;
+  const parts = /^(\d+)~([A-Za-z0-9_-]*)$/.exec(after);
+  if (!parts) throw new Error(`Not a cursor from this list: ${after}`);
+  return { id: Number(parts[1]), name: Buffer.from(parts[2]!, "base64url").toString("utf8") };
+}
 function page<T>(rows: T[], limit: number, idOf: (row: T) => number): Page<T> {
   const items = rows.slice(0, limit);
   return { items, next: rows.length > limit ? String(idOf(items[items.length - 1]!)) : null };
@@ -47,6 +66,9 @@ const idOfLink = (value: number | string, kind: "fact" | "recording"): number | 
 };
 const like = (text: string): string => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
+export type FactOnly = "not-yet" | "taken-in" | "one-source";
+export type FactGroup = "jobs";
+
 export interface FactRow {
   certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
@@ -56,6 +78,8 @@ export interface FactRow {
   name: string;
   summary: string | null;
   level: Level | null;
+  /** A level from another fact the owner said is this one. Their yes did not name it. */
+  levelNotConfirmed?: Level;
   confirmation: ConfirmationState;
   confirmed: boolean;
   saidByGigradar: boolean;
@@ -70,6 +94,8 @@ export interface FactRow {
   employers: string[];
   /** The state of each employer link, in the same order as `employers`. */
   employerStates: PieceState[];
+  /** A role's or project's employers by id, so two of one name stay two. A project has those of its roles too. */
+  employerRefs?: Array<{ link: string; name: string }>;
   lastPracticedAt: string | null;
   /** How far it stands, as prove() says it: proof, what that proof means and the answer. Never one number. */
   proof: Proof;
@@ -86,85 +112,414 @@ export interface FactRow {
   /** Years from what was done, or the owner's own word. Null when not on file. A job title does not set this. */
   years: number | null;
   practiceWords: string | null;
+  /** Distinct sources (rt-62); held, set-aside, denying and internal sources do not count. */
+  sources: number;
+  /** State of this fact from src/state.ts (rt-51). */
+  state: PieceState;
+  /** Whether an automatic acceptance rests on this fact. */
+  takenIn: boolean;
+  /** Start date on file, or earliest tied work year for a technology. */
+  from: string | null;
+  /** End date on file, "going" when ongoing, or latest tied work year for a technology. */
+  to: string | null;
+  /** For each thing a row or a page can speak of: shown, held, or nothing on file (src/presence.ts). */
+  presence?: Presence;
+  /** Only on one fact's own row (`one`): every place a technology was used. */
+  usedAt?: UsedPlace[];
+  /** Only on one fact's own row: what a client is a client of. */
+  clientOf?: Array<{ project?: NamedFact; at: NamedFact[] }>;
+  /** Merged year spans of tied work for a technology (skill, concept, methodology). */
+  useSpans?: UseSpan[];
+  /** What waits for the owner's yes around this row (src/row-waiting.ts). Absent where nothing does. */
+  waiting?: Waiting;
+  /** Distinct visible projects under this role or employer. */
+  projects?: number;
+  /** Distinct visible clients under this role, employer or its projects. */
+  clients?: number;
+  /** Distinct visible technologies under this role, employer or project. */
+  technologies?: number;
+  /** Visible employer and client names for a project. */
+  forWhom?: string[];
+  /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
+  where?: { names: string[]; more: number };
+  /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
+  technologyList?: { names: string[]; more: number; kinds?: Array<CareerNodeKind | null> };
 }
 
 const EMPLOYER_STATE_RANK: Record<PieceState, number> = { yes: 4, gigradar: 3, taken_in: 2, waits: 1, denied: 0, held: 0 };
 
-/** The employers of each fact, in one read, each with its state. A withdrawn, held or denied link names nobody. */
+/** From one date to another, as the work says. One of the two may not be on file. */
+export interface UseSpan {
+  from: string | null;
+  to: string | null;
+}
+
+/** A place a technology was used: when, and whether every tie that says so still waits for the owner's yes. */
+export interface UsedPlace extends NamedFact {
+  spans: UseSpan[];
+  waits?: boolean;
+}
+
+/** The employers of each fact, in one read, each with its state. Only a tie that shows, to an employer that stands. */
 function employersOf(
   db: DatabaseSync,
   ids: number[],
   shows: (edgeId: number) => boolean,
   states: (piece: { edgeId: number }) => Stated,
-): Map<number, Array<{ name: string; state: PieceState }>> {
-  const found = new Map<number, Array<{ name: string; state: PieceState }>>();
+  visible: (nodeId: number) => boolean,
+): Map<number, Array<{ name: string; state: PieceState; employer: number }>> {
+  const found = new Map<number, Array<{ name: string; state: PieceState; employer: number }>>();
   if (!ids.length) return found;
   const rows = db
     .prepare(
-      `SELECT e.id AS edge, e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+      `SELECT e.id AS edge, e.from_id AS id, n.id AS employer, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL
        ORDER BY e.id`,
     )
-    .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; name: string }>;
-  for (const { edge, id, name } of rows) {
-    if (!shows(edge)) continue;
+    .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; employer: number; name: string }>;
+  for (const { edge, id, employer, name } of rows) {
+    if (!shows(edge) || !visible(employer)) continue;
     const { state } = states({ edgeId: edge });
     const list = found.get(id);
-    const existing = list?.find((entry) => entry.name === name);
+    const existing = list?.find((entry) => entry.employer === employer);
     if (existing) {
       if (EMPLOYER_STATE_RANK[state] > EMPLOYER_STATE_RANK[existing.state]) existing.state = state;
       continue;
     }
-    if (list) list.push({ name, state });
-    else found.set(id, [{ name, state }]);
+    if (list) list.push({ name, state, employer });
+    else found.set(id, [{ name, state, employer }]);
   }
   return found;
 }
 
+const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
+const TECH_KINDS = new Set<CareerNodeKind>(["skill", "concept", "methodology"]);
+const WORK_KINDS = new Set<CareerNodeKind>(["role", "project", "employer", "client"]);
+
+interface LightNode {
+  id: number;
+  kind: CareerNodeKind;
+  name: string;
+  validFrom: string | null;
+  validTo: string | null;
+  attributes: string;
+  invalidatedAt: string | null;
+}
+
+function yearOf(date: string | null): number | null {
+  if (!date || date === "going") return null;
+  const m = /^(\d{4})/.exec(date);
+  return m ? Number(m[1]) : null;
+}
+
+/** The month a date is in, counted from year 0. A year alone begins in its January and ends with its December. */
+function monthOf(date: string, end: boolean): number | null {
+  const m = /^(\d{4})(?:-(\d{2}))?/.exec(date);
+  return m ? Number(m[1]) * 12 + (m[2] ? Number(m[2]) - 1 : end ? 11 : 0) : null;
+}
+
+/**
+ * Joins only the spans that touch or overlap, so that no month with nothing on file is filled in. A span with one date
+ * stands by itself: it says neither where it stops or starts, nor that another covers it.
+ */
+function mergeUseSpans(spans: readonly UseSpan[]): UseSpan[] {
+  const first = (s: UseSpan) => s.from ?? s.to!;
+  const sorted = [...spans].sort((a, b) => (monthOf(first(a), false) ?? 0) - (monthOf(first(b), false) ?? 0) || first(a).localeCompare(first(b)));
+  const out: UseSpan[] = [];
+  let last: UseSpan | undefined; // the latest span with both dates, or still going
+  for (const cur of sorted) {
+    if (cur.from === null || cur.to === null) {
+      if (!out.some((s) => s.to === cur.to && s.from === cur.from)) out.push({ ...cur });
+      continue;
+    }
+    const until = last === undefined ? null : last.to === "going" ? Number.POSITIVE_INFINITY : monthOf(last.to!, true);
+    const begins = monthOf(cur.from, false);
+    if (until !== null && begins !== null && begins <= until + 1) {
+      if (cur.to === "going" || (until !== Number.POSITIVE_INFINITY && (monthOf(cur.to, true) ?? 0) > until)) last!.to = cur.to;
+    } else {
+      last = { ...cur };
+      out.push(last);
+    }
+  }
+  return out;
+}
+
+function collectAutoCandidateIds(db: DatabaseSync): Set<number> {
+  const autoIdSet = new Set<number>();
+  if (hasTable(db, "auto_accepts")) {
+    for (const row of db.prepare("SELECT DISTINCT CAST(substr(target, 6) AS INTEGER) AS id FROM auto_accepts WHERE state = 'active' AND target LIKE 'node:%'").all() as Array<{ id: number }>) {
+      autoIdSet.add(Number(row.id));
+    }
+  }
+  if (
+    hasTable(db, "suggestions") &&
+    Boolean(db.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name = 'accepted_by'").get())
+  ) {
+    for (const row of db
+      .prepare(
+        `SELECT json_extract(undo, '$.nodeId') AS node_id, json_extract(undo, '$.madeEmployer.id') AS emp_id
+         FROM suggestions
+         WHERE state = 'yes' AND accepted_by = 'auto' AND undo IS NOT NULL`,
+      )
+      .all() as Array<{ node_id: number | null; emp_id: number | null }>) {
+      if (row.node_id !== null && row.node_id !== undefined) autoIdSet.add(Number(row.node_id));
+      if (row.emp_id !== null && row.emp_id !== undefined) autoIdSet.add(Number(row.emp_id));
+    }
+  }
+  return autoIdSet;
+}
+
+/**
+ * Counts distinct non-held, non-set-aside, non-denying, non-internal sources across a set of nodes
+ * (or all nodes when `targetIds` is null), in one batched pass using `sourceKeyOf(db)` (rt-62).
+ */
+function distinctSourcesForNodes(
+  db: DatabaseSync,
+  targetIds: Set<number> | null,
+  snap: ReturnType<typeof careerStateSnapshot>,
+  isNodeVisible: (id: number) => boolean,
+  holds: EvidenceHolds,
+  aside: Set<number>,
+  keyOf: (source: string, sourceKind?: string) => string,
+  countOnlyOne: boolean,
+): { counts: Map<number, number>; oneSource: Set<number> } {
+  const firstKey = new Map<number, string>();
+  const multi = new Set<number>();
+  const sets = countOnlyOne ? null : new Map<number, Set<string>>();
+
+  const add = (nodeId: number, source: string, sourceKind: string) => {
+    if (targetIds !== null && !targetIds.has(nodeId)) return;
+    if (INTERNAL_SOURCE.test(source)) return;
+    const key = keyOf(source, sourceKind);
+    if (countOnlyOne) {
+      if (multi.has(nodeId)) return;
+      const prev = firstKey.get(nodeId);
+      if (prev === undefined) firstKey.set(nodeId, key);
+      else if (prev !== key) multi.add(nodeId);
+    } else {
+      let s = sets!.get(nodeId);
+      if (!s) {
+        s = new Set();
+        sets!.set(nodeId, s);
+      }
+      s.add(key);
+    }
+  };
+
+  // 1. Direct evidence on nodes.
+  const nodeEvRows =
+    targetIds !== null && targetIds.size <= 200
+      ? (db
+          .prepare("SELECT id, target, source, source_kind, stance FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify([...targetIds].map((id) => `node:${id}`))) as Array<{ id: number; target: string; source: string; source_kind: string; stance: string | null }>)
+      : (() => {
+          const stmt = db.prepare("SELECT id, target, source, source_kind, stance FROM career_evidence WHERE target >= 'node:' AND target < 'node;'");
+          stmt.setReturnArrays(true);
+          return (stmt.all() as unknown as Array<[number, string, string, string, string | null]>).map((r) => ({
+            id: Number(r[0]),
+            target: r[1],
+            source: r[2],
+            source_kind: r[3],
+            stance: r[4],
+          }));
+        })();
+  for (let i = 0; i < nodeEvRows.length; i += 1) {
+    const ev = nodeEvRows[i]!;
+    if (ev.stance === "denies" || aside.has(ev.id) || holds(ev) !== null) continue;
+    const nodeId = Number(ev.target.slice(5));
+    if (!Number.isSafeInteger(nodeId)) continue;
+    add(nodeId, ev.source, ev.source_kind);
+  }
+
+  // 2. Skill version evidence.
+  if (hasTable(db, "career_skill_versions")) {
+    const vRows =
+      targetIds !== null && targetIds.size <= 200
+        ? (db
+            .prepare(
+              `SELECT e.id, v.skill_id, e.source, e.source_kind, e.stance
+               FROM career_skill_versions v
+               JOIN career_evidence e ON e.target = 'version:' || v.id
+               WHERE v.skill_id IN (SELECT value FROM json_each(?))`,
+            )
+            .all(JSON.stringify([...targetIds])) as Array<{ id: number; skill_id: number; source: string; source_kind: string; stance: string | null }>)
+        : (db
+            .prepare(
+              `SELECT e.id, v.skill_id, e.source, e.source_kind, e.stance
+               FROM career_skill_versions v
+               JOIN career_evidence e ON e.target = 'version:' || v.id`,
+            )
+            .all() as Array<{ id: number; skill_id: number; source: string; source_kind: string; stance: string | null }>);
+    for (let i = 0; i < vRows.length; i += 1) {
+      const ev = vRows[i]!;
+      if (ev.stance === "denies" || aside.has(ev.id) || holds(ev) !== null) continue;
+      add(Number(ev.skill_id), ev.source, ev.source_kind);
+    }
+  }
+
+  // 3. Standing evidence on visible edges touching the node (far end must be live and not held/denied).
+  for (let i = 0; i < snap.edges.length; i += 1) {
+    const edge = snap.edges[i]!;
+    const aTarget = targetIds === null || targetIds.has(edge.a);
+    const bTarget = targetIds === null || targetIds.has(edge.b);
+    if (!aTarget && !bTarget) continue;
+    const standing = snap.edgeEvidence.get(edge.id);
+    if (!standing || standing.length === 0) continue;
+    const edgeState = snap.edgeStates.get(edge.id);
+    if (!edgeState || edgeState.state === "held" || edgeState.state === "denied") continue;
+    const bVisible = aTarget && isNodeVisible(edge.b);
+    const aVisible = bTarget && isNodeVisible(edge.a);
+    if (!bVisible && !aVisible) continue;
+    for (let j = 0; j < standing.length; j += 1) {
+      const ev = standing[j]!;
+      if (bVisible) add(edge.a, ev.source, ev.kind);
+      if (aVisible) add(edge.b, ev.source, ev.kind);
+    }
+  }
+
+  const counts = new Map<number, number>();
+  const oneSource = new Set<number>();
+  if (countOnlyOne) {
+    for (const id of firstKey.keys()) {
+      if (!multi.has(id)) {
+        oneSource.add(id);
+        counts.set(id, 1);
+      }
+    }
+  } else {
+    for (const [id, set] of sets!) {
+      counts.set(id, set.size);
+      if (set.size === 1) oneSource.add(id);
+    }
+  }
+  return { counts, oneSource };
+}
+
 /** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes that the owner has not denied. `text`: in the name or summary. */
-export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKind | CareerNodeKind[]; waiting?: boolean; text?: string } = {}): Page<FactRow> {
+/** A fact by id, kind and name, where a sentence names it and links to it. */
+export interface NamedFact {
+  id: number;
+  kind: CareerNodeKind;
+  name: string;
+  /** A role at more than one employer: it is named with them, and none of them counts as the place. */
+  at?: NamedFact[];
+}
+
+export function listFacts(
+  db: DatabaseSync,
+  opts: Paging & {
+    kind?: CareerNodeKind | CareerNodeKind[];
+    group?: FactGroup;
+    /** "name": by name, then id, across all pages. Without it, by id. */
+    order?: "name";
+    /** One fact's own row, with every place it was used: what the opened page's head says. */
+    one?: number;
+    waiting?: boolean;
+    only?: FactOnly | FactOnly[];
+    text?: string;
+  } = {},
+): Page<FactRow> {
   const limit = limitOf(opts.limit);
+  const byName = opts.order === "name";
+  const cursor = byName ? nameCursorOf(opts.after) : undefined;
+  const after = byName ? 0 : afterOf(opts.after);
+  const onlyList: FactOnly[] = opts.only === undefined ? [] : [...new Set([opts.only].flat())];
+  const wantNotYet = onlyList.includes("not-yet");
+  const wantTakenIn = onlyList.includes("taken-in");
+  const wantOneSource = onlyList.includes("one-source");
+
+  const snap = careerStateSnapshot(db);
+  const states = snap.nodeStates;
+  const source = snap.holds;
+  const holds = evidenceHolds(db, source);
+  const aside = evidenceSetAside(db);
+  const keyOf = sourceKeyOf(db);
+
+  // Fast lookup of live nodes for visibility checks and graph projections.
+  const allNodeRows = (() => {
+    const stmt = db.prepare("SELECT id, kind, name, valid_from, valid_to, attributes, invalidated_at FROM career_nodes");
+    stmt.setReturnArrays(true);
+    return stmt.all() as unknown as Array<[number, CareerNodeKind, string, string | null, string | null, string, string | null]>;
+  })();
+  const lightById = new Map<number, LightNode>();
+  const liveNodeIds = new Set<number>();
+  for (let i = 0; i < allNodeRows.length; i += 1) {
+    const r = allNodeRows[i]!;
+    const id = Number(r[0]);
+    const ln: LightNode = { id, kind: r[1], name: r[2], validFrom: r[3], validTo: r[4], attributes: r[5], invalidatedAt: r[6] };
+    lightById.set(id, ln);
+    if (ln.invalidatedAt === null) liveNodeIds.add(id);
+  }
+
+  // What is hidden is src/state.ts's to say (`factHidden`): a fact whose source is only gone is still shown.
+  const isVisibleNode = (id: number): boolean => liveNodeIds.has(id) && !factHidden(states, id) && states({ nodeId: id }).state !== "denied";
+
+  // Build visible adjacency once when needed for jobs/projects/technologies or group=jobs.
+  const visibleOut = new Map<number, Array<{ to: number; relation: CareerEdgeRelation; waits: boolean }>>();
+  const visibleIn = new Map<number, Array<{ from: number; relation: CareerEdgeRelation; waits: boolean }>>();
+  const employersWithRole = new Set<number>();
+  for (let i = 0; i < snap.edges.length; i += 1) {
+    const edge = snap.edges[i]!;
+    const est = snap.edgeStates.get(edge.id);
+    if (!est || est.state === "held" || est.state === "denied") continue;
+    if (!isVisibleNode(edge.a) || !isVisibleNode(edge.b)) continue;
+    let outList = visibleOut.get(edge.a);
+    if (!outList) { outList = []; visibleOut.set(edge.a, outList); }
+    outList.push({ to: edge.b, relation: edge.relation as CareerEdgeRelation, waits: est.state === "waits" });
+    let inList = visibleIn.get(edge.b);
+    if (!inList) { inList = []; visibleIn.set(edge.b, inList); }
+    inList.push({ from: edge.a, relation: edge.relation as CareerEdgeRelation, waits: est.state === "waits" });
+    if (edge.relation === "role_at" && lightById.get(edge.a)?.kind === "role" && lightById.get(edge.b)?.kind === "employer") {
+      employersWithRole.add(edge.b);
+    }
+  }
+
   const where = ["n.id > ?"];
-  const args: Array<string | number> = [afterOf(opts.after)];
-  // One kind, or several: Record's last tab browses every kind no other tab shows (PANT-4042).
+  const args: Array<string | number> = [after];
+  if (opts.one !== undefined) {
+    where.push("n.id = ?");
+    args.push(opts.one);
+  }
   const kinds = opts.kind === undefined ? [] : [opts.kind].flat();
-  if (kinds.length) {
+  if (opts.group === "jobs") {
+    where.push("n.invalidated_at IS NULL");
+    where.push("n.kind IN ('role', 'employer')");
+  } else if (kinds.length) {
     where.push(`n.kind IN (${kinds.map(() => "?").join(", ")})`);
     args.push(...kinds);
   }
   if (opts.waiting) {
     // A fact the owner denied has its answer, a no (PANT-4037), and one a pass took in does not wait either (rt-27b; a GigRadar fact keeps waiting).
-    const autoIdSet = new Set<number>();
-    if (hasTable(db, "auto_accepts")) {
-      for (const row of db.prepare("SELECT DISTINCT CAST(substr(target, 6) AS INTEGER) AS id FROM auto_accepts WHERE state = 'active' AND target LIKE 'node:%'").all() as Array<{ id: number }>) {
-        autoIdSet.add(Number(row.id));
-      }
-    }
-    if (
-      hasTable(db, "suggestions") &&
-      Boolean(db.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name = 'accepted_by'").get())
-    ) {
-      for (const row of db
-        .prepare("SELECT DISTINCT json_extract(undo, '$.madeEmployer.id') AS id FROM suggestions WHERE state = 'yes' AND accepted_by = 'auto' AND undo IS NOT NULL AND json_extract(undo, '$.madeEmployer.id') IS NOT NULL")
-        .all() as Array<{ id: number }>) {
-        autoIdSet.add(Number(row.id));
-      }
-    }
-    const autoIds = [...autoIdSet];
-    const answeredByPass = autoIds.length ? (() => { const st = statesFor(db); return autoIds.filter((id) => st({ nodeId: id }).state === "taken_in"); })() : [];
+    const autoIds = [...collectAutoCandidateIds(db)];
+    const answeredByPass = autoIds.length ? autoIds.filter((id) => states({ nodeId: id }).state === "taken_in") : [];
     where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))");
     args.push(JSON.stringify([...deniedFacts(db), ...answeredByPass]));
+  }
+  if (wantNotYet) {
+    where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed'");
+  }
+  if (wantTakenIn) {
+    const autoCandidates = [...collectAutoCandidateIds(db)].filter((id) => {
+      if (!liveNodeIds.has(id)) return false;
+      const st = states({ nodeId: id });
+      return st.takenIn && st.state !== "yes" && st.state !== "denied";
+    });
+    if (autoCandidates.length === 0) return { items: [], next: null };
+    where.push("n.id IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(autoCandidates));
   }
   if (opts.text?.trim()) {
     where.push("(n.name LIKE ? ESCAPE '\\' OR COALESCE(n.summary, '') LIKE ? ESCAPE '\\' OR (n.kind = 'certification' AND COALESCE(json_extract(n.attributes, '$.issuer'), '') LIKE ? ESCAPE '\\'))");
     args.push(like(opts.text.trim()), like(opts.text.trim()), like(opts.text.trim()));
   }
-  const rows = db
-    .prepare(
-      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
-       FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id LIMIT ?`,
-    )
-    .all(...args, limit + 1) as Array<{
+
+  let oneSourceIds: Set<number> | null = null;
+  if (wantOneSource) {
+    oneSourceIds = distinctSourcesForNodes(db, null, snap, isVisibleNode, holds, aside, keyOf, true).oneSource;
+    if (oneSourceIds.size === 0) return { items: [], next: null };
+  }
+
+  type RawFact = {
     id: number;
     kind: CareerNodeKind;
     name: string;
@@ -173,67 +528,464 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     confirmation_state: ConfirmationState;
     invalidated_at: string | null;
     last_practiced_at: string | null;
-  }>;
-  const holds = evidenceHolds(db), pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
-  const nodes = getCareerNodes(rows.slice(0, limit).map((row) => row.id), { db });
+  };
+  /** Every match in name order, starting after the name and id the cursor carries: that row may be gone or renamed by now. */
+  const namedRows = (): RawFact[] => {
+    const collator = new Intl.Collator("en");
+    const compare = (a: { id: number; name: string }, b: { id: number; name: string }) => collator.compare(a.name, b.name) || a.id - b.id;
+    const all = (db.prepare(sql).all(...args) as RawFact[]).sort(compare);
+    return cursor ? all.filter((row) => compare(row, cursor) > 0) : all;
+  };
+  const sql = `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
+               FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`;
+
+  const picked: RawFact[] = [];
+  let away: Set<number> | undefined;
+  // Every list goes through here, so that no held fact is named in any.
+  for (const row of byName ? namedRows() : (db.prepare(sql).iterate(...args) as Iterable<RawFact>)) {
+    const id = Number(row.id);
+    if (opts.group === "jobs" && row.kind === "employer" && employersWithRole.has(id)) continue;
+    if (oneSourceIds !== null && !oneSourceIds.has(id)) continue;
+    if (factHidden(states, id) || (row.invalidated_at !== null && (away ??= heldDrops(db, source)).has(id))) continue;
+    const st = states({ nodeId: id });
+    if (wantNotYet && (st.state === "yes" || st.state === "denied")) continue;
+    picked.push(row);
+    if (picked.length > limit) break;
+  }
+
+  const pageSlice = picked.slice(0, limit);
+  const pageIds = pageSlice.map((row) => Number(row.id));
+  const pageIdSet = new Set(pageIds);
+  const sourceCounts = distinctSourcesForNodes(db, pageIdSet, snap, isVisibleNode, holds, aside, keyOf, false).counts;
+
+  const pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
+  const nodes = getCareerNodes(pageIds, { db });
   const nodeOf = new Map(nodes.map((node) => [node.id, node]));
-  const standing = standings(db, nodes);
+  const standing = standings(db, nodes, source);
   const now = new Date();
-  const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states), states);
-  const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
+  const shows = edgesShown(db, "owner", undefined, states);
+  const employers = employersOf(db, pageIds, shows, states, isVisibleNode);
+  const certificates = new Map([...linkedCertificatesFor(db, pageIds)].map(([id, list]) => [id, list.filter((c) => isVisibleNode(Number(c.link.slice("sosia:fact/".length))))]));
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
-    const ids = JSON.stringify(nodes.map(n => n.id));
+    const ids = JSON.stringify(pageIds);
     const dated = [
-      ...db.prepare(`SELECT e.id AS edge, e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
-        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
-      ...db.prepare(`SELECT e.id AS edge, e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
-        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.from_id AS id, o.id AS other, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
+        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; other: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.to_id AS id, o.id AS other, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
+        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; other: number; from_at: string | null; to_at: string | null }>,
     ];
     // Only the owner's yes or GigRadar's own record adds years (D25, D68); taken-in, waiting, held and denied edges are left out.
     for (const row of dated) {
+      if (!shows(row.edge) || !isVisibleNode(row.other)) continue;
       const { state } = states({ edgeId: row.edge });
       if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
     }
   }
-  const facts = rows.map((row) => {
-    const stands = standing.get(row.id);
-    const node = nodeOf.get(row.id);
+
+  const techsOfNode = (nodeId: number, into: Set<number>) => {
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      if (e.relation === "uses_skill" && TECH_KINDS.has(lightById.get(e.to)!.kind)) into.add(e.to);
+    }
+    for (const e of visibleIn.get(nodeId) ?? []) {
+      if ((e.relation === "practiced_in" || e.relation === "learned_in") && TECH_KINDS.has(lightById.get(e.from)!.kind)) into.add(e.from);
+    }
+  };
+  const projectsOfNode = (nodeId: number, into: Set<number>) => {
+    for (const e of visibleIn.get(nodeId) ?? []) {
+      if (e.relation === "part_of" && lightById.get(e.from)?.kind === "project") into.add(e.from);
+    }
+  };
+  const clientsOfNode = (nodeId: number, into: Set<number>) => {
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      const target = lightById.get(e.to);
+      if (target?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) into.add(e.to);
+    }
+    for (const e of visibleIn.get(nodeId) ?? []) {
+      const src = lightById.get(e.from);
+      if (src?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) into.add(e.from);
+    }
+  };
+  const roleWork = roleWorkIn({
+    ties: (ids) =>
+      ids.flatMap((id) => [
+        ...(visibleOut.get(id) ?? []).map((e) => ({ from: id, to: e.to, relation: e.relation })),
+        ...(visibleIn.get(id) ?? []).map((e) => ({ from: e.from, to: id, relation: e.relation })),
+      ]),
+    kind: (id) => lightById.get(id)?.kind,
+  });
+  // Count how many distinct visible work pieces use each referenced technology, cached once per listFacts call.
+  const techUsageCache = new Map<number, number>();
+  const techUseCount = (techId: number): number => {
+    const cached = techUsageCache.get(techId);
+    if (cached !== undefined) return cached;
+    const work = new Set<number>();
+    for (const e of visibleIn.get(techId) ?? []) {
+      if (e.relation === "uses_skill" && WORK_KINDS.has(lightById.get(e.from)!.kind)) work.add(e.from);
+    }
+    for (const e of visibleOut.get(techId) ?? []) {
+      if ((e.relation === "practiced_in" || e.relation === "learned_in") && WORK_KINDS.has(lightById.get(e.to)!.kind)) work.add(e.to);
+    }
+    techUsageCache.set(techId, work.size);
+    return work.size;
+  };
+  const summarizeTechs = (techIds: Set<number>): NonNullable<FactRow["technologyList"]> => {
+    if (techIds.size === 0) return { names: [], more: 0 };
+    const ordered = [...techIds]
+      .map((tid) => ({ id: tid, name: lightById.get(tid)!.name, uses: techUseCount(tid) }))
+      .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name, "en") || a.id - b.id);
+    const shown = ordered.slice(0, 3);
+    // Two of one name in this list are told apart by their kind.
+    const kinds = shown.map((t) => (ordered.some((o) => o.id !== t.id && o.name === t.name) ? lightById.get(t.id)!.kind : null));
+    return { names: shown.map((t) => t.name), more: Math.max(0, ordered.length - 3), ...(kinds.some(Boolean) ? { kinds } : {}) };
+  };
+  const employersOfVisibleNode = (nodeId: number): LightNode[] => {
+    const out: LightNode[] = [];
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      if ((e.relation === "role_at" || e.relation === "part_of") && lightById.get(e.to)?.kind === "employer") {
+        out.push(lightById.get(e.to)!);
+      }
+    }
+    return out;
+  };
+  /** A project's employers that stand: its own, and those of the jobs it is part of. */
+  function employersForProject(nodeId: number): LightNode[] {
+    const found = new Map(employersOfVisibleNode(nodeId).map((e) => [e.id, e]));
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      if (e.relation === "part_of" && lightById.get(e.to)?.kind === "role") for (const at of employersOfVisibleNode(e.to)) found.set(at.id, at);
+    }
+    return [...found.values()];
+  }
+  const named = (nodeId: number): NamedFact => {
+    const node = lightById.get(nodeId)!;
+    const fact: NamedFact = { id: nodeId, kind: node.kind, name: node.name };
+    // A role at several employers may be that many jobs of one title: nothing says which the tie is about.
+    const at = node.kind === "role" ? employersOfVisibleNode(nodeId) : [];
+    return at.length > 1 ? { ...fact, at: at.map((e) => named(e.id)) } : fact;
+  };
+  /** As a row names a place: a role at several employers with all of them. */
+  const placeName = (fact: NamedFact): string => (fact.at ? `${fact.name} at ${fact.at.map((a) => a.name).join(" and ")}` : fact.name);
+  // Every tie that is not withdrawn, held ones too: what is only held must not be said to be missing.
+  const unfiltered = (() => {
+    const withdrawn = new Set((db.prepare("SELECT id FROM career_edges WHERE invalidated_at IS NOT NULL").all() as Array<{ id: number }>).map((r) => Number(r.id)));
+    const all = new Map<number, Array<{ id: number; a: number; b: number; relation: string }>>();
+    for (const edge of snap.edges) {
+      if (withdrawn.has(edge.id)) continue;
+      for (const end of [edge.a, edge.b]) {
+        const list = all.get(end);
+        if (list) list.push(edge);
+        else all.set(end, [edge]);
+      }
+    }
+    return all;
+  })();
+  const papered = new Set<string>();
+  const heldTargets = (() => {
+    const targets = pageIds.flatMap((id) => [`node:${id}`, ...(unfiltered.get(id) ?? []).map((edge) => `edge:${edge.id}`)]);
+    for (const list of certificates.values()) targets.push(...list.map((c) => `node:${c.link.slice("sosia:fact/".length)}`));
+    if (hasTable(db, "career_skill_versions")) {
+      const versions = db.prepare("SELECT id, skill_id FROM career_skill_versions WHERE skill_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(pageIds)) as Array<{ id: number; skill_id: number }>;
+      targets.push(...versions.map((v) => `version:${v.id}`));
+    }
+    const found = new Set<string>();
+    const rows = db.prepare("SELECT id, source, target FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))").all(JSON.stringify(targets)) as Array<{ id: number; source: string; target: string }>;
+    const versionOf = new Map<string, number>();
+    if (hasTable(db, "career_skill_versions")) for (const v of db.prepare("SELECT id, skill_id FROM career_skill_versions").all() as Array<{ id: number; skill_id: number }>) versionOf.set(`version:${v.id}`, Number(v.skill_id));
+    for (const row of rows) {
+      papered.add(row.target);
+      if (holds(row) === null) continue;
+      const skill = versionOf.get(row.target);
+      found.add(skill === undefined ? row.target : `node:${skill}`);
+    }
+    return found;
+  })();
+  const graph: Unfiltered = {
+    touching: (nodeId) => unfiltered.get(nodeId) ?? [],
+    edgeState: (edgeId) => snap.edgeStates.get(edgeId)?.state ?? "denied",
+    node: (nodeId) => {
+      if (!liveNodeIds.has(nodeId)) return null;
+      const node = lightById.get(nodeId)!;
+      const { from, to } = datesOfLight(node);
+      return { kind: node.kind, state: states({ nodeId }).state, hidden: factHidden(states, nodeId), from: from !== null, to: to !== null };
+    },
+    hasPaper: (target) => papered.has(target),
+    heldPaper: (target) => heldTargets.has(target),
+  };
+  /** For whom a client is a client: of which projects, and at which employers (or, with none on file, in which role). */
+  const clientTies = (client: number): NonNullable<FactRow["clientOf"]> => {
+    const tied = [
+      ...(visibleOut.get(client) ?? []).map((e) => ({ id: e.to, relation: e.relation })),
+      ...(visibleIn.get(client) ?? []).map((e) => ({ id: e.from, relation: e.relation })),
+    ].filter((e) => e.relation === "client_of" || e.relation === "part_of");
+    const ids = [...new Set(tied.map((e) => e.id))].sort((a, b) => a - b);
+    // The employer of a role, where it has exactly one: else the role itself.
+    const placesOf = (role: number) => {
+      const at = employersOfVisibleNode(role);
+      return at.length === 1 ? [at[0]!.id] : [role];
+    };
+    const kindOf = (nodeId: number) => lightById.get(nodeId)!.kind;
+    return ids.flatMap((other) => {
+      if (kindOf(other) === "employer") return [{ at: [named(other)] }];
+      if (kindOf(other) === "role") return [{ at: placesOf(other).map(named) }];
+      if (kindOf(other) !== "project") return [];
+      const at = new Set<number>(employersOfVisibleNode(other).map((e) => e.id));
+      for (const e of visibleOut.get(other) ?? []) if (e.relation === "part_of" && kindOf(e.to) === "role") for (const id of placesOf(e.to)) at.add(id);
+      return [{ project: named(other), at: [...at].map(named) }];
+    });
+  };
+  // Whether a role's written dates may be of another job: the same question the opened page asks.
+  const several = severalEmployers(db);
+  const datesOfLight = (ln: LightNode): { from: string | null; to: string | null } => {
+    const d = datesOfRow({ id: ln.id, kind: ln.kind, valid_from: ln.validFrom, valid_to: ln.validTo, attributes: ln.attributes }, several);
+    return { from: d.from, to: d.end === "ongoing" ? "going" : d.to };
+  };
+
+  /** The pieces a row counts or names: none of them is also counted as waiting. */
+  const has = new Map<number, number[]>();
+  const unsaid = levelsNotConfirmed(db, nodeOf.keys());
+  const built: FactRow[] = pageSlice.map((row) => {
+    const id = Number(row.id);
+    const stands = standing.get(id);
+    const node = nodeOf.get(id);
     const proof = stands?.proof ?? 0;
-    const evidence = pieces.all(`node:${row.id}`) as Array<{ id: number; source: string }>, held = evidence.filter((piece) => holds(piece) !== null).length;
-    const employerEntries = employers.get(row.id) ?? [];
+    const evidence = pieces.all(`node:${id}`) as Array<{ id: number; source: string }>;
+    const held = evidence.filter((piece) => holds(piece) !== null).length;
+    const employerEntries = employers.get(id) ?? [];
+    const stated = states({ nodeId: id });
+    let from: string | null = node?.validFrom ?? null;
+    let to: string | null = node?.end === "ongoing" ? "going" : (node?.validTo ?? null);
+
+    let projects: number | undefined;
+    let clients: number | undefined;
+    let technologies: number | undefined;
+    let forWhom: string[] | undefined;
+    let whereField: { names: string[]; more: number } | undefined;
+    let technologyList: FactRow["technologyList"];
+    let useSpans: UseSpan[] | undefined;
+    let usedAt: FactRow["usedAt"];
+    let clientOf: FactRow["clientOf"];
+
+    if (row.kind === "role" || row.kind === "employer") {
+      let projIds = new Set<number>();
+      let clientIds = new Set<number>();
+      let techIds = new Set<number>();
+      if (row.kind === "role") {
+        // The same placement the opened page uses (src/role-work.ts), so the counts are its lines.
+        ({ projects: projIds, clients: clientIds, technologies: techIds } = roleWork(id).all);
+      } else {
+        projectsOfNode(id, projIds);
+        clientsOfNode(id, clientIds);
+        techsOfNode(id, techIds);
+        for (const pid of projIds) {
+          clientsOfNode(pid, clientIds);
+          techsOfNode(pid, techIds);
+        }
+      }
+      projects = projIds.size;
+      clients = clientIds.size;
+      technologies = techIds.size;
+      technologyList = summarizeTechs(techIds);
+      has.set(id, [...projIds, ...clientIds, ...techIds]);
+    } else if (row.kind === "project") {
+      const named = new Map<number, string>();
+      // A project of a job is for that job's employer, whether or not it is tied to the employer itself.
+      for (const emp of employersForProject(id)) named.set(emp.id, emp.name);
+      for (const e of visibleOut.get(id) ?? []) {
+        const target = lightById.get(e.to);
+        if (target?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) named.set(target.id, target.name);
+      }
+      for (const e of visibleIn.get(id) ?? []) {
+        const src = lightById.get(e.from);
+        if (src?.kind === "client" && e.relation === "client_of") named.set(src.id, src.name);
+      }
+      forWhom = [...named.values()];
+      const forWhomIds = [...named.keys()];
+      const techIds = new Set<number>();
+      techsOfNode(id, techIds);
+      technologies = techIds.size;
+      technologyList = summarizeTechs(techIds);
+      has.set(id, [...forWhomIds, ...techIds]);
+    } else if (TECH_KINDS.has(row.kind)) {
+      // A tie counts in either direction, as it does on a role's page. A piece of work waits while all its ties do.
+      const workIds = new Map<number, boolean>();
+      const use = (work: number, waits: boolean) => void workIds.set(work, waits && (workIds.get(work) ?? true));
+      for (const e of visibleIn.get(id) ?? []) {
+        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.from)!.kind)) use(e.from, e.waits);
+      }
+      for (const e of visibleOut.get(id) ?? []) {
+        if (TECH_RELATIONS.has(e.relation) && WORK_KINDS.has(lightById.get(e.to)!.kind)) use(e.to, e.waits);
+      }
+      const rawSpans: UseSpan[] = [];
+      const jobEntries: Array<{ name: string; sortKey: number; id: number; span: UseSpan | null; waits: boolean }> = [];
+      let span: UseSpan | null = null;
+      let waits = false;
+      const placeEntry = (nodeId: number, sortKey: number) => jobEntries.push({ name: placeName(named(nodeId)), sortKey, id: nodeId, span, waits });
+      for (const [wid, workWaits] of workIds) {
+        const w = lightById.get(wid)!;
+        const d = datesOfLight(w);
+        span = d.from || d.to ? { from: d.from, to: d.to } : null;
+        waits = workWaits;
+        if (span) rawSpans.push(span);
+        const sortKey = d.to === "going" ? 9999 : (yearOf(d.to) ?? yearOf(d.from) ?? 0);
+        if (w.kind === "role" || w.kind === "project") {
+          const emps = employersOfVisibleNode(w.id);
+          if (emps.length && !(w.kind === "role" && emps.length > 1)) {
+            for (const emp of emps) placeEntry(emp.id, sortKey);
+          } else {
+            placeEntry(w.id, sortKey);
+          }
+        } else {
+          placeEntry(w.id, sortKey);
+        }
+      }
+      jobEntries.sort((a, b) => (b.sortKey !== a.sortKey ? b.sortKey - a.sortKey : a.id - b.id));
+      const jobs = new Map<number, string>();
+      for (const entry of jobEntries) if (!jobs.has(entry.id)) jobs.set(entry.id, entry.name);
+      const uniqueJobs = [...jobs.values()];
+      if (opts.one !== undefined) {
+        usedAt = [...jobs.keys()].map((place) => {
+          const here = jobEntries.filter((entry) => entry.id === place);
+          return {
+            ...named(place),
+            spans: mergeUseSpans(here.flatMap((entry) => (entry.span ? [entry.span] : []))),
+            ...(here.every((entry) => entry.waits) ? { waits: true } : {}),
+          };
+        });
+      }
+      has.set(id, [...jobs.keys(), ...workIds.keys()]);
+      whereField = { names: uniqueJobs.slice(0, 3), more: Math.max(0, uniqueJobs.length - 3) };
+      useSpans = mergeUseSpans(rawSpans);
+      if (useSpans.length > 0) {
+        from = useSpans.find((s) => s.from !== null)?.from ?? null;
+        to = useSpans.some((s) => s.to === "going")
+          ? "going"
+          : (useSpans[useSpans.length - 1]!.to ?? null);
+      }
+    }
+
+    if (row.kind === "client" && opts.one !== undefined) clientOf = clientTies(id);
+
+    const sources = sourceCounts.get(id) ?? 0;
+
     return {
-      link: `sosia:fact/${row.id}`,
+      link: `sosia:fact/${id}`,
       kind: row.kind,
       name: row.name,
       summary: row.summary,
       // The level that stands, as prove() gives it: not one that was only proposed since, and none for a withdrawn fact.
       level: stands?.level ?? null,
+      ...(unsaid.has(row.id) ? { levelNotConfirmed: unsaid.get(row.id)! } : {}),
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
-      saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${row.id}`) !== undefined,
+      saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${id}`) !== undefined,
       withdrawn: row.invalidated_at !== null,
       validFrom: node?.validFrom ?? null,
       validTo: node?.validTo ?? null,
       end: node?.end ?? "unknown",
       datesRead: node?.datesRead ?? false,
       ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
-      certificates: (certificates.get(row.id) ?? []),
+      certificates: (certificates.get(id) ?? []).map((c) => (heldTargets.has(`node:${c.link.slice("sosia:fact/".length)}`) ? { ...c, datesHeld: true } : c)),
       employers: employerEntries.map((entry) => entry.name),
       employerStates: employerEntries.map((entry) => entry.state),
+      ...(row.kind === "role" || row.kind === "project" ? { employerRefs: [...new Map([...employerEntries.map((e) => [e.employer, e.name] as const), ...(row.kind === "project" ? employersForProject(id) : []).map((e) => [e.id, e.name] as const)])].map(([at, name]) => ({ link: `sosia:fact/${at}`, name })) } : {}),
       lastPracticedAt: row.last_practiced_at,
       proof,
       proofMeans: PROOF_MEANS[proof],
       answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
       fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
-      evidence: evidence.length - held + (certificates.get(row.id) ?? []).length,
+      evidence: evidence.length - held + (certificates.get(id) ?? []).length,
       held,
       life: lifeOf(node?.attributes),
       lifeWords: lifeWords(lifeOf(node?.attributes)),
-      ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(row.id) ?? [], now.toISOString())),
+      ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(id) ?? [], now.toISOString())),
+      sources,
+      state: stated.state,
+      takenIn: stated.takenIn,
+      from,
+      to,
+      ...(useSpans !== undefined ? { useSpans } : {}),
+      ...(usedAt !== undefined ? { usedAt } : {}),
+      ...(clientOf !== undefined ? { clientOf } : {}),
+      ...(projects !== undefined ? { projects } : {}),
+      ...(clients !== undefined ? { clients } : {}),
+      ...(technologies !== undefined ? { technologies } : {}),
+      ...(forWhom !== undefined ? { forWhom } : {}),
+      ...(whereField !== undefined ? { where: whereField } : {}),
+      ...(technologyList !== undefined ? { technologyList } : {}),
     };
   });
-  return page(facts, limit, (fact) => Number(fact.link.split("/")[1]));
+  // What waits around the rows of this page, and only of this page, in one scan.
+  const saidNo = new Map<number, number[]>();
+  for (const edge of snap.edges) {
+    if (snap.edgeStates.get(edge.id)?.state !== "denied") continue;
+    for (const [end, other] of [[edge.a, edge.b], [edge.b, edge.a]] as const) saidNo.set(end, [...(saidNo.get(end) ?? []), other]);
+  }
+  const waiting = waitingForRows(
+    db,
+    {
+      work: () =>
+        [...lightById.values()]
+          .filter((n) => (n.kind === "role" || n.kind === "employer" || n.kind === "project") && isVisibleNode(n.id))
+          .map((n) => ({ id: n.id, kind: n.kind, name: n.name, attributes: n.attributes, from: datesOfLight(n).from })),
+      employersOf: (nodeId) => (lightById.get(nodeId)!.kind === "project" ? employersForProject(nodeId) : employersOfVisibleNode(nodeId)).map((e) => e.id),
+      scope: (nodeId, kind) => {
+        if (kind === "project") return new Set([nodeId]);
+        if (kind === "role") return new Set([nodeId, ...roleWork(nodeId).all.projects]);
+        const found = new Set([nodeId]);
+        for (const e of visibleIn.get(nodeId) ?? []) {
+          const from = lightById.get(e.from)!.kind;
+          if ((e.relation === "role_at" && from === "role") || (e.relation === "part_of" && from === "project")) found.add(e.from);
+        }
+        return found;
+      },
+      node: (nodeId) => (liveNodeIds.has(nodeId) ? lightById.get(nodeId) : undefined),
+      tied: (nodeId) => [...(visibleOut.get(nodeId) ?? []).map((e) => e.to), ...(visibleIn.get(nodeId) ?? []).map((e) => e.from)],
+      refused: (nodeId) => saidNo.get(nodeId) ?? [],
+      visible: isVisibleNode,
+      shows,
+    },
+    pageSlice.map((row) => ({ id: Number(row.id), kind: row.kind, name: row.name, has: has.get(Number(row.id)) ?? [] })),
+    source,
+  );
+
+  const facts = built.map((fact, i): FactRow => {
+    const row = pageSlice[i]!;
+    const id = Number(row.id);
+    const around = lookAround(graph, id);
+    const here = waiting.get(id);
+    // A waiting line that is held is on file too, and not to be said to be missing.
+    for (const [relation, count] of Object.entries(here?.held ?? {}) as Array<[keyof Waiting, number]>) if (count) around[relation].held = around.under.held = true;
+    const waits: Partial<Record<Relation, boolean>> = {};
+    for (const [relation, count] of Object.entries(here?.waiting ?? {}) as Array<[keyof Waiting, number]>) if (count) waits[relation] = waits.under = true;
+    // A technology's years are those of its work: with no date at all, and work that waits, so do its years.
+    if (TECH_KINDS.has(row.kind) && waits.used && fact.from === null && fact.to === null) waits.start = waits.end = true;
+    const found = presenceOf(
+      // A role's row counts what is placed with it; what stands elsewhere in sight is not its own.
+      row.kind === "role" ? { ...around, project: { shown: false, held: around.project.held }, client: { shown: false, held: around.client.held }, technology: { shown: false, held: around.technology.held } } : around,
+      {
+        sources: fact.sources > 0,
+        employer: fact.employers.length > 0 || (row.kind === "project" && employersForProject(id).length > 0),
+        project: (fact.projects ?? 0) > 0,
+        client: (fact.clients ?? 0) > 0,
+        technology: (fact.technologies ?? 0) > 0,
+        used: (fact.where?.names.length ?? 0) > 0,
+        start: fact.from !== null,
+        end: fact.to !== null,
+      },
+      waits,
+    );
+    // Of what the owner said no to, or withdrew, nothing is said to be missing: its work is left out, not absent.
+    const quiet = row.invalidated_at !== null || fact.state === "denied";
+    return {
+      presence: quiet ? silent() : found,
+      ...fact,
+      ...(!quiet && here && Object.values(here.waiting).some(Boolean) ? { waiting: here.waiting } : {}),
+    };
+  });
+  return {
+    items: facts,
+    next: picked.length > limit ? (byName ? nameCursor(pageIds[pageIds.length - 1]!, pageSlice[pageSlice.length - 1]!.name) : String(pageIds[pageIds.length - 1]!)) : null,
+  };
 }
 
 export interface EvidenceRow {
@@ -324,7 +1076,7 @@ const urlOf = (metadata: string): string | null => {
 };
 
 export type RecordingRow =
-  | { link: string; source: string; date: string; held: string }
+  | { link: string; source: string; date: string; held: string; /** How many facts show nowhere while it is held. */ hiddenFacts: number }
   | { link: string; source: string; date: string; held: null; title: string; url: string | null; turns: number; ownTurns: number };
 
 /** Every recording, from every source. A held one gives its link, date and reason only; its title can be the private part. */
@@ -334,6 +1086,7 @@ export function listRecordings(db: DatabaseSync, opts: Paging & { held?: boolean
   let names: string[] | null = null;
   const lazyNames = () => (names ??= ownerNames(db));
   const items: RecordingRow[] = [];
+  let hidden: HiddenFacts | undefined;
   let more = false;
   for (const row of db.prepare(`${EPISODE} WHERE id > ? ORDER BY id`).iterate(afterOf(opts.after)) as Iterable<EpisodeRow>) {
     const { turns, held } = recordingOf(db, row, lazyNames);
@@ -343,7 +1096,7 @@ export function listRecordings(db: DatabaseSync, opts: Paging & { held?: boolean
       break;
     }
     const base = { link: `sosia:recording/${row.id}`, source: row.source, date: row.occurred_at };
-    items.push(held ? { ...base, held } : { ...base, held: null, title: row.title, url: urlOf(row.metadata), turns: turns.length, ownTurns: turns.filter((turn) => turn.own).length });
+    items.push(held ? { ...base, held, hiddenFacts: (hidden ??= hiddenFacts(db)).by.get(base.link) ?? 0 } : { ...base, held: null, title: row.title, url: urlOf(row.metadata), turns: turns.length, ownTurns: turns.filter((turn) => turn.own).length });
   }
   return { items, next: more ? items[items.length - 1]!.link.split("/")[1]! : null };
 }
@@ -355,9 +1108,22 @@ export interface RecordingTurn {
   owner: boolean;
   text: string;
 }
-export type Recording =
+/** What the page needs for the owner to decide. */
+export interface RecordingChoice {
+  /** How many facts show nowhere while it is held. */
+  hiddenFacts: number;
+  /** False in a copy of another program's twin: nothing can be decided here. */
+  canChange: boolean;
+  /** The owner said it is not private, or holds it. */
+  released: boolean;
+  heldByOwner: boolean;
+  /** Whether the twin searches recordings from this program at all: the words of one it did not take in itself are not in the index. */
+  searched: boolean;
+}
+export type Recording = RecordingChoice & (
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean; /** Who speaks in it. An interview has nobody to name. */ speakers: Array<{ name: string; owner: boolean; /** The owner said so here, and can say otherwise. */ said: boolean }> }
+);
 
 /**
  * A whole recording, every turn. A held one opens to its link, date and
@@ -372,7 +1138,9 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
   if (!row) return null;
   const { turns, held } = recordingOf(db, row, () => ownerNames(db));
   const link = `sosia:recording/${row.id}`;
-  if (held && !opts.show) return { link, source: row.source, date: row.occurred_at, held, turns: null };
+  const said = choicesOf(row.metadata), choice: RecordingChoice = { hiddenFacts: held ? (hiddenFacts(db).by.get(link) ?? 0) : 0, canChange: getMeta(db, "mode") === "own", released: said.notPrivate === true, heldByOwner: said.heldByOwner === true, searched: (CHECKED_SOURCES as readonly string[]).includes(row.source) };
+  if (held && !opts.show) return { link, source: row.source, date: row.occurred_at, held, turns: null, ...choice };
+  const quiet = quietTurns(db, Number(row.id));
   return {
     link,
     source: row.source,
@@ -380,9 +1148,11 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
     held,
     title: row.title,
     url: urlOf(row.metadata),
-    turns: turns.map((turn) => ({ link: `${link}#turn=${turn.seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
+    turns: turns.filter((turn) => !quiet.has(turn.seq)).map((turn) => ({ link: `${link}#turn=${turn.seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
     ...(turns.length ? {} : { text: row.body }),
     ...(metadataOf(row.metadata).localMedia === true ? { localMedia: true } : {}),
+    speakers: row.source === INTERVIEW ? [] : speakersIn(db, Number(row.id)).map((one) => ({ ...one, said: said.ownerSpeakers?.includes(one.name) === true })),
+    ...choice,
   };
 }
 
@@ -524,10 +1294,11 @@ function freeWaitingTieNearKeys(db: DatabaseSync, holds: Holds): string[] {
 }
 
 function waitingListWhere(db: DatabaseSync, holds: Holds): { sql: string; args: string[] } {
-  const tiedKeys = freeWaitingTieNearKeys(db, holds);
-  if (!tiedKeys.length) return { sql: WAITING_FOR_LIST, args: [] };
+  const tiedKeys = freeWaitingTieNearKeys(db, holds), quiet = [...facetsOfHeld(db)];
+  const list = quiet.length ? `${WAITING_FOR_LIST}\n  AND id NOT IN (${quiet.join(", ")})` : WAITING_FOR_LIST;
+  if (!tiedKeys.length) return { sql: list, args: [] };
   return {
-    sql: `${WAITING_FOR_LIST}
+    sql: `${list}
   AND NOT (
     json_extract(what, '$.do') = 'fact'
     AND json_extract(what, '$.kind') IN (${TIE_NEAR_KINDS})
@@ -572,7 +1343,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     const from = after === undefined ? 0 : Number(after.slice(1));
     const where = waitingListWhere(db, holds);
     const rows = db.prepare(`SELECT * FROM suggestions WHERE ${where.sql} AND id > ? ORDER BY id LIMIT ?`).all(...where.args, from, limit + 1) as unknown as SuggestionRow[];
-    const facts = factIdentities(db), page = rows.map((row) => waitsAs(row, holds));
+    const states = statesFor(db, holds), facts = factIdentities(db, edgesShown(db, "owner", undefined, states), states), page = rows.map((row) => waitsAs(row, holds));
     const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {
       for (const row of couldOppose(db, page)) {
@@ -583,11 +1354,15 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     for (const [at, row] of rows.entries()) {
       const { held, change, from } = page[at]!;
       const key = changeKey(change, db, facts);
-      const known=change.kind==='certification'?matchingFact(change,facts):undefined;
-      const matches=factChoices(change,facts);
-      const existing = matches.length || key === null ? undefined : db.prepare("SELECT name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as WaitingRow['existing'];
-      if(existing && !known) existing.employer=employerOf(Number((db.prepare('SELECT id FROM career_nodes WHERE kind=? AND key=?').get(change.kind,key) as {id:number}).id),facts);
-      if(existing && known) { const dates=certificateIdentity(known);existing.from=dates.from??null;existing.to=dates.to??null; }
+      const knownRaw = change.kind === "certification" ? matchingFact(change, facts) : undefined;
+      const known = knownRaw && !factHidden(states, knownRaw.id) ? knownRaw : undefined;
+      const matches = factChoices(change, facts).filter((n) => !factHidden(states, n.id));
+      const existingRow = matches.length || key === null ? undefined : db.prepare("SELECT id, name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as ({ id: number } & NonNullable<WaitingRow["existing"]>) | undefined;
+      const existing: WaitingRow["existing"] = existingRow && !factHidden(states, Number(existingRow.id))
+        ? { name: existingRow.name, summary: existingRow.summary, confirmed: existingRow.confirmed, from: existingRow.from, to: existingRow.to }
+        : undefined;
+      if (existing && !known && existingRow) existing.employer = employerOf(Number(existingRow.id), facts);
+      if (existing && known) { const dates = certificateIdentity(known); existing.from = dates.from ?? null; existing.to = dates.to ?? null; }
       items.push({
         ...(!held && matches.length ? {matches:matches.map(n=>({link:`sosia:fact/${n.id}`,name:n.name,employer:employerOf(n.id,facts),from:n.valid_from,to:n.valid_to,summary:n.summary,confirmed:n.confirmation_state==='owner_confirmed'}))} : {}),
         ...(held || !existing ? {} : { existing: {...existing,confirmed:!!existing.confirmed} }),
@@ -663,8 +1438,8 @@ function waitsAs(row: SuggestionRow, holds: Holds): Waits {
 /** What each waiting suggestion says that may speak, oldest first, for who needs only that and not a row of the window. */
 export function waitingSaid(db: DatabaseSync): Waits[] {
   if (!hasTable(db, "suggestions")) return [];
-  const holds = sourceHolds(db);
-  return (db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} ORDER BY id`).all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
+  const holds = sourceHolds(db), quiet = facetsOfHeld(db);
+  return (db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} ORDER BY id`).all() as unknown as SuggestionRow[]).filter((row) => !quiet.has(Number(row.id))).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
 }
 
 /** The words of a fact, without its employer and start. A certificate's giver and number stay part of it; a tie names both ends. */
@@ -699,7 +1474,7 @@ function couldOppose(db: DatabaseSync, page: readonly Waits[]): SuggestionRow[] 
 const scopeless = (change: Change): boolean => change.do === "evidence" && change.kind !== "certification";
 function nodesOf(db: DatabaseSync, change: Change, key: string, facts: ReturnType<typeof factIdentities>): number[] {
   const node = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ?").get(change.kind, key) as { id: number } | undefined;
-  return [...new Set([...(node ? [node.id] : []), ...(change.kind === "certification" ? [] : factMatches(change, facts).maybe.map((row) => row.id))])];
+  return [...new Set([...(node && !facts.hidden(node.id) ? [node.id] : []), ...(change.kind === "certification" ? [] : factMatches(change, facts).maybe.map((row) => row.id))])];
 }
 
 /** What says the opposite of one suggestion, on file and waiting. Set-aside evidence no longer counts, so it is left out. */

@@ -374,6 +374,7 @@ export const OPENED_FIXTURES: Record<string, Opened> = {
     groups: [],
     numbered: makeSources(1),
     held: 0,
+    head: { sources: 1, heldSources: 0, presence: { sources: "there", employer: "none", project: "none", client: "none", technology: "none", used: "none", under: "none", start: "none", end: "none" } },
   },
   "sosia:fact/4": {
     fact: {
@@ -389,6 +390,7 @@ export const OPENED_FIXTURES: Record<string, Opened> = {
     groups: [],
     numbered: [],
     held: 0,
+    head: { sources: 0, heldSources: 0, presence: { sources: "none", employer: "none", project: "none", client: "none", technology: "none", used: "none", under: "none", start: "none", end: "none" } },
   },
   "sosia:fact/5": {
     fact: {

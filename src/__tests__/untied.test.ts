@@ -363,6 +363,30 @@ describe("trays (src/untied.ts)", () => {
     expect(text).not.toContain("private-notes.txt");
   });
 
+  it("keeps a fact whose recording is only gone: it waits in the years or in a tray, and nothing calls it held", () => {
+    const home = freshTwin();
+    const gone = { sourceKind: "document" as const, source: "sosia:recording/9001#turn=0", passage: "Brazing at Otter Forge." };
+    const ids = write(home, (db) => {
+      const at = { db, now: NOW };
+      const make = (kind: CareerNodeKind, name: string, from: string | null) => {
+        const node = upsertCareerNode({ kind, name, validFrom: from, validTo: null, confirmationState: "inferred" }, at);
+        addCareerEvidence({ nodeId: node.id }, gone, at);
+        return node.id;
+      };
+      const smith = make("role", "Smith", "2014-02"), skill = make("skill", "Brazing", null), undated = make("role", "Night smith", null);
+      const tie = linkCareerNodes({ fromId: smith, toId: skill, relation: "uses_skill", confirmationState: "owner_confirmed" }, at);
+      addCareerEvidence({ edgeId: tie.id }, { sourceKind: "answer", source: "interview:2026-05-20", passage: "Yes." }, at);
+      return { smith, skill, undated };
+    });
+    readDb(home, (db) => {
+      const all = allSpans(db);
+      expect(all.held).toBe(0);
+      expect(all.spans.map((s) => [s.skill, s.work])).toEqual([[ids.skill, ids.smith]]);
+      expect(trays(db, all).undated.map((r) => r.link)).toContain(`sosia:fact/${ids.undated}`);
+      expect(accountedPieces(db).missing).toEqual([]);
+    });
+  });
+
   it("never leaks held or denied theme names mentioned in an unheld undated passage into Moments without a date", () => {
     const home = freshTwin("undated-moment-leak");
     const secretPaper = addDocument(home, { name: "held-paper.txt", text: "Used Alchemy privately." }, AT);

@@ -1,0 +1,28 @@
+step_id: implement
+status: completed
+timestamp: "2027-01-01T18:13:00Z"
+artifacts:
+  - src/owner.ts
+  - src/app/server.ts
+  - src/__tests__/edge-doors.ts
+  - src/__tests__/owner.test.ts
+  - web/src/api.ts
+  - web/src/screens/Record.tsx
+  - web/src/app.css
+  - web/src/__tests__/fake-server.ts
+  - web/src/__tests__/record.test.tsx
+  - web/src/__tests__/certificates.test.tsx
+  - web/e2e/serve.ts
+  - web/e2e/record.spec.ts
+  - docs/ARCHITECTURE.md
+validation:
+  - "src/__tests__/owner.test.ts (23/23), search-speed.test.ts (1/1), state.test.ts (43/43), held-everywhere.test.ts (74/74), marker-everywhere.test.ts (36/36), app-server.test.ts (48/48) all passed."
+  - "AC 9 performance test (5,000 facts + 30,000 waiting suggestions) completed in ~359 ms total (< 0.5 s CPU budget)."
+  - "web/src/__tests__/record.test.tsx (43/43), page.test.tsx (17/17), certificates.test.tsx (6/6) all passed."
+  - "web/e2e/record.spec.ts (34/34 passed, 1 skipped README picture) covering all 8 states, AC 1-8, 1440/1100/390/320 light and dark, 200% text, keys only, reduced motion, copy of GigRadar, and zero serious/critical axe violations."
+  - "npm run typecheck, npm run typecheck -w web, npm run build:web, scripts/check-public and scripts/check-tokens all passed."
+decisions:
+  - "Used one careerStateSnapshot(db) pass plus sourceKeyOf(db) in listFacts so distinct sources fold close versions and held pieces speak nowhere (counts included) without scanning waiting suggestions."
+  - "Kept all rt-82 styles in one dedicated block at the end of web/src/app.css using tokens.css tokens only, leaving Timeline files and styles untouched for rt-80."
+  - "Kept Certificates tab columns untouched for rt-104; moved skill Level, Proof, Last used and linked certificates onto the opened Page while preserving Sort by level on Technologies."
+  - "Added MutationObserver + ResizeObserver in useRecordLayout so 200% text size dynamically reflows to stacked blocks and exactly one Page renders at a time."

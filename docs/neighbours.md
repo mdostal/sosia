@@ -286,7 +286,8 @@ links of visible skills sharing a visible piece that supports both; a relationsh
 a denial, evidence the owner set aside or a common private source does not qualify. Explicitly private skills stay out of
 all neighbour reads, including find, open, prove and counts.
 
-A removed, refused, joined or newly private skill returns only
+A removed, refused, joined or newly private skill, or one now known only from
+a source that is held, returns only
 `{ "link": "sosia:fact/1", "state": "withdrawn" }`. No name or reason leaves.
 A join may additionally carry `joinedInto`, only when its survivor is visible and
 the owner had not made the joined skill private.
@@ -458,6 +459,8 @@ both records in Waiting and cannot enter a bulk yes or silently merge. The owner
 can choose “Yes, for” one displayed record, say that it is a new one, or change it
 first, employer included; the server checks that a chosen record still matches
 before attaching the source. Withdrawn facts are never offered as a choice.
+A certificate asks the same on its giver's card: one of those on file, another
+one, or leave it waiting.
 
 Internal keys never become display names. Explicit edits rename the same node
 and update its key; links retain the node ID. Conflicting edits are refused with

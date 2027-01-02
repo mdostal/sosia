@@ -446,6 +446,8 @@ describe("which edges a reader sees", () => {
 
 describe("what GigRadar brought", () => {
   const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+  /** Without what `GET /api/facts` began to tell after `BEFORE` was recorded: `employerRefs` (rt-80). */
+  const asBefore = (told: string): string => JSON.stringify(JSON.parse(told, (key, value: unknown) => (key === "employerRefs" ? undefined : value)));
   /** A made-up export with edges of every kind; `held` makes their one source a call that looks private. */
   const exported = (held = false): string => {
     const file = path.join(root, "gigradar.db"), db = new DatabaseSync(file);
@@ -466,16 +468,17 @@ describe("what GigRadar brought", () => {
     fs.writeFileSync(path.join(gigradar, "capabilities.cjs"), "console.log(JSON.stringify({keepsCollecting:true,version:1}))");
     await switchNow({ home, source, gigradar, solid: true, now: new Date(NOW) } as Parameters<typeof switchNow>[0]);
   };
-  // What the code from before rt-51 (9f913b3) answered at every door, on the same two twins.
-  const BEFORE = { mirror: "8609ea7ca8cef4578b1c7b1bae06eecdacbcb5e9f14c6223b7758c55581ca260", switched: "c095c82f4966b981be3a03bd6b0b7a6e9bf87838837d7e4db748a745ebedd193" };
+  // What the code from before rt-51 (9f913b3) answered at every door, on the same two twins. Without a fact's `key`, which
+  // no door gives any more (it can name a held fact): the code from before that gives these two as well, once `key` is left out.
+  const BEFORE = { mirror: "21d76d36f642216e525cf246c45a37968045841e62bf32280a83cf1a60682bca", switched: "80387cf189461d20d8fba177300de9705aed589962c1c8172254afc0320e4c75" };
 
   it("is told at every door as before, in a mirror and after the switch", async () => {
     const source = exported();
     expect(read((db) => EDGE_DOORS.filter(({ tells }) => !tells(db)).map(({ name }) => name))).toEqual([]);
-    const mirror = sha(read(everyDoor));
+    const mirror = sha(asBefore(read(everyDoor)));
     await switched(source);
     expect(read((db) => EDGE_DOORS.filter(({ tells }) => !tells(db)).map(({ name }) => name))).toEqual([]);
-    expect({ mirror, switched: sha(read(everyDoor)) }).toEqual(BEFORE);
+    expect({ mirror, switched: sha(asBefore(read(everyDoor))) }).toEqual(BEFORE);
   });
 
   it("is told at no door while its source is held, also after the switch", async () => {

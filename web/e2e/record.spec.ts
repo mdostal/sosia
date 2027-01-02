@@ -57,7 +57,8 @@ async function shows(page: Page, sign: Sign): Promise<boolean> {
   try {
     await expect(panel.getByRole("status")).toHaveCount(0);
     await expect(panel.getByRole("alert")).toHaveCount(0);
-    if (sign.held) await expect(panel).toContainText(sign.held);
+    // Nobody held what is not here: the window says that in words of its own.
+    if (sign.held) await expect(panel).toContainText(sign.held.endsWith("cannot be found") ? "is not in the twin" : sign.held);
     else if (sign.kind === "turn") await expect(panel.locator(".turn.here")).toContainText(start(sign.text));
     else await expect(panel).toContainText(start(sign.text));
     return true;
@@ -106,15 +107,16 @@ test("the panel takes focus when opened by keyboard and gives it back on close",
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  const row = page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first();
+  const row = page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first();
+  const rowName = (await row.innerText()).split("\n")[0]!.trim();
   await row.focus();
   await page.keyboard.press("Enter");
-  const panel = source(page);
-  await expect(panel).toBeVisible();
-  expect(await panel.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  const opened = page.locator("article.opened.pg");
+  await expect(opened).toBeVisible();
+  expect(await opened.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press("Escape");
-  await expect(panel).toBeHidden();
-  await expect(row).toBeFocused();
+  await expect(opened).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Jobs" }).getByRole("button", { name: new RegExp(rowName) })).toBeFocused();
 });
 
 test("search finds by words, and nothing found never says no", async ({ page, serve }) => {
@@ -179,6 +181,7 @@ test("a fact that waits is said yes to, and another no, and the record shows bot
   await expect(page.getByRole("listitem", { name: "TIG welding", exact: true })).toHaveCount(0);
   await expect(page.getByRole("listitem", { name: "Kubernetes", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: /Record/ }).click();
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Technologies", exact: true }).click();
   await expect(page.getByRole("row", { name: /TIG welding/ })).toContainText("Yes");
 });
 
@@ -191,7 +194,7 @@ for (const path of ["#/record", "#/waiting", "#/recording/1?turn=1"]) {
       await page.goto(page.url().replace(/#.*$/, "") + path);
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
       await expect(page.getByRole("main")).toHaveCount(1);
-      if (path === "#/record") await page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first().click();
+      if (path === "#/record") await page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first().click();
       if (path === "#/waiting") await expect(page.getByRole("list", { name: "Waiting for your yes" })).toBeVisible();
       if (path.startsWith("#/recording/")) await expect(page.getByRole("list", { name: "What was said" })).toBeVisible();
       await still(page);
@@ -238,32 +241,35 @@ test("390 wide: Only stays on the line of its select (PANT-4405)", async ({ page
 test("a sort and the not-yet filter outlive a reload (PANT-4405)", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await ready(page);
-  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  const skills = page.getByRole("table", { name: "Skills" });
-  await skills.getByRole("button", { name: "Proof" }).click();
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=technologies");
+  const techs = page.getByRole("table", { name: "Technologies" });
+  await techs.getByRole("button", { name: "Sources" }).click();
   await page.getByRole("button", { name: "Only not yet" }).click();
-  await expect(page).toHaveURL(/#\/record\?sort=-proof&only=not-yet$/);
+  await expect(page).toHaveURL(/#\/record\?view=technologies&sort=-sources&only=not-yet$/);
   await page.reload();
-  await expect(skills.getByRole("columnheader", { name: /Proof/ })).toHaveAttribute("aria-sort", "descending");
+  await expect(techs.getByRole("columnheader", { name: /Sources/ })).toHaveAttribute("aria-sort", "descending");
   await expect(page.getByRole("button", { name: "Only not yet" })).toHaveAttribute("aria-pressed", "true");
-  for (const yes of await skills.locator("tbody tr td:last-child").allTextContents()) expect(yes).toBe("Not yet");
+  for (const yes of await techs.locator("tbody tr td:last-child").allTextContents()) expect(yes).toContain("Not yet");
 });
 
-test("1280 wide: an open source leaves the skill table's columns in view (PANT-4043)", async ({ page, serve }) => {
+test("1280 wide: opening a job shows the 280 px list beside the opened page with no horizontal scroll (PANT-4043 & rt-82)", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  const skills = page.getByRole("table", { name: "Skills" });
-  await skills.locator("tbody").getByRole("button").first().click();
-  await expect(source(page)).toBeVisible();
+  const jobs = page.getByRole("table", { name: "Jobs" });
+  await jobs.locator("tbody").getByRole("button").first().click();
+  const listCol = page.locator(".rec-list-col");
+  const opened = page.locator("article.opened.pg");
+  await expect(listCol).toBeVisible();
+  await expect(opened).toBeVisible();
   await still(page);
-  const panel = (await source(page).boundingBox())!;
-  for (const name of ["Level", "Proof", "Last used", "Your yes"]) {
-    const head = (await skills.getByRole("columnheader", { name }).boundingBox())!;
-    expect(head.x + head.width, name).toBeLessThanOrEqual(panel.x);
-  }
-  expect(await page.evaluate(() => document.querySelector(".table-wrap")!.scrollWidth <= document.querySelector(".table-wrap")!.clientWidth)).toBe(true);
+  const listBox = (await listCol.boundingBox())!;
+  const pageBox = (await opened.boundingBox())!;
+  expect(listBox.width).toBeGreaterThanOrEqual(276);
+  expect(listBox.width).toBeLessThanOrEqual(284);
+  expect(listBox.x + listBox.width).toBeLessThanOrEqual(pageBox.x + 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 // The README's picture, from the made-up demo twin: SOSIA_PICTURES=1 npx playwright test -g "README picture".
@@ -274,8 +280,8 @@ test("README picture of the record", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  await page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first().click();
-  await expect(source(page).getByRole("status")).toHaveCount(0);
+  await page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first().click();
+  await expect(page.locator("article.opened.pg")).toBeVisible();
   await page.screenshot({ path: new URL("../../docs/pictures/record.png", import.meta.url).pathname });
 });
 
@@ -308,3 +314,394 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.getByText(/every tube miter/)).toHaveCount(0);
   });
 }
+
+// ---------- rt-82: Record by job, project and technology (Brief G) ----------
+
+test("rt-82 AC 1, 2, 3, 6, 7, 8: Jobs, Projects, Technologies, filters, opened Page, and held silence", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+
+  // Default tab is Jobs, no piece open yet.
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Jobs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("article.opened.pg")).toHaveCount(0);
+  const jobs = page.getByRole("table", { name: "Jobs" });
+  await expect(jobs).toBeVisible();
+
+  // Held paper / held employer / held project never appear anywhere.
+  const jobsText = await page.locator("main").innerText();
+  expect(jobsText).not.toContain("Held client firm");
+  expect(jobsText).not.toContain("Secret project");
+  expect(jobsText).not.toContain("SECRET_HELD_RECORD_99");
+
+  // AC 1 & Points 1, 3: Larkspur Maps (Senior software developer) shows formatted dates, 3 projects, first 3 technologies + "+6" (with accessible 9 technologies), 2 distinct sources, Yes.
+  const larkRow = jobs.locator("tbody tr", { hasText: "Senior software developer" });
+  await expect(larkRow).toContainText("Larkspur Maps");
+  await expect(larkRow).toContainText("Jan 2019 to Jun 2023");
+  const larkCells = await larkRow.locator("td").allTextContents();
+  expect(larkCells[0]).toBe("Jan 2019 to Jun 2023");
+  expect(larkCells[1]).toBe("3 projects");
+  expect(larkCells[2]).toContain("SQLite, Orderbase, TypeScript +6");
+  expect(larkCells[2]).toContain("9 technologies");
+  expect(larkCells[3]).toBe("2");
+  expect(larkCells[4]).toBe("Yes");
+
+  // AC 2: Thistledown Tools cited by 2 close resume versions counts as 1 source (not 2).
+  const thistleRow = jobs.locator("tbody tr", { hasText: "Thistledown Tools" });
+  await expect(thistleRow.locator("td").nth(3)).toHaveText("1");
+
+  // AC 3: One source so far filter keeps Thistledown Tools and hides 2-source Larkspur Maps.
+  await page.getByRole("button", { name: "One source so far" }).click();
+  await expect(thistleRow).toBeVisible();
+  await expect(larkRow).toHaveCount(0);
+
+  // Empty filter state: combining Only taken in automatically + One source so far matches 0 jobs.
+  await page.getByRole("button", { name: "Only taken in automatically" }).click();
+  const emptyFilter = page.getByRole("region", { name: "Nothing matches this filter" });
+  await expect(emptyFilter).toContainText("Only taken in automatically");
+  await expect(emptyFilter).toContainText("One source so far");
+  await emptyFilter.getByRole("button", { name: /Clear filter/i }).click();
+  await expect(larkRow).toBeVisible();
+
+  // AC 6: Open Larkspur Maps -> 280 px list beside opened Page; follow link to Print orders -> Back -> Close restores focus.
+  await larkRow.getByRole("button").click();
+  const listCol = page.locator(".rec-list-col");
+  const opened = page.locator("article.opened.pg");
+  await expect(listCol).toBeVisible();
+  await expect(opened).toBeVisible();
+  const listBox = (await listCol.boundingBox())!;
+  expect(listBox.width).toBeGreaterThanOrEqual(276);
+  expect(listBox.width).toBeLessThanOrEqual(284);
+  await expect(listCol.locator("button[aria-current='true']")).toContainText("Senior software developer");
+  await expect(listCol.locator("button[aria-current='true']")).toContainText("Jan 2019 to Jun 2023");
+  await expect(opened).not.toContainText("Secret project");
+
+  // Point 5: Print orders' "?" mark explains that its tie to this job waits for your yes (hover, focus, and screen reader).
+  const printLine = opened.locator("li.pg-line", { hasText: "Print orders" }).first();
+  const tieMark = printLine.getByRole("img", { name: "that it belongs to this job waits for your yes" });
+  await expect(tieMark).toBeVisible();
+  await tieMark.hover();
+  await expect(tieMark.locator(".mk-tip-box")).toBeVisible();
+  await expect(tieMark.locator(".mk-tip-box")).toHaveText("that it belongs to this job waits for your yes");
+  await tieMark.focus();
+  await expect(tieMark).toBeFocused();
+  await expect(tieMark.locator(".mk-tip-box")).toBeVisible();
+
+  // Point 2: Every visible text element on the Record screen (including the 280 px list beside the opened page) uses a token font.
+  const badFonts = await page.evaluate(() => {
+    const allowed = /^"?Alegreya(?:\s+Sans)?"?(?:,|$)/i;
+    const faults: string[] = [];
+    const root = document.querySelector("main") ?? document.body;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const el = node.parentElement;
+      if (!el) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (!allowed.test(cs.fontFamily.trim())) {
+        faults.push(`${el.tagName.toLowerCase()}.${el.className}: ${cs.fontFamily} ("${node.textContent.trim().slice(0, 30)}")`);
+      }
+    }
+    return faults;
+  });
+  expect(badFonts).toEqual([]);
+
+  await opened.getByRole("button", { name: /^Close/ }).click();
+  await expect(opened).toHaveCount(0);
+  await expect(jobs.locator("tbody tr", { hasText: "Senior software developer" }).getByRole("button")).toBeFocused();
+
+  // Projects tab: Print orders shows Larkspur Maps + Tansy & Rook, Feb 2020 to Aug 2022, first 3 technologies, 2 sources, Yes.
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Projects", exact: true }).click();
+  const projects = page.getByRole("table", { name: "Projects" });
+  const printRow = projects.locator("tbody tr", { hasText: "Print orders" });
+  await expect(printRow).toContainText("Larkspur Maps");
+  await expect(printRow).toContainText("Tansy & Rook");
+  await expect(printRow).toContainText("Feb 2020 to Aug 2022");
+  await expect(printRow).toContainText("SQLite, Orderbase, TypeScript");
+  await expect(printRow).toContainText("3 technologies");
+  await expect(projects).not.toContainText("Secret project");
+  await printRow.getByRole("button").click();
+  await expect(page.locator("article.opened.pg")).toContainText("Print orders");
+  await page.locator("article.opened.pg").getByRole("button", { name: /^Close/ }).click();
+
+  // AC 3 & AC 8: Technologies tab shows Orderbase taken in automatically (Not yet + Taken in), SQLite with "and 1 more" and no "since".
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Technologies", exact: true }).click();
+  const techs = page.getByRole("table", { name: "Technologies" });
+  const orderbaseRow = techs.locator("tbody tr", { hasText: "Orderbase" });
+  await expect(orderbaseRow).toContainText("Not yet");
+  await expect(orderbaseRow).toContainText("Taken in");
+  const sqliteRow = techs.locator("tbody tr", { hasText: "SQLite" });
+  await expect(sqliteRow).toContainText("and 1 more");
+  expect(await sqliteRow.innerText()).not.toMatch(/\bsince\b/i);
+
+  // Sort by level stays available on Technologies; Level / Proof / Last used appear on opened Page.
+  await page.getByRole("button", { name: /Sort by level/i }).click();
+  await expect(techs.locator("tbody tr").first()).toContainText("SQLite");
+  await sqliteRow.getByRole("button").click();
+  await expect(page.locator("article.opened.pg")).toContainText("Level: Expert");
+  await page.locator("article.opened.pg").getByRole("button", { name: /^Close/ }).click();
+
+  // Filter Only taken in automatically on Technologies shows Orderbase and hides SQLite.
+  await page.getByRole("button", { name: "Only taken in automatically" }).click();
+  await expect(techs.locator("tbody tr", { hasText: "Orderbase" })).toBeVisible();
+  await expect(techs.locator("tbody tr", { hasText: "SQLite" })).toHaveCount(0);
+});
+
+test("rt-82 AC 4: old addresses view=roles, view=employers and view=skills redirect in place", async ({ page, serve }) => {
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  const base = page.url().replace(/#.*$/, "");
+
+  await page.goto(`${base}#/record?view=roles&only=one-source`);
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Jobs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("table", { name: "Jobs" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/record\?view=jobs&only=one-source$/);
+
+  await page.goto(`${base}#/record?view=employers`);
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Jobs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/#\/record\?view=jobs$/);
+
+  await page.goto(`${base}#/record?view=skills`);
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Technologies", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("table", { name: "Technologies" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/record\?view=technologies$/);
+});
+
+test("rt-82 AC 5: 60 jobs show 50 first, Show more loads 60 and moves focus to row 51", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("record-60"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const jobs = page.getByRole("table", { name: "Jobs" });
+  await expect(jobs.locator("tbody tr")).toHaveCount(50);
+  const showMore = page.getByRole("button", { name: "Show more" });
+  await expect(showMore).toBeVisible();
+  await showMore.click();
+  await expect(jobs.locator("tbody tr")).toHaveCount(60);
+  await expect(jobs.locator("tbody tr").nth(50).getByRole("button")).toBeFocused();
+});
+
+test("rt-82 states: empty twin, nothing-found search, and load error with Try again", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("empty"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  await expect(page.getByRole("region", { name: "No jobs" })).toContainText("No jobs to show here. That does not mean there were none.");
+  await expect(page.getByRole("link", { name: "Add a paper" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Tell your twin about it" })).toBeVisible();
+
+  // Nothing found search never says no.
+  const box = page.getByRole("searchbox", { name: "Search the twin" });
+  await box.fill("quantum telepathy");
+  await box.press("Enter");
+  await expect(page.getByRole("region", { name: "Nothing found" })).toContainText("Nothing on file about quantum telepathy. That does not mean no.");
+  await page.getByRole("button", { name: "Back to everything" }).click();
+
+  // Error state on /api/facts -> 500, Try again recovers.
+  let fail = true;
+  await page.route("**/api/facts*", async (route) => {
+    if (fail) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "boom" } }) });
+    return route.continue();
+  });
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Projects", exact: true }).click();
+  const alert = page.locator(".rec-err[role='alert']");
+  await expect(alert).toContainText("Could not be read");
+  await expect(alert).toContainText("Nothing was changed.");
+  fail = false;
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("region", { name: "No projects" })).toBeVisible();
+});
+
+test("rt-82 copy of GigRadar: single top banner with Make it my own, not repeated inside opened Page", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("mirror"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const banner = page.getByRole("note", { name: "Copy of GigRadar" });
+  await expect(banner).toHaveCount(1);
+  await expect(banner.getByRole("link", { name: "Make it my own" })).toHaveAttribute("href", "#/settings");
+  await page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first().click();
+  const opened = page.locator("article.opened.pg");
+  await expect(opened).toBeVisible();
+  await expect(opened.locator(".pg-mirror")).toHaveCount(0);
+  await expect(page.getByRole("note", { name: "Copy of GigRadar" })).toHaveCount(1);
+});
+
+test("rt-82 keyboard-only walkthrough and reduced motion", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+
+  // Reduced motion sets --mo-touch to 0 (0s/0ms) and --mo-press to 1.
+  const motion = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return { touch: style.getPropertyValue("--mo-touch").trim(), press: style.getPropertyValue("--mo-press").trim() };
+  });
+  expect(motion.touch).toMatch(/^0m?s$/);
+  expect(motion.press).toBe("1");
+
+  // Keys: Tab to the next view, Enter picks it, and back again; then a filter, Enter to open, Escape back to the row.
+  const show = page.getByRole("group", { name: "Show" });
+  const jobsTab = show.getByRole("button", { name: "Jobs", exact: true });
+  const projectsTab = show.getByRole("button", { name: "Projects", exact: true });
+  await jobsTab.focus();
+  await page.keyboard.press("Tab");
+  await expect(projectsTab).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("table", { name: "Projects" })).toBeVisible();
+  await expect(projectsTab).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("table", { name: "Jobs" })).toBeVisible();
+
+  const filterBtn = page.getByRole("button", { name: "One source so far" });
+  await filterBtn.focus();
+  await page.keyboard.press("Space");
+  await expect(filterBtn).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(filterBtn).toHaveAttribute("aria-pressed", "false");
+
+  const firstRowBtn = page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first();
+  await firstRowBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("article.opened.pg")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("article.opened.pg")).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first()).toBeFocused();
+});
+
+for (const vp of [
+  { width: 1440, height: 900, mode: "split" },
+  { width: 1100, height: 850, mode: "inline" },
+  { width: 390, height: 844, mode: "blocks" },
+  { width: 320, height: 760, mode: "blocks" },
+] as const) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`rt-82 ${vp.width}px ${scheme}: layout (${vp.mode}), zero overflow, targets and axe`, async ({ page, serve }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openWindow(page, await serve("record-career"));
+      await ready(page);
+      await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+
+      if (vp.mode === "blocks") {
+        await expect(page.locator(".rec-block").first()).toBeVisible();
+        await page.locator(".rec-block-btn").first().click();
+        await expect(page.locator(".rec-block-open article.opened.pg")).toBeVisible();
+      } else if (vp.mode === "inline") {
+        // At 1100px Technologies column folds into first cell and opening opens an inline row.
+        await expect(page.locator("th.col-fold-1")).toBeHidden();
+        await page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first().click();
+        await expect(page.locator("tr.rec-inline-row article.opened.pg")).toBeVisible();
+      } else {
+        await page.getByRole("table", { name: "Jobs" }).locator("tbody").getByRole("button").first().click();
+        await expect(page.locator(".rec-split article.opened.pg")).toBeVisible();
+      }
+
+      await still(page);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      expect(overflow).toBe(false);
+
+      if (vp.width <= 390) {
+        // Point 4: on a phone, the search field and its Search button stand in one row, Only stays on the line of its select, and tabs are not pushed down further.
+        const qBox = (await page.locator("#find-q").boundingBox())!;
+        const searchBtnBox = (await page.locator(".find-row button[type='submit']").boundingBox())!;
+        const onlyLabelBox = (await page.locator("label[for=find-kind]").boundingBox())!;
+        const onlySelectBox = (await page.getByLabel("Only", { exact: true }).boundingBox())!;
+        const tabsBox = (await page.locator(".rec-root .tabs").boundingBox())!;
+        expect(Math.abs(qBox.y + qBox.height / 2 - (searchBtnBox.y + searchBtnBox.height / 2))).toBeLessThan(4);
+        expect(qBox.x + qBox.width).toBeLessThanOrEqual(searchBtnBox.x + 1);
+        expect(Math.abs(onlyLabelBox.y + onlyLabelBox.height / 2 - (onlySelectBox.y + onlySelectBox.height / 2))).toBeLessThan(4);
+        expect(onlySelectBox.y).toBeGreaterThanOrEqual(qBox.y + qBox.height - 1);
+        expect(tabsBox.y).toBeLessThanOrEqual(270);
+
+        const shortButtons = await page.evaluate(() => {
+          const bad: string[] = [];
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>(".rec-root .tab, .rec-filter, .rec-block-btn"))) {
+            if (el.offsetParent === null) continue;
+            const r = el.getBoundingClientRect();
+            if (r.height < 43.5) bad.push(`${el.textContent?.trim()}:${Math.round(r.height)}`);
+          }
+          return bad;
+        });
+        expect(shortButtons).toEqual([]);
+      }
+
+      // Point 2: every visible text element on the screen uses a token font at every viewport & theme.
+      const nonTokenFonts = await page.evaluate(() => {
+        const allowed = /^"?Alegreya(?:\s+Sans)?"?(?:,|$)/i;
+        const faults: string[] = [];
+        const root = document.querySelector("main") ?? document.body;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          if (!node.textContent || !node.textContent.trim()) continue;
+          const el = node.parentElement;
+          if (!el) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden") continue;
+          if (!allowed.test(cs.fontFamily.trim())) {
+            faults.push(`${el.tagName.toLowerCase()}.${el.className}: ${cs.fontFamily}`);
+          }
+        }
+        return faults;
+      });
+      expect(nonTokenFonts).toEqual([]);
+
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+    });
+  }
+}
+
+test("rt-82 200% text size at 1440px reflows to blocks with zero horizontal scroll and zero serious axe issues", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  await expect(page.getByRole("table", { name: "Jobs" })).toBeVisible();
+
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  await expect(page.locator(".rec-block").first()).toBeVisible();
+  await page.locator(".rec-block-btn").first().click();
+  await expect(page.locator(".rec-block-open article.opened.pg")).toBeVisible();
+  await still(page);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(overflow).toBe(false);
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+});
+
+test("rt-82 going back to a page shows the link it was left by, and an opened title has room above it", async ({ page, serve }) => {
+  await openWindow(page, await serve("record-career"));
+  await ready(page);
+  for (const width of [1180, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=projects");
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+    const opened = page.locator("article.opened.pg"), blocks = page.locator(".rec-block-btn");
+    await (width === 390 ? blocks : page.getByRole("table", { name: "Jobs" }).getByRole("button").filter({ hasText: /\w/ })).last().click();
+    const title = opened.getByRole("heading").first();
+    await expect(title).toBeFocused();
+    await expect(title).toBeInViewport();
+    expect((await title.boundingBox())!.y).toBeGreaterThan(4);
+    const link = opened.locator("[data-link]").last(), to = await link.getAttribute("data-link");
+    await link.click();
+    await expect(opened.locator(`[data-link="${to}"]`)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    const back = opened.locator(`[data-link="${to}"]`).first();
+    await expect(back).toBeFocused();
+    await expect(back).toBeInViewport();
+    const box = (await back.boundingBox())!;
+    expect(box.y + box.height).toBeLessThan(844 - 62);
+  }
+});
