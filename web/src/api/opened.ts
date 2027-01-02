@@ -30,6 +30,7 @@ export interface OpenedLine {
   to: string | null;
   sources: number[];
   conflict?: Question;
+  endDisputed?: boolean;
   under?: OpenedGroup[];
   /** Tied to more than one of the role's employers: all of them, by name. */
   ats?: string[];
@@ -69,6 +70,10 @@ export interface Opened {
     state: OpenedPieceState;
     takenIn: boolean;
     conflict?: Question;
+    /** Set by the timeline: a role lies outside this employer's own years. */
+    differs?: boolean;
+    /** Set by the timeline: still going by a source, after an employer it names ended. */
+    endDisputed?: boolean;
   };
   groups: OpenedGroup[];
   numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[] }>;

@@ -24,6 +24,8 @@ const ALLOWED: Record<string, RegExp[]> = {
     /"where you used it is not shown"/,
     /const NO_YEARS = "years not on file";/,
     /"employer not on file"/,
+    // A use with no job in the years of a skill: the chart says that the work has no employer, never that it is freelance.
+    /"work whose employer is not on file"/,
     /"start not on file"/,
     /"end not on file"/,
     /"date not on file"/,

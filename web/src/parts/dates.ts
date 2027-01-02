@@ -32,6 +32,9 @@ export function formatDates(from: string | null, to: string | null, lasts = true
     const f = formatShortDate(from);
     const t = formatShortDate(to);
     if (f === t) return from.length === 4 ? `some time in ${f}` : f;
+    // No range runs backwards: where what is on file would, each side is said by itself.
+    const n = Math.min(from.length, to.length);
+    if (from.slice(0, n) > to.slice(0, n)) return `start ${f}, end ${t}`;
     return `${f} to ${t}`;
   }
   if (from && !lasts) return formatShortDate(from);

@@ -9,7 +9,7 @@ import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { careerNodeKey, datesOfRow, severalEmployers, type CareerNodeKind } from "./graph/index.ts";
 import { joinedInto } from "./joined.ts";
 import { allSpans, type AllSpans, type Span } from "./spans.ts";
-import { careerStateSnapshot, counted } from "./state.ts";
+import { careerStateSnapshot, counted, factHidden } from "./state.ts";
 import { relationOf, TieSchema, type TieEnd } from "./ties.ts";
 
 export interface TrayRow {
@@ -317,7 +317,7 @@ function computeTrays(db: DatabaseSync, precomputed?: AllSpans): { trays: Trays;
   for (const node of allNodes) {
     byId.set(node.id, node);
     const state = node.invalidated_at !== null ? "denied" : snapshot.nodeStates({ nodeId: node.id }).state;
-    if (state === "held") {
+    if (node.invalidated_at === null && factHidden(snapshot.nodeStates, node.id)) {
       heldIds.add(node.id);
     } else {
       unheldNodes.push(node);
