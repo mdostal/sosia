@@ -1,5 +1,5 @@
 // Judging what was taken in automatically, by a hand of cards (rt-86). All names are made up.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,6 +26,8 @@ const line = (id: number, extra: Partial<JudgeLine> = {}): JudgeLine => ({
   when: "2018 to 2021",
   link: `sosia:fact/${id}`,
   made: true,
+  under: 0,
+  keeps: null,
   ends: null,
   sourcesList: [
     { link: `sosia:document/${id}#line=3`, title: "cv-2024.pdf", place: "page 1", passage: `Frame builder ${id}, Bramblewick Cycles.` },
@@ -33,14 +35,18 @@ const line = (id: number, extra: Partial<JudgeLine> = {}): JudgeLine => ({
   ],
   ...extra,
 });
-const handOf = (count: number, extra: Partial<JudgeHand> = {}): JudgeHand => ({ lines: Array.from({ length: count }, (_, i) => line(i + 1)), rated: 0, right: 0, open: count, ...extra });
+const handOf = (count: number, extra: Partial<JudgeHand> = {}): JudgeHand => ({ lines: Array.from({ length: count }, (_, i) => line(i + 1)), rated: 0, right: 0, open: count, careful: false, ...extra });
 
 const ERROR = (message: string, status = 409, code = "decided"): Reply => ({ status, body: { error: { code, message } } });
 
-function open(hand: JudgeHand | Reply, routes: { rate?: (body: any) => Reply; back?: (body: any) => Reply } = {}, props: Partial<Parameters<typeof Judge>[0]> = {}) {
-  const sent: Array<[string, any]> = [];
+/** What is sent, without the other cards it asks about. */
+const bare = (sent: Array<[string, any]>) => sent.map(([what, { rest: _, ...body }]) => [what, body]);
+
+/** `hand`: what is dealt, or what is dealt one after the other. */
+function open(hand: JudgeHand | Reply | Array<JudgeHand | Reply>, routes: { rate?: (body: any) => Reply; back?: (body: any) => Reply } = {}, props: Partial<Parameters<typeof Judge>[0]> = {}) {
+  const sent: Array<[string, any]> = [], hands = Array.isArray(hand) ? [...hand] : [hand];
   const server = fakeServer({
-    "/api/auto/judge": "body" in hand ? hand : { body: hand },
+    "/api/auto/judge": () => { const at = hands.length > 1 ? hands.shift()! : hands[0]!; return "body" in at ? at : { body: at }; },
     "/api/auto/rate": (_url, init) => {
       const body = JSON.parse(String(init.body));
       sent.push(["rate", body]);
@@ -58,6 +64,14 @@ function open(hand: JudgeHand | Reply, routes: { rate?: (body: any) => Reply; ba
 }
 const card = () => document.getElementById("vc-card")!;
 const dealt = async (name = "Frame builder 1 at Bramblewick Cycles") => screen.findByRole("heading", { name });
+/** Gives every card of a hand an answer by its button. */
+async function judgeAll(count: number, say: (at: number) => string): Promise<void> {
+  for (let i = 1; i <= count; i += 1) {
+    await dealt(`Frame builder ${i} at Bramblewick Cycles`);
+    fireEvent.click(screen.getByRole("button", { name: say(i) }));
+    if (i < count) await dealt(`Frame builder ${i + 1} at Bramblewick Cycles`);
+  }
+}
 const key = (name: string) => fireEvent.keyDown(document.activeElement!, { key: name });
 
 describe("the words on a card", () => {
@@ -87,7 +101,7 @@ describe("a hand of cards", () => {
     expect(screen.getByText("1 of 5")).toBeTruthy();
     expect(screen.getByText("2018 to 2021 · taken in at careful in pass 3")).toBeTruthy();
     expect(screen.getByText("Sources (2)")).toBeTruthy();
-    expect(card().textContent).toMatch(/Right counts as your yes from now on\. Wrong takes it out, unless you said yes to it or changed it since\./);
+    expect(card().textContent).toMatch(/Right counts as your yes from now on\. Wrong takes it out\.$/);
     const first = screen.getByRole("button", { name: "cv-2024.pdf, page 1" });
     await userEvent.click(first);
     expect(first.getAttribute("aria-expanded")).toBe("true");
@@ -113,7 +127,7 @@ describe("a hand of cards", () => {
     key("ArrowDown");
     await dealt("Frame builder 4 at Bramblewick Cycles");
     expect(screen.getAllByText(/comes back in the next hand/).length).toBeGreaterThan(0);
-    expect(sent).toEqual([
+    expect(bare(sent)).toEqual([
       ["rate", { id: 1, rating: "right" }],
       ["rate", { id: 2, rating: "not_sure" }],
     ]);
@@ -144,7 +158,7 @@ describe("a hand of cards", () => {
     await userEvent.click(all[3]!);
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(all[3]!.getAttribute("aria-checked")).toBe("false");
-    expect(sent.slice(1)).toEqual([
+    expect(bare(sent).slice(1)).toEqual([
       ["rate", { id: 1, rating: "wrong", reason: "doubled" }],
       ["rate", { id: 1, rating: "wrong" }],
     ]);
@@ -160,6 +174,11 @@ describe("a hand of cards", () => {
     ["you said no to it since", "Kept.", /stays, because you said no to it already\./],
     ["joined with another fact; undo the join first", "Kept.", /because it was joined with another fact\. Undo that join first/],
     ["something was added to it since", "Kept.", /because something was added to it since\./],
+    ["something under it is confirmed by the owner", "Kept.", /stays, because something that rests on it has your yes\./],
+    ["something under it is edited by the owner", "Kept.", /stays, because you changed something that rests on it\./],
+    ["something under it is joined with another fact; undo the join first", "Kept.", /because something that rests on it was joined with another fact\. Undo that join first/],
+    ["you said no to something under it since", "Kept.", /because you said no to something that rests on it\./],
+    ["something else on file rests on it", "Kept.", /because something else on file rests on it\./],
   ])("says why a wrong line stays: %s", async (kept, title, why) => {
     open(handOf(5), { rate: () => ({ body: { rating: "wrong", kept } }) });
     await dealt();
@@ -193,7 +212,7 @@ describe("a hand of cards", () => {
     expect(sent).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: "Undo" }));
     await dealt();
-    expect(sent.at(-1)).toEqual(["back", { id: 1 }]);
+    expect(bare(sent).at(-1)).toEqual(["back", { id: 1 }]);
     expect(screen.getAllByText("Undone. The line is back as before with no rating.").length).toBeGreaterThan(0);
     expect(document.activeElement).toBe(card());
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
@@ -220,6 +239,99 @@ describe("a hand of cards", () => {
   });
 });
 
+describe("what goes with a wrong line", () => {
+  const asked = (body: any) => body.rest as number[];
+  const fresh = (ids: number[], extra: Record<number, object> = {}) => ids.map((id) => ({ id, under: 0, keeps: null, ...extra[id] }));
+  const withUnder = () => { const hand = handOf(6); hand.lines[0] = line(1, { under: 2 }); return hand; };
+
+  it("is said before the answer; its cards leave the hand, come back on Undo, and are in no count", async () => {
+    const { sent } = open(withUnder(), {
+      rate: (body) => (body.rating === "wrong" ? { body: { rating: "wrong", also: [3, 4, 77], under: 2, rest: fresh([2, 5, 6]) } } : { body: { rating: body.rating, rest: fresh(asked(body)) } }),
+      back: (body) => ({ body: { left: 0, rest: fresh(asked(body)) } }),
+    });
+    await dealt();
+    expect(card().textContent).toMatch(/Wrong takes it out, and takes out 2 more that came in with it\./);
+    key("ArrowLeft");
+    await screen.findByRole("heading", { name: "Taken out." });
+    expect(sent[0]![1].rest).toEqual([2, 3, 4, 5, 6]);
+    expect(screen.getByText("“Frame builder 1 at Bramblewick Cycles” is out, and so are 2 more that came in with it. They will not come back in the next pass.")).toBeTruthy();
+    expect(screen.getByText("2 of 4")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await dealt();
+    expect(sent[1]![1].rest).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(screen.getByText("1 of 6")).toBeTruthy();
+
+    key("ArrowLeft");
+    await screen.findByRole("heading", { name: "Taken out." });
+    key("Escape");
+    for (const id of [2, 5, 6]) { await dealt(`Frame builder ${id} at Bramblewick Cycles`); card().focus(); key("ArrowRight"); }
+    const title = await screen.findByRole("heading", { name: "3 of 4 right" });
+    expect(title.closest("section")!.textContent).toMatch(/2 more: went out with what was wrong, and not counted\./);
+  });
+
+  it("leaves out of the counts what was put aside or not sure before, and what stays out after an Undo", async () => {
+    open(handOf(6), {
+      rate: (body) => ({ body: body.rating === "wrong" ? { rating: "wrong", also: [1, 2, 5], under: 3, rest: fresh([4, 6]) } : { rating: body.rating, rest: fresh(asked(body)) } }),
+      back: (body) => ({ body: { left: 1, out: [5], rest: fresh(asked(body).filter((id) => id !== 5)) } }),
+    });
+    await dealt();
+    key("ArrowDown");
+    await dealt("Frame builder 2 at Bramblewick Cycles");
+    key("ArrowUp");
+    await dealt("Frame builder 3 at Bramblewick Cycles");
+    key("ArrowLeft");
+    await screen.findByRole("heading", { name: "Taken out." });
+    expect(screen.getByText("0 right · 1 wrong")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await dealt("Frame builder 3 at Bramblewick Cycles");
+    expect(screen.getByText("0 right · 0 wrong · 1 not sure · 1 for later")).toBeTruthy();
+    expect(screen.getByText("3 of 5")).toBeTruthy();
+  });
+
+  it("says on the card why wrong would not take it out, as it is after the answers before it", async () => {
+    open(withUnder(), { rate: (body) => ({ body: { rating: body.rating, rest: fresh(asked(body), { 2: { under: 1, keeps: "something under it is confirmed by the owner" } }) } }) });
+    await dealt();
+    key("ArrowRight");
+    await dealt("Frame builder 2 at Bramblewick Cycles");
+    expect(card().textContent).toMatch(/Right counts as your yes from now on\. Wrong is noted, but it stays, because something that rests on it has your yes\.$/);
+  });
+
+  it("takes a card that can no longer be judged away with one plain sentence, and no Try again", async () => {
+    for (const [status, code, message] of [[409, "not_in_use", "It is no longer in use. Nothing was changed."], [404, "not_found", "That is not on your twin."]] as const) {
+      open(handOf(5), { rate: (body) => (body.id === 1 ? ERROR(message, status, code) : { body: { rating: body.rating, rest: fresh(asked(body)) } }) });
+      await dealt();
+      key("ArrowRight");
+      await dealt("Frame builder 2 at Bramblewick Cycles");
+      expect(screen.getByText("1 of 4")).toBeTruthy();
+      expect(screen.getAllByText("That line can no longer be judged, so its card is gone. Nothing was changed.").length).toBeGreaterThan(0);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.activeElement).toBe(card());
+      cleanup();
+    }
+  });
+
+  it("says it when other cards left the hand meanwhile", async () => {
+    open(handOf(5), { rate: (body) => ({ body: { rating: body.rating, rest: fresh([2, 4]) } }) });
+    await dealt();
+    key("ArrowRight");
+    await dealt("Frame builder 2 at Bramblewick Cycles");
+    expect(screen.getAllByText("Right. It counts as your yes from now on. 2 other cards can no longer be judged and left the hand.").length).toBeGreaterThan(0);
+    expect(screen.getByText("2 of 3")).toBeTruthy();
+  });
+});
+
+it("lists the places of one source under it, and counts it once", async () => {
+  const hand = handOf(5), paper = hand.lines[0]!.sourcesList[0]!;
+  hand.lines[0]!.sourcesList = [{ ...paper, more: [{ ...paper, link: "sosia:document/1#line=8", place: "page 4", passage: "Again: Frame builder 1." }] }];
+  const { onOpenSource } = open(hand);
+  await dealt();
+  expect(screen.getByText("Sources (1)")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "cv-2024.pdf, 2 places" }));
+  expect(screen.getByText("“Again: Frame builder 1.”")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Open the paper: cv-2024.pdf, page 4" }));
+  expect(onOpenSource).toHaveBeenCalledWith("sosia:document/1#line=8", expect.any(HTMLElement));
+});
+
 describe("the end of a hand", () => {
   it("counts right of right and wrong, leaves later and not sure out, and grades nobody", async () => {
     open(handOf(5), { rate: (body) => ({ body: { rating: body.rating, ...(body.id === 3 ? { kept: "edited by the owner" } : {}) } }) });
@@ -236,7 +348,7 @@ describe("the end of a hand", () => {
     expect(tally).toMatch(/That is how well automatic acceptance did on these 3 lines, not a score of you\./);
     expect(tally).toMatch(/1 right: it now counts as your yes\./);
     expect(tally).toMatch(/1 wrong: taken out, and will not come back in the next pass\./);
-    expect(tally).toMatch(/1 wrong: kept, because of what you did since\./);
+    expect(tally).toMatch(/1 wrong: kept, because you changed it since\./);
     expect(tally).toMatch(/1 not sure: not counted/);
     expect(tally).toMatch(/1 for later: not counted\. Back in the next hand\./);
     expect(tally).toMatch(/The level stays at careful\. Sosia never changes it by itself\./);
@@ -261,17 +373,41 @@ describe("the end of a hand", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "18 of 20 right" }));
   });
 
-  it("names careful after a poor hand from wide, and changes nothing itself", async () => {
-    const { calls } = open(handOf(5), {}, { level: "wide" });
-    await dealt();
-    for (let i = 1; i <= 5; i += 1) {
-      await dealt(`Frame builder ${i} at Bramblewick Cycles`);
-      fireEvent.click(screen.getByRole("button", { name: i > 2 ? "Right" : "Wrong" }));
-      if (i < 5) await dealt(`Frame builder ${i + 1} at Bramblewick Cycles`);
-    }
+  it.each([
+    [true, /At careful, two sources must agree\. You can choose it in Settings/],
+    [false, /Sosia never changes it by itself\./],
+  ])("speaks for careful only when the twin says that enough was judged and too little was right: %s", async (careful, words) => {
+    const { calls } = open([handOf(5), handOf(0, { open: 0, careful })], {}, { level: "wide" });
+    await judgeAll(5, (i) => (i > 2 ? "Right" : "Wrong"));
     await screen.findByRole("heading", { name: "3 of 5 right" });
-    expect(screen.getByText(/At careful, two sources must agree\. You can choose it in Settings/)).toBeTruthy();
+    expect(await screen.findByText(words)).toBeTruthy();
     expect(calls.some((call) => call.url.pathname === "/api/auto/set")).toBe(false);
+  });
+
+  it("looks again whether another hand is open, and deals it only when asked", async () => {
+    const second: JudgeHand = { ...handOf(5), lines: [11, 12, 13, 14, 15].map((id) => line(id)) };
+    open([handOf(5), second]);
+    await judgeAll(5, () => "Right");
+    const another = await screen.findByRole("button", { name: "Another hand" });
+    expect(screen.getByRole("heading", { name: "5 of 5 right" })).toBeTruthy();
+    expect(card()).toBeNull();
+    await userEvent.click(another);
+    await dealt("Frame builder 11 at Bramblewick Cycles");
+    expect(screen.getByText("1 of 5")).toBeTruthy();
+    expect(document.activeElement).toBe(card());
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("offers no other hand when none is open, or when it could not look", async () => {
+    for (const then of [handOf(0, { open: 2 }), ERROR("x", 500, "internal")]) {
+      const { calls } = open([handOf(5), then]);
+      await judgeAll(5, () => "Right");
+      await screen.findByRole("heading", { name: "5 of 5 right" });
+      await waitFor(() => expect(calls.filter((call) => call.url.pathname === "/api/auto/judge")).toHaveLength(2));
+      expect(screen.queryByRole("button", { name: "Another hand" })).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      cleanup();
+    }
   });
 
   it("has no score when everything was put aside", async () => {
@@ -363,7 +499,7 @@ describe("when it does not work", () => {
 
 describe("the way in and out", () => {
   const job = { key: "p1:e10", pass: 1, jobId: 10, name: "Bramblewick Cycles", count: 2, inUse: 2, minSources: 2 };
-  const logLine = (id: number, extra: object) => ({ id, pass: 1, kind: "role", state: "active", link: `sosia:fact/${id}`, name: `Frame builder ${id}`, employer: "Bramblewick Cycles", sources: 2, openDates: [], at: "2026-04-11T09:00:00Z", press: null, oneSourceNow: false, when: null, jobId: 10, jobKey: "p1:e10", sourcesList: [], rating: null, ...extra });
+  const logLine = (id: number, extra: object) => ({ id, pass: 1, kind: "role", state: "active", link: `sosia:fact/${id}`, name: `Frame builder ${id}`, employer: "Bramblewick Cycles", sources: 2, openDates: [], at: "2026-04-11T09:00:00Z", press: null, oneSourceNow: false, when: null, jobId: 10, jobKey: "p1:e10", sourcesList: [], rating: null, yes: false, yesWent: false, kept: null, ...extra });
   const log = (lines: unknown[]) => ({ enabled: true, level: "careful", open: true, offSince: null, disputedCount: 0, totalLines: lines.length, totalInUse: lines.length, totalPasses: 1, notice: null, next: null, lines, passes: [{ id: 1, startedAt: "2026-04-11T09:00:00Z", finishedAt: null, level: "careful", ruleVersion: "x", accepted: lines.length, inUse: lines.length, status: "done", jobs: [job] }] });
 
   it("has an address of its own", () => {
@@ -395,7 +531,7 @@ describe("the way in and out", () => {
 
   it("shows in the log what was said of a line, and takes it back there", async () => {
     const sent: unknown[] = [];
-    const lines = [logLine(1, { rating: "right" }), logLine(2, { rating: "wrong", state: "undone" }), logLine(3, { rating: "not_sure" })];
+    const lines = [logLine(1, { rating: "right", yes: true }), logLine(2, { rating: "wrong", state: "undone" }), logLine(3, { rating: "not_sure" })];
     fakeServer({
       "/api/auto": { body: log(lines) },
       "/api/auto/rate/back": (_url, init) => {
@@ -417,5 +553,26 @@ describe("the way in and out", () => {
     await waitFor(() => expect(again.disabled).toBe(false));
     await userEvent.click(again);
     await waitFor(() => expect(sent).toEqual([{ id: 1 }, { id: 2 }]));
+  });
+
+  const show = (lines: unknown[]) => { fakeServer({ "/api/auto": { body: log(lines) } }); return render(<AutoLog initial={log(lines) as never} mirror={false} onOpenSource={vi.fn()} onJumpForYou={vi.fn()} onSessionEnded={vi.fn()} />); };
+  const row = (id: number) => document.querySelector<HTMLElement>(`[data-line="${id}"]`)!;
+  it("takes the sentence and the mark in the log from the yes on file, not from the rating", () => {
+    show([logLine(1, { rating: "right", yes: true }), logLine(2, { rating: "right", yesWent: true }), logLine(3, { rating: "wrong", kept: "something under it is confirmed by the owner" }), logLine(4, { yes: true })]);
+    expect(row(1).textContent).toMatch(/You judged it right\. It counts as your yes\./);
+    expect(row(2).textContent).toMatch(/You judged it right\. That yes went with the paper you forgot\./);
+    expect(row(3).textContent).toMatch(/You judged it wrong\. It stays, because something that rests on it has your yes\./);
+    expect([1, 2, 3, 4].map((id) => row(id).querySelector(".sure-mark, [data-state]")?.textContent ?? row(id).querySelector(".auto-line-meta")!.textContent)).toEqual([expect.stringMatching(/yes/i), expect.not.stringMatching(/your yes/i), expect.not.stringMatching(/your yes/i), expect.stringMatching(/yes/i)]);
+    // Without a yes of theirs on file nothing holds it, so it can be undone here.
+    expect(screen.queryByRole("button", { name: "Undo Frame builder 1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo Frame builder 2" })).toBeTruthy();
+  });
+  it("lists the places of a source under it in the log", async () => {
+    const source = { link: "sosia:document/1#line=3", title: "cv-2024.pdf", place: "line 3", passage: "Built frames." };
+    show([logLine(1, { sources: 1, sourcesList: [{ ...source, more: [{ ...source, link: "sosia:document/1#line=9", place: "line 9", passage: "Frames again." }] }] })]);
+    await userEvent.click(within(row(1)).getByRole("button", { name: "1 source" }));
+    expect(within(row(1)).getAllByText("cv-2024.pdf")).toHaveLength(1);
+    expect(within(row(1)).getByText("“Frames again.”")).toBeTruthy();
+    expect(within(row(1)).getAllByRole("button", { name: /^Open the paper, cv-2024\.pdf, line/ })).toHaveLength(2);
   });
 });

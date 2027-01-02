@@ -4,9 +4,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
-import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoRated, AutoRatedBack, AutoSetResult, AutoUndo, JudgeHand } from "../../../web/src/api/passes.ts";
+import type { AutoAgain, AutoLog, AutoLook, AutoPass, AutoRated, AutoRatedBack, AutoSetResult, AutoUndo, JudgeHand, JudgeRest } from "../../../web/src/api/passes.ts";
 import * as autoAccept from "../../auto-accept.ts";
-import { answerAutoNotice, AUTO_LEVELS, AUTO_RATINGS, AUTO_REASONS, autoOverview, judgeHand, lookAuto, rateAuto, setAuto, takeAgain, takeBackRating, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
+import { answerAutoNotice, AUTO_LEVELS, AUTO_RATINGS, AUTO_REASONS, autoOverview, judgeAgain, judgeHand, lookAuto, rateAuto, setAuto, takeAgain, takeBackRating, undoAuto, type AutoOverviewOptions } from "../../auto-accept.ts";
 import { getMeta, setMeta } from "../../home.ts";
 import { DecisionError, MirrorError, write } from "../../record.ts";
 import { AppError, badRequest, decisionError, fail, json, openForRequest, readJson, withTwin } from "../http.ts";
@@ -37,11 +37,13 @@ const AgainBody = z.union([
   z.object({ press: PRESS }).strict(),
   WhichBody,
 ]);
+/** The other cards of the hand: the answer says how each stands after it. */
+const REST = z.array(POSITIVE).max(20).optional();
 const RateBody = z
-  .object({ id: POSITIVE, rating: z.enum(AUTO_RATINGS), reason: z.enum(AUTO_REASONS).optional() })
+  .object({ id: POSITIVE, rating: z.enum(AUTO_RATINGS), reason: z.enum(AUTO_REASONS).optional(), rest: REST })
   .strict()
   .refine((v) => v.reason === undefined || v.rating === "wrong");
-const RateBackBody = z.object({ id: POSITIVE }).strict();
+const RateBackBody = z.object({ id: POSITIVE, rest: REST }).strict();
 const NoticeBody = z.object({ pass: POSITIVE }).strict();
 
 const defined = <T extends object>(value: T): T =>
@@ -51,6 +53,12 @@ interface AutoMetaSnapshot {
   enabled: string | null;
   level: string | null;
   offSince: string | null;
+}
+
+/** What is left of the hand. The answer is saved by now, so a fault here only leaves this out. */
+function restOf(home: string, ids: number[] | undefined): { rest?: JudgeRest[] } {
+  if (!ids) return {};
+  try { return { rest: withTwin(home, (db) => judgeAgain(db, ids)).value }; } catch { return {}; }
 }
 
 function assertNotMirror(home: string): AutoMetaSnapshot {
@@ -212,9 +220,9 @@ export async function passesRoute(
       const parsed = RateBody.safeParse(await readJson(req, 4096, "what you say of a line"));
       if (!parsed.success) throw badRequest("Say right, wrong or not sure of one line. Only wrong takes a reason.");
       assertNotMirror(opts.home);
-      const { id, rating, reason } = parsed.data;
+      const { id, rating, reason, rest } = parsed.data;
       const rated: AutoRated = await rateAuto(opts.home, { id, rating, ...(reason ? { reason } : {}) }, openOpt);
-      return json(res, 200, rated);
+      return json(res, 200, { ...rated, ...restOf(opts.home, rest) });
     }
 
     if (pathname === "/api/auto/rate/back") {
@@ -222,7 +230,7 @@ export async function passesRoute(
       if (!parsed.success) throw badRequest("Name one line.");
       assertNotMirror(opts.home);
       const back: AutoRatedBack = await takeBackRating(opts.home, parsed.data.id, openOpt);
-      return json(res, 200, back);
+      return json(res, 200, { ...back, ...restOf(opts.home, parsed.data.rest) });
     }
 
     if (pathname === "/api/auto/notice") {

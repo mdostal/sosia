@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
-import { openWindow, still, test } from "./fixture.ts";
+import { openWindow, still, test, type Served } from "./fixture.ts";
 
 const LINES = 7;
 const card = (page: Page) => page.locator("#vc-card");
@@ -259,4 +259,154 @@ test("a copy of GigRadar: every card can be read, and nothing is written", async
   await card(page).press("ArrowDown");
   await expect(page.locator("#jg-pos")).toContainText(`2 of ${LINES}`);
   await everywhere(page);
+});
+
+/** A second window on the same twin, open at this address. */
+async function second(page: Page, served: Served, hash: string): Promise<Page> {
+  const key = await page.evaluate(() => sessionStorage.getItem("sosia-key") ?? "");
+  const other = await page.context().newPage();
+  await other.addInitScript((k) => sessionStorage.setItem("sosia-key", k), key);
+  await other.goto(`${served.url}${hash}`);
+  return other;
+}
+const LOG = "#/waiting?tab=auto", JUDGE = "#/waiting?tab=auto&judge=1";
+const say = (page: Page, route: string, body: object) =>
+  page.evaluate(async ([to, what]) => {
+    const key = sessionStorage.getItem("sosia-key");
+    const res = await fetch(to as string, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(what) });
+    return [res.status, await res.text()] as const;
+  }, [route, body] as const);
+
+test("what came in with a wrong line goes with it, and comes back with it", async ({ page, serve }) => {
+  await openWindow(page, await serve("auto-judge"));
+  await openJudge(page);
+  // The job says how many; its tie is no card any more while it is out.
+  await bring(page, "Frame builder at Bramblewick Cycles");
+  await expect(page.locator("#jg-note")).toContainText("Wrong takes it out, and takes out 1 more that came in with it.");
+  const before = (await page.locator("#jg-pos span").first().textContent())!, [at, of] = before.split(" of ").map(Number) as [number, number];
+  await everywhere(page);
+  await card(page).press("ArrowLeft");
+  await expect(page.locator(".jg-box")).toContainText("is out, and so is 1 more that came in with it.");
+  expect(await onFile(page, "Frame builder")).toBeNull();
+  await everywhere(page);
+  const tieIsLeft = page.getByText("Brazing was used as Frame builder");
+  await page.keyboard.press("Escape");
+  await expect(tieIsLeft).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(claim(page)).toHaveText("Frame builder at Bramblewick Cycles");
+  await expect(page.locator("#jg-pos span").first()).toHaveText(`${at} of ${of}`);
+  expect(await onFile(page, "Frame builder")).toBe(false);
+});
+
+test("an employer with something under it that the owner changed: the card says that Wrong leaves it", async ({ page, serve }) => {
+  await openWindow(page, await serve("auto-judge"));
+  await openJudge(page);
+  await bring(page, "Hollowbrook Millwork");
+  await expect(page.locator("#jg-note")).toContainText("Wrong is noted, but it stays, because you changed something that rests on it.");
+  await card(page).press("ArrowLeft");
+  await expect(page.locator(".jg-box")).toContainText("stays, because you changed something that rests on it. Your “wrong” is noted.");
+  expect(await onFile(page, "Hollowbrook Millwork")).toBe(false);
+  await page.evaluate((to) => (location.hash = to), LOG);
+  await expect(page.getByText("You judged it wrong. It stays, because you changed something that rests on it.")).toBeVisible();
+  await everywhere(page);
+});
+
+test("on a phone the box after Wrong is in view, wherever the page was", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWindow(page, await serve("auto-judge"));
+  await expect(page.locator("main")).toBeVisible();
+  await page.evaluate((to) => (location.hash = to), JUDGE);
+  await expect(card(page)).toBeVisible();
+  for (const where of ["top", "answers"]) {
+    await page.evaluate((to) => (to === "top" ? scrollTo(0, 0) : document.querySelector(".jg-ans")!.scrollIntoView({ block: "end" })), where);
+    await page.getByRole("button", { name: "Wrong", exact: true }).click();
+    await expect(page.locator("#jg-box-h")).toBeFocused();
+    await still(page);
+    const box = page.locator(".jg-box");
+    await expect(box).toBeInViewport({ ratio: 0.99 });
+    // In view, and nothing lies over it: not the next card, not the menu at the bottom.
+    const covered = await box.evaluate((el) =>
+      [el.querySelector("h3")!, ...el.querySelectorAll("button")].filter((one) => {
+        const { left, top, width, height } = one.getBoundingClientRect();
+        return [0.1, 0.9].some((at) => !one.contains(document.elementFromPoint(left + width / 2, top + height * at)));
+      }).map((one) => one.textContent));
+    expect(covered).toEqual([]);
+    await box.getByRole("button", { name: "Undo" }).click();
+    await expect(box).toHaveCount(0);
+  }
+});
+
+test("two windows: a yes of right is its own beside another yes", async ({ page, serve }) => {
+  const served = await serve("auto-judge-more");
+  await openWindow(page, served);
+  await expect(page.locator("main")).toBeVisible();
+  const other = await second(page, served, LOG);
+  const { id, target } = await other.evaluate(async () => {
+    const key = sessionStorage.getItem("sosia-key");
+    const all = (await (await fetch("/api/career-cards", { headers: { Authorization: `Bearer ${key}` } })).json()) as { cards: Array<{ lines: Array<{ ids: number[]; fact: { id: number } }> }> };
+    const line = all.cards[0]!.lines[0]!;
+    return { id: line.ids[0]!, target: line.fact.id };
+  });
+  const line = (from: Page) => from.evaluate(async () => {
+    const key = sessionStorage.getItem("sosia-key");
+    const all = (await (await fetch("/api/auto?pass=1&limit=50", { headers: { Authorization: `Bearer ${key}` } })).json()) as { lines: Array<{ id: number; name: string; rating: string | null; yes: boolean; yesWent: boolean }> };
+    const { id, rating, yes, yesWent } = all.lines.find((one) => one.name === "Frame builder")!;
+    return { id, rating, yes, yesWent };
+  });
+  const { id: log } = await line(page);
+  expect(await say(other, "/api/suggestions/accept", { id, target })).toEqual([200, expect.any(String)]);
+  expect(await onFile(page, "Frame builder")).toBe(true);
+  // Right in one window, the other yes taken back in the other: this yes carries it.
+  expect(await say(page, "/api/auto/rate", { id: log, rating: "right" })).toEqual([200, expect.any(String)]);
+  expect(await say(other, "/api/suggestions/take-back", { id })).toEqual([200, expect.any(String)]);
+  expect(await onFile(page, "Frame builder")).toBe(true);
+  expect(await line(other)).toEqual({ id: log, rating: "right", yes: true, yesWent: false });
+  // And taken back as well: it is as it was taken in.
+  expect(await say(other, "/api/auto/rate/back", { id: log })).toEqual([200, expect.any(String)]);
+  expect(await onFile(page, "Frame builder")).toBe(false);
+});
+
+test("two windows: a card that went out in the other one leaves with a plain sentence", async ({ page, serve }) => {
+  const served = await serve("auto-judge");
+  await openWindow(page, served);
+  await openJudge(page);
+  const other = await second(page, served, JUDGE);
+  await expect(card(other)).toBeVisible();
+  await bring(page, "Brazing was used as Frame builder");
+  await bring(other, "Frame builder at Bramblewick Cycles");
+  await card(other).press("ArrowLeft");
+  await expect(other.getByRole("heading", { name: "Taken out." })).toBeFocused();
+  // The tie went out with the job. Its card here cannot be judged any more.
+  await card(page).press("ArrowRight");
+  await expect(page.locator(".jg-under")).toContainText("That line can no longer be judged, so its card is gone. Nothing was changed.");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(page.getByText("Brazing was used as Frame builder")).toHaveCount(0);
+  await wellMade(page);
+  // Undone over there, and both answer at once: each answer counts, and both windows say what is on file.
+  await other.locator(".jg-box").getByRole("button", { name: "Undo" }).click();
+  await expect(claim(other)).toHaveText("Frame builder at Bramblewick Cycles");
+  await page.reload();
+  await expect(card(page)).toBeVisible();
+  await bring(page, "Brazing level 2");
+  await Promise.all([card(other).press("ArrowRight"), card(page).press("ArrowRight")]);
+  for (const one of [other, page]) await expect(one.locator(".jg-under")).toContainText("Right. It counts as your yes from now on.");
+  expect(await onFile(page, "Brazing level 2")).toBe(true);
+  expect(await onFile(page, "Frame builder")).toBe(true);
+});
+
+test("after a poor hand from wide: careful is named, and another hand waits for the press", async ({ page, serve }) => {
+  await openWindow(page, await serve("auto-judge-more"));
+  await openJudge(page);
+  for (let i = 1; i <= 20; i += 1) {
+    await expect(page.locator("#jg-pos")).toContainText(`${i} of 20`);
+    await page.getByRole("button", { name: i % 4 ? "Right" : "Not sure", exact: true }).click();
+  }
+  await expect(page.getByRole("heading", { name: "15 of 15 right" })).toBeFocused();
+  await expect(page.locator(".jg-tally")).toContainText("At careful, two sources must agree.");
+  await expect(card(page)).toHaveCount(0);
+  await everywhere(page);
+  await page.getByRole("button", { name: "Another hand" }).click();
+  await expect(card(page)).toBeFocused();
+  await expect(page.locator("#jg-pos")).toContainText("1 of ");
 });

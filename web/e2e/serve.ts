@@ -25,7 +25,7 @@ import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../../src/
 import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { checkPapers, holdPaper } from "../../src/paper-hold.ts";
-import { runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
+import { rateAuto, runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
 import { addDocument, noteProgram, sayOfFact, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "reading"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -708,7 +708,7 @@ if (scenario === "auto-switch") {
 }
 
 // Judging (rt-86): seven lines of five kinds. The owner changed the year of Print orders after the pass.
-if (scenario === "auto-judge" || scenario === "auto-judge-copy") {
+if (scenario === "auto-judge" || scenario === "auto-judge-copy" || scenario === "auto-judge-more") {
   createTwin(twinDbPath(home), "own").close();
   type Said = Parameters<typeof suggest>[1]["change"];
   const lines: Array<[Said, string, string]> = [
@@ -730,6 +730,28 @@ if (scenario === "auto-judge" || scenario === "auto-judge-copy") {
   if (scenario === "auto-judge-copy") setMeta(jdb, "mode", "mirror");
   jdb.close();
   if (scenario === "auto-judge") sayOfFact(home, orders.id, { since: "2021" });
+  if (scenario === "auto-judge-more") {
+    // Two passes at wide: one of 20 lines that are judged, and poorly, and one of 24 that are open.
+    setAuto(home, { level: "wide" }, { open: true });
+    const skills = async (names: readonly string[], tag: string): Promise<void> => {
+      for (const which of ["ledger", "letters"]) {
+        const doc = addDocument(home, { name: `${which}-${tag}.txt`, text: names.map((name) => `${which}: ${name}.`).join("\n") });
+        names.forEach((name, i) => suggest(home, { source: `${doc.link}#line=${i + 1}`, change: { do: "fact", kind: "skill", name }, passage: `${which}: ${name}.`, place: `line ${i + 1}` }));
+      }
+      await runAuto(home, { level: "wide", open: true });
+    };
+    await skills(FORTY.slice(0, 20), "one");
+    const judge = new DatabaseSync(twinDbPath(home));
+    const first = judge.prepare("SELECT id FROM auto_accepts WHERE pass_id = 2 ORDER BY id").all() as Array<{ id: number }>;
+    judge.close();
+    for (const [i, { id }] of first.entries()) await rateAuto(home, { id, rating: i < 15 ? "right" : "wrong" }, { open: true });
+    await skills(FORTY.slice(20, 44), "two");
+    // A third paper on the job that waits for the owner's own yes. Off, so that no pass takes it in when the window opens.
+    setAuto(home, { enabled: false }, { open: true });
+    const third = "Frame builder at Bramblewick Cycles: built every tandem frame.";
+    const { link } = addDocument(home, { name: "tandem-notes.txt", text: third });
+    suggest(home, { source: link, change: { do: "fact", kind: "role", name: "Frame builder", employer: "Bramblewick Cycles", summary: "Built every tandem frame." }, passage: third });
+  }
 }
 
 if (scenario === "auto-notice") {

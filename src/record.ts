@@ -153,8 +153,9 @@ export class MirrorError extends Error {
 
 /** A decision that cannot be made: no such suggestion, decided already, or a later yes on the same fact. */
 export class DecisionError extends Error {
-  readonly code: "not_found" | "decided";
-  constructor(code: "not_found" | "decided", message: string) {
+  /** `not_in_use`: the line is out by now, so asking again cannot help. */
+  readonly code: "not_found" | "decided" | "not_in_use";
+  constructor(code: "not_found" | "decided" | "not_in_use", message: string) {
     super(message);
     this.code = code;
   }
@@ -1428,7 +1429,7 @@ function indexYeses(db: DatabaseSync, ids: readonly number[]): void {
   reindexFacts(db, nodeIds, []);
 }
 
-export const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
+export const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT MAX(COALESCE(MAX(json_extract(undo, '$.seq')), 0), COALESCE(MAX(json_extract(undo, '$.right.seq')), 0)) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
 
 /** Whether a fact would end before it starts, compared at the precision both dates have. */
 function backwards(change: Change): boolean {
@@ -1933,57 +1934,88 @@ export interface RatedYes {
   state: string;
   at: string;
   said: string;
-  /** The row that says the owner said it. */
+  /** The row that says the owner said it. Every "right" has its own. */
   evidence: number;
+  /** It had another yes already, which carries the fact: this one takes over when that one goes. */
+  beside?: true;
 }
 
-/** The owner's yes to what a pass took in, said by a rating, inside a write that is running. Null when it has their yes already. */
-export function sayYesByRatingIn(db: DatabaseSync, target: string, lead: Pick<SuggestionRow, "id" | "what">, now: string): RatedYes | null {
+/** The owner's yes to what a pass took in, said by a rating, inside a write that is running. */
+export function sayYesByRatingIn(db: DatabaseSync, target: string, line: number, lead: Pick<SuggestionRow, "id" | "what">, now: string): RatedYes {
   const [of, raw] = target.split(":") as [string, string], id = Number(raw);
   const was = db.prepare(`SELECT confirmation_state AS state, updated_at AS at, invalidated_at AS gone FROM ${of === "edge" ? "career_edges" : "career_nodes"} WHERE id = ?`).get(id) as { state: string; at: string; gone: string | null } | undefined;
-  if (!was) throw new DecisionError("decided", "It is no longer in use");
+  if (!was) throw new DecisionError("not_in_use", "It is no longer in use");
   if (was.gone) throw new DecisionError("decided", "You said no to it since");
-  if (was.state === "owner_confirmed") return null;
   const seq = nextSeq(db), join = Number(hasJoins(db) ? (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM joins").get() as { id: number }).id : 0);
+  const beside = was.state === "owner_confirmed";
+  // Its own row, also beside a yes the owner gave to the fact on the same day. It names the line, so it is never the same.
+  let evidence: number;
   if (of === "edge") {
-    db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, id);
-    const evidence = addCareerEvidence({ edgeId: id }, { sourceKind: "owner", source: `sosia:suggestion/${lead.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(KeptChangeSchema.parse(JSON.parse(lead.what)), null)}.`, stance: "affirms" }, { db, now });
-    reindexEdgeEvidence(db, id, [evidence.id]);
-  } else sayYesIn(db, id, now);
-  const { evidence } = db.prepare("SELECT max(id) AS evidence FROM career_evidence WHERE target = ? AND source_kind = 'owner'").get(target) as { evidence: number };
-  return { target, seq, join, state: was.state, at: was.at, said: now, evidence: Number(evidence) };
+    if (!beside) db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, id);
+    evidence = addCareerEvidence({ edgeId: id }, { sourceKind: "owner", source: `sosia:suggestion/${lead.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(KeptChangeSchema.parse(JSON.parse(lead.what)), null)}.`, stance: "affirms" }, { db, now }).id;
+    reindexEdgeEvidence(db, id, [evidence]);
+  } else {
+    const { name } = db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(id) as { name: string };
+    if (!beside) sayYes(db, id, { now });
+    evidence = addCareerEvidence({ nodeId: id }, { sourceKind: "owner", source: `sosia:fact/${id}`, passage: `The owner judged it right on ${now.slice(0, 10)}, line ${line} of what was taken in: ${name}.`, stance: "affirms" }, { db, now }).id;
+    reindex(db, id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(target) as Array<{ id: number }>).map((item) => item.id));
+  }
+  return { target, seq, join, state: was.state, at: was.at, said: now, evidence: Number(evidence), ...(beside ? { beside: true as const } : {}) };
+}
+
+/** The ratings that say yes to this fact or tie and still have their row. */
+function ratedYesesOn(db: DatabaseSync, target: string): RatedYes[] {
+  const found = new Map<number, RatedYes>();
+  for (const { right } of db.prepare("SELECT json_extract(undo, '$.right') AS right FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.right.target') = ? ORDER BY id").all(target) as Array<{ right: string }>) {
+    const one = JSON.parse(right) as RatedYes;
+    if (db.prepare("SELECT 1 FROM career_evidence WHERE id = ? AND target = ? AND source_kind = 'owner'").get(one.evidence, target)) found.set(one.evidence, one);
+  }
+  return [...found.values()].sort((a, b) => a.evidence - b.evidence);
+}
+
+/** When the yes that carried a fact or tie was taken back: a rating that says yes to it carries it from now on. */
+export function carryRatedYesIn(db: DatabaseSync, target: string): void {
+  const [of, raw] = target.split(":") as [string, string], id = Number(raw), table = of === "edge" ? "career_edges" : "career_nodes";
+  const now = db.prepare(`SELECT confirmation_state AS state, updated_at AS at FROM ${table} WHERE id = ? AND invalidated_at IS NULL`).get(id) as { state: string; at: string } | undefined;
+  const next = now && now.state !== "owner_confirmed" ? ratedYesesOn(db, target)[0] : undefined;
+  if (!now || !next) return;
+  if (of === "edge") db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(next.said, id);
+  else sayYes(db, id, { now: next.said });
+  const { beside: _, ...rest } = next, carries = JSON.stringify({ ...rest, seq: nextSeq(db), state: now.state, at: now.at });
+  db.prepare("UPDATE suggestions SET undo = json_set(undo, '$.right', json(?)) WHERE json_extract(undo, '$.right.evidence') = ? AND json_extract(undo, '$.right.target') = ?").run(carries, next.evidence, target);
 }
 
 const hasJoins = (db: DatabaseSync): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get());
 
 /**
- * Takes back the yes a rating gave, inside a write that is running: the fact or tie is as it was before it. A yes
- * that is no longer that one is left alone, and one that something later rests on is refused with what to do first.
+ * Takes back the yes a rating gave, inside a write that is running: the fact or tie is as it was before it, and
+ * another yes to it stays. One that something later rests on is refused with what to do first.
  */
 export function takeBackRatedYesIn(db: DatabaseSync, rated: RatedYes): void {
   const [of, raw] = rated.target.split(":") as [string, string], id = Number(raw), edge = of === "edge";
   const table = edge ? "career_edges" : "career_nodes";
   const now = db.prepare(`SELECT confirmation_state AS state, updated_at AS at FROM ${table} WHERE id = ?`).get(id) as { state: string; at: string } | undefined;
-  const own = db.prepare("SELECT 1 FROM career_evidence WHERE id = ? AND target = ? AND source_kind = 'owner'").get(rated.evidence, rated.target);
-  if (!now || now.state !== "owner_confirmed" || !own) return;
+  const own = db.prepare("SELECT 1 FROM career_evidence WHERE id = ? AND source_kind = 'owner'").get(rated.evidence);
+  if (!now || !own) return;
   const joins = readActiveJoins(db).filter((join) => join.id > rated.join);
   const ends = edge ? (db.prepare("SELECT from_id AS fromId, to_id AS toId FROM career_edges WHERE id = ?").get(id) as { fromId: number; toId: number }) : null;
   if (ends ? joinTouchingEdge(joins, id, 0, ends) !== null : joins.some((join) => join.keepId === id || join.dropId === id)) {
     throw new DecisionError("decided", "It was joined with another fact since. Undo that join first");
   }
-  if (db.prepare(`SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '${edge ? "$.edge.id" : "$.nodeId"}') = ? AND json_extract(undo, '$.seq') >= ? LIMIT 1`).get(id, rated.seq)) {
+  const carries = !rated.beside && now.state === "owner_confirmed" && (edge || (db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(id) as { said_at: string } | undefined)?.said_at === rated.said);
+  if (!rated.beside && db.prepare(`SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '${edge ? "$.edge.id" : "$.nodeId"}') = ? AND json_extract(undo, '$.seq') >= ? LIMIT 1`).get(id, rated.seq)) {
     throw new DecisionError("decided", "You said yes to it again since. Take that yes back first");
   }
-  if (!edge) {
-    if ((db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(id) as { said_at: string } | undefined)?.said_at !== rated.said) return;
-    db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(id);
+  if (carries) {
+    if (!edge) db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(id);
+    db.prepare(`UPDATE ${table} SET confirmation_state = ?, updated_at = ? WHERE id = ?`).run(rated.state, now.at === rated.said ? rated.at : now.at, id);
   }
-  db.prepare(`UPDATE ${table} SET confirmation_state = ?, updated_at = ? WHERE id = ?`).run(rated.state, now.at === rated.said ? rated.at : now.at, id);
   db.prepare("DELETE FROM career_evidence WHERE id = ?").run(rated.evidence);
   db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(rated.evidence);
   db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${rated.evidence}`);
   db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:evidence/${rated.evidence}`);
   if (!edge) reindex(db, id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(rated.target) as Array<{ id: number }>).map((item) => item.id));
+  carryRatedYesIn(db, rated.target);
 }
 
 /**
@@ -2145,6 +2177,7 @@ function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: 
       ...columns.map((c) => fields[c] ?? null),
       edgeId ?? edge.id,
     );
+    carryRatedYesIn(db, target);
   }
   if (waitAgain(db, row)) {
     const change = KeptChangeSchema.parse(JSON.parse(row.what));
@@ -2297,6 +2330,7 @@ export function takeBackIn(db: DatabaseSync, id: number): void {
       db.prepare("DELETE FROM career_nodes WHERE id = ?").run(nodeId);
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${nodeId}`);
     }
+    if (undo.node) carryRatedYesIn(db, target);
     reindex(db, nodeId, now);
     if (waitAgain(db, row)) noteOwnerTakeBackUndone(db, row, KeptChangeSchema.parse(JSON.parse(row.what)), press, undoneAt);
     if (undo.node) pruneEmptyAutoMadeEmployer(db, nodeId);
@@ -2839,15 +2873,11 @@ function hasOtherYesListingEmployerEdge(
   return false;
 }
 
-/**
- * Checks whether an incoming `role_at` / `part_of` edge onto an auto-created employer node
- * is purely an unworked auto-created employer edge whose source fact is also an unworked
- * auto-accepted line (so a full undo / `keptLines` preview knows it is NOT an owner addition).
- */
-function isUnworkedAutoEmployerEdge(
-  db: DatabaseSync,
-  edge: { id: number; from_id: number; to_id: number; relation: string; confirmation_state: string; invalidated_at: string | null },
-): boolean {
+/** A link between two facts, as it is stored. */
+export interface EdgeOnFile { id: number; from_id: number; to_id: number; relation: string; confirmation_state: string; invalidated_at: string | null }
+
+/** Whether passes alone made this link of a fact to its employer, and nothing but their papers is on it. */
+export function isAutoEmployerEdge(db: DatabaseSync, edge: EdgeOnFile): boolean {
   if (edge.relation !== "role_at" && edge.relation !== "part_of") return false;
   if (edge.confirmation_state !== "proposed" || edge.invalidated_at !== null) return false;
   const edgeId = Number(edge.id);
@@ -2878,6 +2908,17 @@ function isUnworkedAutoEmployerEdge(
     .prepare("SELECT 1 FROM career_evidence WHERE target = ? AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1")
     .get(`edge:${edgeId}`, JSON.stringify([...autoAdded]));
   if (edgeExtra) return false;
+  return true;
+}
+
+/**
+ * Checks whether an incoming `role_at` / `part_of` edge onto an auto-created employer node
+ * is purely an unworked auto-created employer edge whose source fact is also an unworked
+ * auto-accepted line (so a full undo / `keptLines` preview knows it is NOT an owner addition).
+ */
+function isUnworkedAutoEmployerEdge(db: DatabaseSync, edge: EdgeOnFile): boolean {
+  if (!isAutoEmployerEdge(db, edge)) return false;
+  const fromId = Number(edge.from_id);
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auto_accepts'").get()) return false;
   const srcAccepts = db
     .prepare("SELECT id, made, added FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY id")
@@ -2909,7 +2950,7 @@ function isUnworkedAutoEmployerEdge(
 export function workedOnSince(
   db: DatabaseSync,
   took: TookIn,
-  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean; allowAutoEmployerEdges?: boolean; acceptIds?: readonly number[] } = {},
+  opts: { suggestionRows?: ReadonlyArray<Pick<SuggestionRow, "undo"> & { id?: number }>; allowAutoEdges?: boolean; allowAutoEmployerEdges?: boolean; acceptIds?: readonly number[]; /** Links the caller looks at itself. */ skipEdges?: ReadonlySet<number> } = {},
 ): string | null {
   const activeJoins = readActiveJoins(db);
   const acceptIds = opts.acceptIds;
@@ -3043,6 +3084,7 @@ export function workedOnSince(
       ? db.prepare("SELECT id, made, added FROM auto_accepts WHERE target = ? AND state = 'active' ORDER BY id")
       : null;
     for (const edge of edges) {
+      if (opts.skipEdges?.has(Number(edge.id))) continue;
       const upgradeInfo = upgradeEdges.get(Number(edge.id));
       if (upgradeInfo) {
         if (edge.confirmation_state === "owner_confirmed") return "confirmed by the owner";

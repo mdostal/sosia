@@ -23,7 +23,7 @@ import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { indexFacts } from "../import-gigradar.ts";
 import { BusyError } from "../lock.ts";
 import { holdPaper } from "../paper-hold.ts";
-import { addDocument, refuse, sayYesToFact, suggest, write } from "../record.ts";
+import { addDocument, refuse, sayYesToFact, suggest, write, type Change } from "../record.ts";
 
 const HOST = "example-passes.example.test";
 
@@ -216,7 +216,7 @@ describe("judging over the routes (rt-86)", () => {
   it("deals no hand under five lines, rates, says why a line stays, and takes it back", async () => {
     const app = await started();
     await app.here("POST", "/api/auto/run", { key: app.key, body: {} });
-    expect((await app.here("GET", "/api/auto/judge", { key: app.key })).json).toEqual({ lines: [], rated: 0, right: 0, open: 1 });
+    expect((await app.here("GET", "/api/auto/judge", { key: app.key })).json).toEqual({ lines: [], rated: 0, right: 0, open: 1, careful: false });
     const rate = (body: unknown) => app.here("POST", "/api/auto/rate", { key: app.key, body });
     const log = async () => (await app.here("GET", "/api/auto", { key: app.key })).json.lines[0];
     expect((await rate({ id: 1, rating: "wrong", reason: "doubled" })).json).toEqual({ rating: "wrong" });
@@ -226,6 +226,36 @@ describe("judging over the routes (rt-86)", () => {
     sayYesToFact(app.home, Number((await log()).link.split("/")[1]));
     expect((await rate({ id: 1, rating: "wrong" })).json).toEqual({ rating: "wrong", kept: "confirmed by the owner" });
     expect((await rate({ id: 1, rating: "right" })).json).toEqual({ rating: "right" });
+  });
+  it("says how the other cards of the hand stand after each answer and each undo", async () => {
+    const app = await started();
+    const quay: Change = { do: "fact", kind: "employer", name: "Saltmarsh Quay" }, job: Change = { do: "fact", kind: "role", name: "Rope Lead", employer: "Saltmarsh Quay" };
+    const skill: Change = { do: "fact", kind: "skill", name: "Splicing" }, tie = { do: "tie", kind: "skill", name: "Splicing", to: { kind: "role", name: "Rope Lead", employer: "Saltmarsh Quay" } } as Change;
+    for (const who of ["One", "Two"]) {
+      const said: Array<[Change, string]> = [[quay, `${who}: Saltmarsh Quay.`], [job, `${who}: Rope Lead at Saltmarsh Quay.`], [skill, `${who}: Splicing.`], [tie, `${who}: Splicing as Rope Lead at Saltmarsh Quay.`]];
+      const { link } = addDocument(app.home, { name: `${who}.txt`, text: said.map(([, words]) => words).join("\n") });
+      for (const [change, passage] of said) suggest(app.home, { source: link, change, passage });
+    }
+    await app.here("POST", "/api/auto/run", { key: app.key, body: {} });
+    const { lines } = (await app.here("GET", "/api/auto/judge", { key: app.key })).json as { lines: Array<{ id: number; kind: string; name: string; under: number; keeps: string | null }> };
+    const by = (kind: string, name?: string) => lines.find((one) => one.kind === kind && (!name || one.name === name))!;
+    const at = by("employer", "Saltmarsh Quay"), role = by("role", "Rope Lead"), splicing = by("skill"), tied = by("tie");
+    expect([at, role, splicing, tied].map((one) => [one.under, one.keeps])).toEqual([[2, null], [1, null], [1, null], [0, null]]);
+    const post = async (route: string, body: object) => (await app.here("POST", `/api/auto/${route}`, { key: app.key, body })).json;
+    const rest = [at.id, role.id, splicing.id, tied.id];
+
+    // Their yes to the tie keeps what it rests on.
+    expect(await post("rate", { id: tied.id, rating: "right", rest })).toEqual({
+      rating: "right",
+      rest: [at, role, splicing].map(({ id }) => ({ id, under: expect.any(Number), keeps: "something under it is confirmed by the owner" })),
+    });
+    const fresh = [[at.id, 2], [role.id, 1], [splicing.id, 1], [tied.id, 0]].map(([id, under]) => ({ id, under, keeps: null }));
+    expect(await post("rate/back", { id: tied.id, rest })).toEqual({ left: 0, rest: fresh });
+    // What went out with a wrong one is no card any more, and is one again after the undo.
+    const wrong = await post("rate", { id: role.id, rating: "wrong", rest: [at.id, splicing.id, tied.id] });
+    expect(wrong).toEqual({ rating: "wrong", also: [tied.id], under: 1, rest: [{ id: at.id, under: 0, keeps: null }, { id: splicing.id, under: 0, keeps: null }] });
+    expect(await post("rate/back", { id: role.id, rest })).toEqual({ left: 0, rest: fresh });
+    expect((await app.here("POST", "/api/auto/rate", { key: app.key, body: { id: tied.id, rating: "right", rest: ["x"] } })).status).toBe(400);
   });
   it("refuses what it does not know, and says that nothing was changed", async () => {
     const app = await started();
@@ -237,7 +267,7 @@ describe("judging over the routes (rt-86)", () => {
     expect((await app.here("POST", "/api/auto/rate/back", { key: app.key, body: { id: 77 } })).status).toBe(404);
     await app.here("POST", "/api/auto/undo", { key: app.key, body: { line: 1 } });
     const gone = await app.here("POST", "/api/auto/rate", { key: app.key, body: { id: 1, rating: "right" } });
-    expect([gone.status, gone.json.error.message]).toEqual([409, "It is no longer in use. Nothing was changed."]);
+    expect([gone.status, gone.json.error.code, gone.json.error.message]).toEqual([409, "not_in_use", "It is no longer in use. Nothing was changed."]);
   });
   it("answers 409 no_twin before there is a twin", async () => {
     const app = await started();

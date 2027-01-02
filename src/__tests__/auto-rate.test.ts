@@ -12,6 +12,7 @@ import {
   AUTO_REASONS,
   autoLog,
   autoSettings,
+  judgeAgain,
   judgeHand,
   LESSONS_FILE,
   rateAuto,
@@ -255,6 +256,27 @@ describe("wrong", () => {
     expect(await rate(line!.id, "wrong")).toEqual({ rating: "wrong", kept: "edited by the owner" });
     expect(named("Glaze Maker")).toBeDefined();
   });
+  it("comes back as it was, also when a paper speaks against it since", async () => {
+    both();
+    both({ name: "Kiln Porter" }, "-b");
+    await run();
+    const line = lineOf("Kiln Porter");
+    await rate(line.id, "wrong");
+    const { link } = addDocument(home, { name: "third.txt", text: "Third: no Kiln Porter at Quill Kilns." }, tick());
+    suggest(home, { source: link, change: { do: "evidence", kind: "role", name: "Kiln Porter", stance: "denies" }, passage: "Third: no Kiln Porter at Quill Kilns." }, tick());
+    expect(await back(line.id)).toEqual({ left: 0 });
+    expect(named("Kiln Porter")).toBeDefined();
+  });
+  it("gives an employer its papers back that only the job named, after the owner said yes to it", async () => {
+    both();
+    await run();
+    sayYesToFact(home, Number(named("Quill Kilns")!.id), tick());
+    const [line] = active(), before = meaning();
+    await rate(line!.id, "wrong");
+    expect(named("Quill Kilns")).toMatchObject({ state: "owner_confirmed" });
+    await back(line!.id);
+    expect(meaning()).toEqual(before);
+  });
   it("leaves 'Print orders' as the owner made it after they changed its year", async () => {
     both({ kind: "project", name: "Print orders", from: "2019" });
     await run();
@@ -300,6 +322,16 @@ describe("wrong", () => {
     expect(active().filter((one) => one.target === second.target)).toHaveLength(2);
     expect(await rate(second.id, "wrong")).toEqual({ rating: "wrong", stays: true });
     expect(named("Glaze Maker")).toBeDefined();
+  });
+  it("says no only to the added papers then: a job there and its tie still come in", async () => {
+    const EMPLOYER: FactOf = { kind: "employer", name: "Quill Kilns", employer: undefined };
+    both(EMPLOYER);
+    await run();
+    both(EMPLOYER, "-more");
+    await run();
+    expect(await rate(active().at(-1)!.id, "wrong")).toEqual({ rating: "wrong", stays: true });
+    tied();
+    expect(await run()).toMatchObject({ taken: 3 });
   });
   it("changes only the reason when it is said again", async () => {
     both();
@@ -363,6 +395,288 @@ describe("wrong", () => {
   });
 });
 
+/** An employer, a job and a project there, a skill, and the tie of the skill to the job. */
+function shop(): void {
+  both({ kind: "employer", name: "Quill Kilns", employer: undefined });
+  both({ from: "2018" });
+  both({ kind: "project", name: "Print orders" });
+  both({ kind: "skill", name: "Raku firing", employer: undefined });
+  paper(TIE, "Third: Raku firing as Glaze Maker at Quill Kilns.", "tie-a.txt");
+  paper(TIE, "Fourth: Raku firing as Glaze Maker at Quill Kilns.", "tie-b.txt");
+}
+const inUse = () => read((db) => autoLog(db, OPEN)).lines.filter((line) => line.state === "active").map((line) => line.name).sort();
+const logged = (id: number) => read((db) => autoLog(db, OPEN)).lines.find((line) => line.id === id)!;
+
+describe("wrong keeps a line out as the log's own undo does", () => {
+  const PROJECT: FactOf = { kind: "project", name: "Kiln ledger" }, CERT: FactOf = { kind: "certification", name: "Kiln safety", employer: undefined, issuer: "Guild of Kilns" };
+  const cases: Array<[string, FactOf, FactOf]> = [
+    ["a job with a year, then without", { from: "2018" }, {}],
+    ["a job with years, then without", { from: "2018", to: "2021" }, {}],
+    ["a job without a year, then with", {}, { from: "2018" }],
+    ["a project with a year, then without", { ...PROJECT, from: "2019" }, PROJECT],
+    ["a project without a year, then with", PROJECT, { ...PROJECT, from: "2019" }],
+    ["a certificate with a year, then without", { ...CERT, from: "2019" }, CERT],
+    ["a certificate without a year, then with", CERT, { ...CERT, from: "2019" }],
+    ["an employer, said again", { kind: "employer", name: "Quill Kilns", employer: undefined }, { kind: "employer", name: "Quill Kilns Ltd", employer: undefined }],
+  ];
+  for (const [what, first, then] of cases) for (const level of ["careful", "wide"] as const) it(`${what}, at ${level}`, async () => {
+    const out: Record<string, number> = {};
+    for (const how of ["wrong", "undo"] as const) {
+      home = path.join(root, `${how}-twin`);
+      createTwin(twinDbPath(home), "own").close();
+      for (const who of ["First", "Second"]) {
+        const text = `${who} says: ${first.name ?? "Glaze Maker"} at ${first.employer ?? first.issuer ?? "Quill Kilns"}.`;
+        suggest(home, { source: addDocument(home, { name: `${who}.txt`, text }, tick()).link, change: fact(first), passage: text }, tick());
+      }
+      await run();
+      const line = active().at(-1)!;
+      if (how === "wrong") await rate(line.id, "wrong");
+      else await undoAuto(home, { line: line.id }, { ...tick(), ...OPEN });
+      // A refused suggestion may be known already, so what it says is not asked here.
+      for (const who of ["Fifth", "Sixth"]) {
+        const text = `${who} says: ${then.name ?? "Glaze Maker"} at ${then.employer ?? then.issuer ?? "Quill Kilns"}.`;
+        suggest(home, { source: addDocument(home, { name: `${who}.txt`, text }, tick()).link, change: fact(then), passage: text }, tick());
+      }
+      await run(level);
+      out[how] = nodes().filter((node) => node.kind === (first.kind ?? "role")).length;
+    }
+    expect(out).toEqual({ wrong: 0, undo: 0 });
+  });
+  it("lets a second stay with clearly other years come in as a new line", async () => {
+    both({ from: "2010", to: "2012" });
+    await run();
+    await rate(active()[0]!.id, "wrong");
+    both({ from: "2019", to: "2021" }, "-later");
+    await run();
+    expect(nodes().filter((node) => node.kind === "role").map((node) => node.valid_from)).toEqual(["2019"]);
+  });
+});
+
+describe("wrong takes what came in under it along", () => {
+  it("and no other job brings a wrong employer back", async () => {
+    shop();
+    await run();
+    const employer = lineOf("Quill Kilns");
+    await rate(employer.id, "wrong");
+    both({ name: "Night Stoker" });
+    expect(await run("wide")).toMatchObject({ taken: 0 });
+    expect(named("Quill Kilns")).toBeUndefined();
+    await back(employer.id);
+    await run();
+    expect(named("Night Stoker")).toBeDefined();
+  });
+  it("an employer with a job, a project and a tie under it, and undo brings all back", async () => {
+    shop();
+    await run();
+    const before = meaning(), employer = lineOf("Quill Kilns"), others = active().map((one) => Number(one.id)).filter((id) => id !== employer.id && logged(id).name !== "Raku firing");
+    expect(others).toHaveLength(3);
+    expect(read((db) => judgeHand(db, { fewest: 1 })).lines.find((line) => line.id === employer.id)).toMatchObject({ under: 3, keeps: null });
+    const rated = await rate(employer.id, "wrong");
+    expect(rated).toEqual({ rating: "wrong", also: others.sort((a, b) => a - b), under: 3 });
+    expect(nodes().map((node) => node.name)).toEqual(["Raku firing"]);
+    expect(await run("wide")).toMatchObject({ taken: 0 });
+    expect(await back(employer.id)).toEqual({ left: 0 });
+    expect(meaning()).toEqual(before);
+  });
+  it("a skill and a job say how many ties go with them", async () => {
+    shop();
+    await run();
+    const { lines } = read((db) => judgeHand(db, { fewest: 1 }));
+    expect(Object.fromEntries(lines.map((line) => [line.name, line.under]))).toEqual({ "Quill Kilns": 3, "Glaze Maker": 1, "Print orders": 0, "Raku firing": 1, "Glaze Maker — Raku firing": 0 });
+    const tie = lines.find((line) => line.kind === "tie")!;
+    expect(await rate(lines.find((line) => line.name === "Raku firing")!.id, "wrong")).toEqual({ rating: "wrong", also: [tie.id], under: 1 });
+    for (const rating of AUTO_RATINGS) await expect(rate(tie.id, rating)).rejects.toMatchObject({ code: "not_in_use" });
+  });
+  it("counts a job once, however many passes added to it", async () => {
+    shop();
+    await run();
+    paper(fact({ from: "2018" }), "Fifth: Glaze Maker at Quill Kilns since 2018.");
+    await run("wide");
+    const employer = lineOf("Quill Kilns"), before = meaning();
+    expect(read((db) => judgeHand(db, { fewest: 1 })).lines.find((line) => line.id === employer.id)).toMatchObject({ under: 3 });
+    await rate(employer.id, "wrong");
+    expect(inUse()).toEqual(["Raku firing"]);
+    await back(employer.id);
+    expect(meaning()).toEqual(before);
+  });
+  for (const [what, work, reason] of [
+    ["their yes", () => sayYesToFact(home, Number(named("Glaze Maker")!.id), tick()), "something under it is confirmed by the owner"],
+    ["their edit", () => write(home, (db) => saveCareerFacet({ nodeId: Number(named("Glaze Maker")!.id), facet: "outcomes", status: "answered", value: "Fewer cracked pots.", source: "sosia:owner" }, { db, ...tick() })), "something under it is edited by the owner"],
+  ] as const) it(`stays when something under it has ${what}, and says so before, after and in the log`, async () => {
+    shop();
+    await run();
+    work();
+    const employer = lineOf("Quill Kilns"), { auto_ratings: _, ...before } = everything();
+    expect(read((db) => judgeHand(db, { fewest: 1 })).lines.find((line) => line.id === employer.id)).toMatchObject({ keeps: reason });
+    expect(await rate(employer.id, "wrong")).toEqual({ rating: "wrong", kept: reason });
+    const { auto_ratings: __, ...after } = everything();
+    expect(after).toEqual(before);
+    expect(logged(employer.id)).toMatchObject({ state: "active", rating: "wrong", kept: reason });
+  });
+});
+
+describe("the yes on file", () => {
+  for (const at of [0, 1]) it(`is what the log says, also after a forget of paper ${at + 1} took it`, async () => {
+    const which = both()[at]!;
+    await run();
+    const [line] = active();
+    expect(logged(line!.id)).toMatchObject({ rating: null, yes: false, yesWent: false });
+    await rate(line!.id, "right");
+    expect(logged(line!.id)).toMatchObject({ rating: "right", yes: true, yesWent: false });
+    forget(home, which.link, tick());
+    expect(named("Glaze Maker")!.state).not.toBe("owner_confirmed");
+    expect(logged(line!.id)).toMatchObject({ rating: "right", yes: false, yesWent: true });
+  });
+  it("of right is its own: another yes taken back does not lose it, and it does not lose another yes", async () => {
+    both();
+    await run();
+    const [line] = active(), third = paper(fact({ summary: "Ran kilns." }), "Third: Glaze Maker at Quill Kilns, ran kilns.");
+    const before = meaning();
+    accept(home, [third.id], tick());
+    await rate(line!.id, "right");
+    takeBack(home, third.id);
+    expect(named("Glaze Maker")).toMatchObject({ state: "owner_confirmed" });
+    expect(read((db) => stateOf(db, { nodeId: named("Glaze Maker")!.id })).state).toBe("yes");
+    expect(logged(line!.id)).toMatchObject({ yes: true });
+    await back(line!.id);
+    expect({ ...meaning(), undone: [] }).toEqual({ ...before, undone: [] });
+
+    accept(home, [third.id], tick());
+    await rate(line!.id, "right");
+    await back(line!.id);
+    expect(named("Glaze Maker")).toMatchObject({ state: "owner_confirmed" });
+  });
+  it("stays under another yes that came after it, and goes when it is the last", async () => {
+    both();
+    await run();
+    const [line] = active(), third = paper(fact({ summary: "Ran kilns." }), "Third: Glaze Maker at Quill Kilns, ran kilns.");
+    accept(home, [third.id], tick());
+    await rate(line!.id, "right");
+    takeBack(home, third.id);
+    accept(home, [third.id], tick());
+    await expect(rate(line!.id, "wrong")).rejects.toThrow("You said yes to it again since");
+    takeBack(home, third.id);
+    expect(named("Glaze Maker")).toMatchObject({ state: "owner_confirmed" });
+    await back(line!.id);
+    expect(named("Glaze Maker")).toMatchObject({ state: "proposed" });
+    expect(rows("SELECT * FROM owner_yes")).toEqual([]);
+  });
+  it("they gave on the same day stays when the rating is taken back", async () => {
+    both();
+    await run();
+    const [line] = active();
+    sayYesToFact(home, Number(named("Glaze Maker")!.id), tick());
+    const before = everything();
+    await rate(line!.id, "right");
+    await back(line!.id);
+    expect(everything()).toEqual(before);
+  });
+  it("of a tie is its own as well", async () => {
+    tied();
+    await run();
+    const line = active().find((one) => String(one.target).startsWith("edge:"))!, third = paper(TIE, "Fifth: Raku firing as Glaze Maker at Quill Kilns.", "tie-c.txt");
+    const before = meaning(), state = () => rows("SELECT confirmation_state AS state FROM career_edges WHERE id = ?", Number(String(line.target).slice(5)))[0]!.state;
+    accept(home, [third.id], tick());
+    await rate(line.id, "right");
+    takeBack(home, third.id);
+    expect(state()).toBe("owner_confirmed");
+    await back(line.id);
+    expect(state()).toBe("proposed");
+    expect({ ...meaning(), undone: [] }).toEqual({ ...before, undone: [] });
+  });
+  it("of two lines on one fact: each right has its own", async () => {
+    both();
+    await run();
+    both({}, "-more");
+    await run();
+    const [first, second] = active();
+    expect(first!.target).toBe(second!.target);
+    await rate(first!.id, "right");
+    await rate(second!.id, "right");
+    await back(first!.id);
+    expect(named("Glaze Maker")).toMatchObject({ state: "owner_confirmed" });
+    await back(second!.id);
+    expect(named("Glaze Maker")).toMatchObject({ state: "proposed" });
+    expect(rows("SELECT * FROM owner_yes")).toEqual([]);
+    expect(rows("SELECT * FROM career_evidence WHERE source_kind = 'owner'")).toEqual([]);
+  });
+});
+
+describe("undo of wrong brings every paper back", () => {
+  for (const [first, later] of [["careful", "wide"], ["wide", "wide"], ["wide", "careful"]] as const) it(`from a pass at ${first} and one at ${later}`, async () => {
+    setAuto(home, { level: first }, OPEN);
+    both();
+    await run(first);
+    paper(fact(), "Third: Glaze Maker at Quill Kilns.");
+    if (later === "careful") paper(fact(), "Fourth: Glaze Maker at Quill Kilns.");
+    await run(later);
+    setAuto(home, { level: "careful" }, OPEN);
+    expect(active()).toHaveLength(2);
+    for (const { id } of active()) {
+      const before = meaning();
+      await rate(id, "wrong");
+      expect(await back(id)).toEqual({ left: 0 });
+      expect(meaning()).toEqual(before);
+    }
+  });
+});
+
+it("reads the log and the hand after every paper of an employer was forgotten, and its job is still there", async () => {
+  const own = both({ kind: "employer", name: "Quill Kilns", employer: undefined });
+  both();
+  await run();
+  for (const one of own) forget(home, one.link, tick());
+  expect(named("Glaze Maker")).toBeDefined();
+  expect(lineOf("Glaze Maker")).toMatchObject({ employer: "Quill Kilns" });
+  expect(read((db) => judgeHand(db, { fewest: 1 })).lines.map((line) => line.name)).toEqual(["Glaze Maker"]);
+});
+
+it("a job taken back in does not land on another job of the same stay", async () => {
+  both(); both({ name: "Kiln Porter", from: "2018" });
+  await run("wide");
+  const glaze = lineOf("Glaze Maker"), before = nodes().map(({ id: _, ...rest }) => rest);
+  await rate(glaze.id, "wrong");
+  paper(fact({ from: "2018" }), "More: Glaze Maker at Quill Kilns since 2018.");
+  paper(fact({ name: "Kiln Porter" }), "More: Kiln Porter at Quill Kilns.");
+  await run("wide");
+  await rate(glaze.id, "right");
+  expect(named("Kiln Porter")).toMatchObject({ state: "proposed" });
+  expect(named("Glaze Maker")).toMatchObject({ state: "owner_confirmed" });
+  expect(nodes()).toHaveLength(before.length);
+});
+
+describe("papers", () => {
+  it("are counted once each, with their places under them, on the card and in the log", async () => {
+    const { link } = addDocument(home, { name: "cv.txt", text: "Glaze Maker at Quill Kilns.\nAlso Glaze Maker for Quill Kilns." }, tick());
+    suggest(home, { source: `${link}#line=1`, change: fact(), passage: "Glaze Maker at Quill Kilns.", place: "line 1" }, tick());
+    suggest(home, { source: `${link}#line=2`, change: fact(), passage: "Also Glaze Maker for Quill Kilns.", place: "line 2" }, tick());
+    paper(fact(), "Second: Glaze Maker at Quill Kilns.", "second.txt");
+    await run();
+    const line = lineOf("Glaze Maker"), card = read((db) => judgeHand(db, { fewest: 1 })).lines[0]!;
+    expect(line.sources).toBe(2);
+    for (const list of [line.sourcesList, card.sourcesList]) {
+      expect(list).toHaveLength(2);
+      expect(list[0]).toMatchObject({ title: "cv.txt", place: "line 1", more: [{ title: "cv.txt", place: "line 2", passage: "Also Glaze Maker for Quill Kilns." }] });
+      expect(list[1]!.more).toBeUndefined();
+    }
+  });
+});
+
+describe("a refused right", () => {
+  it("leaves the old rating of a line that was kept and then taken out in the log", async () => {
+    both();
+    await run();
+    const [line] = active(), third = paper(fact({ summary: "Ran kilns." }), "Third: Glaze Maker at Quill Kilns, ran kilns.");
+    accept(home, [third.id], tick());
+    expect(await rate(line!.id, "wrong", "doubled")).toMatchObject({ kept: "confirmed by the owner" });
+    takeBack(home, third.id);
+    expect(await undoAuto(home, { line: line!.id }, { ...tick(), ...OPEN })).toMatchObject({ undone: [line!.id] });
+    const before = everything();
+    for (const rating of ["right", "not_sure"] as const) await expect(rate(line!.id, rating)).rejects.toMatchObject({ code: "not_in_use" });
+    expect(everything()).toEqual(before);
+  });
+});
+
 describe("the hand", () => {
   const many = (count: number) => { for (let i = 0; i < count; i += 1) both({ name: `Trial glaze ${i}`, kind: i % 2 ? "project" : "role" }, `-${i}`); };
   const open = () => hand().open;
@@ -390,7 +704,7 @@ describe("the hand", () => {
     both({ kind: "skill", name: "Wax resist", employer: undefined });
     both({ kind: "skill", name: "Kiln repair", employer: undefined });
     await run();
-    expect(hand()).toEqual({ lines: [], rated: 0, right: 0, open: 4 });
+    expect(hand()).toEqual({ lines: [], rated: 0, right: 0, open: 4, careful: false });
     both({ kind: "skill", name: "Tile setting", employer: undefined });
     await run();
     expect(hand().lines).toHaveLength(5);
@@ -451,6 +765,23 @@ describe("the hand", () => {
     sayYesToFact(home, node.id, tick());
     expect(hand().lines.map((line) => line.id)).not.toContain(first!.id);
   });
+  it("speaks for careful only from 20 judged lines at wide, and under nine in ten right", async () => {
+    setAuto(home, { level: "wide" }, OPEN);
+    many(22);
+    await run("wide");
+    const { lines } = hand();
+    for (const [i, line] of lines.slice(0, 19).entries()) await rate(line.id, i < 3 ? "wrong" : "right");
+    expect(hand()).toMatchObject({ careful: false });
+    await rate(lines[19]!.id, "not_sure");
+    expect(hand()).toMatchObject({ careful: false });
+    await rate(lines[19]!.id, "right");
+    expect(hand()).toMatchObject({ careful: true });
+    setAuto(home, { level: "careful" }, OPEN);
+    expect(hand()).toMatchObject({ careful: false });
+    setAuto(home, { level: "wide" }, OPEN);
+    await rate(lines[0]!.id, "right");
+    expect(hand()).toMatchObject({ careful: false });
+  }, 60_000);
   it("never changes the level, whatever the tally", async () => {
     setAuto(home, { level: "wide" }, OPEN);
     many(6);
@@ -503,24 +834,38 @@ describe("lessons", () => {
  */
 describe("any order of what the owner can do", () => {
   const random = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
-  const NAMES = ["Glaze Maker", "Raku firing", "Kiln Porter"] as const;
+  const NAMES = ["Glaze Maker", "Raku firing", "Kiln Porter", "Quill Kilns", "Print orders"] as const;
+  /** What rests on what, as a reader would say it. */
+  const UNDER: Record<string, readonly string[]> = { "Quill Kilns": ["Glaze Maker", "Kiln Porter", "Print orders", "tie"], "Glaze Maker": ["tie"], "Raku firing": ["tie"] };
+  const SAID: Record<string, FactOf> = { "Glaze Maker": {}, "Kiln Porter": { name: "Kiln Porter" }, "Print orders": { kind: "project", name: "Print orders" }, "Raku firing": { kind: "skill", name: "Raku firing", employer: undefined }, "Quill Kilns": { kind: "employer", name: "Quill Kilns", employer: undefined } };
 
   async function play(seed: number, steps: number): Promise<void> {
     const next = random(seed), pick = <T>(from: readonly T[]): T => from[Math.floor(next() * from.length)]!;
-    const papers = tied(), porter = both({ name: "Kiln Porter" });
-    const of: Record<string, Paper[]> = { "Glaze Maker": papers.role, "Raku firing": papers.skill, tie: papers.tie, "Kiln Porter": porter };
+    // In half of them the employer has a line of its own, and a project; the job has a year in some.
+    const shopped = next() < 0.5, employer = shopped ? both(SAID["Quill Kilns"]) : [], orders = shopped ? both(SAID["Print orders"]) : [];
+    const papers = tied(), porter = both({ name: "Kiln Porter", ...(next() < 0.5 ? { from: "2018" } : {}) });
+    const of: Record<string, Paper[]> = { "Glaze Maker": papers.role, "Raku firing": papers.skill, tie: papers.tie, "Kiln Porter": porter, "Quill Kilns": employer, "Print orders": orders };
     const all = Object.values(of).flat(), gone = new Set<string>(), held = new Set<string>();
     /** The owner's own yes and mark, by name; what they called right and wrong, by line. */
     const yes = new Set<string>(), marked = new Set<string>(), right = new Map<number, string>(), wrong = new Map<number, string>();
-    const borrowed = new Set<string>();
+    /** What went out with a wrong one, and what the log's own undo took out: no pass brings either back by itself. */
+    const along = new Set<string>();
+    /** Lines that only added papers to what was there: a wrong one leaves it. */
+    const stayed = new Set<number>();
     /** A third paper on the job, which the owner said yes to on its own. */
     let third: Paper | null = null, saidThird = false;
+    /** A forget under that later yes: taking the later one back brings the earlier yes with it, as for any two yeses. */
+    let yesBelow = false;
     const trail: string[] = [];
     /** How many papers a line had counts anew once one is forgotten. */
     const settled = (all: ReturnType<typeof meaning>) => (gone.size ? plain(all) : all);
     const say = (text: string) => `seed ${seed}: ${trail.join(" > ")} | ${text}`;
-    await run();
+    await run(pick(["careful", "wide"] as const));
 
+    const tieThere = () => rows("SELECT 1 FROM career_edges WHERE relation = 'uses_skill' AND invalidated_at IS NULL").length > 0;
+    const there = (name: string) => (name === "tie" ? tieThere() : named(name) !== undefined);
+    /** Whether the owner said yes to it or changed it, by what they did here. */
+    const owns = (name: string) => yes.has(name) || marked.has(name) || [...right.values()].includes(name) || (saidThird && name === "Glaze Maker");
     const nameOfLine = (id: number): string => {
       const sug = rows("SELECT suggestion_id AS id FROM auto_accept_suggestions WHERE accept_id = ?", id).map((row) => Number(row.id));
       return Object.keys(of).find((name) => of[name]!.some((one) => sug.includes(one.id))) ?? "forgotten";
@@ -535,15 +880,20 @@ describe("any order of what the owner can do", () => {
         return false;
       }
     };
+    /** The owner's own yes to the job puts it and its employer on file, whatever they called wrong. */
+    const ownersWay = () => { for (const one of ["Glaze Maker", "Quill Kilns"]) { along.delete(one); for (const [line, about] of wrong) if (about === one) stayed.add(line); } };
+    /** A wrong one taken back in brings what went with it. */
+    const broughtBack = (id: number, name: string) => { if (wrong.has(id)) for (const one of [name, ...(UNDER[name] ?? [])]) along.delete(one); };
     const check = () => {
       for (const name of yes) expect(named(name), say(`${name} lost the owner's yes`)).toMatchObject({ state: "owner_confirmed" });
       if (saidThird) expect(named("Glaze Maker"), say("the yes to the third paper is lost")).toMatchObject({ state: "owner_confirmed" });
       for (const name of marked) expect(rows("SELECT attributes FROM career_nodes WHERE name = ?", name)[0]?.attributes ?? "", say(`${name} lost the owner's mark`)).toContain("outside");
       const confirmed = nodes().filter((node) => node.state === "owner_confirmed").map((node) => String(node.name));
-      for (const name of confirmed) expect(yes.has(name) || [...right.values()].includes(name) || (saidThird && name === "Glaze Maker"), say(`${name} has a yes nobody gave`)).toBe(true);
-      if (!gone.size) for (const name of right.values()) if (name !== "tie" && !borrowed.has(name)) expect(confirmed, say(`${name} was called right`)).toContain(name);
+      for (const name of confirmed) expect(yes.has(name) || [...right.values()].includes(name) || ((saidThird || yesBelow) && name === "Glaze Maker"), say(`${name} has a yes nobody gave`)).toBe(true);
+      if (!gone.size) for (const name of right.values()) if (name !== "tie") expect(confirmed, say(`${name} was called right`)).toContain(name);
       expect(rows("SELECT o.node_id FROM owner_yes o JOIN career_nodes n ON n.id = o.node_id WHERE n.confirmation_state <> 'owner_confirmed'"), say("a yes without a confirmed fact")).toEqual([]);
-      for (const [id, name] of wrong) if (name !== "tie" && !yes.has(name) && !marked.has(name) && !(saidThird && name === "Glaze Maker") && rows("SELECT state FROM auto_accepts WHERE id = ?", id)[0]?.state === "undone") expect(named(name), say(`${name} came back after wrong`)).toBeUndefined();
+      for (const name of along) expect(there(name), say(`${name} went out and came back by itself`)).toBe(false);
+      for (const [id, name] of wrong) if (!stayed.has(id) && name !== "tie" && !yes.has(name) && !marked.has(name) && !(saidThird && name === "Glaze Maker") && rows("SELECT state FROM auto_accepts WHERE id = ?", id)[0]?.state === "undone") expect(named(name), say(`${name} came back after wrong`)).toBeUndefined();
       expect(rows("PRAGMA foreign_key_check"), say("a row that hangs")).toEqual([]);
       expect(rows("SELECT link FROM find_index WHERE link LIKE 'sosia:evidence/%' AND CAST(substr(link, 16) AS INTEGER) NOT IN (SELECT id FROM career_evidence)"), say("the index names what is gone")).toEqual([]);
       const dealt = hand(), lessons = read(readLessons);
@@ -554,37 +904,81 @@ describe("any order of what the owner can do", () => {
       expect(dealt.right, say("more right than judged")).toBeLessThanOrEqual(dealt.rated);
     };
 
+    /** Steps that belong together and that chance alone seldom deals: what the reviews found was always one of these. */
+    interface Move { what: number; of?: string; dated?: boolean; level?: AutoLevel }
+    const RIGHT = 0.01, WRONG = 0.2, THIRD = 0.61, PAPER = 0.79;
+    const plots: ReadonlyArray<() => Move[]> = [
+      // Another yes first, then right, then that other yes back.
+      () => [{ what: THIRD }, { what: RIGHT, of: "Glaze Maker" }, { what: THIRD }],
+      // A later pass at another level adds a paper, and then it is wrong.
+      () => { const of = pick(["Glaze Maker", "Kiln Porter"]); return [{ what: PAPER, of, dated: false, level: "wide" }, { what: WRONG, of }]; },
+    ];
+    let plot: Move[] = [];
+
     check();
     for (let step = 0; step < steps; step += 1) {
+      if (!plot.length && next() < 0.2) plot = pick(plots)();
+      const move = plot.shift();
       const lines = rows("SELECT id FROM auto_accepts ORDER BY id").map((row) => Number(row.id));
-      const id = lines.length ? pick(lines) : 0, name = id ? nameOfLine(id) : "", what = next();
+      const about = move?.of && lines.find((line) => nameOfLine(line) === move.of);
+      const id = about || (lines.length ? pick(lines) : 0), name = id ? nameOfLine(id) : "", what = move?.what ?? next();
       if (what < 0.5 && !id) continue;
       if (what < 0.16) {
-        // On what has the owner's yes already it adds no second one, so that yes taken back is the only one.
-        const had = named(name)?.state === "owner_confirmed" && ![...right.values()].includes(name);
-        if (await attempt(`right ${id} ${name}`, () => rate(id, "right"))) { wrong.delete(id); right.set(id, name); if (had) borrowed.add(name); }
+        if (await attempt(`right ${id} ${name}`, () => rate(id, "right"))) { broughtBack(id, name); wrong.delete(id); right.set(id, name); }
       } else if (what < 0.34) {
-        const before = meaning(), had = rows("SELECT rating FROM auto_ratings WHERE accept_id = ?", id)[0]?.rating;
-        let kept: string | undefined;
-        if (await attempt(`wrong ${id} ${name}`, async () => { kept = (await rate(id, "wrong")).kept; })) {
+        const before = meaning(), was = rows("SELECT rating FROM auto_ratings WHERE accept_id = ?", id)[0]?.rating, outBefore = new Set(along), wasOut = rows("SELECT state FROM auto_accepts WHERE id = ?", id)[0]?.state === "undone";
+        const [card] = read((db) => judgeAgain(db, [id]));
+        let said: Awaited<ReturnType<typeof rate>> | undefined;
+        if (await attempt(`wrong ${id} ${name}`, async () => { said = await rate(id, "wrong"); })) {
+          const { kept } = said!;
+          if (card) expect([kept ?? null, kept ? 0 : said!.under ?? 0], say("the card did not say what wrong would do")).toEqual([card.keeps, kept ? 0 : card.under]);
           right.delete(id); wrong.set(id, name);
-          if (!had && next() < 0.6) {
-            let left = 0;
-            expect(await attempt(`back ${id}`, async () => { ({ left } = await back(id)); }), say("a wrong that was just given cannot be undone")).toBe(true);
+          if (!was) {
+            const mine = [name, ...(UNDER[name] ?? [])].filter(owns);
+            if (kept !== undefined) {
+              // After a forget, a yes or a mark may be there that the forget left.
+              if (!gone.size) expect(mine, say(`kept (${kept}) for nothing the owner did`)).not.toEqual([]);
+              if (!owns(name) && mine.length) expect(kept, say("the reason names the line itself")).toMatch(/under it/);
+            } else if (!said!.stays) {
+              expect(mine, say("what the owner said yes to or changed went out")).toEqual([]);
+              for (const one of [name, ...(UNDER[name] ?? [])]) { expect(there(one), say(`${one} is still there`)).toBe(false); if (one !== name) along.add(one); }
+            }
+          }
+          if (said!.stays) stayed.add(id);
+          else if (!wasOut) stayed.delete(id);
+          if (!was && !plot.length && next() < 0.4 && SAID[name]) {
+            // Papers that say the same, with a year and without, and passes over them.
+            plot = [{ what: PAPER, of: name, dated: true, level: "wide" }, { what: PAPER, of: name, dated: false, level: "wide" }];
+          } else if (!was && next() < 0.8) {
+            let left = 0, out: number[] = [];
+            expect(await attempt(`back ${id}`, async () => { ({ left, out = [] } = await back(id)); }), say("a wrong that was just given cannot be undone")).toBe(true);
             wrong.delete(id);
-            // Only a tie whose own paper is held may stay out, and then it is said.
-            const tieHeld = papers.tie.some((one) => held.has(one.link));
-            if (left) expect(tieHeld, say("something stayed out")).toBe(true);
+            along.clear();
+            for (const one of outBefore) along.add(one);
+            // Only what has a held paper of its own, or a tie with one at an end, may stay out, and then it is said.
+            const underHeld = [name, ...(UNDER[name] ?? [])].filter((one) => (one === "tie" ? [one, "Glaze Maker", "Raku firing"] : [one]).some((end) => of[end]!.some((each) => held.has(each.link))));
+            const stayedOut = new Set(out.map(nameOfLine));
+            for (const one of stayedOut) { expect(underHeld, say(`${one} stayed out`)).toContain(one); if (!there(one)) along.add(one); }
+            if (left) expect(out, say("what stayed out is not named")).toHaveLength(left);
             else expect(settled(meaning()), say(`undo of wrong is not what was there${kept ? ` (kept: ${kept})` : ""}`)).toEqual(settled(before));
           }
         }
       } else if (what < 0.4) {
-        if (await attempt(`not sure ${id} ${name}`, () => rate(id, "not_sure"))) { right.delete(id); wrong.delete(id); }
+        if (await attempt(`not sure ${id} ${name}`, () => rate(id, "not_sure"))) { broughtBack(id, name); right.delete(id); wrong.delete(id); }
       } else if (what < 0.5) {
-        if (await attempt(`back ${id} ${name}`, () => back(id))) { right.delete(id); wrong.delete(id); }
+        if (await attempt(`back ${id} ${name}`, () => back(id))) { broughtBack(id, name); right.delete(id); wrong.delete(id); }
       } else if (what < 0.58) {
         const which = pick(NAMES), node = named(which);
         if (node && await attempt(`yes ${which}`, () => sayYesToFact(home, Number(node.id), tick()))) yes.add(which);
+      } else if (what < 0.6) {
+        // Two writers at once: each answer counts, one after the other.
+        const two = pick(lines), other = nameOfLine(two), first = pick(["right", "not_sure"] as const), second = pick(["right", "not_sure"] as const);
+        trail.push(`at once: ${first} ${id} ${name}, ${second} ${two} ${other}`);
+        const answers = await Promise.allSettled([rate(id, first), rate(two, second)]);
+        for (const [i, [line, about, rating]] of ([[id, name, first], [two, other, second]] as const).entries()) if (answers[i]!.status === "fulfilled") {
+          broughtBack(line, about); wrong.delete(line); right.delete(line);
+          if (rating === "right") right.set(line, about);
+        }
       } else if (what < 0.615) {
         if (saidThird && third) { if (await attempt("third paper back", () => takeBack(home, third!.id))) saidThird = false; }
         else if (!third) {
@@ -592,17 +986,24 @@ describe("any order of what the owner can do", () => {
           const change = fact({ summary: "Ran every kiln." }), { link, id: doc } = addDocument(home, { name: "third.txt", text: "Third says: Glaze Maker at Quill Kilns, ran every kiln." }, tick());
           if (suggest(home, { source: link, change, passage: "Third says: Glaze Maker at Quill Kilns, ran every kiln." }, tick()) === "added") {
             third = { doc, link, id: last("suggestions") };
-            if (await attempt("yes to it", () => accept(home, [third!.id], tick()))) saidThird = true;
+            if (await attempt("yes to it", () => accept(home, [third!.id], tick()))) { saidThird = true; ownersWay(); }
           }
-        } else if (await attempt("yes to it", () => accept(home, [third!.id], tick()))) saidThird = true;
+        } else if (await attempt("yes to it", () => accept(home, [third!.id], tick()))) { saidThird = true; ownersWay(); }
       } else if (what < 0.64) {
         const node = named("Raku firing");
         if (node && await attempt("mark Raku firing", () => sayOfFact(home, Number(node.id), { life: "outside" }, tick()))) marked.add("Raku firing");
       } else if (what < 0.7) {
         if (id) await attempt(`undo ${id} ${name}`, () => undoAuto(home, { line: id }, { ...tick(), ...OPEN }));
       } else if (what < 0.77) {
-        if (id) await attempt(`again ${id} ${name}`, () => takeAgain(home, { line: id }, { ...tick(), ...OPEN }));
-      } else if (what < 0.85) {
+        if (id) { await attempt(`again ${id} ${name}`, () => takeAgain(home, { line: id }, { ...tick(), ...OPEN })); along.delete(name); along.delete("Quill Kilns"); }
+      } else if (what < 0.81) {
+        // Another paper that says one of them, with a year or without, and a pass over it.
+        const which = move?.of ?? pick(NAMES.filter((one) => of[one]!.length)), dated = (which === "Glaze Maker" || which === "Kiln Porter" || which === "Print orders") && (move?.dated ?? next() < 0.5);
+        const text = `Paper ${step} says: ${which} at Quill Kilns${dated ? " since 2018" : ""}.`, { id: doc, link } = addDocument(home, { name: `more-${step}.txt`, text }, tick());
+        trail.push(`paper: ${which}${dated ? " 2018" : ""} ${link}`);
+        if (suggest(home, { source: link, change: fact({ ...SAID[which], ...(dated ? { from: "2018" } : {}) }), passage: text }, tick()) === "added") { const one = { doc, link, id: last("suggestions") }; of[which]!.push(one); all.push(one); }
+        await attempt("pass", () => run(move?.level ?? pick(["careful", "wide"] as const)));
+      } else if (what < 0.86) {
         await attempt("pass", () => run(pick(["careful", "wide"] as const)));
       } else if (what < 0.95) {
         const one = pick(all.filter((each) => !gone.has(each.link)));
@@ -611,10 +1012,15 @@ describe("any order of what the owner can do", () => {
       } else if (gone.size < 2) {
         const one = pick(all.filter((each) => !gone.has(each.link)));
         trail.push(`forget ${one.link}`);
+        /** Whether the thing rests on this paper: one that only waits beside it takes nothing with it. */
+        const restsOnIt = new Set(NAMES.filter((name) => named(name) && rows("SELECT 1 FROM career_evidence WHERE target = ? AND source = ?", `node:${named(name)!.id}`, one.link).length));
+        if (saidThird && of["Glaze Maker"]!.includes(one) && (yes.has("Glaze Maker") || [...right.values()].includes("Glaze Maker"))) yesBelow = true;
         forget(home, one.link, tick());
         gone.add(one.link); held.delete(one.link);
         // A yes covers the fact as it stood: forgetting a paper of it takes the yes too, as it always did.
-        for (const [about, list] of Object.entries(of)) if (list.includes(one)) { yes.delete(about); if (!named(about)) marked.delete(about); }
+        for (const [about, list] of Object.entries(of)) if (list.includes(one) && (about === "tie" || restsOnIt.has(about as (typeof NAMES)[number]))) { yes.delete(about); if (about !== "tie") for (const [line, name] of right) if (name === about) right.delete(line); if (!named(about)) marked.delete(about); }
+        // An employer that only its jobs name has their papers, and its yes goes with one of them, unless other words of the owner stand behind it.
+        if (!shopped && restsOnIt.has("Quill Kilns") && !saidThird) yes.delete("Quill Kilns");
         if (!named("Raku firing")) { yes.delete("Raku firing"); marked.delete("Raku firing"); }
         for (const kept of [right, wrong]) for (const line of kept.keys()) if (!rows("SELECT 1 FROM auto_accepts WHERE id = ?", line).length) kept.delete(line);
       }

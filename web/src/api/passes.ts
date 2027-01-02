@@ -96,6 +96,8 @@ export interface AutoLogSource {
   title: string;
   place: string | null;
   passage: string;
+  /** The other places of the same source that say it. */
+  more?: AutoLogSource[];
 }
 
 export type AutoRating = "right" | "wrong" | "not_sure";
@@ -113,6 +115,10 @@ export interface JudgeLine {
   link: string;
   /** False when the fact was on file before and the pass only added papers: "wrong" takes those out, and the fact stays. */
   made: boolean;
+  /** How many things that came in with it rest only on it, and go with it when it is wrong. */
+  under: number;
+  /** Why "wrong" would not take it out now, or null. */
+  keeps: string | null;
   /** The two ends of a tie. */
   ends: { from: string; to: string; fromKind: string; toKind: string; relation: string } | null;
   sourcesList: AutoLogSource[];
@@ -125,18 +131,29 @@ export interface JudgeHand {
   right: number;
   /** How many could be judged now. */
   open: number;
+  /** Enough lines taken in at wide were judged, and too few of them were right. */
+  careful: boolean;
 }
 
-/** POST /api/auto/rate. `kept`: why a wrong line stays. `stays`: it was on file before, so only what was added is out. */
+/** A card that is left of a hand, as it stands after an answer: what "wrong" would do to it now. */
+export type JudgeRest = Pick<JudgeLine, "id" | "under" | "keeps">;
+
+/** POST /api/auto/rate. `also`: the other lines that went out with a wrong one, `under` how many things they say. `kept`: why it stays. `stays`: it was on file before, so only what was added is out. */
 export interface AutoRated {
   rating: AutoRating;
+  also?: number[];
+  under?: number;
+  /** The cards asked about that can still be judged. Absent when nothing was asked, or it could not be read. */
+  rest?: JudgeRest[];
   kept?: string;
   stays?: true;
 }
 
-/** POST /api/auto/rate/back. `left`: how many lines that rested on it did not come back. */
+/** POST /api/auto/rate/back. `left`: how many lines that rested on it did not come back, and `out` which. */
 export interface AutoRatedBack {
   left: number;
+  out?: number[];
+  rest?: JudgeRest[];
 }
 
 export interface AutoLogJob {
@@ -189,6 +206,12 @@ export interface AutoLogLine {
   sourcesList: AutoLogSource[];
   /** What the owner said of it, or null (always null when held). */
   rating: AutoRating | null;
+  /** Whether the owner's yes is on file for it now. */
+  yes: boolean;
+  /** They judged it right, and that yes went with a paper that was forgotten. */
+  yesWent: boolean;
+  /** Why a line they judged wrong is still in use, or null. */
+  kept: string | null;
 }
 
 export interface AutoLog extends AutoSettings {

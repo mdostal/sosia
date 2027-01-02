@@ -1,12 +1,12 @@
 // The log of what Sosia took in automatically, grouped by pass and job, with undo and take-in-again (rt-28a, Brief D).
 // Always says "pass" / "passes", never "round". Judging opens from here (Judge.tsx, rt-86); what was said of a line shows on it and can be taken back. No waiting-yes / mo-meet / mo-tick motion.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send } from "../api.ts";
 import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLogPass, AutoRatedBack, AutoUndo, LeftLine, LeftOut } from "../api/passes.ts";
 import { settingsAutomaticHref, waitingJudgeHref } from "../route.ts";
 import { MarkKey, SureMark } from "./Marks.tsx";
-import { AUTO_KIND_WORDS, AUTO_LOG_WORDS } from "./states.ts";
+import { AUTO_KIND_WORDS, AUTO_LOG_WORDS, ratedWrongKept } from "./states.ts";
 import { day } from "./Turns.tsx";
 
 const NARROW = "(max-width: 1099px)";
@@ -681,7 +681,7 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
             {isUndone && <span className="auto-line-undone-note">{AUTO_LOG_WORDS.undone}</span>}
             {line.rating && (
               <p className="auto-line-rated">
-                {line.rating === "right" ? AUTO_LOG_WORDS.ratedRight : line.rating === "wrong" ? AUTO_LOG_WORDS.ratedWrong : AUTO_LOG_WORDS.ratedNotSure}
+                {line.rating === "right" ? (line.yesWent ? AUTO_LOG_WORDS.ratedRightWent : AUTO_LOG_WORDS.ratedRight) : line.rating === "wrong" ? (line.kept !== null ? ratedWrongKept(line.kept) : AUTO_LOG_WORDS.ratedWrong) : AUTO_LOG_WORDS.ratedNotSure}
                 {!mirror && !isUndone && (
                   <button type="button" className="lk" disabled={busy} data-rating-back={line.id} aria-label={`${AUTO_LOG_WORDS.takeBackRating}: ${line.name}`} onClick={() => void takeRatingBack(line)}>
                     {AUTO_LOG_WORDS.takeBackRating}
@@ -690,7 +690,7 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
               </p>
             )}
             <div className="auto-line-meta">
-              {isKept || line.rating === "right" ? <SureMark state="yes" /> : isUndone ? null : <SureMark state="auto" />}
+              {line.yes ? <SureMark state="yes" /> : isUndone ? null : <SureMark state="auto" />}
               <button
                 type="button"
                 className="auto-line-srcbtn"
@@ -709,7 +709,7 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
               </button>
             </div>
           </div>
-          {!mirror && !isKept && !(line.rating === "right" && !isUndone) && (
+          {!mirror && !isKept && !(line.rating === "right" && line.yes && !isUndone) && (
             <div className="auto-line-act">
               {isUndone ? (
                 <button
@@ -761,15 +761,20 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
                   <strong>{src.title}</strong>
                   {src.place && <span className="soft"> · {src.place}</span>}
                 </div>
-                {src.passage && <blockquote>“{src.passage}”</blockquote>}
-                <button
-                  type="button"
-                  className="as-paper"
-                  onClick={(e) => onOpenSource(src.link, e.currentTarget)}
-                >
-                  Open the paper, {src.title}
-                  {src.place ? `, ${src.place}` : ""}
-                </button>
+                {[src, ...(src.more ?? [])].map((at, k) => (
+                  <Fragment key={`${at.link}:${k}`}>
+                    {k > 0 && at.place && <div className="sm soft">{at.place}</div>}
+                    {at.passage && <blockquote>“{at.passage}”</blockquote>}
+                    <button
+                      type="button"
+                      className="as-paper"
+                      onClick={(e) => onOpenSource(at.link, e.currentTarget)}
+                    >
+                      Open the paper, {src.title}
+                      {at.place ? `, ${at.place}` : ""}
+                    </button>
+                  </Fragment>
+                ))}
               </li>
             ))}
           </ul>

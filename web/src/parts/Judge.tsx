@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 import { flushSync } from "react-dom";
 
 import { ApiError, get, send } from "../api.ts";
-import type { AutoLevel, AutoRated, AutoRatedBack, AutoRating, AutoReason, JudgeHand, JudgeLine } from "../api/passes.ts";
+import type { AutoLevel, AutoRated, AutoRatedBack, AutoRating, AutoReason, JudgeHand, JudgeLine, JudgeRest } from "../api/passes.ts";
 import { settingsAutomaticHref, waitingAutoHref } from "../route.ts";
 import { Deck, type DeckHandle, type Way } from "./Deck.tsx";
 import { SureMark } from "./Marks.tsx";
@@ -13,8 +13,6 @@ import { AUTO_KIND_WORDS, JUDGE_REASONS, JUDGE_WORDS } from "./states.ts";
 
 const DOTS = 5;
 const RECENT = 5;
-/** Under this share of right ones, a hand from wide says that careful exists. It never changes the level. */
-const POOR = 0.8;
 
 const WAYS: Record<AutoRating | "later", Way | "aside"> = { right: "right", wrong: "left", not_sure: "up", later: "aside" };
 
@@ -24,6 +22,9 @@ interface Step {
   said: AutoRating | "later";
   kept?: string;
   stays?: true;
+  /** The lines that went out with a wrong one, and how many things they say. They are no cards any more, and in no count. */
+  also?: number[];
+  under?: number;
   reason: AutoReason | null;
 }
 
@@ -32,6 +33,21 @@ interface Failed {
   text: string;
   retry: () => void;
 }
+
+/** What the server said of a wrong line, as the step keeps it. */
+const doneBy = ({ kept, stays, also, under }: AutoRated): Partial<Step> => ({ ...(kept !== undefined ? { kept } : {}), ...(stays ? { stays } : {}), ...(also ? { also } : {}), ...(under ? { under } : {}) });
+
+/** The cards as they stand now. One that was asked about and is not in the answer can no longer be judged. */
+function standing(cards: readonly JudgeLine[], asked: readonly number[], rest: readonly JudgeRest[] | undefined): JudgeLine[] {
+  if (!rest) return [...cards];
+  return cards.flatMap((card) => {
+    const now = rest.find((one) => one.id === card.id);
+    return now ? [{ ...card, ...now }] : asked.includes(card.id) ? [] : [card];
+  });
+}
+
+/** The line can no longer be judged at all: trying again would say the same. */
+const isGone = (error: unknown): boolean => error instanceof ApiError && (error.code === "not_in_use" || error.code === "not_found");
 
 /** What the line says, in words that hold for every line a pass can take in. */
 export function claimOf(line: JudgeLine): string {
@@ -71,16 +87,21 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
 
   const [hand, setHand] = useState<JudgeHand | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** The cards that are left, the next one first. */
+  const [cards, setCards] = useState<JudgeLine[]>([]);
   const [steps, setSteps] = useState<Step[]>([]);
+  /** What could be dealt once this hand is done. */
+  const [next, setNext] = useState<JudgeHand | null>(null);
   const [box, setBox] = useState(false);
   const [openSources, setOpenSources] = useState<ReadonlySet<number>>(() => new Set());
   const [note, setNote] = useState("");
   const [live, setLive] = useState("");
   const [failed, setFailed] = useState<Failed | null>(null);
 
-  const current = hand?.lines[steps.length] ?? null;
+  const current = cards[0] ?? null;
   const last = steps.at(-1) ?? null;
-  const total = hand?.lines.length ?? 0;
+  const total = steps.length + cards.length;
+  const done = !!hand?.lines.length && !cards.length;
 
   const focusOn = (selector: string) => root.current?.querySelector<HTMLElement>(selector)?.focus();
 
@@ -95,32 +116,57 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
     [onSessionEnded],
   );
 
+  const deal = useCallback((dealt: JudgeHand) => {
+    flushSync(() => {
+      setHand(dealt);
+      setCards(dealt.lines);
+      setSteps([]);
+      setBox(false);
+      setOpenSources(new Set());
+      setFailed(null);
+      setNote("");
+      setLive("");
+    });
+    focusOn(dealt.lines.length ? "#vc-card" : "#jg-tally-h");
+  }, []);
+
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const dealt = await get<JudgeHand>("/api/auto/judge");
-      flushSync(() => setHand(dealt));
-      focusOn(dealt.lines.length ? "#vc-card" : "#jg-tally-h");
+      deal(await get<JudgeHand>("/api/auto/judge"));
     } catch (error) {
       if (messageOf(error) !== null) setLoadError(JUDGE_WORDS.loadFailed);
     }
-  }, [messageOf]);
+  }, [deal, messageOf]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  // At the end it looks once more: whether another hand is open, and whether careful is worth a word. Never by itself a new hand.
+  useEffect(() => {
+    setNext(null);
+    if (!done || mirror) return;
+    let off = false;
+    get<JudgeHand>("/api/auto/judge").then((more) => { if (!off) setNext(more); }, (error: unknown) => { if (!off) messageOf(error); });
+    return () => { off = true; };
+  }, [done, hand, messageOf, mirror]);
+
   const answer = useCallback(
     async (said: AutoRating | "later") => {
       if (!current || busy.current || (mirror && said !== "later")) return;
       busy.current = true;
+      const others = cards.slice(1), asked = others.map((card) => card.id);
       try {
-        const rated = said === "later" ? null : await send<AutoRated>("POST", "/api/auto/rate", { id: current.id, rating: said });
-        const step: Step = { line: current, said, reason: null, ...(rated?.kept !== undefined ? { kept: rated.kept } : {}), ...(rated?.stays ? { stays: true as const } : {}) };
-        const words = said === "wrong" ? "" : JUDGE_WORDS.said[said];
+        const rated = said === "later" ? null : await send<AutoRated>("POST", "/api/auto/rate", { id: current.id, rating: said, rest: asked });
+        const step: Step = { line: current, said, reason: null, ...(rated ? doneBy(rated) : {}) };
+        const left = standing(others, asked, rated?.rest);
+        const gone = others.filter((card) => !rated?.also?.includes(card.id) && !left.some((one) => one.id === card.id)).length;
+        const words = [said === "wrong" ? "" : JUDGE_WORDS.said[said], gone ? JUDGE_WORDS.othersGone(gone) : ""].filter(Boolean).join(" ");
         deck.current?.letGo(WAYS[said]);
         flushSync(() => {
           setSteps((before) => [...before, step]);
+          setCards(left);
           setBox(said === "wrong");
           setOpenSources(new Set());
           setFailed(null);
@@ -132,6 +178,20 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
         if (said === "wrong") focusOn("#jg-box-h");
         else focusOn(root.current?.querySelector("#vc-card") ? "#vc-card" : "#jg-tally-h");
       } catch (error) {
+        if (isGone(error)) {
+          deck.current?.letGo("aside");
+          flushSync(() => {
+            setCards(others);
+            setBox(false);
+            setOpenSources(new Set());
+            setFailed(null);
+            setNote(JUDGE_WORDS.cardGone);
+            setLive(JUDGE_WORDS.cardGone);
+          });
+          deck.current?.arrive();
+          focusOn(others.length ? "#vc-card" : "#jg-tally-h");
+          return;
+        }
         deck.current?.home();
         const why = messageOf(error);
         if (why === null) return;
@@ -140,7 +200,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
         busy.current = false;
       }
     },
-    [current, messageOf, mirror],
+    [cards, current, messageOf, mirror],
   );
 
   const undo = useCallback(async () => {
@@ -148,10 +208,16 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
     busy.current = true;
     try {
       await reasons.current;
-      const back = last.said === "later" ? null : await send<AutoRatedBack>("POST", "/api/auto/rate/back", { id: last.line.id });
-      const words = last.said === "later" ? JUDGE_WORDS.undoneLater : JUDGE_WORDS.undone(back?.left ?? 0);
+      // Every card without an answer is asked about: what went out with this one can be a card again.
+      const answered = new Set(steps.map((step) => step.line.id));
+      const others = (hand?.lines ?? []).filter((line) => !answered.has(line.id)), asked = [last.line, ...others].map((line) => line.id);
+      const back = last.said === "later" ? null : await send<AutoRatedBack>("POST", "/api/auto/rate/back", { id: last.line.id, rest: asked });
+      const now = back?.rest ? standing([last.line, ...others], asked, back.rest) : [last.line, ...cards];
+      const gone = [last.line, ...cards].filter((card) => !back?.out?.includes(card.id) && !now.some((one) => one.id === card.id)).length;
+      const words = [last.said === "later" ? JUDGE_WORDS.undoneLater : JUDGE_WORDS.undone(back?.left ?? 0), gone ? JUDGE_WORDS.othersGone(gone) : ""].filter(Boolean).join(" ");
       flushSync(() => {
         setSteps((before) => before.slice(0, -1));
+        setCards(now);
         setBox(false);
         setOpenSources(new Set());
         setFailed(null);
@@ -159,7 +225,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
         setLive(words);
       });
       deck.current?.comeBack(WAYS[last.said]);
-      focusOn("#vc-card");
+      focusOn(now.length ? "#vc-card" : "#jg-tally-h");
     } catch (error) {
       const why = messageOf(error);
       if (why === null) return;
@@ -167,20 +233,20 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
     } finally {
       busy.current = false;
     }
-  }, [last, messageOf]);
+  }, [cards, hand, last, messageOf, steps]);
 
   const giveReason = useCallback(
     (step: Step, reason: AutoReason | null) => {
       const change = (next: (was: Step) => Step) => setSteps((all) => all.map((one) => (one.line.id === step.line.id ? next(one) : one)));
       change((was) => ({ ...was, reason }));
       setFailed(null);
+      // What kept the line may be gone by now, and then this very answer takes it out, with what rests on it.
+      const asked = step.kept !== undefined ? cards.map((card) => card.id) : undefined;
       reasons.current = reasons.current.then(async () => {
         try {
-          const rated = await send<AutoRated>("POST", "/api/auto/rate", { id: step.line.id, rating: "wrong", ...(reason ? { reason } : {}) });
-          // What kept the line may be gone by now, and then this very answer took it out.
-          if (step.kept !== undefined && rated.kept !== step.kept) {
-            change(({ kept: _kept, stays: _stays, ...was }) => ({ ...was, ...(rated.kept !== undefined ? { kept: rated.kept } : {}), ...(rated.stays ? { stays: true as const } : {}) }));
-          }
+          const rated = await send<AutoRated>("POST", "/api/auto/rate", { id: step.line.id, rating: "wrong", ...(reason ? { reason } : {}), ...(asked ? { rest: asked } : {}) });
+          if (asked && rated.kept !== step.kept) change(({ line, said, reason: now }) => ({ line, said, reason: now, ...doneBy(rated) }));
+          if (asked) setCards((before) => standing(before, asked, rated.rest));
           setLive(reason ? JUDGE_WORDS.reasonSaved : JUDGE_WORDS.reasonGone);
         } catch (error) {
           change((was) => (was.reason === reason ? { ...was, reason: step.reason } : was));
@@ -190,7 +256,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
         }
       });
     },
-    [messageOf],
+    [cards, messageOf],
   );
 
   const closeBox = () => {
@@ -265,7 +331,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
     );
   }
 
-  if (!total) {
+  if (!hand.lines.length) {
     const none = hand.open === 0;
     const [title, lead, more] = !none
       ? [JUDGE_WORDS.fewHeading, JUDGE_WORDS.fewLead(hand.open), JUDGE_WORDS.fewMore]
@@ -298,11 +364,16 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
     );
   }
 
-  const count = (said: Step["said"]) => steps.filter((step) => step.said === said).length;
+  // What went out with a wrong line is in no count, whatever was said of it before.
+  const wentOut = new Set(steps.flatMap((step) => step.also ?? [])), counted = steps.filter((step) => !wentOut.has(step.line.id));
+  const count = (said: Step["said"]) => counted.filter((step) => step.said === said).length;
   const [right, wrong, notSure, later] = [count("right"), count("wrong"), count("not_sure"), count("later")];
-  const keptWrong = steps.filter((step) => step.said === "wrong" && step.kept !== undefined).length;
+  const keptFor = new Map<string, number>();
+  for (const { said, kept } of counted) if (said === "wrong" && kept !== undefined) keptFor.set(kept, (keptFor.get(kept) ?? 0) + 1);
+  const outWrong = counted.filter((step) => step.said === "wrong" && step.kept === undefined).length;
+  const more = counted.reduce((sum, step) => sum + (step.under ?? 0), 0);
   const judged = right + wrong;
-  const recent = steps.filter((step) => step.said !== "later").slice(-RECENT).reverse();
+  const recent = counted.filter((step) => step.said !== "later").slice(-RECENT).reverse();
   const at = steps.length + 1;
 
   const alert = failed && (
@@ -331,8 +402,8 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
         <p className="jg-srcs-h">{JUDGE_WORDS.sources(current.sourcesList.length)}</p>
         <ul>
           {current.sourcesList.map((source, i) => {
-            const open = openSources.has(i);
-            const title = source.place ? `${source.title}, ${source.place}` : source.title;
+            const open = openSources.has(i), places = [source, ...(source.more ?? [])];
+            const named = (place: string | null) => (place ? `${source.title}, ${place}` : source.title);
             return (
               <li key={`${source.link}:${i}`}>
                 <button
@@ -348,14 +419,19 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
                     })
                   }
                 >
-                  {title}
+                  {named(places.length > 1 ? JUDGE_WORDS.places(places.length) : source.place)}
                 </button>
                 {open && (
                   <div className="mo-appear">
-                    {source.passage && <blockquote className="jg-quote">“{source.passage}”</blockquote>}
-                    <button type="button" className="lk jg-paper" aria-label={`${JUDGE_WORDS.openPaper}: ${title}`} onClick={(e) => onOpenSource(source.link, e.currentTarget)}>
-                      {JUDGE_WORDS.openPaper}
-                    </button>
+                    {places.map(({ link, place, passage }, k) => (
+                      <div key={`${link}:${k}`} className="jg-place">
+                        {places.length > 1 && place && <p className="soft sm">{place}</p>}
+                        {passage && <blockquote className="jg-quote">“{passage}”</blockquote>}
+                        <button type="button" className="lk jg-paper" aria-label={`${JUDGE_WORDS.openPaper}: ${named(place)}`} onClick={(e) => onOpenSource(link, e.currentTarget)}>
+                          {JUDGE_WORDS.openPaper}
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </li>
@@ -364,7 +440,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
         </ul>
       </div>
       <p className="jg-note" id="jg-note">
-        {mirror ? JUDGE_WORDS.noteCopy : current.made ? JUDGE_WORDS.noteMade : JUDGE_WORDS.noteAdded}
+        {mirror ? JUDGE_WORDS.noteCopy : `${current.made ? JUDGE_WORDS.noteMade : JUDGE_WORDS.noteAdded} ${JUDGE_WORDS.noteWrong(current)}`}
       </p>
     </>
   );
@@ -439,16 +515,21 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
                   <strong>{JUDGE_WORDS.nRight(right)}</strong>: {JUDGE_WORDS.nRightMeans(right)}
                 </li>
               )}
-              {wrong - keptWrong > 0 && (
+              {outWrong > 0 && (
                 <li>
-                  <strong>{JUDGE_WORDS.nWrong(wrong - keptWrong)}</strong>: {JUDGE_WORDS.nWrongMeans}
+                  <strong>{JUDGE_WORDS.nWrong(outWrong)}</strong>: {JUDGE_WORDS.nWrongMeans}
                 </li>
               )}
-              {keptWrong > 0 && (
+              {more > 0 && (
                 <li>
-                  <strong>{JUDGE_WORDS.nWrong(keptWrong)}</strong>: {JUDGE_WORDS.nKeptMeans}
+                  <strong>{JUDGE_WORDS.nMore(more)}</strong>: {JUDGE_WORDS.nMoreMeans}
                 </li>
               )}
+              {[...keptFor].map(([why, many]) => (
+                <li key={why}>
+                  <strong>{JUDGE_WORDS.nWrong(many)}</strong>: {JUDGE_WORDS.nKeptMeans(many, why)}
+                </li>
+              ))}
               {notSure > 0 && (
                 <li>
                   <strong>{JUDGE_WORDS.nNotSure(notSure)}</strong>: {JUDGE_WORDS.nNotSureMeans}
@@ -461,7 +542,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
               )}
               {level && judged > 0 && (
                 <li>
-                  <strong>{JUDGE_WORDS.levelSame(level)}</strong> {level === "wide" && right / judged < POOR ? JUDGE_WORDS.tryCareful : JUDGE_WORDS.levelYours}
+                  <strong>{JUDGE_WORDS.levelSame(level)}</strong> {next?.careful ? JUDGE_WORDS.tryCareful : JUDGE_WORDS.levelYours}
                 </li>
               )}
             </ul>
@@ -470,6 +551,11 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
               <a className="btn btn-yes mo-press" href={waitingAutoHref()}>
                 {JUDGE_WORDS.done}
               </a>
+              {!!next?.lines.length && (
+                <button type="button" className="btn mo-press" data-jg-another onClick={() => deal(next)}>
+                  {JUDGE_WORDS.another}
+                </button>
+              )}
               <a className="btn mo-press" href={settingsAutomaticHref()}>
                 {JUDGE_WORDS.changeLevel}
               </a>
@@ -505,7 +591,7 @@ export function Judge({ mirror, level, everTaken, onOpenSource, onSessionEnded }
                   {last.kept === undefined ? JUDGE_WORDS.takenOut : last.kept === "edited by the owner" ? JUDGE_WORDS.keptChanged : JUDGE_WORDS.keptOther}
                 </h3>
                 <p className="sm mo-appear" id="jg-box-p">
-                  {last.kept !== undefined ? JUDGE_WORDS.keptWhy(claimOf(last.line), last.kept) : last.stays ? JUDGE_WORDS.addedOut(claimOf(last.line)) : JUDGE_WORDS.lineOut(claimOf(last.line))}
+                  {last.kept !== undefined ? JUDGE_WORDS.keptWhy(claimOf(last.line), last.kept) : last.stays ? JUDGE_WORDS.addedOut(claimOf(last.line)) : JUDGE_WORDS.lineOut(claimOf(last.line), last.under ?? 0)}
                 </p>
               </div>
               <div className="auto-acts">

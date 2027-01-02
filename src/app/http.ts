@@ -25,7 +25,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = TwinProblemCode | "session_ended" | "held" | "not_found" | "mirror" | "no_model" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
+export type ErrorCode = TwinProblemCode | "session_ended" | "held" | "not_found" | "mirror" | "no_model" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "not_in_use" | "bad_place" | "no_link" | "site" | "internal";
 
 export class AppError extends Error {
   readonly status: number;
@@ -101,6 +101,7 @@ export function decisionError(error: unknown): AppError {
   const known = knownProblem(error);
   if (known) return asAppError(known);
   if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
+  if (error instanceof DecisionError && error.code === "not_in_use") return new AppError(409, "not_in_use", `${error.message}. Nothing was changed.`);
   if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
   if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
   if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();

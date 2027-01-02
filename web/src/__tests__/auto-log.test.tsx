@@ -35,6 +35,9 @@ function makeLine(overrides: Partial<AutoLogLine> & { id: number; pass: number; 
     jobId: overrides.jobId !== undefined ? overrides.jobId : 10,
     jobKey: overrides.jobKey,
     rating: overrides.rating ?? null,
+    yes: overrides.yes ?? false,
+    yesWent: overrides.yesWent ?? false,
+    kept: overrides.kept ?? null,
     sourcesList: overrides.sourcesList ?? [
       {
         link: `sosia:document/${overrides.id}`,

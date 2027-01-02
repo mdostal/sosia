@@ -265,6 +265,7 @@ export const AUTO_LOG_WORDS = {
   settingsLink: "Settings",
   judge: "Judge what was taken in",
   ratedRight: "You judged it right. It counts as your yes.",
+  ratedRightWent: "You judged it right. That yes went with the paper you forgot.",
   ratedWrong: "You judged it wrong.",
   ratedNotSure: "You were not sure.",
   takeBackRating: "Take that back",
@@ -354,13 +355,22 @@ export const AUTO_KIND_WORDS: Record<string, string> = {
 
 const some = (count: number, one: string, many: string): string => `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 
-/** Why a wrong line stays (workedOnSince in src/record.ts), as the end of a sentence. */
+/** Why a wrong line stays (workedOnSince and goesWith in src/), as the end of a sentence. */
 const KEPT_WHY: Record<string, string> = {
   "edited by the owner": "because you changed it since",
   "confirmed by the owner": "because your yes rests on it",
   "you said no to it since": "because you said no to it already",
   "joined with another fact; undo the join first": "because it was joined with another fact. Undo that join first to take it out",
+  "something under it is edited by the owner": "because you changed something that rests on it",
+  "something under it is confirmed by the owner": "because something that rests on it has your yes",
+  "you said no to something under it since": "because you said no to something that rests on it",
+  "something under it is joined with another fact; undo the join first": "because something that rests on it was joined with another fact. Undo that join first to take it out",
+  "something else on file rests on it": "because something else on file rests on it",
 };
+const keptWhy = (why: string): string => KEPT_WHY[why] ?? "because something was added to it since";
+
+/** A line judged wrong that is still in use, in the log. */
+export const ratedWrongKept = (why: string): string => `You judged it wrong. It stays, ${keptWhy(why)}.`;
 
 export const JUDGE_REASONS = [
   ["wrong_date", "Wrong date"],
@@ -379,8 +389,17 @@ export const JUDGE_WORDS = {
   takenIn: (level: string, pass: number): string => `taken in at ${level} in pass ${pass}`,
   sources: (count: number): string => `Sources (${count})`,
   openPaper: "Open the paper",
-  noteMade: "Right counts as your yes from now on. Wrong takes it out, unless you said yes to it or changed it since.",
-  noteAdded: "It was on file before; the pass added to it. Right counts as your yes to it from now on. Wrong takes out only what was added.",
+  places: (count: number): string => `${count} places`,
+  noteMade: "Right counts as your yes from now on.",
+  noteAdded: "It was on file before; the pass added to it. Right counts as your yes to it from now on.",
+  noteWrong: ({ made, under, keeps }: { made: boolean; under: number; keeps: string | null }): string =>
+    keeps !== null
+      ? `Wrong is noted, but ${made ? "it" : "what was added"} stays, ${keptWhy(keeps)}.`
+      : !made
+        ? "Wrong takes out only what was added."
+        : under
+          ? `Wrong takes it out, and takes out ${under.toLocaleString("en")} more that came in with it.`
+          : "Wrong takes it out.",
   noteCopy: "You can read each line and its sources here. Later shows the next one.",
   answers: "Judge this line",
   right: "Right",
@@ -401,11 +420,14 @@ export const JUDGE_WORDS = {
   keysLead: "Keys when the card has focus:",
   keys: ["→ Right", "← Wrong", "↑ Not sure", "↓ Later", "Ctrl Z Undo"],
   takenOut: "Taken out.",
-  lineOut: (claim: string): string => `“${claim}” is out, and will not come back in the next pass.`,
+  lineOut: (claim: string, more: number): string =>
+    more ? `“${claim}” is out, and so ${more === 1 ? "is" : "are"} ${more.toLocaleString("en")} more that came in with it. They will not come back in the next pass.` : `“${claim}” is out, and will not come back in the next pass.`,
+  cardGone: "That line can no longer be judged, so its card is gone. Nothing was changed.",
+  othersGone: (count: number): string => `${some(count, "other card", "other cards")} can no longer be judged and left the hand.`,
   addedOut: (claim: string): string => `What the pass added to “${claim}” is out. The line was on file before, so it stays.`,
   keptChanged: "Kept as you changed it.",
   keptOther: "Kept.",
-  keptWhy: (claim: string, why: string): string => `“${claim}” stays, ${KEPT_WHY[why] ?? "because something was added to it since"}. Your “wrong” is noted.`,
+  keptWhy: (claim: string, why: string): string => `“${claim}” stays, ${keptWhy(why)}. Your “wrong” is noted.`,
   next: "Next card",
   close: "Close",
   sayWhy: "Say why, if you want. Reasons keep no names or employers.",
@@ -420,7 +442,9 @@ export const JUDGE_WORDS = {
   nRightMeans: (count: number): string => (count === 1 ? "it now counts as your yes." : "each now counts as your yes."),
   nWrong: (count: number): string => `${count} wrong`,
   nWrongMeans: "taken out, and will not come back in the next pass.",
-  nKeptMeans: "kept, because of what you did since.",
+  nKeptMeans: (count: number, why: string): string => `${count === 1 ? "kept" : "each kept"}, ${keptWhy(why)}.`,
+  nMore: (count: number): string => `${count.toLocaleString("en")} more`,
+  nMoreMeans: "went out with what was wrong, and not counted.",
   nNotSure: (count: number): string => `${count} not sure`,
   nNotSureMeans: "not counted. Nothing changed.",
   nLater: (count: number): string => `${count} for later`,
@@ -429,6 +453,7 @@ export const JUDGE_WORDS = {
   levelYours: "Sosia never changes it by itself.",
   tryCareful: "At careful, two sources must agree. You can choose it in Settings; Sosia never changes the level by itself.",
   done: "Done",
+  another: "Another hand",
   changeLevel: "Change level in Settings",
   fewHeading: "Too few to judge yet",
   fewLead: (open: number): string => `Only ${some(open, "line", "lines")} can be judged now. A hand opens once there are at least 5.`,

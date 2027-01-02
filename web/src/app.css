@@ -8731,6 +8731,12 @@ main:has(.jg) {
   font-family: var(--font-heading);
   overflow-wrap: anywhere;
 }
+.jg-place + .jg-place {
+  margin-top: 8px;
+}
+.jg-place p {
+  margin: 0;
+}
 .jg-note {
   margin: 12px 0 0;
   padding-top: 10px;
@@ -8926,6 +8932,16 @@ main:has(.jg) {
   }
   .jg-ans .btn-yes {
     grid-column: 1 / -1;
+  }
+}
+/* On a phone the box is a bar over the answers: in view wherever the page is, until it is closed. */
+@media (max-width: 760px) and (min-height: 560px) {
+  .jg-box {
+    position: sticky;
+    bottom: calc(var(--bar-h) + 8px + env(safe-area-inset-bottom, 0px));
+    z-index: 7;
+    max-height: calc(100vh - var(--bar-h) - 24px);
+    overflow-y: auto;
   }
 }
 @media (max-width: 359px) {
