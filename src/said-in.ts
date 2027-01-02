@@ -76,7 +76,8 @@ function containsFlat(passage: string, value: string): boolean {
 }
 
 const SMALL = new Set("a an the and or of in on at to for from by with as is was were be been it its this that their his her my our i we they he she into over under than then so but not no".split(" "));
-const wordsOf = (text: string): string[] => flat(text).toLowerCase().match(/[\p{L}\p{N}]+(?:[.,'’][\p{L}\p{N}]+)*/gu) ?? [];
+/** "Zorvani's" is the word "zorvani", and 12,000 the number 12000. */
+const wordsOf = (text: string): string[] => (flat(text).toLowerCase().match(/[\p{L}\p{N}]+(?:[.,'’][\p{L}\p{N}]+)*/gu) ?? []).map((word) => word.replace(/['’]s$/, "").replace(/(?<=\d),(?=\d{3})/g, ""));
 /** Whether a summary was taken from this passage: it stands there, or every word of it that says something does. */
 export function summaryFrom(passage: string, summary: string): boolean {
   if (containsText(passage, summary)) return true;
@@ -86,14 +87,35 @@ export function summaryFrom(passage: string, summary: string): boolean {
   return says.every((word) => there.has(word));
 }
 
-/** A whole paper, read once, to ask about many details: whether it has a date, these words, or much of a summary. */
-export function paperText(text: string): { dates: ReturnType<typeof datesIn>; has(value: string): boolean; muchOf(summary: string): boolean } {
-  const all = flat(text), there = new Set(wordsOf(text));
+/** The words a text writes with a capital inside a sentence: a name of something, as far as the writing tells. */
+const namesIn = (text: string): Set<string> => new Set([...text.matchAll(/(?<=[\p{L}\p{N},;:&/)][ \t]+(?:[("'“‘*]+)?)\p{Lu}[\p{L}\p{N}]+/gu)].flatMap(([word]) => wordsOf(word)).filter((word) => !SMALL.has(word)));
+/** Dates as people shorten them: "'14", "FY16", "3/14", "Mar 14". Too loose to show a date by, enough to say that a paper may have it. */
+function shortDates(text: string): string[] {
+  const years = (two: string): string[] => [`20${two}`, `19${two}`], found: string[] = [];
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}])(?:FY\s?['’]?|['’])(\d{2})(?![\p{L}\p{N}])/giu)) found.push(...years(m[1]!));
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}])FY\s?(\d{4})(?!\d)/giu)) found.push(m[1]!);
+  for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}/.])(?:(${MONTH})\\s*['’]?|(\\d{1,2})/)(\\d{2})(?![\\p{L}\\p{N}]|[/.:]\\d)`, "giu"))) for (const y of years(m[3]!)) { const one = day(y, m[1] ? monthOf(m[1]) : Number(m[2])); if (one) found.push(one); }
+  return found;
+}
+/** What is known of a fact without the paper: its names, and what its open sources say. */
+export interface Known { names: readonly string[]; open: readonly string[] }
+
+/** A whole paper, read once, to ask about many details: whether it has a date, these words, or a summary in other words. */
+export function paperText(text: string): { dates: ReturnType<typeof datesIn>; has(value: string): boolean; muchOf(summary: string, known: Known): boolean } {
+  const all = flat(text), there = new Set(wordsOf(text.replace(/(?<![\d:])\d{1,2}:\d{2}(?::\d{2})?(?![\d:])/g, " "))), capitals = namesIn(text), { dates, ongoing } = datesIn(text);
+  // The time a turn has in a transcript ("0:10") is no number that somebody said.
   return {
-    dates: datesIn(text),
+    dates: { dates: [...dates, ...shortDates(text)], ongoing },
     has: (value) => containsFlat(all, value),
-    // Other words can say the same, so half of the words that say something are enough to doubt it.
-    muchOf(summary) { const says = [...new Set(wordsOf(summary).filter((word) => !SMALL.has(word)))]; return says.length === 0 || says.filter((word) => there.has(word)).length * 2 >= says.length; },
+    muchOf(summary, { names, open }) {
+      const own = new Set(names.flatMap(wordsOf)), says = [...new Set(wordsOf(summary).filter((word) => !SMALL.has(word) && !own.has(word)))], shared = says.filter((word) => there.has(word));
+      // A name or a number that is in this paper and in nothing that is open came from here, however the rest is put.
+      // The first word of a sentence has its capital anyway: it is a name when this paper writes it as one.
+      const called = new Set([...namesIn(summary), ...summary.split(/(?<=[.!?:;\n])\s+/).flatMap((part) => wordsOf(part).slice(0, 1)).filter((word) => capitals.has(word))]), isOpen = new Set(open.flatMap(wordsOf));
+      if (shared.some((word) => !isOpen.has(word) && (/\d/.test(word) || called.has(word)))) return true;
+      // Other words can say the same, so half of the words that say something are enough to doubt it.
+      return says.length > 0 && shared.length * 2 >= says.length;
+    },
   };
 }
 
@@ -105,5 +127,26 @@ const LEVEL: Record<string, string[]> = {
   architect: ["expert", "architect", "mastery", "master"],
   rusty: ["rusty"],
 };
+/** Every word for it, for asking whether a held paper may have it. */
 export const levelWords = (tier: string): string[] => LEVEL[tier] ?? [tier];
-export const levelIn = (passage: string, tier: string): boolean => levelWords(tier).some((word) => containsText(passage, word));
+/** Titles, degrees and everyday words: they never give a level, wherever they stand. */
+const NO_LEVEL = new Set(["entry", "working", "architect", "master", "mastery"]);
+/**
+ * Whether a passage says this level of this very skill, and of nothing else: "Ropework, expert" alone on its line, one of
+ * a list of skills as "Ropework (expert)" or "Ropework: expert", or "expert in Ropework" at the start. A level word
+ * anywhere else is about a job, a firm, a degree or somebody else.
+ */
+export function levelIn(passage: string, tier: string, names: readonly string[]): boolean {
+  const any = (words: readonly string[]): string => `(?:${words.map((word) => escaped(flat(word))).sort((a, b) => b.length - a.length).join("|")})`;
+  const words = levelWords(tier).filter((word) => !NO_LEVEL.has(word)), called = names.filter((name) => flat(name));
+  if (!words.length || !called.length) return false;
+  const level = `${any(words)}(?: level)?`, name = any(called);
+  const alone = new RegExp(`^${name}\\s*(?:[,:|–—-]|\\s-)\\s*${level}$|^${name}\\s*\\(${level}\\)$`, "iu"), listed = new RegExp(`^${name}\\s*(?:\\(${level}\\)|(?::|[–—]|\\s-\\s)\\s*${level})$`, "iu");
+  const first = new RegExp(`^(?:(?:i am|i['’]m)\\s+)?(?:an?\\s+)?${level}\\s+(?:in|at|with|of)\\s+${name}$`, "iu");
+  return passage.split(/[\n;•]|(?<=[.!?])\s+/).some((part) => {
+    const said = flat(part).replace(/^[-*·\s]+|[.!?\s]+$/g, "").replace(/^(?:[\p{L}]+ )?(?:skills?|tools?|technolog(?:y|ies)|languages?|methods?)\s*:\s*/u, "");
+    // "Fortran, Basic" are two languages.
+    if (/[,|]\s*(?:Basics?|BASIC|Fluent)\W*$/.test(part)) return false;
+    return alone.test(said) || first.test(said) || said.split(",").some((item) => listed.test(item.trim()));
+  });
+}

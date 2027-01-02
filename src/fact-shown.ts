@@ -6,7 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { judgeOf } from "./certificate-shown.ts";
-import { heldTexts, type Judged, judging, type Piece, type ShownReading, wasThere } from "./detail-shown.ts";
+import { heldTexts, type Judged, judging, oneWrite, type Piece, type ShownReading, wasThere } from "./detail-shown.ts";
 import { type EvidenceHolds, evidenceHolds, evidenceSetAside, heldOnRecord, targetsHeld } from "./evidence-held.ts";
 import { datesOf, type FactDates, readWrittenDate } from "./graph/dates.ts";
 import { type CareerNode, type CareerNodeKind, type FluencyTier, getCareerNode, getCareerNodes } from "./graph/index.ts";
@@ -180,7 +180,7 @@ export function factsShown(db: DatabaseSync, given: Partial<ShownReading> = {}):
     const pieces = evidence(target), free = open(pieces).map((e) => e.passage), heldPieces = pieces.filter((e) => heldOnRecord(evHolds, e) && !OWN_NOTE.test(e.source));
     const row = db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`).get(Number(target.split(":")[1])) as { updated_at: string } | undefined;
     const there = heldPieces.length > 0 && heldPieces.every((e) => wasThere(row?.updated_at, e.created_at)), opened = open(pieces);
-    const before = (value: string): boolean => there || (!ref && heldPieces.length > 0 && heldPieces.every((e) => opened.some((one) => wasThere(one.created_at, e.created_at)) && !(inPapers ??= heldTexts(db))(e)(/^\d{4}(?:-\d\d){0,2}$/.test(value) ? "from" : value.trim().split(/\s+/).length > 2 ? "summary" : "issuer", value)));
+    const before = (value: string): boolean => there || (!ref && heldPieces.length > 0 && heldPieces.every((e) => { const field = /^\d{4}(?:-\d\d){0,2}$/.test(value) ? "from" : value.trim().split(/\s+/).length > 2 ? "summary" : "issuer"; return !(field === "summary" && oneWrite(row?.updated_at, e.created_at)) && opened.some((one) => wasThere(one.created_at, e.created_at)) && !(inPapers ??= heldTexts(db))(e)(field, value, { names: [], open: free }); }));
     const dates = (): string[] => free.flatMap((passage) => datesIn(passage).dates);
     return (value) => (value && (before(value) || yes(value) || (/^\d{4}(?:-\d\d){0,2}$/.test(value) ? dates().some((one) => one.startsWith(value)) : free.some((passage) => containsText(passage, value) || value.trim().split(/\s+/).length > 2 && summaryFrom(passage, value))) || (/^\d{4}$/.test(value) && dates().some((one) => one.slice(0, 4) === value))) ? value : null);
   };

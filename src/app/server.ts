@@ -174,7 +174,7 @@ const QUERIES = {
     limit,
     // A cursor by name belongs to order=name, a cursor by id to the other order.
   }).refine((q) => q.after === undefined || q.after.includes("~") === (q.order === "name"), { path: ["after"] }),
-  evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
+  evidence: z.object({ fact: z.string().regex(/^sosia:fact\/\d+$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.
   waiting: z.object({ after: z.string().regex(/^s?\d+$/).optional(), limit }),

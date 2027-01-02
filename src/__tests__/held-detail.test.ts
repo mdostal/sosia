@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { careerCards } from "../career-cards.ts";
 import { themes } from "../connections.ts";
@@ -15,7 +15,7 @@ import { factsShown } from "../fact-shown.ts";
 import { addCareerEvidence, getCareerNode, upsertCareerNode, type CareerNodeKind } from "../graph/index.ts";
 import { createTwin, setMeta, twinDbPath } from "../home.ts";
 import { search, syncMeaning, type MeaningClient } from "../meaning.ts";
-import { listFacts } from "../owner.ts";
+import { listEvidence, listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, sayYesToFact, suggest, write, type Change } from "../record.ts";
 import { find, levelsNotShown, prove } from "../twin.ts";
@@ -103,7 +103,7 @@ it("what was on file before the held paper came stays, without any yes", () => {
   attach(other, said, LATER);
   write(home, (db) => void db.prepare("UPDATE career_nodes SET updated_at = ? WHERE id = ?").run(LATER.now, other));
   holdPaper(home, said.id);
-  expect(shown(other)).toMatchObject({ ...DATES, to: null });
+  expect(shown(other)).toMatchObject({ ...DATES, to: null, summary: null });
 });
 
 it("reads ordinary wording, and whole words and numbers only", () => {
@@ -204,4 +204,74 @@ it("the key of a card's line is the same whatever the held paper says", () => {
   expect(keys[0]!.before).not.toEqual(keys[1]!.before);
   expect(keys[0]!.now).toHaveLength(1);
   expect(keys[0]!.now).toEqual(keys[1]!.now);
+});
+
+it("a level word about a job, a firm or a degree gives no skill its level; one right beside its name does", () => {
+  const held = paper("b.txt", "Nobody there is better at it than Marlo"), lines: Array<[string, string, string | null]> = [
+    ["Kubernetes", "Solutions architect at Gullwing Ferries: Kubernetes, Terraform", null],
+    ["Jira", "Scrum master, ran the board in Jira", null],
+    ["Statistics", "Master of Science, Harbour School: Statistics", null],
+    ["Ropework", "Skills: Knots (basic), Ropework (expert)", "architect"],
+  ];
+  const ids = lines.map(([name, line]) => {
+    const id = fact("skill", name, { fluencyTier: "architect" }, [paper(`${name}.txt`, line)]);
+    // The pass over the held paper wrote the fact in the same go.
+    attach(id, held, LATER);
+    write(home, (db) => void db.prepare("UPDATE career_nodes SET updated_at = ? WHERE id = ?").run(LATER.now, id));
+    return id;
+  });
+  holdPaper(home, held.id);
+  expect(ids.map((id) => shown(id).level)).toEqual(lines.map(([, , level]) => level));
+});
+
+it("a summary with a name or a number of the held paper came from there, whenever it was written", () => {
+  const summary = "Led the billing migration for Zorvani Group, replacing a legacy platform and cutting hosting costs by 37 percent";
+  const held = paper("call.txt", "And we got Zorvani off the old stack with the billing move, 37% cheaper in the end"), other = paper("note.txt", "We spoke about Ropework and the weather");
+  const make = (name: string, text: string, one: Paper, written: string) => {
+    const id = fact(name === "Ropework" ? "skill" : "project", name, { summary: text }, [paper(`${name}.txt`, `${name} at Gullwing Ferries`)]);
+    attach(id, one, LATER);
+    write(home, (db) => void db.prepare("UPDATE career_nodes SET updated_at = ? WHERE id = ?").run(written, id));
+    return id;
+  };
+  const again = "2026-09-01T10:00:00.000Z", ids = [make("Billing move", summary, held, again), make("Ropework", "Used Ropework daily", other, again), make("Berth planner", "Replaced the paper lists", held, LATER.now), make("Tide table", "Replaced the paper lists", held, again)];
+  holdPaper(home, held.id);
+  holdPaper(home, other.id);
+  expect(ids.map((id) => shown(id).summary)).toEqual([null, "Used Ropework daily", null, "Replaced the paper lists"]);
+});
+
+describe("an open line with the words of a held paper", () => {
+  const LINE = "Kiln keeper, Zorvani Pottery, March 1951 to August 1957", REST = Array.from({ length: 12 }, (_, i) => `Kept oven ${i} of the yard warm through the winter of the long frost`).join("\n");
+  const JAN = "2026-01-05T10:00:00.000Z", MAY = "2026-05-05T10:00:00.000Z";
+  const put = (name: string, text: string, now: string): Paper => ({ ...addDocument(home, { name, text }, { now }), text: LINE });
+  /** The role stands on both papers; the other one is held. Whether its years and the open line show. */
+  const look = (open: Paper, held: Paper, read_ = LATER) => {
+    const id = fact("role", "Kiln keeper", { validFrom: "1951-03", validTo: "1957-08" }, []);
+    attach(id, held, read_);
+    attach(id, open, read_);
+    // The fact came in with both readings, so only the lines can tell who says its years.
+    write(home, (db) => void db.prepare("UPDATE career_nodes SET created_at = ?, updated_at = ? WHERE id = ?").run(read_.now, read_.now, id));
+    holdPaper(home, held.id);
+    const { from } = shown(id), passages = read((db) => listEvidence(db, { fact: `sosia:fact/${id}` }).items.map((one) => one.says)).filter(Boolean);
+    return [from, passages.length];
+  };
+  const version = (more: string) => `${LINE}\n${REST}\n${more}`;
+  it.each([["the older version is held", MAY, JAN], ["the newer version is held", JAN, MAY]])("%s: the other says it itself", (_what, open, held) => {
+    expect(look(put("resume-a.txt", version("One more line"), open), put("resume-b.txt", version("And another end"), held))).toEqual(["1951-03", 1]);
+  });
+  it("a note that was there before the held paper cannot quote it", () => {
+    expect(look(put("note.txt", `For the record: ${LINE}`, JAN), put("letter.txt", `${LINE}\nKept away.`, MAY))).toEqual(["1951-03", 1]);
+  });
+  it.each([["a later note", MAY], ["a note of the same day's load", JAN]])("%s may quote it, and waits with it", (_what, when) => {
+    expect(look(put("note.txt", `For the record: ${LINE}`, when), put("letter.txt", `${LINE}\nKept away.`, JAN))).toEqual([null, 0]);
+  });
+  it("words that do not stand in their own paper are as old as their reading", () => {
+    expect(look({ ...put("note.txt", "Something else altogether", JAN), text: LINE }, put("letter.txt", `${LINE}\nKept away.`, MAY))).toEqual([null, 0]);
+  });
+  it("is asked again when a paper is held, also of what was held for it by an older Sosia", () => {
+    const open = put("resume-a.txt", version("One more line"), MAY), held = put("resume-b.txt", version("And another end"), JAN);
+    look(open, held);
+    write(home, (db) => void db.prepare("INSERT INTO held_evidence (evidence_id, recording_id, reason, source) SELECT id, NULL, 'it quotes a held paper', ? FROM career_evidence WHERE source LIKE ?").run(held.link, `${open.link}#%`));
+    holdPaper(home, paper("else.txt", "Nothing to do with it").id);
+    expect(read((db) => db.prepare("SELECT COUNT(*) AS n FROM held_evidence WHERE reason = 'it quotes a held paper'").get())).toEqual({ n: 0 });
+  });
 });

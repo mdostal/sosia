@@ -14,7 +14,7 @@ import { activeJoinedSources, hasTable, joinedAway, keyPrint } from "./joined.ts
 import { agreed, type Brought, detailsOf, type Details, filledBy, hadBefore, isDate, ownerCovers, type Said, saidBy, type Says } from "./owner-saw.ts";
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
 import { episodeIdOf, ownerNames } from "./recording-hold.ts";
-import { containsText, datesIn, levelIn, levelWords as LEVEL_WORDS, paperText, summaryFrom } from "./said-in.ts";
+import { containsText, datesIn, type Known, levelIn, levelWords, paperText, summaryFrom } from "./said-in.ts";
 
 export interface ShownReading {
   evHolds: EvidenceHolds;
@@ -33,6 +33,9 @@ const day = (value: unknown): number => Date.parse(typeof value === "string" && 
 /** Whether what was written at `then` was there before a piece came at `came`. Unknown is no. */
 export const wasThere = (then: unknown, came: unknown): boolean => day(then) + ONE_WRITE < day(came);
 
+/** Whether the last writing of a fact and the coming of a piece were one write: then nothing tells that what was written was there before. */
+export const oneWrite = (then: unknown, came: unknown): boolean => Math.abs(day(then) - day(came)) <= ONE_WRITE;
+
 /** What a change says of one detail. */
 function inChange(change: unknown, field: string, kind: CareerNodeKind): string | null {
   const said = (change ?? {}) as Record<string, unknown>, value = (name: string): string | null => (typeof said[name] === "string" && (said[name] as string).trim() ? (said[name] as string) : null);
@@ -42,11 +45,11 @@ function inChange(change: unknown, field: string, kind: CareerNodeKind): string 
   return said.do === "fact" && GIVEN.has(field) ? value(field) : null;
 }
 /** What is on file of a detail, as far as a passage contains it. */
-function inPassage(passage: string, field: string, onFile: string, of: Details, read: (passage: string) => ReturnType<typeof datesIn>): string | null {
+function inPassage(passage: string, field: string, onFile: string, of: Details, names: readonly string[], read: (passage: string) => ReturnType<typeof datesIn>): string | null {
   if (isDate(field)) return longest(read(passage).dates.map((one) => agreed(field, onFile, one)));
   if (field === "going") { const { dates, ongoing } = read(passage); return ongoing && (!of.from || dates.some((one) => agreed("from", of.from!, one) !== null)) ? onFile : null; }
   if (field === "summary") return summaryFrom(passage, onFile) ? onFile : null;
-  if (field === "level") return levelIn(passage, onFile) ? onFile : null;
+  if (field === "level") return levelIn(passage, onFile, names) ? onFile : null;
   // "Not given by the Kiln Guild" is no word for the Kiln Guild.
   passage = passage.replace(/(?<![\p{L}\p{N}])(?:not|never)(?![\p{L}\p{N}])[^.;\r\n]*/giu, " ");
   return containsText(passage, onFile) || (field === "issuer" && without(passage, onFile) !== null) ? onFile : null;
@@ -54,7 +57,7 @@ function inPassage(passage: string, field: string, onFile: string, of: Details, 
 const longest = (all: ReadonlyArray<string | null>): string | null => all.reduce((best, one) => (one !== null && one.length > (best?.length ?? 0) ? one : best), null);
 
 /** Whether the held papers themselves have a detail anywhere. Told from the whole paper where Sosia has it, else from the passage. */
-export function heldTexts(db: DatabaseSync): (piece: Piece) => (field: string, onFile: string) => boolean {
+export function heldTexts(db: DatabaseSync): (piece: Piece) => (field: string, onFile: string, known?: Known) => boolean {
   const papers = new Map<string, ReturnType<typeof paperText>[]>();
   const body = (source: string): string => {
     const document = DOCUMENT_SOURCE.exec(source);
@@ -69,11 +72,11 @@ export function heldTexts(db: DatabaseSync): (piece: Piece) => (field: string, o
     const read = (key: string, text: () => string): ReturnType<typeof paperText>[] => { let found = papers.get(key); if (!found) { const words = text(); papers.set(key, (found = words ? [paperText(words)] : [])); } return found; };
     const all = [...read(` ${piece.passage}`, () => piece.passage), ...whole.flatMap((one) => read(one, () => body(one)))];
     // Which papers a fact was made from, and how sure that was, is said by no paper itself: nobody can tell.
-    return (field, onFile) => field === "refs" || field === "confidence" || all.some((paper) => {
+    return (field, onFile, known = { names: [], open: [] }) => field === "refs" || field === "confidence" || all.some((paper) => {
       if (isDate(field)) return paper.dates.dates.some((one) => agreed(field, onFile, one) !== null);
       if (field === "going") return paper.dates.ongoing;
-      if (field === "summary") return paper.muchOf(onFile);
-      if (field === "level") return LEVEL_WORDS(onFile).some((word) => paper.has(word));
+      if (field === "summary") return paper.muchOf(onFile, known);
+      if (field === "level") return levelWords(onFile).some((word) => paper.has(word));
       if (field.startsWith("attr.")) return textsIn(onFile).some((one) => paper.has(one));
       return paper.has(onFile);
     });
@@ -115,6 +118,9 @@ export function judging(db: DatabaseSync, read: () => ShownReading): Judge {
     const joined = (away ??= joinedAway(db)).size ? activeJoinedSources(db, node.id) : [], yeses = yesesOf([node.id, ...joined]);
     const joinsOf = (id: number): Brought[] => (!joined.length || !brought ? [] : (brought.all(id) as Array<{ at: string; moved: string }>).map((row) => ({ at: row.at, moved: JSON.parse(row.moved) as Brought["moved"] })));
     const changes = yeses.flatMap(({ each }) => each.filter((one) => sources.has(one.source)).map((one) => one.change)).filter(Boolean);
+    let called: string[] | undefined;
+    /** Its own name, and those of the facts joined into it. */
+    const names = (): string[] => (called ??= [node.name, ...joined.flatMap((id) => getCareerNode(id, { db })?.name ?? [])]);
     const papers = heldPieces.filter((e) => !OWN_NOTE.test(e.source));
 
     let saw: Says[] | undefined;
@@ -136,7 +142,8 @@ export function judging(db: DatabaseSync, read: () => ShownReading): Judge {
       if (written === null) written = ((writtenAt ??= db.prepare("SELECT updated_at FROM career_nodes WHERE id = ?")).get(node.id) as { updated_at: string } | undefined)?.updated_at;
       if (wasThere(written, paper.created_at)) return true;
       // An import keeps no order of its details, only of the papers: an open one came first, and the held one has nothing of it.
-      return free.some((e) => wasThere(e.created_at, paper.created_at)) && !(says ??= heldTexts(db))(paper)(field, onFile);
+      if ((field === "summary" || field === "level") && oneWrite(written, paper.created_at)) return false;
+      return free.some((e) => wasThere(e.created_at, paper.created_at)) && !(says ??= heldTexts(db))(paper)(field, onFile, { names: names(), open: free.map((e) => e.passage) });
     });
     /** Every held paper was read, and none gave this detail: then somebody else did. */
     const gaveNone = (field: string): boolean => GIVEN.has(field) && papers.length > 0 && papers.every(({ source }) => {
@@ -166,7 +173,7 @@ export function judging(db: DatabaseSync, read: () => ShownReading): Judge {
         if (was !== undefined) return was;
         // The open sources first: mostly one has it whole, and then nobody has to read a held paper.
         let open: string | null = null;
-        for (const e of free) if ((open = longest([open, inPassage(e.passage, field, onFile, of, datesOfPassage)])) === onFile) break;
+        for (const e of free) if ((open = longest([open, inPassage(e.passage, field, onFile, of, field === "level" ? names() : [], datesOfPassage)])) === onFile) break;
         const shown = open === onFile || seen(field, onFile) ? onFile
           : longest([open, ...covers().map((one) => agreed(field, onFile, one[field])), ...changes.map((change) => agreed(field, onFile, inChange(change, field, node.kind)))]) ?? another(field);
         known.set(key, shown);
