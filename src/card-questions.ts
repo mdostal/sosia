@@ -16,6 +16,7 @@ import { datesDisagree, sharedDate, titleRelation, type TitleClaim } from "./con
 import { sourceKeyOf } from "./distinct-sources.ts";
 import { heldOnRecord } from "./evidence-held.ts";
 import { namesOne } from "./held-names.ts";
+import { containsText } from "./said-in.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf } from "./graph/dates.ts";
 import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
@@ -45,6 +46,7 @@ import { datesPrint, employerSpellingPrint, oneOrTwoPrint, sourceNoPrint, versio
 import { ANSWER, nameValue, type Sides, sidesOf } from "./question-sides.ts";
 import { keepName, keepNamesOf } from "./kept-names.ts";
 import { employerOf, type FactIdentities, factIdentities, firstDay, type FactRow, normalizedDates, splitGluedRole, startsMeet } from "./suggestion-identity.ts";
+import { factStays, LATER_RESTS_ON_LINE, staysBecause, YES_FIRST } from "./stays-because.ts";
 import { everForgotten } from "./own-marks.ts";
 import { dropFact } from "./yes-went.ts";
 import { activeJoinedSources, joinedInto } from "./joined.ts";
@@ -88,17 +90,6 @@ export interface AnswerQuestionResult {
 }
 
 export type CardQuestionErrorCode = "changed" | "decided" | "not_found" | "bad_request";
-
-const LATER_RESTS_ON_LINE = "A later change rests on this line; take that one back first.";
-const YES_SINCE = "You said yes to something that came in with this answer. Take that yes back first.";
-/** Why an answer stays, by why something that came in with it has to. */
-const STAYS_BECAUSE: Readonly<Record<string, string>> = {
-  "confirmed by the owner": YES_SINCE,
-  "you said no to it since": "You said no to something that came in with this answer. Take that no back first.",
-  "edited by the owner": "You changed something that came in with this answer. Take that change back first.",
-  "joined with another fact; undo the join first": "Something that came in with this answer was joined with another. Undo that join first.",
-  "its employer is joined with another; undo the join first": "Something that came in with this answer was joined with another. Undo that join first.",
-};
 
 /** Fixed-message errors for card questions; never carry words of any paper. */
 export class CardQuestionError extends Error {
@@ -154,7 +145,11 @@ interface QuestionUndo {
   prevUpdatedAt?: string | null;
   /** What the owner's yeses covered of the details this answer changes: which ones and how much of them, never a word (owner-saw.ts). */
   saw?: Covered[];
+  /** Of "version": who gives the name the fact had: a suggestion, or a passage of its own (evidence id, where it starts, how long it is). */
   oldNameFrom?: number | null;
+  oldNameIn?: readonly [number, number, number];
+  /** That name itself, only where no passage of the fact has it. It goes when a paper of the fact is forgotten (forget-twin.ts). */
+  oldName?: string;
   renamed?: true;
   aliasCountBefore?: number;
   aliasCountAfter?: number;
@@ -2026,6 +2021,7 @@ export function answerQuestion(
 
               undo.renamed = true;
               undo.oldNameFrom = oldNameFrom;
+              if (oldNameFrom === null) Object.assign(undo, nameKept(db, nodeRow.id, nodeRow.name, ctx.evHolds));
               undo.prevUpdatedAt = nodeRow.updated_at;
             }
           }
@@ -2109,6 +2105,37 @@ export function answerQuestion(
   });
 }
 
+const OWN_NOTE = /^sosia:(?:suggestion|fact)\//;
+type NamePiece = { id: number; source: string; passage: string; stance: string | null; created_at: string };
+const namePieces = (db: DatabaseSync, factId: number): NamePiece[] =>
+  (db.prepare("SELECT id, source, passage, stance, created_at FROM career_evidence WHERE target = ? ORDER BY id").all(`node:${factId}`) as unknown as NamePiece[]).filter((piece) => !OWN_NOTE.test(piece.source));
+/** How an undo finds the name a fact had: where a passage has it, so that no paper's words are kept twice. An open passage first. */
+function nameKept(db: DatabaseSync, factId: number, name: string, evHolds: EvidenceHolds): Pick<QuestionUndo, "oldNameIn" | "oldName"> {
+  const said = namePieces(db, factId).filter((piece) => piece.passage.includes(name)), piece = said.find((one) => evHolds(one) === null) ?? said[0];
+  return piece ? { oldNameIn: [Number(piece.id), piece.passage.indexOf(name), name.length] } : { oldName: name };
+}
+/** The name a fact had before a "which version" answer. Not while only a held paper gives it, or once its paper is forgotten. */
+function nameBefore(db: DatabaseSync, factId: number, undo: QuestionUndo, answeredAt: string): string {
+  const FORGOTTEN = "Part of this answer was forgotten; it cannot be taken back.", HELD = "A source behind this answer is held; release it before taking this back.";
+  const holds = sourceHolds(db);
+  if (typeof undo.oldNameFrom === "number") {
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(undo.oldNameFrom) as SuggestionRow | undefined;
+    if (!row) throw new CardQuestionError("decided", FORGOTTEN);
+    const free = saidFreely(row, holds);
+    if (!free) throw new CardQuestionError("decided", HELD);
+    if (free.change.do !== "fact") throw new CardQuestionError("decided", "This answer cannot be taken back.");
+    return free.change.name;
+  }
+  if (!undo.oldNameIn && undo.oldName === undefined) throw new CardQuestionError("decided", "The name it had before was not kept, so this answer cannot be taken back.");
+  const pieces = namePieces(db, factId), [id, from, length] = undo.oldNameIn ?? [0, 0, 0];
+  // Another piece can get the number of one that went.
+  const at = undo.oldNameIn && pieces.find((piece) => Number(piece.id) === id && piece.created_at <= answeredAt), name = undo.oldName ?? at?.passage.slice(from, from + length);
+  if (!name) throw new CardQuestionError("decided", "The paper that gave the name it had before is not on it any more, so this answer cannot be taken back.");
+  const evHolds = evidenceHolds(db, holds);
+  if (pieces.some((piece) => heldOnRecord(evHolds, piece)) && !pieces.some((piece) => evHolds(piece) === null && piece.stance !== "denies" && containsText(piece.passage, name))) throw new CardQuestionError("decided", HELD);
+  return name;
+}
+
 const answerPicks = (answer: string | null): boolean => answer !== null && !["unknown", "other", "later"].includes(answer);
 
 /** Whether an older answer is about the same dates, one that a newer paper did not fit. */
@@ -2181,14 +2208,14 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         if (taken.length && (undo.kind !== "dates" || saidEarlier(db, row, undo))) for (const id of taken) back.add(id);
       }
       if (back.size) {
-        if (undo.kind === "employer_spelling" && undo.factId === undefined && answerPicks(row.answer) && yesSince(db, row, () => false)) throw new CardQuestionError("decided", YES_SINCE);
+        if (undo.kind === "employer_spelling" && undo.factId === undefined && answerPicks(row.answer) && yesSince(db, row, () => false)) throw new CardQuestionError("decided", YES_FIRST);
         const stays = giveBackIn(db, [...back], now);
-        if (stays) throw new CardQuestionError("decided", STAYS_BECAUSE[stays] ?? LATER_RESTS_ON_LINE);
+        if (stays) throw new CardQuestionError("decided", staysBecause(db, stays));
         undo = JSON.parse((db.prepare("SELECT undo FROM question_answers WHERE question = ?").get(row.question) as { undo: string }).undo) as QuestionUndo;
       }
       if (undo.taken && undo.factId !== undefined) {
         const fact = db.prepare("SELECT confirmation_state FROM career_nodes WHERE id = ? AND invalidated_at IS NULL").get(undo.factId) as { confirmation_state: string } | undefined;
-        if (!fact || fact.confirmation_state === "owner_confirmed") throw new CardQuestionError("decided", fact ? YES_SINCE : LATER_RESTS_ON_LINE);
+        if (!fact || fact.confirmation_state === "owner_confirmed") throw new CardQuestionError("decided", factStays(db, undo.factId));
       }
 
       // Refuse if a later yes touched the modified fact node, or if the node was later invalidated.
@@ -2212,7 +2239,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
             .prepare("SELECT invalidated_at FROM career_nodes WHERE id = ?")
             .get(undo.factId) as { invalidated_at: string | null } | undefined;
           if (!cur || cur.invalidated_at) {
-            throw new CardQuestionError("decided", LATER_RESTS_ON_LINE);
+            throw new CardQuestionError("decided", factStays(db, undo.factId));
           }
         }
       }
@@ -2310,7 +2337,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         }
         const aliases = curAliases.slice(0, undo.aliasCountBefore);
         const names = new Set([restoredName, ...aliases].map((name) => careerNodeKey("employer", name)));
-        if (yesSince(db, row, (key) => names.has(key))) throw new CardQuestionError("decided", YES_SINCE);
+        if (yesSince(db, row, (key) => names.has(key))) throw new CardQuestionError("decided", YES_FIRST);
         const nextAttr = { ...attr };
         if (aliases.length) nextAttr.aliases = aliases;
         else delete nextAttr.aliases;
@@ -2333,16 +2360,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
 
       // Undo version rename on certificate node, reading old name live through sourceHolds (rt-40b).
       if (undo.kind === "version" && undo.factId !== undefined && undo.renamed) {
-        if (undo.oldNameFrom === undefined || undo.oldNameFrom === null) {
-          throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
-        }
-        const oldRow = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(undo.oldNameFrom) as SuggestionRow | undefined;
-        if (!oldRow) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
-        const holds = sourceHolds(db);
-        const free = saidFreely(oldRow, holds);
-        if (!free) throw new CardQuestionError("decided", "A source behind this answer is held; release it before taking this back.");
-        if (free.change.do !== "fact") throw new CardQuestionError("decided", "This answer cannot be taken back.");
-        const oldName = free.change.name;
+        const oldName = nameBefore(db, undo.factId, undo, row.answered_at);
         const nodeRow = db
           .prepare("SELECT id, valid_from, valid_to, attributes, invalidated_at FROM career_nodes WHERE id = ?")
           .get(undo.factId) as { id: number; valid_from: string | null; valid_to: string | null; attributes: string; invalidated_at: string | null } | undefined;

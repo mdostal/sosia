@@ -74,23 +74,30 @@ export function yesSince(db: DatabaseSync, answer: QuestionAnswerRow, known: (ke
   return rows.some((row) => namedIn(row).some((one) => because("employer_spelling", asked, one) && !known(careerNodeKey("employer", one.firm!))));
 }
 
-/** Of facts that passes took in, those that stand as they do with an answer of the owner's: a year, a name, one job or two, the firm. */
+/**
+ * Of facts that passes took in, those that went in with an answer of the owner's: a year, a name, one job or two, the firm.
+ * What was on file before they answered did not, whatever the answer changed of it.
+ */
 export function withAnswer(db: DatabaseSync, facts: readonly number[]): Set<number> {
   const found = new Set<number>();
   if (!facts.length || !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_answers'").get()) return found;
-  const wanted = new Set(facts), firms = new Set<string>();
+  const wanted = new Set(facts), firms = new Map<string, string>();
+  const since = db.prepare("SELECT COALESCE((SELECT MIN(accepted_at) FROM auto_accepts WHERE target = 'node:' || n.id AND state = 'active'), created_at) AS at FROM career_nodes n WHERE id = ?");
+  const wentIn = new Map(facts.map((fact) => [fact, (since.get(fact) as { at: string } | undefined)?.at ?? ""]));
   for (const row of db.prepare("SELECT * FROM question_answers WHERE state = 'answered' AND answer <> 'unknown'").all() as unknown as QuestionAnswerRow[]) {
     const undo = JSON.parse(row.undo ?? "{}") as { taken?: number[]; pair?: unknown };
     if (undo.pair) continue;
-    for (const fact of [...(undo.taken ?? []), ...(row.about?.startsWith("node:") ? [Number(row.about.slice("node:".length))] : [])]) if (wanted.has(fact)) found.add(fact);
-    if (row.kind === "employer_spelling" && row.answer !== "other") for (const one of askedIn(db, row)) if (one.firm) firms.add(firmOf(one));
+    for (const fact of undo.taken ?? []) if (wanted.has(fact)) found.add(fact);
+    const about = row.about?.startsWith("node:") ? Number(row.about.slice("node:".length)) : undefined;
+    if (about !== undefined && wanted.has(about) && wentIn.get(about)! >= row.answered_at) found.add(about);
+    if (row.kind === "employer_spelling" && row.answer !== "other") for (const one of askedIn(db, row)) if (one.firm && !(firms.get(firmOf(one))! <= row.answered_at)) firms.set(firmOf(one), row.answered_at);
   }
   if (!firms.size) return found;
   // The firm they named, and a job there whose own papers write the firm another way.
   const at = db.prepare("SELECT id, name, key FROM career_nodes WHERE kind = 'employer' AND (id = ? OR id IN (SELECT to_id FROM career_edges WHERE from_id = ? AND invalidated_at IS NULL))");
   const lines = db.prepare("SELECT s.id, s.what, s.sources FROM suggestions s JOIN auto_accept_suggestions l ON l.suggestion_id = s.id JOIN auto_accepts a ON a.id = l.accept_id WHERE a.target = ? AND a.state = 'active'");
   for (const fact of wanted) {
-    const firm = found.has(fact) ? undefined : (at.all(fact, fact) as Array<{ id: number; name: string; key: string }>).find((one) => firms.has(employerCore(one.name)));
+    const firm = found.has(fact) ? undefined : (at.all(fact, fact) as Array<{ id: number; name: string; key: string }>).find((one) => firms.get(employerCore(one.name))! <= wentIn.get(fact)!);
     if (firm && (firm.id === fact || (lines.all(`node:${fact}`) as unknown as Row[]).some((row) => namedIn(row).some((one) => one.firm !== null && careerNodeKey("employer", one.firm) !== firm.key)))) found.add(fact);
   }
   return found;

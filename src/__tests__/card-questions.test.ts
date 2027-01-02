@@ -1031,6 +1031,67 @@ describe("PR #265 review blocker regressions", () => {
     expect(allAnswerRows()).toEqual([]);
   });
 
+  describe("Undo of a \"which version\" answer when the old name was on file and came from no waiting line", () => {
+    const made = (passage: string, more: Array<{ link: string; passage: string }> = []): { id: number; old: { id: number; link: string }; q: Question; undo: () => void } => {
+      const old = paper(passage), other = paper("Harbour safety 5, earned later.");
+      const id = write(home, (db) => {
+        const node = upsertCareerNode({ kind: "certification", name: "Harbour safety 4", confirmationState: "owner_confirmed" }, { db, now: NOW });
+        for (const one of [{ link: old.link, passage }, ...more]) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: one.link, passage: one.passage }, { db, now: NOW });
+        return node.id;
+      });
+      say(other.link, { do: "fact", kind: "certification", name: "Harbour safety 5" });
+      const q = read((db) => openQuestions(db)).questions[0]!;
+      expect(q.kind).toBe("version");
+      const choice = q.choices.find((one) => one.label === "Harbour safety 5")!.choice;
+      const done = answerQuestion(home, { print: q.print, question: q.question, choice }, AT);
+      expect(nameOf(id)).toBe("Harbour safety 5");
+      return { id, old, q, undo: () => takeBackAnswer(home, done.print, q.question, AT) };
+    };
+    const nameOf = (id: number): string => read((db) => getCareerNode(id, { db }))!.name;
+    const kept = (): string => JSON.stringify(allAnswerRows());
+
+    it("gives the name back that a paper on file says, and keeps none of its words", () => {
+      const { id, q, undo } = made("Earned Harbour safety 4 in May.");
+      expect(kept()).not.toContain("Harbour");
+      undo();
+      expect(nameOf(id)).toBe("Harbour safety 4");
+      expect(allAnswerRows()).toEqual([]);
+      expect(read((db) => openQuestions(db)).questions[0]).toEqual(q);
+    });
+
+    it("gives the name back that no paper says", () => {
+      const { id, undo } = made("The fourth course on safety.");
+      undo();
+      expect(nameOf(id)).toBe("Harbour safety 4");
+    });
+
+    for (const passage of ["Earned Harbour safety 4 in May.", "The fourth course on safety."]) it(`does not, and says why, while the paper is held: ${passage}`, () => {
+      const more = paper("A letter of thanks.");
+      const { id, old, undo } = made(passage, [{ link: more.link, passage: "A letter of thanks." }]);
+      holdPaper(home, old.id);
+      expect(undo).toThrow("A source behind this answer is held; release it before taking this back.");
+      expect(nameOf(id)).toBe("Harbour safety 5");
+      releasePaper(home, old.id);
+      undo();
+      expect(nameOf(id)).toBe("Harbour safety 4");
+    });
+
+    for (const passage of ["Earned Harbour safety 4 in May.", "The fourth course on safety."]) it(`says that part was forgotten once it was, and none of the name is left: ${passage}`, () => {
+      const more = paper("A letter of thanks.");
+      const { id, old, undo } = made(passage, [{ link: more.link, passage: "A letter of thanks." }]);
+      forget(home, old.link);
+      expect(kept()).not.toContain("Harbour safety");
+      expect(undo).toThrow("Part of this answer was forgotten; it cannot be taken back.");
+      expect(nameOf(id)).toBe("Harbour safety 5");
+    });
+
+    it("an answer of an earlier version, which did not keep the name, never says that something was forgotten", () => {
+      const { undo } = made("Earned Harbour safety 4 in May.");
+      write(home, (db) => db.exec("UPDATE question_answers SET undo = json_remove(undo, '$.oldNameIn', '$.oldName')"));
+      expect(undo).toThrow("The name it had before was not kept, so this answer cannot be taken back.");
+    });
+  });
+
   it("never offers an employer-less role from No employer named in which_stay for an employer-scoped tie", () => {
     const p1 = paper("First stay 2010-2012");
     const p2 = paper("Second stay 2016-2018");
