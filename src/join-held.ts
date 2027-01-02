@@ -121,7 +121,9 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
   const picks = hasTable(db, "question_answers") ? db.prepare("SELECT answer, undo, answered_at FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ?") : null;
   const saidBy = db.prepare("SELECT what FROM suggestions WHERE id = ?");
   const picked = (cell: Cell, value: unknown): boolean => ((picks?.all(`node:${cell.id}`) ?? []) as Array<{ answer: string; undo: string | null; answered_at: string }>).some(({ answer, undo, answered_at }) => {
-    const end = cell.key === "valid_from" ? "from" : "to";
+    const end = cell.key === "valid_from" ? "from" : "to", kept = undo ? (parse(undo) as { ends?: string[]; prevFrom?: string | null; prevTo?: string | null; afterPrint?: string }) : null;
+    // Only for the end the card asked about: of the other one they were told nothing.
+    if (!kept?.ends?.includes(end)) return false;
     if (/^s\d+$/.test(answer)) {
       const id = Number(answer.slice(1)), what = (saidBy.get(id) as { what: string } | undefined)?.what, now = what === undefined ? null : going ? going.says(id, what) : what;
       return now !== null && same((normalizedDates(JSON.parse(now) as Change) as { from?: string; to?: string })[end], value);
@@ -130,7 +132,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     const id = Number(answer.slice(5));
     if (id !== cell.id) return valuesAt({ ...cell, id }).some((one) => same(one, value));
     // What stood there is kept for taking the answer back. Forgetting another paper can have taken that away: then what was filled in before the answer is what they saw.
-    return undo ? same(parse(undo)[end === "from" ? "prevFrom" : "prevTo"], value) : stepsInto(cell).some(({ join, entry }) => entry !== null && join.at <= answered_at);
+    return kept.afterPrint !== undefined ? same(kept[end === "from" ? "prevFrom" : "prevTo"], value) : stepsInto(cell).some(({ join, entry }) => entry !== null && join.at <= answered_at);
   });
   const saidOf = (cell: Cell, value: unknown): boolean => {
     if (cell.version) return false;

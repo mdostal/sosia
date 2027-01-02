@@ -93,6 +93,8 @@ interface QuestionUndo {
   factId?: number;
   prevFrom?: string | null;
   prevTo?: string | null;
+  /** The ends of the dates the card asked about and the choice gave a date for. Forgetting leaves these two words of an undo it clears (forget-twin.ts). */
+  ends?: Array<"from" | "to">;
   prevUpdatedAt?: string | null;
   oldNameFrom?: number | null;
   renamed?: true;
@@ -1538,6 +1540,7 @@ export function answerQuestion(
       if (input.choice !== "unknown") {
         if (q.kind === "dates") {
           const picked = readDatesFromChoice(db, input.choice, ctx.holds);
+          undo.ends = [...(q.datesMeta?.fromDisagrees && picked.from ? ["from" as const] : []), ...(q.datesMeta?.toDisagrees && picked.to ? ["to" as const] : [])];
           if (target.fact) {
             const row = db
               .prepare("SELECT valid_from, valid_to, updated_at FROM career_nodes WHERE id = ? AND invalidated_at IS NULL")
@@ -1846,6 +1849,7 @@ export function takeBackAnswer(home: string, print: string, question: string, op
         throw new CardQuestionError("decided", "This answer cannot be taken back.");
       }
 
+      if (undo.afterPrint === undefined) throw new CardQuestionError("decided", "Part of this answer was forgotten; it cannot be taken back.");
       if (print !== undo.afterPrint && print !== undo.shownPrint) {
         throw new CardQuestionError("changed", "This line changed since it was shown. Look at it again.");
       }

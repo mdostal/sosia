@@ -423,11 +423,16 @@ function forgetAnswers(db: DatabaseSync, p: Plan): void {
   };
   // "Are these one?" (same-name.ts) is about two facts: with either one gone there is nothing left to take back.
   const pairGone = (raw: string | null): boolean => raw !== null && raw.includes('"pair"') && (JSON.parse(raw) as { pair?: number[] }).pair?.some((id) => goneNodes.has(id)) === true;
+  // Which end of the dates was asked about is no word of anybody's, and says what the answer covers (join-held.ts).
+  const endsOnly = (raw: string | null): string | null => {
+    const ends = raw?.includes('"ends"') ? (JSON.parse(raw) as { ends?: string[] }).ends : undefined;
+    return ends?.length ? JSON.stringify({ kind: "dates", ends }) : null;
+  };
   for (const row of db.prepare("SELECT question, about, answer, suggestion_ids, undo FROM question_answers").all() as Array<{ question: string; about: string | null; answer: string | null; suggestion_ids: string; undo: string | null }>) {
     const ids = JSON.parse(row.suggestion_ids) as number[], left = ids.filter((id) => !going.has(id));
     if (gone.has(row.about ?? "") || gone.has(row.answer ?? "") || pairGone(row.undo) || (ids.length && !left.length)) db.prepare("DELETE FROM question_answers WHERE question = ?").run(row.question);
     // What it would put back may be words of what is forgotten.
-    else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = NULL WHERE question = ?").run(JSON.stringify(left), row.question);
+    else if (left.length < ids.length || ids.some((id) => rewritten.has(id)) || undoTouched(row.undo)) db.prepare("UPDATE question_answers SET suggestion_ids = ?, undo = ? WHERE question = ?").run(JSON.stringify(left), endsOnly(row.undo), row.question);
   }
 }
 
