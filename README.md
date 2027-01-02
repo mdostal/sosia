@@ -1,6 +1,49 @@
 # Sosia
 
-A digital twin that can prove what it says.
+A digital twin that can prove what it says. Ask it about a person and every answer comes with its source; what it does not know it calls unknown, never "no".
+
+## See it in one minute
+
+Needs Node 24 or newer and git. This makes a twin of a made-up person in a folder of its own and asks it one thing:
+
+```sh
+git clone https://github.com/mdostal/sosia.git && cd sosia && npm ci
+node src/cli.ts demo --home /tmp/sosia-demo
+node src/cli.ts prove Terraform --home /tmp/sosia-demo
+```
+
+The real answer, with a few empty fields left out (freshness, certificates, mentions):
+
+```json
+{
+  "skill": "Terraform",
+  "link": "sosia:fact/10",
+  "answer": "disputed",
+  "level": "intermediate",
+  "proof": 3,
+  "proofMeans": "there is something to show",
+  "confirmed": true,
+  "evidence": [
+    { "link": "sosia:evidence/10", "from": "repo", "says": "infra/main.tf", "stance": null },
+    { "link": "sosia:evidence/11", "from": "answer", "says": "A friend wrote the Terraform; I only ran it.", "stance": "denies" }
+  ]
+}
+```
+
+A Terraform file in a repository says yes; the person's own words say a friend wrote it. Sosia does not pick one: it answers **disputed** and links both. `node src/cli.ts open sosia:evidence/11 --home /tmp/sosia-demo` opens the second source. Try `find "jig planner"` or `status` the same way.
+
+## Give it to Claude Code or Codex
+
+`sosia mcp` is an MCP server on standard input and output. Point your agent at the demo twin:
+
+```sh
+claude mcp add sosia -- node "$PWD/src/cli.ts" mcp --home /tmp/sosia-demo
+codex mcp add sosia -- node "$PWD/src/cli.ts" mcp --home /tmp/sosia-demo
+```
+
+Then ask it "can Marlo do Terraform?": it reads the twin through `twin_find`, `twin_open`, `twin_prove` and `twin_status`, and cites the `sosia:` links. For your own twin, leave out `--home` and pass `-e SOSIA_HOME=/path/to/your/twin` (Claude Code) or `--env SOSIA_HOME=/path/to/your/twin` (Codex). Other programs get a token of their own: see [Neighbours](#neighbours).
+
+## What it is
 
 Sosia keeps what one person has done, knows and said, with the source behind every piece. Ask it something and you get an answer with a link, down to the minute in a recording. Ask it something it does not know and it says "let me check", never "no".
 
@@ -10,7 +53,7 @@ It is a product of its own, for one person: one install, one owner, one twin. It
 
 ## Status
 
-Early. It is an app you can download, fill and talk to, and it updates itself. Expect rough edges, and keep a backup (Settings, Back up and move). A twin that began in GigRadar can still be read from there; GigRadar owns those records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar). [CHANGELOG.md](CHANGELOG.md) says what each version brought.
+Early. It is an app you can download, fill and talk to, and it updates itself. Expect rough edges, and keep a backup (Settings, Back up and move). [CHANGELOG.md](CHANGELOG.md) says what each version brought. A twin that began in GigRadar has its own page: [docs/gigradar.md](docs/gigradar.md).
 
 ## Download
 
@@ -33,8 +76,6 @@ The tests make up their own people and twins in temporary folders. [CONTRIBUTING
 
 ```sh
 export SOSIA_HOME=/path/to/a/private/folder
-node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
-node src/cli.ts feed /path/to/gigradar-export   # after the twin owns its records; nothing in the folder is confirmed
 node src/cli.ts find "kiln controller"
 node src/cli.ts open "sosia:recording/1#turn=1"
 node src/cli.ts prove Soldering
@@ -52,23 +93,9 @@ node src/cli.ts auto look        # what automatic acceptance would take in; stor
 node src/cli.ts auto on | off | run | undo --all   # on by default at careful; nothing counts as your yes
 ```
 
-The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
-
 On **Add**, you can also open a folder of Markdown notes from another program (such as Mnemosyne): Sosia lists only titles and dates, stores nothing until you tick which notes are about you, respects folders marked never read with zero trace, and shows corrections beside the piece they correct. Structured note lines can also suggest skill ties using `Used: <skill> at <employer>`, `Skills at <employer>: <skill>, ...`, or `Skills: <skill>, ...` under a heading naming an employer or role.
 
-To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
-
-
-```sh
-node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
-node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar-never-asked   # an older GigRadar that never asked Sosia anything
-node src/cli.ts switch back          # names what was written since
-node src/cli.ts switch back --yes    # within fourteen days; keeps those writes in a separate copy
-```
-
-`now` explicitly skips the two quiet weeks. It requires the owner's `--solid` and a successful GigRadar `npm run --silent sosia:capabilities` response. An older GigRadar has no such response; if it never asked Sosia anything it does not notice the switch, and `--gigradar-never-asked` takes its place (it refuses when GigRadar's database shows otherwise). Evidence whose target GigRadar had removed stays as it is and is named in `brokenBefore`. Under the folder lock it creates its own backup immediately before the final import, restores it privately inside the twin folder and verifies every SQLite database plus counts and hashes against the live files. The backup defaults to `backups/`; optional `--backup <destination>` chooses a new output archive. A final import and link checks precede the atomic switch. Imported confirmations become proposals: “GigRadar says you confirmed this” until the owner confirms each fact in Sosia. The older `switch go` keeps its quiet-period checks.
-
-An hourly job should run `node src/cli.ts import gigradar --hourly --db /path/to/gigs.db --owner "Your Name"`. It successfully skips an own twin before accessing GigRadar's database. Normal import still refuses an own twin. This command does not install or update a system scheduler; existing jobs must adopt it separately.
+Importing, feeding and switching over from GigRadar are in [docs/gigradar.md](docs/gigradar.md).
 
 `find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
 
@@ -83,9 +110,9 @@ node src/cli.ts meaning off      # words alone again
 
 Without it, or when it does not answer, `find` answers by words and says so.
 
-### Starting without GigRadar
+### Starting your own twin
 
-You need no GigRadar to have a twin. Start the window (`node src/cli.ts app`, see "The window" below). On the very first start a short film plays; any key, a press or Skip ends it at once on the logo, and with less motion asked for it does not play at all (Settings can play it again). Then the window asks one thing: the name your documents and transcripts use. That makes one empty twin of your own, and the window says what you can do next: choose who thinks with it, give it your own writing in Add or bring your record in from GigRadar. No account, address or model is asked for first.
+Start the window (`node src/cli.ts app`, see "The window" below). On the very first start a short film plays; any key, a press or Skip ends it at once on the logo, and with less motion asked for it does not play at all (Settings can play it again). Then the window asks one thing: the name your documents and transcripts use. That makes one empty twin of your own, and the window says what you can do next: choose who thinks with it, give it your own writing in Add or bring your record in from GigRadar. No account, address or model is asked for first.
 
 "Look at a made-up one first" opens the made-up demo twin in a folder of its own, beside your twin's folder. "Leave it and make mine" goes back to the name and deletes the folder if it still holds only the demo database. Once your twin is there, the window opens it straight away. A first start that stopped half way is tidied up at the next start, so nothing is left half made.
 
@@ -105,7 +132,7 @@ node src/cli.ts check            # each answer scored on right, link, voice and 
 node src/cli.ts check --save     # keeps these scores; later runs exit 1 when one went down
 ```
 
-### Try it with the demo twin
+### The demo twin
 
 `sosia demo` makes a twin of a made-up person in a folder of its own: skills at every level and proof, one disputed, one denied, one withdrawn, recordings (two of them held) and a suggestion that waits for a yes. It is the same every time, and it never goes into `SOSIA_HOME`.
 
@@ -265,19 +292,6 @@ New voice decks name the reader in both voice prompts and carry an intended `aud
 The cards API also keeps independent marks for **work** and **friends** on each version. A mark means that version is a good example for that audience, whatever you picked; taking it back means “not said”. Marks never finish a card or change pick counts. A marked losing version prevents a preference pair and is left out of the round's turned-down lesson. Test cards never teach. The window's mark switches come separately.
 
 Settings has **How cards are shown**, once there are cards: Hand of cards (the default), Both on one card (both versions on one card: show one, throw away the one less like you, or Neither), One card yes or no (one version at a time: Sounds like me, Not me, Later; both versions of a note come in the same round where they fit, and a single one stays single), or Mix it up (a different way each round). A change counts from the next round, never in the middle of one. Home shows a small card, **How you sound**, while there are cards to answer, and says where you stopped. The end of a round shows one true thing counted from your own answers in it, with its numbers, or nothing at all.
-
-### The switch
-
-Until the switch, GigRadar owns your records and Sosia keeps a copy. When you call Sosia solid, it can own them:
-
-```sh
-node src/cli.ts switch check --db <gigs.db>          # every count and link compared, and GigRadar's two quiet weeks; changes nothing
-node src/cli.ts switch go --db <gigs.db> --solid     # only when that check passes; the copy from before is kept
-node src/cli.ts switch back                          # within two weeks: names everything written since
-node src/cli.ts switch back --yes                    # keeps that aside and puts the copy back; GigRadar owns again
-```
-
-The switch happens only when every count and link matches, GigRadar asked Sosia for facts for at least two weeks, and no difference that matters turned up in the last two. For now it also waits while GigRadar holds career interviews: moving them is not built yet. After two weeks there is no way back.
 
 ### Backing up and moving
 
