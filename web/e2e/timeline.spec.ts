@@ -1237,6 +1237,7 @@ for (const width of [1440, 1180, 390]) {
       await expect(title).toHaveText("Print orders");
       await page.goBack();
       await expect(title).toHaveText("Larkspur Maps");
+      await expect(link).toBeFocused();
       await inView(link, "the link, after the browser's Back");
       await page.goForward();
       await expect(title).toHaveText("Print orders");

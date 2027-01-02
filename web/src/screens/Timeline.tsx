@@ -638,6 +638,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         if (idx >= 0) {
           const popped = prev[idx + 1];
           setPageFocusLink(popped?.link ?? null);
+          // As the page's own Back: to the link it was left by. Going to the title would push that link under a phone's bar.
+          if (popped) wantFocus.current = { kind: "title", link: targetLink, left: popped.link };
           return prev.slice(0, idx + 1);
         }
         setPageFocusLink(null);
