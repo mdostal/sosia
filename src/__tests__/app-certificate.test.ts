@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
+import { runAuto, setAuto } from "../auto-accept.ts";
 import { answerQuestion, CardQuestionError, conflictsOf, takeBackAnswer } from "../card-questions.ts";
 import { answerCard, careerCards } from "../career-cards.ts";
 import { certificateKey, nameWithVersion, paperOf } from "../certificates.ts";
@@ -21,7 +22,8 @@ import { askForOthers, chooseSeen } from "../for-others.ts";
 import { addCareerEvidence, getCareerNode, linkCareerNodes, listCareerEvidence, listCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin, setMeta, twinDbPath } from "../home.ts";
 import { forModel } from "../model/for-model.ts";
-import { listFacts, openSource } from "../owner.ts";
+import { opened } from "../opened.ts";
+import { listFacts, listWaiting, openSource } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
 import { accept, addText, addTranscript, DecisionError, holdRecording, listSuggestions, refuse, sayNoToFact, suggest, takeBack, write } from "../record.ts";
 import { statesFor } from "../state.ts";
@@ -1509,6 +1511,319 @@ describe("POST /api/certificate", () => {
     read(app.home, (db) => {
       expect(paperOf(db, typed3Id)).toBe(paper3.link);
       expect(statesFor(db)({ nodeId: heldId }).state).toBe("held");
+    });
+  });
+
+  it("never reuses or leaks a lone held or denied certificate in accept() or waiting(), and keeps D49 parity (review 3 blocker 1 + rule B)", async () => {
+    // Repro A: Twin A has denied #D; Twin B has #D + held #H. Accepting a free paper must leave #D denied and make a fresh cert on BOTH.
+    const runReproA = async (withHeld: boolean) => {
+      const app = await started({ name: withHeld ? "r3-a-held" : "r3-a-plain" });
+      const deniedId = write(app.home, (db) => {
+        const node = upsertCareerNode(
+          {
+            kind: "certification",
+            name: "Reef Watch",
+            identityKey: certificateKey({ name: "Reef Watch" }),
+            attributes: { issuer: null, credentialId: null },
+            confirmationState: "owner_confirmed",
+          },
+          { db, now: NOW },
+        );
+        addCareerEvidence(
+          { nodeId: node.id },
+          { sourceKind: "owner", source: "sosia:suggestion/911", passage: "The owner said not so.", stance: "denies" },
+          { db, now: NOW },
+        );
+        return node.id;
+      });
+      if (withHeld) {
+        const heldDoc = addText(
+          app.home,
+          { name: "held-reef-watch.txt", text: `${GIVER}\nAwarded to ${OWNER}\nReef Watch` },
+          { now: NOW },
+        );
+        write(app.home, (db) => {
+          const node = upsertCareerNode(
+            {
+              kind: "certification",
+              name: "Reef Watch",
+              identityKey: certificateKey({ name: "Reef Watch", issuer: GIVER }),
+              attributes: { issuer: GIVER, credentialId: null },
+              confirmationState: "proposed",
+            },
+            { db, now: NOW },
+          );
+          addCareerEvidence(
+            { nodeId: node.id },
+            { sourceKind: "document", source: `${heldDoc.link}#line=3`, passage: "Reef Watch" },
+            { db, now: NOW },
+          );
+        });
+        holdPaper(app.home, heldDoc.id);
+      }
+      const paper = addText(
+        app.home,
+        { name: "free-reef-watch.txt", text: `${GIVER}\nCertificate of Completion\nAwarded to ${OWNER}\nReef Watch` },
+        { now: NOW },
+      );
+      expect(
+        suggest(
+          app.home,
+          {
+            source: `${paper.link}#line=4`,
+            change: { do: "fact", kind: "certification", name: "Reef Watch", issuer: GIVER },
+            passage: "Reef Watch",
+          },
+          { now: NOW },
+        ),
+      ).toBe("added");
+      const sugId = read(app.home, (db) => listSuggestions(db, "waiting").find((s) => s.change.do === "fact" && s.change.name === "Reef Watch")!.id);
+      const [accepted] = accept(app.home, [sugId], { now: NOW });
+      const snap = read(app.home, (db) => {
+        const st = statesFor(db);
+        return {
+          reusedDenied: accepted!.link === `sosia:fact/${deniedId}`,
+          deniedState: st({ nodeId: deniedId }).state,
+          visibleCerts: listFacts(db, { kind: "certification" })
+            .items.filter((f) => f.name === "Reef Watch" && st({ nodeId: factIdOf(f.link) }).state !== "held")
+            .map((f) => ({ name: f.name, state: st({ nodeId: factIdOf(f.link) }).state, issuer: f.certificate?.issuer ?? null })),
+        };
+      });
+      await closeServer();
+      return snap;
+    };
+
+    const plainA = await runReproA(false);
+    const heldA = await runReproA(true);
+    expect(plainA.reusedDenied).toBe(false);
+    expect(plainA.deniedState).toBe("denied");
+    expect(heldA).toEqual(plainA);
+
+    // Repro B: lone held cert must never show as existing in waiting() or be promoted/leaked by accept().
+    const app = await started({ name: "r3-bc" });
+    const secretDoc = addText(
+      app.home,
+      { name: "secret-beacon.txt", text: `Secret Board\nAwarded to ${OWNER}\nBeacon Secret\nCredential ID: SB-99\nIssued 2021` },
+      { now: NOW },
+    );
+    const heldId = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Beacon Secret",
+          identityKey: certificateKey({ name: "Beacon Secret", issuer: "Secret Board", credentialId: "SB-99", from: "2021" }),
+          validFrom: "2021",
+          attributes: { issuer: "Secret Board", credentialId: "SB-99" },
+          confirmationState: "proposed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: node.id },
+        { sourceKind: "document", source: `${secretDoc.link}#line=3`, passage: "Beacon Secret" },
+        { db, now: NOW },
+      );
+      return node.id;
+    });
+    holdPaper(app.home, secretDoc.id);
+
+    const freeDocB = addText(app.home, { name: "free-beacon.txt", text: "Beacon Secret mentioned here." }, { now: NOW });
+    suggest(
+      app.home,
+      {
+        source: `${freeDocB.link}#line=1`,
+        change: { do: "fact", kind: "certification", name: "Beacon Secret" },
+        passage: "Beacon Secret mentioned here.",
+      },
+      { now: NOW },
+    );
+    read(app.home, (db) => {
+      const waitItem = listWaiting(db).items.find((w) => w.kind === "certification" && w.change?.do === "fact" && w.change.name === "Beacon Secret");
+      expect(waitItem?.existing).toBeUndefined();
+      const waitJson = JSON.stringify(waitItem ?? {});
+      expect(waitJson).not.toContain("Secret Board");
+      expect(waitJson).not.toContain("SB-99");
+      expect(waitJson).not.toContain("2021");
+    });
+    const sugB = read(app.home, (db) => listSuggestions(db, "waiting").find((s) => s.change.do === "fact" && s.change.name === "Beacon Secret")!.id);
+    const [accB] = accept(app.home, [sugB], { now: NOW });
+    expect(accB!.link).not.toBe(`sosia:fact/${heldId}`);
+    read(app.home, (db) => {
+      expect(statesFor(db)({ nodeId: heldId }).state).toBe("held");
+      const created = getCareerNode(factIdOf(accB!.link), { db })!;
+      expect(created.attributes.issuer).toBeUndefined();
+      expect(created.attributes.credentialId).toBeUndefined();
+      expect(created.validFrom).toBeNull();
+    });
+
+    // Repro C + Rule B: lone denied cert must not be auto-accepted by runAuto, and explicit accept() makes a fresh cert with the paper's own dates and zero denied details.
+    const deniedC = write(app.home, (db) => {
+      const node = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Reef Pilot",
+          identityKey: certificateKey({ name: "Reef Pilot", issuer: GIVER, credentialId: "RP-9", from: "2020" }),
+          validFrom: "2020",
+          attributes: { issuer: GIVER, credentialId: "RP-9" },
+          confirmationState: "owner_confirmed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: node.id },
+        { sourceKind: "owner", source: "sosia:suggestion/912", passage: "The owner said not so.", stance: "denies" },
+        { db, now: NOW },
+      );
+      return node.id;
+    });
+    const freeDocC = addText(
+      app.home,
+      { name: "free-reef-pilot.txt", text: `${GIVER}\nCertificate of Completion\nAwarded to ${OWNER}\nReef Pilot valid until 2025` },
+      { now: NOW },
+    );
+    expect(
+      suggest(
+        app.home,
+        {
+          source: `${freeDocC.link}#line=4`,
+          change: { do: "fact", kind: "certification", name: "Reef Pilot", issuer: GIVER, to: "2025" },
+          passage: `${GIVER} Reef Pilot valid until 2025`,
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+
+    // Rule B: automatic pass must NEVER take in a certificate the owner denied.
+    setAuto(app.home, { enabled: true, level: "wide" }, { now: NOW });
+    const pass = await runAuto(app.home, { level: "wide", now: NOW });
+    expect(pass.took).toBe(0);
+    expect(read(app.home, (db) => statesFor(db)({ nodeId: deniedC }).state)).toBe("denied");
+
+    // Explicit owner accept() creates a fresh cert with to = "2025" and none of #D's denied details.
+    const sugC = read(app.home, (db) => listSuggestions(db, "waiting").find((s) => s.change.do === "fact" && s.change.name === "Reef Pilot")!.id);
+    const [accC] = accept(app.home, [sugC], { now: NOW });
+    expect(accC!.link).not.toBe(`sosia:fact/${deniedC}`);
+    read(app.home, (db) => {
+      expect(statesFor(db)({ nodeId: deniedC }).state).toBe("denied");
+      const created = getCareerNode(factIdOf(accC!.link), { db })!;
+      expect(created.validTo).toBe("2025");
+      expect(created.validFrom).toBeNull();
+      expect(created.attributes.credentialId).toBeUndefined();
+      expect(created.attributes.issuer).toBe(GIVER);
+    });
+  });
+
+  it("refuses takeBack of a denies decision when the owner has since typed the same certificate (review 3 blocker 2)", async () => {
+    const app = await started();
+    const first = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Harbour Watch", issuer: GIVER },
+    });
+    expect(first.status).toBe(200);
+    const firstId = factIdOf(first.json.link);
+
+    const denyDoc = addText(app.home, { name: "deny-watch.txt", text: "Never earned Harbour Watch." }, { now: NOW });
+    expect(
+      suggest(
+        app.home,
+        {
+          source: `${denyDoc.link}#line=1`,
+          change: { do: "evidence", kind: "certification", name: "Harbour Watch", stance: "denies" },
+          passage: "Never earned Harbour Watch.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+    const denySugId = read(app.home, (db) => listSuggestions(db, "waiting").find((s) => s.change.do === "evidence")!.id);
+    accept(app.home, [denySugId], { now: NOW });
+    expect(read(app.home, (db) => statesFor(db)({ nodeId: firstId }).state)).toBe("denied");
+
+    const second = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Harbour Watch", issuer: GIVER },
+    });
+    expect(second.status).toBe(200);
+    const secondId = factIdOf(second.json.link);
+    expect(secondId).not.toBe(firstId);
+    const secondSugId = read(app.home, (db) =>
+      (db.prepare("SELECT id FROM suggestions WHERE from_source LIKE 'sosia:owner/%' ORDER BY id DESC LIMIT 1").get() as { id: number }).id,
+    );
+
+    const beforeUndo = hashDb(app.home);
+    let caught: unknown;
+    try {
+      takeBack(app.home, denySugId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(DecisionError);
+    expect((caught as DecisionError).code).toBe("decided");
+    expect((caught as DecisionError).message).toBe("A later change rests on this line; take that one back first.");
+    expect(hashDb(app.home)).toBe(beforeUndo);
+    read(app.home, (db) => {
+      const st = statesFor(db);
+      expect(st({ nodeId: firstId }).state).toBe("denied");
+      expect(st({ nodeId: secondId }).state).toBe("yes");
+    });
+
+    // Taking back the re-typed cert first lets takeBack(denySugId) succeed and restore #1.
+    takeBack(app.home, secondSugId);
+    expect(() => takeBack(app.home, denySugId)).not.toThrow();
+    read(app.home, (db) => {
+      expect(getCareerNode(secondId, { db })).toBeNull();
+      expect(statesFor(db)({ nodeId: firstId }).state).toBe("yes");
+    });
+  });
+
+  it("keeps version questions in opened() when a denied certificate with another issuer coexists with a live certificate (review 3 blocker 3)", async () => {
+    const app = await started();
+    write(app.home, (db) => {
+      const denied = upsertCareerNode(
+        {
+          kind: "certification",
+          name: "Siren 4",
+          identityKey: certificateKey({ name: "Siren 4", issuer: "Old Board" }),
+          attributes: { issuer: "Old Board", credentialId: null },
+          confirmationState: "owner_confirmed",
+        },
+        { db, now: NOW },
+      );
+      addCareerEvidence(
+        { nodeId: denied.id },
+        { sourceKind: "owner", source: "sosia:suggestion/913", passage: "The owner said not so.", stance: "denies" },
+        { db, now: NOW },
+      );
+    });
+
+    const live = await app.here("POST", "/api/certificate", {
+      key: app.key,
+      body: { name: "Siren", version: "4", issuer: "New Board" },
+    });
+    expect(live.status).toBe(200);
+    const liveId = factIdOf(live.json.link);
+
+    const paper = addText(app.home, { name: "siren-5.txt", text: "Completed Siren 5." }, { now: NOW });
+    expect(
+      suggest(
+        app.home,
+        {
+          source: `${paper.link}#line=1`,
+          change: { do: "fact", kind: "certification", name: "Siren 5" },
+          passage: "Completed Siren 5.",
+        },
+        { now: NOW },
+      ),
+    ).toBe("added");
+
+    read(app.home, (db) => {
+      const cardLine = careerCards(db, { limit: 50 }).cards.flatMap((c) => c.lines).find((l) => l.kind === "certification" && l.fact?.link === live.json.link);
+      expect(cardLine).toBeDefined();
+      const cardQs = conflictsOf(db, cardLine!).filter((q) => q.kind === "version");
+      expect(cardQs).toHaveLength(1);
+
+      const page = opened(db, liveId);
+      expect(page).not.toBeNull();
+      expect(page!.question?.kind).toBe("version");
     });
   });
 });
