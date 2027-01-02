@@ -3,24 +3,24 @@
 // Read only: nothing here changes the twin. Unknown is "Not on file", never "no".
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Opened as Linked, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
+import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
-import type { AskedKeep } from "../parts/asked.ts";
+import type { HeldPaperItem, HeldPapersAnswer } from "../api/papers.ts";
 import { certificateKeep } from "../parts/certificate-form.ts";
-import { FormsKeep } from "../parts/piece-forms.ts";
 import { byGiver, CertificateSources, certificateSub, closedGivers, earnedWords, GiverHead, type GiverGroup, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
 import { useCopy, useFollow } from "../follow.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
+import { CARD_WORDS, sourceCalled } from "../parts/card-words.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
-import { either, missing } from "../parts/missing.ts";
-import { Page, type PageLoadState } from "../parts/Page.tsx";
+import { either, missing, NO_PAPER_MEANS } from "../parts/missing.ts";
+import { factIdOf, type OpenedEntry, useOpenedStack } from "../parts/opened-stack.tsx";
 import { notShown } from "../parts/RecordingHold.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { TypeCertificate } from "../parts/TypeCertificate.tsx";
-import { type SureState } from "../parts/states.ts";
+import { holdWhy, type SureState } from "../parts/states.ts";
 import { day, heldSays } from "../parts/Turns.tsx";
 import { recordHref, recordingHref, type RecordState } from "../route.ts";
 
@@ -70,17 +70,15 @@ const ONLY_ORDER: readonly OnlyFilter[] = ["not-yet", "taken-in", "one-source"];
 type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status };
 type Searched = { q: string; found: Found } | { q: string; failed: true } | null;
 type OnOpen = (link: string, button: HTMLElement) => void;
-type OpenedEntry = { id: number; link: string; name: string; fact?: FactRow };
+/** What a link opens here: the page, and for a role the page of its employer under it, whose row lists it. */
+type Asked = { stack: OpenedEntry[]; /** It was closed: a list that is drawn anew does not open it again. */ closed?: boolean };
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const kindWords = (kind: string): string => KIND_WORDS[kind] ?? upper(kind);
 const PROOF_WORDS: Record<FactRow["proof"], string> = { 0: "Only mentioned", 1: "On a profile or in a document", 2: "You said it", 3: "Something to show" };
 
-const factIdOf = (link: string): number | null => {
-  const m = /^sosia:fact\/(\d+)$/.exec(link);
-  return m ? Number(m[1]) : null;
-};
-
+/** Tabs without a place for a fact's page. */
+const PAGELESS = new Set<ViewId>(["evidence", "recordings", "held"]);
 const viewOf = (asked: string | null | undefined): ViewId => {
   if (!asked) return "jobs";
   if (Object.hasOwn(VIEW_ALIASES, asked)) return VIEW_ALIASES[asked]!;
@@ -164,11 +162,19 @@ export function formatForWhom(fact: FactRow): string {
 }
 
 export function jobPrimary(fact: FactRow): { main: string; sub: string | null } {
+  if (fact.roles) return { main: fact.name, sub: `${fact.roles.latest}${fact.roles.count > 1 ? ` (${counted(fact.roles.count, "role")})` : ""}` };
   if (fact.kind === "role" && fact.employers.length > 0) {
     return { main: fact.employers.join(", "), sub: fact.name };
   }
   return { main: fact.name, sub: null };
 }
+
+/** A job's row stands for the employer and every role there: it says yes only where all of them have one. */
+const whole = (fact: FactRow): FactRow => {
+  if (!fact.roles || fact.withdrawn || fact.roles.state === "yes") return fact;
+  const { state, takenIn } = fact.roles;
+  return { ...fact, state, takenIn, confirmed: false, saidByGigradar: undefined, answer: state === "denied" ? "denied by the owner" : "not proven yet" } as FactRow;
+};
 
 function sureStateOf(fact: FactRow): SureState | null {
   if (fact.withdrawn || fact.answer === "withdrawn") return null;
@@ -194,7 +200,8 @@ const yesTextOf = (fact: FactRow): string => {
   return "Not yet";
 };
 
-function YourYesCell({ fact }: { fact: FactRow }) {
+function YourYesCell({ fact: row }: { fact: FactRow }) {
+  const fact = whole(row);
   if (fact.withdrawn || fact.answer === "withdrawn") return <span className="rec-yes-cell soft">Withdrawn</span>;
   if (fact.confirmed || fact.state === "yes") return <span className="rec-yes-cell"><SureMark state="yes" /></span>;
   if (fact.answer === "denied by the owner" || fact.state === "denied") return <span className="rec-yes-cell">Denied by you</span>;
@@ -331,7 +338,11 @@ export function Record({
 }: { open: string | null; onSessionEnded: () => void } & Partial<RecordState>) {
   const [twin, setTwin] = useState<Twin>({ state: "loading" });
   const [shown, setShown] = useState<RecordState>({ view: askedView, sort: askedSort, only: askedOnly });
-  useEffect(() => setShown({ view: askedView, sort: askedSort, only: askedOnly }), [askedView, askedSort, askedOnly]);
+  const isFact = asked !== null && factIdOf(asked) !== null;
+  useEffect(() => {
+    // The tab of a linked thing is not in the address: it comes with the thing.
+    if (!isFact) setShown({ view: askedView, sort: askedSort, only: askedOnly });
+  }, [askedView, askedSort, askedOnly, isFact]);
 
   // Redirect legacy view aliases (view=roles, view=employers -> view=jobs; view=skills -> view=technologies) in place.
   useEffect(() => {
@@ -343,22 +354,57 @@ export function Record({
     }
   }, [askedView, askedSort, askedOnly]);
 
-  // A link to one fact names no tab: show the one that lists it, so its row stands beside its source.
+  // A link to one thing opens its page in the tab that lists it, with its row; the tab is the thing's, not the address's.
+  const [at, setAt] = useState<Asked | null>(null);
+  /** The address was left from in here, by closing: the list stays as it is. Left from outside, as by the menu, it is drawn anew. */
+  const leftHere = useRef(false);
+  const lastAsked = useRef<number | null>(null);
+  const wasLeft = useRef(false);
+  const [visit, setVisit] = useState(0);
+  const askedFact = asked === null ? null : factIdOf(asked);
   useEffect(() => {
-    if (askedView || !asked?.startsWith("sosia:fact/")) return;
+    const before = lastAsked.current;
+    lastAsked.current = askedFact;
+    if (askedFact === null) {
+      if (before === null || leftHere.current) return;
+      setAt(null);
+      setVisit((n) => n + 1);
+      wasLeft.current = true;
+      return;
+    }
+    leftHere.current = false;
+    // What was searched before gives way to the thing that was asked for.
+    setQuery(null);
     let live = true;
-    get<Linked>("/api/open", { link: asked })
-      .then(({ fact }) => {
-        if (live && fact) setShown((now) => (now.view ? now : { ...now, view: viewFor(fact.node.kind) }));
+    getOpened(askedFact)
+      .then((found) => {
+        if (!live) return;
+        const view = askedView === "facts" ? "facts" : viewFor(found.fact.kind);
+        setShown((now) => ({ ...now, view: view === "jobs" ? null : view }));
+        setAt({ stack: view === "jobs" ? withEmployer(found) : [entryOf(found)] });
       })
-      // The source panel asks for the same link and says what went wrong.
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!live) return;
+        if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+        // The page itself says that there is nothing to show, or that it could not be read, with its Close and its Try again.
+        setShown((now) => (PAGELESS.has(viewOf(askedView ?? now.view)) ? { ...now, view: null } : now));
+        setAt({ stack: [{ id: askedFact, link: `sosia:fact/${askedFact}`, name: "" }] });
+      });
     return () => {
       live = false;
     };
-  }, [asked, askedView]);
+  }, [askedFact, askedView, onSessionEnded]);
+
+  // Left by the browser's Back, the page that had the focus is gone: the heading has it then, and not nothing.
+  useEffect(() => {
+    if (!wasLeft.current) return;
+    wasLeft.current = false;
+    if (!document.activeElement || document.activeElement === document.body) heading.current?.focus();
+  }, [visit]);
 
   const show = (next: RecordState) => {
+    leftHere.current = true;
+    setAt(null);
     setShown(next);
     history.replaceState(null, "", recordHref(next));
     window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -367,7 +413,8 @@ export function Record({
   const view = viewOf(shown.view);
   const sorted = sortOf(sort);
   const onlyFilters = useMemo(() => parseOnly(only), [only]);
-  const [openSource, setOpenSource] = useState<string | null>(asked);
+  const askedSource = askedFact === null ? asked : null;
+  const [openSource, setOpenSource] = useState<string | null>(askedSource);
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState<{ q: string; kind: string | undefined } | null>(null);
   const [searched, setSearched] = useState<Searched>(null);
@@ -405,8 +452,16 @@ export function Record({
 
   useEffect(() => {
     opener.current = null;
-    setOpenSource(asked);
-  }, [asked]);
+    setOpenSource(askedSource);
+  }, [askedSource]);
+
+  /** The address says what is open only while that is open: the same link then works again. */
+  const leaveLink = useCallback(() => {
+    if (!location.hash.startsWith("#/record?") || !location.hash.includes("open=")) return;
+    leftHere.current = true;
+    history.replaceState(null, "", recordHref(shown));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  }, [shown]);
 
   const onOpenSource: OnOpen = useCallback((link, button) => {
     opener.current = button;
@@ -415,22 +470,26 @@ export function Record({
 
   const closeSource = useCallback(() => {
     setOpenSource(null);
-    if (location.hash.startsWith("#/record?") && location.hash.includes("open=")) {
-      history.replaceState(null, "", recordHref(shown));
-    }
-    (opener.current?.isConnected ? opener.current : heading.current)?.focus();
-  }, [shown]);
+    leaveLink();
+    // After a hold the page is drawn anew, and its button with it: the page's title says what is there now.
+    const title = rootRef.current?.querySelector<HTMLElement>(".opened.pg .pg-title");
+    (opener.current?.isConnected ? opener.current : (title ?? heading.current))?.focus();
+  }, [leaveLink]);
 
   const search = (form: HTMLFormElement) => {
     const data = new FormData(form);
     const q = String(data.get("q") ?? "").trim();
     const kind = String(data.get("kind") ?? "") || undefined;
+    // The address no longer says what is open: the same link then opens it again.
+    leaveLink();
     setQuery(q ? { q, kind } : null);
     setSearched(null);
   };
 
   const refresh = () => {
     certificateKeep.drop();
+    // A name read before may be known from a held paper alone by now.
+    setAt((now) => now && { ...now, stack: now.stack.map((entry) => ({ ...entry, name: "" })) });
     setSearched(null);
     setRevision((value) => value + 1);
   };
@@ -521,9 +580,12 @@ export function Record({
           ) : (
             <>
               <Tabs label="Show" tabs={VIEWS} on={view} onPick={(id) => show({ view: id === "jobs" ? null : id, sort: null, only: null })} />
+              {askedFact !== null && !at ? (
+                <p role="status">Opening…</p>
+              ) : (
               <div>
                 <View
-                  key={`${view}-${revision}`}
+                  key={`${view}-${revision}-${visit}`}
                   view={view}
                   hidden={(twin.state === "ready" && twin.twin.hiddenFacts) || 0}
                   sorted={sorted}
@@ -535,10 +597,13 @@ export function Record({
                   onToggleOnly={toggleFilter}
                   onClearOnly={clearFilters}
                   onOpenSource={onOpenSource}
+                  at={at}
+                  onClosed={leaveLink}
                   onSessionEnded={onSessionEnded}
                   failed={failed}
                 />
               </div>
+              )}
             </>
           )}
           <p className="soft footnote rec-foot">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
@@ -547,6 +612,13 @@ export function Record({
       {openSource && <SourcePanel link={openSource} onForgotten={refresh} onChanged={refresh} mirror={mirror} onClose={closeSource} onSessionEnded={onSessionEnded} />}
     </>
   );
+}
+
+const entryOf = ({ fact }: Opened): OpenedEntry => ({ id: fact.id, link: fact.link, name: fact.name });
+/** A role has no row of its own where its employer has one: its page then stands on the employer's, one step back. */
+function withEmployer(found: Opened): OpenedEntry[] {
+  const job = found.fact.kind === "role" ? found.groups.find((group) => group.kind === "employers")?.lines.find((line) => !line.suggestion && factIdOf(line.link) !== null) : undefined;
+  return [...(job ? [{ id: factIdOf(job.link)!, link: job.link, name: job.name ?? "" }] : []), entryOf(found)];
 }
 
 function Results({ searched, onOpen, onClear }: { searched: NonNullable<Searched>; onOpen: OnOpen; onClear: () => void }) {
@@ -596,8 +668,14 @@ function Results({ searched, onOpen, onClear }: { searched: NonNullable<Searched
   );
 }
 
-type Rows<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; items: T[]; next: string | null };
+type Rows<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; items: T[]; next: string | null; /** What came with the first page beside its rows. */ first: PageData<T> };
 type Failed = (error: unknown, fallback: () => void) => void;
+
+/** What one page is asked with. `upTo` belongs to the first page alone: it goes on until that row. */
+function pageOf(key: string, after?: string): Record<string, string | number | undefined> {
+  const { upTo, ...params } = JSON.parse(key) as Record<string, string | number | undefined>;
+  return { ...params, limit: 50, ...(after === undefined ? { upTo } : { after }) };
+}
 
 /** One page of 50 after another (rt-82). With `all`, every page, so a client sort covers the whole list. */
 function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed, all = false, open?: { readonly current: string | null }) {
@@ -610,12 +688,12 @@ function usePages<T>(route: string, params: Record<string, string | number | und
       if (!after) setRows({ state: "loading" });
       const gathered: T[] = [];
       const step = (cursor?: string): void => {
-        get<PageData<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 50, after: cursor })
+        get<PageData<T>>(route, pageOf(key, cursor))
           .then((page) => {
             if (!live) return;
             gathered.push(...page.items);
             if (all && page.next) return step(page.next);
-            setRows((was) => ({ state: "ready", items: after && was.state === "ready" ? [...was.items, ...gathered] : gathered, next: page.next }));
+            setRows((was) => ({ state: "ready", items: after && was.state === "ready" ? [...was.items, ...gathered] : gathered, next: page.next, first: after && was.state === "ready" ? was.first : page }));
           })
           .catch((error: unknown) => live && failed(error, () => setRows({ state: "failed" })));
       };
@@ -628,14 +706,17 @@ function usePages<T>(route: string, params: Record<string, string | number | und
   );
   useEffect(() => load(), [load, attempt]);
   const retry = useCallback(() => setAttempt((v) => v + 1), []);
+  /** This one shows nowhere any more. */
+  const drop = useCallback((link: string) => setRows((was) => (was.state === "ready" ? { ...was, items: was.items.filter((item) => (item as { link: string }).link !== link) } : was)), []);
   /** The rows on the screen with what they say now. None comes or goes, unless the `whole` list is another: then only the row of an open page stays. */
   const shownCount = rows.state === "ready" ? rows.items.length : 0;
   const reread = useCallback(async (whole = false) => {
     const now = new Map<string, T>();
-    let after: string | undefined;
+    let after: string | undefined, first: PageData<T> | undefined;
     try {
       do {
-        const page: PageData<T> = await get<PageData<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 50, after });
+        const page: PageData<T> = await get<PageData<T>>(route, pageOf(key, after));
+        first ??= page;
         for (const item of page.items) now.set((item as { link: string }).link, item);
         after = page.next ?? undefined;
       } while (after && now.size < shownCount);
@@ -647,7 +728,7 @@ function usePages<T>(route: string, params: Record<string, string | number | und
         const items = [...now.values()];
         const at = was.state === "ready" && open?.current && !now.has(open.current) ? was.items.findIndex((item) => (item as { link: string }).link === open.current) : -1;
         if (was.state === "ready" && at >= 0) items.splice(Math.min(at, items.length), 0, was.items[at]!);
-        return { state: "ready", items, next: after ?? null };
+        return { state: "ready", items, next: after ?? null, first: first! };
       });
     setRows((was) => (was.state === "ready" ? { ...was, items: was.items.map((item) => now.get((item as { link: string }).link) ?? item) } : was));
   }, [key, route, shownCount, open]);
@@ -658,7 +739,7 @@ function usePages<T>(route: string, params: Record<string, string | number | und
     let after: string | undefined, next: string | null = null;
     try {
       do {
-        const page: PageData<T> = await get<PageData<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 50, after });
+        const page: PageData<T> = await get<PageData<T>>(route, pageOf(key, after));
         items.push(...page.items);
         next = page.next;
         after = next ?? undefined;
@@ -666,9 +747,9 @@ function usePages<T>(route: string, params: Record<string, string | number | und
     } catch {
       return; // What is on the screen stays; the next opening of the list reads it.
     }
-    setRows((was) => (was.state === "ready" ? { state: "ready", items, next } : was));
+    setRows((was) => (was.state === "ready" ? { ...was, items, next } : was));
   }, [key, route, all]);
-  return { rows, retry, reread, renew, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
+  return { rows, retry, reread, renew, drop, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
 }
 
 type Sorted = { key: SortKey; up: boolean } | null;
@@ -681,6 +762,9 @@ type Tools = {
   onSort: (sort: string | null) => void;
   onToggleOnly: (id: OnlyFilter) => void;
   onClearOnly: () => void;
+  /** What a link asked for, and what to do once its page is closed. */
+  at: Asked | null;
+  onClosed: () => void;
   onSessionEnded: () => void;
 };
 
@@ -691,7 +775,7 @@ function View({ view, hidden, onOpenSource, failed, ...tools }: { view: ViewId; 
   if (view === "certificates") return <CareerTab tab="certificates" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
   if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
-  if (view === "evidence") return <Evidence held={false} onOpen={onOpenSource} failed={failed} />;
+  if (view === "evidence") return <Evidence onOpen={onOpenSource} failed={failed} />;
   if (view === "recordings") return <Recordings held={undefined} failed={failed} />;
   return (
     <>
@@ -700,11 +784,11 @@ function View({ view, hidden, onOpenSource, failed, ...tools }: { view: ViewId; 
           <strong>
             {hidden.toLocaleString("en")} {hidden === 1 ? "fact is" : "facts are"} not shown because of what is held.
           </strong>{" "}
-          They show again once it is let go. Held papers are listed in <a href="#/add">Add</a>.
+          They show again once it is let go.
         </p>
       )}
+      <HeldPapersHere onOpen={onOpenSource} failed={failed} />
       <Recordings held failed={failed} />
-      <Evidence held onOpen={onOpenSource} failed={failed} />
     </>
   );
 }
@@ -793,9 +877,9 @@ const ProofCell = ({ fact }: { fact: FactRow }) => (
 const LASTING = new Set(["role", "employer", "project", "client"]);
 const LIVED = new Set(["skill", "concept", "methodology", "project"]);
 
-const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
+const NameCell = ({ fact, open, onOpen }: { fact: FactRow; open: boolean; onOpen: OnOpen }) => (
   <th scope="row">
-    <button type="button" className="cell-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
+    <button type="button" className="cell-button mo-press" data-row={fact.link} aria-expanded={open} onClick={(e) => onOpen(fact.link, e.currentTarget)}>
       {fact.name}
     </button>
     {LIVED.has(fact.kind) && fact.lifeWords && (
@@ -825,7 +909,7 @@ const SORTS = {
   proof: (fact: FactRow) => fact.proof,
   used: (fact: FactRow) => (fact.fresh.score === null ? null : (fact.lastPracticedAt ?? fact.validTo ?? null)),
   sources: (fact: FactRow) => fact.sources ?? null,
-  yes: (fact: FactRow) => YES_ORDER[yesTextOf(fact)] ?? null,
+  yes: (fact: FactRow) => YES_ORDER[yesTextOf(whole(fact))] ?? null,
 } satisfies Record<string, (fact: FactRow) => number | string | null>;
 type SortKey = keyof typeof SORTS;
 
@@ -948,120 +1032,60 @@ function CareerTab({
   onSort,
   onToggleOnly,
   onClearOnly,
+  at,
+  onClosed,
   onSessionEnded,
 }: { tab: CareerTabKind; onOpenSource: OnOpen; failed: Failed } & Tools) {
   const meta = CAREER_META[tab];
   const onlyParam = formatOnly(only) ?? undefined;
-  const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}) }), [meta.params, onlyParam]);
+  const upTo = at?.stack[0]!.link;
+  const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}), ...(upTo ? { upTo } : {}) }), [meta.params, onlyParam, upTo]);
   /** The row an open page stands under. */
   const openRowLink = useRef<string | null>(null);
-  const { rows, retry, reread, renew, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates", openRowLink);
+  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates", openRowLink);
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
   const wideBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const blockBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  // Opened page stack for GET /api/opened/<id> (Brief E / Page.tsx).
-  const [stack, setStack] = useState<OpenedEntry[]>([]);
-  const [openedData, setOpenedData] = useState<Opened | null>(null);
-  const [openedState, setOpenedState] = useState<PageLoadState>("ready");
-  const [openedAttempt, setOpenedAttempt] = useState(0);
-  /** One more for each press that opens, follows, goes back or tries again. */
-  const [presses, setPresses] = useState(0);
-  const [focusBackLink, setFocusBackLink] = useState<string | null>(null);
   const openedOpenerLink = useRef<string | null>(null);
   const openedOpenerEl = useRef<HTMLElement | null>(null);
-
   const returnFocus = useRef(false);
+  const pages = useOpenedStack({
+    // Until the rows are there the page has no place: read then, it takes the focus as after a press.
+    wait: rows.state === "loading",
+    onChanged: useCallback(() => void reread(), [reread]),
+    onGone: useCallback((link: string) => {
+      drop(link);
+      void renew();
+    }, [drop, renew]),
+    onReplaced: useCallback((from: string, to: string) => {
+      if (openedOpenerLink.current === from) openedOpenerLink.current = to;
+    }, []),
+    onClosed: useCallback(() => {
+      returnFocus.current = true;
+      if (at) at.closed = true;
+      onClosed();
+    }, [at, onClosed]),
+    onSessionEnded,
+  });
+  const { stack, current: currentOpen, root: rootOpen, openAt, back: goBack, close: closePage, clear } = pages;
+  const listed = rows.state === "ready" && rootOpen !== null && rows.items.some((row) => row.link === rootOpen.link);
+  /** A link may open what no row here lists, as with a filter on: its page then stands above the list. */
+  const standsAlone = rows.state !== "loading" && rootOpen !== null && !listed && (pages.missing || (at !== null && at.stack.some((entry) => entry.id === rootOpen.id)));
 
-  const currentOpen = stack.length > 0 ? stack[stack.length - 1]! : null;
-  const rootOpen = stack.length > 0 ? stack[0]! : null;
   openRowLink.current = rootOpen?.link ?? null;
+  useEffect(() => {
+    if (!at || at.closed) return;
+    openedOpenerLink.current = at.stack[0]!.link;
+    openAt(at.stack);
+  }, [at, openAt]);
 
   // Reset opened page when filters change and root item is no longer listed.
   useEffect(() => {
-    if (rows.state === "ready" && rootOpen && !rows.items.some((r) => r.link === rootOpen.link)) {
-      setStack([]);
-    }
-  }, [rows, rootOpen]);
-
-  // Fetch /api/opened/<id> whenever top of stack changes.
-  useEffect(() => {
-    if (!currentOpen) {
-      setOpenedData(null);
-      return;
-    }
-    let live = true;
-    setOpenedState("opening");
-    getOpened(currentOpen.id)
-      .then((data) => {
-        if (!live) return;
-        setOpenedData(data);
-        setOpenedState("ready");
-        if (!currentOpen.name && data.fact.name) {
-          setStack((prev) =>
-            prev.map((entry, idx) => (idx === prev.length - 1 && entry.id === currentOpen.id ? { ...entry, name: data.fact.name } : entry)),
-          );
-        }
-      })
-      .catch((error: unknown) => {
-        if (!live) return;
-        failed(error, () => {
-          // Else the error would stand under the title of the piece that was open before.
-          setOpenedData(null);
-          setOpenedState("failed");
-        });
-      });
-    return () => {
-      live = false;
-    };
-  }, [currentOpen, openedAttempt, failed]);
-
-  /** After an answer on the page, or its Undo: the page and its row say what is true now, and the page stays where it is. */
-  const rereadSeq = useRef(0);
-  const askedKeep = useRef<AskedKeep>(new Map());
-  const [formsKeep] = useState(() => new FormsKeep());
-  useFollow(() => formsKeep.moved());
-  const openId = useRef<number | null>(null);
-  openId.current = currentOpen?.id ?? null;
-  const readOpen = useCallback(() => {
-    const id = openId.current;
-    if (id === null) return;
-    const mine = ++rereadSeq.current;
-    getOpened(id).then(
-      (data) => {
-        if (mine === rereadSeq.current && openId.current === id) setOpenedData(data);
-      },
-      (error: unknown) => failed(error, () => undefined),
-    );
-  }, [failed]);
-  const onAnswered = useCallback(() => {
-    if (openId.current === null) return;
-    readOpen();
-    void reread();
-  }, [readOpen, reread]);
-  // The records changed hands: the page that is open stays, with its forms and what is typed in them.
-  useFollow(() => (openedState === "failed" ? setOpenedAttempt((v) => v + 1) : readOpen()), openedState === "failed");
-
-  /** The open piece was joined into another: that one stands in its place, also on the way back. */
-  const onReplaced = useCallback(
-    (from: string, to: string) => {
-      const id = factIdOf(to);
-      if (id === null) return;
-      if (openedOpenerLink.current === from) openedOpenerLink.current = to;
-      // With its name at once: a name that comes later reads the page a second time.
-      const { receipt } = formsKeep.of(to), name = receipt?.kind === "joined" ? receipt.keep.name : "";
-      // Another page may be open by now: that one stays, and only the way back leads to the kept one.
-      if (factIdOf(from) === openId.current) {
-        setFocusBackLink(null);
-        setPresses((n) => n + 1);
-      } else onAnswered();
-      setStack((prev) => prev.map((entry) => (entry.link === from ? { id, link: to, name } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
-      void reread();
-    },
-    [formsKeep, onAnswered, reread],
-  );
+    if (rows.state === "ready" && rootOpen && !listed && !standsAlone) clear();
+  }, [rows.state, rootOpen, listed, standsAlone, clear]);
 
   const items = useMemo(() => {
     if (rows.state !== "ready") return [];
@@ -1071,7 +1095,7 @@ function CareerTab({
 
   // A giver with three certificates or more stands as a group that opens and closes. Every page is in, so its number is whole.
   const { groups, alone } = useMemo(() => (tab === "certificates" ? byGiver(items) : { groups: [], alone: items }), [tab, items]);
-  const [, setToggled] = useState(0);
+  const [toggled, setToggled] = useState(0);
   const justOpened = useRef<string | null>(null);
   const giverBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const uid = useId();
@@ -1102,15 +1126,16 @@ function CareerTab({
     btn?.focus();
   }, [items, rows.state, layout]);
 
-  const openRow = useCallback((fact: FactRow, el: HTMLElement) => {
-    const id = factIdOf(fact.link);
-    if (id === null) return;
-    openedOpenerLink.current = fact.link;
-    openedOpenerEl.current = el;
-    setFocusBackLink(null);
-    setPresses((n) => n + 1);
-    setStack([{ id, link: fact.link, name: fact.name, fact }]);
-  }, []);
+  const openRow = useCallback(
+    (fact: FactRow, el: HTMLElement) => {
+      const id = factIdOf(fact.link);
+      if (id === null) return;
+      openedOpenerLink.current = fact.link;
+      openedOpenerEl.current = el;
+      openAt([{ id, link: fact.link, name: fact.name }]);
+    },
+    [openAt],
+  );
 
   /** "Open it" of a typed certificate: its own page as from its row, or its sources where no row lists it. */
   const openTyped = useCallback(
@@ -1124,36 +1149,19 @@ function CareerTab({
     [items, groups, openRow, onOpenSource],
   );
 
-  const followLink = useCallback(
-    (link: string) => {
-      const id = factIdOf(link);
-      if (id === null) return;
-      const found = items.find((r) => r.link === link);
-      setFocusBackLink(null);
-      setPresses((n) => n + 1);
-      setStack((prev) => [...prev, { id, link, name: found?.name ?? "", fact: found }]);
-    },
-    [items],
-  );
-
-  const goBack = useCallback(() => {
-    setPresses((n) => n + 1);
-    setStack((prev) => {
-      if (prev.length <= 1) return prev;
-      const popped = prev[prev.length - 1]!;
-      setFocusBackLink(popped.link);
-      return prev.slice(0, -1);
-    });
-  }, []);
-
-  const closePage = useCallback(() => {
-    askedKeep.current.clear();
-    formsKeep.clear();
-    setStack([]);
-    setOpenedData(null);
-    setFocusBackLink(null);
-    returnFocus.current = true;
-  }, [formsKeep]);
+  // The row of what is open is in sight: beside the page in its own column, or, after a link, above the page.
+  const rowLink = listed ? rootOpen!.link : null;
+  useLayoutEffect(() => {
+    if (rowLink === null) return;
+    const group = groups.find((one) => one.rows.some((row) => row.link === rowLink));
+    const button = (layout === "blocks" ? blockBtnRefs : wideBtnRefs).current.get(rowLink);
+    if (!button) {
+      if (at && !at.closed && group && closedGivers.delete(group.key)) setToggled((n) => n + 1);
+      return;
+    }
+    if (layout === "split") button.scrollIntoView?.({ block: "nearest" });
+    else if (at && !at.closed && at.stack[0]!.link === rowLink) button.scrollIntoView?.({ block: "start" });
+  }, [rowLink, layout, groups, at, toggled]);
 
   // Once the page is gone and the whole list is back, the focus returns to the row it was opened from.
   useLayoutEffect(() => {
@@ -1166,6 +1174,7 @@ function CareerTab({
     // Its group was closed while the page stood open: the group's own button is where it is.
     else if (group && giverBtnRefs.current.get(group.key)) giverBtnRefs.current.get(group.key)!.focus();
     else if (openedOpenerEl.current?.isConnected) openedOpenerEl.current.focus();
+    else document.querySelector<HTMLElement>("h1")?.focus();
   }, [stack, layout, groups]);
 
   // Escape closes one layer when SourcePanel is not on top (Page handles its own open quote first).
@@ -1184,44 +1193,22 @@ function CareerTab({
   const markStates = useMemo(() => {
     const seen: SureState[] = [];
     for (const item of items) {
-      const st = sureStateOf(item);
+      const st = sureStateOf(whole(item));
       if (st && st !== "yes" && !seen.includes(st)) seen.push(st);
     }
     return seen;
   }, [items]);
 
-  const renderPage = () => {
-    if (!currentOpen) return null;
-    const matchedFact = currentOpen.fact ?? items.find((r) => r.link === currentOpen.link);
-    const isSkill = matchedFact && (matchedFact.kind === "skill" || matchedFact.kind === "concept" || matchedFact.kind === "methodology");
-    const prevEntry = stack.length > 1 ? stack[stack.length - 2] : null;
-    return (
-      <Page
-        opened={openedData}
-        state={openedState}
-        headTitle={currentOpen.name}
-        subtitle={isSkill ? <SkillMeta fact={matchedFact} /> : undefined}
-        onOpen={(link) => followLink(link)}
-        onBack={prevEntry ? goBack : null}
-        backLabel={prevEntry ? `Back to ${prevEntry.name || "previous"}` : undefined}
-        onClose={closePage}
-        onRetry={() => {
-          setPresses((n) => n + 1);
-          setOpenedAttempt((v) => v + 1);
-        }}
-        onOpenSource={onOpenSource}
-        onAnswered={onAnswered}
-        askedKeep={askedKeep.current}
-        formsKeep={formsKeep}
-        onReplaced={onReplaced}
-        onSessionEnded={onSessionEnded}
-        canAnswer={!mirror}
-        mirror={false}
-        focusLink={focusBackLink}
-        opening={presses}
-      />
-    );
-  };
+  const renderPage = () =>
+    pages.page({
+      canAnswer: !mirror,
+      mirror: false,
+      onOpenSource,
+      subtitle: (entry) => {
+        const row = items.find((one) => one.link === entry.link);
+        return row && TECH_KINDS.split(",").includes(row.kind) ? <SkillMeta fact={row} /> : undefined;
+      },
+    });
 
   const levelSortBtn =
     tab === "technologies" ? (
@@ -1371,10 +1358,11 @@ function CareerTab({
             onClick={(e) => openRow(fact, e.currentTarget)}
           >
             <span className="rec-row-name">{main}{kindWords(fact)}</span>
-            {sub && <span className="rec-row-sub">{sub}</span>}
+            {sub && !(isOpen && layout === "blocks") && <span className="rec-row-sub">{sub}</span>}
           </button>
         </div>
-        <dl className="rec-block-dl">
+        {/* Its page says the same and more: once is enough. */}
+        {!(isOpen && layout === "blocks") && <dl className="rec-block-dl">
           {tab === "jobs" && (
             <>
               <div>
@@ -1461,7 +1449,7 @@ function CareerTab({
               <YourYesCell fact={fact} />
             </dd>
           </div>
-        </dl>
+        </dl>}
         {isOpen && layout === "blocks" && <div className="rec-block-open">{renderPage()}</div>}
       </article>
     );
@@ -1488,7 +1476,16 @@ function CareerTab({
           onClick={(e) => openRow(fact, e.currentTarget)}
         >
           <span className="rec-list-name">{main}{kindWords(fact)}</span>
-          {subText && <span className="rec-list-sub">{subText}</span>}
+          {subText && (
+            <span className="rec-list-sub">
+              {subText.split(" · ").map((part, i) => (
+                <Fragment key={i}>
+                  {i > 0 && " · "}
+                  <span>{part}</span>
+                </Fragment>
+              ))}
+            </span>
+          )}
           <span className="rec-list-meta">
             <span>
               {tab === "certificates" ? <CertificateSources fact={fact} short /> : `${fact.sources ?? 0} ${(fact.sources ?? 0) === 1 ? "source" : "sources"}`}
@@ -1518,6 +1515,7 @@ function CareerTab({
   return (
     <>
       <NotYet label={meta.noun} only={only} onToggleOnly={onToggleOnly} onClearOnly={onClearOnly} extra={levelSortBtn} />
+      {standsAlone && <div className="rec-alone">{renderPage()}</div>}
       {tab === "certificates" && <TypeCertificate rows={items} readOnly={mirror} onOpen={openTyped} onWritten={renew} onSessionEnded={onSessionEnded} />}
       <Loading
         rows={rows}
@@ -1541,10 +1539,11 @@ function CareerTab({
                   {items.length.toLocaleString("en")} {items.length === 1 ? meta.noun.replace(/ies$/, "y").replace(/s$/, "") : meta.noun}
                   {more ? " shown so far" : ""} · Sources counts distinct sources
                 </p>
+                {tab === "certificates" && items.some((row) => row.certificateSeen?.paper === "none") && <p className="rec-count">{NO_PAPER_MEANS}</p>}
                 {markStates.length > 0 && <MarkKey states={markStates} canAnswer={!mirror} />}
               </div>
 
-              {layout === "split" && rootOpen ? (
+              {layout === "split" && listed ? (
                 <div className="rec-split">
                   <div className="rec-list-col" aria-label={`${meta.title} list`}>
                     <ul className="rec-list">
@@ -1672,13 +1671,66 @@ function Facts({
   onSort,
   onToggleOnly,
   onClearOnly,
+  at,
+  onClosed,
+  onSessionEnded,
 }: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
   const onlyParam = formatOnly(only) ?? undefined;
-  const params = useMemo(() => ({ order: "name", ...(kind ? { kind } : {}), ...(onlyParam ? { only: onlyParam } : {}) }), [kind, onlyParam]);
-  const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+  const upTo = at?.stack[0]!.link;
+  const params = useMemo(() => ({ order: "name", ...(kind ? { kind } : {}), ...(onlyParam ? { only: onlyParam } : {}), ...(upTo ? { upTo } : {}) }), [kind, onlyParam, upTo]);
+  /** The row an open page stands under. */
+  const openRowLink = useRef<string | null>(null);
+  const { rows, retry, reread, renew, drop, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null, openRowLink);
   const noun = label.toLowerCase();
+  const box = useRef<HTMLDivElement>(null);
+  const from = useRef<string | null>(null);
+  const pages = useOpenedStack({
+    wait: rows.state === "loading",
+    onChanged: useCallback(() => void reread(), [reread]),
+    onGone: useCallback((link: string) => {
+      drop(link);
+      void renew();
+    }, [drop, renew]),
+    onReplaced: useCallback((was: string, to: string) => {
+      if (from.current === was) from.current = to;
+    }, []),
+    onClosed: useCallback(() => {
+      if (at) at.closed = true;
+      onClosed();
+    }, [at, onClosed]),
+    onSessionEnded,
+  });
+  const { root, openAt, clear } = pages;
+  openRowLink.current = root?.link ?? null;
+  const listed = rows.state === "ready" && root !== null && rows.items.some((row) => row.link === root.link);
+  const standsAlone = rows.state !== "loading" && root !== null && !listed && (pages.missing || (at !== null && at.stack.some((entry) => entry.id === root.id)));
+  const rowOf = useCallback((link: string) => box.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(link)}"]`), []);
+  useEffect(() => {
+    if (!at || at.closed) return;
+    from.current = at.stack[0]!.link;
+    openAt(at.stack);
+  }, [at, openAt]);
+  useEffect(() => {
+    if (rows.state === "ready" && root && !listed && !standsAlone) clear();
+  }, [rows.state, root, listed, standsAlone, clear]);
+  const rowLink = listed ? root!.link : null;
+  useLayoutEffect(() => {
+    if (rowLink !== null && at && !at.closed && at.stack[0]!.link === rowLink) rowOf(rowLink)?.scrollIntoView?.({ block: "start" });
+  }, [rowLink, at, rowOf]);
+  // Closed, the focus is back on the row it was opened from.
+  const had = useRef(false);
+  useLayoutEffect(() => {
+    if (had.current && !root && from.current) (rowOf(from.current) ?? document.querySelector<HTMLElement>("h1"))?.focus();
+    had.current = root !== null;
+  }, [root, rowOf]);
+  const page = () => pages.page({ canAnswer: !mirror, mirror: false, onOpenSource: onOpen });
+  const openRow = (fact: FactRow) => {
+    from.current = fact.link;
+    openAt([{ id: factIdOf(fact.link)!, link: fact.link, name: fact.name }]);
+  };
   return (
-    <>
+    <div ref={box}>
+      {standsAlone && <div className="rec-alone">{page()}</div>}
       <NotYet label={noun} only={only} onToggleOnly={onToggleOnly} onClearOnly={onClearOnly} />
       <Loading rows={rows} more={more} retry={retry}>
         {(items) => {
@@ -1706,8 +1758,9 @@ function Facts({
                 </thead>
                 <tbody>
                   {shownItems.map((fact) => (
-                    <tr key={fact.link}>
-                      <NameCell fact={fact} onOpen={onOpen} />
+                    <Fragment key={fact.link}>
+                    <tr>
+                      <NameCell fact={fact} open={root?.link === fact.link} onOpen={() => openRow(fact)} />
                       {showKind && <td data-label="Kind">{kindWords(fact.kind)}</td>}
                       {kind === "certification" && (
                         <>
@@ -1719,6 +1772,12 @@ function Facts({
                       <ProofCell fact={fact} />
                       <td data-label="Your yes"><YourYesCell fact={fact} /></td>
                     </tr>
+                    {root?.link === fact.link && (
+                      <tr className="rec-inline-row">
+                        <td colSpan={4 + (showKind ? 1 : 0) + (kind === "certification" ? 2 : 0)}>{page()}</td>
+                      </tr>
+                    )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -1726,22 +1785,20 @@ function Facts({
           );
         }}
       </Loading>
-    </>
+    </div>
   );
 }
 
-function Evidence({ held, onOpen, failed }: { held: boolean; onOpen: OnOpen; failed: Failed }) {
+function Evidence({ onOpen, failed }: { onOpen: OnOpen; failed: Failed }) {
   const { rows, retry, more } = usePages<EvidenceRow>("/api/evidence", {}, failed);
-  const label = held ? "Held evidence" : "Evidence";
   return (
-    <section aria-label={label}>
-      {held && <h2>Held evidence</h2>}
+    <section aria-label="Evidence">
       <Loading rows={rows} more={more} retry={retry}>
-        {(all) => {
-          const items = held ? all.filter((row) => row.held) : all;
-          if (items.length === 0) return <p>{held ? "No evidence on this page is held." : "No evidence is on file yet."}</p>;
-          return (
-            <ul className="found" aria-label={label}>
+        {(items) =>
+          items.length === 0 ? (
+            <p>No evidence is on file yet.</p>
+          ) : (
+            <ul className="found" aria-label="Evidence">
               {items.map((row) => (
                 <li key={row.link}>
                   <button type="button" className="row-button mo-press" onClick={(e) => onOpen(row.link, e.currentTarget)}>
@@ -1753,19 +1810,61 @@ function Evidence({ held, onOpen, failed }: { held: boolean; onOpen: OnOpen; fai
                       <span>{row.says}</span>
                     )}
                     <span className="soft">
-                      {row.from}
-                      {row.source ? `: ${row.source}` : ""} · {day(row.date)}
+                      {row.sourceName ?? (row.source ? sourceCalled(row.source) : row.from)} · {day(row.date)}
                     </span>
                   </button>
                 </li>
               ))}
             </ul>
-          );
-        }}
+          )
+        }
       </Loading>
     </section>
   );
 }
+
+const passagesBack = (n: number): string => (n ? `${counted(n, "passage")} held back` : "Nothing was found in it yet");
+
+/** One line for each held paper, with how much it keeps back; what is held for another reason is said once for each. */
+function HeldPapersHere({ onOpen, failed }: { onOpen: OnOpen; failed: Failed }) {
+  const { rows, retry, more } = usePages<HeldPaperItem>("/api/papers/held", HELD_PARAMS, failed);
+  const others = rows.state === "ready" ? ((rows.first as unknown as HeldPapersAnswer).others ?? []) : [];
+  return (
+    <section aria-label="Held papers">
+      <h2>Held papers</h2>
+      <Loading rows={rows} more={more} retry={retry}>
+        {(items) => (
+          <>
+            {items.length === 0 ? (
+              <p>No paper is held.</p>
+            ) : (
+              <ul className="found" aria-label="Held papers">
+                {items.map((paper) => (
+                  <li key={paper.link}>
+                    <button type="button" className="row-button mo-press" onClick={(e) => onOpen(paper.link, e.currentTarget)}>
+                      <span className="fact-name">{paper.name}</span>
+                      <span className="soft">{[holdWhy(paper.reason), passagesBack(paper.passages ?? 0)].join(" · ")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {others.length > 0 && (
+              <ul className="rec-held-others" aria-label="Held for another reason">
+                {others.map((one) => (
+                  <li key={one.why}>
+                    {passagesBack(one.passages)}. {heldSays(one.why)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </Loading>
+    </section>
+  );
+}
+const HELD_PARAMS = { passages: 1 };
 
 function Recordings({ held, failed }: { held: boolean | undefined; failed: Failed }) {
   const { rows, retry, more } = usePages<RecordingRow>("/api/recordings", { held: held ? 1 : undefined }, failed);

@@ -238,7 +238,9 @@ describe("Escape in the source panel", () => {
     expect(close).toHaveBeenCalledOnce();
   });
   it("has the words of the box as its title when it gets the piece, and the focus on it", () => {
-    open();
+    // Of a paper: a fact opens its own drawn page, which has its own head.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<SourcePanel link="sosia:document/1" onClose={() => {}} onSessionEnded={() => {}} about={ORDER} />);
     const title = screen.getByRole("heading", { level: 2, name: "Orderbase" });
     expect(document.activeElement).toBe(title);
     expect(screen.queryByRole("heading", { name: "Source" })).toBeNull();

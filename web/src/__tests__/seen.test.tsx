@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { readRoute } from "../route.ts";
 import { WhoMaySee } from "../screens/WhoMaySee.tsx";
-import { fakeServer, type Reply } from "./fake-server.ts";
+import { fakeServer, type Reply, openedFact } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => vi.unstubAllGlobals());
@@ -76,10 +76,11 @@ describe("the source panel", () => {
 
   it("asks about a client by name", async () => {
     fakeServer({
-      "/api/open": { body: { link: "sosia:fact/4", withdrawn: false, fact: { node: { id: 4, kind: "client", name: "Made-up Bakery", summary: null }, evidence: [] } } },
+      "/api/opened/4": { body: openedFact(4, "Made-up Bakery", { kind: "client" }) },
       "/api/seen": { body: { link: "sosia:fact/4", seen: "private", from: "first read", again: false, skill: false, client: { named: false } } },
     });
     render(<SourcePanel link="sosia:fact/4" onClose={() => {}} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Who may see it" }));
     const part = await screen.findByRole("region", { name: "Who may see it" });
     expect(within(part).getByRole("button", { name: "May we name them?" }).getAttribute("aria-pressed")).toBe("false");
     expect(within(part).getByText(/answers call them "a client"/)).toBeTruthy();
@@ -87,6 +88,7 @@ describe("the source panel", () => {
 
   it("a skill defaults to described and lets the owner choose private, described or reset", async () => {
     const { calls } = fakeServer({
+      "/api/opened/2": { body: openedFact(2, "Glazing") },
       "/api/open": { body: { link: "sosia:fact/2", withdrawn: false, fact: { node: { id: 2, kind: "skill", name: "Glazing", summary: null }, evidence: [] } } },
       "/api/seen": { body: { link: "sosia:fact/2", seen: "described", from: "skill", again: false, skill: true } },
       "/api/seen/pieces": (_url, init): Reply => {
@@ -95,6 +97,7 @@ describe("the source panel", () => {
       },
     });
     render(<SourcePanel link="sosia:fact/2" onClose={() => {}} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Work or outside work, since when, and who may see it" }));
     const part = await screen.findByRole("region", { name: "Who may see it" });
     expect(within(part).getAllByRole("radio")).toHaveLength(2);
     expect((within(part).getByRole("radio", { name: /May be described/ }) as HTMLInputElement).checked).toBe(true);

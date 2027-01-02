@@ -9,6 +9,14 @@ export const CARD_WORDS = {
   giverNote: "Certificate giver — every certificate from this giver stands together here.",
   whichOne: "Which one is right?",
   openThePaper: "Open the paper",
+  ownWord: "Your own word",
+  /** A page with nothing to show: the same words whether it was never there, went, or is held. */
+  notShownTitle: "Not shown now",
+  notShown: "There is nothing to show here now. That does not mean no.",
+  withdrawn: "Withdrawn",
+  marksOfPiece: "Work or outside work, since when, and who may see it",
+  whoMaySeeIt: "Who may see it",
+  marksFailed: "Sosia could not open this just now. Nothing was changed.",
   addIt: "Add it",
   answerOnCard: "Answer on the card",
   somethingElse: "Something else",
@@ -482,3 +490,15 @@ export const CERT_FORM_WORDS = {
   undoRests: "Something that came later rests on this certificate, so it stays. Your twin did not change.",
   undoGone: "This certificate is not on file any more. Nothing was changed.",
 } as const;
+
+/** What the owner said themselves is no paper: it has nothing to open and is not counted beside papers. */
+export const isOwnWord = (link: string): boolean => link.startsWith("sosia:owner/");
+/** How many papers say it. */
+export const papersOf = (sources: ReadonlyArray<{ link: string }>): number => sources.filter((one) => !isOwnWord(one.link)).length;
+/** What a source is called that has no name on file. An address inside the twin is never shown. */
+export function sourceCalled(source: string, recording = false): string {
+  const at = /^sosia:recording\/(\d+)/.exec(source);
+  if (at) return `Recording ${at[1]}`;
+  if (isOwnWord(source)) return CARD_WORDS.ownWord;
+  return recording ? "A recording" : source.startsWith("sosia:") ? "A paper" : source;
+}

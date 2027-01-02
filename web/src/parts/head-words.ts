@@ -4,7 +4,7 @@
 // said to be missing comes from missing.ts.
 import type { PieceState, Question } from "../api.ts";
 import type { CareerNodeKind, GroupKind, Opened, OpenedGroup, OpenedLine } from "./Page.tsx";
-import { CARD_WORDS } from "./card-words.ts";
+import { CARD_WORDS, papersOf } from "./card-words.ts";
 import { expiryWords, formatShortDate, spansSaid } from "./dates.ts";
 import { dates, explainWords, type Differ, type Explained, type Part, type Piece, type PieceKind } from "./explain-words.ts";
 import { either, missing, type Seen } from "./missing.ts";
@@ -102,6 +102,9 @@ interface DifferContext {
   to: string | null;
 }
 
+/** How many papers say one side: 0 where only the owner does. */
+const sidePapers = (sources: ReadonlyArray<{ link: string }>): number => (sources.length ? papersOf(sources) : 1);
+
 function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ | undefined {
   if (!q || q.choices.length === 0) return undefined;
   if (q.kind === "source_no") {
@@ -109,8 +112,8 @@ function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ |
     const noChoice = q.choices.find((c) => c.choice === "goes") ?? q.choices[1];
     return {
       what: "use",
-      yes: Math.max(1, yesChoice?.sources.length ?? 1),
-      no: Math.max(1, noChoice?.sources.length ?? 1),
+      yes: Math.max(1, papersOf(yesChoice?.sources ?? [])),
+      no: Math.max(1, papersOf(noChoice?.sources ?? [])),
     };
   }
   if (q.kind === "employer_spelling" || q.kind === "version") {
@@ -118,7 +121,7 @@ function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ |
     if (real.length === 0) return undefined;
     return {
       what: "name",
-      values: real.map((c) => ({ value: c.label, sources: Math.max(1, c.sources.length) })),
+      values: real.map((c) => ({ value: c.label, sources: sidePapers(c.sources) })),
     };
   }
   if (q.kind === "dates") {
@@ -158,7 +161,7 @@ function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ |
       if (what !== "to" && tokens.includes("going")) return undefined;
       return {
         what,
-        values: real.map((c, i) => ({ value: tokens[i]!, sources: Math.max(1, c.sources.length) })),
+        values: real.map((c, i) => ({ value: tokens[i]!, sources: sidePapers(c.sources) })),
       };
     }
 
@@ -174,13 +177,13 @@ function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ |
       if (allHaveFrom && distinctFroms.size >= 2 && distinctTos.size <= 1) {
         return {
           what: isAtKind ? "at" : "from",
-          values: real.map((c, i) => ({ value: froms[i]!, sources: Math.max(1, c.sources.length) })),
+          values: real.map((c, i) => ({ value: froms[i]!, sources: sidePapers(c.sources) })),
         };
       }
       if (!isAtKind && allHaveTo && distinctTos.size >= 2 && distinctFroms.size <= 1) {
         return {
           what: "to",
-          values: real.map((c, i) => ({ value: tos[i]!, sources: Math.max(1, c.sources.length) })),
+          values: real.map((c, i) => ({ value: tos[i]!, sources: sidePapers(c.sources) })),
         };
       }
     }
@@ -193,11 +196,11 @@ function questionToDiffer(q: Question | undefined, ctx: DifferContext): Differ |
 export function conflictHeadDetail(q: Question): string {
   if (q.kind === "one_or_two") return "one job or two";
   if (q.kind === "which_stay") return "fits more than one stay";
-  const backed = q.choices.filter((c) => c.choice !== "other" && c.sources.length > 0);
+  const backed = q.choices.filter((c) => c.choice !== "other" && papersOf(c.sources) > 0);
   if (backed.length > 0) {
     return backed
       .map((c, i) => {
-        const n = c.sources.length;
+        const n = papersOf(c.sources);
         const prefix = i === 0 ? `${n} ${n === 1 ? "source" : "sources"}` : `${n}`;
         return `${prefix} ${n === 1 ? "says" : "say"} “${c.label}”`;
       })

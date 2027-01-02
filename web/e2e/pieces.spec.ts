@@ -188,7 +188,7 @@ test("a piece that is tied to nothing has no button that does nothing", async ({
   const served = await serve("pieces");
   await signIn(page, served);
   const article = await openPiece(page, served, "Press tools");
-  await expect(article.getByRole("button")).toHaveText(["Close", "Say where", "These two are one"]);
+  await expect(article.getByRole("button")).toHaveText(["Close", "Say where", "These two are one", "Work or outside work, since when, and who may see it"]);
   await expect(article.getByRole("link")).toHaveCount(0);
 });
 

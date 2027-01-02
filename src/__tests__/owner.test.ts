@@ -20,7 +20,7 @@ import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
 import { opened, type OpenedLine } from "../opened.ts";
 import * as owner from "../owner.ts";
-import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
+import { latestRole, listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
 import { checkPapers, holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, addOwnFact, decide, sayNoToFact, sayYesToFact, suggest, takeBack } from "../record.ts";
 import { prove, status } from "../twin.ts";
@@ -478,18 +478,11 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
       addCareerEvidence({ nodeId: solo.id }, { sourceKind: "document", source: `${doc1}#line=1`, passage: "Worked at Solitary Loom", ownerConfirmed: true }, { db });
 
       const jobs = listFacts(db, { group: "jobs" }).items;
-      const larkspur = jobs.filter((row) => row.employers.includes("Larkspur Maps"));
-      expect(larkspur).toHaveLength(2);
-      expect(jobs.some((row) => row.kind === "employer" && row.name === "Larkspur Maps")).toBe(false);
-      for (const row of larkspur) {
-        expect(row.employers).toEqual(["Larkspur Maps"]);
-        expect(row.projects).toBe(3);
-        expect(row.technologies).toBe(9);
-        expect(row.state).toBe("yes");
-        expect(row.takenIn).toBe(false);
-      }
-      expect(larkspur.find((r) => r.name === "Senior engineer")).toMatchObject({ from: "2018", to: "2021", sources: 2 });
-      expect(larkspur.find((r) => r.name === "Staff engineer")).toMatchObject({ from: "2021", to: "2024", sources: 1 });
+      // One row per employer: its roles are counted there and stand on its page (the visual check, finding 4).
+      expect(jobs.some((row) => row.kind === "role")).toBe(false);
+      expect(jobs.filter((row) => row.name === "Larkspur Maps")).toHaveLength(1);
+      const larkspur = jobs.find((row) => row.name === "Larkspur Maps")!;
+      expect(larkspur).toMatchObject({ kind: "employer", projects: 3, technologies: 9, state: "yes", takenIn: false, from: "2018", to: "2024", sources: 2, roles: { count: 2, latest: "Staff engineer", state: "yes" } });
       const soloRow = jobs.find((row) => row.name === "Solitary Loom");
       expect(soloRow).toMatchObject({ kind: "employer", from: "2015", to: "2017", projects: 0, technologies: 0, sources: 1, state: "yes", takenIn: false });
     } finally {
@@ -660,7 +653,7 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
 
         const jobs = listFacts(w, { group: "jobs" }).items;
         expect(jobs.some((r) => r.name === "Secret Vault Corp")).toBe(false);
-        const larkspurJob = jobs.find((r) => r.employers.includes("Larkspur Maps"))!;
+        const larkspurJob = jobs.find((r) => r.name === "Larkspur Maps")!;
         expect(larkspurJob.projects).toBe(1);
         expect(larkspurJob.clients).toBe(1);
         expect(larkspurJob.technologyList).toEqual({ names: ["SQLite"], more: 0 });
@@ -725,13 +718,13 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
         const r = openTwin(home);
         try {
           const jobs = listFacts(r, { group: "jobs" }).items;
-          const jobA = jobs.find((row) => row.employers.includes("Bramblewick Cycles"))!;
+          const jobA = jobs.find((row) => row.name === "Bramblewick Cycles")!;
           expect(jobA.technologies).toBe(4);
           expect(jobA.technologyList).toEqual({ names: ["AlphaKit", "Rust", "BetaKit"], more: 1 });
           expect(jobA.technologyList!.names).not.toContain("HeldTech");
           expect(jobA.technologyList!.names).not.toContain("DeniedTech");
 
-          const jobB = jobs.find((row) => row.employers.includes("Freelance"))!;
+          const jobB = jobs.find((row) => row.name === "Freelance")!;
           expect(jobB.projects).toBe(0);
           expect(jobB.clients).toBe(3);
           expect(jobB.technologyList).toEqual({ names: ["AlphaKit", "Rust"], more: 0 });
@@ -795,7 +788,7 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
           return { weaver, dyer, kit, warp, shared, own, client };
         },
         (db, ids) => {
-          const rows = listFacts(db, { group: "jobs" }).items;
+          const rows = listFacts(db, { kind: "role" }).items;
           for (const role of [ids.weaver, ids.dyer]) {
             const row = rows.find((r) => r.link === `sosia:fact/${role}`)!;
             const page = opened(db, role)!;
@@ -844,6 +837,72 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
           const project = listFacts(db, { kind: "project" }).items.find((r) => r.link === `sosia:fact/${ids.proj}`)!;
           expect(project.forWhom).toEqual(["Harbor", "Harbor"]);
         },
+      );
+    });
+
+    it("has one row in Jobs for an employer, with its roles, and the row and the page agree (finding 4)", () => {
+      made(
+        "one-employer-row",
+        (at) => {
+          const emp = node(at, "employer", "Loomworks");
+          const other = node(at, "employer", "Dyeworks");
+          const weaver = node(at, "role", "Weaver", { validFrom: "2012-03", validTo: "2014-05" });
+          const lead = node(at, "role", "Lead weaver", { validFrom: "2014-06", validTo: "2018-02", confirmationState: "proposed" });
+          const both = node(at, "role", "Adviser");
+          for (const role of [weaver, lead, both]) tie(at, role, emp, "role_at");
+          tie(at, both, other, "role_at");
+          const alone = node(at, "role", "Potter");
+          const frame = node(at, "project", "Loom frame");
+          tie(at, frame, lead, "part_of"); // Tied to the role and not to the employer.
+          const elsewhere = node(at, "project", "Vat plan");
+          tie(at, elsewhere, both, "part_of"); // Nobody knows at which of the two.
+          const warp = node(at, "skill", "Warping");
+          tie(at, frame, warp, "uses_skill");
+          return { emp, other, alone, frame };
+        },
+        (db, ids) => {
+          const rows = listFacts(db, { group: "jobs" }).items;
+          expect(rows.map((r) => r.link)).toEqual([ids.emp, ids.other, ids.alone].map((id) => `sosia:fact/${id}`));
+          expect(rows[0]).toMatchObject({ from: "2012-03", to: "2018-02", projects: 1, technologies: 1, roles: { count: 3, latest: "Lead weaver", state: "waits" } });
+          const page = opened(db, ids.emp)!;
+          expect(page.fact).toMatchObject({ from: "2012-03", to: "2018-02" });
+          expect(page.groups.find((g) => g.kind === "roles")!.lines).toHaveLength(3);
+          expect(idsOf(page.groups.find((g) => g.kind === "projects")!.lines)).toEqual([ids.frame]);
+          expect(page.groups.find((g) => g.kind === "projects")!.lines[0]!.under!.map((g) => g.kind)).toEqual(["technologies"]);
+          // A role that waits keeps its employer's row under "Only not yet", with the mark that says so.
+          expect(listFacts(db, { group: "jobs", only: "not-yet" }).items.map((r) => r.link)).toEqual([`sosia:fact/${ids.emp}`]);
+        },
+      );
+    });
+
+    it.each<[string, string, Array<[string, string | null, string | null]>]>([
+      ["a later start with no end on file, after one that ended", "B", [["A", "2010", "2012"], ["B", "2013", null]]],
+      ["an end nobody knows is not until today", "B", [["A", "2013", null], ["B", "2015", "2018"]]],
+      ["nor is it an end: in the same year the later start", "B", [["A", "2010", "2013"], ["B", "2013", null]]],
+      ["what goes on comes first", "A", [["A", "2010", "going"], ["B", "2019", "2024"]]],
+      ["two that go on: the later start", "B", [["A", "2010", "going"], ["B", "2012", "going"]]],
+      ["a month against a year: the later start", "B", [["A", "2012", "2018-11"], ["B", "2014", "2018"]]],
+      ["months of one year", "B", [["A", "2018-02", "2018-05"], ["B", "2018-06", "2018-09"]]],
+      ["the same start: the later end", "B", [["A", "2016", "2018-02"], ["B", "2016", "2018-09"]]],
+      ["only an end is known", "B", [["A", "2010", "2014"], ["B", null, "2016"]]],
+      ["one without any date", "B", [["A", null, null], ["B", "2001", null]]],
+      ["none has a date: the first on file", "A", [["A", null, null], ["B", null, null]]],
+      ["the same dates: the first on file", "A", [["A", "2016", "2018"], ["B", "2016", "2018"]]],
+    ])("the latest role: %s", (_says, latest, roles) => {
+      const all = roles.map(([name, from, to], i) => ({ id: i + 1, name, from, to }));
+      expect(latestRole(all).name).toBe(latest);
+      expect(latestRole([...all].reverse()).name).toBe(latest);
+    });
+
+    it("Jobs names the later role where nobody gave its end", () => {
+      made(
+        "latest-role",
+        (at) => {
+          const emp = node(at, "employer", "Loomworks");
+          for (const role of [node(at, "role", "Weaver", { validFrom: "2010", validTo: "2012" }), node(at, "role", "Lead weaver", { validFrom: "2013" })]) tie(at, role, emp, "role_at");
+          return { emp };
+        },
+        (db) => expect(listFacts(db, { group: "jobs" }).items[0]!.roles).toMatchObject({ count: 2, latest: "Lead weaver" }),
       );
     });
 

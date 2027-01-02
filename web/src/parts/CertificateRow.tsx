@@ -49,7 +49,7 @@ export const earnedWords = (fact: FactRow): string => {
 export function CertificateSources({ fact, short = false }: { fact: FactRow; /** "2 sources", without what is said of the paper. */ short?: boolean }) {
   const n = fact.sources ?? 0;
   const count = n ? (short ? `${n.toLocaleString("en")} ${n === 1 ? "source" : "sources"}` : n.toLocaleString("en")) : missing(fact.presence?.sources, fact.confirmed ? "ownWordCell" : "cell");
-  const paper = short ? null : missing(fact.certificateSeen?.paper, "paper");
+  const paper = short ? null : missing(fact.certificateSeen?.paper, "paperShort");
   return (
     <>
       {count}

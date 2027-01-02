@@ -31,6 +31,7 @@ import { JobCard, type CardChangeReason } from "../parts/JobCard.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SameNames } from "../parts/SameName.tsx";
+import { useFocusKept } from "../parts/focus-kept.ts";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { useCopy, useFollow } from "../follow.ts";
 import { State } from "../parts/State.tsx";
@@ -258,11 +259,22 @@ export function Waiting({
       knownIds: [...new Set(c.lines.flatMap((l) => l.ids))],
     }));
 
+  /** Counts what was held, let go or forgotten in the open source: everything that waits is read again. */
+  const [again, setAgain] = useState(0);
+  /** Read again for that: the focus stays where the owner is. */
+  const reread = useRef(false);
+  const papersChanged = useCallback(() => {
+    reread.current = true;
+    setNews("");
+    setAgain((n) => n + 1);
+  }, []);
   const reads = useRef(0);
   /** `quiet`: the records changed hands. What lies here stays: the cards with their ticks, and a suggestion that is being changed. */
   const read = useCallback((quiet: boolean) => {
     const mine = ++reads.current;
     const live = () => reads.current === mine;
+    const stay = reread.current;
+    reread.current = false;
     (async () => {
       const { twin, demo } = await getStatus<{ demo?: boolean }>();
       if (!twin) return live() && setLoaded({ state: "none" });
@@ -359,10 +371,10 @@ export function Waiting({
         shownCards = [linked.card, ...rest].slice(0, 3);
         hasMore = initialCards.more || rest.length > 2;
         isFromTimeline = true;
-        pendingCardFocus.current = "first";
+        if (!stay) pendingCardFocus.current = "first";
       } else if (linked.missing) {
         isMissing = true;
-        pendingCardFocus.current = "answered";
+        if (!stay) pendingCardFocus.current = "answered";
       }
 
       setCareerCards(toSlots(shownCards));
@@ -385,7 +397,7 @@ export function Waiting({
   useEffect(() => {
     read(false);
     return () => void (reads.current += 1);
-  }, [read]);
+  }, [read, again]);
   useFollow(() => read(loaded.state === "ready"), loaded.state === "failed");
 
   useEffect(() => {
@@ -582,9 +594,11 @@ export function Waiting({
     opener.current = button;
     setOpen(link);
   };
+  useFocusKept(again, loaded, () => top.current);
   const close = useCallback(() => {
     setOpen(null);
-    opener.current?.focus();
+    // A paper that was held may have taken the card with it.
+    (opener.current?.isConnected ? opener.current : top.current)?.focus();
   }, []);
 
   const same = loaded.state === "ready" ? (loaded.suggestions.same ?? []) : [];
@@ -1021,7 +1035,7 @@ export function Waiting({
           )}
         </div>
       )}
-      {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={mirror} onPapers={papersChanged} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }

@@ -44,7 +44,7 @@ import { installRelease, installedVersion, look as lookForRelease, packageKindOf
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCardForSuggestion, careerCards, careerDate, countOneSourceFacts, MAX_SEEN } from "../career-cards.ts";
 import { hiddenFacts } from "../hidden-facts.ts";
-import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
+import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, sourceNames, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, settleAtStart, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
@@ -172,6 +172,8 @@ const QUERIES = {
     only: z.string().max(100).transform((v) => v.split(",")).pipe(z.array(z.enum(["not-yet", "taken-in", "one-source"])).min(1)).optional(),
     waiting: flag,
     text: z.string().max(200).optional(),
+    // A link to one fact: the first page goes on until its row.
+    upTo: fact.transform((v) => Number(v.replace("sosia:fact/", ""))).optional(),
     // By id; with order=name, the last id and name together.
     after: z.string().regex(/^\d+(~[A-Za-z0-9_-]*)?$/).optional(),
     limit,
@@ -211,7 +213,9 @@ const READS: Record<string, Read> = {
       throw badRequest("That is not a link to the twin.");
     }
     if (found === null || found === undefined) throw notFound();
-    return found;
+    // The window names where a passage is from, and never shows its address.
+    const { evidence } = found as { evidence?: { source: string } | null };
+    return evidence ? { ...found, sourceName: sourceNames(db)(evidence.source) } : found;
   },
   "/api/prove": (db, p) => prove(db, parse(QUERIES.prove, p).skill),
   "/api/facts": (db, p) => listFacts(db, defined(parse(QUERIES.facts, p))),
@@ -224,8 +228,14 @@ const READS: Record<string, Read> = {
     const same = "after" in asked ? [] : sameNames(db);
     return { ...page, ...(same.length ? { same } : {}) };
   },
-  "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
-  "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
+  "/api/themes": (db, p) => {
+    const nameOf = sourceNames(db);
+    return themes(db, defined(parse(QUERIES.themes, p))).map((theme) => ({ ...theme, moments: theme.moments.map((moment) => ({ ...moment, sourceName: nameOf(moment.source) })) }));
+  },
+  "/api/connections": (db, p) => {
+    const found = connections(db, defined(parse(QUERIES.connections, p))), nameOf = sourceNames(db);
+    return found.map((one) => ({ ...one, reasons: one.reasons.map((reason) => ("source" in reason ? { ...reason, sourceName: nameOf(reason.source) } : reason)) }));
+  },
 };
 
 function serveWindowFile(res: ServerResponse, files: string, pathname: string): void {

@@ -8,7 +8,7 @@ import type { SpansAnswer, TrayRow, TraysAnswer } from "../api/spans.ts";
 import { sureSpoken } from "../parts/states.ts";
 import { Trays } from "../parts/Trays.tsx";
 import { Timeline } from "../screens/Timeline.tsx";
-import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
+import { fakeServer, fact, openedFact, STATUS, type Routes } from "./fake-server.ts";
 
 beforeEach(() => {
   sessionStorage.setItem("sosia-key", "test-key");
@@ -55,6 +55,7 @@ function routesFor(spans: SpansAnswer | (() => { status?: number; body: unknown 
     },
     "/api/spans": typeof spans === "function" ? spans : { body: spans },
     "/api/added": { body: { items: [], next: null } },
+    "/api/opened/202": { body: openedFact(202, "Systems developer", { kind: "role" }) },
     "/api/open": (url) => {
       const link = url.searchParams.get("link") ?? "";
       return {
@@ -180,15 +181,16 @@ describe("Trays (rt-05)", () => {
 
     const openSys = within(workBody).getByRole("button", { name: "Open Systems developer" });
     await user.click(openSys);
-    const panel = await screen.findByRole("complementary", { name: "Source" });
-    expect(await within(panel).findByText("Source words for sosia:fact/202")).toBeTruthy();
-    expect(server.calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:fact/202")).toBe(true);
+    // A fact opens its one drawn page (finding 2).
+    const panel = await screen.findByRole("complementary", { name: "Opened" });
+    expect(await within(panel).findByRole("heading", { level: 2, name: "Systems developer" })).toBeTruthy();
+    expect(server.calls.some((c) => c.url.pathname === "/api/opened/202")).toBe(true);
 
     // Even if focus moves back onto a button inside the tray while SourcePanel is open,
     // Escape closes ONLY SourcePanel first (not the tray underneath), returning focus to the opener.
     workBtn.focus();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Opened" })).toBeNull();
     expect(workBtn.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(openSys);
 

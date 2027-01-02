@@ -9,7 +9,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { ApiError, get, send, type Connection, type HardlyShown, type PieceState, type Reason, type Status, type Theme } from "../api.ts";
 import { useCopy, useFollow } from "../follow.ts";
+import { sourceCalled } from "../parts/card-words.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
+import { useFocusKept } from "../parts/focus-kept.ts";
 import { fontSize, GAP, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
 import { Mark, SureMark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -51,10 +53,7 @@ function joined(c: Connection): string {
 }
 
 /** The name of where it came from: a recording reads as one, a document by its name. */
-function sourceName(source: string): string {
-  const recording = /^sosia:recording\/(\d+)/.exec(source);
-  return recording ? `recording ${recording[1]}` : source;
-}
+const sourceName = ({ source, sourceName: name }: { source: string; sourceName?: string | null }): string => name ?? sourceCalled(source).replace(/^(Recording|A paper|Your own word)/, (word) => word.toLowerCase());
 
 function edgeSureState(state: PieceState): SureState {
   if (state === "yes") return "yes";
@@ -65,9 +64,9 @@ function edgeSureState(state: PieceState): SureState {
 }
 
 function reasonSays(reason: Reason): string {
-  if (reason.why === "same passage") return `In the same passage of ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
-  if (reason.why === "within 10 turns") return `${plural(reason.turns, "turn")} apart in ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
-  if (reason.why === "same document") return `In the same document, ${sourceName(reason.source)}`;
+  if (reason.why === "same passage") return `In the same passage of ${sourceName(reason)}${reason.date ? `, ${day(reason.date)}` : ""}`;
+  if (reason.why === "within 10 turns") return `${plural(reason.turns, "turn")} apart in ${sourceName(reason)}${reason.date ? `, ${day(reason.date)}` : ""}`;
+  if (reason.why === "same document") return `In the same document, ${sourceName(reason)}`;
   if (reason.why === "edge") {
     const base = `On file: ${reason.relation.replace(/_/g, " ")}${reason.rationale ? `. ${reason.rationale}` : ""}`;
     return reason.state ? base : `${base} (${reason.confirmation.replace(/_/g, " ")})`;
@@ -124,6 +123,12 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
 
   /** One more for each time the records changed hands: what is drawn stays until the new one is there, or for good. */
   const [again, setAgain] = useState(0);
+  /** A paper was held, let go or forgotten in the open source: what was drawn before may say what only it gave, so it does not stay. */
+  const held = useRef(false);
+  const papersChanged = useCallback(() => {
+    held.current = true;
+    setAgain((n) => n + 1);
+  }, []);
   useFollow(() => setAgain((n) => n + 1), twin.state === "failed" || today.state === "failed" || hidden.state === "failed" || then?.state === "failed");
   useEffect(() => {
     let live = true;
@@ -147,7 +152,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     let live = true;
     Promise.all([get<Theme[]>("/api/themes"), get<Connection[]>("/api/connections")])
       .then(([themes, connections]) => live && setToday({ state: "ready", themes, connections }))
-      .catch((error: unknown) => live && failed(error, () => setToday((was) => (was.state === "ready" ? was : { state: "failed", why: whyNotOpen(error) }))));
+      .catch((error: unknown) => live && failed(error, () => setToday((was) => (was.state === "ready" && !held.current ? was : { state: "failed", why: whyNotOpen(error) }))));
     return () => {
       live = false;
     };
@@ -158,7 +163,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     let live = true;
     get<HardlyShown>("/api/hardly-shown")
       .then((list) => live && setHidden({ state: "ready", list }))
-      .catch((error: unknown) => live && failed(error, () => setHidden((was) => (was.state === "ready" ? was : { state: "failed" }))));
+      .catch((error: unknown) => live && failed(error, () => setHidden((was) => (was.state === "ready" && !held.current ? was : { state: "failed" }))));
     return () => {
       live = false;
     };
@@ -175,11 +180,13 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
     if (moved) setThen({ state: "loading" });
     Promise.all([get<Theme[]>("/api/themes", { until }), get<Connection[]>("/api/connections", { until })])
       .then(([themes, connections]) => live && setThen({ state: "ready", themes, connections }))
-      .catch((error: unknown) => live && failed(error, () => setThen((was) => (was?.state === "ready" ? was : { state: "failed", why: whyNotOpen(error) }))));
+      .catch((error: unknown) => live && failed(error, () => setThen((was) => (was?.state === "ready" && !held.current ? was : { state: "failed", why: whyNotOpen(error) }))));
     return () => {
       live = false;
     };
   }, [until, failed, again]);
+
+  useFocusKept(again, today, () => heading.current);
 
   const onOpen: OnOpen = useCallback((link, from) => {
     opener.current = from;
@@ -187,7 +194,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
   }, []);
   const close = useCallback(() => {
     setOpen(null);
-    (opener.current ?? heading.current)?.focus();
+    (opener.current?.isConnected ? opener.current : heading.current)?.focus();
   }, []);
 
   const mirror = useCopy(ready && twin.twin.mode === "mirror");
@@ -233,7 +240,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
-      {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={mirror} onPapers={papersChanged} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
@@ -539,7 +546,7 @@ function Moments({ theme, onOpen }: { theme: Theme; onOpen: OnOpen }) {
       {theme.moments.slice(0, 12).map((m, i) => (
         <li key={`${m.link} ${i}`}>
           <SourceLink link={m.link} onOpen={onOpen}>
-            {sourceName(m.source)}
+            {sourceName(m)}
           </SourceLink>
           <span className="soft">
             {" "}
@@ -784,7 +791,7 @@ function HardlyShownPanel({ hidden, mirror, onChange, onOpen, onSessionEnded }: 
                 {skill.moments.slice(0, 6).map((m, i) => (
                   <li key={`${m.link} ${i}`}>
                     <SourceLink link={m.link} onOpen={onOpen}>
-                      {sourceName(m.source)}
+                      {sourceName(m)}
                     </SourceLink>
                     <span className="soft"> · {m.date ? day(m.date) : "no date"}</span>
                   </li>

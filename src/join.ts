@@ -5,7 +5,7 @@
 // or paper words in `joins.moved`. A tie is one thing under both names: the owner's yes to it stays (rt-85).
 import type { DatabaseSync } from "node:sqlite";
 
-import { sourceKeyOf } from "./distinct-sources.ts";
+import { OWN_TYPING, sourceKeyOf } from "./distinct-sources.ts";
 import {
   CAREER_FACETS,
   careerNodeKey,
@@ -335,7 +335,7 @@ function buildSide(
     .prepare("SELECT id, source, source_kind, stance FROM career_evidence WHERE target = ?")
     .all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; stance: string | null }>;
   for (const ev of evRows) {
-    if (aside.has(Number(ev.id)) || ev.stance === "denies" || isOwnerSelfEvidence(ev)) continue;
+    if (aside.has(Number(ev.id)) || ev.stance === "denies" || isOwnerSelfEvidence(ev) || OWN_TYPING.test(ev.source)) continue;
     if (evHolds(ev) !== null || holds(ev.source) !== null) continue;
     sources.add(sourceKey(ev.source, ev.source_kind));
   }

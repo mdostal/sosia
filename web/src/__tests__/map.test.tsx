@@ -237,3 +237,27 @@ describe("the map", () => {
     expect(list.textContent).toContain("From GigRadar");
   });
 });
+
+describe("after a paper was held from the map", () => {
+  it("a map that cannot be read again does not go on showing what was drawn before", async () => {
+    const now = { broken: false, held: false };
+    const broken = (body: unknown) => () => (now.broken ? { status: 500, body: { error: { code: "internal", message: "x" } } } : { body });
+    const PAPER = "sosia:document/3#line=2";
+    await open({
+      "/api/themes": broken([WHEELS, BRAZE, GLUE, DENIED]),
+      "/api/connections": broken([{ ...LINE, reasons: [{ why: "same passage", source: "sosia:document/3", link: PAPER, date: "2024-05-01" }] }]),
+      "/api/hardly-shown": broken(HIDDEN_NONE),
+      "/api/open": () => ({ body: now.held ? { link: PAPER, held: "held by the owner" } : { link: PAPER, held: null, name: "cv.txt", note: null, lineCount: 2, lines: [{ link: "", line: 2, here: true, text: "Trued" }] } }),
+      "/api/papers/hold": (_url, init) => {
+        if (init.method === "POST") now.held = now.broken = true;
+        return { body: { link: "sosia:document/3", name: "cv.txt", state: now.held ? "held" : "free", by: "owner", reason: now.held ? "owner" : null } };
+      },
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^Wheel truing and Brazing:/ }));
+    await userEvent.click(within(screen.getByRole("region", { name: "Why Wheel truing and Brazing are joined" })).getAllByRole("link")[0]!);
+    await userEvent.click(await screen.findByRole("button", { name: /^Hold this paper/ }));
+    await screen.findByRole("button", { name: /^Let it go/ });
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Wheel truing"));
+    expect(document.body.textContent).not.toContain("Brazing");
+  });
+});

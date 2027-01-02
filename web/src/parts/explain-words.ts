@@ -370,6 +370,7 @@ function valuesSaid(differ: Differ | undefined): string {
   return differ.values
     .map(({ value, sources }, i) => {
       const what = value === "going" && differ.what === "to" ? "it is still going" : /^\d{4}(-\d\d)?$/.test(value) ? say(value) : `“${value}”`;
+      if (sources === 0) return `you say ${what}`;
       return `${i ? sources : count(sources, "source")} ${sources === 1 ? "says" : "say"} ${what}`;
     })
     .join(", ");

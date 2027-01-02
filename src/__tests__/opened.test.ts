@@ -1326,7 +1326,7 @@ describe("opened from the other end (rt-81)", () => {
 });
 
 describe("GET /api/opened/:id", () => {
-  it("enforces auth (401), paired and removed devices, bad ids (400), missing/held/withdrawn (404), no_twin (409), and read-only mirror (200)", async () => {
+  it("enforces auth (401), paired and removed devices, bad ids (400), missing/held (404), no_twin (409), and read-only mirror (200)", async () => {
     const app = await started("own");
     const doc = addDocument(app.home, { name: "held-only.txt", text: "Secret firm hidden project." }, AT);
     const ids = write(app.home, (db) => {
@@ -1356,8 +1356,10 @@ describe("GET /api/opened/:id", () => {
       expect(res.json.error.code).toBe("bad_request");
     }
 
-    // Missing, withdrawn, and held ids -> 404.
-    for (const missingId of [999999, ids.gone, ids.heldEmp]) {
+    // A withdrawn one is its name and where it was written: every link to a thing on file opens its one page (finding 2).
+    expect((await app.here("GET", `/api/opened/${ids.gone}`, { key: app.key })).json).toMatchObject({ withdrawn: true, groups: [] });
+    // Missing and held ids -> 404.
+    for (const missingId of [999999, ids.heldEmp]) {
       const res = await app.here("GET", `/api/opened/${missingId}`, { key: app.key });
       expect(res.status, String(missingId)).toBe(404);
       expect(res.json.error.code).toBe("not_found");

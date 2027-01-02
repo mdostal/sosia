@@ -10,7 +10,7 @@ import { expiryWords } from "../parts/dates.ts";
 import { Record } from "../screens/Record.tsx";
 import { Recording } from "../screens/Recording.tsx";
 import { Waiting } from "../screens/Waiting.tsx";
-import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
+import { fakeServer, fact, STATUS, type Routes, openedFact } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => {
@@ -321,7 +321,8 @@ describe("the record", () => {
   });
 
   it("shows a level their yes did not name as not confirmed", async () => {
-    fakeServer({ ...opens(), "/api/facts": page([fact(4, "Ash Glazing", { kind: "skill", confirmed: true, levelNotConfirmed: "expert", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) })]) });
+    // Its page is there: of a thing with no page nothing is said, its level neither.
+    fakeServer({ ...opens(), "/api/opened/4": { body: openedFact(4, "Ash Glazing", { state: "yes" }) }, "/api/facts": page([fact(4, "Ash Glazing", { kind: "skill", confirmed: true, levelNotConfirmed: "expert", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) })]) });
     render(<Record open={null} view="technologies" onSessionEnded={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /Ash Glazing/ }));
     expect(await screen.findByText("Level: Expert, not confirmed")).toBeTruthy();
@@ -502,9 +503,9 @@ describe("the record", () => {
       }),
     );
     render(<Record open="sosia:fact/1" onSessionEnded={() => {}} />);
-    const panel = await screen.findByRole("complementary", { name: "Source" });
-    expect(await within(panel).findByText(/GigRadar owns this/)).toBeTruthy();
-    expect(within(panel).getByText(/Change it in GigRadar/)).toBeTruthy();
+    // The record says it once, above everything that is opened in it.
+    expect(await screen.findByRole("note", { name: "Copy of GigRadar" })).toBeTruthy();
+    expect(await screen.findByRole("article", { name: "Wheel truing" })).toBeTruthy();
   });
 });
 
@@ -604,7 +605,7 @@ describe("the source panel", () => {
       />,
     );
     expect((await screen.findByRole("alert")).textContent).toMatch(
-      /not on file/i,
+      /nothing to show here now.*does not mean no/i,
     );
   });
 });

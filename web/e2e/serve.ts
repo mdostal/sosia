@@ -45,7 +45,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces", "held-everywhere", "questions", "questions-many", "questions-copy", "questions-again", "own", "own-asked", "places", "places-many", "places-none", "places-copy"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "which-certificate", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "auto-judge-more", "reading", "record-career", "record-60", "record-certificates", "record-certificates-mirror", "held-recordings", "held-recordings-mirror", "same-name", "drawn-timeline", "drawn-few", "drawn-edges", "website", "website-mirror", "pieces", "held-everywhere", "questions", "questions-many", "questions-copy", "questions-again", "own", "own-asked", "places", "places-many", "places-none", "places-copy", "one-paper"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -874,6 +874,11 @@ if (scenario === "voice") {
 const OUTSIDE = { picture: "https://shop.example/frame.png", link: "https://shop.example/frames" };
 const scripted: Engine = {
   async *run({ said, tools, signal }) {
+    if (scenario === "one-paper") {
+      const fact = tools.find({ query: "employer" }).passages.find((one) => one.link.startsWith("sosia:fact/"));
+      yield `They worked at Loomworks (${fact?.link ?? "sosia:none"}).`;
+      return;
+    }
     const question = said.filter((turn) => turn.by === "owner").at(-1)?.text ?? "";
     const link = tools.find({ query: "TypeScript" }).passages[0]?.link ?? "sosia:none";
     if (/wait/i.test(question)) {
@@ -890,7 +895,7 @@ const scripted: Engine = {
     yield "They are faster than most builders.";
   },
 };
-if (scenario === "chat") saveModel(home, { provider: "ollama", model: "made-up-large:8b" });
+if (scenario === "chat" || scenario === "one-paper") saveModel(home, { provider: "ollama", model: "made-up-large:8b" });
 
 // Where the window looks for Ollama. Never the real one on 11434: a port that
 // was just closed (nothing there), or for "models" a stand-in with made-up models.
@@ -1439,6 +1444,29 @@ if (scenario === "record-60") {
   db.close();
 }
 
+// "one-paper": an employer, two roles and their years that only one paper gives, and nothing else.
+let onePaper: Record<string, string> | undefined;
+if (scenario === "one-paper") {
+  createTwin(twinDbPath(home), "own").close();
+  const text = ["Loomworks, 2010 to today", "Weaver at Loomworks, 2010 to 2012", "Lead weaver at Loomworks, since 2013", "Used Warping at Loomworks"];
+  const paper = addDocument(home, { name: "old-cv.txt", text: text.join("\n") });
+  const db = new DatabaseSync(twinDbPath(home)), at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const known = (kind: "employer" | "role" | "skill", name: string, n: number, dates: object) => {
+    const made = upsertCareerNode({ kind, name, ...dates }, at);
+    addCareerEvidence({ nodeId: made.id }, { sourceKind: "document", source: `${paper.link}#line=${n}`, passage: text[n - 1]! }, at);
+    return made.id;
+  };
+  const firm = known("employer", "Loomworks", 1, { validFrom: "2010" });
+  const roles = [known("role", "Weaver", 2, { validFrom: "2010", validTo: "2012" }), known("role", "Lead weaver", 3, { validFrom: "2013" })];
+  for (const [i, role] of roles.entries()) {
+    const edge = linkCareerNodes({ fromId: role, toId: firm, relation: "role_at" }, at);
+    addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${paper.link}#line=${i + 2}`, passage: text[i + 1]! }, at);
+  }
+  known("skill", "Warping", 4, {});
+  db.close();
+  onePaper = { Loomworks: `sosia:fact/${firm}`, Weaver: `sosia:fact/${roles[0]}`, paper: paper.link };
+}
+
 // "drawn-timeline": rich made-up career twin for rt-80 E2E covering employer sort order,
 // overlapping lanes, open-ended 44 px bar, ongoing bar, freelance non-employer row,
 // 14 projects + 11 free sources + 1 held source in Larkspur Maps, waiting, taken in automatically,
@@ -1786,7 +1814,9 @@ const links =
       ? await makeQuestions(home, { many: scenario === "questions-many", copy: scenario === "questions-copy", again: scenario === "questions-again" })
       : scenario.startsWith("places")
         ? await makePlaces(home, { many: scenario === "places-many", none: scenario === "places-none", copy: scenario === "places-copy" })
-        : walked && Object.fromEntries(walked.facts.map((fact) => [`${fact.kind} ${fact.case}`, `sosia:fact/${fact.id}`]));
+        : scenario === "one-paper"
+          ? onePaper
+          : walked && Object.fromEntries(walked.facts.map((fact) => [`${fact.kind} ${fact.case}`, `sosia:fact/${fact.id}`]));
 
 // "record-certificates": every state of a certificate in Record (rt-104), made up:
 // four by Ledgerline (the certificate itself on file; only in a resume; ran out; two sources), Harbour safety as version
@@ -1872,7 +1902,7 @@ if (scenario === "desktop") {
     return home;
   });
 }
-const server = await startServer({ ...sites, desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
+const server = await startServer({ ...sites, desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" || scenario === "one-paper" ? { chatEngine: () => scripted } : {}), ...(scenario.startsWith("auto-") ? { passesOpen: true } : {}) });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(gigradar ? { gigradar: { ...gigradar, home } } : {}), ...(readerAddress ? { readerAddress } : {}), ...(expectedRead !== undefined ? { expectedRead } : {}), ...(links ? { links } : {}), ...(sites ? { pid: process.pid, folders: [home, demoParent] } : {}) })}\n`);
 
 const stop = async () => {

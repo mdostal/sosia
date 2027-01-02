@@ -69,3 +69,12 @@ export const fact = (id: number, name: string, extra: Record<string, unknown> = 
     ...extra,
   };
 };
+
+/** What the drawn page of a fact is read from (GET /api/opened/<id>). */
+export const openedFact = (id: number, name: string, extra: Record<string, unknown> = {}, page: Record<string, unknown> = {}) => ({
+  fact: { id, link: `sosia:fact/${id}`, kind: "skill", name, from: null, to: null, state: "waits", takenIn: false, ...extra },
+  groups: [],
+  numbered: [],
+  held: 0,
+  ...page,
+});

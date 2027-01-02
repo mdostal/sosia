@@ -17,6 +17,9 @@ import { opened } from "../opened.ts";
 import { checkPapers, holdPaper } from "../paper-hold.ts";
 import { addDocument, listSuggestions, reindexFact, suggest, write } from "../record.ts";
 import { allSpans } from "../spans.ts";
+import { themes } from "../connections.ts";
+import { listFacts } from "../owner.ts";
+import { open as openDoor } from "../twin.ts";
 import { edgesShown, statesFor } from "../state.ts";
 import { sayYes } from "../yes.ts";
 import { frontDoorStandIn, TAILNET_HOST as HOST, type FrontDoorStandIn } from "./front-door-stand-in.ts";
@@ -107,7 +110,7 @@ async function twin(mode: "own" | "mirror" = "own") {
     setMeta(db, "mode", "mirror");
     db.close();
   }
-  return { home, ids, resume, second };
+  return { home, ids, resume, second, quiet };
 }
 
 async function serve(home: string) {
@@ -199,6 +202,58 @@ describe("say where: the owner's word and its undo", () => {
     expect(await ask("POST", "/api/say-where", { fact: ids["Press tools"], to: ids["Larkspur Maps"] })).toMatchObject({ status: 409, json: { error: { code: "decided" } } });
     expect((await ask("POST", "/api/say-where/undo", { suggestions: saved.json.suggestions })).status).toBe(200);
     expect(everything(home)).toEqual(before);
+  });
+
+  it("counts and names no paper for what the owner said: not on the page, the row, the timeline or the map", async () => {
+    const { home, ids, resume } = await twin();
+    write(home, (db) => void addCareerEvidence({ nodeId: ids["Press tools"]! }, { sourceKind: "document", source: `${resume}#line=1`, passage: "Press tools at Larkspur Maps" }, { db, now: NOW }));
+    const numbers = () =>
+      read(home, (db) => {
+        const row = (id: number) => listFacts(db, { one: id }).items[0]!.sources;
+        const page = opened(db, ids["Press tools"]!)!;
+        const map = new Map(themes(db).map((theme) => [theme.name, theme.sources]));
+        return { tool: row(ids["Press tools"]!), job: row(ids["Larkspur Maps"]!), page: page.numbered.map((one) => one.link), head: page.head.sources, map: [map.get("Press tools"), map.get("Map developer")], firm: opened(db, ids["Larkspur Maps"]!)!.numbered.length };
+      });
+    const before = numbers();
+    expect(before.tool).toBe(1);
+    const { ask } = await serve(home);
+    const saved = await ask("POST", "/api/say-where", { fact: ids["Press tools"], to: ids["Larkspur Maps"] });
+    expect(numbers()).toEqual(before);
+    read(home, (db) => {
+      expect(allSpans(db).spans.filter((span) => span.skill === ids["Press tools"]).map(({ sources, paper }) => ({ sources, paper }))).toEqual([{ sources: 0, paper: null }]);
+      // An agent sees the owner's own words as theirs, as before.
+      const proof = db.prepare("SELECT id, source_kind FROM career_evidence WHERE target = ? AND source LIKE 'sosia:owner/%'").get(`edge:${saved.json.link.slice("sosia:edge/".length)}`) as { id: number; source_kind: string };
+      expect(proof.source_kind).toBe("owner");
+      expect(openDoor(db, `sosia:evidence/${proof.id}`)).toMatchObject({ evidence: { source_kind: "owner" } });
+    });
+  });
+
+  it("says at the line that it is the owner's own word, and not where a paper says it, held or not", async () => {
+    const { home, ids, resume, quiet } = await twin();
+    const { ask } = await serve(home);
+    const saved = await ask("POST", "/api/say-where", { fact: ids["Press tools"], to: ids["Larkspur Maps"] });
+    const line = async () => (await ask("GET", `/api/opened/${ids["Press tools"]}`)).json.groups.flatMap((g: any) => g.lines).find((l: any) => l.name === "Larkspur Maps");
+    expect(await line()).toMatchObject({ state: "yes", sources: [], ownWord: true });
+    const edgeId = Number(saved.json.link.slice("sosia:edge/".length));
+    const paper = (source: string) => write(home, (db) => void addCareerEvidence({ edgeId }, { sourceKind: "document", source, passage: "Press tools there" }, { db, now: NOW }));
+    paper(`${quiet}#line=1`);
+    expect(await line()).not.toHaveProperty("ownWord");
+    paper(`${resume}#line=1`);
+    expect(await line()).toMatchObject({ sources: [1] });
+    expect(await line()).not.toHaveProperty("ownWord");
+    // Named, and never by its address, wherever a source is named.
+    const rows = (await ask("GET", "/api/evidence")).json.items;
+    expect(rows.find((one: any) => one.source?.startsWith("sosia:owner/")).sourceName).toBe("Your own word");
+    expect(rows.find((one: any) => one.source === `${resume}#line=1`).sourceName).toBe("resume.txt, line 1");
+  });
+
+  it("gives a technology's row the years of the page's head: the stay at a job with no years of its own", async () => {
+    const { home, ids } = await twin();
+    const { ask } = await serve(home);
+    await ask("POST", "/api/say-where", { fact: ids["Press tools"], to: ids["Larkspur Maps"] });
+    const row = read(home, (db) => listFacts(db, { kind: "skill" }).items.find((one) => one.name === "Press tools")!);
+    expect(row.useSpans).toEqual([{ from: "2012-09", to: "2018-02" }]);
+    expect([row.from, row.to]).toEqual(["2012-09", "2018-02"]);
   });
 
   it("gives the yes to the ties that waited for the same two, keeps every source, and Undo lets them wait again", async () => {
@@ -407,4 +462,43 @@ it("an edge the record shows as waiting stays one that can be said", async () =>
   read(home, (db) => expect(edgesShown(db, "owner")(edge)).toBe(true));
   await ask("POST", "/api/say-where/undo", { suggestions: saved.json.suggestions });
   expect(everything(home)).toEqual(before);
+});
+
+describe("one thing, one page", () => {
+  it("reads the first page of a list on until the row a link asks for, and no further without it", async () => {
+    const { home } = await twin();
+    write(home, (db) => {
+      for (let i = 10; i < 80; i++) upsertCareerNode({ kind: "domain", name: `Field ${i}`, confirmationState: "owner_confirmed" }, { db, now: NOW });
+    });
+    const { ask } = await serve(home);
+    const list = async (more = "") => (await ask("GET", `/api/facts?kind=domain&order=name&limit=50${more}`)).json;
+    const all = (await ask("GET", "/api/facts?kind=domain&order=name&limit=200")).json.items;
+    const far = all[64].link;
+    expect((await list()).items).toHaveLength(50);
+    const upTo = await list(`&upTo=${encodeURIComponent(far)}`);
+    expect(upTo.items.map((one: any) => one.link)).toEqual(all.slice(0, 65).map((one: any) => one.link));
+    expect((await list(`&after=${encodeURIComponent(upTo.next)}`)).items.map((one: any) => one.link)).toEqual(all.slice(65).map((one: any) => one.link));
+    // A row this list does not have changes nothing: it is no longer than without.
+    const none = await list("&upTo=sosia:fact/999999");
+    expect(none).toEqual(await list());
+  });
+
+  it("opens a withdrawn fact as its name and where it was written, and a held one not at all", async () => {
+    const { home, ids } = await twin();
+    write(home, (db) => void db.prepare("UPDATE career_nodes SET invalidated_at = ? WHERE id IN (?, ?)").run(NOW, ids["PressTools"]!, ids[`${HELD} skill`]!));
+    const { ask } = await serve(home);
+    const gone = await ask("GET", `/api/opened/${ids["PressTools"]}`);
+    expect(gone).toMatchObject({ status: 200, json: { withdrawn: true, groups: [], fact: { name: "PressTools" }, numbered: [{ n: 1, name: "resume.txt, line 3", passage: "PressTools, 2011" }] } });
+    expect((await ask("GET", `/api/opened/${ids[`${HELD} skill`]}`)).status).toBe(404);
+  });
+
+  it("says how many passages each held paper keeps back, and none of their words", async () => {
+    const { home } = await twin();
+    const { ask } = await serve(home);
+    const held = (await ask("GET", "/api/papers/held?passages=1")).json;
+    expect(held.items).toMatchObject([{ name: "quiet.txt", passages: 5 }]);
+    expect(held.others).toEqual([]);
+    expect(JSON.stringify(held)).not.toContain(HELD);
+    expect((await ask("GET", "/api/papers/held")).json.items[0]).not.toHaveProperty("passages");
+  });
 });

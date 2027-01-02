@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SourcePanel } from "../parts/SourcePanel.tsx";
-import { fakeServer, type Reply } from "./fake-server.ts";
+import { fakeServer, type Reply, openedFact } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => vi.unstubAllGlobals());
@@ -125,7 +125,7 @@ describe("forget this source", () => {
   });
 
   it("offers nothing to forget on a fact: a fact is not a source", async () => {
-    fakeServer({ "/api/open": { body: { link: "sosia:fact/4", fact: { node: { id: 4, kind: "skill", name: "Made-up skill", summary: null }, evidence: [] } } } });
+    fakeServer({ "/api/opened/4": { body: openedFact(4, "Made-up skill") } });
     render(<SourcePanel link="sosia:fact/4" onClose={() => {}} onSessionEnded={() => {}} />);
     expect(await screen.findByText("Made-up skill")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Forget this source" })).toBeNull();

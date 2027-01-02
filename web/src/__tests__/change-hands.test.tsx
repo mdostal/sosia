@@ -114,6 +114,11 @@ const FIELDS: Record<string, Field> = {
     routes: () => ({ ...opens, "/api/facts": { body: { items: [fact(1, "Press tools", { proof: 0, proofMeans: "only mentioned", fresh: { score: null, last: null, says: "" } })], next: null } } }),
     press: ["Press tools", "Say where"], label: /^Filter jobs/, value: "Press 7", onlyOwn: true,
   },
+  "since when, on the page of a skill": {
+    hash: "#/record?view=technologies",
+    routes: () => ({ ...opens, "/api/facts": { body: { items: [fact(1, "Press tools", { proof: 0, proofMeans: "only mentioned", fresh: { score: null, last: null, says: "" } })], next: null } }, "/api/open": { body: { link: press.link, held: null, fact: { node: { id: 1, kind: "skill", name: press.name, attributes: {} } } } } }),
+    press: ["Press tools", "Work or outside work"], label: "Since when", value: "since 2009", writes: "Save since when", says: SWITCHED_OFF, onlyOwn: true,
+  },
   "a suggestion that is being changed": { hash: "#/waiting", routes: (mode) => ({ "/api/waiting": () => ({ body: { items: mode() === "own" ? [SUGGESTION] : [], next: null } }) }), press: ["Change it first"], label: "In a line", value: "Trued thirty wheels.", writes: "Yes, as changed", onlyOwn: true },
   "the address of a website": { hash: "#/add", routes: (mode) => ({ "/api/reading": () => ({ body: reading(mode()) }) }), press: ["Find its pages"], label: "The address of your website", value: "https://marlo.example", writes: "Find its pages", onlyOwn: true },
   "the owner's own words in How you sound": { hash: "#/voice", routes: () => ({ "/api/voice/round": { body: { round: 1, ended: false, hand: [CARD], answered: [], undo: false, waiting: 1 } } }), press: ["Fix it"], label: "How would you say it?", value: "Hello from me." },
@@ -175,6 +180,17 @@ describe("the records change hands while something is typed (rt-87)", () => {
       expect(asked()).toEqual(before);
     });
   }
+});
+
+describe("a page that could not be read while the records changed hands", () => {
+  it("comes by itself once they have, with its name", async () => {
+    let broken = true;
+    const { run } = await open("#/record?view=technologies&open=sosia%3Afact%2F1", "own", () => ({ "/api/opened/1": () => (broken ? { status: 500, body: { error: { code: "internal", message: "x" } } } : { body: OPENED }) }));
+    expect((await screen.findAllByRole("alert")).some((one) => one.textContent!.includes("Sosia could not read this just now."))).toBe(true);
+    broken = false;
+    await run("mirror");
+    expect(await screen.findByRole("heading", { level: 2, name: "Press tools" })).toBeTruthy();
+  });
 });
 
 describe("what is chosen in Say where", () => {

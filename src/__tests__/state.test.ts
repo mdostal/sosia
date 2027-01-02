@@ -446,8 +446,8 @@ describe("which edges a reader sees", () => {
 
 describe("what GigRadar brought", () => {
   const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
-  /** Without what `GET /api/facts` began to tell after `BEFORE` was recorded: `employerRefs` (rt-80). */
-  const asBefore = (told: string): string => JSON.stringify(JSON.parse(told, (key, value: unknown) => (key === "employerRefs" ? undefined : value)));
+  /** Without what `GET /api/facts` and the window's lists began to tell after `BEFORE` was recorded: `employerRefs` (rt-80), `roles` (Jobs has one row per employer) and `sourceName` (a source by its name). */
+  const asBefore = (told: string): string => JSON.stringify(JSON.parse(told, (key, value: unknown) => (["employerRefs", "roles", "sourceName"].includes(key) ? undefined : value)));
   /** A made-up export with edges of every kind; `held` makes their one source a call that looks private. */
   const exported = (held = false): string => {
     const file = path.join(root, "gigradar.db"), db = new DatabaseSync(file);

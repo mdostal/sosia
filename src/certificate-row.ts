@@ -22,13 +22,8 @@ export interface CertificateSaid {
   to: string | null;
   /** The certificate itself, at the line where it says so. Null when it is not on file, and when it is held: `seen` tells. */
   paper: Place | null;
-  /** How many of its sources are only the owner having typed it: their own word, and no paper. */
-  typed: number;
   seen: Record<"version" | "issuer" | "number" | "paper", Seen>;
 }
-
-/** A source that is the owner's own typing (`addOwnFact`). */
-export const OWN_TYPING = /^sosia:owner\//;
 
 /**
  * One certificate that is shown. While one of its papers is held, a detail is given only where detailsShown()
@@ -58,7 +53,6 @@ export function certificateSaid(
     from,
     to,
     paper: at ? { link: at.source, name: read.nameOf(at.source), passage: at.passage } : null,
-    typed: new Set(open.map((e) => e.source).filter((one) => OWN_TYPING.test(one))).size,
     seen: { version: seen(version !== null), issuer: seen(issuer !== null), number: seen(credentialId !== null), paper: seen(at !== undefined, link === "held") },
   };
 }

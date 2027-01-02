@@ -42,10 +42,11 @@ import type { AskedKeep } from "./asked.ts";
 import { PageQuestion } from "./AskedQuestions.tsx";
 import { CertificatePaper } from "./CertificateRow.tsx";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
-import { SureMark, ToldMark } from "./Marks.tsx";
+import { Mark, SureMark, ToldMark } from "./Marks.tsx";
 import { missing } from "./missing.ts";
 import type { FormsKeep } from "./piece-forms.ts";
 import { hasForms, PieceForms } from "./PieceForms.tsx";
+import { PieceMarks } from "./PieceMarks.tsx";
 import { countedWords, isTechnology, usedPlaces } from "./places.ts";
 import { SURE, type SureState, tieWords } from "./states.ts";
 
@@ -86,6 +87,8 @@ export interface OpenedLine {
   from: string | null;
   to: string | null;
   sources: number[];
+  /** No paper says it, held or not: only the owner does. */
+  ownWord?: boolean;
   conflict?: Question;
   under?: OpenedGroup[];
   /** Set by the timeline: still going by a source, after an employer it names ended. */
@@ -145,6 +148,8 @@ export interface Opened {
   groups: OpenedGroup[];
   numbered: OpenedSource[];
   held: number;
+  /** It was withdrawn: its name and where it was written are all there is. */
+  withdrawn?: boolean;
   /** The opened thing itself: its row of the list, and what is tied to it. */
   head?: {
     sources: number;
@@ -203,6 +208,8 @@ export interface PageLine {
   markSays?: string;
   /** 1-based source numbers backing this line. */
   refs: number[];
+  /** No paper says it, only the owner. */
+  ownWord?: boolean;
   /** Key of the parent line this line stands under (JobCard flat nesting). */
   under?: string;
   /** Nested sub-groups under a project (technologies, clients, results). */
@@ -310,10 +317,16 @@ const SOURCE_COLLAPSE_AT = 6;
 const SOURCE_SHOWN_FIRST = 5;
 const PROJECT_COLLAPSE_AT = 6;
 const PROJECT_SHOWN_FIRST = 5;
+/** Names stand in a line; a long list of them says the first ones, and how many there are. */
+const NAMES_COLLAPSE_AT = 12;
+const NAMES_SHOWN_FIRST = 10;
 const REFS_SHOWN_FIRST = 3;
 const YEAR_GROUP_THRESHOLD = 20;
 const TWO_COL_REM = 47;
 const WIDE_VIEWPORT_PX = 1100;
+
+/** A paper's panel over the page or beside it. The panel the page itself stands in is none. */
+const paperOver = (page: HTMLElement | null): boolean => typeof document !== "undefined" && [...document.querySelectorAll(".source")].some((panel) => !page || !panel.contains(page));
 
 function groupHeading(factKind: CareerNodeKind, groupKind: GroupKind): string {
   switch (groupKind) {
@@ -471,7 +484,7 @@ function useTwoColumns(viewRef: React.RefObject<HTMLDivElement | null>, narrow: 
     const update = () => {
       // Do not flip layout while SourcePanel temporarily squeezes main:has(.source) beside the page;
       // keeping the current column mode preserves the "Open the paper" opener node for Escape focus restoration.
-      if (typeof document !== "undefined" && document.querySelector(".source")) return;
+      if (paperOver(viewRef.current)) return;
       setTwoCols(compute());
     };
     update();
@@ -631,6 +644,8 @@ export function Page({
     if (since.opening !== opening) Object.assign(since, { opening, at: now, put: null });
     else if (opening !== undefined && now && now !== document.body && now !== since.at && now !== since.put) return;
     if (!navigated && !transitionedToReady && !focusLink) return;
+    // A paper lies open over it and the owner is there: the page has its turn when that is closed.
+    if (now?.closest(".source") && paperOver(rootRef.current)) return;
 
     if (pageState === "ready" && focusLink && rootRef.current) {
       const target = rootRef.current.querySelector<HTMLElement>(`[data-link="${CSS.escape(focusLink)}"]`);
@@ -756,6 +771,7 @@ export function Page({
           ? { markSays: tieWords(effectiveCanAnswer, kind) }
           : {}),
         refs: line.sources,
+        ...(line.ownWord ? { ownWord: true } : {}),
         ...(line.summary ? { summary: line.summary } : {}),
         nested,
         disputed: Boolean(line.conflict && line.state !== "yes"),
@@ -886,7 +902,7 @@ export function Page({
     prevTwoCols.current = twoCols;
     if (wasTwoCols === twoCols) return;
     if (!activeOpenSource || activeOpenSource.via !== "line") return;
-    if (typeof document !== "undefined" && document.querySelector(".source")) return;
+    if (paperOver(rootRef.current)) return;
     const focusInsidePage = rootRef.current?.contains(document.activeElement) ?? false;
     if (twoCols) {
       const idx = sources.findIndex((s) => s.n === activeOpenSource.n);
@@ -1062,7 +1078,7 @@ export function Page({
     if (activeOpenSource === null && !onBack && !onClose) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (typeof document !== "undefined" && document.querySelector(".source")) return;
+      if (paperOver(rootRef.current)) return;
       if (activeOpenSource !== null) {
         e.preventDefault();
         e.stopPropagation();
@@ -1092,6 +1108,7 @@ export function Page({
 
   const renderLineMark = (line: PageLine) => {
     if (!isOpenedMode || !line.sureState) return null;
+    if (line.ownWord && line.sureState === "yes") return <span className="pg-mark-yes soft">{CARD_WORDS.ownWord}</span>;
     if (line.sureState === "yes") {
       return line.refs.length > 0 ? <span className="pg-mark-yes soft">{SURE.yes.word}</span> : null;
     }
@@ -1284,12 +1301,29 @@ export function Page({
             {line.nested.map((sub) => (
               <div key={sub.id} className={sub.label ? "pg-sub-group" : "pg-sub-group is-plain"}>
                 {sub.label && <span className="pg-sub-k">{sub.label}</span>}
-                <ul className="pg-list pg-sub-list">{sub.lines.map(renderLineItem)}</ul>
+                {renderNames(sub.id, sub.kind, sub.lines, "pg-list pg-sub-list")}
               </div>
             ))}
           </div>
         )}
       </li>
+    );
+  };
+
+  /** Names without anything under them stand in a line, as on the drawings: one line for each of them is a wall. */
+  const renderNames = (id: string, kind: GroupKind | undefined, lines: readonly PageLine[], className: string): ReactNode => {
+    const inLine = isOpenedMode && (kind === "technologies" || kind === "clients") && lines.every((line) => !line.nested?.length && !line.summary);
+    if (!inLine) return <ul className={className}>{lines.map(renderLineItem)}</ul>;
+    const long = lines.length > NAMES_COLLAPSE_AT, expanded = expandedGroups.has(id);
+    return (
+      <>
+        <ul className={`${className} is-names`}>{(long && !expanded ? lines.slice(0, NAMES_SHOWN_FIRST) : lines).map(renderLineItem)}</ul>
+        {long && (
+          <button type="button" className="lk mo-press pg-all" aria-expanded={expanded} onClick={() => toggleGroupExpand(id, lines[NAMES_SHOWN_FIRST]?.key)}>
+            {expanded ? CARD_WORDS.showFewer : `All ${lines.length}`}
+          </button>
+        )}
+      </>
     );
   };
 
@@ -1388,7 +1422,7 @@ export function Page({
       );
     }
 
-    return <ul className="pg-list">{group.lines.map(renderLineItem)}</ul>;
+    return renderNames(group.id, group.kind, group.lines, "pg-list");
   };
 
   const renderSourceItem = (src: PageSource) => {
@@ -1472,7 +1506,7 @@ export function Page({
   const firstSources = sources.length > SOURCE_COLLAPSE_AT ? sources.slice(0, SOURCE_SHOWN_FIRST) : sources;
   const restSources = sources.length > SOURCE_COLLAPSE_AT ? sources.slice(SOURCE_SHOWN_FIRST) : [];
 
-  const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
+  const empty = isOpenedMode && pageState === "ready" && opened && !opened.withdrawn ? emptyWords(opened, Boolean(topConflict)) : null;
   // Of a technology it says where its first list would stand: above what there is beside it.
   const emptyFirst = Boolean(opened && isTechnology(opened.fact.kind));
   /** One the owner said no to has nothing to say where, and is never joined. */
@@ -1543,7 +1577,7 @@ export function Page({
 
         {isOpenedMode && explained && (
           <div id={descId} className="pg-meta">
-            {explained.when && <p className="pg-when">{explained.when}</p>}
+            {explained.when && !opened?.withdrawn && <p className="pg-when">{explained.when}</p>}
             {ties.map((tie, i) => (
               <p className="pg-ties" key={i}>
                 {tie.words.map((word, j) =>
@@ -1574,7 +1608,7 @@ export function Page({
                 )}
               </p>
             ))}
-            {explainedParts.length > 0 && (
+            {opened?.withdrawn ? <p className="pg-sure"><Mark tone="no">{CARD_WORDS.withdrawn}</Mark></p> : explainedParts.length > 0 && (
               <p className="pg-sure">
                 <SureParts parts={explainedParts} />
               </p>
@@ -1593,7 +1627,7 @@ export function Page({
 
       {isOpenedMode && pageState === "ready" && built && <p className="pg-built">{built}</p>}
 
-      {isOpenedMode && pageState === "ready" && opened && (offers || emptyFirst) && (
+      {isOpenedMode && pageState === "ready" && opened && !opened.withdrawn && (offers || emptyFirst) && (
         <PieceForms
           key={`forms:${opened.fact.link}`}
           fact={{ id: opened.fact.id, link: opened.fact.link, kind: opened.fact.kind, name: opened.fact.name }}
@@ -1767,6 +1801,10 @@ export function Page({
           </div>
         )}
       </div>
+
+      {isOpenedMode && pageState === "ready" && opened && !opened.withdrawn && onSessionEnded && (
+        <PieceMarks key={`marks:${opened.fact.link}`} id={opened.fact.id} link={opened.fact.link} kind={opened.fact.kind} readOnly={!effectiveCanAnswer} {...(onAnswered ? { onChanged: onAnswered } : {})} onSessionEnded={onSessionEnded} />
+      )}
 
       {effectiveFoot && <div className="pg-foot">{effectiveFoot}</div>}
     </article>

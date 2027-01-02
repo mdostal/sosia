@@ -42,6 +42,10 @@ export const MAX_SHINGLE_DOCS = 20;
 const MAX_CACHED_TWINS = 32;
 const DOCUMENT_LINK = /^sosia:document\/(\d+)$/;
 const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
+/** What the owner typed or said by hand (`addOwnFact`, `sayWhere`): their own word. */
+export const OWN_TYPING = /^sosia:owner\//;
+/** No source to count or to list: the note of a yes, and the owner's own word. The owner is no paper. */
+export const NO_PAPER = /^sosia:(?:suggestion|fact|owner)\//;
 const HTTP_URL = /^https?:\/\//i;
 const ASCII_ONLY = /^[\x00-\x7f]*$/;
 const ASCII_TOKEN = /\.?[a-z0-9][a-z0-9+#.]*/g;
