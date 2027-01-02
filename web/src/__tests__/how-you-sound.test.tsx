@@ -323,6 +323,51 @@ describe("How you sound", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("names a failed tick by what the owner sees, never by the card's number in the store", async () => {
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this);
+    };
+    try {
+      // Card 1 was kept for later, so card 2 of the store was answered as "Card 1 of 5" and card 3 is in front now.
+      fakeServer({
+        "/api/voice/round": { body: view(1, { hand: [open(3), open(4), open(5), open(1)], answered: [done(2, "first")] }) },
+        "/api/voice/earlier": { body: { items: [done(2, "first")] } },
+        "/api/voice/fits": { status: 500, body: { error: { code: "internal", message: "No." } } },
+      });
+      render(<HowYouSound onSessionEnded={() => {}} />);
+      expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
+      const list = await screen.findByRole("complementary", { name: "Earlier answers" });
+      const words = async () => (await screen.findByRole("alert")).querySelector("span")!.textContent;
+      const fromList = "Not saved: For work, version 1, earlier answer \u201cTo made-up friend 2\u201d. Your tick is as it was.";
+
+      await userEvent.click(within(list).getByRole("button", { name: "For work" }));
+      expect(await words()).toBe(fromList);
+      // Someone who ticks without scrolling must still see it.
+      expect(shown).toContain(screen.getByRole("alert"));
+
+      // The same answer, opened with Change.
+      await userEvent.click(within(list).getByRole("button", { name: /^Change: / }));
+      const group = await screen.findByRole("group", { name: /Version 1 is good: optional/i });
+      await userEvent.click(within(group).getByRole("button", { name: "For work" }));
+      expect(await words()).toBe(fromList);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it("names a failed tick on the card in front by its place in the round", async () => {
+    fakeServer({
+      "/api/voice/round": { body: view(1, { hand: [open(3), open(4), open(5), open(1)], answered: [done(2, "first")] }) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/fits": { status: 500, body: { error: { code: "internal", message: "No." } } },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    await screen.findByText("Card 2 of 5");
+    await userEvent.click(within(screen.getByRole("group", { name: /Version 1 is good: optional/i })).getByRole("button", { name: "For work" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Not saved: For work, version 1, card 2. Your tick is as it was.");
+  });
+
   it("keeps a tick when an answer is undone, and lets Earlier answers change ticks", async () => {
     const marked = open(1, { fits: { first: ["work"], second: [] } });
     let items = [done(2, "first", { fits: { first: ["work"], second: [] } })];

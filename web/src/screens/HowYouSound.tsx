@@ -65,6 +65,8 @@ const withFit = (fits: VoiceFits, half: 0 | 1, audience: VoiceAudience, marked: 
 /** Which half an earlier answer is about, for its optional ticks. */
 const halfOfEarlier = (item: VoiceAnswered): 0 | 1 | null =>
   item.answer === "fixed" ? null : item.half !== undefined ? item.half : item.answer === "first" ? 0 : item.answer === "second" ? 1 : null;
+/** An earlier answer named by what the list shows. Its number in the store is never shown anywhere. */
+const earlierWhere = (item: VoiceAnswered) => `earlier answer \u201c${item.to}\u201d`;
 
 const CUT_AT = 420;
 const isLongText = (text: string) => text.length > CUT_AT || text.split("\n").length > 4;
@@ -169,6 +171,14 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
   const shown = card ? (at === 1 ? card.first : card.second) : "";
   const other = card ? (at === 1 ? card.second : card.first) : "";
   const place = round ? Math.min(5, round.answered.length + 1) : 1;
+  // How a message names this card: the place the strip shows, or the earlier answer that was opened.
+  const where = revisit ? earlierWhere(revisit) : `card ${place}`;
+
+  // A failed tick springs back at once; on a small phone its message can be below the view.
+  const fitAlert = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (fitFailed) fitAlert.current?.scrollIntoView?.({ block: "nearest" });
+  }, [fitFailed]);
 
   // The focus goes to the card, or to the end of the round, whenever a new one is shown.
   const focusNow = useCallback(() => {
@@ -210,7 +220,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
   }, []);
 
   const toggleFit = useCallback(
-    async (cardId: number, half: 0 | 1, audience: VoiceAudience, marked: boolean, cardNumber: number) => {
+    async (cardId: number, half: 0 | 1, audience: VoiceAudience, marked: boolean, where: string) => {
       const k = `${cardId}:${half}:${audience}`;
       if (fitBusy.current.has(k)) return;
       fitBusy.current.add(k);
@@ -232,8 +242,8 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         if (trouble(e)) return;
         const who = audience === "work" ? "For work" : "For friends";
         setFitFailed({
-          text: `Not saved: ${who}, version ${half + 1}, card ${cardNumber}. Your tick is as it was.`,
-          retry: () => void toggleFit(cardId, half, audience, marked, cardNumber),
+          text: `Not saved: ${who}, version ${half + 1}, ${where}. Your tick is as it was.`,
+          retry: () => void toggleFit(cardId, half, audience, marked, where),
         });
       } finally {
         fitBusy.current.delete(k);
@@ -457,9 +467,9 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
       e.preventDefault();
       const audience: VoiceAudience = k === "w" ? "work" : "friends";
       const half = (at - 1) as 0 | 1;
-      void toggleFit(card.card, half, audience, !hasFit(card, half, audience), revisit ? card.card : place);
+      void toggleFit(card.card, half, audience, !hasFit(card, half, audience), where);
     },
-    [at, card, fixing, place, revisit, toggleFit, way],
+    [at, card, fixing, toggleFit, way, where],
   );
 
   // Global keys: only Escape (leaves Fix it) and Ctrl/Cmd Z (undo). Card arrows and W/F stay on #vc-card.
@@ -501,7 +511,6 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
   const said =
     revisit !== null ? `You said: ${saysOf(revisit)}` : card && "later" in card && card.later ? "You kept this for later" : null;
   const question = way === "one" ? "Does this sound like you?" : "Which one is you?";
-  const cardNumber = card ? (revisit ? card.card : place) : 1;
 
   const frontFace = card && (
     <>
@@ -598,7 +607,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                     groupLabel={`Version ${v} is good: optional, not your answer`}
                     showPrefix
                     descIds="vc-unsaid"
-                    onToggle={(audience, marked) => void toggleFit(card.card, (v - 1) as 0 | 1, audience, marked, cardNumber)}
+                    onToggle={(audience, marked) => void toggleFit(card.card, (v - 1) as 0 | 1, audience, marked, where)}
                   />
                 </section>
               );
@@ -625,7 +634,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
               groupLabel={`Version ${at} is good: optional, not your answer`}
               showPrefix
               descIds="vc-unsaid"
-              onToggle={(audience, marked) => void toggleFit(card.card, (at - 1) as 0 | 1, audience, marked, cardNumber)}
+              onToggle={(audience, marked) => void toggleFit(card.card, (at - 1) as 0 | 1, audience, marked, where)}
             />
             <p id="vc-unsaid" className="vc-unsaid">
               No tick means you have not said.
@@ -801,7 +810,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
               </span>
             )}
             {fitFailed && (
-              <div className="vc-fit-err" role="alert">
+              <div className="vc-fit-err" role="alert" ref={fitAlert}>
                 <Icon name="no" />
                 <span>{fitFailed.text}</span>
                 <button type="button" className="lk" onClick={fitFailed.retry}>
@@ -859,7 +868,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
                         half={fitHalf}
                         fits={fitsOf(item)}
                         groupLabel={`${item.to}: version ${fitHalf + 1} is good, optional`}
-                        onToggle={(audience, marked) => void toggleFit(item.card, fitHalf, audience, marked, item.card)}
+                        onToggle={(audience, marked) => void toggleFit(item.card, fitHalf, audience, marked, earlierWhere(item))}
                       />
                     )}
                   </li>

@@ -432,6 +432,8 @@ for (const vp of [
       await page.route("**/api/voice/fits", (r) => r.fulfill({ status: 500, json: { error: { code: "internal", message: "No." } } }));
       await group1.getByRole("button", { name: "For friends" }).click();
       await expect(page.getByRole("alert")).toContainText("Not saved");
+      // It comes into view by itself: nobody has to scroll to learn that a tick was not saved.
+      await measureAgainstBar(page, [".vc-fit-err"], `${vp.width}x${vp.height} ${style} not saved, not scrolled`);
       await assertVisibleAboveBar(`${vp.width}x${vp.height} ${style} card 1 not saved`);
       await page.unroute("**/api/voice/fits");
       await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
