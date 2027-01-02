@@ -7,15 +7,17 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { runAuto } from "../auto-accept.ts";
+import { runAuto, undoAuto } from "../auto-accept.ts";
 import { makeBackup } from "../backup.ts";
 import { answerQuestion, conflictsOf } from "../card-questions.ts";
 import { careerCards } from "../career-cards.ts";
 import { forget } from "../forget.ts";
 import { upsertCareerNode } from "../graph/index.ts";
+import { foldText } from "../graph/text-key.ts";
 import { createTwin, setMeta, twinDbPath } from "../home.ts";
 import { joinFacts, undoJoin } from "../join.ts";
-import { accept, addDocument, suggest, takeBack, write, type Change } from "../record.ts";
+import { keyPrint } from "../join-fill.ts";
+import { accept, addDocument, sayYesToFact, suggest, takeBack, write, type Change } from "../record.ts";
 import { read } from "./interview-fixture.ts";
 
 const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
@@ -307,5 +309,119 @@ describe("what somebody else gives stays", () => {
     yes(c, SKILL);
     await forgotten(a, b);
     expect(row(id)).toMatchObject({ summary: "I rebuilt kilns", valid_from: "2001" });
+  });
+});
+
+describe("a print of a value never outlives the fact or the value", () => {
+  const DAY = `${YEAR}-03`, PRINT = keyPrint(JSON.stringify(["valid_from", DAY]));
+  const marks = (): unknown[] => read(home, (db) => db.prepare("SELECT key, value FROM twin_meta WHERE key LIKE 'given:%'").all());
+  /** Three papers say the role, two of them the start, and the first is forgotten: the role stays with a mark, also in the copies. */
+  async function marked(take: (ids: number[]) => unknown): Promise<[string, string, number]> {
+    const [a, b, c] = [paper("a"), paper("b"), paper("c")], { from: _, ...role } = ROLE;
+    await take([say(a, { ...role, from: DAY }), say(b, { ...role, from: DAY }), say(c, { ...role, from: DAY })]);
+    forget(home, a, at);
+    expect(JSON.stringify(marks())).toContain(PRINT);
+    fs.copyFileSync(twinDbPath(home), path.join(home, "twin.db.before-x"));
+    await makeBackup({ home, now: new Date(NOW) });
+    expect(holding(PRINT).length).toBeGreaterThanOrEqual(3);
+    return [b, c, named("Glaze Maker").id];
+  }
+  const none = async (...docs: string[]): Promise<void> => {
+    expect(marks()).toEqual([]);
+    for (const doc of docs) forget(home, doc, at);
+    for (const word of [PRINT, "given:", DAY]) expect(holding(word)).toEqual([]);
+  };
+
+  it("when what a pass took in is undone", async () => {
+    const [b, c] = await marked(() => pass("wide"));
+    await undoAuto(home, { all: true }, { now: NOW, open: true });
+    expect(named("Glaze Maker")).toBeUndefined();
+    await none(b, c);
+  });
+
+  it("when the yeses are taken back", async () => {
+    const [a, b, c] = [paper("a"), paper("b"), paper("c")], id = yes(b, SKILL), first = maxId(), print = keyPrint(JSON.stringify(["summary", foldText(OWN).trim()]));
+    yes(a, { ...SKILL, summary: OWN }, { summary: OWN });
+    yes(c, { ...SKILL, summary: OWN, to: "2014" });
+    const last = maxId();
+    await forgotten(a);
+    expect(JSON.stringify(marks())).toContain(print);
+    takeBack(home, last);
+    takeBack(home, first);
+    expect(row(id)).toBeUndefined();
+    await none(b, c);
+    expect([...holding(print), ...holding(WORD)]).toEqual([]);
+  });
+
+  it("when the fact is joined into another and out again, and is forgotten", async () => {
+    const [b, c, drop] = await marked(() => pass("wide")), d = paper("d"), keep = yes(d, { kind: "role", name: "Glazer", employer: "Quill Kilns" });
+    joinFacts(home, keep, drop, { now: new Date(NOW), sameName: true });
+    undoJoin(home, 1, { now: new Date(NOW) });
+    joinFacts(home, keep, drop, { now: new Date(NOW), sameName: true });
+    for (const doc of [b, c]) forget(home, doc, at);
+    await none();
+  });
+
+  it("when the fact stays and has another value, by whatever wrote it", async () => {
+    const [b, c, id] = await marked(() => pass("wide"));
+    write(home, (db) => db.prepare("UPDATE career_nodes SET valid_from = NULL, key = 'glaze maker' WHERE id = ?").run(id));
+    expect(JSON.stringify(marks())).not.toContain(PRINT);
+    for (const doc of [b, c]) forget(home, doc, at);
+    await none();
+  });
+
+  it("when an older step left one: the next forget takes it", async () => {
+    const [a, b] = [paper("a"), paper("b")];
+    yes(b, SKILL);
+    const db = new DatabaseSync(twinDbPath(home));
+    setMeta(db, "given:99", JSON.stringify([PRINT]));
+    db.close();
+    fs.copyFileSync(twinDbPath(home), path.join(home, "twin.db.before-x"));
+    await makeBackup({ home, now: new Date(NOW) });
+    forget(home, a, at);
+    await none();
+  });
+});
+
+describe("an employer the owner said yes to", () => {
+  const shelf = { kind: "project", name: "Long Shelf" } as const, works = `${WORD} works`;
+  /** One suggestion from two papers, of which only the first names the employer. */
+  const both = (): [string, string, string] => {
+    const [a, b, c] = [paper("a"), paper("b", `Also at ${works}.`), paper("c")];
+    say(b, shelf, "gigradar");
+    say(c, shelf, "gigradar");
+    const id = say(a, { ...shelf, employer: works });
+    expect(read(home, (db) => JSON.parse((db.prepare("SELECT sources FROM suggestions WHERE id = ?").get(id) as { sources: string }).sources))).toHaveLength(3);
+    accept(home, [id], at);
+    return [a, b, c];
+  };
+  const tied = (): number => read(home, (db) => db.prepare("SELECT 1 FROM career_edges").all().length);
+
+  it("stays with its link while another paper of the suggestion is there, and goes with the last one", async () => {
+    const [a, b, c] = both();
+    sayYesToFact(home, named(works).id, at);
+    await forgotten(a);
+    expect(named(works)).toBeTruthy();
+    expect([tied(), JSON.parse(named("Long Shelf").attributes).suggestionEmployer]).toEqual([1, works]);
+    await forgotten(c);
+    expect([named(works)?.key, tied()]).toEqual([works, 1]);
+    await forgotten(b);
+    expect(holding(WORD)).toEqual([]);
+  });
+
+  it("goes as before without a yes of its own", async () => {
+    const [a] = both();
+    await forgotten(a);
+    expect([named(works), tied()]).toEqual([undefined, 0]);
+  });
+
+  it("stays when the suggestion of the employer itself came from both", async () => {
+    const [a, b] = [paper("a"), paper("b")], employer = { kind: "employer", name: works } as const;
+    say(a, employer);
+    const id = yes(b, employer);
+    await forgotten(a);
+    expect(row(id)).toMatchObject({ name: works });
+    await forgotten(b);
+    expect(holding(WORD)).toEqual([]);
   });
 });

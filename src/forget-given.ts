@@ -6,6 +6,10 @@
 //
 // A value that came in with a forgotten source and stays because of another one is marked, since the rows that told where
 // it came from go: `given:<fact>` in twin_meta, with one-way prints and no word. So it goes with the last one that gives it.
+//
+// A date is soon guessed back from its print, so a print is only there as long as the same file has the value itself on that
+// fact: `sweepGiven` ends every write and every forget, and takes out the others. Ids in place of prints would not do:
+// one suggestion of two papers can say two dates of which one is marked, and a joined fact or a link can be who gives it.
 import type { DatabaseSync } from "node:sqlite";
 
 import { certificateKey, certificateNameKey } from "./certificates.ts";
@@ -58,6 +62,53 @@ const isFact = (change: unknown): boolean => (change as { do?: string } | undefi
 interface Fact { id: number; row: Row; writers: Writer[]; picks: Pick[]; marks: Set<string>; born: boolean; names: Set<string> }
 type Why = { goes: false; marked?: boolean } | { goes: true; intro: { before: Row | null | undefined; seq: number } | null };
 
+const printOf = (cell: Cell, value: string): string => keyPrint(JSON.stringify([cell, fold(cell, value)]));
+const marksIn = (db: DatabaseSync): Array<{ id: number; prints: string[] }> =>
+  (db.prepare(`SELECT key, value FROM twin_meta WHERE key >= '${MARK}' AND key < 'given;'`).all() as Array<{ key: string; value: string }>).map((row) => ({ id: Number(row.key.slice(MARK.length)), prints: JSON.parse(row.value) as string[] }));
+
+/** The employer and the start in the key of a fact. */
+const inKey = (key: unknown): { name: string; employer: string | null; start: string | null } | null => {
+  const parts = /^scope:(\[.*\])(?::\d+)?$/s.exec(String(key ?? ""));
+  if (!parts) return null;
+  const [, name, employer, start] = JSON.parse(parts[1]!) as [string, string, string | null, string | null];
+  return { name, employer, start };
+};
+
+/** Takes out every mark whose fact is gone, and every print of a value that neither the fact has nor what is kept for taking a yes or an answer on it back. */
+export function sweepGiven(db: DatabaseSync): void {
+  if (!hasTable(db, "twin_meta")) return;
+  const marks = marksIn(db);
+  if (!marks.length) return;
+  const rowOf = db.prepare("SELECT * FROM career_nodes WHERE id = ?");
+  const yesesOf = hasTable(db, "suggestions") ? db.prepare("SELECT undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ?") : null;
+  const answersOf = hasTable(db, "question_answers") ? db.prepare("SELECT undo FROM question_answers WHERE about = ? AND undo IS NOT NULL") : null;
+  for (const { id, prints } of marks) {
+    const missing = new Set(prints), row = rowOf.get(id) as Row | undefined;
+    const has = (cell: Cell, value: string | null): void => { if (value !== null) missing.delete(printOf(cell, value)); };
+    const hasRow = (one: Row): void => {
+      for (const cell of GIVEN_CELLS) has(cell, at(one, cell));
+      const key = inKey(one.key);
+      has(".suggestionEmployer", key?.employer ?? null);
+      has("valid_from", key?.start ?? null);
+    };
+    if (row) hasRow(row);
+    // Most are on the fact itself, so the rest is seldom read.
+    if (row && missing.size) for (const one of (yesesOf?.all(id) ?? []) as Array<{ undo: string }>) {
+      const { node, change } = JSON.parse(one.undo) as Undone;
+      if (node) hasRow(node);
+      if (change) for (const cell of GIVEN_CELLS) has(cell, text(change[FIELD[cell]]));
+    }
+    if (row && missing.size) for (const one of (answersOf?.all(`node:${id}`) ?? []) as Array<{ undo: string }>) {
+      const undo = parse(one.undo);
+      has("valid_from", text(undo.prevFrom));
+      has("valid_to", text(undo.prevTo));
+    }
+    const left = row ? prints.filter((print) => !missing.has(print)) : [];
+    if (!left.length) db.prepare("DELETE FROM twin_meta WHERE key = ?").run(`${MARK}${id}`);
+    else if (left.length < prints.length) db.prepare("UPDATE twin_meta SET value = ? WHERE key = ?").run(JSON.stringify(left), `${MARK}${id}`);
+  }
+}
+
 export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<string, string>; takeOut(settled: Settled): ReadonlySet<string> } {
   const none = { own: new Map<string, string>(), takeOut: () => new Set<string>() };
   if (!hasTable(db, "suggestions")) return none;
@@ -67,7 +118,7 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
 
   // ---- Which facts: those the forgotten source wrote on, and those with a mark that it can be the last to stand for.
   const ids = new Set<number>(), marksOn = new Map<number, Set<string>>();
-  if (hasMeta) for (const row of db.prepare(`SELECT key, value FROM twin_meta WHERE key >= '${MARK}' AND key < 'given;'`).all() as Array<{ key: string; value: string }>) marksOn.set(Number(row.key.slice(MARK.length)), new Set(JSON.parse(row.value) as string[]));
+  if (hasMeta) for (const { id, prints } of marksIn(db)) marksOn.set(id, new Set(prints));
   const changesOf = (what: string, sources: string, only: (source: string) => boolean): Says[] => {
     const each = JSON.parse(sources) as Array<{ source: string; change?: unknown }>;
     return [JSON.parse(what) as unknown, ...each.filter((one) => only(one.source)).map((one) => one.change)].filter(isFact).map(saysOf);
@@ -98,7 +149,7 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
     if (pick.touched) ids.add(node);
   }
   const dropMark = hasMeta ? db.prepare("DELETE FROM twin_meta WHERE key = ?") : null;
-  for (const id of p.nodesGone) { if (marksOn.has(id)) dropMark!.run(`${MARK}${id}`); ids.delete(id); }
+  for (const id of p.nodesGone) ids.delete(id);
   if (!ids.size) return none;
 
   // ---- Who wrote on them, oldest first.
@@ -154,7 +205,6 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
   const before = (pick: Pick, cell: Cell): string | null | undefined => { const key = cell === "valid_from" ? "prevFrom" : "prevTo"; return key in pick.undo ? text(pick.undo[key]) : undefined; };
 
   const asker = (fact: Fact) => {
-    const mark = (cell: Cell, value: string): string => keyPrint(JSON.stringify([cell, fold(cell, value)]));
     /** Per value: who says it. A fact can have thousands of writers, so each list is made once. */
     const index = new Map<Cell, Map<string, Writer[]>>();
     const saying = (cell: Cell, value: string): Writer[] => {
@@ -194,7 +244,7 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       if (had) return had;
       const says = (list: readonly Says[]): boolean => list.some((one) => { const said = text(one[FIELD[cell]]); return said !== null && gives(cell, said, value); });
       const by = saying(cell, value), picks = isDate(cell) ? fact.picks.filter((pick) => pick.picked[end(cell)] === valuePrint(value)) : [];
-      const marked = fact.marks.has(mark(cell, value)), intros: Array<{ before: Row | null | undefined; seq: number }> = [];
+      const marked = fact.marks.has(printOf(cell, value)), intros: Array<{ before: Row | null | undefined; seq: number }> = [];
       // The forgotten source brought it in: its yes found something else there and left this, or its pass made the fact so.
       if (marked && (by.some((one) => says(one.gone)) || picks.some((pick) => pick.touched) || goingSays.has(sayKey(fact.row.kind, cell, value)))) intros.push({ before: undefined, seq: -1 });
       for (const one of by) {
@@ -240,7 +290,7 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       const coarser = [...fact.writers.flatMap((one) => one.left), ...waitingFor(fact)].flatMap((says) => text(says[FIELD[cell]]) ?? []).filter((said) => value.startsWith(said)).sort((a, b) => b.length - a.length)[0];
       return coarser === undefined ? null : { row: null, value: coarser };
     };
-    return { why, instead, mark, marked: (cell: Cell, value: string): boolean => { const said = why(cell, value, Infinity); return !said.goes && said.marked === true; } };
+    return { why, instead, marked: (cell: Cell, value: string): boolean => { const said = why(cell, value, Infinity); return !said.goes && said.marked === true; } };
   };
 
   for (const id of [...ids]) {
@@ -260,10 +310,10 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
       /** What this value is from now on: undefined when it stays as it is. */
       const now = (cell: Cell, value: string, seq: number): { value: string | null; row: Row | null } | undefined => {
         const key = `${id}:${cell}`, joined = text(kept.get(key)), said = ask.why(cell, value, seq);
-        if (!said.goes) { if (said.marked) given.add(ask.mark(cell, value)); return undefined; }
+        if (!said.goes) { if (said.marked) given.add(printOf(cell, value)); return undefined; }
         if (joined !== null && own.get(key) === value) return joined === value ? undefined : { value: joined, row: null };
         const other = ask.instead(cell, value, seq);
-        if (other && (!other.row || ask.marked(cell, other.value))) given.add(ask.mark(cell, other.value));
+        if (other && (!other.row || ask.marked(cell, other.value))) given.add(printOf(cell, other.value));
         return { value: other?.value ?? null, row: other?.row ?? null };
       };
       /** Cleans one row, the fact's own or one a yes keeps. True when it says something else now. */
@@ -300,9 +350,9 @@ export function givenTo(db: DatabaseSync, p: Forgotten): { own: ReadonlyMap<stri
           const said = Object.fromEntries(GIVEN_CELLS.flatMap((cell) => { const value = at(row, cell); return value === null ? [] : [[FIELD[cell], value]]; }));
           base = certificateKey({ name: String(row.name), ...said });
         } else {
-          const parts = /^scope:(\[.*\])(?::\d+)?$/s.exec(key);
+          const parts = inKey(key);
           if (!parts) return false;
-          const [, name, employer, start] = JSON.parse(parts[1]!) as [string, string, string | null, string | null];
+          const { name, employer, start } = parts;
           const next = (cell: Cell, value: string | null): string | null => (value === null || !ask.why(cell, value, seq).goes || (text(kept.get(`${id}:${cell}`)) === value && own.get(`${id}:${cell}`) === value) ? value : at(row, cell));
           const nextEmployer = next(".suggestionEmployer", employer), nextStart = next("valid_from", start);
           if (nextEmployer === employer && nextStart === start) return false;

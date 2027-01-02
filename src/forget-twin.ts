@@ -14,7 +14,7 @@ import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { prunePageList } from "./material/page-list-store.ts";
 import { notifyReadingForgot } from "./material/reading-cache.ts";
-import { givenTo, type Settled } from "./forget-given.ts";
+import { givenTo, sweepGiven, type Settled } from "./forget-given.ts";
 import { settleFills } from "./join-held.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
@@ -165,18 +165,19 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   };
 
   // A yes that stays with fewer sources speaks for an employer that only the forgotten one named as long as a paper that
-  // waits names it too (`rests`), and no longer.
+  // waits names it too (`rests`), and no longer. One the owner said yes to stays as long as the suggestion has a paper left.
   const unnamed = new Set<string>(), leaning: Array<{ yes: number; named: string[]; targets: string[]; before: boolean }> = [];
   const employerAt = hasTable(db, "career_edges") ? db.prepare("SELECT n.id, n.name, n.attributes FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.id = ? AND n.kind = 'employer'") : null;
   const employerIn = (change: unknown): string | null => { const said = (change as { employer?: unknown } | undefined)?.employer; return typeof said === "string" ? careerNodeKey("employer", said) : null; };
   type Employed = { change?: unknown; employerEdges?: unknown; rests?: true };
+  const saidYes = hasTable(db, "owner_yes") ? db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ?") : null;
   const noteLeaning = (yes: number, sources: ReadonlyArray<{ change?: unknown }>, left: ReadonlyArray<{ change?: unknown }>, undo: Employed): void => {
     const typed = employerIn(undo.change), says = [...left.map((one) => employerIn(one.change)), ...(sources.some((one) => employerIn(one.change) === typed) ? [] : [typed])]; // Also the owner's own word.
     for (const { id } of Array.isArray(undo.employerEdges) ? (undo.employerEdges as Array<{ id: number }>) : []) {
       const employer = employerAt?.get(id) as { id: number; name: string; attributes: string } | undefined;
       if (!employer) continue;
       const { aliases } = JSON.parse(employer.attributes) as { aliases?: unknown }, named = [employer.name, ...(Array.isArray(aliases) ? aliases : [])].filter((name) => typeof name === "string").map((name) => careerNodeKey("employer", name));
-      if (!says.some((said) => said !== null && named.includes(said))) leaning.push({ yes, named, targets: [`edge:${id}`, `node:${employer.id}`], before: undo.rests === true });
+      if (!says.some((said) => said !== null && named.includes(said)) && !saidYes?.get(employer.id)) leaning.push({ yes, named, targets: [`edge:${id}`, `node:${employer.id}`], before: undo.rests === true });
     }
   };
 
@@ -873,6 +874,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   forgetJoins(db, p);
   // A fact that lost its only free source is held now, and so is what a join took from it.
   settleFills(db);
+  sweepGiven(db);
   if (hasTable(db, "find_index")) {
     // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
     const gone = new Set(allGoneLinks);
