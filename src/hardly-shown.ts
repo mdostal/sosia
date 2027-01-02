@@ -22,12 +22,13 @@ import { LINKEDIN_TEXT } from "./material/linkedin.ts";
 import { documentCopyOf, documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import { documentHolds } from "./paper-held.ts";
+import { MARKS_FILE } from "./paper-marks.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, factHidden, statesFor } from "./state.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
 
-export const HARDLY_SHOWN_FILE = "hardly-shown.json";
+export const HARDLY_SHOWN_FILE = MARKS_FILE;
 /** A word must come up in this many of the owner's sources before it is offered, so everyday words stay out. */
 export const WORD_SOURCES_MIN = 5;
 /** Shorter words are left out: they are rarely a skill and often noise. */

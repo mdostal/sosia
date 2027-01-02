@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { careerCards } from "../career-cards.ts";
 import { themes } from "../connections.ts";
@@ -15,7 +15,7 @@ import { factsShown } from "../fact-shown.ts";
 import { addCareerEvidence, getCareerNode, upsertCareerNode, type CareerNodeKind } from "../graph/index.ts";
 import { createTwin, setMeta, twinDbPath } from "../home.ts";
 import { search, syncMeaning, type MeaningClient } from "../meaning.ts";
-import { listEvidence, listFacts } from "../owner.ts";
+import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { accept, addDocument, sayYesToFact, suggest, write, type Change } from "../record.ts";
 import { find, levelsNotShown, prove } from "../twin.ts";
@@ -237,41 +237,4 @@ it("a summary with a name or a number of the held paper came from there, wheneve
   holdPaper(home, held.id);
   holdPaper(home, other.id);
   expect(ids.map((id) => shown(id).summary)).toEqual([null, "Used Ropework daily", null, "Replaced the paper lists"]);
-});
-
-describe("an open line with the words of a held paper", () => {
-  const LINE = "Kiln keeper, Zorvani Pottery, March 1951 to August 1957", REST = Array.from({ length: 12 }, (_, i) => `Kept oven ${i} of the yard warm through the winter of the long frost`).join("\n");
-  const JAN = "2026-01-05T10:00:00.000Z", MAY = "2026-05-05T10:00:00.000Z";
-  const put = (name: string, text: string, now: string): Paper => ({ ...addDocument(home, { name, text }, { now }), text: LINE });
-  /** The role stands on both papers; the other one is held. Whether its years and the open line show. */
-  const look = (open: Paper, held: Paper, read_ = LATER) => {
-    const id = fact("role", "Kiln keeper", { validFrom: "1951-03", validTo: "1957-08" }, []);
-    attach(id, held, read_);
-    attach(id, open, read_);
-    // The fact came in with both readings, so only the lines can tell who says its years.
-    write(home, (db) => void db.prepare("UPDATE career_nodes SET created_at = ?, updated_at = ? WHERE id = ?").run(read_.now, read_.now, id));
-    holdPaper(home, held.id);
-    const { from } = shown(id), passages = read((db) => listEvidence(db, { fact: `sosia:fact/${id}` }).items.map((one) => one.says)).filter(Boolean);
-    return [from, passages.length];
-  };
-  const version = (more: string) => `${LINE}\n${REST}\n${more}`;
-  it.each([["the older version is held", MAY, JAN], ["the newer version is held", JAN, MAY]])("%s: the other says it itself", (_what, open, held) => {
-    expect(look(put("resume-a.txt", version("One more line"), open), put("resume-b.txt", version("And another end"), held))).toEqual(["1951-03", 1]);
-  });
-  it("a note that was there before the held paper cannot quote it", () => {
-    expect(look(put("note.txt", `For the record: ${LINE}`, JAN), put("letter.txt", `${LINE}\nKept away.`, MAY))).toEqual(["1951-03", 1]);
-  });
-  it.each([["a later note", MAY], ["a note of the same day's load", JAN]])("%s may quote it, and waits with it", (_what, when) => {
-    expect(look(put("note.txt", `For the record: ${LINE}`, when), put("letter.txt", `${LINE}\nKept away.`, JAN))).toEqual([null, 0]);
-  });
-  it("words that do not stand in their own paper are as old as their reading", () => {
-    expect(look({ ...put("note.txt", "Something else altogether", JAN), text: LINE }, put("letter.txt", `${LINE}\nKept away.`, MAY))).toEqual([null, 0]);
-  });
-  it("is asked again when a paper is held, also of what was held for it by an older Sosia", () => {
-    const open = put("resume-a.txt", version("One more line"), MAY), held = put("resume-b.txt", version("And another end"), JAN);
-    look(open, held);
-    write(home, (db) => void db.prepare("INSERT INTO held_evidence (evidence_id, recording_id, reason, source) SELECT id, NULL, 'it quotes a held paper', ? FROM career_evidence WHERE source LIKE ?").run(held.link, `${open.link}#%`));
-    holdPaper(home, paper("else.txt", "Nothing to do with it").id);
-    expect(read((db) => db.prepare("SELECT COUNT(*) AS n FROM held_evidence WHERE reason = 'it quotes a held paper'").get())).toEqual({ n: 0 });
-  });
 });

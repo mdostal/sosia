@@ -5,8 +5,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../../hardly-shown.ts";
+import { holdPapersAgain } from "../../held.ts";
 import { getMeta, twinDbPath } from "../../home.ts";
-import { MirrorError } from "../../record.ts";
+import { heldPapers } from "../../paper-held.ts";
+import { MirrorError, write as writeTwin } from "../../record.ts";
 import { AppError, decisionError, fail, json, readJson, withTwin } from "../http.ts";
 
 const HardlyShownWord = z.object({ word: z.string().trim().min(1).max(100) }).strict();
@@ -49,6 +51,10 @@ export async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse
   if (pathname === "/api/hardly-shown/suggest" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => withTwin(opts.home, (db) => suggestWord(opts.home, db, word)).value);
   if (pathname === "/api/hardly-shown/refuse" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => refuseWord(opts.home, word));
   if (pathname === "/api/hardly-shown/shown" && req.method === "POST") return write(HardlyShownFact, "a fact's link", ({ link }) => withTwin(opts.home, (db) => sayNamedOtherwise(opts.home, db, link)));
-  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => withTwin(opts.home, (db) => markPublic(opts.home, db, document, as)));
+  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => {
+    const held = withTwin(opts.home, (db) => { markPublic(opts.home, db, document, as); return heldPapers(db).length > 0; }).value;
+    // Two resumes each say their own lines (`couldQuote` in held.ts), so this mark decides anew what waits.
+    if (held) writeTwin(opts.home, holdPapersAgain);
+  });
   return fail(res, 404, "not_found", "Nothing is here.");
 }

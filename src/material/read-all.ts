@@ -13,11 +13,11 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { familiesOf } from "../distinct-sources.ts";
-import { readHardlyShown } from "../hardly-shown.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { alive, BusyError } from "../lock.ts";
 import { ModelError, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { documentHeld, documentHolds, documentLookedAt, lookedAtDocuments } from "../paper-held.ts";
+import { paperMarks } from "../paper-marks.ts";
 import { privateFolder } from "../private-folder.ts";
 import { DecisionError, MirrorError } from "../record.ts";
 import { LINKEDIN_PARTS, LINKEDIN_TEXT } from "./linkedin.ts";
@@ -203,23 +203,6 @@ const WORK_NAME_PATTERN = /(^|[\s._/-])(resume|resumes|cv|curriculum[-_ ]?vitae|
 const WORK_EXT_PATTERN = /\.(?:html?|mhtml)$/i;
 const WORK_TEXT_HEAD = /\b(?:curriculum\s+vitae|resume|work\s+experience|professional\s+experience|employment\s+history|linkedin\.com\/in\/)\b/i;
 
-function publicMarksForDb(db: DatabaseSync): Map<number, "site" | "resume"> {
-  const out = new Map<number, "site" | "resume">();
-  try {
-    const dbList = db.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>;
-    const mainFile = dbList.find((row) => row.name === "main")?.file;
-    if (!mainFile) return out;
-    const choices = readHardlyShown(path.dirname(mainFile));
-    for (const [link, kind] of Object.entries(choices.public)) {
-      const match = /^sosia:document\/(\d+)$/.exec(link);
-      if (match) out.set(Number(match[1]), kind);
-    }
-  } catch {
-    // Missing or unreadable hardly-shown.json never blocks reading.
-  }
-  return out;
-}
-
 function isWorkPaper(
   row: { id: number; hash: string; name: string; text: string },
   pageUrls: ReadonlySet<string>,
@@ -251,7 +234,7 @@ export function planToRead(db: DatabaseSync): ReadPlan {
   }>;
   const held = documentHolds(db);
   const looked = lookedAtDocuments(db);
-  const publicMarks = publicMarksForDb(db);
+  const publicMarks = paperMarks(db);
 
   // Single twin_meta scan instead of 3 queries per document.
   const readHashes = new Set<string>();

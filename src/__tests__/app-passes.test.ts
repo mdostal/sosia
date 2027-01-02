@@ -510,8 +510,7 @@ describe("complete automatic acceptance routes (open in tests while PASSES_OPEN 
     const nodeId = Number(line.link.slice("sosia:fact/".length));
 
     write(app.home, (db) => {
-      // Written after the papers came: a letter from before them could not quote them (`couldQuote`).
-      const on = { db, now: new Date().toISOString() };
+      const on = { db, now: "2026-07-01T10:00:00.000Z" };
       const origHeld = addCareerEvidence({ nodeId }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Held original HELD_COPY_SECRET" }, on);
       const copied = addCareerEvidence({ nodeId }, { sourceKind: "document", source: `${d1.link}#line=1`, passage: "Copied passage HELD_COPY_SECRET" }, on);
       db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(copied.id, origHeld.id);

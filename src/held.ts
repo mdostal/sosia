@@ -6,12 +6,12 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { evidenceHolds, evidenceSetAside, heldEvidence, ITS_PAPER, ITS_RECORDING, ORIGINAL_GONE, type EvidencePiece } from "./evidence-held.ts";
-import { sourceKeyOf } from "./distinct-sources.ts";
 import { withoutWords } from "./facet-words.ts";
 import type { CareerFacetValue } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { EPISODE, episodeIdOf, GONE, type EpisodeRow, type Holds, ownerNames, recordingOf, RECORDING_SOURCE, sourceHolds } from "./recording-hold.ts";
 import { DOCUMENT_SOURCE, heldPapers } from "./paper-held.ts";
+import { paperMarks } from "./paper-marks.ts";
 import { CHECKED_SOURCES } from "./recordings.ts";
 import { edgesShown } from "./state.ts";
 
@@ -73,33 +73,25 @@ const AT_ONCE = 60_000;
 const at = (when: string): number => Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(when) ? when : `${when.replace(" ", "T")}Z`);
 
 /**
- * Whether a passage that has the words of a held paper can have them from it (PANT-5088). Not when it was here before
- * the paper came, and not when it stands in a later version of that same paper (`sourceKeyOf`), which says it itself.
- * Everything else may quote: what came at the same time, and a later note, letter or summary.
+ * Whether a passage that has the words of a held paper can have them from it (PANT-5088). Always, but for one case: it
+ * stands in a paper the owner calls a resume, the held paper is another one they call so (`paperMarks`), and the two
+ * came at different times. Then each says its own lines. A signed copy, a scan, a mail or a note of a held letter is the same secret.
  */
-function couldQuote(db: DatabaseSync): (row: { source: string; passage: string; created_at: string }) => (paper: number) => boolean {
-  const document = hasTable(db, "documents") ? db.prepare("SELECT text, added_at FROM documents WHERE id = ?") : null, recording = (db.prepare("PRAGMA table_info(episodes)").all() as Array<{ name: string }>).some((c) => c.name === "ingested_at") ? db.prepare("SELECT body AS text, ingested_at AS added_at FROM episodes WHERE id = ?") : null;
-  const known = new Map<string, { words: string; came: number } | null>();
-  const read = (kind: "document" | "recording", id: number): { words: string; came: number } | null => {
-    const key = `${kind}/${id}`;
-    let found = known.get(key);
-    if (found === undefined) {
-      const row = (kind === "document" ? document : recording)?.get(id) as { text: string; added_at: string } | undefined;
-      known.set(key, (found = row ? { words: squeeze(row.text), came: at(row.added_at) } : null));
+function couldQuote(db: DatabaseSync): (row: { source: string; passage: string }) => (paper: number) => boolean {
+  const resumes = new Map<number, { words: string; came: number }>();
+  if (hasTable(db, "documents")) {
+    const document = db.prepare("SELECT text, added_at FROM documents WHERE id = ?");
+    for (const [id, as] of paperMarks(db)) {
+      const row = as === "resume" ? (document.get(id) as { text: string; added_at: string } | undefined) : undefined;
+      if (row) resumes.set(id, { words: squeeze(row.text), came: at(row.added_at) });
     }
-    return found;
-  };
-  let familyOf: ReturnType<typeof sourceKeyOf> | undefined;
-  return ({ source, passage, created_at }) => {
-    const words = squeeze(passage), paper = DOCUMENT_SOURCE.exec(source), talk = paper ? null : episodeIdOf(db, source), own = paper ? read("document", Number(paper[1])) : talk === null ? null : read("recording", talk);
-    // Words that do not stand in their own source were written when the evidence was, by whoever read it.
-    const stands = own !== null && words.trim() !== "" && own.words.includes(words), came = stands ? own.came : at(created_at);
+  }
+  return ({ source, passage }) => {
+    const paper = DOCUMENT_SOURCE.exec(source), own = paper ? resumes.get(Number(paper[1])) : undefined, words = squeeze(passage);
+    if (!own || !words.trim() || !own.words.includes(words)) return () => true;
     return (id) => {
-      const quoted = read("document", id);
-      if (!quoted) return true;
-      if (came + AT_ONCE < quoted.came) return false;
-      const later = stands && paper !== null && quoted.came + AT_ONCE < came;
-      return !later || (familyOf ??= sourceKeyOf(db))(`sosia:document/${Number(paper[1])}`) !== familyOf(`sosia:document/${id}`);
+      const quoted = resumes.get(id);
+      return !quoted || !(Math.abs(own.came - quoted.came) > AT_ONCE);
     };
   };
 }
@@ -130,11 +122,11 @@ export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number
     ? db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason, source) VALUES (?, ?, ?, ?)")
     : db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
   const copyOf = hasCopy ? db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?") : null;
-  const evidenceRow = hasCopy ? db.prepare("SELECT id, source, passage, created_at FROM career_evidence WHERE id = ?") : null;
+  const evidenceRow = hasCopy ? db.prepare("SELECT id, source, passage FROM career_evidence WHERE id = ?") : null;
   const storedHold = hasCopy
     ? db.prepare(hasSource ? "SELECT recording_id, reason, source FROM held_evidence WHERE evidence_id = ?" : "SELECT recording_id, reason, NULL AS source FROM held_evidence WHERE evidence_id = ?")
     : null;
-  const ownHold = (row: { source: string; passage: string; created_at: string }): [number | null, string, string | null] | null => {
+  const ownHold = (row: { source: string; passage: string }): [number | null, string, string | null] | null => {
     const own = holds(row.source);
     if (own !== null) {
       if (DOCUMENT_SOURCE.test(row.source)) return [null, ITS_PAPER, row.source];
@@ -147,11 +139,11 @@ export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number
     return paper !== null ? [null, QUOTES_PAPER, `sosia:document/${paper}`] : null;
   };
   let count = 0;
-  for (const row of db.prepare(`SELECT id, source, passage, created_at FROM career_evidence${ids ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(ids ? [JSON.stringify(ids)] : [])) as Iterable<{ id: number; source: string; passage: string; created_at: string }>) {
+  for (const row of db.prepare(`SELECT id, source, passage FROM career_evidence${ids ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(ids ? [JSON.stringify(ids)] : [])) as Iterable<{ id: number; source: string; passage: string }>) {
     let hold: [number | null, string, string | null] | null = null;
     const mapped = copyOf?.get(row.id) as { original_id: number } | undefined;
     if (mapped && Number(mapped.original_id) !== Number(row.id)) {
-      const original = evidenceRow!.get(Number(mapped.original_id)) as { id: number; source: string; passage: string; created_at: string } | undefined;
+      const original = evidenceRow!.get(Number(mapped.original_id)) as { id: number; source: string; passage: string } | undefined;
       if (!original) hold = [null, ORIGINAL_GONE, null];
       else {
         hold = ownHold(original);
