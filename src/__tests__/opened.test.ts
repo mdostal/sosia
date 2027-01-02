@@ -17,8 +17,9 @@ import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode, type CareerEdgeRelation, type CareerNodeKind } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { opened, type GroupKind, type Opened, type OpenedLine } from "../opened.ts";
+import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { addDocument, noteProgram, suggest, write } from "../record.ts";
+import { addDocument, decide, noteProgram, suggest, write } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { talksNaming } from "../connections.ts";
 import { frontDoorStandIn, TAILNET_HOST } from "./front-door-stand-in.ts";
@@ -840,15 +841,15 @@ describe("opened(db, id)", () => {
 });
 
 /** A small made-up twin in few words: pieces by name, ties between them, and the papers that say so. */
-type Piece = { kind: CareerNodeKind; from?: string; to?: string; attributes?: Record<string, string>; proof?: Array<[source: string, passage: string]> };
+type Piece = { kind: CareerNodeKind; from?: string; to?: string; summary?: string; attributes?: Record<string, string>; proof?: Array<[source: string, passage: string]> };
 type Tied = [from: string, to: string, relation: CareerEdgeRelation, ...sources: string[]];
 function made(pieces: Record<string, Piece>, ties: Tied[]): { home: string; ids: Record<string, number>; edges: number[]; look: (name: string) => Opened } {
   const home = freshTwin(`made-${fs.readdirSync(dir).length}`);
   const ids: Record<string, number> = {}, edges: number[] = [];
   write(home, (db) => {
     const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
-    for (const [name, { kind, from, to, attributes, proof }] of Object.entries(pieces)) {
-      ids[name] = upsertCareerNode({ kind, name, validFrom: from ?? null, validTo: to ?? null, ...(attributes ? { attributes } : {}), ...yes }, on).id;
+    for (const [name, { kind, from, to, summary, attributes, proof }] of Object.entries(pieces)) {
+      ids[name] = upsertCareerNode({ kind, name, validFrom: from ?? null, validTo: to ?? null, summary: summary ?? null, ...(attributes ? { attributes } : {}), ...yes }, on).id;
       for (const [source, passage] of proof ?? []) addCareerEvidence({ nodeId: ids[name]! }, { sourceKind: "document", source, passage }, on);
     }
     for (const [from, to, relation, ...sources] of ties) {
@@ -956,7 +957,9 @@ describe("opened from the other end (rt-81)", () => {
     const stays = linesOf(look("Orderbase"), "employers");
     expect(brief(stays)).toEqual([["Larkspur Maps", "2004", "2005", "yes"], ["Larkspur Maps", "2012", "2018", "yes"]]);
     expect(underOf(stays[1]!, "roles").map((l) => l.name)).toEqual(["Map lead"]);
+    expect(stays.some((line) => line.noStay)).toBe(false);
     expect(brief(linesOf(look("Fennelscript"), "employers"))).toEqual([["Larkspur Maps", null, null, "yes"]]);
+    expect(linesOf(look("Fennelscript"), "employers")[0]!.noStay).toBe(true);
   });
 
   it("lists a place that waits with its suggestion, and gives a stay that counts no date from it", () => {
@@ -1068,6 +1071,92 @@ describe("opened from the other end (rt-81)", () => {
     releasePaper(home, paper.id);
     expect(linesOf(look("Orderbase"), "employers").flatMap((l) => underOf(l, "projects")).map((l) => l.name)).toEqual(["Secret survey"]);
     expect(look("Map Guild Certificate").head.certificate).toMatchObject({ issuer: "Quiet Guild", credentialId: "QG-9", seen: { issuer: "there", number: "there" } });
+  });
+
+  const BUILT = "Built the order desk that prints labels for forty shops.";
+
+  it("says what was built on a project's page and on its line under a job and a technology, and nothing where the twin has none", () => {
+    const { look } = made(
+      { "Larkspur Maps": { kind: "employer", from: "2012", to: "2018" }, "Order desk": { kind: "project", summary: `${BUILT}\nThen the shelf labels.` }, "Shelf labels": { kind: "project" }, Orderbase: { kind: "skill", summary: "The ordering tool of the press." }, "Half the turnaround": { kind: "outcome", summary: "From four days to two." } },
+      [["Order desk", "Larkspur Maps", "part_of"], ["Shelf labels", "Larkspur Maps", "part_of"], ["Order desk", "Orderbase", "uses_skill"], ["Order desk", "Half the turnaround", "achieved"]],
+    );
+    expect(look("Order desk").fact.summary).toBe(`${BUILT}\nThen the shelf labels.`);
+    const none = look("Shelf labels").fact;
+    expect("summary" in none || "summaryHeld" in none).toBe(false);
+    expect(look("Orderbase").fact.summary).toBe("The ordering tool of the press.");
+    expect(look("Half the turnaround").fact.summary).toBe("From four days to two.");
+    // A line has its first line only.
+    expect(linesOf(look("Larkspur Maps"), "projects").map((l) => [l.name, l.summary])).toEqual([["Order desk", BUILT], ["Shelf labels", undefined]]);
+    expect(underOf(linesOf(look("Orderbase"), "employers")[0]!, "projects")[0]!.summary).toBe(BUILT);
+  });
+
+  describe("a summary with a held paper", () => {
+    /** Two papers name one project; each `says` is what that paper was read to say of it. The second is held. */
+    const two = (open: string | undefined, held: string | undefined, edit?: string) => {
+      const { home, ids, look } = made({ "Larkspur Maps": { kind: "employer" } }, []);
+      const papers = ["open-notes.txt", "quiet-paper.txt"].map((name, i) => addDocument(home, { name, text: `Order desk, paper ${i + 1}` }, AT));
+      const change = { do: "fact" as const, kind: "project" as const, name: "Order desk" };
+      [open, held].forEach((summary, i) => suggest(home, { source: `${papers[i]!.link}#line=1`, change: { ...change, ...(summary ? { summary } : {}) }, passage: `Order desk, paper ${i + 1}` }, AT));
+      // The first yes writes the fact, so the paper that gives a summary comes first.
+      const waiting = readTwin(home, (db) => db.prepare("SELECT id FROM suggestions WHERE state = 'waiting' ORDER BY instr(what, '\"summary\"') = 0, id DESC").all() as Array<{ id: number }>);
+      const said = decide(home, { yes: waiting.map(({ id }) => ({ id, ...(edit ? { change: { ...change, summary: edit } } : {}) })), now: NOW }).yes;
+      ids["Order desk"] = Number(said[0]!.link.slice("sosia:fact/".length));
+      holdPaper(home, papers[1]!.id);
+      return { home, held: papers[1]!.id, page: () => look("Order desk") };
+    };
+
+    it("is not shown when only the held paper gave it, in no part of any answer, and comes back with the paper", () => {
+      const { home, held, page } = two(undefined, BUILT);
+      expect(page().fact.summaryHeld).toBe(true);
+      expect(JSON.stringify(page())).not.toMatch(/prints labels/);
+      releasePaper(home, held);
+      expect(page().fact).toMatchObject({ summary: BUILT });
+      expect("summaryHeld" in page().fact).toBe(false);
+    });
+
+    it("is shown when an open paper gave it too, or the held one gave none", () => {
+      expect(two(BUILT, BUILT).page().fact.summary).toBe(BUILT);
+      expect(two(BUILT, undefined).page().fact.summary).toBe(BUILT);
+    });
+
+    it("is shown when it is in the owner's own words", () => {
+      expect(two(undefined, "A quiet desk.", "My own desk for forty shops.").page().fact.summary).toBe("My own desk for forty shops.");
+    });
+
+    it("is not shown when nothing on file tells who gave it, and its line on another page is silent too", () => {
+      const { home, look, ids } = made({ "Larkspur Maps": { kind: "employer" }, "Order desk": { kind: "project", summary: BUILT, proof: [["notes.txt", "Order desk"]] } }, [["Order desk", "Larkspur Maps", "part_of"]]);
+      const paper = addDocument(home, { name: "quiet-paper.txt", text: "Order desk" }, AT);
+      write(home, (db) => addCareerEvidence({ nodeId: ids["Order desk"]! }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Order desk" }, { db, now: NOW }));
+      expect(look("Order desk").fact.summary).toBe(BUILT);
+      holdPaper(home, paper.id);
+      expect(look("Order desk").fact.summaryHeld).toBe(true);
+      expect(JSON.stringify([look("Order desk"), look("Larkspur Maps")])).not.toMatch(/prints labels/);
+    });
+  });
+
+  it("gives a certificate's years and giver by one rule: its own page, a technology's page and a job's", () => {
+    const { home, look, ids } = made(
+      { "Larkspur Maps": { kind: "employer" }, Glazing: { kind: "skill" }, "Glaze Certificate": { kind: "certification", from: "2003-03", to: "2004", attributes: { issuer: "Kiln Guild", credentialId: "KG-5" }, proof: [["list.txt", "Glaze Certificate"], ["talk.txt", "Glaze Certificate was not given by Kiln Guild"]] } },
+      [["Glazing", "Glaze Certificate", "evidenced_by", "list.txt"], ["Glaze Certificate", "Larkspur Maps", "part_of"]],
+    );
+    const line = (name: string) => brief(linesOf(look(name), "certificates"))[0];
+    expect(line("Glazing")).toEqual(["Glaze Certificate", "2003-03", "2004", "yes"]);
+    const paper = addDocument(home, { name: "quiet-paper.txt", text: "Glaze Certificate by Kiln Guild, KG-5, March 2003 until 2004" }, AT);
+    write(home, (db) => addCareerEvidence({ nodeId: ids["Glaze Certificate"]! }, { sourceKind: "document", source: `${paper.link}#line=1`, passage: "Glaze Certificate by Kiln Guild, KG-5, March 2003 until 2004" }, { db, now: NOW }));
+    holdPaper(home, paper.id);
+
+    const own = look("Glaze Certificate");
+    expect(own.fact).toMatchObject({ from: null, to: null });
+    expect(own.head.certificate).toMatchObject({ issuer: null, credentialId: null, seen: { issuer: "not_shown", number: "not_shown" } });
+    expect(own.head.presence).toMatchObject({ start: "not_shown", end: "not_shown" });
+    for (const name of ["Glazing", "Larkspur Maps"]) expect(line(name)).toEqual(["Glaze Certificate", null, null, "yes"]);
+    expect(JSON.stringify([own, look("Glazing"), look("Larkspur Maps")])).not.toMatch(/2003|2004|KG-5/);
+    // Its giver stands only in the open words that say who did not give it.
+    expect(own.numbered.map((one) => one.passage).filter((passage) => passage.includes("Kiln Guild"))).toEqual(["Glaze Certificate was not given by Kiln Guild"]);
+    // Record's row of it, and of the technology, by the same rule.
+    const rows = readTwin(home, (db) => ["Glaze Certificate", "Glazing"].map((name) => listFacts(db, { one: ids[name]! }).items[0]!));
+    expect(rows[0]).toMatchObject({ issuer: null, from: null, to: null, certificateSeen: { issuer: "not_shown", number: "not_shown" } });
+    expect(JSON.stringify(rows)).not.toMatch(/2003|2004|KG-5|Kiln Guild/);
   });
 
   it("gives a source that says no its own number, also when the same paper says yes to something else, and keeps a held one back", () => {

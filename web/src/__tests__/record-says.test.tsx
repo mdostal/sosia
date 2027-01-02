@@ -244,6 +244,13 @@ const HEAD: Record<string, Rule[]> = {
     // A page with no lines, of a thing that a waiting line speaks of.
     [/^What is tied to it waits for your yes\.$/, (c) => (isTech(c.node.kind) || c.node.kind === "client" ? waitingAt(c, "used") > 0 : c.node.kind === "project" && waitingAt(c, "technology") + waitingAt(c, "client") > 0)],
   ],
+  // Nothing tells who gave the words, so a held paper keeps them back; where there are none, nothing is said.
+  "pg-built": [
+    [/^Words about .+\.$/, (c) => c.node.built && !sealed(c) && c.said === `Words about ${c.node.name}.`],
+    [/^What was built is not shown\.$/, (c) => c.node.built && sealed(c) && c.node.kind === "project"],
+    [/^What it is about is not shown\.$/, (c) => c.node.built && sealed(c) && c.node.kind !== "project"],
+  ],
+  "pg-built-line": [[/^Words about .+\.$/, (c) => [...c.career.nodes.values()].some((o) => o.kind === "project" && o.built && o.fate !== "sealed" && !o.alsoSealed && c.said === `Words about ${o.name}.`)]],
   // rt-104: none of the made-up papers is the certificate itself, held or not.
   "pg-paper": [[/^The certificate itself is not on file\. ?Add it$/, (c) => c.node.kind === "certification"]],
   "pg-held": [[/^(\d+) held pieces?, not shown\.$/, (c) => related(c.career, c.node, true).some((x) => x.hidden)]],

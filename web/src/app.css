@@ -6320,6 +6320,26 @@ html:has(.yu-axis) {
   padding-top: var(--space-1);
 }
 
+/* What was built: the words on file, with their own line breaks. */
+.pg-built {
+  max-width: 68ch;
+  margin: 0 0 var(--space-4);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+/* In a list it has two lines at most; the page of the project has the rest. */
+.pg-built-line {
+  display: -webkit-box;
+  max-width: 68ch;
+  margin: 0;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: var(--text-sm);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 /* What a line gives of the opened piece, before its value. */
 .pg-lead {
   color: var(--soft);

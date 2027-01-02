@@ -1194,6 +1194,51 @@ describe("the page of a technology, a project, a client, a certificate and every
     expect(at(two)).toBe("Used in 1 job, 2009 to 2010 and 2017 to 2018");
   });
 
+  it("counts a stay once, also with a tie to that employer or a project there of which nobody knows the stay", () => {
+    const first = line(3, "Larkspur Maps", { from: "2009", to: "2011", under: [{ kind: "projects", lines: [line(8, "First", { from: "2009", to: "2011" })] }] });
+    const second = line(3, "Larkspur Maps", { from: "2016", to: "2018", under: [{ kind: "projects", lines: [line(9, "Last", { from: "2016", to: "2018" })] }] });
+    const at = (...lines: OpenedLine[]) => {
+      cleanup();
+      render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines }])} state="ready" />);
+      // Counted or not, each is listed.
+      expect(document.querySelectorAll(".pg-sec > .pg-list > .pg-line")).toHaveLength(lines.length);
+      return [text(".pg-when"), text(".pg-sec-h")];
+    };
+    const itself = line(3, "Larkspur Maps", { noStay: true, sources: [1] });
+    // A tie to a dated stay itself has the years; an undated project in it takes none away.
+    expect(at({ ...first, sources: [1], under: undefined }, { ...corrigan, under: [{ kind: "projects", lines: [line(11, "Proof sheets")] }] })[0]).toBe("Used in 2 jobs, 2009 to 2012");
+    const undated = line(3, "Larkspur Maps", { noStay: true, under: [{ kind: "projects", lines: [line(10, "Some atlas")] }] });
+    for (const loose of [itself, undated]) {
+      expect(at(first, second, loose)).toEqual(["Used in 2 jobs, 2009 to 2011 and 2016 to 2018", "Where you used it in 2 jobs"]);
+      expect(at(first, loose)).toEqual(["Used in 1 job, 2009 to 2011", "Where you used it in 1 job"]);
+      // Where it is all there is, or the stay beside it only waits, it is a job.
+      expect(at(loose)[1]).toBe("Where you used it in 1 job");
+      expect(at({ ...first, state: "waits", under: [] }, loose)[1]).toBe("Where you used it in 1 job");
+      expect(at(corrigan, loose)[1]).toBe("Where you used it in 2 jobs");
+    }
+  });
+
+  it("says what was built right under a project's head, as plain text, and only the first line in a list", () => {
+    const built = "Built the order desk that prints labels for forty shops.";
+    const project = pageOf("project", "Order desk", []);
+    const of = (fact: Partial<Opened["fact"]>) => {
+      cleanup();
+      return render(<Page opened={{ ...project, fact: { ...project.fact, ...fact } }} state="ready" />).container;
+    };
+    const shown = of({ summary: `${built} <b>Bold</b>` });
+    expect(text(".pg-built", shown)).toBe(`${built} <b>Bold</b>`);
+    expect(shown.querySelector(".pg-head")!.nextElementSibling!.className).toBe("pg-built");
+    expect(text(".pg-built", of({ summaryHeld: true }))).toBe("What was built is not shown.");
+    expect(of({}).querySelector(".pg-built")).toBeNull();
+    cleanup();
+    const list = [{ kind: "projects" as const, lines: [line(4, "Order desk", { summary: built }), line(5, "Shelf labels")] }];
+    const { container } = render(<Page opened={pageOf("employer", "Larkspur Maps", list)} state="ready" />);
+    expect([...container.querySelectorAll(".pg-row")].map((row) => text(".pg-built-line", row))).toEqual([built, null]);
+    cleanup();
+    const { container: tech } = render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines: [line(3, "Larkspur Maps", { from: "2016", to: "2017", under: list })] }])} state="ready" />);
+    expect(text(".pg-built-line", tech)).toBe(built);
+  });
+
   it("counts a project without an employer as a project, and a stay whose project has the yes", () => {
     const stay = line(3, "Larkspur Maps", { from: "2012", to: "2018", state: "waits", suggestion: "s9", under: [{ kind: "projects", lines: [line(4, "Print orders", { from: "2016", to: "2017" })] }] });
     render(<Page opened={pageOf("skill", "Orderbase", [{ kind: "employers", lines: [stay] }, { kind: "projects", lines: [line(8, "Evening atlas", { from: "2014", to: "2014" })] }])} state="ready" />);

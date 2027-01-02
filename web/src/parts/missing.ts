@@ -27,6 +27,8 @@ const SENTENCES = {
   number: ["Number not on file", "Number is not shown", "Number waits for your yes"],
   giver: ["giver not on file", "giver is not shown", "giver waits for your yes"],
   ownWord: ["only your own word", "a source is not shown", "a source waits for your yes"],
+  built: ["What was built is not on file.", "What was built is not shown.", "What was built waits for your yes."],
+  about: ["What it is about is not on file.", "What it is about is not shown.", "What it is about waits for your yes."],
   jobEmpty: ["No source names a project here, or what you worked with. That does not mean there was none.", "What was done there is not shown.", "What was done there waits for your yes."],
   nothingElse: ["Nothing else on file. That does not mean there was none.", "What is tied to it is not shown.", "What is tied to it waits for your yes."],
 } as const;

@@ -31,6 +31,10 @@ export interface OpenedLine {
   sources: number[];
   conflict?: Question;
   endDisputed?: boolean;
+  /** Of a project: the first line of what was built. */
+  summary?: string;
+  /** An employer the owner was at more than once, and nothing on file says in which stay. */
+  noStay?: boolean;
   under?: OpenedGroup[];
   /** Tied to more than one of the role's employers: all of them, by name. */
   ats?: string[];
@@ -70,6 +74,9 @@ export interface Opened {
     state: OpenedPieceState;
     takenIn: boolean;
     conflict?: Question;
+    /** What was built, in the words on file. `summaryHeld`: there are some, and they may not be shown. */
+    summary?: string;
+    summaryHeld?: boolean;
     /** Set by the timeline: a role lies outside this employer's own years. */
     differs?: boolean;
     /** Set by the timeline: still going by a source, after an employer it names ended. */

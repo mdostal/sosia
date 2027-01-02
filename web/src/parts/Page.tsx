@@ -90,6 +90,10 @@ export interface OpenedLine {
   ats?: string[];
   /** Another line in the same list has this name. */
   sameName?: string;
+  /** Of a project: the first line of what was built. */
+  summary?: string;
+  /** An employer the owner was at more than once, and nothing on file says in which stay. */
+  noStay?: boolean;
 }
 
 export interface OpenedGroup {
@@ -112,6 +116,9 @@ export interface OpenedFact {
   state: PieceState;
   takenIn: boolean;
   conflict?: Question;
+  /** What was built, in the words on file. `summaryHeld`: there are some, and they may not be shown. */
+  summary?: string;
+  summaryHeld?: boolean;
   /** Set by the timeline: a role lies outside this employer's own years. */
   differs?: boolean;
   /** Set by the timeline: still going by a source, after an employer it names ended. */
@@ -177,6 +184,8 @@ export interface PageLine {
   note?: string | null;
   /** Quiet words that tell this line apart: its kind, or the employers it belongs to. */
   aside?: string;
+  /** What was built, in one line. */
+  summary?: string;
   /** Quiet words before the name: what this line gives of the opened piece. */
   lead?: string;
   /** How-sure state rendered on opened-page lines. */
@@ -714,6 +723,7 @@ export function Page({
           ? { markSays: tieWords(effectiveCanAnswer, kind) }
           : {}),
         refs: line.sources,
+        ...(line.summary ? { summary: line.summary } : {}),
         nested,
         disputed: Boolean(line.conflict && line.state !== "yes"),
       };
@@ -1207,6 +1217,7 @@ export function Page({
                 </span>
               )}
             </span>
+            {line.summary && <p className="pg-built-line">{line.summary}</p>}
           </div>
         </div>
 
@@ -1440,6 +1451,7 @@ export function Page({
     return { card: Number.isSafeInteger(id) ? waitingCardHref(id) : null, auto: all.some((line) => line.takenIn && line.state === "taken_in") };
   })();
   const showMargin = pageState === "ready" && sources.length > 0;
+  const built = opened && (opened.fact.summary ?? (opened.fact.summaryHeld ? missing("not_shown", opened.fact.kind === "project" ? "built" : "about") : null));
   const paperLine = isOpenedMode && pageState === "ready" && opened ? <CertificatePaper opened={opened} canAnswer={effectiveCanAnswer} /> : null;
   const which = topConflict?.kind === "version" ? opened?.head?.certificate?.which : undefined;
   // A page with no lines has nothing for its sources to stand beside: one column, and no line drawn across to them.
@@ -1541,6 +1553,8 @@ export function Page({
         {mirror && isOpenedMode && <p className="pg-mirror soft">{CARD_WORDS.mirrorPageNotice}</p>}
         {subtitle && <div className="pg-sub">{subtitle}</div>}
       </header>
+
+      {isOpenedMode && pageState === "ready" && built && <p className="pg-built">{built}</p>}
 
       {pageState === "ready" && topConflict && (
         <section className="pg-conflict" aria-labelledby={`${uid}-conflict-h`}>

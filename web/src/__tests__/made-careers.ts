@@ -20,6 +20,8 @@ export interface MadeNode {
   fate: Fate;
   from: string | null;
   to: string | null;
+  /** Has a summary on file: "Words about <name>." */
+  built: boolean;
   /** Also has a paper that is held: one fact made of two, and the held one's paper held again. */
   alsoSealed?: boolean;
 }
@@ -91,15 +93,16 @@ export async function* careers(dir: string, first: number, count: number): Async
       const numbered = `${NAMES[kind]} ${(serial += 1)}`;
       // A number at the end of a certificate's name is its version, so every other one has none (rt-104).
       const name = kind === "certification" && serial % 2 ? `${numbered} pin` : numbered;
+      const built = serial % 3 !== 0;
       const id: number = store.upsertCareerNode(
-        { kind, name, identityKey: `k${serial}`, ...(from ? { validFrom: from } : {}), ...(to && to !== "going" ? { validTo: to } : {}), ...(to === "going" ? { attributes: { end: "present" } } : {}), ...confirmed(fate) },
+        { kind, name, identityKey: `k${serial}`, ...(built ? { summary: `Words about ${name}.` } : {}), ...(from ? { validFrom: from } : {}), ...(to && to !== "going" ? { validTo: to } : {}), ...(to === "going" ? { attributes: { end: "present" } } : {}), ...confirmed(fate) },
         { db },
       ).id;
       evidence({ nodeId: id }, fate);
       // The owner had the details before them when they said yes: its paper is held only later.
       if (kind === "certification" && "confirmationState" in confirmed(fate)) yes.sayYes(db, id);
       if (fate === "gone") db.prepare("UPDATE career_nodes SET invalidated_at = '2026-01-01T00:00:00Z' WHERE id = ?").run(id);
-      nodes.set(id, { id, kind, name, fate, from, to });
+      nodes.set(id, { id, kind, name, fate, from, to, built });
       return id;
     };
     const join = (from: number, to: number, relation: string, chance = 2) => {
@@ -221,8 +224,8 @@ export async function* careers(dir: string, first: number, count: number): Async
       holdMod.releasePaper(dir_, then.id);
       sameName.answerSameName(dir_, own, other, true);
       holdMod.holdPaper(dir_, then.id);
-      nodes.set(own, { id: own, kind, name, fate: "paper", from: null, to: null, alsoSealed: true });
-      nodes.set(other, { id: other, kind, name, fate: "gone", from: "2009", to: null });
+      nodes.set(own, { id: own, kind, name, fate: "paper", from: null, to: null, built: false, alsoSealed: true });
+      nodes.set(other, { id: other, kind, name, fate: "gone", from: "2009", to: null, built: false });
       if (job) ties.push({ from: job.id, to: own, relation: kind === "skill" ? "uses_skill" : "role_at", fate: "held" });
       joined.push(name, `${name}, as it was.`, `${name}, as it is.`, "then.txt", "now.txt");
     }

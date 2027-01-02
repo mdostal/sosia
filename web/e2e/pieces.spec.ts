@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { openWindow, still, test, type Served } from "./fixture.ts";
-import { HELD_WORD } from "./pieces.ts";
+import { HELD_WORD, PRINT_ORDERS } from "./pieces.ts";
 
 /** Set to a folder to keep a picture of every state at every size. */
 const PICTURES = process.env["SOSIA_PICTURES"];
@@ -43,9 +43,9 @@ async function nothingCut(page: Page, where: string): Promise<void> {
 
 /** Each state of the story: the piece that is in it, and what its page must say. */
 const STATES: Array<[state: string, piece: string, says: Array<string | RegExp>, never?: RegExp]> = [
-  ["technology, full", "Orderbase", ["Used in 2 jobs, 2009 to 2012 and 2016 to 2017", "Corrigan & Vale Print", "Print orders", "Harrow & Finch", "Also came up in 11 talks", /2 held pieces, not shown/]],
+  ["technology, full", "Orderbase", ["Used in 2 jobs, 2009 to 2012 and 2016 to 2017", "Corrigan & Vale Print", "Print orders", "Built the order desk that prints map labels", "Harrow & Finch", "Also came up in 11 talks", /2 held pieces, not shown/]],
   ["technology, few", "Fennelscript", ["Print orders", "Larkspur Maps"], /talks/],
-  ["project, taken in automatically", "Print orders", ["Larkspur Maps", "Tansy & Rook", "Orderbase", "Fennelscript", "Half the turnaround on print orders", /taken in automatically/i]],
+  ["project, taken in automatically", "Print orders", ["Larkspur Maps", "Tansy & Rook", "Orderbase", "Fennelscript", "Half the turnaround on print orders", /taken in automatically/i, ...PRINT_ORDERS.split("\n")]],
   ["client, full", "Tansy & Rook", ["Print orders", "Shelf labels", "Larkspur Maps"]],
   ["certificate, full", "Map Guild Certificate", ["What it says", "MG-77", "Map Guild", "Orderbase"]],
   ["certificate with nothing on it", "Bare Certificate", ["Date not on file"]],
@@ -55,6 +55,7 @@ const STATES: Array<[state: string, piece: string, says: Array<string | RegExp>,
   ["a source that says no to the piece", "Night dispatch", ["Says no"]],
   ["a source that says no to a place", "Scrimscript", ["Perhaps used in 1 job, Sep 2012 to Feb 2018", "Sources disagree", "Says no"]],
   ["held, only counted", "Wayfinder", ["Larkspur Maps", /2 held pieces|1 held piece/], /1999|2000|survey/],
+  ["project, its summary held", "Quay ledger", ["What was built is not shown.", "Larkspur Maps"]],
   ["conflict on top", "Kiln diary", ["2012", "2013"]],
   ["every other kind", "Atlas night", ["Larkspur Maps"]],
 ];
@@ -190,6 +191,20 @@ test("a piece that is tied to nothing has no button that does nothing", async ({
   await expect(article.getByRole("button")).toHaveText(["Close"]);
   await expect(article.getByRole("link")).toHaveCount(0);
 });
+
+for (const width of [1440, 390]) {
+  test(`${width}: closing a technology without years, opened by its address, leaves the focus on a heading, not nowhere`, async ({ page, serve }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const served = await serve("pieces");
+    await signIn(page, served);
+    for (const name of ["Press tools", "Bare Certificate"]) {
+      const article = await openPiece(page, served, name);
+      await article.getByRole("button", { name: "Close" }).click();
+      await expect(pageOf(page)).toHaveCount(0);
+      await expect(page.locator("h1:focus, h2:focus")).toHaveCount(1);
+    }
+  });
+}
 
 test("an error says nothing was changed, and Try again opens the page", async ({ page, serve }) => {
   await page.setViewportSize({ width: 390, height: 844 });

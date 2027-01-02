@@ -12,6 +12,8 @@ import { sayYes } from "../../src/yes.ts";
 const NOW = "2026-06-01T09:00:00.000Z";
 /** Stands in every held piece: seen on a page, it has leaked. */
 export const HELD_WORD = "QUIETLANTERN";
+/** What was built in "Print orders". */
+export const PRINT_ORDERS = "Built the order desk that prints map labels for forty shops. Each shop sends its list in the evening, and the labels leave with the first van.\nAlso moved nine years of paper orders into it.";
 
 /** Fills an empty folder and gives each piece's address by its name. */
 export async function makePieces(home: string): Promise<Record<string, string>> {
@@ -34,8 +36,8 @@ export async function makePieces(home: string): Promise<Record<string, string>> 
     const on = { db, now: NOW };
     const say = (target: { nodeId: number } | { edgeId: number }, source: string, passage: string, stance?: "denies") =>
       addCareerEvidence(target, { sourceKind: "document", source, passage, ...(stance ? { stance } : {}) }, on);
-    const piece = (name: string, kind: CareerNodeKind, from: string | null = null, to: string | null = null, more: { waits?: true; attributes?: Record<string, string> } = {}) => {
-      ids[name] = upsertCareerNode({ kind, name, validFrom: from, validTo: to, ...(more.attributes ? { attributes: more.attributes } : {}), confirmationState: more.waits ? "inferred" : "owner_confirmed" }, on).id;
+    const piece = (name: string, kind: CareerNodeKind, from: string | null = null, to: string | null = null, more: { waits?: true; attributes?: Record<string, string>; summary?: string } = {}) => {
+      ids[name] = upsertCareerNode({ kind, name, validFrom: from, validTo: to, summary: more.summary ?? null, ...(more.attributes ? { attributes: more.attributes } : {}), confirmationState: more.waits ? "inferred" : "owner_confirmed" }, on).id;
       if (!more.waits) sayYes(db, ids[name]!, { now: NOW });
       return ids[name]!;
     };
@@ -59,7 +61,7 @@ export async function makePieces(home: string): Promise<Record<string, string>> 
     say({ nodeId: piece("Orderbase", "skill") }, `${resume}#line=2`, "order desk in Orderbase");
     piece("Fennelscript", "skill");
     tie("Order desk", "Orderbase", "uses_skill", [`${resume}#line=2`, "order desk in Orderbase"]);
-    say({ nodeId: piece("Print orders", "project", "2016", "2017", { waits: true }) }, `${resume}#line=4`, "Print orders, 2016 to 2017, in Orderbase and Fennelscript");
+    say({ nodeId: piece("Print orders", "project", "2016", "2017", { waits: true, summary: PRINT_ORDERS }) }, `${resume}#line=4`, "Print orders, 2016 to 2017, in Orderbase and Fennelscript");
     say({ nodeId: ids["Print orders"]! }, `${notes}#line=1`, "Print orders for Tansy & Rook at Larkspur Maps");
     const auto = [tie("Print orders", "Larkspur Maps", "part_of", [`${notes}#line=1`, "Print orders for Tansy & Rook at Larkspur Maps"], true)];
     piece("Tansy & Rook", "client");
@@ -102,6 +104,11 @@ export async function makePieces(home: string): Promise<Record<string, string>> 
     say({ nodeId: piece(`${HELD_WORD} client`, "client", null, null, { waits: true }) }, ...shut);
     tie(`${HELD_WORD} survey`, `${HELD_WORD} client`, "part_of", shut, true);
     tie(`${HELD_WORD} survey`, "Wayfinder", "uses_skill", shut, true);
+
+    // Its summary is known, and an open paper names it, but the words may be the held one's.
+    say({ nodeId: piece("Quay ledger", "project", "2015", "2015", { summary: `${HELD_WORD} built it for the harbour.` }) }, `${other}#line=1`, "Harbour tables is a project at Larkspur Maps, 2015");
+    say({ nodeId: ids["Quay ledger"]! }, ...shut);
+    tie("Quay ledger", "Larkspur Maps", "part_of");
 
     // Thirteen talks name Orderbase; two are held.
     for (let i = 1; i <= 13; i += 1) talk(db, i, i > 11);

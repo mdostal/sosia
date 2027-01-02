@@ -62,17 +62,26 @@ type Counts = (line: OpenedLine) => boolean;
 /** For a technology of which every place still waits: they are then told as "perhaps". */
 export const anyPlace: Counts = () => true;
 
+const isCounted = ({ line }: UsedPlace, which: Counts): boolean => which(line) || inside(line).some(which);
+/** A tie of which nobody knows the stay is no other job where a stay at that employer counts already. */
+const sameJob = (place: UsedPlace, places: readonly UsedPlace[], which: Counts): boolean =>
+  Boolean(place.line.noStay) && places.some((other) => other !== place && other.kind === place.kind && other.line.link === place.line.link && isCounted(other, which));
+
 /** "2 jobs", "1 job and 2 projects": what counts, or null where nothing does. */
 export function countedWords(places: readonly UsedPlace[], which: Counts = counts): string | null {
-  const counted = places.filter(({ line }) => which(line) || inside(line).some(which));
+  const counted = places.filter((place) => isCounted(place, which) && !sameJob(place, places, which));
   const of = (...kinds: string[]) => counted.filter((place) => kinds.includes(place.kind)).length;
   return [...several(of("employers", "roles"), "job", "jobs"), ...several(of("projects"), "project", "projects"), ...several(of("clients"), "client", "clients")].join(" and ") || null;
 }
 
 /** The years of what counts, as they are on file. */
 export function countedYears(places: readonly UsedPlace[], which: Counts = counts): { spans: Years[]; someWithout: boolean } {
-  const all = places.flatMap(({ line, itself }) => (itself && which(line) ? [line] : inside(line).filter(which)));
-  return { spans: joined(all.filter((one) => one.from || one.to)), someWithout: all.some((one) => !one.from && !one.to) };
+  const all = places.flatMap((place) => {
+    const again = sameJob(place, places, which);
+    const lines = place.itself && !again && which(place.line) ? [place.line] : inside(place.line).filter(which);
+    return lines.map((line) => ({ line, again }));
+  });
+  return { spans: joined(all.map(({ line }) => line).filter((one) => one.from || one.to)), someWithout: all.some(({ line, again }) => !again && !line.from && !line.to) };
 }
 
 /** A client's years are those of the work for them. */

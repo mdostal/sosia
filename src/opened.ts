@@ -19,6 +19,7 @@ import { RELATIONS, type Presence, type Relation } from "./presence.ts";
 import { roleWorkIn, TECH_KINDS, TECH_RELATIONS, type WorkTie } from "./role-work.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import { allSpans } from "./spans.ts";
+import { summaryShown } from "./summary-shown.ts";
 import { edgesShown, factHidden, statesFor, type PieceState, type Stated } from "./state.ts";
 import { firstDay } from "./suggestion-identity.ts";
 import { waitingTiesByFarEnd, type WaitingTieSource, type WaitingTieTarget } from "./ties.ts";
@@ -33,6 +34,10 @@ export interface OpenedLine {
   to: string | null;
   sources: number[];
   conflict?: Question;
+  /** Of a project: the first line of its summary, where that may be shown. */
+  summary?: string;
+  /** An employer the owner was at more than once, where nothing on file says in which stay: no stay of its own. */
+  noStay?: true;
   under?: OpenedGroup[];
   /** The employers it belongs to, by name: where a role's piece is tied to more than one, and where the page is not that employer's. */
   ats?: string[];
@@ -62,6 +67,9 @@ export interface Opened {
     state: PieceState;
     takenIn: boolean;
     conflict?: Question;
+    /** What was built, in the words on file. Absent: nothing is on file, or `summaryHeld` says that it is not shown. */
+    summary?: string;
+    summaryHeld?: true;
   };
   groups: OpenedGroup[];
   /** `against`: it says no to what its number stands at. Not told on a job's page. */
@@ -97,6 +105,7 @@ interface NodeRow {
   id: number;
   kind: CareerNodeKind;
   name: string;
+  summary: string | null;
   attributes: string;
   valid_from: string | null;
   valid_to: string | null;
@@ -137,6 +146,7 @@ interface LineCandidate {
   ats?: string[];
   /** In a list of several kinds: the line says its own. */
   saysKind?: true;
+  noStay?: true;
   /** A stay that is only known from what stands under it: `from`, `to` and the state are worked out from there. */
   derived?: true;
 }
@@ -254,7 +264,7 @@ function loadNodes(db: DatabaseSync, ids: Iterable<number>, cache: Map<number, N
   if (!missing.length) return;
   for (const id of missing) cache.set(id, null);
   const rows = db
-    .prepare("SELECT id, kind, name, attributes, valid_from, valid_to, invalidated_at FROM career_nodes WHERE id IN (SELECT value FROM json_each(?))")
+    .prepare("SELECT id, kind, name, summary, attributes, valid_from, valid_to, invalidated_at FROM career_nodes WHERE id IN (SELECT value FROM json_each(?))")
     .all(JSON.stringify(missing)) as unknown as NodeRow[];
   for (const row of rows) {
     cache.set(Number(row.id), { ...row, id: Number(row.id) });
@@ -325,7 +335,15 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     return found;
   };
 
+  /** The first line of a project's summary, for a list. */
+  const firstLine = (nodeId: number | null): { summary?: string } => {
+    const node = nodeId === null ? null : nodeCache.get(nodeId);
+    const said = node?.kind === "project" ? summaryShown(db, node, { evHolds, aside }) : null;
+    return said && said !== "held" ? { summary: said.words.split(/\r?\n/)[0]!.trim() } : {};
+  };
+
   const rootDates = datesOfNode(root);
+  const rootSummary = summaryShown(db, root, { evHolds, aside });
   const factBase: Opened["fact"] = {
     id: root.id,
     link: `sosia:fact/${root.id}`,
@@ -335,6 +353,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     to: rootDates.to,
     state: rootStated.state,
     takenIn: rootStated.takenIn,
+    ...(rootSummary === "held" ? { summaryHeld: true as const } : rootSummary ? { summary: rootSummary.words } : {}),
   };
 
   /** A job or a role: the page looks down from it. Every other kind looks to what it is tied to. */
@@ -904,6 +923,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
         key: `stay:${employer.id}:${index}`,
         from: years?.from ?? null,
         to: years?.to ?? null,
+        ...(index < 0 ? { noStay: true as const } : {}),
         ...(own ? {} : { derived: true as const }),
       });
     };
@@ -1269,6 +1289,8 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       to: cand.to,
       sources: [...nums].sort((a, b) => a - b),
       ...(conflict ? { conflict } : {}),
+      ...firstLine(cand.nodeId),
+      ...(cand.noStay ? { noStay: true as const } : {}),
       ...(under ? { under } : {}),
       ...(cand.ats ? { ats: cand.ats } : {}),
     };

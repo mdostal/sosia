@@ -349,7 +349,8 @@ function elementFor(want: WantFocus, state: OpenedPageState["state"] | undefined
     return left ?? page?.querySelector<HTMLElement>(".pg-title") ?? null;
   }
   const q = (selector: string) => document.querySelector<HTMLElement>(selector);
-  if (want.kind === "row") return (want.key ? q(`[data-row-key="${CSS.escape(want.key)}"] :is([data-explain^="emp:"], [data-explain^="skill:"])`) : null) ?? q(".tl-sect-h") ?? q("h1");
+  const heading = () => q(".tl-sect-h[tabindex]") ?? q("h1");
+  if (want.kind === "row") return (want.key ? q(`[data-row-key="${CSS.escape(want.key)}"] :is([data-explain^="emp:"], [data-explain^="skill:"])`) : null) ?? heading();
   if (want.opener?.isConnected) return want.opener;
   const link = CSS.escape(want.link);
   return (
@@ -357,7 +358,9 @@ function elementFor(want: WantFocus, state: OpenedPageState["state"] | undefined
     q(`[data-explain="${CSS.escape(`work:${want.link}`)}"]`) ??
     q(`[data-employer="${link}"] [data-explain^="emp:"]`) ??
     q(`[data-works~="${link}"] [data-explain^="emp:"]`) ??
-    q(`[data-explain="${CSS.escape(want.link.replace("sosia:fact/", "skill:"))}"]`)
+    q(`[data-explain="${CSS.escape(want.link.replace("sosia:fact/", "skill:"))}"]`) ??
+    // A piece without a bar or a row, opened by its address: once its page is gone, the heading over the list.
+    (q("#tl-opened-page") ? null : heading())
   );
 }
 

@@ -1018,10 +1018,12 @@ What is held or forgotten shows nowhere on this screen: not as a name, year, lan
 
 `opened` in `src/opened.ts` (`GET /api/opened/:id`) looks down from a job; from every other kind it looks to what the piece is tied to. A technology, a project, a client and a certificate have their groups in a fixed order, and every other kind gets its ties by the kind of the far end (`others`). A technology's places are one list, oldest first, one line per stay (D36): a project stands under the employer it was for, and that line has the project's years. What waits is listed with its suggestion and never counted; `web/src/parts/places.ts` counts ("Used in 2 jobs, ...") for the head and the list alike, and where nothing counts the head says "Perhaps".
 
-- **Held pieces are only counted.** No name, date or giver of one goes out, also not through a talk. `head.certificate` lists under `held` the giver or number that only a held paper says. A role whose second employer only a held paper names has years that are "not shown", and so has a technology used in it (`src/presence.ts`).
+- **Held pieces are only counted.** No name, date or giver of one goes out, also not through a talk. A certificate's giver, number and years go by the one rule of `src/certificate-shown.ts`, on its own page and as a line on any other. A role whose second employer only a held paper names has years that are "not shown", and so has a technology used in it (`src/presence.ts`).
+- **What was built** (`fact.summary`, and the first line of it at a project in a list) stands right under the head, in the words on file. While a paper of the piece is held, `summaryShown` in `src/summary-shown.ts` shows it only when an open source or the owner gives these words, or when every held paper was read and gave no summary. Else the answer has `summaryHeld` and no words, and a line in a list says nothing. Without a summary nothing stands there.
+- **One stay counts once.** With several stays at one employer, a tie to the employer itself or to a piece without a year there is a line of its own (`noStay`). It is no further job where a stay at that employer counts already.
 - **A source that says no** has its own number with `against`, also when the same paper says yes to something else. Not on a job's page.
 - **Talks** (`talksNaming` in `src/connections.ts`) are where the owner's own words name a technology. They are no proof and have no number.
-- On the timeline a technology on file opens its page under its own row (`YearsOfUse`, row key `skill:<id>`), or under the job it was followed from. One that only waits has no page, and its bar opens the paper.
+- On the timeline a technology on file opens its page under its own row (`YearsOfUse`, row key `skill:<id>`), or under the job it was followed from. One that only waits has no page, and its bar opens the paper. When a page without a row or a bar is closed, the focus goes to the heading over the list.
 
 ## Spoken words give ties
 
