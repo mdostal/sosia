@@ -220,7 +220,7 @@ const lastUsed = (fact: FactRow): string => {
 };
 
 export const certLine = (c: NonNullable<FactRow["certificates"]>[number]): string =>
-  `${c.name} · Giver: ${c.issuer ?? missing("none", "cell")} · ${c.validFrom ? `Earned ${formatShortDate(c.validFrom)}` : upper(missing(c.datesHeld ? "not_shown" : "none", "earned")!)} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : upper(missing(c.datesHeld ? "not_shown" : "none", "expiry")!)}`;
+  `${c.name} · Giver: ${c.issuer ?? missing(c.datesHeld ? "not_shown" : "none", "cell")} · ${c.validFrom ? `Earned ${formatShortDate(c.validFrom)}` : upper(missing(c.datesHeld ? "not_shown" : "none", "earned")!)} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : upper(missing(c.datesHeld ? "not_shown" : "none", "expiry")!)}`;
 
 /** Skill metadata kept on the opened page once Level, Proof and Last used leave the Technologies table (rt-82). */
 export function SkillMeta({ fact }: { fact: FactRow }) {

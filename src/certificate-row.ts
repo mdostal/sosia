@@ -3,7 +3,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { conflictsForEmployerFacts, type Place, type ScopedConflictsShared } from "./career-cards.ts";
-import { certificateNameKey, paperOf, versionIn } from "./certificates.ts";
+import { detailsShown } from "./certificate-shown.ts";
+import { paperOf, versionIn } from "./certificates.ts";
 import type { Seen } from "./presence.ts";
 
 /** The open question which version it is: the versions, and a waiting suggestion whose card asks it. */
@@ -28,50 +29,20 @@ export interface CertificateSaid {
 /** A source that is the owner's own typing (`addOwnFact`). */
 export const OWN_TYPING = /^sosia:owner\//;
 
-const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-
-/** A date as far as these words say it: to the month, only the year, or not at all. */
-function dateIn(words: string, date: string | null): string | null {
-  if (date === null || !new RegExp(`(?<!\\d)${date.slice(0, 4)}(?!\\d)`).test(words)) return null;
-  const month = Number(date.slice(5, 7));
-  if (!month) return date;
-  const two = date.slice(5, 7), year = date.slice(0, 4), name = MONTHS[month - 1]!;
-  const named = new RegExp(`\\b${name.slice(0, 3)}(?:${name.slice(3)}|t)?\\b[^\\n]{0,8}${year}`, "i");
-  const written = new RegExp(`${year}[-/.]${two}(?!\\d)|(?<!\\d)0?${month}[-/.](?:\\d{1,2}[-/.])?${year}`);
-  return named.test(words) || written.test(words) ? date.slice(0, 7) : year;
-}
-
 /**
- * One certificate that is shown. While one of its papers is held and the owner has not said yes, a detail is given only
- * where a paper that is shown says it too; after their yes the details are the owner's own word.
+ * One certificate that is shown. While one of its papers is held, a detail is given only where detailsShown()
+ * (src/certificate-shown.ts) says so, also after the owner's yes: it covers what they were shown.
  */
 export function certificateSaid(
   db: DatabaseSync,
-  fact: { id: number; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null; confirmed: boolean; /** Withdrawn, or the owner said no to it: nothing is said to be missing. */ quiet: boolean },
+  fact: { id: number; name: string; issuer: string | null; credentialId: string | null; from: string | null; to: string | null; /** Withdrawn, or the owner said no to it: nothing is said to be missing. */ quiet: boolean },
   read: Pick<ScopedConflictsShared, "evHolds" | "aside" | "nameOf">,
 ): CertificateSaid {
   const evidence = db
     .prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id")
     .all(`node:${fact.id}`) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
   const open = evidence.filter((e) => read.evHolds(e) === null && !read.aside.has(Number(e.id)) && e.stance !== "denies");
-  const held = evidence.some((e) => read.evHolds(e) !== null);
-
-  let { issuer, credentialId, from, to } = fact;
-  if (held && !fact.confirmed) {
-    const text = db.prepare("SELECT text FROM documents WHERE id = ?");
-    const words = open
-      .flatMap((e) => {
-        const document = /^sosia:document\/(\d+)/.exec(e.source);
-        return [e.passage, (document && (text.get(Number(document[1])) as { text: string } | undefined)?.text) || ""];
-      })
-      .join("\n");
-    const key = ` ${certificateNameKey(words)} `;
-    const says = (value: string | null) => (value !== null && key.includes(` ${certificateNameKey(value)} `) ? value : null);
-    issuer = says(issuer);
-    credentialId = says(credentialId);
-    from = dateIn(words, from);
-    to = dateIn(words, to);
-  }
+  const { issuer, credentialId, from, to, held } = detailsShown(db, fact, read);
 
   const link = paperOf(db, fact.id);
   const at = link === null || link === "held" ? undefined : open.filter((e) => e.source === link || e.source.startsWith(`${link}#`)).sort((a, b) => Number(b.source.includes("#")) - Number(a.source.includes("#")))[0];

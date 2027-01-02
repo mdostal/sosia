@@ -760,7 +760,7 @@ export function listFacts(
     let node = nodeOf.get(id);
     const said =
       row.kind === "certification" && node
-        ? certificateSaid(db, { id, name: row.name, issuer: text(node.attributes.issuer), credentialId: text(node.attributes.credentialId), from: node.validFrom, to: node.validTo, confirmed: row.confirmation_state === "owner_confirmed", quiet: row.invalidated_at !== null || states({ nodeId: id }).state === "denied" }, reading)
+        ? certificateSaid(db, { id, name: row.name, issuer: text(node.attributes.issuer), credentialId: text(node.attributes.credentialId), from: node.validFrom, to: node.validTo, quiet: row.invalidated_at !== null || states({ nodeId: id }).state === "denied" }, reading)
         : null;
     // What only a held paper says of a certificate is in no field of its row.
     if (said && node) node = { ...node, validFrom: said.from, validTo: said.to };
