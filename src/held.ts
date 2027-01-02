@@ -135,20 +135,24 @@ export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number
   return count;
 }
 
-/** Puts evidence in the index, or takes it out: it is found when it is not held, not of a withdrawn fact, and (for edge targets) not on a held/denied edge or set aside. */
-export function indexEvidence(db: DatabaseSync): void {
+/** Puts evidence in the index, or takes it out (`only` these): it is found when it is not held, not of a withdrawn fact, and (for edge targets) not on a held/denied edge or set aside. */
+export function indexEvidence(db: DatabaseSync, only?: readonly number[]): void {
   const held = heldEvidence(db);
   const aside = evidenceSetAside(db);
   const shows = edgesShown(db, "owner");
+  const among = only && new Set(only);
   const wanted = new Set<number>();
   for (const row of db.prepare("SELECT id, target FROM career_evidence e WHERE NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL)").all() as Array<{ id: number; target: string }>) {
     const id = Number(row.id);
-    if (held.has(id)) continue;
+    if (held.has(id) || (among && !among.has(id))) continue;
     if (row.target.startsWith("edge:") && (aside.has(id) || !shows(Number(row.target.slice(5))))) continue;
     wanted.add(id);
   }
   const extra: string[] = [];
-  for (const { link } of db.prepare("SELECT link FROM find_index WHERE kind = 'evidence'").all() as Array<{ link: string }>) if (!wanted.delete(Number(link.split("/")[1]))) extra.push(link);
+  for (const { link } of db.prepare("SELECT link FROM find_index WHERE kind = 'evidence'").all() as Array<{ link: string }>) {
+    const id = Number(link.split("/")[1]);
+    if (!wanted.delete(id) && (!among || among.has(id))) extra.push(link);
+  }
   // In one pass: a link has no index here, so each one on its own would read the whole table.
   if (extra.length) db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(extra));
   db.prepare("INSERT INTO find_index (text, link, kind) SELECT passage, 'sosia:evidence/' || id, 'evidence' FROM career_evidence WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").run(JSON.stringify([...wanted]));

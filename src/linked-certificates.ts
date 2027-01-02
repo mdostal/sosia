@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { certificatesShown } from "./certificate-shown.ts";
 import { getCareerNode, getCareerNodes } from "./graph/index.ts";
 
 export interface LinkedCertificate {
@@ -7,7 +8,7 @@ export interface LinkedCertificate {
   issuer: string | null;
   validFrom: string | null;
   validTo: string | null;
-  /** A paper on the certificate is held: a date it does not show is not said to be missing. */
+  /** A paper on the certificate is held: a giver or a date it does not show is not said to be missing. */
   datesHeld?: boolean;
 }
 
@@ -21,11 +22,13 @@ export function linkedCertificatesFor(db: DatabaseSync, nodeIds: number[]): Map<
     WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation = 'evidenced_by' AND e.invalidated_at IS NULL
     AND e.confirmation_state = 'owner_confirmed' AND n.kind = 'certification'
     AND n.confirmation_state = 'owner_confirmed' AND n.invalidated_at IS NULL AND skill.invalidated_at IS NULL`).all(JSON.stringify(nodeIds)) as Array<{ id: number; from_id: number }>;
-  const certificates = new Map(getCareerNodes([...new Set(ids.map(row => row.id))], { db }).map(node => [node.id, {
-    link: `sosia:fact/${node.id}`, name: node.name,
-    issuer: typeof node.attributes.issuer === "string" ? node.attributes.issuer : null,
-    validFrom: node.validFrom, validTo: node.validTo,
-  }]));
+  if (!ids.length) return new Map();
+  // What only a held paper says of it is not told here either, also after the owner's yes.
+  const shown = certificatesShown(db);
+  const certificates = new Map(getCareerNodes([...new Set(ids.map(row => row.id))], { db }).map((node): [number, LinkedCertificate] => {
+    const { issuer, from, to, held } = shown(node);
+    return [node.id, { link: `sosia:fact/${node.id}`, name: node.name, issuer, validFrom: from, validTo: to, ...(held && !(issuer && from && to) ? { datesHeld: true } : {}) }];
+  }));
   const result = new Map<number, LinkedCertificate[]>();
   for (const row of ids) {
     const certificate = certificates.get(row.id);
@@ -36,15 +39,15 @@ export function linkedCertificatesFor(db: DatabaseSync, nodeIds: number[]): Map<
 export function linkedCertificates(db: DatabaseSync, nodeId: number): LinkedCertificate[] {
   return linkedCertificatesFor(db, [nodeId]).get(nodeId) ?? [];
 }
-export const certificateWords = (certificate: LinkedCertificate): string =>
-  `${certificate.name}; giver: ${certificate.issuer ?? "not on file"}; earned ${certificate.validFrom ?? "date not on file"}; ${certificate.validTo ? `ran out in ${certificate.validTo}` : "expiry not on file"}`;
+export const certificateWords = (certificate: LinkedCertificate): string => {
+  const missing = certificate.datesHeld ? "not shown" : "not on file";
+  return `${certificate.name}; giver: ${certificate.issuer ?? missing}; earned ${certificate.validFrom ?? `date ${missing}`}; ${certificate.validTo ? `ran out in ${certificate.validTo}` : `expiry ${missing}`}`;
+};
 
 /** Explicit allowlist: never serialize certificate attributes into outward answers. */
 export function certificateDetails(db: DatabaseSync, id: number): { words: string; date: string | null } | null {
   const node = getCareerNode(id, { db });
   if (!node || node.kind !== "certification") return null;
-  return {
-    words: [typeof node.attributes.issuer === "string" ? `Given by ${node.attributes.issuer}` : "", node.validFrom ? `Earned ${node.validFrom}` : "", node.validTo ? `Ran out in ${node.validTo}` : ""].filter(Boolean).join("; "),
-    date: node.validFrom,
-  };
+  const { issuer, from, to } = certificatesShown(db)(node);
+  return { words: [issuer ? `Given by ${issuer}` : "", from ? `Earned ${from}` : "", to ? `Ran out in ${to}` : ""].filter(Boolean).join("; "), date: from };
 }

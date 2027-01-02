@@ -5,7 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
-import { AUTO_LEVELS, autoLog, type AutoLevel, lookAuto, runAuto, setAuto, takeAgain, undoAuto } from "./auto-accept.ts";
+import { AUTO_LEVELS, autoLog, type AutoLevel, lookAuto, runAuto, setAuto, takeAgain, undoAuto, writeLessons } from "./auto-accept.ts";
 import { LEFT_OUT, makeBackup, restoreBackup, unfinishedRestores } from "./backup.ts";
 import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
@@ -58,6 +58,7 @@ sosia forget <link> [--yes]   says what goes with a document, recording or piece
 sosia auto look [--level careful|wide] | log   what automatic acceptance would take in, or its switch and what it took in; stores nothing
 sosia auto on | off | run [--level careful|wide]   turn automatic acceptance on or off, or run one pass
 sosia auto undo | again --line <id> | --pass <id> | --all   take back what a pass took in, or take it in again
+sosia auto lessons       writes what you said of lines taken in automatically to <home>/auto-lessons.jsonl, as ids and no name
 sosia voice cards add <file>   reads a deck of cards once (as training/voice.py cards writes it), prints counts only,
                          and deletes the file once voice.db has it
 sosia public             what a public copy would hold, what stays out, the other people it names, and how each copy made stands
@@ -365,6 +366,7 @@ async function main(): Promise<unknown> {
     if (level !== undefined && !AUTO_LEVELS.includes(level)) throw new Error("--level is careful or wide");
     const at = level ? { level } : {};
     if (what === "look") return lookAuto(home, level);
+    if (what === "lessons") return writeLessons(home);
     if (what === "log") { const db = openTwin(home); try { return autoLog(db); } finally { db.close(); } }
     if (what === "on") {
       const settings = setAuto(home, { enabled: true, ...at });

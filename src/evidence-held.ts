@@ -3,7 +3,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
-import { GONE, type Holds, holdsOnRecord, recordingHold, sourceHolds } from "./recording-hold.ts";
+import { GONE, type Holds, holdsOnRecord, looksPastHolds, recordingHold, sourceHolds } from "./recording-hold.ts";
 import { VOICE_NOT_NAMED } from "./recordings.ts";
 
 export const ITS_RECORDING = "its recording is held";
@@ -43,6 +43,7 @@ const recorded = new WeakMap<EvidenceHolds, (item: EvidencePiece) => boolean>();
 export const heldOnRecord = (holds: EvidenceHolds, item: EvidencePiece): boolean => recorded.get(holds)?.(item) ?? holds(item) !== null;
 
 export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)): EvidenceHolds {
+  if (looksPastHolds(db)) return () => null;
   let stored: Map<number, { recording_id: number | null; reason: string; source: string | null }> | undefined;
   const loadStored = () => {
     const map = new Map<number, { recording_id: number | null; reason: string; source: string | null }>();
