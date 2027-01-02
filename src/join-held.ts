@@ -210,6 +210,42 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
       heir.join.changed = true;
     }
   };
+  /**
+   * A yes keeps the row as it was, for taking it back. What only the forgotten paper gave goes from there too, unless
+   * the owner had said it before that yes. An answer about dates keeps those that stood there, in the same way.
+   */
+  const cleanUndo = (keep: number): void => {
+    const rows = ((yeses?.all(keep) ?? []) as unknown as Said[]).map((row) => ({ ...row, undo: parse(row.undo) as { seq?: number; node?: Record<string, string | number | null> | null; yes?: { fluency_tier?: string | null } | null } }));
+    const answers = (hasTable(db, "question_answers") ? db.prepare("SELECT question, undo FROM question_answers WHERE kind = 'dates' AND about = ? AND undo IS NOT NULL").all(`node:${keep}`) : []) as Array<{ question: string; undo: string }>;
+    if (!rows.some((row) => row.undo.node) && !answers.length) return;
+    const gone = new Map<string, unknown[]>();
+    for (const key of [...NODE_CELLS, ...[...filledNames(keep)].map((name) => `.${name}`)]) {
+      const sources = sourcesOf({ version: false, id: keep, key }), values = (goes: boolean): unknown[] => sources.filter((one) => one.goes === goes).flatMap((one) => valuesAt(one.cell)).filter((value) => !isEmpty(key, value));
+      const left = values(false), lost = values(true).filter((value) => !left.some((one) => same(one, value)));
+      if (lost.length) gone.set(key, lost);
+    }
+    const saysIt = (row: { id: number; what: string }, field: string, value: unknown): boolean => { const says = forgetting!.says(Number(row.id), row.what); return says !== null && same(parse(says)[field], value); };
+    for (const { question, undo: raw } of answers) {
+      const undo = parse(raw), out = ([["prevFrom", "valid_from"], ["prevTo", "valid_to"]] as const).filter(([at, key]) => gone.get(key)?.some((one) => same(one, undo[at])) && !rows.some((row) => saysIt(row, FIELD[key]!, undo[at])));
+      if (out.length) db.prepare("UPDATE question_answers SET undo = ? WHERE question = ?").run(JSON.stringify({ ...undo, ...Object.fromEntries(out.map(([at]) => [at, null])) }), question);
+    }
+    for (const { id, undo } of rows) {
+      if (!undo.node) continue;
+      const node = undo.node, had = parse(node.attributes), before = rows.filter((row) => (row.undo.seq ?? 0) < (undo.seq ?? 0));
+      let changed = false;
+      for (const [key, lost] of gone) {
+        const cell = { version: false, id: keep, key }, value = key.startsWith(".") ? part(had, key.slice(1)) : node[key], field = FIELD[key];
+        if (!lost.some((one) => same(one, value)) || (key === "fluency_tier" && undo.yes?.fluency_tier === value) || (key.startsWith("valid_") && picked(cell, value))) continue;
+        if (field && before.some((row) => saysIt(row, field, value))) continue;
+        changed = true;
+        if (key.startsWith(".")) for (const one of key === ".since" ? SINCE : [key.slice(1)]) delete had[one];
+        else node[key] = key === "evidence_refs" ? "[]" : null;
+      }
+      if (!changed) continue;
+      node.attributes = JSON.stringify(had);
+      db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), Number(id));
+    }
+  };
   if (going) {
     // A fact that was joined on got all it has before that, so the ones joined first come first.
     const left = new Map(joins.map((join) => [join.drop, join.id]));
@@ -217,6 +253,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
       if (going.nodes.has(keep)) continue;
       for (const key of [...NODE_CELLS, ...[...filledNames(keep)].map((name) => `.${name}`)]) handOver({ version: false, id: keep, key });
       for (const id of new Set(into.get(keep)!.flatMap((join) => fillsOf(join).flatMap((entry) => entry.v.map(([one]) => Number(one)))))) if (!going.versions.has(id)) for (const key of VERSION) handOver({ version: true, id, key });
+      if (forgetting) cleanUndo(keep);
     }
   }
 

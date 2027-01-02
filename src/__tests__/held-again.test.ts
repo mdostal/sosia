@@ -21,7 +21,7 @@ import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listFacts } from "../owner.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { accept, addDocument, saySince, sayYesToFact, settleAtStart, suggest, write, type Change } from "../record.ts";
+import { accept, addDocument, saySince, sayYesToFact, settleAtStart, suggest, takeBack, write, type Change } from "../record.ts";
 import { answerSameName, sameNames, takeBackSameName } from "../same-name.ts";
 import { skillsFor } from "../skills.ts";
 import { find, named, open, prove, resumeFacts } from "../twin.ts";
@@ -611,5 +611,50 @@ describe("after the paper of the first of two that give the same is forgotten", 
     expect(row(own)).toMatchObject({ summary: GIVES.summary });
     if (before) expect(seen()).toMatchObject({ seen: "public", again: false });
     else expect(seen()).not.toMatchObject({ seen: "public", again: false });
+  });
+});
+
+describe("what a forgotten paper gave through a join does not come back from an undo", () => {
+  const ALSO = { ...ALL, fluencyTier: undefined };
+  const begin = () => {
+    const pair = pairOf("project", "Long Shelf", ALSO), words = paper("own.txt", "Long Shelf, and what it was");
+    answerSameName(home, pair.own, pair.other, true, later);
+    return { ...pair, words };
+  };
+  const undoOf = (id: number): string => read(home, (db) => String((db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(id) as { undo: string | null } | undefined)?.undo));
+  const lastYes = (): number => read(home, (db) => Number((db.prepare("SELECT MAX(id) AS id FROM suggestions WHERE state = 'yes'").get() as { id: number }).id));
+
+  it("of a yes that said some of the same", () => {
+    const { secret, own, words } = begin();
+    expect(yesTo(words.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04", summary: ALL.summary })).toBe(own);
+    const yes = lastYes();
+    expect(undoOf(yes)).toMatch(WORD);
+    forget(home, secret.doc);
+    expect(row(own)).toMatchObject({ summary: ALL.summary, valid_from: "2019-04", valid_to: null });
+    expect(undoOf(yes).replace(/"change":.*/, "")).not.toMatch(SECRET);
+    takeBack(home, yes);
+    expect(JSON.stringify(row(own))).not.toMatch(SECRET);
+  });
+
+  it("but what the owner had said before that yes does", () => {
+    const { secret, own, words } = begin(), more = paper("more.txt", "Long Shelf, once more");
+    yesTo(words.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04" });
+    yesTo(more.link, { do: "fact", kind: "project", name: "Long Shelf", from: "2019-04", summary: ALL.summary });
+    const yes = lastYes();
+    forget(home, secret.doc);
+    takeBack(home, yes);
+    expect(row(own)).toMatchObject({ summary: null, valid_from: "2019-04", valid_to: null });
+  });
+
+  it("nor of a date picked on a card", () => {
+    const { secret, own } = begin(), third = paper("third.txt", "Long Shelf, from 2020");
+    suggest(home, { source: third.link, change: { do: "fact", kind: "project", name: "Long Shelf", from: "2020-01" } as Change, passage: "Long Shelf" }, later);
+    const question = asked().find((one) => one.kind === "dates")!, { choice } = question.choices.find((one) => one.label.startsWith("2020"))!;
+    const answer = answerQuestion(home, { print: question.print, question: question.question, choice }, later);
+    forget(home, secret.doc);
+    expect(row(own)).toMatchObject({ valid_from: "2020-01" });
+    takeBackAnswer(home, answer.print, question.question, later);
+    expect(JSON.stringify(row(own))).not.toMatch(SECRET);
+    expect(read(home, (db) => JSON.stringify(db.prepare("SELECT * FROM question_answers").all()))).not.toMatch(SECRET);
   });
 });
