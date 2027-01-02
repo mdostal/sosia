@@ -23,7 +23,7 @@ import { evidenceHolds, evidenceSetAside, originalOf, originOf } from "./held.ts
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { saidFreely, type SuggestionRow } from "./record.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown, fromGigradar } from "./state.ts";
+import { edgesShown, fromGigradar, statesFor } from "./state.ts";
 import type { SideOf } from "./model/for-model.ts";
 
 /** Where pieces come from, from the widest to the narrowest. The narrowest source with a side wins. */
@@ -113,22 +113,24 @@ export function heldBack(db: DatabaseSync): (piece: string, info: PieceInfo) => 
   const held = pieceHeld(db);
   return (piece, info) => (held(piece) ? { ...info, title: "Held until you let it in", text: "" } : info);
 }
-/** Whether evidence, a recording, a paper or a suggestion waits (or hangs on a held, denied, or set-aside edge). */
+/** Whether a fact, evidence, recording, paper or suggestion waits (or hangs on a held, denied, or set-aside edge). */
 function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
   const holds = sourceHolds(db), evidence = evidenceHolds(db, holds);
   const evStmt = db.prepare("SELECT source, target FROM career_evidence WHERE id = ?");
+  let states: ReturnType<typeof statesFor> | undefined;
   let edgeShows: ((edgeId: number) => boolean) | undefined;
   let aside: Set<number> | undefined;
   return (piece) => {
     const [, kind, raw] = PIECE.exec(piece) ?? [], id = Number(raw);
     if (kind === "recording" || kind === "document") return holds(`sosia:${kind}/${id}`) !== null;
+    if (kind === "fact") return (states ??= statesFor(db, holds))({ nodeId: id }).state === "held";
     if (kind === "evidence") {
       const row = evStmt.get(id) as { source: string; target: string } | undefined;
       if (!row) return false;
       if (evidence({ id, source: row.source }) !== null) return true;
       if (row.target.startsWith("edge:")) {
         aside ??= evidenceSetAside(db);
-        edgeShows ??= edgesShown(db, "owner");
+        edgeShows ??= edgesShown(db, "owner", undefined, (states ??= statesFor(db, holds)));
         return aside.has(id) || !edgeShows(Number(row.target.slice(5)));
       }
       return false;
@@ -228,6 +230,7 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
   const asks = getSide(choices, sideId)?.asks ?? null;
   const aside = evidenceSetAside(db);
   const known = new Map<string, ReturnType<SideOf>>();
+  let states: ReturnType<typeof statesFor> | undefined;
   return (link) => {
     const piece = pieceOf(link);
     if (!piece) return "unsided";
@@ -239,6 +242,12 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
       return "hidden";
     }
     const orig = originalOf(db, piece);
+    const fact = /^sosia:fact\/(\d+)$/.exec(piece);
+    const origFact = orig !== piece ? /^sosia:fact\/(\d+)$/.exec(orig) : null;
+    if ((fact && (states ??= statesFor(db))({ nodeId: Number(fact[1]) }).state === "held") || (origFact && (states ??= statesFor(db))({ nodeId: Number(origFact[1]) }).state === "held")) {
+      known.set(piece, "hidden");
+      return "hidden";
+    }
     const info = infoOf(db, orig, mirror);
     if (orig !== piece && !info) {
       known.set(piece, "hidden");
@@ -267,7 +276,7 @@ export function* pieces(db: DatabaseSync): Generator<string> {
 
   for (const row of db.prepare("SELECT id FROM career_evidence ORDER BY id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:evidence/${row.id}`)) yield `sosia:evidence/${row.id}`;
   for (const row of db.prepare(`SELECT id FROM episodes WHERE ${CHECKED_SQL} ORDER BY id`).iterate() as Iterable<{ id: number }>) if (!held(`sosia:recording/${row.id}`)) yield `sosia:recording/${row.id}`;
-  for (const row of db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind NOT IN (${[...SKILL_KINDS].map((kind) => `'${kind}'`).join(", ")}) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:fact/${row.id}`;
+  for (const row of db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind NOT IN (${[...SKILL_KINDS].map((kind) => `'${kind}'`).join(", ")}) ORDER BY id`).iterate() as Iterable<{ id: number }>) if (!held(`sosia:fact/${row.id}`)) yield `sosia:fact/${row.id}`;
 }
 
 /** How many pieces wait for a side. */

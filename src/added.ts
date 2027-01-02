@@ -12,6 +12,7 @@ import { documentPageUrl } from "./material/text-identity.ts";
 import { documentHolds, paperHolds } from "./paper-held.ts";
 import { recordingHoldOf } from "./recording-hold.ts";
 import { isOwner } from "./recordings.ts";
+import { statesFor } from "./state.ts";
 
 export interface AddedDocument {
   kind: "document";
@@ -62,20 +63,21 @@ const ownerNames = (db: DatabaseSync): string[] => {
 };
 
 /** Names of the standing facts with evidence from a source under this link. */
-function onTheMap(db: DatabaseSync, link: string): string[] {
+function onTheMap(db: DatabaseSync, link: string, states: ReturnType<typeof statesFor>): string[] {
   const rows = db
     .prepare(
-      `SELECT DISTINCT n.name FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id
+      `SELECT DISTINCT n.id, n.name FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id
        WHERE (e.source = ? OR e.source LIKE ?) AND n.invalidated_at IS NULL ORDER BY n.name`,
     )
-    .all(link, `${link}#%`) as Array<{ name: string }>;
-  return rows.map((row) => row.name);
+    .all(link, `${link}#%`) as Array<{ id: number; name: string }>;
+  return rows.filter((row) => states({ nodeId: Number(row.id) }).state !== "held").map((row) => row.name);
 }
 
 /** The documents and transcripts the owner added, newest first. Commits a repository sync kept (so-23) are not among them. */
 export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { items: Added[] } {
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200);
   const items: Added[] = [];
+  const states = statesFor(db);
   const documents = db.prepare("SELECT id, hash, name, text, added_at, read_note FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; hash: string; name: string; text: string; read_note: "pictures only" | null; added_at: string }>;
   const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
   const paper = documentHolds(db);
@@ -96,7 +98,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       held,
       hold,
       suggestions: { waiting: Number(by.waiting ?? 0), kept: Number(by.yes ?? 0) },
-      onTheMap: held === null ? onTheMap(db, link) : [],
+      onTheMap: held === null ? onTheMap(db, link, states) : [],
     });
   }
   const names = ownerNames(db);
@@ -117,7 +119,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       speakers: (speakers.all(row.id) as Array<{ speaker: string | null; at: number | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own), ...(media && turn.at !== null ? { atSeconds: turn.at } : {}) })),
       released: choices.notPrivate === true,
       heldByOwner: choices.heldByOwner === true,
-      onTheMap: onTheMap(db, link),
+      onTheMap: held === null ? onTheMap(db, link, states) : [],
     });
   }
   items.sort((a, b) => (a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : b.id - a.id));

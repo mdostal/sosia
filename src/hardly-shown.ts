@@ -502,11 +502,15 @@ function* ownSources(db: DatabaseSync, choices: HardlyShownChoices, opts: { seen
 }
 
 /** Words that are on file, or that name a person: never offered. */
-function notOffered(db: DatabaseSync, choices: HardlyShownChoices, more: readonly string[], side?: SideOf): Set<string> {
+function notOffered(db: DatabaseSync, choices: HardlyShownChoices, more: readonly string[], side?: SideOf, states?: ReturnType<typeof statesFor>): Set<string> {
   const out = new Set<string>(choices.refused);
   const add = (text: string) => keyTokens(foldText(text)).forEach((t) => out.add(t));
-  // A word left out because of something this side may not see would say that it is there.
-  for (const row of db.prepare("SELECT id, name FROM career_nodes").all() as Array<{ id: number; name: string }>) if (side?.(`sosia:fact/${row.id}`) !== "hidden") add(row.name);
+  const stateOf = states ?? statesFor(db);
+  // A word left out because of something held or something this side may not see would say that it is there.
+  for (const row of db.prepare("SELECT id, name FROM career_nodes").all() as Array<{ id: number; name: string }>) {
+    if (side?.(`sosia:fact/${row.id}`) === "hidden" || stateOf({ nodeId: Number(row.id) }).state === "held") continue;
+    add(row.name);
+  }
   try {
     for (const name of JSON.parse(getMeta(db, "owner_names") ?? "[]") as string[]) add(name);
   } catch {

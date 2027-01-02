@@ -124,6 +124,7 @@ function employersOf(
 /** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes that the owner has not denied. `text`: in the name or summary. */
 export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKind | CareerNodeKind[]; waiting?: boolean; text?: string } = {}): Page<FactRow> {
   const limit = limitOf(opts.limit);
+  const source = sourceHolds(db), states = statesFor(db, source);
   const where = ["n.id > ?"];
   const args: Array<string | number> = [afterOf(opts.after)];
   // One kind, or several: Record's last tab browses every kind no other tab shows (PANT-4042).
@@ -151,7 +152,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       }
     }
     const autoIds = [...autoIdSet];
-    const answeredByPass = autoIds.length ? (() => { const st = statesFor(db); return autoIds.filter((id) => st({ nodeId: id }).state === "taken_in"); })() : [];
+    const answeredByPass = autoIds.length ? autoIds.filter((id) => states({ nodeId: id }).state === "taken_in") : [];
     where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))");
     args.push(JSON.stringify([...deniedFacts(db), ...answeredByPass]));
   }
@@ -159,12 +160,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     where.push("(n.name LIKE ? ESCAPE '\\' OR COALESCE(n.summary, '') LIKE ? ESCAPE '\\' OR (n.kind = 'certification' AND COALESCE(json_extract(n.attributes, '$.issuer'), '') LIKE ? ESCAPE '\\'))");
     args.push(like(opts.text.trim()), like(opts.text.trim()), like(opts.text.trim()));
   }
-  const rows = db
-    .prepare(
-      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
-       FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id LIMIT ?`,
-    )
-    .all(...args, limit + 1) as Array<{
+  type RawFactRow = {
     id: number;
     kind: CareerNodeKind;
     name: string;
@@ -173,13 +169,24 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     confirmation_state: ConfirmationState;
     invalidated_at: string | null;
     last_practiced_at: string | null;
-  }>;
-  const holds = evidenceHolds(db), pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
+  };
+  const rows: RawFactRow[] = [];
+  for (const row of db
+    .prepare(
+      `SELECT n.id, n.kind, n.name, n.summary, n.fluency_tier, n.confirmation_state, n.invalidated_at, n.last_practiced_at
+       FROM career_nodes n WHERE ${where.join(" AND ")} ORDER BY n.id`,
+    )
+    .iterate(...args) as Iterable<RawFactRow>) {
+    if (states({ nodeId: Number(row.id) }).state === "held") continue;
+    rows.push(row);
+    if (rows.length > limit) break;
+  }
+  const holds = evidenceHolds(db, source), pieces = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
   const nodes = getCareerNodes(rows.slice(0, limit).map((row) => row.id), { db });
   const nodeOf = new Map(nodes.map((node) => [node.id, node]));
-  const standing = standings(db, nodes);
+  const standing = standings(db, nodes, source);
   const now = new Date();
-  const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states), states);
+  const shows = edgesShown(db, "owner", undefined, states), employers = employersOf(db, nodes.map((node) => node.id), shows, states);
   const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
@@ -192,6 +199,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     ];
     // Only the owner's yes or GigRadar's own record adds years (D25, D68); taken-in, waiting, held and denied edges are left out.
     for (const row of dated) {
+      if (!shows(row.edge)) continue;
       const { state } = states({ edgeId: row.edge });
       if (state === "yes" || state === "gigradar") pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
     }
@@ -572,7 +580,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     const from = after === undefined ? 0 : Number(after.slice(1));
     const where = waitingListWhere(db, holds);
     const rows = db.prepare(`SELECT * FROM suggestions WHERE ${where.sql} AND id > ? ORDER BY id LIMIT ?`).all(...where.args, from, limit + 1) as unknown as SuggestionRow[];
-    const facts = factIdentities(db), page = rows.map((row) => waitsAs(row, holds));
+    const states = statesFor(db, holds), facts = factIdentities(db, edgesShown(db, "owner", undefined, states)), page = rows.map((row) => waitsAs(row, holds));
     const waitingByName = new Map<string, Waits[]>();
     if (opts.against !== false) {
       for (const row of couldOppose(db, page)) {
@@ -583,11 +591,15 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     for (const [at, row] of rows.entries()) {
       const { held, change, from } = page[at]!;
       const key = changeKey(change, db, facts);
-      const known=change.kind==='certification'?matchingFact(change,facts):undefined;
-      const matches=factChoices(change,facts);
-      const existing = matches.length || key === null ? undefined : db.prepare("SELECT name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as WaitingRow['existing'];
-      if(existing && !known) existing.employer=employerOf(Number((db.prepare('SELECT id FROM career_nodes WHERE kind=? AND key=?').get(change.kind,key) as {id:number}).id),facts);
-      if(existing && known) { const dates=certificateIdentity(known);existing.from=dates.from??null;existing.to=dates.to??null; }
+      const knownRaw = change.kind === "certification" ? matchingFact(change, facts) : undefined;
+      const known = knownRaw && states({ nodeId: knownRaw.id }).state !== "held" ? knownRaw : undefined;
+      const matches = factChoices(change, facts).filter((n) => states({ nodeId: n.id }).state !== "held");
+      const existingRow = matches.length || key === null ? undefined : db.prepare("SELECT id, name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as ({ id: number } & NonNullable<WaitingRow["existing"]>) | undefined;
+      const existing: WaitingRow["existing"] = existingRow && states({ nodeId: Number(existingRow.id) }).state !== "held"
+        ? { name: existingRow.name, summary: existingRow.summary, confirmed: existingRow.confirmed, from: existingRow.from, to: existingRow.to }
+        : undefined;
+      if (existing && !known && existingRow) existing.employer = employerOf(Number(existingRow.id), facts);
+      if (existing && known) { const dates = certificateIdentity(known); existing.from = dates.from ?? null; existing.to = dates.to ?? null; }
       items.push({
         ...(!held && matches.length ? {matches:matches.map(n=>({link:`sosia:fact/${n.id}`,name:n.name,employer:employerOf(n.id,facts),from:n.valid_from,to:n.valid_to,summary:n.summary,confirmed:n.confirmation_state==='owner_confirmed'}))} : {}),
         ...(held || !existing ? {} : { existing: {...existing,confirmed:!!existing.confirmed} }),

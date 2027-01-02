@@ -33,7 +33,7 @@ export const fromGigradar = (db: DatabaseSync): boolean =>
   (db.prepare("SELECT value FROM twin_meta WHERE key = 'mode'").get() as { value: string } | undefined)?.value === "mirror";
 
 interface NodeRow { id: number; node: number; confirmation: string; gone: string | null }
-interface EdgeRow { id: number; a: number; b: number; confirmation: string; gone: string | null; live: number }
+interface EdgeRow { id: number; a: number; b: number; confirmation: string; gone: string | null; has_a: number; has_b: number; live: number }
 interface Rest { id: number; source: string; stance: CareerEvidenceStance | null }
 interface EdgeRest extends Rest { kind: string }
 interface Yes { auto: boolean; nodeId: number; sources: string[] }
@@ -61,6 +61,7 @@ const oneOrAll = <K, V>(one: (key: K) => V | undefined, all: () => Map<K, V>): (
 
 const EDGE_SQL =
   "SELECT e.id, e.from_id AS a, e.to_id AS b, e.confirmation_state AS confirmation, e.invalidated_at AS gone, " +
+  "f.id IS NOT NULL AS has_a, t.id IS NOT NULL AS has_b, " +
   "f.id IS NOT NULL AND t.id IS NOT NULL AND f.invalidated_at IS NULL AND t.invalidated_at IS NULL AS live " +
   "FROM career_edges e LEFT JOIN career_nodes f ON f.id = e.from_id LEFT JOIN career_nodes t ON t.id = e.to_id";
 
@@ -268,23 +269,37 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     () => new Map((edgeAll.all() as unknown as EdgeRow[]).map((row) => [Number(row.id), row])),
   );
   const factOne = db.prepare("SELECT id, id AS node, confirmation_state AS confirmation, invalidated_at AS gone FROM career_nodes WHERE id = ?");
-  const factAll = db.prepare("SELECT id, id AS node, confirmation_state AS confirmation, invalidated_at AS gone FROM career_nodes");
+  const factAll = db.prepare("SELECT id, confirmation_state, invalidated_at FROM career_nodes");
+  factAll.setReturnArrays(true);
   const factRow = oneOrAll(
     (id: number) => factOne.get(id) as unknown as NodeRow | undefined,
-    () => new Map((factAll.all() as unknown as NodeRow[]).map((row) => [Number(row.id), row])),
+    () => {
+      const map = new Map<number, NodeRow>();
+      const rows = factAll.all() as unknown as Array<[number, string, string | null]>;
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i]!;
+        const id = Number(r[0]);
+        map.set(id, { id, node: id, confirmation: r[1], gone: r[2] });
+      }
+      return map;
+    },
   );
 
   const evidenceOne = db.prepare("SELECT id, source, stance FROM career_evidence WHERE target = ?");
   const evidenceRange = (low: string, high: string) => {
     const all = db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target >= ? AND target < ?");
+    all.setReturnArrays(true);
     return oneOrAll(
       (target: string) => evidenceOne.all(target) as unknown as Rest[],
       () => {
         const grouped = new Map<string, Rest[]>();
-        for (const row of all.iterate(low, high) as Iterable<Rest & { target: string }>) {
-          const list = grouped.get(row.target);
-          if (list) list.push(row);
-          else grouped.set(row.target, [row]);
+        const rows = all.all(low, high) as unknown as Array<[number, string, string, CareerEvidenceStance | null]>;
+        for (let i = 0; i < rows.length; i += 1) {
+          const r = rows[i]!;
+          const item: Rest = { id: Number(r[0]), source: r[2], stance: r[3] };
+          const list = grouped.get(r[1]);
+          if (list) list.push(item);
+          else grouped.set(r[1], [item]);
         }
         return grouped;
       },
@@ -310,18 +325,22 @@ function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Pie
     },
   );
 
+  const emptyRests: readonly Rest[] = [];
   const known = new Map<string, Stated>();
   const read = (kind: "edge" | "fact", id: number): Stated => {
     if (kind === "edge") {
       const row = edgeRow(id);
       if (!row) throw new Error(`No career edge with id ${id}`);
-      const rests = edgeEvidence(`edge:${id}`) ?? [];
+      const rests = edgeEvidence(`edge:${id}`) ?? emptyRests;
       return computeState(ctx, "edge", id, Number(row.a), row.confirmation, row.gone, rests, !ctx.mirror && broughtEdge(`sosia:edge/${id}`));
     }
     const row = factRow(id);
     if (!row) throw new Error(`No career fact with id ${id}`);
-    const versions = versionsOf(id) ?? [];
-    const rests = [...(nodeEvidence(`node:${id}`) ?? []), ...versions.flatMap((v) => versionEvidence(`version:${v}`) ?? [])];
+    const versions = versionsOf(id);
+    const own = nodeEvidence(`node:${id}`);
+    const rests = !versions || versions.length === 0
+      ? (own ?? emptyRests)
+      : [...(own ?? emptyRests), ...versions.flatMap((v) => versionEvidence(`version:${v}`) ?? emptyRests)];
     return computeState(ctx, "fact", id, Number(row.node), row.confirmation, row.gone, rests, !ctx.mirror && broughtFact(`sosia:fact/${id}`));
   };
   const states = (piece: Piece): Stated => {
@@ -490,6 +509,7 @@ export function edgesShown(db: DatabaseSync, reader: Reader, sees?: Sees, states
     const row = closed ? undefined : ends(edgeId);
     if (!row || (reader !== "owner" && !row.live)) return false;
     if (sees && !(sees(`sosia:fact/${row.a}`) && sees(`sosia:fact/${row.b}`))) return false;
+    if ((row.has_a && states({ nodeId: Number(row.a) }).state === "held") || (row.has_b && states({ nodeId: Number(row.b) }).state === "held")) return false;
     const stated = states({ edgeId });
     return counted(stated) || (reader === "owner" && stated.state === "waits");
   };

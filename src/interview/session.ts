@@ -19,7 +19,7 @@ import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts"
 import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, suggestionBatch, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
-import { edgesShown } from "../state.ts";
+import { edgesShown, statesFor } from "../state.ts";
 import { followHolds } from "../writing-holds.ts";
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
 import { chooseFollowUp, probesAsked } from "./follow-up.ts";
@@ -43,14 +43,14 @@ const isProposalSource = (source: string): boolean => /^interview:\d+:turn:\d+:p
  * still counts as answered.
  */
 export function snapshotOf(db: DatabaseSync): GraphSnapshot {
-  const nodes = listCareerNodes({ current: true }, { db });
+  const holds = sourceHolds(db), states = statesFor(db, holds), shows = edgesShown(db, "owner", undefined, states);
+  const nodes = listCareerNodes({ current: true }, { db }).filter((node) => states({ nodeId: node.id }).state !== "held");
   const ids = new Set(nodes.map((node) => node.id));
   const confirmed = new Set(nodes.filter((node) => node.confirmationState === "owner_confirmed").map((node) => `node:${node.id}`));
   const interviews = new Set(keptInterviews(db).map((kept) => kept.recording));
   // A yes to words about one side of a thing does not say the whole of it is right (record.ts), so it may still be asked.
   const oneSide = (target: string, source: string): boolean => !confirmed.has(target) && interviews.has(Number(TURN.exec(source)?.[1]));
   const aside = evidenceSetAside(db);
-  const holds = sourceHolds(db), shows = edgesShown(db, "owner");
   return {
     nodes: nodes.map((node) => ({ id: node.id, kind: node.kind, name: node.name, summary: node.summary, attributes: node.attributes as Record<string, unknown>, validFrom: node.validFrom, validTo: node.validTo, lengthUnknown: node.datesRead && node.end === "unknown", confirmationState: node.confirmationState, fluencyTier: node.fluencyTier, lastPracticedAt: node.lastPracticedAt })),
     edges: listCareerEdges({ current: true }, { db })

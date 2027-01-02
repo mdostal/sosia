@@ -273,8 +273,9 @@ export function canonicalEmployerScopeKey(empName: string | null | undefined, ct
   if (!raw) return "";
   const resolved = ctx.facts.employerKeys.get(raw);
   if (resolved?.startsWith("node:")) {
-    const node = ctx.facts.byId.get(Number(resolved.slice(5)))?.[0]?.row;
-    if (node && !node.invalidated_at) return careerNodeKey("employer", node.name);
+    const nodeId = Number(resolved.slice(5));
+    const node = ctx.facts.byId.get(nodeId)?.[0]?.row;
+    if (node && !node.invalidated_at && ctx.states({ nodeId }).state !== "held") return careerNodeKey("employer", node.name);
   }
   for (const cluster of ctx.spellingClusters) {
     const primary = answeredClusterPrimary(cluster);
@@ -282,7 +283,7 @@ export function canonicalEmployerScopeKey(empName: string | null | undefined, ct
     if (cluster.options.some((o) => o.key === raw)) {
       if (primary.nodeId !== null) {
         const node = ctx.facts.byId.get(primary.nodeId)?.[0]?.row;
-        if (node && !node.invalidated_at) return careerNodeKey("employer", node.name);
+        if (node && !node.invalidated_at && ctx.states({ nodeId: primary.nodeId }).state !== "held") return careerNodeKey("employer", node.name);
       }
       return primary.key;
     }
@@ -409,7 +410,9 @@ export function findEmployerSpellingClusters(
   answers: ReadonlyMap<string, QuestionAnswerRow>,
   preloadedLive?: ReadonlyMap<number, PreloadedLiveRow>,
   evidenceStmt?: ReturnType<DatabaseSync["prepare"]>,
+  states?: (piece: Piece) => Stated,
 ): EmployerSpellingCluster[] {
+  const stateOf = states ?? statesFor(db, holds);
   // Map each resolved employer group (node:<id> if on file, else careerNodeKey("employer", name)) to its live spellings & sources.
   interface EmpEntry {
     groupKey: string;
@@ -448,7 +451,7 @@ export function findEmployerSpellingClusters(
   const evStmt = evidenceStmt ?? db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
   for (const [first] of facts.byId.values()) {
     const { row } = first!;
-    if (row.invalidated_at || row.kind !== "employer") continue;
+    if (row.invalidated_at || row.kind !== "employer" || stateOf({ nodeId: row.id }).state === "held") continue;
     const pieces = evStmt.all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>;
     const freePlaces: Place[] = [];
     for (const piece of pieces) {
@@ -476,9 +479,10 @@ export function findEmployerSpellingClusters(
     if (!empName) return;
     const empKey = careerNodeKey("employer", empName);
     const resolved = facts.employerKeys.get(empKey) ?? empKey;
-    const nodeId = resolved.startsWith("node:") ? Number(resolved.slice(5)) : null;
+    const rawNodeId = resolved.startsWith("node:") ? Number(resolved.slice(5)) : null;
+    const nodeId = rawNodeId !== null && stateOf({ nodeId: rawNodeId }).state !== "held" ? rawNodeId : null;
     const nodeRow = nodeId !== null ? facts.byId.get(nodeId)?.[0]?.row : undefined;
-    const entry = ensure(resolved, nodeRow?.name ?? empName, nodeId);
+    const entry = ensure(nodeId !== null ? `node:${nodeId}` : empKey, nodeRow?.name ?? empName, nodeId);
     entry.suggestionIds.add(row.id);
     for (const s of sources) {
       entry.places.push({
@@ -620,7 +624,7 @@ export function buildQuestionContext(db: DatabaseSync, preloaded?: PreloadedQues
     }
   }
 
-  const spellingClusters = findEmployerSpellingClusters(db, holds, evHolds, aside, nameOf, facts, answers, liveById, evidenceStmt);
+  const spellingClusters = findEmployerSpellingClusters(db, holds, evHolds, aside, nameOf, facts, answers, liveById, evidenceStmt, states);
   const waitingDenials = readWaitingDenials(nameOf, facts, liveById);
   return {
     holds,
