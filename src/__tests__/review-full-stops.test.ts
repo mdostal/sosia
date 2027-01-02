@@ -147,6 +147,116 @@ describe("a name takes the next value only when nothing but joining words stand 
   });
 });
 
+const LIST = ["Rust", "React", "Docker", "Kafka"];
+const DOORS = ["Blue Lamp", "Green Door", "Red Barn", "Shop lead"];
+
+describe("a value before a list", () => {
+  it("goes to every name in the list", () => {
+    const all = (value: string, ...names: string[]) => Object.fromEntries(names.map((name) => [name, value]));
+    const three = { ...all("expert", "Rust", "React", "Docker"), Kafka: "entry" };
+    check(talk("level", LIST), [
+      ["Expert in Rust, React and Docker. Basic in Kafka.", three],
+      ["Expert in Rust, React and Docker. Kafka is basic.", three],
+      ["I'm an expert in Rust, React and Docker, and a beginner in Kafka.", three],
+      ["Expert: Rust, React, Docker", all("expert", "Rust", "React", "Docker")],
+      ["Definitely expert in Rust, React. The rest basic", { ...all("expert", "Rust", "React"), ...all("entry", "Docker", "Kafka") }],
+      // A name with a value of its own after it: that wins, and the names between wait.
+      ["Expert in Rust, React basic", { Rust: "expert", React: "entry" }],
+      ["Expert in Rust, React, Docker basic", { Rust: "expert", Docker: "entry" }],
+      ["Expert in Rust, React, basic", { Rust: "expert" }],
+      // A value before a name is not the value of a name said before it.
+      ["React. Expert in Rust.", { Rust: "expert" }],
+      // Words that were not understood: the list is not taken, and takes nothing later.
+      ["I have been an expert in Rust, React, Docker. Basic in Kafka", { Rust: "expert", Kafka: "entry" }],
+    ]);
+    check(talk("yes", DOORS), [
+      ["Yes to Blue Lamp, Green Door and Red Barn. No to Shop lead.", { ...all("yes", "Blue Lamp", "Green Door", "Red Barn"), "Shop lead": "no" }],
+      ["No to Blue Lamp, Green Door. Yes to Red Barn.", { ...all("no", "Blue Lamp", "Green Door"), "Red Barn": "yes" }],
+      ["Yes, Blue Lamp and Green Door. No to Red Barn.", { ...all("yes", "Blue Lamp", "Green Door"), "Red Barn": "no" }],
+      ["Yes, Blue Lamp. No, Green Door.", { "Blue Lamp": "yes", "Green Door": "no" }],
+    ]);
+    check(talk("yes", ["Alder Inc.", "Shop lead"]), [["Yes, Alder Inc. didn't happen. The rest no", { "Shop lead": "no" }]]);
+    // A name's own dot does not end the list, and a name that cannot be placed does not either.
+    check(talk("level", ["NET", ".NET", "Alder Inc.", "SOLID", "Rust"]), [
+      ["advanced: .NET, Rust", { Rust: "advanced" }],
+      ["expert, NET, Alder Inc., Rust", { "Alder Inc.": "expert", Rust: "expert" }],
+      ["expert, Alder Inc. advanced", {}],
+    ]);
+    check(talk("yes", ["St. Alder", "Blue Lamp", "Green Door"]), [["Pass on St. Alder. Yes, Blue Lamp, Green Door.", { "Blue Lamp": "yes", "Green Door": "yes" }]]);
+    check(talk("level", ["Rust", "Zig", "Go"]), [["Rust never used. Expert, Zig. Go basic", { Go: "entry" }]]);
+    check(talk("level", [".NET", "Alder Inc.", "Zig", "Rust"]), [
+      ["Zig. Expert in .NET.", {}],
+      ["Zig. Expert: .NET.", {}],
+      ["Expert in Alder Inc. and Rust. Zig basic", { "Alder Inc.": "expert", Rust: "expert", Zig: "entry" }],
+      ["Expert, Alder Inc. I have only read about. Rust basic", { Rust: "entry" }],
+    ]);
+    check(talk("yes", ["NET", ".NET", "Shop lead"]), [["yes: NET, Shop lead. (no.)", { "Shop lead": "yes" }]]);
+    check(talk("level", [".NET", "Rust", "Zig"]), [["expert: NET, Rust. Zig basic", { Rust: "expert", Zig: "entry" }]]);
+    check(talk("level", ["BASIC", "Rust", "Zig"]), [["Basic in Rust, expert in Zig", { Rust: "entry", Zig: "expert" }]]);
+    check(talk("yes", ["Red Barn", "Mr. Fox", "Atlas v2.0"]), [["yes to Red Barn, Mr. Fox. Atlas v2.0 no.", { "Red Barn": "yes", "Mr. Fox": "yes", "Atlas v2.0": "no" }]]);
+  });
+});
+
+describe("words after \"all\" or \"the rest\"", () => {
+  it("do not cancel it, unless they take something out", () => {
+    const every = (value: string) => ({ Rust: value, Zig: value, Go: value });
+    check(talk("level", ["Rust", "Zig", "Go"]), [
+      ["All basic, I just started.", every("entry")],
+      ["All expert, I have done this for twenty years.", every("expert")],
+      ["Rust expert, the rest basic. Good work.", { Rust: "expert", Zig: "entry", Go: "entry" }],
+      ["All basic. Skip Quill.", {}],
+      ["All basic except Quill", {}],
+      ["All basic. I have not used them much.", {}],
+      ["Good work. All basic.", {}],
+    ]);
+    check(talk("yes", ["Bridge survey", "Shop lead"]), [
+      ["Yes to all, I did those.", { "Bridge survey": "yes", "Shop lead": "yes" }],
+      ["Yes to all. Good work.", { "Bridge survey": "yes", "Shop lead": "yes" }],
+      ["Yes to all, please.", { "Bridge survey": "yes", "Shop lead": "yes" }],
+    ]);
+  });
+});
+
+describe("a correction", () => {
+  it("replaces the value just given, or leaves the item waiting", () => {
+    check(talk("level", ["Rust", "Zig", "Go"]), [
+      ...["no wait, advanced", "actually advanced", "no, sorry, advanced", "I mean advanced", "or rather advanced", "scratch that, advanced"].map((a) => [`Rust expert, ${a}`, { Rust: "advanced" }] as const),
+      ["Rust and Zig expert, no wait, basic", { Rust: "entry", Zig: "entry" }],
+      ["All basic, no wait, expert", { Rust: "expert", Zig: "expert", Go: "expert" }],
+      ["Rust expert, no wait.", {}],
+      ["Rust expert, actually I am not sure", {}],
+      ["Rust expert, scratch that. Zig basic", { Zig: "entry" }],
+      // No word of correction, and another value: which is meant cannot be told.
+      ["Rust expert. Sorry, advanced.", {}],
+      ["Actually, Rust is advanced", { Rust: "advanced" }],
+      ["Rust, actually expert", { Rust: "expert" }],
+    ]);
+    check(talk("yes", ["Blue Lamp", "Green Door"]), [
+      ["Blue Lamp yes, no wait, no.", { "Blue Lamp": "no" }],
+      ["Blue Lamp? No, sorry.", { "Blue Lamp": "no" }],
+    ]);
+  });
+});
+
+describe("the read-back", () => {
+  it("names every piece that was not understood or not placed, as the owner wrote it", () => {
+    const home = path.join(root, "twin-said");
+    makeDemo({ home, mode: "own" });
+    for (const name of ["Rust", "Zig", "Go"]) suggest(home, { source: `https://notes.example/${name}`, change: { do: "level", kind: "skill", name, level: "intermediate" }, passage: `${name} came up.` });
+    const db = openTwin(home);
+    open.push(db);
+    const said = (answer: string) => readBack(db, answer).said;
+    for (const [answer, piece] of [["Quill expert, the rest basic", "Quill expert"], ["Mostly intermediate, the rest basic", "Mostly intermediate"], ["the fifth expert, the rest basic", "the fifth expert"]] as const) {
+      expect.soft(said(answer), answer).toContain(`"The rest" was not taken, as this was not understood: "${piece}".`);
+    }
+    for (const [answer, piece] of [["Rust expert, skip Quill", "skip Quill"], ["Skip Quill. Expert.", "Skip Quill"], ["Rust I have only read about", "Rust I have only read about"], ["Zig expert. Splendid", "Splendid"]] as const) {
+      expect.soft(said(answer), answer).toContain(`"${piece}"`);
+      expect.soft(said(answer), answer).toContain("Not understood:");
+    }
+    for (const answer of ["Rust expert, the rest basic", "Zig I use daily, expert", "skip Rust, Zig expert"]) expect.soft(said(answer), answer).not.toMatch(/not understood/i);
+  });
+});
+
 describe("a piece that is only a value", () => {
   it("belongs to the one name of the piece directly before it", () => {
     check(talk("level", ["Rust", "Zig", "Go"]), [
@@ -223,7 +333,7 @@ describe("the rest, when something was not understood", () => {
     open.push(db);
     const shown = readBack(db, "Skip Kiln rebuild, the rest yes");
     expect(shown.store).toEqual([]);
-    expect(shown.said).toContain('"The rest" was not taken, as this was not understood: "skip kiln rebuild".');
+    expect(shown.said).toContain('"The rest" was not taken, as this was not understood: "Skip Kiln rebuild".');
   });
 });
 
@@ -284,6 +394,54 @@ const ORDINARY: Record<"level" | "yes", ReadonlyArray<readonly [string, Record<s
   ["Rust, expert. Zig, basic. Go, no idea.", {"Rust": "expert", "Zig": "entry"}],
   ["Rust expert, skip Zig, Go basic", {"Rust": "expert", "Go": "entry"}, {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
   ["Rust is my main language. Expert.", {"Rust": "expert"}],
+    ["Rust? Pretty advanced.", {"Rust": "advanced"}],
+    ["Rust? Very strong.", {"Rust": "advanced"}],
+    ["Rust? Just the basics.", {"Rust": "entry"}],
+    ["Rust, only basic.", {"Rust": "entry"}],
+    ["Rust? Still a beginner.", {"Rust": "entry"}],
+    ["Rust? I think I'm advanced.", {"Rust": "advanced"}],
+    ["Rust, I think expert.", {"Rust": "expert"}],
+    ["Rust, hmm, basic.", {"Rust": "entry"}],
+    ["Rust, let me think, basic.", {"Rust": "entry"}],
+    ["Rust? Oh, expert.", {"Rust": "expert"}],
+    ["Rust? Yes, expert.", {"Rust": "expert"}],
+    ["Rust, of course, expert.", {"Rust": "expert"}],
+    ["Rust? More like intermediate.", {"Rust": "intermediate"}],
+    ["Rust, I'd call myself an expert.", {"Rust": "expert"}],
+    ["Rust, now advanced.", {"Rust": "advanced"}],
+    ["Rust? I know the basics.", {"Rust": "entry"}],
+    ["All basic, I just started.", {"Rust": "entry", "Zig": "entry", "Go": "entry"}],
+    ["All expert, I have done this for twenty years.", {"Rust": "expert", "Zig": "expert", "Go": "expert"}],
+    ["Rust expert, the rest basic. I have not used them much.", {"Rust": "expert"}, {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
+    ["Rust expert, no wait, advanced.", {"Rust": "advanced"}, {"Rust": "expert"}],
+    ["Rust expert, actually advanced.", {"Rust": "advanced"}, {"Rust": "expert"}],
+    ["Rust expert. Sorry, advanced.", {}, {"Rust": "expert"}],
+    ["Rust, really expert", {"Rust": "expert"}],
+    ["Rust? Quite good, I'd say intermediate", {}, {"Rust": "intermediate"}],
+    ["Rust, fairly advanced", {"Rust": "advanced"}],
+    ["Rust? Absolutely expert.", {"Rust": "expert"}],
+    ["Rust, for sure expert", {"Rust": "expert"}],
+    ["Rust, I believe advanced", {"Rust": "advanced"}],
+    ["Rust expert, Zig basic, Go too", {"Rust": "expert", "Zig": "entry"}],
+    ["Rust? Beginner. Zig? Expert. Go? Solid.", {"Rust": "entry", "Zig": "expert", "Go": "intermediate"}],
+    ["Rust: expert. Zig: basic. Go: intermediate.", {"Rust": "expert", "Zig": "entry", "Go": "intermediate"}],
+    ["Expert in Rust and Zig. Basic in Go.", {"Rust": "expert", "Zig": "expert", "Go": "entry"}],
+    ["I'm strong in Rust, Zig and Go.", {"Rust": "advanced", "Zig": "advanced", "Go": "advanced"}, {"Rust": "advanced"}],
+    ["Basic: Go. Expert: Rust, Zig.", {"Rust": "expert", "Zig": "expert", "Go": "entry"}, {"Rust": "expert", "Go": "entry"}],
+    ["Rust expert. Zig? Around intermediate.", {"Rust": "expert", "Zig": "intermediate"}],
+    ["Rust is probably advanced", {}],
+    ["Rust, I guess basic", {}],
+    ["Rust maybe expert, Zig basic", {"Zig": "entry"}],
+    ["Rust, no idea. Zig, expert.", {"Zig": "expert"}],
+    ["I would call Rust expert", {"Rust": "expert"}],
+    ["Rust at expert level", {"Rust": "expert"}],
+    ["Zig, basic level, that's it", {"Zig": "entry"}],
+    ["All expert, no wait, all basic", {"Rust": "entry", "Zig": "entry", "Go": "entry"}, {}],
+    ["Rust basic, I mean expert", {"Rust": "expert"}, {"Rust": "entry"}],
+    ["Rust, not expert", {}],
+    ["Rust, never used it. Zig expert.", {"Zig": "expert"}, {"Rust": "expert", "Zig": "expert"}],
+    ["Rust expert, thanks!", {"Rust": "expert"}],
+    ["Rust expert. Please skip Zig. Go basic.", {"Rust": "expert", "Go": "entry"}, {"Rust": "expert", "Zig": "entry", "Go": "entry"}],
   ],
   yes: [
   ["yes to all", {"Bridge survey": "yes", "Shop lead": "yes"}],
@@ -296,6 +454,28 @@ const ORDINARY: Record<"level" | "yes", ReadonlyArray<readonly [string, Record<s
   ["Bridge survey is mine, Shop lead is not mine", {"Bridge survey": "yes", "Shop lead": "no"}],
   ["Both are mine", {"Bridge survey": "yes", "Shop lead": "yes"}],
   ["Bridge survey, yes. Shop lead, no.", {"Bridge survey": "yes", "Shop lead": "no"}],
+    ["Bridge survey? Yes I did that.", {"Bridge survey": "yes"}],
+    ["Bridge survey? That was me, yes.", {"Bridge survey": "yes"}],
+    ["Bridge survey, that was mine.", {"Bridge survey": "yes"}],
+    ["Bridge survey, this one is mine.", {"Bridge survey": "yes"}],
+    ["Bridge survey? Oh yes.", {"Bridge survey": "yes"}],
+    ["Bridge survey, sure, yes.", {"Bridge survey": "yes"}],
+    ["Bridge survey? Of course, yes.", {"Bridge survey": "yes"}],
+    ["Shop lead, that was someone else.", {"Shop lead": "no"}],
+    ["Shop lead? That was never me.", {"Shop lead": "no"}],
+    ["Yes to all, I did those.", {"Bridge survey": "yes", "Shop lead": "yes"}],
+    ["Yes to all. Good work.", {"Bridge survey": "yes", "Shop lead": "yes"}],
+    ["Yes to all, please.", {"Bridge survey": "yes", "Shop lead": "yes"}],
+    ["Bridge survey yes, no wait, no.", {"Bridge survey": "no"}, {"Bridge survey": "yes"}],
+    ["Yes to Bridge survey and Shop lead.", {"Bridge survey": "yes", "Shop lead": "yes"}],
+    ["No to Bridge survey, yes to Shop lead.", {"Bridge survey": "no", "Shop lead": "yes"}],
+    ["Bridge survey: yes. Shop lead: no.", {"Bridge survey": "yes", "Shop lead": "no"}],
+    ["Yes, Bridge survey. No, Shop lead.", {"Bridge survey": "yes", "Shop lead": "no"}, {"Bridge survey": "no"}],
+    ["Bridge survey, yeah. Shop lead, nope.", {"Bridge survey": "yes", "Shop lead": "no"}],
+    ["Absolutely, yes to all", {"Bridge survey": "yes", "Shop lead": "yes"}],
+    ["Yeah, all of those are mine", {}],
+    ["Bridge survey, that is right. Shop lead, that is wrong.", {"Bridge survey": "yes", "Shop lead": "no"}],
+    ["Bridge survey, definitely mine", {"Bridge survey": "yes"}],
   ],
 };
 
@@ -307,17 +487,21 @@ describe("ordinary answers", () => {
 
 // Generated answers, each built from clauses, against a plain rule of what may be stored. The rule
 // reads the clauses, not the text, and uses nothing from review.ts.
-type Clause = { name?: string; value?: string; closes?: boolean; rest?: boolean; odd?: boolean; unmatched?: boolean; daily?: boolean; bare?: boolean; word?: string; text: string };
+type Clause = { name?: string; value?: string; closes?: boolean; rest?: boolean; odd?: boolean; unmatched?: boolean; daily?: boolean; list?: string[]; bare?: boolean; soft?: boolean; word?: string; text: string };
 
 function mayStore(clauses: readonly Clause[], names: readonly string[]): (name: string) => Set<string> {
   const own = new Map<string, Set<string>>(), written = new Set<string>(), closed = new Set<string>(), rest = new Set<string>();
   let pending: string[] = [];
-  let restLost = false;
+  let restLost = false, restSaid = false;
+  // A value said alone, which names listed after it with a comma may take.
+  let lead: string | undefined;
   // A name said with words that were not understood: only a bare value directly after is still its own.
   let held: string | undefined;
-  for (const { name, value, closes, rest: theRest, odd, unmatched, daily, bare, word } of clauses) {
-    // "the rest" is lost to a name nobody has, and to unknown words that no waiting name precedes.
-    if (unmatched || (odd && !pending.length)) restLost = true;
+  for (const { name, value, closes, rest: theRest, odd, unmatched, daily, bare, word, list, text, soft } of clauses) {
+    // "the rest" is lost to a name nobody has, and to unknown words that no waiting name precedes;
+    // after it was said, only to words that take something out.
+    if (((unmatched && (!pending.length || /skip|later/.test(text))) || (odd && !pending.length)) && (!restSaid || /\b(?:no|not|skip|later)\b/.test(text))) restLost = true;
+    restSaid ||= !!theRest;
     // A level word that is also a name: the name where nothing waits for a level, else either.
     const also = !name && !theRest && value ? names.find((one) => one === word?.toUpperCase()) : undefined;
     const owner = held;
@@ -328,6 +512,46 @@ function mayStore(clauses: readonly Clause[], names: readonly string[]): (name: 
         continue;
       }
       closed.add(owner);
+    }
+    const listed = lead && soft && name && !value && !closes && !daily ? lead : undefined;
+    lead = listed ?? (bare && value && !pending.length ? value : undefined);
+    if (listed) {
+      written.add(name!);
+      own.set(name!, (own.get(name!) ?? new Set<string>()).add(listed));
+      continue;
+    }
+    // A value before a list is for each name in it, and for no name said before it. A level word
+    // that is a waiting name makes it a list of names.
+    if (list && names.includes(word!.toUpperCase()) && !text.startsWith(`${word} in `)) {
+      pending = [...pending, word!.toUpperCase(), ...list];
+      for (const one of pending) written.add(one);
+      // "basic: BASIC" still says its level.
+      const level = word!.toUpperCase();
+      if (list.includes(level)) own.set(level, (own.get(level) ?? new Set<string>()).add(value!));
+      // "solid: BASIC" may as well say that SOLID is basic.
+      for (const one of list) {
+        const said = VALUES.level.find(([written]) => written === one.toLowerCase());
+        if (said) own.set(level, (own.get(level) ?? new Set<string>()).add(said[1]));
+      }
+      pending = pending.filter((one) => !own.has(one));
+      continue;
+    }
+    // "advanced, Rust, Zig": said alone, it may finish the names before it instead.
+    if (list && pending.length && (text.startsWith(`${word}, `) || text.startsWith(`${word}: .`))) {
+      // Or it is for the list, where one of those names cannot be placed.
+      for (const one of [...pending, ...list]) own.set(one, (own.get(one) ?? new Set<string>()).add(value!));
+      pending = [];
+      for (const one of list) written.add(one);
+      continue;
+    }
+    if (list) {
+      for (const one of pending) closed.add(one);
+      pending = [];
+      for (const one of list) {
+        written.add(one);
+        own.set(one, (own.get(one) ?? new Set<string>()).add(value!));
+      }
+      continue;
     }
     if (daily) {
       written.add(name!);
@@ -363,7 +587,7 @@ function mayStore(clauses: readonly Clause[], names: readonly string[]): (name: 
 const VALUES = { level: [["solid", "intermediate"], ["expert", "expert"], ["advanced", "advanced"], ["intermediate", "intermediate"], ["basic", "entry"]], yes: [["yes", "yes"], ["no", "no"]] } as const;
 const NEGATIONS = { level: ["no", "never used", "wasn't me", "I hardly know it"], yes: ["wasn't me", "didn't happen", "is not my company"] } as const;
 const LATER = ["later", "skip", "not now"] as const;
-const SAID = ["", "I would say ", "I'd say ", "at ", "which is ", "that's ", "it is ", "so ", "definitely "] as const;
+const SAID = ["", "I would say ", "I'd say ", "at ", "which is ", "that's ", "it is ", "so ", "definitely ", "pretty ", "really ", "I think ", "oh ", "just "] as const;
 const ODD = ["I have only read about", "can wait", "pass on", "I used once", "ask me another time"] as const;
 const UNMATCHED = ["skip Quill", "Quill later", "Rsut can wait", "no Quill"] as const;
 const JOINS = [", ", ". ", "; ", ".", "? ", "... ", "\n"];
@@ -380,21 +604,25 @@ describe("generated answers", () => {
     const clause = (): Clause => {
       const name = pick(names), [word, value] = pick<readonly [string, string]>(VALUES[mode]), negation = pick(NEGATIONS[mode]);
       const later = pick(LATER), odd = pick(ODD), said = pick(SAID);
+      const second = pick(names.filter((one) => one !== name));
+      // A level word that is a name is a name where it stands first, so it is written first.
+      const either = (first: string, after: string) => (name === "BASIC" || name === "SOLID" ? first : pick([first, after]));
       // Often written without the first or last full stop.
       const as = pick([name, name.replace(/^\.|\.$/g, "")]);
       const made = pick<Clause>([
         { name, value, text: `${name} ${word}` },
         { name, value, text: `${name} ${word}` },
         { name, text: name },
-        { name, closes: true, text: pick([`${name} ${later}`, `${later} ${name}`]) },
+        { name, closes: true, text: either(`${name} ${later}`, `${later} ${name}`) },
         { name, closes: true, text: `${name} ${negation}` },
         { name, closes: true, text: `${name} ${word} ${later}` },
         { value, bare: true, text: word },
         { closes: true, text: negation },
         { closes: true, text: later },
         { value, rest: true, text: `the rest ${word}` },
+        { value, list: [name, second], text: pick([`${word} in ${name} and ${second}`, `${word}: ${name}, ${second}`, `${word}, ${name}, ${second}`]) },
         { closes: true, text: `the rest ${later}` },
-        { name, daily: true, text: pick([`${name} ${odd}`, `${odd} ${name}`]) },
+        { name, daily: true, text: either(`${name} ${odd}`, `${odd} ${name}`) },
         { value, bare: true, text: `${said}${word}` },
         { value, bare: true, text: `${said}${word}` },
         { closes: true, text: `${pick(["probably", "I guess"])} ${word}` },
@@ -409,9 +637,12 @@ describe("generated answers", () => {
     const seen = new Set<string>();
     for (let n = 0; n < 600; n++) {
       const clauses = Array.from({ length: pick([1, 2, 3, 4]) }, clause);
-      const answer = clauses.map(({ text }, i) => {
+      const answer = clauses.map(({ text, list }, i) => {
         const [before, after] = pick(WRAPS);
-        return `${before}${text}${after}${i < clauses.length - 1 ? pick(JOINS) : pick(["", "."])}`;
+        // A list stands between full stops: what follows a comma would belong to it.
+        const join = i === clauses.length - 1 ? pick(["", "."]) : list || clauses[i + 1]!.list ? ". " : pick(JOINS);
+        if (i + 1 < clauses.length) clauses[i + 1]!.soft = join === ", " || join === "; ";
+        return `${before}${text}${after}${join}`;
       }).join("");
       const allowed = mayStore(clauses, names);
       for (const [name, value] of Object.entries(stored(answer))) {

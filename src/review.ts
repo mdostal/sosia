@@ -189,8 +189,15 @@ const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
 const LATER = /\b(?:skip(?:s|ped|ping)?|later|not now)\b/;
 /** The only words that may stand between a name and a value said after it; commas, colons and dashes may too. */
 const JOINING = /\b(?:and|or|both|also|too|as well|i'm|i|am|is|are|at|in|with|to|of|a|an|the|my|it|that's|it's|them|these|those|all|each|every|everything|level|thanks|thank you|honestly|well|um)\b|'m\b/g;
-/** What may stand with a value that says nothing else ("I would say expert"), besides the joining words. */
-const SAYING = /\b(?:i would say|i'd say|i guess|probably|which is|so|definitely)\b/g;
+/**
+ * What else may stand in a piece that names nothing ("Pretty advanced.", "That was me, yes."),
+ * besides the joining words. Between a name and its value these are still words not understood.
+ */
+const SAYING = /\b(?:i would say|i'd say|i'd call myself|i guess|that's|it's|i think|i believe|i know|i did|let me think|let's see|for sure|of course|more like|which is|that was|that is|this one|probably|definitely|absolutely|sure|pretty|very|quite|fairly|really|just|only|still|now|so|oh|hmm|yes|yeah|right|around|this|that|me|please|sorry|wait)\b/g;
+/** Words that take back what was just said; a value after them replaces it. */
+const CORRECTION = /(\b(?:no\b[\s,.;!?-]*(?:wait|sorry)|scratch that|i mean|actually|rather)\b)/;
+/** Words after "all" or "the rest" that take something out of it. */
+const OUT = /\b(?:except|apart from)\b/;
 const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
 // A contrast word stays in the piece it starts: it is a word between what came before and what follows.
 const PIECES = /[.;,!?\n]+|(?=\b(?:but|while|whereas|except|apart from)\b)/;
@@ -249,14 +256,18 @@ function valueOf(piece: string, asks: Asks): Value | "unsure" | null {
 
 const levelsOut = (text: string): string => LEVEL_WORDS.reduce((rest, [, words]) => rest.replace(words, " "), text);
 
-/** Whether a piece, its names taken out, has only value words and joining words left. */
-function understood(piece: string, asks: Asks): boolean {
-  const rest = asks === "level" ? levelsOut(piece) : piece.replace(new RegExp(NO, "g"), " ").replace(new RegExp(YES, "g"), " ");
+/** Whether a piece, its names taken out, has only value words and joining words left; `saying` allows what may stand beside a value alone. */
+function understood(piece: string, asks: Asks, saying = false): boolean {
+  let rest = asks === "level" ? levelsOut(piece) : piece.replace(new RegExp(NO, "g"), " ").replace(new RegExp(YES, "g"), " ");
+  if (saying) rest = rest.replace(SAYING, " ");
   return !/[\p{L}\p{N}]/u.test(rest.replace(JOINING, " "));
 }
 
-/** A name stands at the start of a piece or after a joining word; elsewhere a word such as "basic" is the level. */
-const namePlace = (before: string): boolean => /(?:^|\b(?:and|or|both|also)|&)$/.test(before.replace(/["“”'()[\]{}]/g, " ").trim());
+/** A name stands at the start of a piece, after a joining word, or after "expert in" and "expert:"; elsewhere a word such as "basic" is the level. */
+function namePlace(before: string): boolean {
+  const text = before.replace(/["“”'()[\]{}]/g, " ").trim();
+  return /(?:^|\b(?:and|or|both|also)|&)$/.test(text) || (/(?::|\bin)$/.test(text) && levelsOut(text) !== text);
+}
 
 const bare = (name: string): string => name.replace(/^\.+|\.+$/g, "");
 
@@ -290,8 +301,29 @@ function spellings(groups: readonly Group[]): Array<{ name: string; means: Group
     .sort((a, b) => b.name.length - a.name.length);
 }
 
-/** Reads the answer against the talk's questions: what it settles and what it leaves. */
-function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group, Value>; unsure: Set<Group>; lost: string[] } {
+/** Whether a piece says its value before its first name ("expert in Rust"), not after it. */
+function valueFirst(piece: string, asks: Asks): boolean {
+  const parts = piece.split(MARK);
+  return parts.length > 1 && valueOf(parts[0]!, asks) !== null && valueOf(parts[parts.length - 1]!, asks) === null;
+}
+
+/** A value said before names ("expert in Rust, React and Docker"): it is for each of them. */
+interface List {
+  value: Value | "unsure";
+  /** The names that already have it, and those that get it when the list ends. */
+  head: Group[];
+  members: Group[];
+  /** The piece that said it, and its place. */
+  said: string;
+  at: number;
+  /** A name before it that took the value as its own; names listed after it put that in doubt. */
+  owner?: Group;
+  /** The value alone has been dealt with: with no names after it there is nothing to place. */
+  quiet?: boolean;
+}
+
+/** Reads the answer against the talk's questions: what it settles, what it leaves, and which pieces it could not place. */
+function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group, Value>; unsure: Set<Group>; missed: string[]; restLost: boolean } {
   const asks = groups[0]?.asks ?? "level";
   // Longest names first, each masked once found, so "Java" is not found inside "Java EE".
   const spelled = spellings(groups);
@@ -310,126 +342,334 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   let everyUnsure = false;
   // A value said for nobody it could place: "the rest" cannot be read without knowing who it meant.
   let stray = false;
-  // Pieces about something that could not be placed: "the rest" cannot be told then.
-  const lost: string[] = [];
+  // A piece about something that could not be placed: "the rest" cannot be told then.
+  let blocked = false;
+  // The pieces that were not understood or not placed, by their place in the answer.
+  const missed = new Map<number, string>();
   // The last piece left its names waiting over words it did not understand: a bare value after it is theirs.
   let left = false;
+  // The one name of the last piece, left over words that were not understood: a value that comes alone is still its own.
+  let held = null as { group: Group; at: number } | null;
+  let list: List | null = null;
+  // The names that were just given a value, and whether a correction of it has been said.
+  let last: Group[] = [];
+  let correcting = false;
   /** In doubt: what was named and has no value yet stays waiting, and takes none later. */
   const close = (more: readonly Group[] = []) => {
     for (const group of [...pending, ...more]) give(group, "unsure");
     pending = [];
   };
-  // The one name of the last piece, left over words that were not understood: a value that comes alone is still its own.
-  let held: Group | null = null;
-  for (const raw of splitPieces(fold(answer), spelled.map((item) => item.name))) {
-    if (!/[\p{L}\p{N}]/u.test(raw)) continue;
-    const owner = held;
-    held = null;
-    const after = left;
-    left = false;
-    let piece = ` ${raw} `;
-    const named: Group[] = [];
-    const cut: Group[] = [];
-    let several = false, levelName = false;
-    for (const { name, means, waits } of spelled) {
-      // A name that is also a level word ("BASIC"): the name only where a name stands.
-      const word = asks === "level" && !/[\p{L}\p{N}]/u.test(levelsOut(name));
-      let found = false;
-      piece = piece.replace(namePattern(name), (match, at: number, whole: string) => {
-        if (word && !namePlace(whole.slice(0, at))) return match;
-        found = true;
-        return MARK;
-      });
-      if (!found) continue;
-      several ||= means.length > 1;
-      levelName ||= word;
-      for (const group of means) {
-        const into = waits && means.length === 1 ? cut : named;
-        if (!into.includes(group)) into.push(group);
-      }
-    }
-    // "The first", "the last": the skill at that place in the question's list.
-    for (const [place, words] of PLACES) {
-      if (!piece.match(words)) continue;
-      piece = piece.replace(words, " ");
-      const group = place < 0 ? groups[groups.length - 1] : groups[place];
-      if (group && !named.includes(group)) named.push(group);
-      // A place the list does not have ("the fifth" of three) cannot be read.
-      else if (!group) stray = true;
-    }
-    const value = valueOf(piece, asks);
-    // Only a value: no name, known or unknown, and nothing else but fillers. It does not speak for "all".
-    const alone = value !== null && !named.length && !cut.length && !EVERY.test(piece) && understood(piece.replace(SAYING, " "), asks);
-    if (owner) {
-      give(owner, alone ? value : "unsure");
-      if (alone) continue;
-    }
-    for (const group of cut) give(group, "unsure");
-    // What is said beside such a name was about it.
-    if (cut.length && !named.length) {
-      close();
-      continue;
-    }
-    const clear = understood(alone ? piece.replace(SAYING, " ") : piece, asks);
-    // "Skip Rust", "Rust later", or a spelling that may mean several: what is named, and what waited, takes none.
-    if (several || LATER.test(piece)) {
-      const about = named.length + pending.length;
-      close(named);
-      if (several || !about || !understood(piece.replace(new RegExp(LATER, "g"), " ").replace(/\bfor now\b/, " "), asks)) lost.push(raw.trim());
-      // A value beside it, for nobody named ("the rest basic later"), cannot be placed.
-      if (!named.length && value !== null) stray = true;
-      continue;
-    }
-    if (named.length) {
-      if (value === null) {
-        // Other words ("I have only read about") leave it waiting. "Rust, basic" may be a name or a level.
-        left = !clear;
-        if (!clear && named.length === 1 && !NOT.test(piece)) {
-          // Not given up yet: the next piece says.
-          close();
-          held = named[0]!;
-        } else if (!clear || (levelName && pending.length)) close(named);
-        else pending.push(...named);
-        continue;
-      }
-      if (!clear) close();
-      for (const group of [...pending, ...named]) give(group, value);
-      pending = [];
-      continue;
-    }
-    // No name: it may finish the names before it, or speak for all of them.
-    if (value === null) {
-      if (!clear) {
-        // After a name that still waits for its value, the words are about that name.
-        if (!pending.length) lost.push(raw.trim());
-        close();
-      }
-      continue;
-    }
-    if (after && !pending.length && !EVERY.test(piece) && understood(piece.replace(/\bwhich\b/, " "), asks)) continue;
-    // "Rust. I would say expert": words stand between, so the value is not Rust's, nor anybody else's.
-    if (!clear && pending.length) {
-      close();
-      if (!EVERY.test(piece)) continue;
-    }
-    if (pending.length) {
-      for (const group of pending) give(group, value);
-      pending = [];
-    } else if (EVERY.test(piece) || groups.length === 1) {
+  /** The value goes to these, and to what waited for one. */
+  const settle = (named: readonly Group[], value: Value | "unsure") => {
+    last = [...pending, ...named];
+    for (const group of last) give(group, value);
+    pending = [];
+  };
+  /** A value for nobody in particular: for "all", or for nobody that can be told. */
+  const nobody = (value: Value | "unsure", all: boolean, at: number, said: string) => {
+    if (all || groups.length === 1) {
       if (value === "unsure" || (every && every !== value)) everyUnsure = true;
       else every = value;
-    } else stray = true;
+      last = [];
+    } else {
+      stray = true;
+      missed.set(at, said);
+    }
+  };
+  const endList = (how: "give" | "wait") => {
+    if (!list) return;
+    const { value, head, members, said, at, quiet } = list;
+    list = null;
+    if (members.length) {
+      for (const group of members) give(group, how === "give" ? value : "unsure");
+      last = [...head, ...members];
+    } else if (!head.length && !quiet) {
+      // No names came: the value stood alone.
+      nobody(value, false, at, said);
+    }
+  };
+
+  const folded = fold(answer);
+  const written = answer.normalize("NFKC");
+  /** A piece as the owner wrote it. */
+  let from = 0;
+  const original = (piece: string): string => {
+    const start = folded.indexOf(piece, from);
+    if (start < 0) return piece.trim();
+    from = start + piece.length;
+    return (written.length === folded.length ? written.slice(start, from) : piece).trim();
+  };
+
+  // Names written with a full stop at the end, whose dot is not always the end of a sentence.
+  const dotEnded = spelled.map((item) => item.name).filter((name) => name.endsWith("."));
+
+  // The answer is cut at words of correction first: whether they correct depends on what came before them.
+  const parts = folded.split(new RegExp(CORRECTION, "g"));
+  let carried = "";
+  let stop = true;
+  let at = 0;
+  for (let part = 0; part < parts.length; part += 2) {
+    const marker = part ? parts[part - 1]! : "";
+    if (marker) {
+      endList("give");
+      if (!pending.length && (last.length || every)) correcting = true;
+      else if (/^(?:no|scratch)/.test(marker)) carried = marker;
+    }
+    const text = carried + (carried ? " " : "") + parts[part]!;
+    carried = "";
+    for (const raw of splitPieces(text, spelled.map((item) => item.name))) {
+      // What stands between this piece and the one before.
+      const start = folded.indexOf(raw, from);
+      if (start >= 0) {
+        let gap = folded.slice(from, start);
+        // Not the dot of "Inc." before "," or "and", nor that of ".NET" after a space.
+        if (/^\.\s*(?:,|&|and\b|or\b)/.test(folded.slice(from)) && dotEnded.some((name) => folded.slice(0, from + 1).endsWith(name))) gap = gap.slice(1);
+        if (/[\s:,(\[]\.$/.test(folded.slice(0, start)) && /^[\p{L}\p{N}]/u.test(raw)) gap = gap.slice(0, -1);
+        if (/[.;!?\n]/.test(gap)) stop = true;
+      }
+      if (!/[\p{L}\p{N}]/u.test(raw)) continue;
+      at++;
+      const said = original(raw);
+      const hard = stop;
+      stop = false;
+      const owner = held;
+      held = null;
+      const after = left;
+      left = false;
+      let piece = ` ${raw} `;
+      const named: Group[] = [];
+      const cut: Group[] = [];
+      let several = false, levelName = false;
+      for (const { name, means, waits } of spelled) {
+        // A name that is also a level word ("BASIC"): the name only where a name stands.
+        const word = asks === "level" && !/[\p{L}\p{N}]/u.test(levelsOut(name));
+        let found = false;
+        piece = piece.replace(namePattern(name), (match, index: number, whole: string) => {
+          // "Basic in Rust" is the level too.
+          if (word && (!namePlace(whole.slice(0, index)) || /^\s+(?:in|at|with)\b/.test(whole.slice(index + match.length)))) return match;
+          found = true;
+          return MARK;
+        });
+        if (!found) continue;
+        several ||= means.length > 1;
+        levelName ||= word;
+        for (const group of means) {
+          const into = waits && means.length === 1 ? cut : named;
+          if (!into.includes(group)) into.push(group);
+        }
+      }
+      // "The first", "the last": the skill at that place in the question's list.
+      for (const [place, words] of PLACES) {
+        if (!piece.match(words)) continue;
+        piece = piece.replace(words, MARK);
+        const group = place < 0 ? groups[groups.length - 1] : groups[place];
+        if (group && !named.includes(group)) named.push(group);
+        // A place the list does not have ("the fifth" of three) cannot be read.
+        else if (!group) {
+          stray = true;
+          missed.set(at, said);
+        }
+      }
+      const value = valueOf(piece, asks);
+      const later = LATER.test(piece);
+      const nameless = !named.length && !cut.length;
+      const clear = understood(piece, asks, nameless);
+      const all = EVERY.test(piece);
+      // Only a value: no name, known or unknown, and nothing else but fillers. It does not speak for "all".
+      const alone = nameless && value !== null && !all && clear;
+      let placed = later ? piece.replace(new RegExp(LATER, "g"), " ").replace(/\bfor now\b/, " ") : piece;
+      if (nameless) placed = placed.replace(new RegExp(EVERY, "g"), " ");
+      if (!understood(placed, asks, nameless)) missed.set(at, said);
+      // A full stop ends a list, unless it may be the one of "Alder Inc." with "didn't happen" after it.
+      const takesBack = nameless && value === null && (later || NOT.test(piece));
+      const dotted = (nameless || levelName) && !all && (takesBack || value !== null || !clear || levelName) && !!list?.members.at(-1)?.names.some((name) => name.endsWith("."));
+      if (hard && !dotted) endList("give");
+      // The words are then about those names, not about something "all" could not know.
+      let about = false;
+      // "Alder Inc. I have only read about": the words are about the name.
+      if (dotted && hard && !takesBack && value === null && !clear) {
+        about = true;
+        endList("wait");
+      }
+
+      if (correcting) {
+        if (nameless && value !== null && clear) {
+          correcting = false;
+          if (last.length) {
+            for (const group of last) {
+              if (value === "unsure") give(group, value);
+              else if (!unsure.has(group)) got.set(group, value);
+            }
+          } else if (value === "unsure") everyUnsure = true;
+          else every = value;
+          continue;
+        }
+        if (!(nameless && value === null && clear && !later)) {
+          correcting = false;
+          for (const group of last) give(group, "unsure");
+          if (!last.length) everyUnsure = true;
+          last = [];
+        } else continue;
+      }
+
+      if (list) {
+        if (!nameless && value === null && clear && !later) {
+          if (list.owner) give(list.owner, "unsure");
+          if (cut.length || several) {
+            for (const group of [...cut, ...(several ? named : [])]) give(group, "unsure");
+            list.quiet = true;
+            if (!several) list.members.push(...named);
+          } else if (levelName) {
+            // "Expert in Rust, basic": a level word that is a name may be either. What follows waits too.
+            endList("wait");
+            close(named);
+            list = { value: "unsure", head: [], members: [], said, at, quiet: true };
+          } else list.members.push(...named.filter((group) => !list!.head.includes(group)));
+          continue;
+        }
+        if (nameless && value === null) {
+          if (NOT.test(piece) || later) {
+            about = list.members.length > 0;
+            endList("wait");
+          }
+          else if (clear) continue;
+          else endList("give");
+        } else if (nameless) {
+          // Another value after the names of a list: theirs, or the last one's? They wait.
+          if (!all && list.members.length) {
+            const same = value === list.value;
+            endList(same ? "give" : "wait");
+            if (!same) missed.set(at, said);
+            continue;
+          }
+          endList("give");
+        } else {
+          // A name with its value after it: that one wins, and the names between are unclear.
+          const after = value !== null && !valueFirst(piece, asks);
+          endList(after ? "wait" : "give");
+        }
+      }
+
+      if (owner) {
+        if (alone) {
+          give(owner.group, value);
+          last = [owner.group];
+          missed.delete(owner.at);
+          // "Yes, Blue Lamp": the value may as well begin a list.
+          list = { value, head: [], members: [], said, at, owner: owner.group, quiet: true };
+          continue;
+        }
+        // Words such as "yeah" before the value change nothing.
+        if (nameless && value === null && clear && !later) {
+          held = owner;
+          continue;
+        }
+        give(owner.group, "unsure");
+      }
+      for (const group of cut) give(group, "unsure");
+      // What is said beside such a name was about it, or about the names said with it.
+      if (cut.length) {
+        close(named);
+        // "Expert: NET, Rust": the names listed after it were still given the value.
+        if (value !== null && valueFirst(piece, asks)) list = { value, head: [], members: [], said, at, quiet: true };
+        continue;
+      }
+      // "Skip Rust", "Rust later", or a spelling that may mean several: what is named, and what waited, takes none.
+      if (several || later) {
+        const about = named.length + pending.length;
+        close(named);
+        last = [];
+        if (several || !about || !understood(piece.replace(new RegExp(LATER, "g"), " ").replace(/\bfor now\b/, " "), asks)) {
+          blocked = true;
+          missed.set(at, said);
+        }
+        // "Yes: NET, Shop lead": the names listed after it were given the value, whatever became of the first.
+        if (value !== null && !nameless && valueFirst(piece, asks)) list = { value: later ? "unsure" : value, head: [], members: [], said, at, quiet: true };
+        // A value beside it, for nobody named ("the rest basic later"), cannot be placed.
+        if (!named.length && value !== null) {
+          stray = true;
+          missed.set(at, said);
+        }
+        continue;
+      }
+      if (named.length) {
+        last = [];
+        if (value === null) {
+          // Other words ("I have only read about") leave it waiting. "Rust, basic" may be a name or a level.
+          left = !clear;
+          if (!clear && named.length === 1 && !NOT.test(piece)) {
+            // Not given up yet: the next piece says.
+            close();
+            held = { group: named[0]!, at };
+          } else if (!clear || (levelName && pending.length)) close(named);
+          else pending.push(...named);
+          continue;
+        }
+        const first = valueFirst(piece, asks);
+        const plain = understood(piece, asks, true);
+        // "Rust. Expert in Zig": the value is Zig's, not that of a name said before it.
+        if (!clear || first) close();
+        settle(named, value);
+        if (first) list = { value: plain ? value : "unsure", head: named, members: [], said, at };
+        continue;
+      }
+      // No name: it may finish the names before it, or speak for all of them.
+      if (value === null) {
+        if (!clear) {
+          // After a name that still waits for its value, the words are about that name.
+          // Once "all" is said, only words that take something out of it count.
+          if (!about && !pending.length && (every === null || NOT.test(piece) || OUT.test(piece))) blocked = true;
+          close();
+        }
+        continue;
+      }
+      if (after && !pending.length && !all && understood(piece.replace(/\bwhich\b/, " "), asks)) {
+        missed.set(at, said);
+        // Names listed after it were said with it, and take nothing later.
+        list = { value: "unsure", head: [], members: [], said, at, quiet: true };
+        continue;
+      }
+      // "Rust. I would say expert": words stand between, so the value is not Rust's, nor anybody else's.
+      if (!clear && pending.length) {
+        close();
+        if (!all) {
+          blocked = true;
+          missed.set(at, said);
+          continue;
+        }
+      }
+      // "Expert in" before ".NET", "yes:": the value is about what follows, not what was named before.
+      if (pending.length && /(?:\b(?:in|at|with)|:)\s*$/.test(piece)) close();
+      if (pending.length) settle([], value);
+      else if (!all && last.length && !hard && clear) {
+        // Another value right after a name has one, with no word of correction: which is meant?
+        if (last.some((group) => got.get(group) !== value)) {
+          for (const group of last) give(group, "unsure");
+          missed.set(at, said);
+        }
+      } else if (!all) {
+        list = { value: clear ? value : "unsure", head: [], members: [], said, at };
+        if (!clear) stray = true;
+      } else nobody(value, true, at, said);
+    }
+    stop ||= /[.;!?\n]\s*$/.test(text);
+  }
+  endList("give");
+  if (correcting) {
+    for (const group of last) give(group, "unsure");
+    if (!last.length) everyUnsure = true;
   }
   // A name said without a value stays waiting, and "all of them" does not cover it.
   close();
-  if (held) give(held, "unsure");
+  if (held) give(held.group, "unsure");
   // A value said for nobody leaves the rest unclear: it might have meant any of them.
+  const restLost = every !== null && !everyUnsure && (stray || blocked);
   if (stray) {
     for (const group of groups) if (!got.has(group)) give(group, "unsure");
-  } else if (every && !everyUnsure && !lost.length) {
+  } else if (every && !everyUnsure && !blocked) {
     for (const group of groups) if (!got.has(group) && !unsure.has(group)) got.set(group, every);
   }
-  return { got, unsure, lost: every || stray ? lost : [] };
+  return { got, unsure, missed: [...missed.values()], restLost: restLost || (stray && EVERY.test(folded)) };
 }
 
 /** The levels of a group's waiting tests. */
@@ -454,7 +694,7 @@ function sentence(item: Stored, group: Group, onFile: Level | null): string {
 export function readBack(db: DatabaseSync, answer: string, opts: { skip?: number } = {}): ReadBack {
   const text = answer.trim().slice(0, ANSWER_MAX);
   const groups = talks(waitingGroups(db))[Math.max(0, Math.trunc(opts.skip ?? 0))] ?? [];
-  const { got, unsure, lost } = readAnswer(text, groups);
+  const { got, unsure, missed, restLost } = readAnswer(text, groups);
   const store: Stored[] = [];
   const unclear: Unclear[] = [];
   const sentences: string[] = [];
@@ -475,8 +715,9 @@ export function readBack(db: DatabaseSync, answer: string, opts: { skip?: number
     store.push(item);
     sentences.push(sentence(item, group, onFile));
   }
-  const missed = lost.length ? ` "The rest" was not taken, as this was not understood: ${lost.map((piece) => `"${piece}"`).join(", ")}.` : "";
-  const said = `${store.length ? `I will store: ${sentences.join("; ")}.${unclear.length ? ` Still waiting: ${unclear.map((item) => item.name).join(", ")}.` : ""}` : "Nothing to store yet; everything keeps waiting."}${missed}`;
+  const pieces = missed.map((piece) => `"${piece}"`).join(", ");
+  const note = !missed.length ? "" : restLost ? ` "The rest" was not taken, as this was not understood: ${pieces}.` : ` Not understood: ${pieces}.`;
+  const said = `${store.length ? `I will store: ${sentences.join("; ")}.${unclear.length ? ` Still waiting: ${unclear.map((item) => item.name).join(", ")}.` : ""}` : "Nothing to store yet; everything keeps waiting."}${note}`;
   const token = createHash("sha256").update(JSON.stringify([text, said, store, unclear.map((item) => item.ids)])).digest("hex");
   return { answer: text, store, unclear, said, token };
 }

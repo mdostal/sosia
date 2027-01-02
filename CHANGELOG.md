@@ -5,7 +5,7 @@
 - **Breaking:** Sosia no longer starts a Tailscale device of its own, nor a `tailscale serve` entry on this computer. Its name on your tailnet now comes from Vulcan: turn on **Settings → On my other devices**, then run `vulcan local-names tailnet on sosia`. Each device still needs pairing. The old node passed other ports of this computer on to whoever could reach it on the tailnet.
 - If you used the old setup, Settings says how to move over: remove the offline `sosia` device in the Tailscale admin console (Machines), or run the `tailscale serve ... off` command it shows, then remove the leftovers with one button. See [moving from Sosia's own node](docs/install.md#moving-from-sosias-own-tailnet-node).
 - Without Vulcan or Tailscale, Sosia starts as before and prints nothing about them.
-- Answering the review by talking: a level or yes now goes to a name only when it is clearly meant for it, and otherwise the item keeps waiting. Names with full stops (Node.js, Alder Inc.) are understood. "Skip Rust" or "Rust later" leaves it waiting, "Rust, I would say expert" still counts, and "the rest" stores nothing when a part of the answer could not be placed; the read-back says which.
+- Answering the review by talking: a level or yes now goes to a name only when it is clearly meant for it, and otherwise the item keeps waiting. Names with full stops (Node.js, Alder Inc.) are understood. A value said before a list ("Expert in Rust, React and Docker") goes to every name in it, and a correction ("no wait, advanced") replaces what was just said. "Skip Rust" or "Rust later" leaves it waiting. The read-back names, in your words, every part that was not understood.
 
 ## 0.16.0: reading your papers and automatic passes
 
