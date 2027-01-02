@@ -103,8 +103,12 @@ it("forget names a copy that is damaged, and has taken nothing out", async () =>
   const { here } = await started();
   const told = await here("POST", "/api/forget", { body: { link: "sosia:recording/1" } });
   expect(told.status).toBe(409);
-  expect(told.json.error.message).toContain(`The copy ${name}`);
+  expect(told.json.error.code).toBe("damaged_copy");
+  expect(told.json.files).toEqual([name]);
   expect(bytes()).toBe(was);
+  const done = await here("POST", "/api/forget", { body: { link: "sosia:recording/1", leave: [name] } });
+  expect(done.status).toBe(200);
+  expect(done.json.goes.copiesLeft).toEqual([name]);
 });
 
 describe("making a copy the owner's own", () => {

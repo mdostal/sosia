@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App.tsx";
 import { resetSiteJob } from "../parts/WebsitePages.tsx";
+import { CARD_WORDS } from "../parts/card-words.ts";
+import { certificateKeep } from "../parts/certificate-form.ts";
 import { SWITCHED_OFF } from "../parts/states.ts";
 import { fact, fakeServer, STATUS, type Reply, type Routes } from "./fake-server.ts";
 
@@ -13,6 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
   resetSiteJob();
+  certificateKeep.reset();
 });
 
 type Mode = "own" | "mirror";
@@ -84,6 +87,8 @@ interface Field {
   value: string;
   /** The button that writes into the twin: off on a copy, with the sentence. Left out where a copy takes it too. */
   writes?: string | RegExp;
+  /** The sentence, where the form has one of its own. */
+  says?: string;
   /** The field is there only when the twin is theirs. */
   onlyOwn?: true;
 }
@@ -103,6 +108,7 @@ const FIELDS: Record<string, Field> = {
     routes: () => ({ ...opens, "/api/join/others": { body: { fact: press, others: Array.from({ length: 12 }, (_, i) => ({ id: 30 + i, link: `sosia:fact/${30 + i}`, kind: "skill", name: `Made-up tool ${i + 1}`, from: "2014", to: "2016", ties: 1, sources: 1 })) } } }),
     press: ["These two are one"], label: "Find the other skill", value: "tool 7", onlyOwn: true,
   },
+  "the name of a certificate that is typed in": { hash: "#/record?view=certificates", press: ["Type one in"], label: /^Name/, value: "Kiln safety", writes: "Save", says: CARD_WORDS.mirrorPageNotice },
   "the place looked for under Say where, in the Record": {
     hash: "#/record?view=technologies",
     routes: () => ({ ...opens, "/api/facts": { body: { items: [fact(1, "Press tools", { proof: 0, proofMeans: "only mentioned", fresh: { score: null, last: null, says: "" } })], next: null } } }),
@@ -138,7 +144,7 @@ const off = (field: Field, input: HTMLInputElement, copy: boolean) => {
   if (!field.writes) return;
   const button = [...input.closest("form")!.querySelectorAll("button")].find((b) => (typeof field.writes === "string" ? b.textContent === field.writes : field.writes!.test(b.textContent ?? "")))!;
   expect(button.disabled).toBe(copy);
-  expect(input.closest("form")!.textContent!.includes(SWITCHED_OFF)).toBe(copy);
+  expect((field.says ? input.closest("section")! : input.closest("form")!).textContent!.includes(field.says ?? SWITCHED_OFF)).toBe(copy);
 };
 
 describe("the records change hands while something is typed (rt-87)", () => {
@@ -169,6 +175,23 @@ describe("the records change hands while something is typed (rt-87)", () => {
       expect(asked()).toEqual(before);
     });
   }
+});
+
+describe("what is chosen in Say where", () => {
+  it("stays where the number still has the same name, and is let go where it is another thing now", async () => {
+    let second = places[6]!.name;
+    const { run } = await open("#/timeline?open=sosia%3Afact%2F1", "own", () => ({ "/api/opened/1": { body: OPENED }, "/api/say-where": () => ({ body: { fact: press, places: places.map((one, i) => (i === 6 ? { ...one, name: second } : one)) } }) }));
+    await typed(FIELDS["the place looked for under Say where"]!);
+    const pick = () => screen.getByRole<HTMLInputElement>("radio");
+    fireEvent.click(pick());
+    await run("mirror");
+    expect(pick().checked).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    second = "Press 7 of somebody else";
+    await run("own");
+    expect(pick().checked).toBe(false);
+    expect(screen.getByLabelText<HTMLInputElement>(/^Filter jobs/).value).toBe("Press 7");
+  });
 });
 
 describe("a page that was opened while the switch ran", () => {

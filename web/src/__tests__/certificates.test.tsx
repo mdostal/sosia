@@ -287,6 +287,25 @@ it("SourcePanel shows the number supplied only by the owner source response", as
   expect(await screen.findByText(/Number: EG-12/)).toBeTruthy();
 });
 
+it("SourcePanel says not shown, and never not on file, for what only a held paper says", async () => {
+  const certificates = [{ link: "sosia:fact/91", name: earned.name, issuer: null, validFrom: "2019", validTo: null, datesHeld: true }];
+  const answer = (notShown: object) => ({ "/api/open": { body: { link: "sosia:fact/91", fact: {
+    ...notShown, node: { id: 91, kind: "certification", name: earned.name, summary: null, attributes: { issuer: null }, validFrom: null, validTo: null },
+    certificate: { issuer: null, credentialId: null }, evidence: [], certificates,
+  } } } });
+  fakeServer(answer({ notShown: true }));
+  const held = render(<SourcePanel link="sosia:fact/91" onClose={() => {}} onSessionEnded={() => {}} />);
+  expect(await screen.findByText("Giver: Not shown · Number: Not shown · Earned date not shown · Expiry not shown")).toBeTruthy();
+  expect(screen.getByText(`${earned.name} · Giver: Not shown · Earned 2019 · Expiry not shown`)).toBeTruthy();
+  expect(screen.getByText("One of its sources is held. What only that source says is not shown.")).toBeTruthy();
+  expect(held.container.textContent).not.toMatch(/not on file/i);
+  held.unmount();
+  fakeServer(answer({}));
+  render(<SourcePanel link="sosia:fact/91" onClose={() => {}} onSessionEnded={() => {}} />);
+  expect(await screen.findByText("Giver: Not on file · Number: Not on file · Earned date not on file · Expiry not on file")).toBeTruthy();
+  expect(screen.queryByText(/One of its sources is held/)).toBeNull();
+});
+
 it("a skill without a certificate says nothing about certificates", async () => {
   fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates: [], fresh: { score: null } }), fact(96, "Glazing", { ...proof, fresh: { score: null } })], next: null } } });
   render(<Record open={null} view="skills" onSessionEnded={() => {}} />);

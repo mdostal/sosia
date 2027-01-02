@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import { LINKS } from "../draft/claims.ts";
+import { factsShown } from "../fact-shown.ts";
 import { foldText, keyTokens } from "../graph/text-key.ts";
 import { heldEvidence } from "../held.ts";
 import { checkClaims, type Claim } from "../model/chat.ts";
@@ -180,10 +181,10 @@ export function heldOf(db: DatabaseSync): { links: string[]; texts: string[] } {
 
 /** Everything the twin may show: fact names and summaries, evidence and turns that are not held, recording titles. */
 function shownOf(db: DatabaseSync): string[] {
-  const rows = (sql: string): string[] => (db.prepare(sql).all() as Array<{ text: string | null }>).flatMap((row) => (row.text ? [row.text] : []));
   const held = heldEvidence(db), recordings = recordingsOf(db).filter((row) => !row.held);
+  const details = factsShown(db);
   return [
-    ...rows("SELECT name || ' ' || coalesce(summary, '') AS text FROM career_nodes"),
+    ...(db.prepare("SELECT id, name, summary FROM career_nodes").all() as Array<{ id: number; name: string; summary: string | null }>).map((row) => `${row.name} ${details.row(row).summary ?? ""}`),
     ...(db.prepare("SELECT id, passage FROM career_evidence").all() as Array<{ id: number; passage: string }>).filter((row) => !held.has(row.id)).map((row) => row.passage),
     ...recordings.flatMap((row) => [...row.turns.map((turn) => turn.text), ...(row.title ? [row.title] : [])]),
     NOT_ON_FILE,

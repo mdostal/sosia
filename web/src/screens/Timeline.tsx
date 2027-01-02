@@ -409,6 +409,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const openedCache = useRef<Map<string, FactOpened>>(new Map());
   const askedKeep = useRef<AskedKeep>(new Map());
   const [formsKeep] = useState(() => new FormsKeep());
+  useFollow(() => formsKeep.moved());
   const pageReqSeq = useRef(0);
   /** The addresses this screen wrote whose change has not been heard yet, oldest first. */
   const written = useRef<string[]>([]);

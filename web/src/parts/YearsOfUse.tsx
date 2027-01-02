@@ -127,6 +127,8 @@ export function spanToPiece(
     freelance: Boolean(place?.freelance),
     project: isProject || isSoloRole ? span.viaName : null,
     job: isSoloRole ? null : jobName,
+    ...(span.datesHeld && !span.from ? { fromUnsaid: true } : {}),
+    ...(span.datesHeld && span.end === "unknown" ? { toUnsaid: true } : {}),
   };
 }
 
@@ -678,6 +680,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
   );
   const hasOngoing = useMemo(() => allSpansInRows.some((s) => s.end === "ongoing"), [allSpansInRows]);
   const hasOpenEnd = useMemo(() => allSpansInRows.some((s) => s.end === "unknown"), [allSpansInRows]);
+  const endsHeld = useMemo(() => allSpansInRows.some((s) => s.end === "unknown" && s.datesHeld), [allSpansInRows]);
 
   const stripRange = useMemo(() => {
     const starts = allSpansInRows.filter((s) => s.from).map((s) => dateStart(s.from!));
@@ -827,7 +830,7 @@ export function YearsOfUse({ loaded, workKinds, workPlaces, mode, win, mirror, o
               {hasOpenEnd && (
                 <li>
                   <i className="open" aria-hidden="true" />
-                  <span>End not on file</span>
+                  <span>{endsHeld ? "End not on file, or not shown" : "End not on file"}</span>
                 </li>
               )}
             </ul>

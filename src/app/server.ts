@@ -63,7 +63,7 @@ import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInter
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
-import { find, prove, readDocument, status } from "../twin.ts";
+import { find, levelsNotShown, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
@@ -177,7 +177,7 @@ const QUERIES = {
     limit,
     // A cursor by name belongs to order=name, a cursor by id to the other order.
   }).refine((q) => q.after === undefined || q.after.includes("~") === (q.order === "name"), { path: ["after"] }),
-  evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
+  evidence: z.object({ fact: z.string().regex(/^sosia:fact\/\d+$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.
   waiting: z.object({ after: z.string().regex(/^s?\d+$/).optional(), limit }),
@@ -1106,27 +1106,30 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   }
 }
 
-const ForgetInput = z.object({ link: z.string().trim().min(1).max(200) }).strict();
+/** Copies that are damaged and that the owner leaves as they are, as the refusal names them. */
+const LeaveCopies = z.array(z.string().min(1).max(400)).max(200);
+const ForgetInput = z.object({ link: z.string().trim().min(1).max(200), leave: LeaveCopies.optional() }).strict();
+const damagedCopy = (res: ServerResponse, error: DamagedCopyError): void => json(res, 409, { error: { code: "damaged_copy", message: error.message }, files: error.files });
 
 /**
  * Story so-16, forget by link:
  * - GET /api/forget?link=: what goes with it, said before anything is removed.
- * - POST /api/forget {link}: removes it from the record, the index, the files, the chats,
+ * - POST /api/forget {link, leave?}: removes it from the record, the index, the files, the chats,
  *   the training set and this folder's backups, and keeps it out. A mirror hides it here; GigRadar keeps it.
  */
 async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 4096, "a link") : { link: searchParams.get("link") ?? "" });
+  const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 100_000, "a link") : { link: searchParams.get("link") ?? "" });
   if (!input.success) return fail(res, 400, "bad_request", "Say which document, recording or piece of writing to forget.");
   try {
     if (req.method === "POST") {
       await prepareSoundForget(opts.home, input.data.link);
-      return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link) });
+      return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link, { leave: input.data.leave ?? [] }) });
     }
     return json(res, 200, whatGoes(opts.home, input.data.link));
   } catch (error) {
     if (error instanceof ForgetError) return error.code === "not_found" ? fail(res, 404, "not_found", `${error.message}.`) : fail(res, 400, "bad_request", "Forget takes a document, a recording or a piece of writing.");
-    if (error instanceof DamagedCopyError) return fail(res, 409, "bad_request", error.message);
+    if (error instanceof DamagedCopyError) return damagedCopy(res, error);
     throw decisionError(error);
   }
 }
@@ -2156,8 +2159,8 @@ async function handle(
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
     // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
     const withWaiting = (db: DatabaseSync) => {
-      const twinId = getMeta(db, "twin_id");
-      return { ...status(db), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
+      const twinId = getMeta(db, "twin_id"), noLevelShown = levelsNotShown(db);
+      return { ...status(db), ...(noLevelShown ? { levelsNotShown: noLevelShown } : {}), hiddenFacts: hiddenFacts(db).all, suggestionsWaiting: countWaiting(db), ...(twinId ? { twinId } : {}) };
     };
     let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
@@ -2224,7 +2227,7 @@ async function handle(
       forget(opts.home, `sosia:draft/${draftPair[1]}`);
     } catch (error) {
       if (error instanceof ForgetError) throw notFound("That draft pair is no longer there.");
-      if (error instanceof DamagedCopyError) return fail(res, 409, "bad_request", error.message);
+      if (error instanceof DamagedCopyError) return damagedCopy(res, error);
       throw decisionError(error);
     }
     return json(res, 200, { pairs: draftPairs(opts.home) });
@@ -2259,7 +2262,7 @@ async function handle(
 
   if (pathname === "/api/search") {
     const { q, ...which } = parse(QUERIES.find, searchParams);
-    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home) }));
+    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home), home: opts.home }));
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);

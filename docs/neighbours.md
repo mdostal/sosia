@@ -199,6 +199,20 @@ Now the proof counts for Suada too, and the evidence says where it came from, ne
 - **Unknown is not no.** A skill with no proof is "not proven yet", not "can't".
 - **Made-up data in examples and tests.** Nobody's real twin goes into a program's tests.
 
+### When the owner holds a source
+
+The owner can hold a paper or a recording. What only held sources say is then left out of every answer, at once, and comes back when the owner lets the source go. What an open source says too, what the owner typed or said yes to, and what was on file before the held source came stays. Every field stays in its place; a value that is not shown is null, or missing from its list. Null never says why, and never means "no".
+
+| Answer | What can be left out |
+|---|---|
+| `twin_find` | A fact is not found by words only a held source has, and they do not change the order. Its `date` is null and its `text` empty, by words and by meaning. |
+| `twin_open` of a fact | `summary`, `validFrom`, `validTo`, `lastPracticedAt`, `fluencyTier` and `confidence` are null; `end` is `unknown`; the giver, number and other `attributes`, and entries of `evidenceRefs`, are missing. The years of a skill's versions are null. |
+| `twin_open`, its ties | `rationale`, `validFrom`, `validTo`, `bridgeRef` and `confidence` are null and `evidenceRefs` is shorter, also when an open source backs the tie. `bears` leaves out a transfer whose reason is not shown. |
+| `twin_prove` | `level`, `fresh.score` and `fresh.rusty` are null; so are the giver and dates of a certificate under it, which then has `"datesHeld": true`. |
+| `twin_skills` | `level` and `lastUsed` are null. Holding or letting go is a change: the next page after `since` has the skill again. |
+
+When open and held sources differ, the open one's value is given.
+
 ### Reply drafts and the owner's edits
 
 The **Reply drafts** read is off until the owner enables it for a neighbour in Connections. `twin_draft` takes `{message, reply}`: the incoming message and what the reply must say. It returns `{id, draft, model, voice, side, claims, tone, expiresInSeconds}`. Sosia sends nothing. This uses the chosen API/local model with the neighbour's side tone, not the trained voice model. The owner's signed-in Claude command cannot answer a neighbour. The model receives only these inputs and the side tone, no tools or stored writing; held material and other sides stay out. Claims are conservatively marked unverified, including supplied links; use the existing read tools separately for evidence. Tone checks use the side's plain rules.
@@ -276,7 +290,8 @@ an unknown list is empty:
 
 Level, proof and confirmation are what `twin_prove` says, from the evidence this
 neighbour may see. `lastUsed` is the stored last-practiced date, or the end date
-freshness uses, never one estimated from a score. `how` reads recorded values and
+freshness uses, never one estimated from a score, and null when only a source
+the owner holds gives it. `how` reads recorded values and
 visible practice and learning links; nothing is guessed from a skill's name. A
 suggestion awaiting the owner's yes is not a skill, and neither is one the owner
 denied.

@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
 import { GONE, type Holds, holdsOnRecord, looksPastHolds, recordingHold, sourceHolds } from "./recording-hold.ts";
-import { VOICE_NOT_NAMED } from "./recordings.ts";
+import { CHECKED_SOURCES, VOICE_NOT_NAMED } from "./recordings.ts";
 
 export const ITS_RECORDING = "its recording is held";
 export const ORIGINAL_GONE = "its original cannot be found";
@@ -39,6 +39,8 @@ export type EvidenceHolds = (item: EvidencePiece) => string | null;
 
 /** For each answer evidenceHolds gave: whether the hold is on record (`holdsOnRecord`), from the same rows. */
 const recorded = new WeakMap<EvidenceHolds, (item: EvidencePiece) => boolean>();
+/** The sources each answer asked, so that `targetsHeld` asks no second time: a recording's answer can mean reading its words. */
+const recordOf = new WeakMap<EvidenceHolds, () => Holds>();
 /** Whether a hold is on record for a piece of evidence, or for what it quotes or is a copy of. Gone is not held. */
 export const heldOnRecord = (holds: EvidenceHolds, item: EvidencePiece): boolean => recorded.get(holds)?.(item) ?? holds(item) !== null;
 
@@ -91,8 +93,9 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
     return row.reason;
   };
   let record: Holds | undefined;
+  const sources = (): Holds => (record ??= holdsOnRecord(db, holds));
   const onRecord = ({ id, source }: EvidencePiece): boolean => {
-    const asked = (record ??= holdsOnRecord(db, holds));
+    const asked = sources();
     if (asked(source) !== null) return true;
     const row = (stored ??= loadStored()).get(Number(id));
     if (!row) return false;
@@ -114,11 +117,33 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
     }
     return check(item);
   };
+  recordOf.set(answer, sources);
   recorded.set(answer, (item) => {
     const original = (copies ??= loadCopies()).get(Number(item.id));
     return (original ? onRecord(original) : false) || onRecord(item);
   });
   return answer;
+}
+
+/** Whether any paper or recording could be held by a hold on record: a paper that is not free, a recording stored as held, or one from another program, which is asked on reading. */
+const anyHold = (db: DatabaseSync): boolean =>
+  ["paper_holds WHERE state <> 'free'", "held_recordings", `episodes WHERE source NOT IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`].some((from) => hasTable(db, from.split(" ")[0]!) && !!db.prepare(`SELECT 1 FROM ${from} LIMIT 1`).get());
+
+/** The targets (`node:1`, `edge:2`, `version:3`) with at least one piece of evidence that a hold on record keeps back. */
+export function targetsHeld(db: DatabaseSync, holds: EvidenceHolds, sourceOnRecord: (source: string) => boolean = ((record: Holds) => (source: string) => record(source) !== null)(recordOf.get(holds)?.() ?? holdsOnRecord(db, sourceHolds(db)))): Set<string> {
+  if (looksPastHolds(db)) return new Set();
+  // One question for each paper and recording, not for each line of it.
+  const asked = new Map<string, boolean>(), onRecord = (source: string): boolean => {
+    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1, whole = cut < 0 ? source : source.slice(0, cut);
+    if (!asked.has(whole)) asked.set(whole, sourceOnRecord(whole));
+    return asked.get(whole)!;
+  };
+  const sources = !anyHold(db) ? [] : (db.prepare("SELECT DISTINCT source FROM career_evidence").all() as Array<{ source: string }>).map((row) => row.source).filter(onRecord);
+  const targets = new Set(sources.length ? (db.prepare("SELECT DISTINCT target FROM career_evidence WHERE source IN (SELECT value FROM json_each(?))").all(JSON.stringify(sources)) as Array<{ target: string }>).map((row) => row.target) : []);
+  // What is held for what it quotes, or is a copy of, is not told by its source.
+  const apart = ["SELECT evidence_id AS id FROM held_evidence", "SELECT copy_id AS id FROM piece_copy"].filter((sql) => hasTable(db, sql.split(" ").at(-1)!));
+  if (apart.length) for (const item of db.prepare(`SELECT id, target, source FROM career_evidence WHERE id IN (${apart.join(" UNION ")})`).all() as unknown as Array<EvidencePiece & { target: string }>) if (!targets.has(item.target) && heldOnRecord(holds, item)) targets.add(item.target);
+  return targets;
 }
 
 /** Why this evidence is held, or null when it may be shown. For more than one, ask `evidenceHolds` once. */

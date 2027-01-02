@@ -208,7 +208,7 @@ function Ready({ twin: first, waiting, questions, again, made, beside, onOpen, o
   const toConfirm = twin.facts - twin.factsConfirmed - twin.factsDenied;
   // Waiting lists suggestions besides facts; Home names each kind so the two screens agree (PANT-4039).
   const suggested = twin.suggestionsWaiting;
-  const noLevel = twin.skills - twin.skillsWithLevel;
+  const noLevel = twin.skills - twin.skillsWithLevel - (twin.levelsNotShown ?? 0);
   const held = twin.heldEvidence + Object.values(twin.held).reduce((a, b) => a + b, 0);
   const hidden = twin.hiddenFacts ?? 0;
   const tryIt = (
@@ -486,7 +486,7 @@ function What({ ask, name, onOpen }: { ask: Ask; name: string; onOpen: Opener })
         <span className="fact-name">{name}</span>
         <span className="soft">
           {fact.kind}
-          {fact.level ? `, ${fact.level}` : ", level not set"}
+          {fact.level ? `, ${fact.level}` : fact.levelNotShown ? ", level not shown" : ", level not set"}
         </span>
       </button>
     );

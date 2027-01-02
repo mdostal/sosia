@@ -228,12 +228,15 @@ test("what is typed in other windows stays when the records change hands, go bac
   const looked = (pages: Page[]) => Promise.all(pages.map(async (one) => { for (let i = 0; i < 2; i += 1) await one.waitForResponse((r) => new URL(r.url()).pathname === "/api/status" && r.ok(), { timeout: 15_000 }); }));
 
   await go(page, "#/settings#own-records");
-  const sides = await beside("#/sides"), add = await beside("#/add");
+  const sides = await beside("#/sides"), add = await beside("#/add"), certificates = await beside("#/record?view=certificates");
   const name = sides.getByLabel("Name", { exact: true });
   await type(name, "Pottery");
   await add.getByRole("button", { name: /^Paste text/ }).click();
   const text = add.locator("form textarea");
   await type(text, "Glazed three bowls.");
+  await certificates.getByRole("button", { name: "Type one in" }).click();
+  const typedName = certificates.getByRole("textbox", { name: /^Name/ });
+  await type(typedName, "Kiln safety");
   const addIt = add.getByRole("button", { name: "Add it" });
   await expect(addIt).toBeDisabled();
 
@@ -242,16 +245,19 @@ test("what is typed in other windows stays when the records change hands, go bac
   await page.getByLabel(W.folder).fill(made.home);
   await own(page).getByRole("button", { name: W.go }).click();
   await expect(own(page).locator('[data-own="refused"]')).toBeVisible({ timeout: 20_000 });
-  await looked([sides, add]);
+  await looked([sides, add, certificates]);
   await stands(name, "Pottery", "Your sides, refused");
   await stands(text, "Glazed three bowls.", "Add, refused");
+  await stands(typedName, "Kiln safety", "Certificate, refused");
   await expect(addIt).toBeDisabled();
 
   await page.getByLabel(W.folder).fill(made.gigradar);
   await own(page).getByRole("button", { name: W.again }).click();
   await expect(page.locator("#own-records")).toHaveText(W.ownTitle, { timeout: 20_000 });
   await expect(addIt).toBeEnabled({ timeout: 15_000 });
-  await looked([sides]);
+  await looked([sides, certificates]);
+  await stands(typedName, "Kiln safety", "Certificate, own");
+  await expect(certificates.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   await stands(name, "Pottery", "Your sides, own");
   await stands(text, "Glazed three bowls.", "Add, own");
 
@@ -270,7 +276,9 @@ test("what is typed in other windows stays when the records change hands, go bac
   await expect(save).toBeDisabled({ timeout: 15_000 });
   await expect(home.getByText(SWITCHED_OFF)).toBeVisible();
   await expect(addIt).toBeDisabled({ timeout: 15_000 });
-  await looked([sides]);
+  await looked([sides, certificates]);
+  await stands(typedName, "Kiln safety", "Certificate, back");
+  await expect(certificates.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await stands(name, "Pottery", "Your sides, back");
   await stands(text, "Glazed three bowls.", "Add, back");
   await stands(year, "2013", "Home, back");
@@ -283,6 +291,33 @@ test("what is typed in other windows stays when the records change hands, go bac
     }
   }
   await stands(year, "2013", "Home, at every size");
+});
+
+test("a damaged copy in the folder: it is named, the rest can be forgotten, and the receipt says what was left", async ({ page, serve }) => {
+  const served = await serve("own");
+  const made = served.gigradar!, file = "twin.db.after-switch-2026-12-01T10-00-00Z";
+  const whole = fs.readFileSync(`${made.home}/twin.db`);
+  fs.writeFileSync(`${made.home}/${file}`, whole.subarray(0, 131_072));
+  await openWindow(page, served);
+  await go(page, "#/record");
+  const box = page.getByRole("searchbox", { name: "Search the twin" });
+  await box.fill("kiln controller");
+  await box.press("Enter");
+  await page.getByRole("button", { name: /Kiln project/ }).first().click();
+  await page.getByRole("button", { name: "Forget this source" }).click();
+  await page.getByRole("button", { name: "Forget it", exact: true }).click();
+  const said = page.getByRole("alert").filter({ hasText: file });
+  await expect(said).toBeFocused();
+  await expect(said.getByRole("button")).toBeInViewport();
+  for (const [width, scheme, text] of [[1440, "light", 100], [1440, "dark", 100], [390, "light", 100], [390, "dark", 100], [320, "light", 100], [1440, "light", 200], [390, "light", 200]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await page.evaluate((size) => void (document.documentElement.style.fontSize = `${size}%`), text);
+    await fine(page, `damaged ${width} ${scheme} ${text}`);
+    await shot(page, `damaged-${width}-${scheme}-${text}`);
+  }
+  await said.getByRole("button", { name: "Forget it everywhere else, leave that copy" }).click();
+  await expect(page.getByText(`Not forgotten in ${file}`)).toBeVisible();
 });
 
 test("refused on a made-up GigRadar that asked before: the twin is byte for byte the same and the choice stays", async ({ page, serve }) => {

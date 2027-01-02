@@ -737,6 +737,16 @@ export const SERVER_SCRIPT_ONLY = "This page shows nothing without scripts. Save
 export const SERVER_FORGOTTEN = "This document was forgotten, so it is not taken back";
 export const SERVER_NOT_REACHED = ["Sosia could not reach that address.", "That address could not be found."];
 
+/** A copy in the twin's folder that is damaged, met by a forget. */
+export const DAMAGED_COPY = {
+  notYet: "Nothing was forgotten yet.",
+  names: (files: readonly string[]) => (files.length === 1 ? "This copy in your twin’s folder is damaged and cannot be read:" : "These copies in your twin’s folder are damaged and cannot be read:"),
+  may: (files: readonly string[]) => `${files.length === 1 ? "It" : "They"} may still hold words of what you forget.`,
+  ways: (files: readonly string[]) => `Delete ${files.length === 1 ? "that file" : "those files"} yourself and forget again, or go on without ${files.length === 1 ? "it" : "them"}.`,
+  leave: (files: readonly string[]) => `Forget it everywhere else, leave ${files.length === 1 ? "that copy" : "those copies"}`,
+  left: (files: readonly string[]) => `Not forgotten in ${files.join(", ")}: ${files.length === 1 ? "that copy is damaged and may still hold its words. Delete the file" : "those copies are damaged and may still hold its words. Delete the files"} in your twin’s folder to be rid of them. Each forget will name ${files.length === 1 ? "it" : "them"} until then.`,
+};
+
 /** At a field or a button that writes into the twin, while the twin is a copy (rt-87). */
 export const SWITCHED_OFF_HERE = "This twin is a copy of what GigRadar holds, so this is switched off.";
 export const SWITCHED_OFF = `${SWITCHED_OFF_HERE} What you typed stays here.`;

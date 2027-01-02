@@ -55,9 +55,11 @@ import { withAnswer } from "./came-with.ts";
 import { answersOn } from "./said-before.ts";
 import { certificateNameKey, sameCertificate } from "./certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
+import { keepNamesOf } from "./kept-names.ts";
 import { pruneEmptyAutoMadeEmployer } from "./employer-edges.ts";
 import { datesDisagree, sharedDate } from "./conflicts.ts";
 import { onOneSource, sourceKeyOf } from "./distinct-sources.ts";
+import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { datesOf } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdgeRelation } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -1803,6 +1805,12 @@ async function inSlices<T, C>(
 
 // ---- look ----
 
+/** A date the change took over from the fact on file, unless only a held paper says it. */
+const mayShow = (line: AutoFactCandidate, end: "from" | "to", date: string | null): string | null => {
+  const dates = line.fact?.dates;
+  return dates && date !== null && dates.on[end] === date ? dates.shown[end] : date;
+};
+
 function summarizeLook(
   settings: AutoSettings,
   level: AutoLevel,
@@ -1845,8 +1853,8 @@ function summarizeLook(
           name: line.name,
           employer: line.employer ?? "",
           sources: said.sources,
-          from: said.kind === "fact" ? said.change.from ?? null : null,
-          to: said.kind === "fact" ? said.change.to ?? null : null,
+          from: said.kind === "fact" ? mayShow(line, "from", said.change.from ?? null) : null,
+          to: said.kind === "fact" ? mayShow(line, "to", said.change.to ?? null) : null,
         });
       }
     }
@@ -2503,9 +2511,13 @@ function refuseWhilePassRuns(db: DatabaseSync): void {
 /** What an undo knows beforehand. Empty maps: each line is read when its turn comes. */
 interface UndoPlan { hasUndone: boolean; sugsByAccept: ReadonlyMap<number, readonly number[]>; suggestionRows: ReadonlyMap<number, SuggestionRow> }
 
+const named = new WeakSet<UndoPlan>();
 /** What the lines undone in one write share. */
 function undoStep(db: DatabaseSync, plan: UndoPlan, press: string, now: string) {
   let nameCtx: { holds: Holds; states: ReturnType<typeof statesFor> } | undefined;
+  // Once for a whole undo: what the owner made private is private under each of its names, when it is taken in again.
+  if (!named.has(plan)) keepNamesOf(db, (db.prepare("SELECT DISTINCT target FROM auto_accepts WHERE state = 'active' AND made = 1 AND target LIKE 'node:%'").all() as Array<{ target: string }>).map((row) => Number(row.target.slice(5))), now);
+  named.add(plan);
   return {
     plan,
     press,
@@ -3104,7 +3116,12 @@ function resolveVisibleEmployer(rawName: string, states: ReturnType<typeof state
   return { employer: rawName, employerHeld: false };
 }
 
-function employerOfNode(nodeId: number, states: ReturnType<typeof statesFor>, facts: FactIdentities): EmployerLookup {
+function employerOfNode(nodeId: number, states: ReturnType<typeof statesFor>, facts: FactIdentities, details: FactsShown): EmployerLookup {
+  const found = employerOnFile(nodeId, states, facts);
+  // Only a held paper ties them: that one is held is said, and not its name.
+  return details.touched(nodeId) && found.employer !== null && facts.byId.get(nodeId)?.[0]?.row.kind !== "employer" && details.employer(nodeId, found.employer) === null ? { employer: null, employerHeld: true } : found;
+}
+function employerOnFile(nodeId: number, states: ReturnType<typeof statesFor>, facts: FactIdentities): EmployerLookup {
   const entry = facts.byId.get(nodeId)?.[0];
   if (!entry) return { employer: null, employerHeld: false };
   if (entry.row.kind === "employer") {
@@ -3145,12 +3162,13 @@ function employerOfAccept(
   holds: Holds,
   states: ReturnType<typeof statesFor>,
   facts: FactIdentities,
+  details: FactsShown,
   cache?: OverviewLookupCache,
 ): EmployerLookup {
   if (row.line_kind === "employer") return { employer: null, employerHeld: false };
   if (row.state !== "undone") {
     if (row.target.startsWith("node:")) {
-      return employerOfNode(Number(row.target.slice(5)), states, facts);
+      return employerOfNode(Number(row.target.slice(5)), states, facts, details);
     }
     if (row.target.startsWith("edge:")) {
       const edgeId = Number(row.target.slice(5));
@@ -3158,8 +3176,8 @@ function employerOfAccept(
         cache?.edges.get(edgeId) ??
         (db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?").get(edgeId) as { from_id: number; to_id: number } | undefined);
       if (!edge) return { employer: null, employerHeld: false };
-      const fromRes = employerOfNode(Number(edge.from_id), states, facts);
-      const toRes = employerOfNode(Number(edge.to_id), states, facts);
+      const fromRes = employerOfNode(Number(edge.from_id), states, facts, details);
+      const toRes = employerOfNode(Number(edge.to_id), states, facts, details);
       return {
         employer: fromRes.employer ?? toRes.employer,
         employerHeld: fromRes.employerHeld || toRes.employerHeld,
@@ -3196,15 +3214,17 @@ function whenOfAccept(
   db: DatabaseSync,
   row: { id: number; target: string; state: "active" | "undone" },
   holds: Holds,
+  details: FactsShown,
 ): string | null {
   if (row.state !== "undone") {
     if (!row.target.startsWith("node:")) return null;
     const nodeId = Number(row.target.slice(5));
     if (!Number.isSafeInteger(nodeId)) return null;
-    const node = db
-      .prepare("SELECT kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
-      .get(nodeId) as { kind: FactRow["kind"]; valid_from: string | null; valid_to: string | null; attributes: string | null } | undefined;
-    if (!node) return null;
+    const onFile = db
+      .prepare("SELECT id, kind, valid_from, valid_to, attributes FROM career_nodes WHERE id = ?")
+      .get(nodeId) as { id: number; kind: FactRow["kind"]; valid_from: string | null; valid_to: string | null; attributes: string } | undefined;
+    if (!onFile) return null;
+    const node = details.row(onFile);
     const d = datesOf({
       kind: node.kind,
       validFrom: node.valid_from,
@@ -3848,6 +3868,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
     }
   }
   const cache: OverviewLookupCache = { facts, edges, empEdgesByFrom };
+  const details = factsShown(db, { evHolds: evidenceHolds(db, holds) });
 
   const jobsByPass = new Map<number, Map<string, AutoLogJob>>();
   const resolvedCache = new Map<number, { name: string | null; employer: string | null; employerHeld: boolean; job: ResolvedJob }>();
@@ -3855,7 +3876,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
     let cached = resolvedCache.get(row.id);
     if (!cached) {
       const name = nameOfAccept(db, row, { holds, states, cache });
-      const empRes = name === null ? { employer: null, employerHeld: false } : employerOfAccept(db, row, holds, states, facts, cache);
+      const empRes = name === null ? { employer: null, employerHeld: false } : employerOfAccept(db, row, holds, states, facts, details, cache);
       const job = jobOfAccept(db, row, name, empRes.employer, states, facts, cache);
       cached = { name, employer: empRes.employer, employerHeld: empRes.employerHeld, job };
       resolvedCache.set(row.id, cached);
@@ -3984,7 +4005,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
             ? `sosia:edge/${edgeOf(row)}`
             : null;
     const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, evHolds, aside, keyOf, docNames, epCache, employerHeld);
-    const when = name === null ? null : whenOfAccept(db, row, holds);
+    const when = name === null ? null : whenOfAccept(db, row, holds, details);
     const rating = name === null ? null : ((ratingOf?.get(row.id) as { rating: AutoRating } | undefined)?.rating ?? null);
     const yes = name !== null && row.state === "active" && states(row.target.startsWith("edge:") ? { edgeId: edgeOf(row) } : { nodeId: factOf(row) }).state === "yes";
     return {
@@ -4429,7 +4450,7 @@ function openToJudge(db: DatabaseSync, holds: Holds, all: readonly JudgedAccept[
   const denied = db.prepare("SELECT id, source FROM career_evidence WHERE target = ? AND stance = 'denies'");
   const rest = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
 
-  const open: OpenLine[] = [];
+  const open: OpenLine[] = [], details = factsShown(db, { evHolds });
   for (const row of all) {
     if (byTarget.get(row.target) !== row) continue;
     const edge = row.target.startsWith("edge:"), id = edge ? edgeOf(row) : factOf(row);
@@ -4441,11 +4462,11 @@ function openToJudge(db: DatabaseSync, holds: Holds, all: readonly JudgedAccept[
       const [from, to] = [careerNodeKey(ends.from_kind, ends.from_name), careerNodeKey(ends.to_kind, ends.to_name)];
       if (disputed.nodes.has(ends.from_id) || disputed.nodes.has(ends.to_id) || disputed.ties.has(`${from}|${to}`) || disputed.ties.has(`${to}|${from}`)) continue;
     } else if (edge || disputed.nodes.has(id)) continue;
-    const at = employerOfAccept(db, row, holds, states, facts);
+    const at = employerOfAccept(db, row, holds, states, facts, details);
     if (at.employerHeld) continue;
     open.push({ row, name: nameOfAccept(db, row, { holds, states })!, employer: at.employer, ends });
   }
-  return { open, states, evHolds, aside };
+  return { open, states, evHolds, aside, details };
 }
 
 /** What "wrong" would do to a line now, as its card says it. */
@@ -4474,7 +4495,7 @@ export function judgeHand(db: DatabaseSync, opts: { fewest?: number } = {}): Jud
   };
   const all = hasTable(db, "auto_ratings") ? (db.prepare(IN_USE).all() as unknown as JudgedAccept[]) : [];
   if (!all.length) return { lines: [], ...tally, open: 0 };
-  const holds = sourceHolds(db), { open, states, evHolds, aside } = openToJudge(db, holds, all);
+  const holds = sourceHolds(db), { open, states, evHolds, aside, details } = openToJudge(db, holds, all);
   if (open.length < (opts.fewest ?? FEWEST)) return { lines: [], ...tally, open: open.length };
 
   // Pass by pass, one of each kind in turn.
@@ -4498,7 +4519,7 @@ export function judgeHand(db: DatabaseSync, opts: { fewest?: number } = {}): Jud
     kind: row.line_kind,
     name,
     employer,
-    when: whenOfAccept(db, row, holds),
+    when: whenOfAccept(db, row, holds, details),
     link: ends ? `sosia:edge/${edgeOf(row)}` : `sosia:fact/${factOf(row)}`,
     made: row.made === 1,
     ...wrongOf(db, row.id, { holds, states }),

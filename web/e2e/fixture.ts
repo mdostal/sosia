@@ -22,7 +22,7 @@ export interface Served {
   folders?: string[];
   /** "own" and "own-asked": where the made-up GigRadar and the twin are. */
   gigradar?: { source: string; gigradar: string; home: string };
-  /** "pieces" and the "questions" ones: each piece's address by its name. */
+  /** Each piece's address: by its name for "pieces", "places" and "questions", by its kind and case for "held-everywhere". */
   links?: Record<string, string>;
 }
 

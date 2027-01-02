@@ -31,12 +31,15 @@ export { activeJoinedSources, joinedInto, joinedTrail };
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { factIdentities } from "./suggestion-identity.ts";
+import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { attributesShown } from "./held-names.ts";
 import { emptyAgain, fillFrom, lastPiece, type FillEntry, type Stood } from "./join-fill.ts";
 import { giveUpFills } from "./join-held.ts";
-import { giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
+import { keepName } from "./kept-names.ts";
+import { dropMarks, everForgotten, giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
 import { saidTwo } from "./same-name-key.ts";
 import { standing } from "./twin.ts";
+import { dropFact, settleApart } from "./yes-went.ts";
 
 /** Kinds that may be joined. Certificates are excluded (D29: their number and date tell them apart). */
 export const JOINABLE_KINDS: readonly CareerNodeKind[] = ["skill", "employer", "role", "client", "project"];
@@ -91,6 +94,8 @@ export type MovedEntry =
   | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number; over?: 1; stood?: Stood[] }
   | FillEntry
   | ({ t: "marks"; id: number } & HadMarks)
+  /** Papers of the kept fact's own, or of a tie of it, were forgotten since, and with them its yes (yes-went.ts). */
+  | { t: "went"; node?: string; edges?: Array<[number, string]> }
   | { t: "drop"; id: number; at: string };
 
 const STATE_OF: readonly ConfirmationState[] = ["inferred", "proposed", "owner_confirmed"];
@@ -280,9 +285,10 @@ function buildSide(
   aside: ReadonlySet<number>,
   sourceKey: ReturnType<typeof sourceKeyOf>,
   states: ReturnType<typeof statesFor>,
+  details: FactsShown,
 ): { side: Side; visibleEdges: Array<{ id: number; from_id: number; to_id: number; relation: string; other_id: number; other_name: string; other_kind: CareerNodeKind }> } {
   const rowDatesHeld = datesHeldForNode(db, row.id, holds, evHolds, aside, states);
-  const { from, to } = rowDatesHeld ? { from: null, to: null } : datesOfRow(row, several);
+  const { from, to } = rowDatesHeld ? { from: null, to: null } : datesOfRow(details.row(row), several);
   const edgeRows = db
     .prepare(
       `SELECT e.id, e.from_id, e.to_id, e.relation,
@@ -317,7 +323,7 @@ function buildSide(
     }
   }
   if (!employer && !hasHiddenEmployerEdge && !rowDatesHeld && (row.kind === "role" || row.kind === "project" || row.kind === "outcome")) {
-    const attr = attributesShown(db, row.name, parseAttr(row.attributes), states, holds);
+    const attr = attributesShown(db, row.name, parseAttr(details.row(row).attributes), states, holds);
     if (typeof attr.suggestionEmployer === "string" && attr.suggestionEmployer.trim()) {
       employer = attr.suggestionEmployer.trim();
     }
@@ -368,10 +374,10 @@ export function joinLook(db: DatabaseSync, keep: number, drop: number): JoinLook
   const states = statesFor(db, holds);
   const shows = edgesShown(db, "owner", undefined, states);
   const sourceKey = sourceKeyOf(db);
-  const several = severalEmployers(db);
+  const several = severalEmployers(db), details = factsShown(db, { evHolds, aside });
 
-  const keepBuilt = buildSide(db, keepRow, several, shows, holds, evHolds, aside, sourceKey, states);
-  const dropBuilt = buildSide(db, dropRow, several, shows, holds, evHolds, aside, sourceKey, states);
+  const keepBuilt = buildSide(db, keepRow, several, shows, holds, evHolds, aside, sourceKey, states, details);
+  const dropBuilt = buildSide(db, dropRow, several, shows, holds, evHolds, aside, sourceKey, states, details);
   const refused = refusalReason(db, keepRow, dropRow, keepNode, dropNode);
 
   let doubled = 0;
@@ -1070,6 +1076,9 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       }
     }
 
+    // A yes whose paper was forgotten meanwhile does not come back with the rows it was on.
+    const nothingLeft = settleApart(db, keepId, dropId, moved, () => everForgotten(db));
+
     // Restore find_index for `keep`, `drop`, and unheld, non-set-aside evidence of shown un-withdrawn edges.
     reindexFact(db, keepId, []);
     reindexFact(db, dropId, []);
@@ -1094,7 +1103,12 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       }
     }
 
-    db.prepare("UPDATE joins SET undone_at = ? WHERE id = ?").run(now, join);
+    if (nothingLeft) {
+      db.prepare("DELETE FROM joins WHERE keep_id = ? OR drop_id = ?").run(keepId, keepId);
+      keepName(db, keepId, now);
+      dropFact(db, keepId);
+      dropMarks(db, `sosia:fact/${keepId}`);
+    } else db.prepare("UPDATE joins SET undone_at = ? WHERE id = ?").run(now, join);
     return { drop: `sosia:fact/${dropId}` };
   }));
 }

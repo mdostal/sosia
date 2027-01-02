@@ -162,7 +162,7 @@ it("forgetting the other one's source takes what it filled, and leaves what the 
   write(home, (db) => db.prepare("UPDATE career_nodes SET last_practiced_at = '2026-05' WHERE id = ?").run(own));
   expect(read(home, (db) => find(db, WORD))).not.toEqual([]);
   forget(home, secret.doc);
-  expect(row(own)).toMatchObject({ name: "Ash Glazing", summary: null, fluency_tier: null, confidence: null, evidence_refs: "[]", attributes: "{}", last_practiced_at: "2026-05" });
+  expect(row(own)).toMatchObject({ name: "Ash Glazing", summary: null, fluency_tier: null, confidence: null, evidence_refs: "[]", attributes: '{"ownerSaw":[]}', last_practiced_at: "2026-05" });
   expect(JSON.stringify(dump())).not.toContain(WORD);
   expect(read(home, (db) => find(db, WORD))).toEqual([]);
 });

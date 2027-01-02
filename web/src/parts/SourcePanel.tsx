@@ -18,10 +18,12 @@ import { docIdOf, PaperHoldPanel, PaperLiveRegions, PaperWordsBox, usePaperHoldF
 import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
 import { SEEN_LEVELS, seenFrom } from "./seen.ts";
 import { RecordingWhy } from "./RecordingHold.tsx";
+import { DamagedCopies, damagedIn } from "./DamagedCopies.tsx";
 import { State } from "./State.tsx";
+import { DAMAGED_COPY } from "./states.ts";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"] } | { state: "failed"; message: string };
+type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"]; marksStay?: string | undefined; copiesLeft?: string[] | undefined } | { state: "failed"; message: string };
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
@@ -141,7 +143,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
 
   const forgotten = (goes: WhatGoes) => {
     // A late response must refresh the record without replacing a different source.
-    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn } : current);
+    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn, marksStay: goes.marksStay, copiesLeft: goes.copiesLeft } : current);
     onForgotten?.();
   };
 
@@ -183,7 +185,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "forgotten" && (
         <p ref={confirmation} tabIndex={-1} role="status" className="source-body">
-          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.
+          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.{loaded.marksStay ? ` ${loaded.marksStay}` : ""}{loaded.copiesLeft?.length ? ` ${DAMAGED_COPY.left(loaded.copiesLeft)}` : ""}
         </p>
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
@@ -322,6 +324,17 @@ interface PanelPaperHold {
   onShowWords: () => void;
 }
 
+/** A detail that is missing while a paper of it is held is not shown. That is not the same as not on file. */
+function certificateLine(of: { issuer: string | null; credentialId?: string | null; validFrom: string | null; validTo: string | null }, held: boolean | undefined): string {
+  const missing = held ? "not shown" : "not on file", first = held ? "Not shown" : "Not on file";
+  return [
+    `Giver: ${of.issuer ?? first}`,
+    ...(of.credentialId === undefined ? [] : [`Number: ${of.credentialId ?? first}`]),
+    `Earned ${of.validFrom ?? `date ${missing}`}`,
+    of.validTo ? `ran out in ${of.validTo}` : `Expiry ${missing}`,
+  ].join(" · ");
+}
+
 function Body({ link, found, paperHold, onSessionEnded }: { link: string; found: Opened; paperHold: PanelPaperHold | null; onSessionEnded: () => void }) {
   const [, kind, id, unit, place] = LINK.exec(link) ?? [];
   const isDocLink = /^sosia:document\/\d+/.test(link);
@@ -332,8 +345,9 @@ function Body({ link, found, paperHold, onSessionEnded }: { link: string; found:
         <p className="soft">{node.kind}</p>
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
-        {node.kind === "certification" && <p>Giver: {typeof node.attributes?.issuer === "string" ? node.attributes.issuer : "Not on file"} · Number: {found.fact.certificate?.credentialId ?? "Not on file"} · Earned {node.validFrom ?? "date not on file"} · {node.validTo ? `ran out in ${node.validTo}` : "Expiry not on file"}</p>}
-        {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</li>)}</ul>}
+        {node.kind === "certification" && <p>{certificateLine({ issuer: typeof node.attributes?.issuer === "string" ? node.attributes.issuer : null, credentialId: found.fact.certificate?.credentialId ?? null, validFrom: node.validFrom ?? null, validTo: node.validTo ?? null }, found.fact.notShown)}</p>}
+        {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · {certificateLine(c, c.datesHeld)}</li>)}</ul>}
+        {found.fact.notShown && <p className="soft">One of its sources is held. What only that source says is not shown.</p>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
         {found.answer === "disputed" && (
           <>
@@ -723,12 +737,14 @@ type Forgetting = { state: "idle" } | { state: "asking" } | { state: "shown"; go
 function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onForgotten: (goes: WhatGoes) => void; onSessionEnded: () => void }) {
   const [step, setStep] = useState<Forgetting>({ state: "idle" });
   const [problem, setProblem] = useState<string | null>(null);
+  const [damaged, setDamaged] = useState<string[] | null>(null);
   const name = useId();
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    if (step.state === "shown") heading.current?.focus();
-  }, [step.state]);
+    // A damaged copy that stopped it has the focus itself.
+    if (step.state === "shown" && !damaged) heading.current?.focus();
+  }, [step.state, damaged]);
 
   const failed = (error: unknown, fallback: string) => {
     if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -746,13 +762,16 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
       });
   };
 
-  const forget = (goes: WhatGoes) => {
+  const forget = (goes: WhatGoes, leave?: string[]) => {
     setProblem(null);
+    setDamaged(null);
     setStep({ state: "forgetting", goes });
-    send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source })
+    send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source, ...(leave ? { leave } : {}) })
       .then((done) => onForgotten(done.goes))
       .catch((error: unknown) => {
         setStep({ state: "shown", goes });
+        const files = damagedIn(error);
+        if (files) return setDamaged(files);
         failed(error, "Sosia could not forget it. Nothing was forgotten.");
       });
   };
@@ -794,15 +813,17 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
           {goes.publicCopies.length === 1 ? "A public copy you made holds it" : "Public copies you made hold it"}: {goes.publicCopies.map((copy) => copy.file).join(", ")}. Sosia cannot change {goes.publicCopies.length === 1 ? "that file" : "those files"}: write a new copy and put it in {goes.publicCopies.length === 1 ? "its" : "their"} place.
         </p>
       )}
+      {goes.marksStay && <p>{goes.marksStay}</p>}
       <p className="soft">{goes.outOfReach}</p>
       <p>
         <button type="button" className="btn mo-press" onClick={() => forget(goes)} disabled={step.state === "forgetting"}>
           Forget it
         </button>{" "}
-        <button type="button" className="btn mo-press" onClick={() => setStep({ state: "idle" })} disabled={step.state === "forgetting"}>
+        <button type="button" className="btn mo-press" onClick={() => { setDamaged(null); setStep({ state: "idle" }); }} disabled={step.state === "forgetting"}>
           Keep it
         </button>
       </p>
+      {damaged && <DamagedCopies files={damaged} busy={step.state === "forgetting"} onLeave={() => forget(goes, damaged)} />}
       {problem && <p role="alert">{problem}</p>}
     </section>
   );

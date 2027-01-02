@@ -5,15 +5,16 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { type End, endsAnswered } from "./answers-taken.ts";
-import { datesPrint, liveSuggestionsOf, type QuestionAnswerRow, type QuestionContext, type QuestionKind } from "./card-questions.ts";
+import { liveSuggestionsOf, type QuestionAnswerRow, type QuestionContext, type QuestionKind } from "./card-questions.ts";
 import { datesDisagree } from "./conflicts.ts";
-import { datesChosen, isDateChoice, isOwnDates, ownDatesIn, type PaperDates } from "./date-choice.ts";
+import { type ChoiceSaid, datesChosen, isDateChoice, isOwnDates, ownDatesIn, type PaperDates } from "./date-choice.ts";
+import { datesPrint } from "./question-prints.ts";
 
 const ENDS = ["from", "to"] as const;
 const year = (date: string): string => date.slice(0, 4);
 const sorted = (values: Iterable<string>): string[] => [...new Set(values)].sort();
 
-interface Undo { asked?: End[]; ends?: End[]; covers?: End[]; taken?: number[]; prevFrom?: string | null; prevTo?: string | null; pair?: unknown }
+interface Undo { asked?: End[]; ends?: End[]; covers?: End[]; taken?: number[]; prevFrom?: string | null; prevTo?: string | null; pair?: unknown; /** Who gave the years that stood beside each other (card-questions.ts). */ seen?: ChoiceSaid }
 interface Kept { row: QuestionAnswerRow; ids: number[]; undo: Undo | null; n: number }
 interface Index { ofLine: Map<number, Kept[]>; ofFact: Map<number, Kept[]>; of: Map<QuestionAnswerRow, Kept> }
 const indexes = new WeakMap<ReadonlyMap<string, QuestionAnswerRow>, Index>();
@@ -56,26 +57,33 @@ export interface DatesSaid {
   /** The ends to ask about now. */
   asks: Record<End, boolean>;
   question: string;
+  /** The years in that print, also one they typed; "pres" for still there. */
+  years: Record<End, string[]>;
   words: Partial<Record<End, EndSaid>>;
 }
 
 /**
  * The question about the dates of a line, and what the owner said about it. `years`: every date given for an end, of the
- * fact first. `givers`: the same by source, for what a pick means.
+ * fact first. `givers`: the same by source, for what a pick means; the fact first, and `dropId` of one joined into it.
  */
-export function datesSaid(db: DatabaseSync, ctx: QuestionContext, line: { scope: string; fact: number | null; ids: readonly number[]; from: readonly string[]; to: readonly string[]; givers: readonly PaperDates[] }): DatesSaid {
+export function datesSaid(db: DatabaseSync, ctx: QuestionContext, line: { scope: string; fact: number | null; ids: readonly number[]; from: readonly string[]; to: readonly string[]; givers: ReadonlyArray<PaperDates & { dropId?: number }> }): DatesSaid {
   const given: Record<End, string[]> = { from: [...line.from], to: [...line.to] }, asks = { from: datesDisagree(given.from), to: datesDisagree(given.to) };
-  const print = (): string => datesPrint(line.scope, given.from.map(year), given.to.map(year));
+  const years = (): DatesSaid["years"] => ({ from: sorted(given.from.map(year)), to: sorted(given.to.map(year)) });
+  const print = (): string => datesPrint(line.scope, years().from, years().to);
   const index = indexOf(ctx.answers), same = asks.from || asks.to ? ctx.answers.get(print()) : undefined, direct = same?.state === "answered" ? index.of.get(same) : undefined;
   const said = saidOn(ctx, "dates", line.fact === null ? [] : [line.fact], line.ids).filter((one) => line.fact !== null || one.row.about === null);
   if (direct && !said.includes(direct)) said.push(direct);
   const words: DatesSaid["words"] = {};
-  if (!said.length) return { asks, question: print(), words };
+  if (!said.length) return { asks, question: print(), years: years(), words };
   const known = new Map<Kept, Record<End, Set<string>>>();
   const knownTo = (one: Kept): Record<End, Set<string>> => {
     let years = known.get(one);
     if (!years) {
-      const sources = liveSuggestionsOf(db, one.ids, ctx).flatMap(({ sources }) => sources), before = { from: one.undo?.prevFrom, to: one.undo?.prevTo };
+      const { seen, prevFrom, prevTo } = one.undo ?? {}, before = { from: prevFrom, to: prevTo };
+      // What others on file gave beside it counts as seen, also when the question goes by another number since (question-sides.ts).
+      // What the fact itself said then is `before`; an answer that changed nothing on it, or that lost that with a paper, has none.
+      const onFile = line.givers.filter((giver, i) => (giver.dropId !== undefined ? seen?.n.includes(giver.dropId) : i === 0 && line.fact !== null && prevFrom === undefined && seen?.n.includes(line.fact)));
+      const sources = [...liveSuggestionsOf(db, [...new Set([...one.ids, ...(seen?.s ?? [])])], ctx).flatMap(({ sources }) => sources), ...onFile];
       known.set(one, (years = { from: new Set(), to: new Set() }));
       for (const end of ENDS) for (const date of [...sources.map((source) => source[end]), before[end]]) if (date) years[end].add(year(date));
     }
@@ -83,14 +91,17 @@ export function datesSaid(db: DatabaseSync, ctx: QuestionContext, line: { scope:
   };
   const asked = { ...asks };
   for (const end of ENDS) {
-    const one = said.find((one) => (one === direct ? asked[end] : endsAnswered(one.row.answer!, one.undo)?.includes(end) ?? line.fact === null));
+    const about = said.filter((one) => (one === direct ? asked[end] : endsAnswered(one.row.answer!, one.undo)?.includes(end) ?? line.fact === null));
+    const isMine = (one: Kept): boolean => one === direct || (line.fact === null ? one.row.about === null : index.ofFact.get(line.fact)?.includes(one) === true);
+    // What they said of this very thing goes before what they said of a line while it waited.
+    const one = about.find(isMine) ?? about[0];
     if (!one) continue;
     const answer = one.row.answer!, typed = isOwnDates(answer), unknown = answer === "unknown", picked = isDateChoice(answer);
     const dates = typed ? ownDatesIn(answer) : picked ? (line.fact !== null && datesChosen(answer, line.givers.slice(0, 1))) || datesChosen(answer, line.givers) : null;
-    const at = dates?.[end] ?? null, mine = one === direct || (line.fact === null ? one.row.about === null : index.ofFact.get(line.fact)?.includes(one));
+    const at = dates?.[end] ?? null, mine = isMine(one);
     const years = knownTo(one)[end], news = given[end].some((date) => !years.has(year(date)) && (at === null || year(date) !== year(at)));
     const legacy = !typed && !unknown && !picked;
-    const holds = Boolean(mine) && (one === direct || (!news && !legacy && endsAnswered(answer, one.undo) !== null)) && (!picked || dates !== null);
+    const holds = mine && (one === direct || (!news && !legacy && endsAnswered(answer, one.undo) !== null)) && (!picked || dates !== null);
     words[end] = { question: one.row.question, answer, holds, typed, at, ...(typed && at === null ? { present: true as const } : {}), ...(unknown ? { unknown: true as const } : {}), ...(legacy ? { legacy: true as const } : {}) };
     if (holds) asks[end] = false;
     else if (typed) {
@@ -99,7 +110,7 @@ export function datesSaid(db: DatabaseSync, ctx: QuestionContext, line: { scope:
       asks[end] = at === null ? other : datesDisagree(given[end]);
     }
   }
-  return { asks, question: print(), words };
+  return { asks, question: print(), years: years(), words };
 }
 
 /** An answer on "one job or two?" or "which version?" that still holds: no title and no year is new to it. */

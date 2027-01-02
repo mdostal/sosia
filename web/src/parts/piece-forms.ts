@@ -98,6 +98,39 @@ export class FormsKeep {
     for (const link of links) this.say(link);
   }
 
+  /**
+   * The records changed hands. What is typed and chosen stays; what the open form lists is read again behind it, and a choice
+   * stays only where the same number still has the same name. A receipt goes: its Undo names something of the other twin.
+   */
+  moved(): void {
+    for (const [link, { open }] of [...this.all]) {
+      this.set(link, { receipt: null, error: null, undoing: false });
+      if (!open || open.saving) continue;
+      const id = factId(link), quiet = <T>(ask: () => Promise<T>, came: (value: T) => void) => this.ask(link, ask, (got) => void (got.state === "ready" && came(got.value)));
+      if (open.form === "where") {
+        // One that never came says so, and can be asked for again.
+        if (open.got.state !== "ready") this.read(link);
+        else quiet(() => getPlaces(id), ({ places }) => {
+          const now = this.of(link).open, picked = now?.form === "where" ? now.picked : null;
+          this.change<WhereForm>(link, "where", { got: { state: "ready", value: places }, picked: places.find((one) => one.id === picked?.id && one.name === picked.name) ?? null });
+        });
+      } else if (open.other) {
+        const { other } = open;
+        if (open.look.state !== "ready") this.read(link);
+        else quiet(() => lookAtBoth(id, other.id), (look) => {
+          const now = this.ofJoin(link);
+          if (now?.other !== other || now.look.state !== "ready") return;
+          const names = (one: JoinLook) => [one.keep, one.drop].map((side) => `${side.link} ${side.name}`).sort().join();
+          const same = names(look) === names(now.look.value);
+          // Another thing under that number: back to the list of names, with what was typed there.
+          if (same) this.change<JoinForm>(link, "join", { look: { state: "ready", value: look } });
+          else this.compare(link, null);
+        });
+      } else if (open.others.state !== "ready") this.read(link);
+      else quiet(() => getOthers(id), ({ others }) => this.change<JoinForm>(link, "join", { others: { state: "ready", value: others } }));
+    }
+  }
+
   /** Stands a receipt on a page. */
   leave(link: string, receipt: Receipt): void {
     this.set(link, { receipt, error: null, undoing: false });

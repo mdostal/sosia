@@ -148,6 +148,9 @@ const pairKey = (pair: SameName): string => `${pair.own.id}-${pair.other.id}`;
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
 export const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
 
+/** What a card says for a detail it does not have. While a paper of the fact is held, that is "not shown" and never "not on file". */
+const missing = (of: { notShown?: true }, without: string, held = "not shown"): string => (of.notShown ? held : without);
+
 /** The words of a test say what a yes does to the level on file, so a yes sends them along: the server refuses when they no longer hold. */
 export async function sayYes(row: WaitingRow, more: Record<string, unknown>, changed: (now: WaitingRow) => void): Promise<Accepted> {
   try {
@@ -884,11 +887,11 @@ export function Waiting({
                     <p>Giver: {row.change.issuer ?? "not on file"} · Number: {row.change.credentialId ?? "not on file"} · Earned: {row.change.from ?? "not on file"} · Expiry: {row.change.to ?? "not on file"}{row.change.skills?.length ? ` · Backs: ${row.change.skills.join(", ")}` : ""}</p>
                   )}
                   {!row.held && row.existing && row.change?.do === "fact" && <div className="existing-fact">
-                    <p>{row.existing.confirmed === false ? "On file, unconfirmed:" : "You said"} {row.existing.from ?? "unknown"} to {row.existing.to ?? "unknown"}; this file says {row.change.from ?? "unknown"} to {row.change.to ?? "unknown"}.</p>
-                    <p>On file: {row.existing.summary ?? "not on file"}. This file: {row.change.summary ?? "not on file"}.</p>
+                    <p>{row.existing.notShown && !row.existing.from && !row.existing.to ? "On file, with years that are not shown" : <>{row.existing.confirmed === false ? "On file, unconfirmed:" : "You said"} {row.existing.from ?? missing(row.existing, "unknown")} to {row.existing.to ?? missing(row.existing, "unknown")}</>}; this file says {row.change.from ?? "unknown"} to {row.change.to ?? "unknown"}.</p>
+                    <p>On file: {row.existing.summary ?? missing(row.existing, "not on file")}. This file: {row.change.summary ?? "not on file"}.</p>
                     <p>{row.existing.confirmed === false ? "Yes confirms this file’s details shown here. Change it first to edit them." : "A yes adds the source. Change it first to edit your record."}</p>
                   </div>}
-                  {!row.held && !!row.matches?.length && <section><p>{row.matches.length > 1 ? "Which fact is this? More than one could match. Review both records before saying yes." : "Is this the same one? A start date is missing on one side, so only you can say."}</p><ul>{row.matches.map(match=><li key={match.link}><a href={openHref(match.link)}>{match.name}</a> · {match.employer ?? 'Employer unknown'} · {match.from ?? 'Start unknown'} to {match.to ?? 'end unknown'}<p>{match.summary ?? 'No summary on file'}</p><p>{match.confirmed ? 'Yes adds this source to this record.' : 'Yes confirms the proposed details shown above for this record.'}</p>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={()=>yes(row,{target:Number(match.link.split('/')[1])})}>Yes, for {match.name} at {match.employer ?? 'unknown employer'}</button>}</li>)}</ul>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={() => yes(row, { target: "new" })}>{row.matches.length > 1 ? "None of these, it is a new one" : "No, it is a new one"}</button>}</section>}
+                  {!row.held && !!row.matches?.length && <section><p>{row.matches.length > 1 ? "Which fact is this? More than one could match. Review both records before saying yes." : "Is this the same one? A start date is missing on one side, so only you can say."}</p><ul>{row.matches.map(match=><li key={match.link}><a href={openHref(match.link)}>{match.name}</a> · {match.employer ?? missing(match, 'Employer unknown', 'Employer not shown')} · {match.from ?? missing(match, 'Start unknown', 'Start not shown')} to {match.to ?? missing(match, 'end unknown', 'end not shown')}<p>{match.summary ?? missing(match, 'No summary on file', 'Summary not shown')}</p><p>{match.confirmed ? 'Yes adds this source to this record.' : 'Yes confirms the proposed details shown above for this record.'}</p>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={()=>yes(row,{target:Number(match.link.split('/')[1])})}>Yes, for {match.name} at {match.employer ?? missing(match, 'unknown employer', 'an employer that is not shown')}</button>}</li>)}</ul>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={() => yes(row, { target: "new" })}>{row.matches.length > 1 ? "None of these, it is a new one" : "No, it is a new one"}</button>}</section>}
                   {row.held && (
                     <p>
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.
@@ -966,7 +969,7 @@ export function Waiting({
                     <h2 id={heading}>{fact.name}</h2>
                     <p className="soft">
                       {fact.kind}
-                      {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
+                      {fact.level ? `, ${fact.level}` : fact.levelNotShown ? ", level not shown" : ", level not set"} · {fact.proofMeans}
                     </p>
                     {fact.saidByGigradar && <p className="soft">GigRadar says you confirmed this</p>}
                   </div>

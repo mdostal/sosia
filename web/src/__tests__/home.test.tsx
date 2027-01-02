@@ -64,6 +64,16 @@ describe("home", () => {
     expect(missing.textContent).toMatch(/1\s*suggestion waits for your yes/);
   });
 
+  it("a level that is not shown is never called one that is not there", async () => {
+    const waits = waitingFacts([fact(1, "Ash glazing", { levelNotShown: true }), fact(2, "Knot tying")]);
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, skills: 6, skillsWithLevel: 4, levelsNotShown: 1 } } }, "/api/facts": waits });
+    render(<Home onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("list", { name: "What is missing" })).textContent).toMatch(/1\s*skill has no level yet/);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    expect(list.textContent).toContain("level not shown");
+    expect(list.textContent).toContain("level not set");
+  });
+
   it("offers Waiting when only a suggestion waits", async () => {
     fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsConfirmed: 9, skillsWithLevel: 6, heldEvidence: 0, held: {}, suggestionsWaiting: 2 } } }, "/api/facts": waitingFacts(), "/api/waiting": waitingFacts() });
     render(<Home onSessionEnded={() => {}} />);

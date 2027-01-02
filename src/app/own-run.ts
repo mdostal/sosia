@@ -3,10 +3,14 @@
 // passes, and ends with what came of it. It is never stopped half way: whoever asked may be gone by then.
 import fs from "node:fs";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 
 import { openTwin } from "../home.ts";
 import { gigradarEverAsked } from "../import-gigradar.ts";
 import { BusyError } from "../lock.ts";
+import { documentHeld } from "../paper-held.ts";
+import { recordingHoldOf } from "../recording-hold.ts";
+import { factHidden, statesFor } from "../state.ts";
 import { switchBack, switchNow, type SwitchNowStage } from "../switch.ts";
 import { isDiskFull } from "../twin-problem.ts";
 import type { OwnRefusal, WrittenKind } from "../../web/src/api/own.ts";
@@ -56,8 +60,16 @@ export function refusalOf(error: unknown): { code: OwnRefusal; message: string }
 
 const SHOWN = 3;
 const KINDS = { fact: ["career_nodes", "name"], document: ["documents", "name"], recording: ["episodes", "title"], suggestion: null } as const;
+/** Whether a name may be said: a held paper's or recording's own name can be the private part. */
+function sayable(db: DatabaseSync): (kind: "fact" | "document" | "recording", id: number) => boolean {
+  const states = statesFor(db);
+  return (kind, id) => (kind === "fact" ? !factHidden(states, id) : kind === "document" ? documentHeld(db, id) === null : recordingHoldOf(db, id) === null);
+}
 
-/** What was written since the switch, by kind and with a few names: the links alone say little to a person. */
+/**
+ * What was written since the switch, by kind and with a few names: the links alone say little to a person. What only a held
+ * paper says is counted and has no name here, as everywhere.
+ */
 export function namedSince(home: string, links: readonly string[]): WrittenKind[] {
   const found = new Map<WrittenKind["kind"], Set<string>>();
   for (const one of links) {
@@ -65,13 +77,19 @@ export function namedSince(home: string, links: readonly string[]): WrittenKind[
     const kind = one.endsWith(" (removed)") ? "removed" : (/^sosia:(fact|document|recording|suggestion)\/\d+$/.exec(link)?.[1] as keyof typeof KINDS | undefined) ?? "other";
     found.set(kind, (found.get(kind) ?? new Set()).add(link));
   }
-  const db = openTwin(home);
+  const db = openTwin(home), may = sayable(db);
   try {
     return (["fact", "document", "recording", "suggestion", "other", "removed"] as const).flatMap((kind) => {
       const all = [...(found.get(kind) ?? [])];
       if (all.length === 0) return [];
       const at = kind === "other" || kind === "removed" ? null : KINDS[kind];
-      const names = at ? all.slice(0, SHOWN).flatMap((link) => (db.prepare(`SELECT ${at[1]} AS name FROM ${at[0]} WHERE id = ?`).get(Number(link.split("/")[1])) as { name: string } | undefined)?.name ?? []) : [];
+      const names: string[] = [];
+      if (at) for (const link of all) {
+        const id = Number(link.split("/")[1]);
+        const row = db.prepare(`SELECT ${at[1]} AS name FROM ${at[0]} WHERE id = ?`).get(id) as { name: string } | undefined;
+        if (row && may(kind as "fact" | "document" | "recording", id)) names.push(row.name);
+        if (names.length === SHOWN) break;
+      }
       return [{ kind, n: all.length, names }];
     });
   } finally {

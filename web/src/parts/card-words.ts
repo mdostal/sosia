@@ -116,7 +116,7 @@ export function closeVersionsWords(n: number): string {
 export function certificateChoiceWords(choices: readonly CertificateChoice[], lineName: string): string[] {
   const said = choices.map((one) => {
     const on = (at: string | null): DateCount[] => (at ? [{ at, sources: 1 }] : []);
-    return [...(one.name === lineName ? [] : [one.name]), one.issuer ?? "no giver on file", ...(one.credentialId ? [`number ${one.credentialId}`] : []), formatLineDates(on(one.from), on(one.to)) ?? "no dates"].join(", ");
+    return [...(one.name === lineName ? [] : [one.name]), one.issuer ?? (one.notShown ? "giver not shown" : "no giver on file"), ...(one.credentialId ? [`number ${one.credentialId}`] : []), formatLineDates(on(one.from), on(one.to)) ?? (one.notShown ? "dates not shown" : "no dates")].join(", ");
   });
   return said.map((words, at) => {
     const alike = said.filter((other) => other === words).length;
@@ -426,3 +426,59 @@ export const joinedWords = (dropped: string, kept: string): string => `Joined ${
 export const joinedStands = (dropped: string, kept: string, staysAt?: string): string =>
   `${staysAt ? `The sources of both now stand under ${kept}. It stays at ${staysAt}.` : `The ties and sources of both now stand under ${kept}.`} ${dropped} has no page of its own until you undo this.`;
 export const apartWords = (kept: string, dropped: string): string => `Undone. ${kept} and ${dropped} are two pages again.`;
+
+// ---------- A certificate the owner types in (rt-103) ----------
+export const CERT_FORM_WORDS = {
+  open: "Type one in",
+  title: "Type a certificate",
+  lead: "For a certificate with no paper yet. What you type is kept as your own word; anything left blank stays “not on file”.",
+  name: "Name",
+  needed: "(needed)",
+  issuer: "Given by",
+  version: "Version",
+  ifKnown: "— if you know it",
+  versionHint: "A version becomes the end of the name (“Orderbase Basics” and 4: “Orderbase Basics 4”).",
+  from: "From — if you know it",
+  fromShort: "From",
+  yearEnough: "(a year is enough)",
+  until: "Until — if you know it",
+  untilShort: "Until",
+  year: "Year",
+  month: "Month",
+  day: "Day",
+  monthHint: "1–12",
+  dayHint: "1–31",
+  number: "Number",
+  numberHint: "Shown on the certificate’s own page, and where it tells two certificates apart. Not in lists, messages or logs.",
+  save: "Save",
+  saving: "Saving…",
+  notSaved: "Not saved.",
+  needName: "A certificate needs a name.",
+  needYear: "Give the year too, or leave this date empty.",
+  badYear: "Use four digits, like 2011.",
+  needMonth: "Give the month too, or leave the day empty.",
+  badMonth: "A month is a number from 1 to 12.",
+  badDay: "That month has no such day.",
+  backwards: "Until is before From.",
+  under: (part: string, side: string, words: string): string => `Check the ${part.toLowerCase()} under ${side} — ${words.charAt(0).toLowerCase()}${words.slice(1)}`,
+  stillHere: "Nothing was saved, and everything you typed is still here.",
+  failed: "Sosia could not save that. Your twin did not change, and what you typed is still here.",
+  noAnswer: "Sosia did not answer, so it is not known whether this was written. What you typed is still here.",
+  exists: "This one is on file already.",
+  existsWhy: (name: string): string => `${name} is already in your record.`,
+  anotherOne: "This is another one",
+  openIt: "Open it",
+  change: "Change date or number",
+  ownWord: "your own word",
+  yes: "Your yes",
+  onFile: (name: string): string => `${name} is on file.`,
+  givenBy: "Given by",
+  notOnFile: "not on file",
+  later: "The certificate itself is not on file yet. Add its paper later and it will join this same record.",
+  another: "Type another",
+  undone: (name: string): string => `Removed. ${name} is no longer on file.`,
+  undoRefused: "Undo refused.",
+  notUndone: "Not undone.",
+  undoRests: "Something that came later rests on this certificate, so it stays. Your twin did not change.",
+  undoGone: "This certificate is not on file any more. Nothing was changed.",
+} as const;

@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { nameLink } from "../kept-names.ts";
 import { autoLog, judgeAgain, judgeHand, LESSONS_FILE, rateAuto, readLessons, runAuto, takeAgain, takeBackRating, undoAuto, writeLessons, type AutoLevel } from "../auto-accept.ts";
 import { makeBackup, restoreBackup } from "../backup.ts";
 import { addSide, choicesPath, openChoices, type Seen } from "../choices.ts";
@@ -410,20 +411,21 @@ describe("the owner's own marks", () => {
     expect(seen(factLink("Glaze Maker"))).toMatchObject({ seen: "private", from: "first read" });
   });
 
-  it("go when the last paper that could bring the thing back is forgotten, and not before", async () => {
+  it("go by number when the last paper that could bring the thing back is forgotten, and not before; private ones stay by name", async () => {
     const { project, skill } = workshop();
     await run();
     see(factLink("Print orders"), "private");
     see(evidenceLink("Print orders", project[0]), "described");
     see(factLink("Raku firing"), "private");
-    const kept = factLink("Raku firing"), all = marks();
+    const kept = factLink("Raku firing"), all = marks(), numbered = () => marks().filter((one) => !one.includes("sosia:name/"));
     await rate(lineOf("employer"), "wrong");
     await rate(lineOf("skill"), "wrong");
-    expect(marks()).toEqual(all);
+    expect(numbered()).toEqual(all);
     forget(home, project[0].link, tick());
-    expect(marks()).toHaveLength(2);
+    expect(numbered()).toHaveLength(2);
     forget(home, project[1].link, tick());
-    expect(marks()).toEqual([`piece_seen ${kept}`]);
+    expect(numbered()).toEqual([`piece_seen ${kept}`]);
+    expect(marks()).toContain(`piece_seen ${nameLink("project", "Print orders")}`);
     forget(home, skill[0].link, tick());
     await back(lineOf("skill"));
     expect(seen(factLink("Raku firing"))).toEqual({ seen: "private", from: "piece", again: false });

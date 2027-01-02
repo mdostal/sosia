@@ -1,16 +1,13 @@
-// Which details of a certificate may be shown while one of its papers is held (rt-104): its giver, number and dates.
-// One rule for every reader: a detail is shown only when somebody who may speak says it OF THIS CERTIFICATE. That is
-// what a shown source was read to say of it, a passage that is an entry of this certificate and of nothing else, or the
-// owner, for what stood on the screen or what they typed when they said yes. When that cannot be told, it is not shown.
-import { randomBytes } from "node:crypto";
+// The details of a certificate that may be shown while one of its papers is held (rt-104): its giver, number and dates.
+// The rule itself is the one of every fact (detail-shown.ts); what a yes covered is in owner-saw.ts.
 import type { DatabaseSync } from "node:sqlite";
 
-import { certificateNameKey } from "./certificates.ts";
-import { type EvidenceHolds, evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
-import { readWrittenDate } from "./graph/dates.ts";
+import { judging, type Judge, type ShownReading } from "./detail-shown.ts";
+import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { type CareerNode, getCareerNode } from "./graph/index.ts";
-import { activeJoinedSources } from "./joined.ts";
-import { ownerNames } from "./recording-hold.ts";
+import { detailsOf, type Details, keepSaw, OWNER_SAW, type Says } from "./owner-saw.ts";
+
+export type { ShownReading } from "./detail-shown.ts";
 
 export interface CertificateDetails {
   issuer: string | null;
@@ -18,228 +15,55 @@ export interface CertificateDetails {
   from: string | null;
   to: string | null;
 }
-type Says = { [field in keyof CertificateDetails]?: string | null | undefined };
-type Fact = CertificateDetails & { id: number; name: string };
-
-/**
- * The attribute with what the owner's yeses covered, one entry for each yes: WHICH details were shown to them or typed by
- * them, of a date as far as it was said (4, 7 or 10 characters). Never a detail, nor anything made from one. `by` is the
- * suggestion they said yes to, 0 for a yes to the fact itself; `mark` tells two entries apart. Its life is the table
- * "What a yes covered" in docs/ARCHITECTURE.md; whatever ends it goes through watchOwnerSaw().
- */
-const OWNER_SAW = "ownerSaw";
-type Saw = { [field in keyof CertificateDetails]?: number };
-interface Covered { by: number; mark: string; saw: Saw }
-
-const FIELDS = ["issuer", "credentialId", "from", "to"] as const;
-const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
-const parse = (raw: unknown): Record<string, unknown> => {
-  try {
-    const value = JSON.parse(String(raw)) as unknown;
-    return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
-const written = (value: unknown): string | null => {
-  const read = readWrittenDate(value);
-  return read && "at" in read ? read.at : null;
-};
-
-/** What is on file of a detail, as far as `said` says it too: a year alone gives no month. */
-function agreed(field: keyof CertificateDetails, onFile: string, said: string | null | undefined): string | null {
-  if (!said) return null;
-  if (field === "issuer") return certificateNameKey(onFile) === certificateNameKey(said) ? onFile : null;
-  if (field === "credentialId") return onFile.normalize("NFKC").trim().toLowerCase() === said.normalize("NFKC").trim().toLowerCase() ? onFile : null;
-  const at = written(said);
-  return at === null ? null : onFile.startsWith(at) ? at : at.startsWith(onFile) ? onFile : null;
-}
-
-const DATE = /(?<![\p{L}\p{N}])(?:\d{4}-\d{2}-\d{2}|\d{4}-\d{2}|\d{1,2}\/\d{4}|\d{1,2} [a-z]{3,9}\.? \d{4}|[a-z]{3,9}\.? \d{1,2},? \d{4}|[a-z]{3,9}\.?,? \d{4}|\d{4})(?![\p{L}\p{N}])/giu;
-const RANGE = /^\s*(?:[–—-]|to|until|through)\s*$/i;
-/** What stands before a date says which one it is; the last such word counts, and a date alone is the one it was earned. */
-const ROLE = /\b(?:(expires?|expired|expiry|expiration|until|through|ran out|runs out)|earned|issued|awarded|obtained|completed|passed|granted|given|received|presented|conferred|from)\b/gi;
-/** The words an entry may have beside the name, the giver, the number, the dates and the owner's name. Any other word may be about something else. */
-const ENTRY_WORDS = new Set(
-  ("certification certifications certificates certifies certify that this is has the a an of by from to in on completion passed completed earned obtained received awarded issued granted given " +
-    "presented conferred giver issuer date valid until through expires expire expired expiry expiration ran runs out").split(" "),
-);
-const NUMBER_WORDS = new Set(["number", "no", "id", "credential", "license", "licence"]);
-
-/** Takes every run of these words out of a text, whatever stands between them; null when it has none. */
-function without(part: string, value: string | null): string | null {
-  const wanted = value ? certificateNameKey(value).split(" ").filter(Boolean) : [];
-  if (!wanted.length) return null;
-  const tokens = [...part.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ key: certificateNameKey(m[0]), at: m.index, end: m.index + m[0].length }));
-  let left = "", from = 0;
-  for (let i = 0; i + wanted.length <= tokens.length; i += 1) {
-    if (!wanted.every((word, j) => tokens[i + j]!.key === word)) continue;
-    left += `${part.slice(from, tokens[i]!.at)} ; `;
-    i += wanted.length - 1;
-    from = tokens[i]!.end;
-  }
-  return from ? left + part.slice(from) : null;
-}
-
-/** What a passage says of this certificate: only when it, or a line of it, names this one and has no word that could be about anything else. */
-function entrySays(passage: string, fact: Fact, owners: readonly string[]): Says[] {
-  return [...new Set([passage, ...passage.split(/[\r\n;•|]+/)])].flatMap((part): Says[] => {
-    let rest = without(part, fact.name);
-    if (rest === null) return [];
-    const said: Says = {};
-    for (const field of ["credentialId", "issuer"] as const) {
-      const cut = without(rest, fact[field]);
-      if (cut !== null) { said[field] = fact[field]; rest = cut; }
-    }
-    const dates: Array<{ at: string; end: "from" | "to" }> = [];
-    let words = "", done = 0;
-    for (const match of rest.matchAll(DATE)) {
-      // "passed 2019" has the shape of a month and a year.
-      const year = written(match[0]) === null ? /\d{4}$/.exec(match[0]) : null, at = written(year?.[0] ?? match[0]);
-      if (at === null) continue;
-      const before = rest.slice(done, match.index + (year?.index ?? 0)), last = [...before.matchAll(ROLE)].at(-1);
-      const range = dates.length > 0 && RANGE.test(before);
-      if (range) dates.at(-1)!.end = "from";
-      dates.push({ at, end: range || last?.[1] ? "to" : "from" });
-      words += `${before} `;
-      done = match.index + match[0].length;
-    }
-    words += rest.slice(done);
-    for (const owner of owners) words = without(words, owner) ?? words;
-    const allowed = (word: string): boolean => ENTRY_WORDS.has(word) || (said.credentialId !== undefined && NUMBER_WORDS.has(word));
-    if (!certificateNameKey(words).split(" ").filter(Boolean).every(allowed)) return [];
-    for (const end of ["from", "to"] as const) {
-      const those = dates.filter((date) => date.end === end);
-      if (those.length === 1) said[end] = those[0]!.at;
-    }
-    return [said];
-  });
-}
-
-/**
- * What each source was read to say in the yeses that stand on these facts, each by itself: never what several said
- * together. `undo`: what the yes wrote, and the row it found.
- */
-export function saidOf(db: DatabaseSync, ids: readonly number[]): Array<{ undo: Record<string, unknown>; each: Array<{ source: string; change?: unknown }> }> {
-  if (!hasTable(db, "suggestions")) return [];
-  const rows = db.prepare("SELECT from_source, what, sources, undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ from_source: string; what: string; sources: string | null; undo: string }>;
-  return rows.map((row) => {
-    const stored = JSON.parse(row.sources ?? "[]") as Array<{ source: string; change?: unknown }>, what = parse(row.what);
-    const each = stored.length > 1 ? stored : [{ source: stored[0]?.source ?? row.from_source, change: stored[0]?.change ?? what }];
-    return { undo: parse(row.undo), each };
-  });
-}
-
-/** What the shown sources of this certificate were read to say of it. */
-function readSays(db: DatabaseSync, ids: readonly number[], shown: ReadonlySet<string>): Says[] {
-  return saidOf(db, ids).flatMap(({ each }) =>
-    each.flatMap(({ source, change }) => {
-      const said = change as (Says & { do?: string; kind?: string }) | undefined;
-      return said?.do === "fact" && said.kind === "certification" && shown.has(source) ? [said] : [];
-    }),
-  );
-}
-
-const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
-const factOf = (node: CareerNode): Fact => ({ id: node.id, name: node.name, issuer: text(node.attributes.issuer), credentialId: text(node.attributes.credentialId), from: node.validFrom, to: node.validTo });
-
-const entriesOf = (node: CareerNode): Covered[] => (Array.isArray(node.attributes[OWNER_SAW]) ? (node.attributes[OWNER_SAW] as unknown as Covered[]) : []);
-/** The entries whose yes stands: the fact still has the owner's yes, and the one this entry came with was not taken back or forgotten. */
-function standing(db: DatabaseSync, node: CareerNode): Covered[] {
-  const entries = node.confirmationState === "owner_confirmed" ? entriesOf(node) : [];
-  if (!entries.some((one) => one.by)) return entries;
-  const yes = db.prepare("SELECT 1 FROM suggestions WHERE id = ? AND state = 'yes'");
-  return entries.filter((one) => !one.by || yes.get(one.by) !== undefined);
-}
-/** What a fact says now of one detail, as far as it was covered. */
-const coveredPart = (fact: CertificateDetails, field: keyof CertificateDetails, upTo: number | undefined): string | null =>
-  !upTo ? null : field === "from" || field === "to" ? (fact[field]?.slice(0, upTo) ?? null) : fact[field];
-
-/** What the standing yeses to this certificate covered, one for each. */
-export function ownerCovers(db: DatabaseSync, id: number): Says[] {
-  const node = getCareerNode(id, { db });
-  if (node?.kind !== "certification") return [];
-  const fact = factOf(node);
-  return standing(db, node).map(({ saw }) => Object.fromEntries(FIELDS.map((field) => [field, coveredPart(fact, field, saw[field])])));
-}
-
+export type Fact = CertificateDetails & { id: number; name: string };
 export interface ShownDetails extends CertificateDetails {
   /** A source of it is held, so a detail that is missing here is "not shown", never "not on file". */
   held: boolean;
 }
+const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
 
-export interface ShownReading {
-  evHolds: EvidenceHolds;
-  aside: ReadonlySet<number>;
+/** For one read, as `evidenceHolds`: the judge of these holds, so that a list prepares it once. */
+const judges = new WeakMap<ShownReading["evHolds"], Judge>();
+export function judgeOf(db: DatabaseSync, read: ShownReading): Judge {
+  let judge = judges.get(read.evHolds);
+  if (!judge) judges.set(read.evHolds, (judge = judging(db, () => read)));
+  return judge;
 }
 
-/**
- * The details of a certificate that may be shown. `also`: what the owner sees or types at this moment. Only a hold that
- * is on record (`heldOnRecord`) takes any away: a source that is not here, or says nothing that can be read, is not held.
- */
-export function detailsShown(db: DatabaseSync, fact: Fact, read: ShownReading, also: readonly Says[] = []): ShownDetails {
-  const evidence = db.prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id").all(`node:${fact.id}`) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
-  const { issuer, credentialId, from, to } = fact, onFile = { issuer, credentialId, from, to };
-  if (!evidence.some((e) => heldOnRecord(read.evHolds, e))) return { ...onFile, held: false };
-  const open = evidence.filter((e) => read.evHolds(e) === null && !read.aside.has(Number(e.id)) && e.stance !== "denies"), owners = ownerNames(db);
-  // A certificate that was joined into this one brought its sources along, and a yes of its own.
-  const ids = [fact.id, ...activeJoinedSources(db, fact.id)];
-  const says = [...also, ...ids.flatMap((id) => ownerCovers(db, id)), ...readSays(db, ids, new Set(open.map((e) => e.source))), ...open.flatMap((e) => entrySays(e.passage, fact, owners))];
-  const shown: ShownDetails = { issuer: null, credentialId: null, from: null, to: null, held: true };
-  for (const field of FIELDS) {
-    const value = onFile[field];
-    if (value !== null) shown[field] = says.map((one) => agreed(field, value, one[field])).reduce((best, one) => (one !== null && one.length > (best?.length ?? 0) ? one : best), null);
-  }
-  return shown;
+/** The details of a certificate that may be shown. `also`: what the owner sees or types at this moment. */
+export function detailsShown(db: DatabaseSync, fact: Fact, read: ShownReading, also: readonly Says[] = [], judge: Judge = judgeOf(db, read)): ShownDetails {
+  const { issuer, credentialId, from, to } = fact, node = getCareerNode(fact.id, { db });
+  const judged = node && judge(node, also);
+  if (!judged?.held) return { issuer, credentialId, from, to, held: false };
+  return { issuer: judged.detail("issuer", issuer), credentialId: judged.detail("credentialId", credentialId), from: judged.detail("from", from), to: judged.detail("to", to), held: true };
 }
 
 /** detailsShown() for certificates on file. For one read, as `evidenceHolds`. */
 export function certificatesShown(db: DatabaseSync, read: ShownReading = { evHolds: evidenceHolds(db), aside: evidenceSetAside(db) }): (node: CareerNode) => ShownDetails {
-  return (node) => detailsShown(db, factOf(node), read);
+  return (node) => detailsShown(db, { id: node.id, name: node.name, issuer: text(node.attributes.issuer), credentialId: text(node.attributes.credentialId), from: node.validFrom, to: node.validTo }, read);
 }
 
-function keepEntries(db: DatabaseSync, id: number, entries: readonly Covered[]): void {
-  const left = entries.filter((one) => Object.keys(one.saw).length), at = `$.${OWNER_SAW}`;
-  // Nothing covered leaves nothing behind, not even an empty list.
-  if (left.length) db.prepare("UPDATE career_nodes SET attributes = json_set(attributes, ?, json(?)) WHERE id = ?").run(at, JSON.stringify(left), id);
-  else db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, ?) WHERE id = ?").run(at, id);
-}
-
-/**
- * Keeps what a yes of the owner to a certificate covers, inside the write of that yes: the details that are shown now,
- * and those of `also`. What is held back now is not in it, so it stays "not shown" after the yes, until its paper is let
- * go. `by`: the suggestion they said yes to, 0 for the fact itself.
- */
-export function keepWhatOwnerSaw(db: DatabaseSync, id: number, by: number, also: readonly Says[] = []): void {
-  const node = getCareerNode(id, { db });
-  if (node?.kind !== "certification") return;
-  const shown = detailsShown(db, factOf(node), { evHolds: evidenceHolds(db), aside: evidenceSetAside(db) }, also);
-  const saw: Saw = {};
-  for (const field of FIELDS) if (shown[field] !== null) saw[field] = field === "from" || field === "to" ? shown[field].length : 1;
-  keepEntries(db, id, [...entriesOf(node).filter((one) => one.by !== by), { by, mark: randomBytes(6).toString("hex"), saw }]);
+/** The details of one fact as they are shown at this moment, or null when nothing of it is held. */
+export function shownNow(db: DatabaseSync, id: number): Details | null {
+  const node = getCareerNode(id, { db }), read = { evHolds: evidenceHolds(db), aside: evidenceSetAside(db) }, judged = node && judging(db, () => read)(node);
+  return judged?.held ? Object.fromEntries(Object.entries(detailsOf(node!)).map(([field, value]) => [field, judged.detail(field, value ?? null)])) : null;
 }
 
 /**
- * Around every write to a twin (`write` in record.ts) and every forget, in the twin and in each backup (`apply` in
- * forget-twin.ts): call it first, and what it gives back last, in the same transaction. An entry ends with its yes, and
- * for each detail when that detail is gone or is another one than it was, whoever changed it.
+ * Keeps what a yes of the owner covers, inside the write of that yes, for every kind of fact: the details that are shown
+ * now, and those of `also`, what stood on the card or was typed. What is held back now is not in it, so it stays "not
+ * shown" after the yes, until its paper is let go. `by`: the suggestion they said yes to, 0 for the fact itself. `firm`: it had the owner's yes before this one.
  */
-export function watchOwnerSaw(db: DatabaseSync): () => void {
-  const read = (): CareerNode[] =>
-    (db.prepare("SELECT id FROM career_nodes WHERE kind = 'certification' AND json_type(attributes, ?) IS NOT NULL").all(`$.${OWNER_SAW}`) as Array<{ id: number }>).map((row) => getCareerNode(Number(row.id), { db })!);
-  // A yes to the fact itself has a line of its own among the sources; forgetting one of them takes that yes away too.
-  const own = db.prepare("SELECT 1 FROM career_evidence WHERE source = ? AND source_kind = 'owner' LIMIT 1"), said = (id: number): boolean => own.get(`sosia:fact/${id}`) !== undefined;
-  const before = new Map(read().flatMap((node) => entriesOf(node).map((one) => [`${node.id}:${one.mark}`, { saw: one.saw, fact: factOf(node), said: said(node.id) }] as const)));
-  return () => {
-    for (const node of read()) {
-      const now = factOf(node), stands = standing(db, node).filter((one) => one.by !== 0 || said(node.id) || before.get(`${node.id}:${one.mark}`)?.said === false);
-      const left = stands.map((one): Covered => {
-        const was = before.get(`${node.id}:${one.mark}`);
-        // A detail this write said anew, or put back with an entry from before, has nothing to be compared with.
-        const same = (field: keyof CertificateDetails): boolean => !was?.saw[field] || coveredPart(was.fact, field, one.saw[field]) === coveredPart(now, field, one.saw[field]);
-        return { ...one, saw: Object.fromEntries(FIELDS.flatMap((field) => (one.saw[field] && now[field] !== null && same(field) ? [[field, one.saw[field]]] : []))) };
-      });
-      if (JSON.stringify(left) !== JSON.stringify(node.attributes[OWNER_SAW])) keepEntries(db, node.id, left);
-    }
-  };
+export function keepWhatOwnerSaw(db: DatabaseSync, id: number, by: number, firm: boolean, also: readonly Says[] = [], was?: Details): void {
+  const onRecord = getCareerNode(id, { db });
+  if (!onRecord) return;
+  // This yes itself is no older one.
+  const node = firm || onRecord.attributes[OWNER_SAW] !== undefined ? onRecord : { ...onRecord, attributes: { ...onRecord.attributes, [OWNER_SAW]: [] } };
+  const read = { evHolds: evidenceHolds(db), aside: evidenceSetAside(db) }, judged = judging(db, () => read)(node, also), onFile = detailsOf(node);
+  const shown: Details = Object.fromEntries(Object.entries(onFile).map(([field, value]) => {
+    const said = judged.detail(field, value ?? null);
+    // Where an open source says another one, the owner saw that one, not what is on file.
+    return [field, said !== null && (said === value || (value ?? "").startsWith(said)) ? said : null];
+  }));
+  keepSaw(db, node, by, shown, was);
 }

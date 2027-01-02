@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
+import { evidenceHolds, evidenceSetAside, heldOnRecord } from "./evidence-held.ts";
 import { activeJoinedSources } from "./joined.ts";
 import { DOCUMENT_SOURCE } from "./paper-held.ts";
 import { ownerNames, sourceHolds } from "./recording-hold.ts";
@@ -350,13 +350,27 @@ function namesAndIsNoList(text: string, certWordList: readonly string[]): boolea
   return true;
 }
 
+/** The title of a certificate, as in "Ember Hall Certificate" or "Certificate of Completion": a short line, and no sentence. */
+const TITLE = /^(?=.*\bcertificat(?:e|ion)\b)(?:[\p{L}\p{N}&'’-]+\s+){0,6}[\p{L}\p{N}&'’-]+$/iu;
+
+/** Whether a text reads as a certificate, and not as a page that tells of one: it is made out to somebody, has the title, or has its name on a line of its own. */
+function readsAsCertificate(text: string, certWordList: readonly string[]): boolean {
+  if (text.search(RECIPIENT_CUE) >= 0) return true;
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.some((line) => TITLE.test(line))) return true;
+  return lines.some((line) => { const words = certTokens(line); return words.length === certWordList.length && containsTokens(words, certWordList); });
+}
+
 /**
- * Of a held paper, where the giver or the owner's name is not known: whether it can be the certificate itself. Nothing
- * may be asked about it then, so "not on file" is said only when it cannot be.
+ * Of a held paper that is not surely the certificate (`isPaperOf`): whether it can be. Nothing may be asked about it, so
+ * "not on file" is said only when it cannot be: when it is made out to somebody else, has no word of the giver, or only
+ * tells of the certificate. A name can be written in many ways, so one that is not the owner's to the letter settles nothing.
  */
 function canBePaperOf(text: string, certificate: CertificateIdentity, owners: readonly string[]): boolean {
-  const ownerLists = owners.map(foldedTokens).filter((tokens) => tokens.length > 0);
-  return !recipientContradictsOwner(text, ownerLists) && namesAndIsNoList(text, certTokens(certificate.name));
+  const ownerLists = owners.map(foldedTokens).filter((tokens) => tokens.length > 0), words = new Set(foldedTokens(text)), name = certTokens(certificate.name), giver = foldedTokens(certificate.issuer ?? "");
+  if (giver.length && !giver.some((word) => word.length > 2 && words.has(word))) return false;
+  // One word of the owner's name is enough: "Quill, M." can be Marlo Quill.
+  return !recipientContradictsOwner(text, ownerLists.flatMap((owner) => owner.filter((word) => word.length > 1).map((word) => [word]))) && namesAndIsNoList(text, name) && readsAsCertificate(text, name);
 }
 
 function parseAttr(raw: string): Record<string, unknown> {
@@ -490,7 +504,7 @@ export function paperOf(db: DatabaseSync, factId: number): string | "held" | nul
   // what the join filled in here is taken out again while the paper is held.
   const joined = db.prepare("SELECT name, valid_from, valid_to, attributes FROM career_nodes WHERE id = ? AND kind = 'certification'");
   const identities = [cert, ...activeJoinedSources(db, factId).flatMap((id) => { const row = joined.get(id) as typeof node | undefined; return row ? [certIdentityFromRow(row)] : []; })];
-  const owners = ownerNames(db), unsure = !owners.length || !identities.some((one) => one.issuer);
+  const owners = ownerNames(db);
   const aside = evidenceSetAside(db);
   const holds = sourceHolds(db);
   const evHolds = evidenceHolds(db, holds);
@@ -522,9 +536,10 @@ export function paperOf(db: DatabaseSync, factId: number): string | "held" | nul
     if (documentBacksOtherCertificate(db, docId, factId, cert, aside)) continue;
     const link = `sosia:document/${docId}`;
     const isHeld = holds(link) !== null || evRows.every((r) => evHolds(r) !== null);
-    if (!identities.some((one) => isPaperOf({ text: doc.text, readAsCertificate: false }, one, owners) || (isHeld && unsure && canBePaperOf(doc.text, one, owners)))) continue;
+    if (!identities.some((one) => isPaperOf({ text: doc.text, readAsCertificate: false }, one, owners) || (isHeld && canBePaperOf(doc.text, one, owners)))) continue;
     if (isHeld) {
-      foundHeld = true;
+      // What only a source that is gone holds back is held by nobody.
+      if (holds(link) !== null || evRows.some((r) => heldOnRecord(evHolds, r))) foundHeld = true;
       continue;
     }
     return link;

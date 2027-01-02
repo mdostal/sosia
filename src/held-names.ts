@@ -3,6 +3,7 @@
 // the owner sees has too is not one of them: it says nothing of the held one.
 import type { DatabaseSync } from "node:sqlite";
 
+import { withoutSaw } from "./owner-saw.ts";
 import { evidenceSetAside, heldOnRecord, type EvidenceHolds } from "./evidence-held.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { factHidden, type Piece, type Stated } from "./state.ts";
@@ -55,7 +56,8 @@ export function attributesShown(db: DatabaseSync, name: string, attributes: Reco
     if (value === null || typeof value !== "object") return value;
     return Object.fromEntries(Object.entries(value).filter(([k, v]) => !quiet(v, k) && !namesOne(k, names)).map(([k, v]) => [k, clean(v, k)]));
   };
-  return clean(attributes, "") as Record<string, unknown>;
+  // What the owner's yeses covered is for the rule alone (owner-saw.ts): nobody reads it.
+  return clean(withoutSaw(attributes), "") as Record<string, unknown>;
 }
 
 /** The versions of a skill without those known only from held sources, by the same rule as a fact (`factHidden`), whatever the owner said of the skill. */

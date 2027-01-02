@@ -15,6 +15,8 @@ export interface TypedCertificateInput {
 /** Answer from POST /api/certificate. */
 export interface TypedCertificateReply {
   link: string;
+  /** What Undo takes, with the link. */
+  suggestion: number;
 }
 
 /** 409 exists body returned when the same certificate is already on file. */
@@ -26,4 +28,9 @@ export interface TypedCertificateExistsBody {
 /** POST /api/certificate: saves a typed certificate as the owner's own word. */
 export function addCertificate(input: TypedCertificateInput): Promise<TypedCertificateReply> {
   return send<TypedCertificateReply>("POST", "/api/certificate", input);
+}
+
+/** POST /api/certificate/undo: takes a typed certificate back. */
+export function undoCertificate({ link, suggestion }: TypedCertificateReply): Promise<object> {
+  return send<object>("POST", "/api/certificate/undo", { link, suggestion });
 }

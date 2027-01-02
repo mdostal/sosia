@@ -67,3 +67,33 @@ export function leaveAnswersIn(db: DatabaseSync, fact: number): void {
     db.prepare("UPDATE question_answers SET about = ?, undo = ? WHERE question = ?").run(row.about === `node:${fact}` ? null : row.about, JSON.stringify(undo), row.question);
   }
 }
+
+/** The number of the newest yes that an answer was given after, also when that yes was taken back since. */
+export const answersSaw = (db: DatabaseSync): number => hasAnswers(db) ? Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seqBefore')), 0) AS seq FROM question_answers WHERE undo IS NOT NULL").get() as { seq: number }).seq) : 0;
+
+/** Is an answer about the fact that has this number now? One that got its number back since is another one, unless a pass took the answer in with it. */
+export const isAbout = (answer: { answered_at: string; undo: TakenUndo | null }, fact: { id: number; created_at: string }): boolean => fact.created_at <= answer.answered_at || answer.undo?.taken?.includes(fact.id) === true;
+
+/**
+ * A yes comes off from under the answers on dates given after it. Their years stay on the fact; what stood before the yes
+ * is now what the first of them puts back. Returns the dates the fact is to have.
+ */
+export function yearsSaidSince(db: DatabaseSync, fact: number, seq: number, before: Record<End, string | null>): Record<End, string | null> {
+  const now = db.prepare("SELECT id, created_at, valid_from, valid_to FROM career_nodes WHERE id = ?").get(fact) as { id: number; created_at: string; valid_from: string | null; valid_to: string | null } | undefined;
+  if (!now || !hasAnswers(db)) return before;
+  const said = new Set<End>(), keep = db.prepare("UPDATE question_answers SET undo = ? WHERE question = ?");
+  for (const row of db.prepare("SELECT question, answer, answered_at, undo FROM question_answers WHERE kind = 'dates' AND state = 'answered' AND about = ? AND undo IS NOT NULL ORDER BY rowid").all(`node:${fact}`) as unknown as Array<Row & { answered_at: string }>) {
+    const undo = JSON.parse(row.undo!) as Kept & { seqBefore?: number; saw?: unknown };
+    if ((undo.seqBefore ?? -1) < seq || !isAbout({ answered_at: row.answered_at, undo }, now)) continue;
+    // One that lost a part to a forget puts nothing back any more, but what it said still stands.
+    if (undo.prevFrom !== undefined && undo.prevTo !== undefined) {
+      // What the yeses covered of it was about another date then.
+      if ((!said.has("from") && undo.prevFrom !== before.from) || (!said.has("to") && undo.prevTo !== before.to)) delete undo.saw;
+      if (!said.has("from")) undo.prevFrom = before.from;
+      if (!said.has("to")) undo.prevTo = before.to;
+      keep.run(JSON.stringify(undo), row.question);
+    }
+    for (const end of endsAnswered(row.answer, undo) ?? []) said.add(end);
+  }
+  return { from: said.has("from") ? now.valid_from : before.from, to: said.has("to") ? now.valid_to : before.to };
+}

@@ -11,12 +11,14 @@ import type { CareerFacetValue } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { EPISODE, episodeIdOf, GONE, type EpisodeRow, type Holds, ownerNames, recordingOf, RECORDING_SOURCE, sourceHolds } from "./recording-hold.ts";
 import { DOCUMENT_SOURCE, heldPapers } from "./paper-held.ts";
+import { paperMarks } from "./paper-marks.ts";
 import { CHECKED_SOURCES } from "./recordings.ts";
 import { edgesShown } from "./state.ts";
 
 export { evidenceHold, evidenceHolds, evidenceSetAside, heldEvidence, originalOf, reasonShown, shown, type EvidenceHolds } from "./evidence-held.ts";
 export { originOf, recordingHold, type Origin } from "./recording-hold.ts";
 
+const QUOTES_PAPER = "it quotes a held paper";
 /** A quote shorter than this says too little to tell where it came from. */
 const QUOTE_MIN = 24;
 
@@ -44,7 +46,7 @@ const pairAt = (words: readonly string[], at: number): string => `${words[at]} $
 const linesOf = (text: string): string[] => text.split("\n").flatMap((line) => { const sentences = line.split(/(?<=[.!?])\s+/); return sentences.length > 1 ? [line, ...sentences] : [line]; });
 
 /** Finds the held paper a passage quotes word for word: a line or a sentence of it stands in the passage, or the passage stands in the paper, over as many lines as it takes. */
-function paperQuoted(db: DatabaseSync): (passage: string) => number | null {
+function paperQuoted(db: DatabaseSync): (passage: string, could: (paper: number) => boolean) => number | null {
   const held = heldPapers(db);
   const papers = held.map(({ id, text }) => ({ id, text: squeeze(text), pairs: new Set<string>() }));
   const lines = new Map<string, Array<{ id: number; text: string }>>();
@@ -57,12 +59,40 @@ function paperQuoted(db: DatabaseSync): (passage: string) => number | null {
       if (alike) alike.push({ id, text: line }); else lines.set(first, [{ id, text: line }]);
     }
   }
-  return (passage) => {
+  return (passage, could) => {
     if (!papers.length || passage.length < QUOTE_MIN) return null;
     const words = passage.trim().split(" ");
     // A line of one long word is kept under that word alone.
-    for (const at of words.keys()) for (const key of [pairAt(words, at), `${words[at]} `]) for (const line of lines.get(key) ?? []) if (passage.includes(line.text)) return line.id;
-    return papers.find((paper) => words.every((_, at) => at === words.length - 1 || paper.pairs.has(pairAt(words, at))) && paper.text.includes(passage))?.id ?? null;
+    for (const at of words.keys()) for (const key of [pairAt(words, at), `${words[at]} `]) for (const line of lines.get(key) ?? []) if (passage.includes(line.text) && could(line.id)) return line.id;
+    return papers.find((paper) => words.every((_, at) => at === words.length - 1 || paper.pairs.has(pairAt(words, at))) && paper.text.includes(passage) && could(paper.id))?.id ?? null;
+  };
+}
+
+/** What came in this close together came at one time: nothing tells which was first. */
+const AT_ONCE = 60_000;
+const at = (when: string): number => Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(when) ? when : `${when.replace(" ", "T")}Z`);
+
+/**
+ * Whether a passage that has the words of a held paper can have them from it (PANT-5088). Always, but for one case: it
+ * stands in a paper the owner calls a resume, the held paper is another one they call so (`paperMarks`), and the two
+ * came at different times. Then each says its own lines. A signed copy, a scan, a mail or a note of a held letter is the same secret.
+ */
+function couldQuote(db: DatabaseSync): (row: { source: string; passage: string }) => (paper: number) => boolean {
+  const resumes = new Map<number, { words: string; came: number }>();
+  if (hasTable(db, "documents")) {
+    const document = db.prepare("SELECT text, added_at FROM documents WHERE id = ?");
+    for (const [id, as] of paperMarks(db)) {
+      const row = as === "resume" ? (document.get(id) as { text: string; added_at: string } | undefined) : undefined;
+      if (row) resumes.set(id, { words: squeeze(row.text), came: at(row.added_at) });
+    }
+  }
+  return ({ source, passage }) => {
+    const paper = DOCUMENT_SOURCE.exec(source), own = paper ? resumes.get(Number(paper[1])) : undefined, words = squeeze(passage);
+    if (!own || !words.trim() || !own.words.includes(words)) return () => true;
+    return (id) => {
+      const quoted = resumes.get(id);
+      return !quoted || !(Math.abs(own.came - quoted.came) > AT_ONCE);
+    };
   };
 }
 
@@ -75,7 +105,7 @@ function paperQuoted(db: DatabaseSync): (passage: string) => number | null {
  */
 export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number {
   if (only && !only.length) return 0;
-  const holds = sourceHolds(db), turns = heldTurns(db), paperIn = paperQuoted(db);
+  const holds = sourceHolds(db), turns = heldTurns(db), paperIn = paperQuoted(db), could = couldQuote(db);
   const hasCopy = hasTable(db, "piece_copy");
   let ids: number[] | undefined;
   if (only) {
@@ -105,8 +135,8 @@ export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number
     const passage = squeeze(row.passage);
     const quoted = turns.find((turn) => passage.includes(turn.text) || (passage.length >= QUOTE_MIN && turn.text.includes(passage)));
     if (quoted) return [quoted.id, "it quotes a held recording", null];
-    const paper = paperIn(passage);
-    return paper !== null ? [null, "it quotes a held paper", `sosia:document/${paper}`] : null;
+    const paper = paperIn(passage, could(row));
+    return paper !== null ? [null, QUOTES_PAPER, `sosia:document/${paper}`] : null;
   };
   let count = 0;
   for (const row of db.prepare(`SELECT id, source, passage FROM career_evidence${ids ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(ids ? [JSON.stringify(ids)] : [])) as Iterable<{ id: number; source: string; passage: string }>) {
@@ -178,11 +208,12 @@ export function holdEvidenceAgain(db: DatabaseSync): void {
 
 /**
  * After papers were held or let go, however many at once: which evidence waits now, and what the index holds. What no
- * longer waits is asked about again, since it can quote another source that is held. Runs inside a write.
+ * longer waits is asked about again, since it can quote another source that is held, and so is every quote of a paper
+ * that is here: who can quote whom is decided anew (`couldQuote`). Runs inside a write.
  */
 export function holdPapersAgain(db: DatabaseSync): void {
   const sources = sourceHolds(db), holds = evidenceHolds(db, sources), kept = keptHolds(db, sources), free = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
-  for (const row of db.prepare("SELECT e.id, e.source FROM held_evidence h JOIN career_evidence e ON e.id = h.evidence_id").all() as EvidencePiece[]) if (holds(row) === null && !kept.has(Number(row.id))) free.run(row.id);
+  for (const row of db.prepare("SELECT e.id, e.source, h.reason, d.id AS paper FROM held_evidence h JOIN career_evidence e ON e.id = h.evidence_id LEFT JOIN documents d ON h.source = 'sosia:document/' || d.id").all() as Array<EvidencePiece & { reason: string; paper: number | null }>) if ((holds(row) === null || (row.reason === QUOTES_PAPER && row.paper !== null)) && !kept.has(Number(row.id))) free.run(row.id);
   holdEvidence(db);
   indexEvidence(db);
 }

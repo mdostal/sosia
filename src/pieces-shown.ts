@@ -1,9 +1,11 @@
 // What the forms "Say where" and "These two are one" may show of a piece (rt-85): its name, its years, its employer and
 // its ties. The one place that decides it for both: a piece only a held paper gives is not here, a tie only a held paper
-// gives is not listed, and years are left out as long as any paper of that very piece is held, for they may be that
-// paper's. Reads only.
+// gives is not listed, and a year only a held paper gives is left out: what may be said of a year is the one rule of
+// every reader (fact-shown.ts). Reads only.
 import type { DatabaseSync } from "node:sqlite";
 
+import { evidenceSetAside } from "./evidence-held.ts";
+import { factsShown } from "./fact-shown.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import type { CareerNodeKind } from "./graph/index.ts";
 import { evidenceHolds } from "./held.ts";
@@ -65,7 +67,7 @@ export function piecesShown(db: DatabaseSync) {
   const evHolds = evidenceHolds(db, holds);
   const several = severalEmployers(db);
   const one = db.prepare("SELECT id, kind, name, attributes, valid_from, valid_to FROM career_nodes WHERE id = ? AND invalidated_at IS NULL");
-  const papers = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
+  const told = factsShown(db, { evHolds, aside: evidenceSetAside(db) });
   const touching = db.prepare("SELECT id, from_id, to_id, relation FROM career_edges WHERE (from_id = ? OR to_id = ?) AND invalidated_at IS NULL ORDER BY id");
 
   const pieces = new Map<number, ShownPiece | null>();
@@ -76,9 +78,8 @@ export function piecesShown(db: DatabaseSync) {
       const row = one.get(id) as unknown as Row | undefined;
       if (!row || factHidden(states, id) || states({ nodeId: id }).state === "denied") found = null;
       else {
-        const held = (papers.all(`node:${id}`) as unknown as Array<{ id: number; source: string }>).some((ev) => evHolds(ev) !== null);
-        const dates = held ? null : datesOfRow(row, several);
-        found = { id: Number(row.id), link: `sosia:fact/${row.id}`, kind: row.kind, name: row.name, from: dates?.from ?? null, to: dates?.end === "ongoing" ? "going" : (dates?.to ?? null) };
+        const dates = datesOfRow(told.row(row), several);
+        found = { id: Number(row.id), link: `sosia:fact/${row.id}`, kind: row.kind, name: row.name, from: dates.from, to: dates.end === "ongoing" ? "going" : dates.to };
       }
       pieces.set(id, found);
     }

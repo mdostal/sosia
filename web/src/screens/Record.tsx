@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Opened as Linked, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
 import type { AskedKeep } from "../parts/asked.ts";
+import { certificateKeep } from "../parts/certificate-form.ts";
 import { FormsKeep } from "../parts/piece-forms.ts";
 import { byGiver, CertificateSources, certificateSub, closedGivers, earnedWords, GiverHead, type GiverGroup, RunsOutCell, VersionCell } from "../parts/CertificateRow.tsx";
 import { useCopy, useFollow } from "../follow.ts";
@@ -18,6 +19,7 @@ import { notShown } from "../parts/RecordingHold.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
+import { TypeCertificate } from "../parts/TypeCertificate.tsx";
 import { type SureState } from "../parts/states.ts";
 import { day, heldSays } from "../parts/Turns.tsx";
 import { recordHref, recordingHref, type RecordState } from "../route.ts";
@@ -104,7 +106,7 @@ export const yearsOf = (fact: FactRow): string =>
   spanWords(fact, fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
 
 /** What is said of a span of use with no end: held work may say it. */
-const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fact.presence.used === "not_shown" ? "not_shown" : "none"), "end");
+const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fact.useDatesHeld?.to || fact.presence.used === "not_shown" ? "not_shown" : "none"), "end");
 
 /** The spans of use as they are. More than three: the first, the last and how many more; the page has them all. */
 export function formatTechYears(fact: FactRow): string {
@@ -428,6 +430,7 @@ export function Record({
   };
 
   const refresh = () => {
+    certificateKeep.drop();
     setSearched(null);
     setRevision((value) => value + 1);
   };
@@ -649,7 +652,23 @@ function usePages<T>(route: string, params: Record<string, string | number | und
     setRows((was) => (was.state === "ready" ? { ...was, items: was.items.map((item) => now.get((item as { link: string }).link) ?? item) } : was));
   }, [key, route, shownCount, open]);
   useFollow(() => (rows.state === "ready" ? void reread(true) : retry()), rows.state === "failed");
-  return { rows, retry, reread, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
+  /** All of them once more, rows that came since included, without the list going away meanwhile. */
+  const renew = useCallback(async () => {
+    const items: T[] = [];
+    let after: string | undefined, next: string | null = null;
+    try {
+      do {
+        const page: PageData<T> = await get<PageData<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 50, after });
+        items.push(...page.items);
+        next = page.next;
+        after = next ?? undefined;
+      } while (after && all);
+    } catch {
+      return; // What is on the screen stays; the next opening of the list reads it.
+    }
+    setRows((was) => (was.state === "ready" ? { state: "ready", items, next } : was));
+  }, [key, route, all]);
+  return { rows, retry, reread, renew, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
 }
 
 type Sorted = { key: SortKey; up: boolean } | null;
@@ -936,7 +955,7 @@ function CareerTab({
   const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}) }), [meta.params, onlyParam]);
   /** The row an open page stands under. */
   const openRowLink = useRef<string | null>(null);
-  const { rows, retry, reread, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates", openRowLink);
+  const { rows, retry, reread, renew, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null || tab === "certificates", openRowLink);
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
@@ -1003,6 +1022,7 @@ function CareerTab({
   const rereadSeq = useRef(0);
   const askedKeep = useRef<AskedKeep>(new Map());
   const [formsKeep] = useState(() => new FormsKeep());
+  useFollow(() => formsKeep.moved());
   const openId = useRef<number | null>(null);
   openId.current = currentOpen?.id ?? null;
   const readOpen = useCallback(() => {
@@ -1091,6 +1111,18 @@ function CareerTab({
     setPresses((n) => n + 1);
     setStack([{ id, link: fact.link, name: fact.name, fact }]);
   }, []);
+
+  /** "Open it" of a typed certificate: its own page as from its row, or its sources where no row lists it. */
+  const openTyped = useCallback(
+    (link: string, button: HTMLElement) => {
+      const row = items.find((r) => r.link === link);
+      if (!row) return onOpenSource(link, button);
+      const group = groups.find((g) => g.rows.includes(row));
+      if (group) closedGivers.delete(group.key);
+      openRow(row, button);
+    },
+    [items, groups, openRow, onOpenSource],
+  );
 
   const followLink = useCallback(
     (link: string) => {
@@ -1486,6 +1518,7 @@ function CareerTab({
   return (
     <>
       <NotYet label={meta.noun} only={only} onToggleOnly={onToggleOnly} onClearOnly={onClearOnly} extra={levelSortBtn} />
+      {tab === "certificates" && <TypeCertificate rows={items} readOnly={mirror} onOpen={openTyped} onWritten={renew} onSessionEnded={onSessionEnded} />}
       <Loading
         rows={rows}
         more={more}

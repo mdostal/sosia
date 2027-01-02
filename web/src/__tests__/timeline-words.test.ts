@@ -2,6 +2,7 @@
 // runs backwards, and everything dated is placed.
 import { describe, expect, it } from "vitest";
 
+import { rowToPiece } from "../parts/YearsOfUse.tsx";
 import { explainWords, timeSaid } from "../parts/explain-words.ts";
 import { employerRows, parseEnd, parseWhen, timelineSummary, type TimelineSpanInput } from "../parts/timeline-rows.ts";
 
@@ -134,4 +135,14 @@ describe("one wording of time, over generated careers", () => {
     // What is there is said, whatever else is held.
     expect(timeSaid({ kind: "role", name: "x", from: "2010", to: "2015", toUnsaid: true })).toBe("2010 to 2015");
   });
+});
+
+it("says nothing of a year that is on file and not shown, and never that it is not on file", () => {
+  const span = { skill: 1, from: null, to: null, end: "unknown", draw: "none", work: 2, via: "sosia:fact/2", viaName: "Quill Kilns", state: "yes", fromGigradar: false, conflict: false, edge: 3, suggestion: null, sources: 1, paper: null } as const;
+  const said = (...spans: object[]) => JSON.stringify(explainWords(rowToPiece({ skill: 1, name: "Glazing", spans: spans as never })));
+  expect(said(span)).toContain("years not on file");
+  expect(said({ ...span, datesHeld: true })).not.toContain("not on file");
+  const start = { ...span, from: "2011", draw: "filled" };
+  expect(said(start, start, { ...start, from: "2014" })).not.toBe("");
+  expect(said({ ...start, datesHeld: true })).not.toContain("not on file");
 });

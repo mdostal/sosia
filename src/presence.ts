@@ -14,8 +14,8 @@ export interface Unfiltered {
   touching(id: number): ReadonlyArray<{ id: number; a: number; b: number; relation: string }>;
   edgeState(id: number): string;
   /**
-   * Null for a withdrawn or unknown piece. `datesHeld`: the dates a role's words give, left out only because a second
-   * employer that is held may be the one they speak of. They are on file.
+   * Null for a withdrawn or unknown piece. `datesHeld`: dates that are on file and left out, because only a held paper
+   * gives them, or because a role's words may speak of a second employer, which is held.
    */
   node(id: number): { kind: CareerNodeKind; state: string; hidden: boolean; from: boolean; to: boolean; datesHeld?: { from: boolean; to: boolean } } | null;
   /** Whether there is any paper on this tie at all, held or not. */
@@ -78,7 +78,7 @@ export function lookAround(graph: Unfiltered, root: number): Around {
       // A technology's years are those of its work: where work with a date is held, so is the date.
       if (direct && hidden && TECH.has(rootKind) && WORK.has(other.kind)) markDates(other);
       // So are those of a technology, and of an employer that has no date of its own, where a role's dates are.
-      if (direct && (TECH.has(rootKind) || (rootKind === "employer" && !rootNode.from && !rootNode.to))) markDates(other.datesHeld);
+      if (direct && ((TECH.has(rootKind) && WORK.has(other.kind)) || (rootKind === "employer" && other.kind === "role" && !rootNode.from && !rootNode.to))) markDates(other.datesHeld);
       if (!visited.has(otherId) && FOLLOW[rootKind]?.[from.kind]?.includes(other.kind)) {
         visited.add(otherId);
         queue.push({ id: otherId, kind: other.kind, hidden });

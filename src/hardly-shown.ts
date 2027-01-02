@@ -22,12 +22,13 @@ import { LINKEDIN_TEXT } from "./material/linkedin.ts";
 import { documentCopyOf, documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import { documentHolds } from "./paper-held.ts";
+import { MARKS_FILE } from "./paper-marks.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, factHidden, statesFor } from "./state.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
 
-export const HARDLY_SHOWN_FILE = "hardly-shown.json";
+export const HARDLY_SHOWN_FILE = MARKS_FILE;
 /** A word must come up in this many of the owner's sources before it is offered, so everyday words stay out. */
 export const WORD_SOURCES_MIN = 5;
 /** Shorter words are left out: they are rarely a skill and often noise. */
@@ -78,13 +79,25 @@ export function readHardlyShown(home: string): HardlyShownChoices {
 }
 
 /** Writes beside the file and moves it into place, readable by the owner only. */
-function save(home: string, choices: HardlyShownChoices): HardlyShownChoices {
+function put(home: string, text: string): void {
   const file = path.join(home, HARDLY_SHOWN_FILE);
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const part = `${file}.${process.pid}.part`;
-  fs.writeFileSync(part, `${JSON.stringify(choices, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(part, text, { mode: 0o600 });
   fs.renameSync(part, file);
+}
+function save(home: string, choices: HardlyShownChoices): HardlyShownChoices {
+  put(home, `${JSON.stringify(choices, null, 2)}\n`);
   return choices;
+}
+/** For a change that goes with a write of the twin: call what it gives when that write failed, and the file is what it is now. */
+export function marksBack(home: string): () => void {
+  const file = path.join(home, HARDLY_SHOWN_FILE), read = (): string | null => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null), was = read();
+  return () => {
+    if (read() === was) return;
+    if (was === null) fs.rmSync(file, { force: true });
+    else put(home, was);
+  };
 }
 
 export class HardlyShownError extends Error {}

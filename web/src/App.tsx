@@ -11,6 +11,7 @@ import { Brand, Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
 import { Update } from "./parts/Update.tsx";
 import { GoneBack } from "./parts/WayBack.tsx";
+import { certificateKeep } from "./parts/certificate-form.ts";
 import { HandsContext, useHands } from "./follow.ts";
 import { useRoute, type Route } from "./route.ts";
 import { Add } from "./screens/Add.tsx";
@@ -101,9 +102,9 @@ export function App() {
   useEffect(() => {
     const at = hadFocus.current;
     if (!hands.changes || !at) return;
-    const gone = () => !at.isConnected && (seen.disconnect(), focusTitle(true));
+    const gone = () => (!at.isConnected || at.matches(":disabled")) && (seen.disconnect(), focusTitle(true));
     const seen = new MutationObserver(gone);
-    seen.observe(document.body, { childList: true, subtree: true });
+    seen.observe(document.body, { childList: true, subtree: true, attributeFilter: ["disabled"] });
     gone();
     const stop = setTimeout(() => seen.disconnect(), 3000);
     return () => {
@@ -111,6 +112,9 @@ export function App() {
       clearTimeout(stop);
     };
   }, [hands.changes]);
+
+  // A receipt of a typed certificate names something of the twin it was typed into. What is typed stays.
+  useEffect(() => void (hands.changes && certificateKeep.drop()), [hands.changes]);
 
   // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
   const [voice, setVoice] = useState(false);

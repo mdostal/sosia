@@ -73,15 +73,20 @@ it('upgrades format 5 without losing pending certificate sources',()=>{
  expect(waiting()[0]?.sources).toHaveLength(2);
  expect(read(db=>db.prepare('PRAGMA user_version').get())).toEqual({user_version:TWIN_FORMAT});
 });
-it('forgetting a secondary document removes the whole pending question',async()=>{
+it('forgetting a secondary document takes what it said out of the pending question, and the first one asks on',async()=>{
  const {addText,suggestFromLines}=await import('../record.ts');
- const {plan,sha256}=await import('../forget-twin.ts');
+ const {forget}=await import('../forget.ts');
  const first=addText(home,{name:'one',text:'certificate primary'});
  const second=addText(home,{name:'two',text:'certificate secondary'});
  suggestFromLines(home,{document:first.id,from:1,change:base});
  suggestFromLines(home,{document:second.id,from:1,change:{...base,credentialId:'private'}});
  expect(waiting()).toHaveLength(1);
- expect(read(db=>plan(db,new Set([sha256('certificate secondary')])).suggestions)).toEqual([waiting()[0]!.id]);
+ expect(waiting()[0]!.change).toMatchObject({credentialId:'private'});
+ forget(home,`sosia:document/${second.id}`);
+ expect(waiting()).toMatchObject([{source:`sosia:document/${first.id}#line=1`}]);
+ expect(read(db=>JSON.stringify(db.prepare('SELECT * FROM suggestions').all()))).not.toContain('private');
+ forget(home,`sosia:document/${first.id}`);
+ expect(waiting()).toEqual([]);
 });
 it('withdrawing a secondary source removes the whole pending question',async()=>{
  const {withdraw}=await import('../record.ts');add('one');add('two',{issuer:'Ember Guild'});

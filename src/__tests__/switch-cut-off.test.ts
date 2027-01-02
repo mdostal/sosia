@@ -4,6 +4,7 @@ import { fork } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -171,8 +172,40 @@ describe("forget with a copy that is damaged", () => {
     expect(() => forget(home, link)).toThrow(new RegExp(`${name}.*nothing was forgotten`, "i"));
     expect(all()).toEqual(before);
     fs.rmSync(path.join(home, name));
-    forget(home, link);
+    expect(forget(home, link).copiesLeft).toBeUndefined();
     expect(holding(WORDS)).toEqual([]);
+  });
+
+  it("the owner can go on without it: all the rest goes, and what was left is said, now and at the next one", async () => {
+    await now();
+    const { link } = addText(home, { name: "Raku", text: WORDS });
+    await makeBackup({ home });
+    const name = "twin.db.after-switch-2026-12-01T10-00-00Z", other = "twin.db.before-format-3-2026-06-30T10-00-00Z";
+    broken(name);
+    broken(other);
+    const was = fs.readFileSync(path.join(home, name));
+    // Only the ones that were named to them.
+    expect(() => forget(home, link, { leave: [name] })).toThrow(other);
+    expect(holding(WORDS)).toContain("twin.db");
+    expect(forget(home, link, { leave: [name, other] }).copiesLeft!.sort()).toEqual([name, other]);
+    expect(holding(WORDS).filter((file) => file !== name && file !== other)).toEqual([]);
+    expect(fs.readFileSync(path.join(home, name)).equals(was)).toBe(true);
+    expect(() => forget(home, "sosia:recording/1")).toThrow(name);
+  });
+
+  it("finds a backup that opens and holds something damaged", async () => {
+    await now();
+    const { link } = addText(home, { name: "Raku", text: WORDS });
+    const { file } = await makeBackup({ home });
+    const db = new DatabaseSync(file);
+    const row = db.prepare("SELECT data FROM files WHERE path = 'twin.db'").get() as { data: Uint8Array };
+    const data = Buffer.from(row.data);
+    data.fill(0xff, 4096 * 3, data.length - 4096);
+    db.prepare("UPDATE files SET data = ? WHERE path = 'twin.db'").run(data);
+    db.close();
+    const left = `backups/${path.basename(file)}`;
+    expect(() => forget(home, link)).toThrow(left);
+    expect(forget(home, link, { leave: [left] }).copiesLeft).toEqual([left]);
   });
 
   it("the same for a backup in the folder", async () => {
