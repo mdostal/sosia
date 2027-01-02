@@ -705,3 +705,119 @@ test("rt-82 going back to a page shows the link it was left by, and an opened ti
     expect(box.y + box.height).toBeLessThan(844 - 62);
   }
 });
+
+// rt-104: certificates in Record, on the made-up "certificates" twin.
+async function certificates(page: Page, serve: (scenario: "certificates" | "empty") => Promise<Parameters<typeof openWindow>[1]>, width = 1440, scenario: "certificates" | "empty" = "certificates"): Promise<void> {
+  await page.setViewportSize({ width, height: 900 });
+  await openWindow(page, await serve(scenario));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record?view=certificates");
+}
+const certTable = (page: Page) => page.getByRole("table", { name: "Certificates" });
+const certRow = (page: Page, name: string) => certTable(page).locator("tbody tr").filter({ has: page.getByRole("button", { name: new RegExp(`^${name}`) }) });
+const openedPage = (page: Page) => page.locator("article.opened.pg");
+
+test("rt-104: version from the name or not on file, a group of three and single ones, closing kept for the visit", async ({ page, serve }) => {
+  await certificates(page, serve);
+  const table = certTable(page);
+  await expect(table.locator("thead th")).toHaveText(["Certificate", "Version", "Given by", "Date", /Sources/, /Your yes/]);
+  await expect(certRow(page, "Orderbase Basics").locator("td[data-label='Version']")).toHaveText("Not on file");
+  await expect(certRow(page, "Orderbase Basics")).toContainText("The certificate itself is not on file");
+  await expect(certRow(page, "Ledgerline Reconciler")).not.toContainText("The certificate itself is not on file");
+  await expect(table).not.toContainText(/missing|invalid/i);
+
+  const group = table.getByRole("button", { name: /^Ledgerline\s*, 3 certificates$/ });
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(table.getByRole("button", { name: /^Thistledown\s*,/ })).toHaveCount(0);
+  await expect(certRow(page, "Thistledown Rigging")).toBeVisible();
+
+  await group.focus();
+  await page.keyboard.press("Enter");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await expect(group).toBeFocused();
+  await expect(table.getByRole("button", { name: /^Ledgerline Payroll/ })).toHaveCount(0);
+  await page.reload();
+  await ready(page);
+  await expect(certTable(page).getByRole("button", { name: /^Ledgerline\s*, 3 certificates$/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("rt-104: named only in a resume, the page ends with not on file and Add it, which changes nothing by itself", async ({ page, serve }) => {
+  await certificates(page, serve);
+  const before = await page.evaluate(async () => (await (await fetch("/api/facts?kind=certification&limit=100", { headers: { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}` } })).json()).items.length);
+  const row = certTable(page).getByRole("button", { name: /^Orderbase Basics/ });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  const margin = openedPage(page).locator(".pg-margin");
+  await expect(margin).toContainText("marlo-resume.txt");
+  await expect(margin.locator(":scope > :last-child")).toHaveText(/The certificate itself is not on file\.\s*Add it/);
+  await page.keyboard.press("Escape");
+  await expect(openedPage(page)).toHaveCount(0);
+  await expect(certTable(page).getByRole("button", { name: /^Orderbase Basics/ })).toBeFocused();
+
+  await certTable(page).getByRole("button", { name: /^Orderbase Basics/ }).click();
+  await openedPage(page).getByRole("link", { name: /^Add it\s*, Orderbase Basics$/ }).click();
+  await expect(page).toHaveURL(/#\/add\?for=Orderbase%20Basics$/);
+  const forLine = page.locator(".add-for");
+  await expect(forLine).toContainText("Orderbase Basics");
+  await expect(forLine).toBeFocused();
+  const after = await page.evaluate(async () => (await (await fetch("/api/facts?kind=certification&limit=100", { headers: { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}` } })).json()).items.length);
+  expect(after).toBe(before);
+});
+
+test("rt-104: an uploaded paper opens at its line; a held one shows neither name nor words; typed by the owner is their own word", async ({ page, serve }) => {
+  await certificates(page, serve);
+  await certTable(page).getByRole("button", { name: /^Ledgerline Reconciler/ }).click();
+  await expect(openedPage(page)).not.toContainText("The certificate itself is not on file");
+  await openedPage(page).locator(".pg-cert-paper").getByRole("button", { name: /ledgerline-reconciler\.pdf, line 4/ }).click();
+  await expect(source(page)).toContainText("Ledgerline Reconciler");
+  await source(page).getByRole("button", { name: /Close/ }).first().click();
+
+  await page.getByRole("button", { name: /^Ledgerline Payroll/ }).click();
+  await expect(openedPage(page).locator(".pg-cert-paper")).toContainText("held, not shown");
+  await expect(page.locator("body")).not.toContainText("ledgerline-payroll-private");
+  await expect(page.locator("body")).not.toContainText("Seal 7731");
+
+  await page.getByRole("button", { name: /^Kestrel Knots/ }).click();
+  await expect(openedPage(page).locator(".pg-cert-paper")).toContainText("your own word");
+});
+
+test("rt-104: sources that say version 4 and 5 ask which one; the answer names the chosen version and focus lands on the page", async ({ page, serve }) => {
+  await certificates(page, serve);
+  const ask = certTable(page).getByRole("button", { name: /^Version 4 or 5: which one\?/ });
+  await expect(ask).toBeVisible();
+  await ask.click();
+  await openedPage(page).getByRole("button", { name: "Choose Orderbase Administrator 5" }).click();
+  await expect(page.getByRole("button", { name: /^Orderbase Administrator 5/ }).first()).toBeVisible();
+  await expect(page.getByText(/which one\?/)).toHaveCount(0);
+  await expect(openedPage(page).getByRole("heading", { level: 2 }).first()).toBeFocused();
+});
+
+test("rt-104: 320 wide, less motion: the opened page fits and the group chevron does not move", async ({ page, serve }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await certificates(page, serve, 320);
+  const head = page.locator(".rec-block-group-head").first();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  const moves = await head.locator(".ic").evaluate((el) => getComputedStyle(el).transitionDuration.split(",").some((d) => parseFloat(d) > 0));
+  expect(moves).toBe(false);
+  await page.getByRole("button", { name: /^Orderbase Basics/ }).click();
+  await expect(openedPage(page).getByRole("link", { name: /^Add it/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  const serious = (await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(serious.map((v) => v.id)).toEqual([]);
+});
+
+test("rt-104: no certificates, and a load error with Try again", async ({ page, serve }) => {
+  await certificates(page, serve, 1440, "empty");
+  await expect(page.getByRole("region", { name: "No certificates" })).toBeVisible();
+  let fail = true;
+  await page.route("**/api/facts*", async (route) => {
+    if (fail) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "boom" } }) });
+    return route.continue();
+  });
+  await page.reload();
+  const alert = page.locator(".rec-err[role='alert']");
+  await expect(alert).toContainText("Nothing was changed.");
+  fail = false;
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("region", { name: "No certificates" })).toBeVisible();
+});

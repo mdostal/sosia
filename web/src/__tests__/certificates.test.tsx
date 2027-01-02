@@ -231,7 +231,7 @@ describe("certificates in Record (rt-104)", () => {
     const { calls } = fakeServer({
       "/api/status": { body: { twin: STATUS } },
       "/api/facts": () => ({ body: { items: [answered ? cert(61, "Orderbase Administrator 5", { version: "5" }) : cert(61, "Orderbase Administrator", { versions: ["4", "5"] })], next: null } }),
-      "/api/opened/61": () => (answered ? opened(61, "Orderbase Administrator 5") : opened(61, "Orderbase Administrator", { conflict: question })),
+      "/api/opened/61": () => (answered ? opened(61, "Orderbase Administrator 5") : opened(61, "Orderbase Administrator", { conflict: question, state: "yes" })),
       "/api/career-cards/answer-question": () => {
         answered = true;
         return { body: { print: question.print, state: "answered" } };

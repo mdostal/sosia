@@ -609,9 +609,11 @@ export function Page({
     }
 
     const head = headOf(opened, effectiveCanAnswer);
+    // A certificate the owner said yes to still asks which version when a later source says another (rt-104).
+    const versionAfterYes = opened.fact.kind === "certification" && opened.fact.conflict?.kind === "version";
     const conflictOnTop =
       opened.fact.conflict &&
-      opened.fact.state !== "yes" &&
+      (opened.fact.state !== "yes" || versionAfterYes) &&
       opened.fact.state !== "held" &&
       opened.fact.state !== "denied"
         ? opened.fact.conflict

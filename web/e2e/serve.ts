@@ -26,7 +26,8 @@ import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { checkPapers, holdPaper, releasePaper } from "../../src/paper-hold.ts";
 import { runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
-import { accept, addDocument, listSuggestions, noteProgram, sayYesToFact, suggest } from "../../src/record.ts";
+import { accept, addDocument, addText, listSuggestions, noteProgram, sayYesToFact, suggest, suggestFromLines, write } from "../../src/record.ts";
+import { certificateKey } from "../../src/certificates.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
@@ -38,7 +39,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60", "held-recordings", "held-recordings-mirror", "same-name"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "record-career", "record-60", "held-recordings", "held-recordings-mirror", "same-name", "certificates"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -429,6 +430,39 @@ if (scenario === "trays-full") {
   db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, '[]', ?, '2026-07-01T10:00:00.000Z')")
     .run(`${paper.link}#line=2`, JSON.stringify(waitingTie), lines[1]!, `${paper.link}#line=2 ${tieKey(waitingTie)}`);
   db.close();
+}
+
+// "certificates": made-up certificates for rt-104. A version in the name and none; three of one giver and one alone;
+// a paper on file, one held, one only in a resume, one typed by the owner; and sources that say version 4 and 5.
+if (scenario === "certificates") {
+  const OWNER = "Marlo Quill";
+  const now = "2026-06-01T09:00:00.000Z";
+  createTwin(twinDbPath(home), "own").close();
+  write(home, (db) => setMeta(db, "owner_names", JSON.stringify([OWNER])));
+  const resume = addText(home, { name: "marlo-resume.txt", text: [OWNER, "Orderbase Basics", "Ledgerline Auditor, Ledgerline", "Thistledown Rigging, Thistledown"].join("\n") });
+  const upload = addText(home, { name: "ledgerline-reconciler.pdf", text: ["Ledgerline", "Certificate of Completion", `Awarded to ${OWNER}`, "Ledgerline Reconciler"].join("\n") });
+  const sealed = addText(home, { name: "ledgerline-payroll-private.pdf", text: ["Ledgerline", `Awarded to ${OWNER}`, "Ledgerline Payroll", "Seal 7731"].join("\n") });
+  const cert = (name: string, issuer: string | null, evidence: Array<{ source: string; sourceKind?: "document" | "owner"; passage: string }>) =>
+    write(home, (db) => {
+      const node = upsertCareerNode(
+        { kind: "certification", name, identityKey: certificateKey({ name, ...(issuer ? { issuer } : {}) }), attributes: issuer ? { issuer } : {}, confirmationState: "owner_confirmed" },
+        { db, now },
+      );
+      for (const ev of evidence) addCareerEvidence({ nodeId: node.id }, { sourceKind: ev.sourceKind ?? "document", source: ev.source, passage: ev.passage }, { db, now });
+    });
+  cert("Orderbase Basics", null, [{ source: `sosia:document/${resume.id}#line=2`, passage: "Orderbase Basics" }]);
+  cert("Ledgerline Auditor", "Ledgerline", [{ source: `sosia:document/${resume.id}#line=3`, passage: "Ledgerline Auditor, Ledgerline" }]);
+  cert("Ledgerline Reconciler", "Ledgerline", [{ source: `sosia:document/${upload.id}#line=4`, passage: "Ledgerline Reconciler" }]);
+  cert("Ledgerline Payroll", "Ledgerline", [{ source: `sosia:document/${sealed.id}`, passage: "Seal 7731" }]);
+  holdPaper(home, sealed.id);
+  cert("Thistledown Rigging", "Thistledown", [{ source: `sosia:document/${resume.id}#line=4`, passage: "Thistledown Rigging, Thistledown" }]);
+  cert("Kestrel Knots", "Kestrel Guild", [{ source: "sosia:owner/5c1d2e", sourceKind: "owner", passage: "Kestrel Knots" }]);
+  const older = addText(home, { name: "older-profile.txt", text: "Orderbase Administrator 4 from Orderbase" });
+  const newer = addText(home, { name: "newer-profile.txt", text: "Orderbase Administrator 5 from Orderbase" });
+  suggestFromLines(home, { document: older.id, from: 1, change: { do: "fact", kind: "certification", name: "Orderbase Administrator 4", issuer: "Orderbase" } }, { now });
+  const waitingNow = () => write(home, (db) => listSuggestions(db, "waiting"));
+  accept(home, [waitingNow()[0]!.id], { now });
+  suggestFromLines(home, { document: newer.id, from: 1, change: { do: "fact", kind: "certification", name: "Orderbase Administrator 5", issuer: "Orderbase" } }, { now });
 }
 
 // "job-cards": rich made-up career cards for rt-18 E2E (full, one source, disputed, which stay, giver,
