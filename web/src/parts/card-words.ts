@@ -36,6 +36,7 @@ export const CARD_WORDS = {
   otherDates: "Other dates (for example 2019, 2019-03, or 2019–2021)",
   onlyTheStart: "Only the start is asked here. Write when it began, like 2019 or 2019-03.",
   onlyTheEnd: "Only the end is asked here. Write when it ended, like 2019 or 2019-03.",
+  yourAnswer: "Your answer",
   noneNamesTheYear: "On your record. None of these papers names the year.",
   datesBothEnds: "Your sources differ on both start and end. Enter a range like 2019–2021 or 2019–present.",
   backToTimeline: "Back to timeline",

@@ -204,7 +204,7 @@ export const waitCount = (n: number, canAnswer: boolean): string => (!canAnswer 
 /** The key: one line for each shape, not for each state. */
 export const keyWords = (shape: MarkShape, canAnswer: boolean): string =>
   ({
-    half: "Taken in automatically: your sources agree. You have not said yes yet.",
+    half: "Taken in automatically. You have not said yes yet.",
     ask: canAnswer ? "Waits for you: your yes, or a choice between sources." : "Not yet: you have not said yes, or your sources differ.",
     cross: "Says no: a source, or you.",
     held: "Held: kept out until you decide.",
@@ -264,7 +264,7 @@ export const holdSaid = (name: string, hold: Hold, now: "held" | "free" | "faile
 // Always says "pass" / "passes", never "round". Judging has its own words below (rt-86).
 
 export const AUTO_LOG_WORDS = {
-  lead: "A quiet record of what Sosia took in because your sources agree. Nothing here asks for your yes. Only a line you judge right counts as your yes.",
+  lead: "A quiet record of what Sosia took in by itself. Nothing here asks for your yes. Only a line you judge right counts as your yes.",
   settingsLink: "Settings",
   judge: "Judge what was taken in",
   ratedRight: "You judged it right. It counts as your yes.",
@@ -549,7 +549,7 @@ export const AUTO_SWITCH_WORDS = {
 export const AUTO_NOTICE_WORDS = {
   lead: (n: number): string =>
     `${n.toLocaleString("en")} ${n === 1 ? "line was" : "lines were"} taken in automatically`,
-  rest: ", because your sources agree. None of it counts as your yes.",
+  rest: ". None of it counts as your yes.",
   look: "Look",
   undoAll: "Undo all",
   turnOff: "Turn off",

@@ -255,6 +255,19 @@ describe("Question block (Brief F)", () => {
     expect(container.querySelectorAll(".qb-side-count")[1]!.textContent).toMatch(/says? so$/);
   });
 
+  it("names the year they gave before as their answer, and sends it again as they gave it", async () => {
+    const { calls } = fakeServer({ "/api/career-cards/answer-question": () => ({ body: { print: "a".repeat(32), state: "answered" } }) });
+    const q = makeQuestion("dates");
+    q.choices.push({ choice: "own:typed", label: "2013", sources: [], yours: true });
+    q.choices[1]!.yours = true;
+    const { container } = render(<Question question={q} />);
+    const sides = [...container.querySelectorAll(".qb-side")].map((side) => [...side.querySelectorAll(".qb-side-label, .qb-side-count")].map((one) => one.textContent));
+    expect(sides).toEqual([["2008", "1 source says so"], ["2009", "Your answer", "2 sources say so"], ["2013", "Your answer"]]);
+    await userEvent.click(screen.getByRole("button", { name: "Choose 2013" }));
+    expect(await screen.findByText("Saved: 2013")).toBeTruthy();
+    expect(calls.map((call) => JSON.parse(String(call.init?.body)))).toEqual([{ print: q.print, question: q.question, choice: "own:typed" }]);
+  });
+
   it("enters dedicated undo-error state when standard question Undo fails and retries Undo (not Save)", async () => {
     const user = userEvent.setup();
     let failUndo = true;

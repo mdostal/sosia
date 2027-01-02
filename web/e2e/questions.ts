@@ -1,14 +1,17 @@
 // One made-up twin whose papers disagree, for Home and the opened page (rt-83, PANT-4879).
 // Every person, firm, paper and year here is made up.
 import { addCareerEvidence, upsertCareerNode, type CareerNodeKind } from "../../src/graph/index.ts";
-import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
+import { runAuto } from "../../src/auto-accept.ts";
+import { answerQuestion, openQuestions } from "../../src/card-questions.ts";
+import { createTwin, openTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { checkPapers } from "../../src/paper-hold.ts";
 import { addDocument, suggest, write } from "../../src/record.ts";
 
 const NOW = "2026-06-01T09:00:00.000Z";
 
-/** Fills an empty folder: five questions, one of each of the usual kinds, or fourteen for `many`. */
-export async function makeQuestions(home: string, { many = false, copy = false } = {}): Promise<Record<string, string>> {
+/** Fills an empty folder: five questions, one of each of the usual kinds, or fourteen for `many`; `again`: the end of
+ * the printer job was typed, a pass took the job in with it, and then a paper came with another year. */
+export async function makeQuestions(home: string, { many = false, copy = false, again = false } = {}): Promise<Record<string, string>> {
   const first = createTwin(twinDbPath(home), "own");
   setMeta(first, "owner_names", JSON.stringify(["Marlo Quill"]));
   first.close();
@@ -52,6 +55,17 @@ export async function makeQuestions(home: string, { many = false, copy = false }
   await checkPapers(home, { now: NOW });
   for (const one of filed) one();
   for (const one of waits) one();
+  if (again) {
+    const db = openTwin(home);
+    const asked = openQuestions(db, { limit: 20 }).questions.find((one) => one.about.name === "Lead printer")!;
+    db.close();
+    answerQuestion(home, { print: asked.print, question: asked.question, dates: { to: "2013" } });
+    await runAuto(home, { level: "careful", open: true });
+    waits.length = 0;
+    says("third-letter.txt", "Lead printer at Corrigan & Vale Print, 2009 to 2016", { kind: "role", name: "Lead printer", employer: "Corrigan & Vale Print", from: "2009", to: "2016" });
+    await checkPapers(home, { now: NOW });
+    for (const one of waits) one();
+  }
   if (copy) write(home, (db) => setMeta(db, "mode", "mirror"));
   return links;
 }

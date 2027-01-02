@@ -386,6 +386,7 @@ export function Question({
           return (
             <div key={c.choice} className="qb-side">
               <p className="qb-side-label">{c.label}</p>
+              {c.yours && <p className="qb-side-count">{CARD_WORDS.yourAnswer}</p>}
               {c.sources.length > 0 && <p className="qb-side-count soft">{c.unsaid ? CARD_WORDS.noneNamesTheYear : sourceSays(c.sources.length)}</p>}
               {c.sources.length > 0 && <Quotes sources={c.sources} numberOf={numberOf} onOpenSource={onOpenSource} />}
               {!readOnly && (

@@ -21,6 +21,12 @@ async function openHome(page: Page, served: Served): Promise<void> {
   await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
 }
 
+async function openHomeAgain(page: Page): Promise<void> {
+  await page.goto(`${new URL(page.url()).origin}/#/`);
+  await page.reload();
+  await expect(block(page)).toBeVisible();
+}
+
 /** The address of the page a question is about, opened directly. */
 async function openPage(page: Page, served: Served, name: string): Promise<Locator> {
   await page.goto(`${new URL(served.url).origin}/#/timeline?open=${encodeURIComponent(served.links![name]!)}`);
@@ -291,6 +297,73 @@ test("a year they type answers the question of a job that only waits, and says y
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(question(page, "Lead printer").getByRole("heading")).toBeFocused();
   expect(await told(page, "/api/status")).toEqual(before);
+});
+
+/** One press on the server, as the window would send it. */
+const press = (page: Page, path: string, body: unknown): Promise<unknown> =>
+  page.evaluate(async ([at, sent]) => {
+    const reply = await fetch(at!, { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("sosia-key")}`, "content-type": "application/json" }, body: sent! });
+    if (!reply.ok) throw new Error(`${at}: ${reply.status} ${await reply.text()}`);
+    return reply.json();
+  }, [path, JSON.stringify(body)]);
+
+test("a pass takes the job in with the year they typed: it is not asked again, nothing agrees, and undoing the pass asks nothing either", async ({ page, serve }) => {
+  await openHome(page, await serve("questions"));
+  const printer = question(page, "Lead printer");
+  await printer.getByRole("button", { name: "Something else" }).click();
+  await printer.getByRole("textbox").fill("2013");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Saved: 2013 as the end")).toBeFocused();
+  await press(page, "/api/auto/run", { level: "careful" });
+  await page.reload();
+  await expect(block(page)).toBeVisible();
+  await expect(question(page, "Lead printer")).toHaveCount(0);
+  await expect(page.getByText("1 line was taken in automatically")).toBeVisible();
+  await expect(page.locator("main")).not.toContainText(/sources agree/);
+
+  await page.goto(`${new URL(page.url()).origin}/#/timeline`);
+  await page.getByRole("button", { name: /Lead printer/ }).first().click();
+  const article = page.getByRole("article", { name: "Lead printer" });
+  await expect(article.locator(".pg-when")).toContainText("2009 to 2013");
+  await expect(article.locator(".pg-conflict")).toHaveCount(0);
+  await expect(article).not.toContainText(/sources agree/);
+  await expect(article).toContainText("taken in automatically");
+
+  await press(page, "/api/auto/undo", { all: true });
+  await openHomeAgain(page);
+  await expect(question(page, "Lead printer")).toHaveCount(0);
+});
+
+test("their receipt still undoes the year after a pass took the job in", async ({ page, serve }) => {
+  await openHome(page, await serve("questions"));
+  const printer = question(page, "Lead printer");
+  await printer.getByRole("button", { name: "Something else" }).click();
+  await printer.getByRole("textbox").fill("2013");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Saved: 2013 as the end")).toBeFocused();
+  await press(page, "/api/auto/run", { level: "careful" });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(question(page, "Lead printer").getByRole("button", { name: /^Choose/ })).toHaveText(["Choose 2012", "Choose 2014"]);
+  // It is asked of the job now, so it is another question: the keyboard stays at the block.
+  await expect(block(page).getByRole("heading", { name: "Your sources disagree" })).toBeFocused();
+});
+
+test("a paper with another year: it is asked again, with the year they gave as their answer", async ({ page, serve }) => {
+  test.slow();
+  await openHome(page, await serve("questions-again"));
+  const printer = question(page, "Lead printer");
+  const side = printer.locator(".qb-side", { hasText: "Your answer" });
+  await expect(side.locator(".qb-side-label")).toHaveText("2013");
+  await expect(side).not.toContainText("says so");
+  await expect(printer.getByRole("button", { name: /^Choose/ })).toHaveText(["Choose 2013", "Choose 2016"]);
+  await printer.scrollIntoViewIfNeeded();
+  await everySize(page, "home-asked-again");
+  await side.getByRole("button", { name: "Choose 2013" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Saved: 2013")).toBeFocused();
+  await expect(question(page, "Lead printer")).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(question(page, "Lead printer").locator(".qb-side", { hasText: "Your answer" })).toContainText("2013");
 });
 
 test("the same firm: the button says so, and both names stay with their papers", async ({ page, serve }) => {

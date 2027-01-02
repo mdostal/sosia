@@ -87,7 +87,7 @@ describe("the marks", () => {
     render(<MarkKey states={["auto", "waiting", "conflict", "yes"]} />);
     const key = screen.getByRole("list", { name: "What the marks mean" });
     expect(within(key).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Taken in automatically: your sources agree. You have not said yes yet.",
+      "Taken in automatically. You have not said yes yet.",
       "Waits for you: your yes, or a choice between sources.",
     ]);
   });

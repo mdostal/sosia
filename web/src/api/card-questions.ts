@@ -15,6 +15,8 @@ export interface QuestionChoice {
   sources: QuestionPlace[];
   /** Of "dates": it stands on file, and none of these papers names the year. */
   unsaid?: true;
+  /** Of "dates": what the owner answered before a paper came with another year. */
+  yours?: true;
 }
 
 export interface Question {

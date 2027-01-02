@@ -508,11 +508,13 @@ function forgetAnswers(db: DatabaseSync, p: Plan, out: ReadonlySet<string>): voi
   // Which end of the dates was asked about, a print of the date and who gives it: no words, and what the answer covers (join-held.ts).
   const pickOnly = (answer: string | null, raw: string | null): string | null => {
     const typed = ownIn(answer, raw);
-    if (typed) return JSON.stringify({ kind: "dates", ends: typed.ends, picked: typed.picked, own: true, ...(typed.also ? { also: typed.also } : {}) });
+    // The facts a pass made with it, and the ends it was about.
+    const { kind, taken, asked } = JSON.parse(raw ?? "{}") as { kind?: string; taken?: number[]; asked?: string[] }, with_ = { ...(taken ? { taken } : {}), ...(asked ? { asked } : {}) };
+    if (typed) return JSON.stringify({ kind: "dates", ends: typed.ends, picked: typed.picked, own: true, ...(typed.also ? { also: typed.also } : {}), ...with_ });
     const said = saidIn(raw);
-    if (!said) return null;
+    if (!said) return taken || asked ? JSON.stringify({ kind, ...with_ }) : null;
     const { ends, picked } = JSON.parse(raw!) as { ends: string[]; picked: Record<string, string> };
-    return JSON.stringify({ kind: "dates", ends, picked, said: stillSaid(answer!, said, ends) });
+    return JSON.stringify({ kind: "dates", ends, picked, said: stillSaid(answer!, said, ends), ...with_ });
   };
   // A fact whose yes was taken back is gone: nobody can tell any more whose dates an answer about it keeps.
   const factThere = db.prepare("SELECT 1 FROM career_nodes WHERE id = ?");

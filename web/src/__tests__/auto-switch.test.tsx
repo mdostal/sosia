@@ -315,7 +315,7 @@ describe("Home first-time automatic acceptance notice (rt-28b)", () => {
     render(<Home onSessionEnded={() => {}} />);
     const notice = await screen.findByText(/214 lines were taken in automatically/);
     const wrap = notice.closest("section")!;
-    expect(wrap.textContent).toContain("214 lines were taken in automatically, because your sources agree. None of it counts as your yes.");
+    expect(wrap.textContent).toContain("214 lines were taken in automatically. None of it counts as your yes.");
     const lookLink = within(wrap).getByRole("link", { name: "Look" });
     expect(lookLink.getAttribute("href")).toBe("#/waiting?tab=auto");
     expect(within(wrap).getByRole("button", { name: "Undo all" })).toBeTruthy();

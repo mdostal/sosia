@@ -19,6 +19,7 @@ import { certificateTwins } from "./certificate-guard.ts";
 import { certificateNameKey, certificateKey, certificateCovers, sameCertificate, exactCertificate, type CertificateIdentity } from "./certificates.ts";
 import { unfinishedRestores } from "./backup-leftovers.ts";
 import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
+import { leaveAnswersIn } from "./answers-taken.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { sweepGiven } from "./forget-given.ts";
 import { anyFill, settleFills } from "./join-held.ts";
@@ -3185,10 +3186,11 @@ export function workedOnSince(
   const carries = took.made ? (db.prepare("SELECT undo FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND json_type(undo, '$.carried') = 'array'").all(fact) as Array<{ undo: string }>) : [];
   const life = carries.map((row) => carriedLife((JSON.parse(row.undo) as Undo).carried, fact)).find((mark) => mark !== undefined);
   if (LIFE_KEYS.some((key) => (key === "life" ? attributes.life !== life : key in attributes))) return "edited by the owner";
-  // An answer on a card (a date, a spelling) changed the fact without a yes. "I do not know" changed nothing.
+  // An answer on a card (a date, a spelling) changed the fact without a yes. "I do not know" changed nothing, and an
+  // answer on the line before the pass took it in goes back to the line with it.
   if (
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_answers'").get() &&
-    db.prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND answer <> 'unknown' AND (about = ? OR json_extract(undo, '$.factId') = ?) LIMIT 1").get(target, fact)
+    db.prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND answer <> 'unknown' AND (undo IS NULL OR json_type(undo, '$.taken') IS NULL) AND (about = ? OR json_extract(undo, '$.factId') = ?) LIMIT 1").get(target, fact)
   ) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(fact)) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ? LIMIT 1").get(fact)) return "something was added to it since";
@@ -3313,6 +3315,7 @@ export function undoTakenInIn(
       s.dropOrigin.run(`sosia:edge/${took.edge}`);
     } else {
       s.dropNode.run(took.fact);
+      leaveAnswersIn(db, took.fact);
       s.dropOrigin.run(`sosia:fact/${took.fact}`);
     }
   }

@@ -4,7 +4,7 @@
 // Never writes to the database, never invents screen prose, and never leaks held pieces.
 import type { DatabaseSync } from "node:sqlite";
 
-import { answeredBetween, asksWithHeld, type Question } from "./card-questions.ts";
+import { answeredBetween, asksWithHeld, openBetween, type Question } from "./card-questions.ts";
 import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
 import { talksNaming } from "./connections.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
@@ -86,7 +86,7 @@ export interface OpenedHead {
   presence: Presence;
   /** Its own sources that are held; of a certificate only whether any is (1 or 0). */
   heldSources: number;
-  /** The owner picked between what its sources say: they do not agree. */
+  /** Its sources differ: the owner answered between them, or one of its dates is open for it. Nobody says that they agree. */
   differed?: true;
   /** Only of a certificate: what its row says of it (src/certificate-row.ts). */
   certificate?: {
@@ -448,7 +448,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       sources: row?.sources ?? 0,
       presence,
       heldSources: row?.held ?? 0,
-      ...(answeredBetween(db, root.id) ? { differed: true as const } : {}),
+      ...(answeredBetween(db, root.id) || openBetween(db, root.id) ? { differed: true as const } : {}),
       ...(row?.certificateSeen
         ? {
             certificate: {
