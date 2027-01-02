@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAdded } from "../added.ts";
 import { goOn } from "../app/chats.ts";
 import { readingView } from "../app/routes/reading.ts";
-import { autoLog, keptLines, leftOutLines, lookAuto } from "../auto-accept.ts";
+import { autoLog, judgeHand, keptLines, leftOutLines, lookAuto, readLessons } from "../auto-accept.ts";
 import { makeBackup } from "../backup.ts";
 import { careerCards } from "../career-cards.ts";
 import { conflictsOf } from "../card-questions.ts";
@@ -116,6 +116,9 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
     return kept.some((line) => line.name === "Stoneware kiln") ? MARKER : kept;
   }),
   place("leftOut", (db) => leftOutLines(db)),
+  place("judgeHand", (db) => judgeHand(db)),
+  place("readLessons", (db) => readLessons(db)),
+  place("auto_ratings", (db) => db.prepare("SELECT * FROM auto_ratings").all()),
   place("listEvidence", (db) => listEvidence(db, { limit: 200 })),
   place("edge evidence", (db) => [
     ...all(db, "fact").flatMap((link) => {
@@ -164,7 +167,8 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
 ];
 
 /** Places that give names, links and numbers and no words of a source, today. They are walked, so a field added later is seen. */
-const NO_WORDS = ["listFacts", "themes", "spans", "waitingSpans", "othersView", "othersHardlyShown", "the skill list for others"];
+// readLessons and auto_ratings hold ids, kinds and ratings only, never a word of the twin.
+const NO_WORDS = ["readLessons", "auto_ratings", "listFacts", "themes", "spans", "waitingSpans", "othersView", "othersHardlyShown", "the skill list for others"];
 
 /** The places that give the word out now. */
 const showing = (home: string, places = PLACES): string[] => read(home, (db) => places.filter(([, says]) => says(db).toLowerCase().includes(MARKER)).map(([name]) => name));
@@ -298,6 +302,12 @@ function readFrom(home: string, source: string, recording: number | null): void 
       addCareerEvidence({ nodeId: mixedProject.id }, { sourceKind: "document", source: "letter", passage: `Mixed quote: ${SAID}, again.` }, on);
     }
     db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', ?, 1, '[]', '[]', 2, ?, 'active')").run(passId, `node:${mixedProject.id}`, NOW);
+    // Three more plain lines, so judgeHand has the five open lines a hand needs.
+    for (const shelf of ["Kiln shelf", "Kiln prop", "Kiln wash"]) {
+      const plainProject = upsertCareerNode({ kind: "project", name: shelf }, on);
+      addCareerEvidence({ nodeId: plainProject.id }, { sourceKind: "document", source: `${cv}#line=1`, passage: `${shelf} at Quill Kilns` }, on);
+      db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state) VALUES (?, 'project', ?, 1, '[]', '[]', 1, ?, 'active')").run(passId, `node:${plainProject.id}`, NOW);
+    }
     waits("skill", { do: "fact", kind: "skill", name: `${MARKER} firing` });
     waits("tie", { do: "tie", kind: "skill", name: `${MARKER} glazing`, to: { kind: "role", name: "Potter", employer: "Quill Kilns" } });
     // One that a free source says too, and one that a free source denies.

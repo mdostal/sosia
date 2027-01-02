@@ -3876,7 +3876,8 @@ export async function rateAuto(
   const now = opts.now ?? new Date().toISOString();
   if (!AUTO_RATINGS.includes(input.rating)) throw new DecisionError("decided", "Say right, wrong or not sure");
   const reason = input.reason ?? null;
-  if (reason !== null && (input.rating !== "wrong" || !AUTO_REASONS.includes(reason))) throw new DecisionError("decided", "A reason goes with wrong only");
+  if (reason !== null && input.rating !== "wrong") throw new DecisionError("decided", "A reason goes with wrong only");
+  if (reason !== null && !AUTO_REASONS.includes(reason)) throw new DecisionError("decided", "That is not one of the reasons");
   const before = reading(home, (db) => ({ line: lineToRate(db, input.id), rating: ratingOf(db, input.id) }));
   if (before.rating?.rating === input.rating) {
     // The same rating again, as when a reason is added after "wrong": only the reason changes.
