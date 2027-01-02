@@ -14,9 +14,10 @@ import { startServer } from "../app/server.ts";
 import { forget } from "../forget.ts";
 import { hardlyShown, markableDocuments, markPublic, readHardlyShown, strongButHidden } from "../hardly-shown.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
-import { addPage, checkPageUrl, fetchPage, isPrivateIp, requestPage, type PageAddress, type PageRequest } from "../material/page.ts";
+import { addPage, checkPageUrl, fetchPage, isPrivateIp, isWwwPair, MAX_PDF_BYTES, requestPage, SCRIPT_ONLY_PAGE, type PageAddress, type PageRequest } from "../material/page.ts";
 import { accept, addText, listSuggestions, MirrorError, suggest } from "../record.ts";
 import { answers } from "./material/decks.ts";
+import { makePdf } from "./material/make.ts";
 
 const temps: string[] = [];
 const tempDir = () => {
@@ -263,5 +264,55 @@ describe("a kept page", () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe("optional sameHost and types on fetchPage", () => {
+  it("refuses another host on the initial URL or after a third redirect, including www. without first-page redirect", async () => {
+    const request = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/h0") return new Response(null, { status: 302, headers: { location: "/h1" } });
+      if (u.pathname === "/h1") return new Response(null, { status: 302, headers: { location: "/h2" } });
+      if (u.pathname === "/h2") return new Response(null, { status: 302, headers: { location: "https://other.example/x" } });
+      if (u.pathname === "/to-www") return new Response(null, { status: 302, headers: { location: "https://www.marlo.example/bio" } });
+      return html("Wood kilns");
+    });
+
+    await expect(fetchPage("https://other.example/", { request, lookup, sameHost: "marlo.example" })).rejects.toThrow(/another host/i);
+    await expect(fetchPage("https://marlo.example/h0", { request, lookup, sameHost: "marlo.example" })).rejects.toThrow(/another host/i);
+    await expect(fetchPage("https://marlo.example/to-www", { request, lookup, sameHost: "marlo.example" })).rejects.toThrow(/another host/i);
+    expect((await fetchPage("https://marlo.example/ok", { request, lookup, sameHost: "marlo.example" })).text).toBe("Wood kilns");
+  });
+
+  it("keeps default types unchanged and supports xml and pdf (up to 10 MB) only when asked", async () => {
+    const pdf = makePdf([[{ text: "Kiln handbook", x: 72, y: 720 }]]);
+    const request = answers(async (rawUrl) => {
+      const u = new URL(rawUrl);
+      if (u.pathname === "/sitemap.xml") return new Response("<urlset></urlset>", { headers: { "content-type": "application/xml" } });
+      if (u.pathname === "/cv.pdf") return new Response(pdf, { headers: { "content-type": "application/pdf" } });
+      if (u.pathname === "/huge.pdf") return new Response(Buffer.alloc(8), { headers: { "content-type": "application/pdf", "content-length": String(MAX_PDF_BYTES + 1) } });
+      if (u.pathname === "/spa") return new Response("<html><body><div id='app'></div><script src='/app.js'></script></body></html>", { headers: { "content-type": "text/html" } });
+      return html("Plain");
+    });
+
+    // Default (types omitted): XML and PDF stay refused just as before.
+    await expect(fetchPage("https://marlo.example/sitemap.xml", { request, lookup })).rejects.toThrow(/web page or plain text/i);
+    await expect(fetchPage("https://marlo.example/cv.pdf", { request, lookup })).rejects.toThrow(/web page or plain text/i);
+
+    // Explicit types: XML and PDF work, PDF over 10 MB is refused, script-only page explains why.
+    expect((await fetchPage("https://marlo.example/sitemap.xml", { request, lookup, types: ["xml"] })).text).toBe("<urlset></urlset>");
+    const gotPdf = await fetchPage("https://marlo.example/cv.pdf", { request, lookup, types: ["pdf"] });
+    expect(gotPdf.text).toBe("Kiln handbook");
+    expect(gotPdf.pages).toBe(1);
+    await expect(fetchPage("https://marlo.example/huge.pdf", { request, lookup, types: ["pdf"] })).rejects.toThrow(/too large.*10 MB/i);
+    await expect(fetchPage("https://marlo.example/spa", { request, lookup })).rejects.toThrow(SCRIPT_ONLY_PAGE);
+  });
+
+  it("isWwwPair matches only a bare domain and a single leading www., never www.www.", () => {
+    expect(isWwwPair("marlo.example", "www.marlo.example")).toBe(true);
+    expect(isWwwPair("www.marlo.example", "marlo.example")).toBe(true);
+    expect(isWwwPair("www.marlo.example", "www.www.marlo.example")).toBe(false);
+    expect(isWwwPair("www.www.marlo.example", "www.marlo.example")).toBe(false);
+    expect(isWwwPair("marlo.example", "www.www.marlo.example")).toBe(false);
   });
 });

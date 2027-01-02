@@ -50,6 +50,7 @@ function fullTwin(at: string): void {
   // What is rebuilt or only this computer's: never in a backup.
   fs.writeFileSync(path.join(at, "meaning-sent.json"), "{}");
   fs.writeFileSync(path.join(at, "intake-seen.json"), "{}");
+  fs.writeFileSync(path.join(at, "page-list.json"), JSON.stringify({ id: "list-1", host: "marlo.example", altHost: null, createdAt: "2026-01-01T00:00:00.000Z", pages: [] }));
   fs.writeFileSync(path.join(at, "intake.json"), JSON.stringify({ folders: [], refuse: ["/made/up/refused"] }));
   fs.writeFileSync(path.join(at, "twin.db.new"), "half an import");
 }
@@ -125,6 +126,7 @@ describe("a backup", () => {
     expect(listed).toContain("later/deeper/notes.bin");
     expect(listed).not.toContain("meaning-sent.json");
     expect(listed).not.toContain("intake-seen.json");
+    expect(listed).not.toContain("page-list.json");
     // The folders the owner refused go along: a restored twin still never reads them.
     expect(listed).toContain("intake.json");
     expect(listed).not.toContain("twin.db.new");
@@ -136,7 +138,7 @@ describe("a backup", () => {
     expect(fs.readFileSync(path.join(elsewhere, "later", "deeper", "notes.bin"))).toEqual(Buffer.from([0, 1, 2, 255, 254]));
     expect(fs.existsSync(path.join(elsewhere, "twin.db.new"))).toBe(false);
     // The list is named, with a reason for each.
-    expect(LEFT_OUT.map((x) => x.what)).toEqual(expect.arrayContaining(["the model key", "sosia.lock", "backups/", "meaning-sent.json", "intake-seen.json"]));
+    expect(LEFT_OUT.map((x) => x.what)).toEqual(expect.arrayContaining(["the model key", "sosia.lock", "backups/", "meaning-sent.json", "intake-seen.json", "page-list.json"]));
     for (const item of LEFT_OUT) expect(item.why.length).toBeGreaterThan(5);
   });
 
