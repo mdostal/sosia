@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CareerCard, CareerLine, Question } from "../api.ts";
+import type { CareerCard, CareerLine, CertificateChoice, Question } from "../api.ts";
 import { buildSaveBatches, JobCard } from "../parts/JobCard.tsx";
 import { fakeServer } from "./fake-server.ts";
 
@@ -614,5 +614,44 @@ describe("JobCard (rt-18, all 13 states & invariants)", () => {
     await user.click(screen.getByRole("button", { name: "Yes to 1 line" }));
     const post = calls.find((c) => c.url.pathname === "/api/career-cards")!;
     expect(JSON.parse(String(post.init.body))).toEqual({ lines: [{ key: role.key, yes: true }] });
+  });
+});
+
+describe("a certificate that could be one of several on file", () => {
+  const choice = (id: number, extra: Partial<CertificateChoice> = {}): CertificateChoice => ({ id, link: `sosia:fact/${id}`, name: "Harbour Watch", issuer: "Tidewell Institute", credentialId: null, from: null, to: null, ...extra });
+  const line = (which: CertificateChoice[]) => makeLine(1, { kind: "certification", name: "Harbour Watch", ticked: false, from: [], to: [], which });
+  const saved = { "/api/career-cards": { body: { lines: [{ key: keyOf(1), state: "saved", fact: 7, takeBack: [1] }] } } } as const;
+
+  it("asks which one, with giver, number and dates, and sends the chosen one", async () => {
+    const user = userEvent.setup(), { calls } = fakeServer(saved);
+    render(<JobCard card={makeCard([line([choice(7, { credentialId: "HW-12" }), choice(8, { name: "Harbour Watch v2", from: "2019", to: "2021" })])])} />);
+    const asks = screen.getByRole("group", { name: "Which certificate is this?" });
+    expect(within(asks).getAllByRole("radio")).toHaveLength(4);
+    expect(within(asks).getByRole("radio", { name: "Harbour Watch v2, Tidewell Institute, 2019 to 2021" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect((within(asks).getByRole("radio", { name: "Leave it waiting" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Nothing ticked" })).toBeTruthy();
+    await user.click(within(asks).getByRole("radio", { name: "Tidewell Institute, number HW-12, no dates" }));
+    await user.click(screen.getByRole("button", { name: "Yes to 1 line" }));
+    expect(JSON.parse(String(calls.find((call) => call.url.pathname === "/api/career-cards")!.init.body))).toEqual({ lines: [{ key: keyOf(1), yes: true, target: 7 }] });
+  });
+
+  it("takes another one, or leaves it waiting again", async () => {
+    const user = userEvent.setup(), { calls } = fakeServer(saved);
+    render(<JobCard card={makeCard([line([choice(7), choice(8)])])} />);
+    expect(screen.getByRole("radio", { name: /1 of 2 that look the same/ })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /2 of 2 that look the same/ })).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "Another one, not on file yet" }));
+    await user.click(screen.getByRole("radio", { name: "Leave it waiting" }));
+    expect(screen.getByRole("button", { name: "Nothing ticked" })).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "Another one, not on file yet" }));
+    await user.click(screen.getByRole("button", { name: "Yes to 1 line" }));
+    expect(JSON.parse(String(calls.find((call) => call.url.pathname === "/api/career-cards")!.init.body))).toEqual({ lines: [{ key: keyOf(1), yes: true, target: "new" }] });
+  });
+
+  it("shows them without a choice on a copy of GigRadar", () => {
+    render(<JobCard mirror card={makeCard([line([choice(7), choice(8)])])} />);
+    expect(screen.getByRole("group", { name: "Which certificate is this?" })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
   });
 });

@@ -186,6 +186,18 @@ function sortDateKey(raw: string | null): string | null {
   return null;
 }
 
+function endSortDateKey(raw: string | null): string | null {
+  if (raw === null || raw === "going") return null;
+  const iso = ISO_DATE_RE.test(raw) ? raw : (() => {
+    const parsed = readWrittenDate(raw);
+    return parsed && "at" in parsed ? parsed.at : null;
+  })();
+  if (!iso) return null;
+  if (iso.length === 4) return `${iso}-12-31`;
+  if (iso.length === 7) return `${iso}-31`;
+  return iso;
+}
+
 function compareCandidates(a: LineCandidate, b: LineCandidate): number {
   const fa = sortDateKey(a.from);
   const fb = sortDateKey(b.from);
@@ -568,6 +580,42 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       }
     }
     classifyDirectMember(root.id, hop1, topGroups);
+
+    // Derive employer span from visible dated roles when the employer node carries no own dates.
+    if (factBase.from === null && factBase.to === null && visibleRoles.length > 0) {
+      const datedRoles = visibleRoles
+        .map((r) => datesOfNode(r))
+        .filter((d): d is { from: string; to: string | null } => d.from !== null);
+      if (datedRoles.length > 0) {
+        let bestFrom = datedRoles[0]!.from;
+        let bestFromKey = sortDateKey(bestFrom) ?? bestFrom;
+        for (const d of datedRoles.slice(1)) {
+          const k = sortDateKey(d.from) ?? d.from;
+          if (k < bestFromKey) {
+            bestFrom = d.from;
+            bestFromKey = k;
+          }
+        }
+        factBase.from = bestFrom;
+        if (datedRoles.some((d) => d.to === "going")) {
+          factBase.to = "going";
+        } else if (datedRoles.some((d) => d.to === null)) {
+          factBase.to = null;
+        } else {
+          let bestTo: string | null = null;
+          let bestToKey: string | null = null;
+          for (const d of datedRoles) {
+            if (!d.to) continue;
+            const k = endSortDateKey(d.to) ?? d.to;
+            if (bestToKey === null || k > bestToKey) {
+              bestTo = d.to;
+              bestToKey = k;
+            }
+          }
+          factBase.to = bestTo;
+        }
+      }
+    }
 
     // Hop 2: ONE batched query for all visible roles and projects.
     const secondIds = [...visibleRoles.map((r) => r.id), ...visibleProjects.map((p) => p.id)];

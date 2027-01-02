@@ -94,6 +94,8 @@ export interface FactRow {
   employers: string[];
   /** The state of each employer link, in the same order as `employers`. */
   employerStates: PieceState[];
+  /** A role's or project's employers by id, so two of one name stay two. A project has those of its roles too. */
+  employerRefs?: Array<{ link: string; name: string }>;
   lastPracticedAt: string | null;
   /** How far it stands, as prove() says it: proof, what that proof means and the answer. Never one number. */
   proof: Proof;
@@ -165,7 +167,7 @@ function employersOf(
   shows: (edgeId: number) => boolean,
   states: (piece: { edgeId: number }) => Stated,
   visible: (nodeId: number) => boolean,
-): Map<number, Array<{ name: string; state: PieceState }>> {
+): Map<number, Array<{ name: string; state: PieceState; employer: number }>> {
   const found = new Map<number, Array<{ name: string; state: PieceState; employer: number }>>();
   if (!ids.length) return found;
   const rows = db
@@ -885,6 +887,7 @@ export function listFacts(
       certificates: (certificates.get(id) ?? []).map((c) => (heldTargets.has(`node:${c.link.slice("sosia:fact/".length)}`) ? { ...c, datesHeld: true } : c)),
       employers: employerEntries.map((entry) => entry.name),
       employerStates: employerEntries.map((entry) => entry.state),
+      ...(row.kind === "role" || row.kind === "project" ? { employerRefs: [...new Map([...employerEntries.map((e) => [e.employer, e.name] as const), ...(row.kind === "project" ? employersForProject(id) : []).map((e) => [e.id, e.name] as const)])].map(([at, name]) => ({ link: `sosia:fact/${at}`, name })) } : {}),
       lastPracticedAt: row.last_practiced_at,
       proof,
       proofMeans: PROOF_MEANS[proof],

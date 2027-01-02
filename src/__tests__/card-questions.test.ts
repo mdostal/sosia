@@ -15,7 +15,8 @@ import { careerNodeKey } from "../graph/index.ts";
 import { addCareerEvidence, getCareerNode, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
-import { addDocument, suggest, write, type Change } from "../record.ts";
+import { addDocument, addOwnFact, suggest, takeBack, write, type Change } from "../record.ts";
+import { freeKey } from "../suggestion-identity.ts";
 import { putTie } from "./tie-rows.ts";
 
 const NOW = "2026-07-01T10:00:00.000Z";
@@ -424,6 +425,40 @@ describe("employer spelling, source_no, certificate version, and which_stay", ()
     expect(read((db) => getCareerNode(certId, { db })?.name)).toBe("Harbour safety 4");
     expect(questionsFor(certLine)).toHaveLength(1);
     expect(questionsFor(certLine)[0]!.kind).toBe("version");
+  });
+
+  it.each(["denied", "typed"] as const)("compares a renamed certificate only with live ones, on the way there and back (%s)", (other) => {
+    const p1 = paper("Certificate Harbour safety 4 issued by Tidewell Institute.");
+    const p2 = paper("Certificate Harbour safety 5 issued by Tidewell Institute.");
+    const put = (name: string, denied: boolean): number => write(home, (db) => {
+      const node = upsertCareerNode({ kind: "certification", name, identityKey: freeKey({ do: "fact", kind: "certification", name, issuer: "Tidewell Institute" }, db), attributes: { issuer: "Tidewell Institute" }, confirmationState: denied ? "owner_confirmed" : "proposed" }, { db, now: NOW });
+      if (!denied) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${p1.link}#line=1`, passage: "Harbour safety" }, { db, now: NOW });
+      else addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: "sosia:suggestion/901", passage: "The owner said not so.", stance: "denies" }, { db, now: NOW });
+      return node.id;
+    });
+    if (other === "denied") for (const name of ["Harbour safety 4", "Harbour safety 5"]) put(name, true);
+    const certId = put("Harbour safety 4", false);
+    const s4 = say(`${p1.link}#line=1`, { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: "Tidewell Institute" }, "Harbour safety 4");
+    const s5 = say(`${p2.link}#line=1`, { do: "fact", kind: "certification", name: "Harbour safety 5", issuer: "Tidewell Institute" }, "Harbour safety 5");
+    const certLine: CareerLine = {
+      key: "cert-version-line-key-0000000002", kind: "certification", name: "Harbour safety 4", ids: [s4, s5],
+      fact: { id: certId, link: `sosia:fact/${certId}`, name: "Harbour safety 4", confirmed: false, from: null, to: null },
+      sources: 2, ticked: false, against: false, unplaced: false, from: [], to: [],
+      places: [{ link: `${p1.link}#line=1`, name: "paper-1.txt, line 1", passage: "Harbour safety 4" }, { link: `${p2.link}#line=1`, name: "paper-2.txt, line 1", passage: "Harbour safety 5" }],
+    };
+    const q = questionsFor(certLine).find((one) => one.kind === "version")!;
+    const res = answerQuestion(home, { print: q.print, question: q.question, choice: `s${s5}` }, { ...AT, line: certLine });
+    const name = (): string | undefined => read((db) => getCareerNode(certId, { db })?.name);
+    expect(name()).toBe("Harbour safety 5");
+    if (other === "typed") {
+      const typed = addOwnFact(home, { do: "fact", kind: "certification", name: "Harbour safety 4", issuer: "Tidewell Institute" }, AT);
+      expect(typed.link).not.toBe(`sosia:fact/${certId}`);
+      expect(() => takeBackAnswer(home, res.print, q.question)).toThrow("A later change rests on this line; take that one back first.");
+      expect(name()).toBe("Harbour safety 5");
+      takeBack(home, typed.id);
+    }
+    takeBackAnswer(home, res.print, q.question);
+    expect(name()).toBe("Harbour safety 4");
   });
 
   it("asks which_stay for a tie that fits two stays at one employer, places the tie on the chosen stay, and undoes cleanly", () => {

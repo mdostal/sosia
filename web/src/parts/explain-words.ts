@@ -28,12 +28,19 @@ export interface Piece {
   from?: string | null;
   /** "2017", "2017-02", "going" (a source says so), or null: not on file. */
   to?: string | null;
+  /** That side is on file but not shown: where it is missing, nothing is said of it. */
+  fromUnsaid?: boolean;
+  toUnsaid?: boolean;
   /** certificate, school, talk: "2017" or "2017-02". */
   at?: string | null;
   /** certificate: when it ran out. */
   past?: string | null;
-  /** role, certificate, school. */
+  /** A source says it is still going, and an employer it names has ended by its own years. */
+  endDisputed?: boolean;
+  /** role (without it and without `freelance`: the employer is not on file), certificate, school. */
   who?: string | null;
+  /** role: said in the place of an employer that cannot be named (missing.ts). Empty: nothing is said. */
+  whoMissing?: string;
   /** project, client, result, technology. */
   job?: string | null;
   /** technology: then the dates are the project's. result. */
@@ -144,9 +151,15 @@ const sides = (p: Part, what: "from" | "to" | "at", years: boolean) =>
 export function dates(p: Part, years = false): string[] {
   const from = sides(p, "from", years);
   if (p.differ?.what === "to" && ends(p).includes("going")) return [`${from} to ${sides(p, "to", years)}, or still going`];
+  // A side that nothing gives is named as missing, never left as a gap in a sentence.
+  const noStart = p.fromUnsaid ? [] : ["start not on file"];
+  if (!from) return p.to === "going" ? ["still going", ...noStart] : p.to ? [`until ${sides(p, "to", years)}`, ...noStart] : p.fromUnsaid || p.toUnsaid ? [] : [NO_YEARS];
+  if (p.endDisputed && p.to === "going") return [`from ${from}`, "sources differ on whether it is still going"];
   if (p.to === "going") return [`since ${from}`];
-  if (!p.to) return [`from ${from}`, "end not on file"];
+  if (!p.to) return [`from ${from}`, ...(p.toUnsaid ? [] : ["end not on file"])];
   const to = sides(p, "to", years);
+  // No range runs backwards: where what is on file would, each side is said by itself.
+  if (!p.differ && dateStart(p.from!) >= dateEnd(p.to)) return [`start ${from}`, `end ${to}`];
   if (from === to) return [!years && isYear(p.from ?? "") ? `some time in ${from}` : from];
   return [`${from} to ${to}`];
 }
@@ -173,13 +186,15 @@ function spans(uses: Part[]): Span[] {
   return out;
 }
 
-const jobsOf = (uses: Part[]) => unique(uses.map((u) => u.job ?? ""));
+/** A use with no job that is not freelance work: where it was is not on file. */
+const NOWHERE = "?";
+const jobsOf = (uses: Part[]) => unique(uses.map((u) => u.job || (u.freelance ? "" : NOWHERE)));
 
 /** Where, with the jobs that a source denies as "perhaps". */
 function whereWords(uses: Part[]): string {
   const sure = jobsOf(uses.filter((u) => !doubted(u)));
   const maybe = jobsOf(uses.filter(doubted)).filter((job) => !sure.includes(job));
-  const name = (job: string) => job || "your freelance work";
+  const name = (job: string) => (job === NOWHERE ? "work whose employer is not on file" : job || "your freelance work");
   const at = (sure[0] ?? maybe[0]) ? "at" : "in";
   const names = [...sure.map(name), ...maybe.map((job) => (sure.length ? `perhaps ${name(job)}` : name(job)))];
   return `${sure.length ? "" : "perhaps "}${at} ${list(names)}`;
@@ -233,22 +248,26 @@ function technologyWhen(p: Part): string[] {
   return [...dates(p, true), `from your ${p.job ? `${time} at ${p.job}` : "freelance work"}`];
 }
 
-/** An end without a start is still an end on file. */
-function endOnly(p: Piece): string[] {
-  if (!p.to) return [NO_YEARS];
-  return [p.to === "going" ? "still going" : `until ${say(p.to)}`, "start not on file"];
-}
+/**
+ * The one wording of when an employer, a role or a project was. The top sentence, a row, a box, a page
+ * and a list all take it from here.
+ */
+const timeParts = (p: Part): string[] => (p.from || p.to ? dates(p) : p.fromUnsaid || p.toUnsaid ? [] : [NO_YEARS]);
+export const timeWords = (p: Part): string => timeParts(p).join(", ");
+export const timeSaid = (p: Part): string => upper(timeWords(p));
 
 function plainWhen(p: Piece): string[] {
-  const time = p.from ? dates(p) : endOnly(p);
-  const at = p.job ? `at ${p.job}` : "";
+  const time = timeParts(p);
+  // Nothing is "at" itself.
+  const at = p.job && p.job !== p.name ? `at ${p.job}` : "";
+  const who = p.who && p.who !== p.name ? p.who : null;
   // A month says enough; a bare year does not.
   const on = () => `${some<string>(valuesOf(p, "at")).every(isYear) ? "some time in " : ""}${sides(p, "at", false)}`;
   switch (p.kind) {
     case "job":
       return some<string>([...time, list(some<string>([p.roles && count(p.roles, "role"), p.projects && count(p.projects, "project"), p.clients && count(p.clients, "client")]))]);
     case "role":
-      return [...time, p.who ? `at ${p.who}` : p.freelance ? "freelance" : "employer not on file"];
+      return some<string>([...time, who ? `at ${who}` : p.who ? "" : p.freelance ? "freelance" : (p.whoMissing ?? "employer not on file")]);
     case "project":
       return [...time, some<string>(["a project", at, p.forWhom && `for ${p.forWhom}`]).join(" ")];
     case "client":
@@ -262,7 +281,7 @@ function plainWhen(p: Piece): string[] {
     case "certificate":
       return some<string>([p.at ? `earned ${on()}` : "date not on file", p.at && p.past && expiryWords(p.past), p.who && `from ${p.who}`]);
     case "school":
-      return some<string>([p.at ? on() : "date not on file", p.who && `at ${p.who}`]);
+      return some<string>([p.at ? on() : "date not on file", who && `at ${who}`]);
     case "talk":
       return [p.at ? say(p.at) : "date not on file", (p.of ?? 1) > 1 ? `moment ${p.nth} of ${p.of} in your recordings` : "in a recording"];
   }
@@ -312,7 +331,7 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
   }
   if (p.kind === "job") {
     more.unshift(...counts(p.lines ?? [], { on, canAnswer, yes: true })); // after a dispute about the job itself
-    if (!p.differ) return more;
+    if (!p.differ && state !== "conflict") return more;
   }
 
   const there = p.kind === "technology" && Boolean(p.job || p.project || p.freelance);

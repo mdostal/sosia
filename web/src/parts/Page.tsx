@@ -31,6 +31,7 @@ import {
   type Explained,
   type Part,
   type Piece,
+  timeWords,
   type PieceKind,
 } from "./explain-words.ts";
 import { formatDates } from "./dates.ts";
@@ -76,6 +77,8 @@ export interface OpenedLine {
   sources: number[];
   conflict?: Question;
   under?: OpenedGroup[];
+  /** Set by the timeline: still going by a source, after an employer it names ended. */
+  endDisputed?: boolean;
   /** Tied to more than one of the role's employers: all of them, by name. */
   ats?: string[];
   /** Another line in the same list has this name. */
@@ -102,6 +105,10 @@ export interface OpenedFact {
   state: PieceState;
   takenIn: boolean;
   conflict?: Question;
+  /** Set by the timeline: a role lies outside this employer's own years. */
+  differs?: boolean;
+  /** Set by the timeline: still going by a source, after an employer it names ended. */
+  endDisputed?: boolean;
 }
 
 /** A fact a sentence of the head names and links to; a role at several employers comes with them. */
@@ -221,8 +228,14 @@ export interface PageProps {
   errorMessage?: string;
   /** Fallback heading shown while `state="opening"` or `state="failed"` before `opened` arrives. */
   headTitle?: string;
+  /** The screen around the page decides where the focus goes on open, Back and Forward. */
+  focusByParent?: boolean;
   /** Fact link to restore focus to when returning via Back (e.g., "sosia:fact/42"). */
   focusLink?: string | null;
+  /** Play entry fade when opening; set false after first entry so resizes never replay it. */
+  animate?: boolean;
+  /** Called once the entry animation finishes. */
+  onEntryDone?: () => void;
   /** Address builder for linked piece names; defaults to `openOnTimelineHref`. */
   linkHref?: (link: string) => string;
   // ---- Card / generic props (used by JobCard & existing tests) ----
@@ -411,6 +424,9 @@ export function Page({
   errorMessage,
   headTitle,
   focusLink = null,
+  focusByParent = false,
+  animate = true,
+  onEntryDone,
   linkHref = openOnTimelineHref,
   title,
   headingLevel = 2,
@@ -459,6 +475,7 @@ export function Page({
   const [pendingFocusSource, setPendingFocusSource] = useState<number | null>(null);
   const [pendingFocusLineKey, setPendingFocusLineKey] = useState<string | null>(null);
   const [pendingFocusRefId, setPendingFocusRefId] = useState<string | null>(null);
+  const [entryDoneFor, setEntryDoneFor] = useState<string | null>(null);
 
   // Key per-page expansion state by activeFactLink synchronously during render so Back / browser Back
   // renders already expanded ("All 14", "+4", "All 11") on the very first commit before scroll & focus restore.
@@ -514,7 +531,7 @@ export function Page({
   // Focus heading on page follow/ready, or restore focus to the link left by on Back.
   const focusedForKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!isOpenedMode) return;
+    if (!isOpenedMode || focusByParent) return;
     const key = `${activeFactLink ?? ""}|${pageState}|${focusLink ?? ""}`;
     if (focusedForKey.current === key) return;
     const transitionedToReady = prevPageState.current !== "ready" && pageState === "ready";
@@ -538,7 +555,7 @@ export function Page({
     // On a phone the page stands under the list: without this nothing seems to happen.
     const top = title?.getBoundingClientRect().top ?? 0;
     if (top < 0 || top > window.innerHeight * 0.8) title?.scrollIntoView?.({ block: "start" });
-  }, [activeFactLink, focusLink, isOpenedMode, pageState]);
+  }, [activeFactLink, focusByParent, focusLink, isOpenedMode, pageState]);
 
   useEffect(() => {
     if (pendingFocusSource === null) return;
@@ -638,7 +655,7 @@ export function Page({
         name: line.name ?? CARD_WORDS.heldPieceTitle,
         link: line.link,
         suggestion: line.suggestion,
-        dates: formatDates(line.from, line.to, LASTING.has(kind)),
+        dates: line.endDisputed ? timeWords({ from: line.from, to: line.to, endDisputed: true }) : formatDates(line.from, line.to, LASTING.has(kind)),
         ...(line.sameName || line.ats ? { aside: [line.sameName, line.ats && `At ${line.ats.join(" and ")}`].filter(Boolean).join(" · ") } : {}),
         sureState,
         // On a job's page the mark at a line is about the tie: to a project of it, or to what was used or met there.
@@ -917,33 +934,39 @@ export function Page({
     el?.focus?.();
   };
 
-  // Escape closes one layer at a time: SourcePanel (handled first) -> unfolded words -> Back -> Close.
-  const handleKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
-    if (typeof document !== "undefined" && document.querySelector(".source")) return;
-    if (activeOpenSource !== null) {
-      e.preventDefault();
-      e.stopPropagation();
-      const opener = activeOpenSource.opener;
-      setOpenSource(null);
-      queueMicrotask(() => {
-        opener?.scrollIntoView?.({ block: "nearest" });
-        opener?.focus?.();
-      });
-      return;
-    }
-    if (onBack) {
-      e.preventDefault();
-      e.stopPropagation();
-      onBack();
-      return;
-    }
-    if (onClose) {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    }
-  };
+  // Escape closes one layer at a time wherever focus sits:
+  // Explain (window capture) -> SourcePanel (.source) -> unfolded words -> Back -> Close.
+  useEffect(() => {
+    if (activeOpenSource === null && !onBack && !onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (typeof document !== "undefined" && document.querySelector(".source")) return;
+      if (activeOpenSource !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        const opener = activeOpenSource.opener;
+        setOpenSource(null);
+        queueMicrotask(() => {
+          opener?.scrollIntoView?.({ block: "nearest" });
+          opener?.focus?.();
+        });
+        return;
+      }
+      if (onBack) {
+        e.preventDefault();
+        e.stopPropagation();
+        onBack();
+        return;
+      }
+      if (onClose) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [activeOpenSource, onBack, onClose]);
 
   const renderLineMark = (line: PageLine) => {
     if (!isOpenedMode || !line.sureState) return null;
@@ -1291,6 +1314,9 @@ export function Page({
     ? `${CARD_WORDS.whereItIsWritten} (${sources.length}) — ${displayTitle}`
     : `${CARD_WORDS.sourcesHeading} (${sources.length}) — ${displayTitle}`;
 
+  const entryKey = activeFactLink ?? "__open__";
+  const showEntryAnim = isOpenedMode && animate && entryDoneFor !== entryKey;
+
   const rootClass = ["opened pg", narrow ? "is-narrow" : "", className].filter(Boolean).join(" ");
 
   return (
@@ -1299,7 +1325,6 @@ export function Page({
       ref={rootRef}
       className={rootClass}
       aria-labelledby={headingId}
-      onKeyDown={handleKeyDown}
     >
       <header className="pg-head">
         {badge && <div className="pg-badge">{badge}</div>}
@@ -1320,7 +1345,7 @@ export function Page({
               className="pg-title"
               aria-describedby={descId}
             >
-              <span key={activeFactLink ?? displayTitle} className={isOpenedMode ? "mo-appear" : undefined}>
+              <span key={activeFactLink ?? displayTitle} className={showEntryAnim ? "mo-appear" : undefined}>
                 {displayTitle}
               </span>
             </Heading>
@@ -1463,7 +1488,13 @@ export function Page({
         {pageState === "ready" && (
           <div
             key={activeFactLink ?? "card"}
-            className={`pg-cols${oneColumn ? " is-single" : ""}${isOpenedMode ? " mo-appear" : ""}`}
+            className={`pg-cols${oneColumn ? " is-single" : ""}${showEntryAnim ? " mo-appear" : ""}`}
+            onAnimationEnd={(e) => {
+              if (e.target === e.currentTarget && e.animationName === "mo-appear") {
+                setEntryDoneFor(entryKey);
+                onEntryDone?.();
+              }
+            }}
           >
             <div className="pg-claims">
               {groups

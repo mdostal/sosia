@@ -104,6 +104,7 @@ import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, tailnetView, unregister, type LocalNameEntry } from "./local-names.ts";
 import { cardQuestionsRoute } from "./routes/card-questions.ts";
+import { certificateRoute } from "./routes/certificate.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { openedRoute } from "./routes/opened.ts";
 import { pagesRoute } from "./routes/pages.ts";
@@ -920,7 +921,7 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 const CareerDate = z.string().max(10).refine((text) => careerDate(text) === text).nullable().optional();
 const CareerNext = z.object({ seen: z.array(z.string().min(1).max(200)).max(MAX_SEEN).optional() }).strict();
 const CareerAnswer = z.object({
-  lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate }).strict()).min(1).max(100)
+  lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate, target: z.union([z.number().int().positive(), z.literal("new")]).optional() }).strict()).min(1).max(100)
     .refine((lines) => new Set(lines.map((line) => line.key)).size === lines.length),
 }).strict();
 
@@ -2219,6 +2220,7 @@ async function handle(
   if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return passesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/opened" || pathname.startsWith("/api/opened/")) return openedRoute(req, res, opts, pathname);
+  if (pathname === "/api/certificate" || pathname.startsWith("/api/certificate/")) return certificateRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 

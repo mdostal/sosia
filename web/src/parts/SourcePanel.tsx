@@ -141,7 +141,12 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
   };
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && closePanel(); // one press closes one thing: the box over it goes first
+    // One press closes one thing: the box over it goes first, and what lies under it stays.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      closePanel();
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [closePanel]);

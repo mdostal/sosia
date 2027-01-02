@@ -25,14 +25,14 @@ import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { evidenceHolds, evidenceSetAside } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { activeJoinedSources, joinedInto, joinedTrail } from "./joined.ts";
-import { reindexFact, write } from "./record.ts";
+import { keepCertificatesOne, reindexFact, write } from "./record.ts";
 
 export { activeJoinedSources, joinedInto, joinedTrail };
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor } from "./state.ts";
 import { factIdentities } from "./suggestion-identity.ts";
 import { attributesShown } from "./held-names.ts";
-import { emptyAgain, fillFrom, lastPiece, type FillEntry } from "./join-fill.ts";
+import { emptyAgain, fillFrom, lastPiece, type FillEntry, type Stood } from "./join-fill.ts";
 import { giveUpFills } from "./join-held.ts";
 import { giveMarksBack, takeMarks, type HadMarks } from "./own-marks.ts";
 import { saidTwo } from "./same-name-key.ts";
@@ -86,7 +86,7 @@ export type MovedEntry =
   | { t: "ver"; id: number; was: number; at: string }
   | { t: "ev_ver"; id: number; was: number; to: number }
   | { t: "facet"; id: number; f: number; at: string }
-  | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number; over?: 1 }
+  | { t: "dates"; id: number; f: 0 | 1; to: 0 | 1; at: string; y?: number; over?: 1; stood?: Stood[] }
   | FillEntry
   | ({ t: "marks"; id: number } & HadMarks)
   | { t: "drop"; id: number; at: string };
@@ -741,7 +741,7 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
  */
 export function undoJoin(home: string, join: number, opts?: { now?: Date }): { drop: string } {
   const now = (opts?.now ?? new Date()).toISOString();
-  return write(home, (db) => {
+  return write(home, (db) => keepCertificatesOne(db, () => {
     const row = db.prepare("SELECT * FROM joins WHERE id = ?").get(join) as JoinRow | undefined;
     if (!row) throw new JoinError("not_found", `No join ${join}`);
     if (row.undone_at !== null) throw new JoinError("refused", `Join ${join} was already undone`);
@@ -1071,5 +1071,5 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
 
     db.prepare("UPDATE joins SET undone_at = ? WHERE id = ?").run(now, join);
     return { drop: `sosia:fact/${dropId}` };
-  });
+  }));
 }
