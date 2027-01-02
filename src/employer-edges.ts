@@ -189,8 +189,6 @@ function copyEvidenceTo(
 ): number[] {
   const targetStr = "edgeId" in target ? `edge:${target.edgeId}` : `node:${target.nodeId}`;
   const findExisting = db.prepare("SELECT id FROM career_evidence WHERE target = ? AND source = ? AND passage = ?");
-  const rootOf = db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?");
-  const linkCopy = db.prepare("INSERT OR IGNORE INTO piece_copy (copy_id, original_id) VALUES (?, ?)");
   const added: number[] = [];
   for (const orig of originals) {
     const passage = orig.passage.trim();
@@ -209,9 +207,7 @@ function copyEvidenceTo(
       },
       { db, now },
     );
-    copy.id = sameEvidence(db, copy.id, "edgeId" in target ? "edge" : "employer", [suggestion]);
-    const rootRow = rootOf.get(orig.id) as { original_id: number } | undefined;
-    linkCopy.run(copy.id, rootRow ? Number(rootRow.original_id) : orig.id);
+    copy.id = sameEvidence(db, copy.id, "edgeId" in target ? "edge" : "employer", [suggestion], orig.id);
     added.push(copy.id);
   }
   return added;
@@ -456,7 +452,7 @@ export function writeEmployerEdge(
 
 function deleteCopiedEvidence(db: DatabaseSync, evidenceId: number, target: string): void {
   db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?").run(evidenceId, target);
-  db.prepare("DELETE FROM piece_copy WHERE copy_id = ?").run(evidenceId);
+  db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?").run(evidenceId, evidenceId);
   db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(evidenceId);
   db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evidenceId}`);
   db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?").run(evidenceId);

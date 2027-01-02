@@ -21,10 +21,11 @@ import { detachChoices, forgottenIn, ForgottenError } from "./choices.ts";
 import { sameAnswers, samePrint, type SameAnswer } from "./same-name-key.ts";
 import { anyFill, settleFills } from "./join-held.ts";
 import { saidSince } from "./join-fill.ts";
-import { carriedLife, carryMarks, dropCarried, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
+import { carriedLife, carryMarks, dropCarried, piecesOfYes, sameEvidence, sameNumber, type Carried } from "./own-marks.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { pruneEmptyAutoMadeEmployer, takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
+import { idsIn } from "./gone-pieces.ts";
 import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, invalidateCareerEdge, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS, type CareerEdgeRelation } from "./graph/schema.ts";
@@ -1356,10 +1357,6 @@ export function acceptTie(
     programOf(from.source);
   if (!was && program) noteProgram(db, `sosia:edge/${edge.id}`, program);
 
-  const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
-  const findOriginal = db.prepare("SELECT id FROM career_evidence WHERE source = ? AND passage = ? AND id <> ? ORDER BY id LIMIT 1");
-  const rootOf = hasPieceCopy ? db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?") : null;
-  const linkCopy = hasPieceCopy ? db.prepare("INSERT OR IGNORE INTO piece_copy (copy_id, original_id) VALUES (?, ?)") : null;
   const onEdge = { edgeId: edge.id };
   for (const source of madeForYes(row) ? [] : sources) {
     const passage = source.passage.trim();
@@ -1369,14 +1366,7 @@ export function acceptTie(
       { db, now },
     );
     if (!had.has(evidence.id)) {
-      evidence.id = sameEvidence(db, evidence.id, "own", [row.id]);
-      if (linkCopy && rootOf) {
-        const orig = findOriginal.get(source.source, passage, evidence.id) as { id: number } | undefined;
-        if (orig) {
-          const rootRow = rootOf.get(orig.id) as { original_id: number } | undefined;
-          linkCopy.run(evidence.id, rootRow ? Number(rootRow.original_id) : Number(orig.id));
-        }
-      }
+      evidence.id = sameEvidence(db, evidence.id, "own", [row.id], "words");
       const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
       if (sourceProgram) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
     }
@@ -2274,6 +2264,12 @@ export function takeBack(home: string, id: number): void {
 
 /** takeBack(), inside a write that is running. */
 export function takeBackIn(db: DatabaseSync, id: number): void {
+  const row = db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(id) as { undo: string | null } | undefined;
+  const wentWithIt = row?.undo ? piecesOfYes(db, id, JSON.parse(row.undo) as Undo) : null;
+  takeBackYes(db, id);
+  wentWithIt?.();
+}
+function takeBackYes(db: DatabaseSync, id: number): void {
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
     if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
     if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
@@ -2838,24 +2834,12 @@ export function takeInTieIn(
   const edge = existing ?? linkCareerNodes({ fromId, toId, relation: line.relation, confirmationState: "proposed" }, { db, now });
   const target = `edge:${edge.id}`, added: number[] = [];
   const known = db.prepare("SELECT 1 FROM career_evidence WHERE target = ? AND source = ? AND passage = ?");
-  const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
-  const findOriginal = db.prepare("SELECT id FROM career_evidence WHERE source = ? AND passage = ? AND id <> ? ORDER BY id LIMIT 1");
-  const rootOf = hasPieceCopy ? db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?") : null;
-  const linkCopy = hasPieceCopy ? db.prepare("INSERT OR IGNORE INTO piece_copy (copy_id, original_id) VALUES (?, ?)") : null;
-
   const addSource = (source: string, passage: string, program: string | null): void => {
     const clean = passage.trim();
     if (holds(source) !== null || skipSource?.(source, clean) || known.get(target, source, clean)) return;
     const ev = addCareerEvidence({ edgeId: edge.id }, { sourceKind: sourceKindOf(db, target, source), source, passage: clean, ownerConfirmed: false }, { db, now });
-    ev.id = sameEvidence(db, ev.id, "own", line.rows.map((row) => row.id));
+    ev.id = sameEvidence(db, ev.id, "own", line.rows.map((row) => row.id), "words");
     added.push(ev.id);
-    if (linkCopy && rootOf) {
-      const orig = findOriginal.get(source, clean, ev.id) as { id: number } | undefined;
-      if (orig) {
-        const rootRow = rootOf.get(orig.id) as { original_id: number } | undefined;
-        linkCopy.run(ev.id, rootRow ? Number(rootRow.original_id) : Number(orig.id));
-      }
-    }
     if (program) noteProgram(db, `sosia:evidence/${ev.id}`, program);
   };
 
@@ -3032,7 +3016,7 @@ function isUnworkedAutoEmployerEdge(db: DatabaseSync, edge: EdgeOnFile): boolean
     {
       fact: fromId,
       made: srcAccepts.some((r) => r.made === 1),
-      added: srcAccepts.flatMap((r) => JSON.parse(r.added) as number[]),
+      added: srcAccepts.flatMap((r) => idsIn(r.added)),
     },
     { suggestionRows: srcSugRows, allowAutoEdges: true, allowAutoEmployerEdges: false, acceptIds: srcAccepts.map((r) => Number(r.id)) },
   );
@@ -3203,7 +3187,7 @@ export function workedOnSince(
             {
               edge: Number(edge.id),
               made: autoRows.some((r) => r.made === 1),
-              added: autoRows.flatMap((r) => JSON.parse(r.added) as number[]),
+              added: autoRows.flatMap((r) => idsIn(r.added)),
             },
             { acceptIds: autoRows.map((r) => Number(r.id)) },
           );

@@ -230,6 +230,121 @@ describe("the owner's own marks", () => {
       expect(marks()).toHaveLength(2);
     });
   }
+  // ---- a piece that did not come back yet, and one that stands alone meanwhile (fourth review) ----
+  const choicesKnow = (link: string): number => choosing((_, choices) => TABLES.reduce((sum, table) => sum + choices.prepare(`SELECT 1 FROM ${table} WHERE link = ?`).all(link).length, 0));
+  const pieceOn = (name: string, doc: Paper): string => evidenceLink(name, doc);
+  /** Three papers say it; the first is the owner's own business, and is held while the line is taken in again. */
+  async function oneStaysOut(): Promise<{ own: string; papers: Paper[] }> {
+    const papers = ["One", "Two", "Three"].map((who) => paper(SKILL, `${who} says: Raku firing.`));
+    await run();
+    choosing((_, choices) => chooseSourceSeen(choices, "document", "public"));
+    const own = pieceOn("Raku firing", papers[0]!);
+    see(own, "private");
+    const { press } = await undoAuto(home, { line: lineOf("skill") }, { ...tick(), ...OPEN });
+    holdPaper(home, papers[0]!.doc);
+    await takeAgain(home, press, { ...tick(), ...OPEN });
+    releasePaper(home, papers[0]!.doc);
+    expect(piecesOf("Raku firing")).toHaveLength(2);
+    return { own, papers };
+  }
+  const LATER: Record<string, (paper: Paper) => Promise<unknown>> = {
+    "the owner's yes": async ({ id }) => accept(home, [id], tick()),
+    "a wide pass": () => run("wide"),
+    "a yes, taken back, and a wide pass": async ({ id }) => { accept(home, [id], tick()); takeBack(home, id); await takeAgain(home, { all: true }, { ...tick(), ...OPEN }); accept(home, [id], tick()); },
+  };
+  for (const [how, later] of Object.entries(LATER)) it(`on a piece that was held while its line came back stay its own, when ${how} brings it`, async () => {
+    const { own, papers } = await oneStaysOut();
+    expect(choicesKnow(own)).toBe(1);
+    await later(papers[0]!);
+    expect(pieceOn("Raku firing", papers[0]!)).toBe(own);
+    expect(seen(own)).toMatchObject({ seen: "private", from: "piece" });
+    forget(home, papers[0]!.link, tick());
+    expect(choicesKnow(own)).toBe(0);
+  });
+  it("on a piece that was held while its line came back go when its paper is forgotten, and not with another", async () => {
+    const { own, papers } = await oneStaysOut();
+    forget(home, papers[1]!.link, tick());
+    expect(choicesKnow(own)).toBe(1);
+    forget(home, papers[0]!.link, tick());
+    expect(choicesKnow(own)).toBe(0);
+    const known = (JSON.parse(String(rows("SELECT added FROM auto_accepts")[0]!.added)) as Array<{ id?: number }>).flatMap((one) => one.id ?? []);
+    expect(known.map((id) => `sosia:evidence/${id}`)).toEqual([pieceOn("Raku firing", papers[2]!)]);
+  });
+
+  /** The tie's pieces are copies of those under Raku firing, which is not one of its two ends. */
+  async function tieOfAnother(): Promise<{ original: string; copy: string; papers: Paper[] }> {
+    both(ROLE, "Glaze Maker at Quill Kilns, 2018 to 2021.");
+    const papers = together([SKILL, GLAZING, { ...TIE, name: "Tin glazing" } as Change], "Raku firing and Tin glazing as Glaze Maker at Quill Kilns.");
+    await run();
+    choosing((_, choices) => chooseSourceSeen(choices, "document", "public"));
+    const original = piecesOf("Raku firing")[0]!, { copy_id } = rows("SELECT copy_id FROM piece_copy c JOIN career_evidence e ON e.id = c.copy_id JOIN career_edges g ON e.target = 'edge:' || g.id WHERE g.relation = 'uses_skill' AND original_id = ?", Number(original.split("/")[1]))[0]!;
+    return { original, copy: `sosia:evidence/${copy_id}`, papers };
+  }
+  for (const [way, out] of Object.entries(WAYS)) {
+    it(`on a copy that stood alone hold after the original is back: private and a side, after ${way}`, async () => {
+      const { original, copy } = await tieOfAnother();
+      const work = choosing((_, choices) => addSide(choices, { name: "Work", tone: "" }).id);
+      const again = await out(lineOn("Raku firing"));
+      see(copy, "private");
+      choosing((db, choices) => chooseSide(db, choices, copy, work));
+      await again();
+      for (const link of [copy, original]) expect([seen(link).seen, side(link)]).toEqual(["private", work]);
+      expect(choicesKnow(copy)).toBe(0);
+    });
+    it(`on a copy never let out what the original keeps in, after ${way}`, async () => {
+      const { original, copy } = await tieOfAnother();
+      const [work, nights] = choosing((_, choices) => [addSide(choices, { name: "Work", tone: "" }).id, addSide(choices, { name: "Kiln nights", tone: "" }).id]);
+      see(original, "private");
+      const again = await out(lineOn("Raku firing"));
+      see(copy, "public");
+      choosing((db, choices) => { chooseSide(db, choices, copy, work!); letCross(db, choices, copy, nights!, true); });
+      await again();
+      for (const link of [copy, original]) expect(seen(link).seen).toBe("private");
+      expect(choosing((_, choices) => choices.prepare("SELECT link FROM crossings").all())).toEqual([]);
+    });
+    it(`hold for a link that became a copy of the copy, after ${way}`, async () => {
+      both(ROLE, "Glaze Maker at Quill Kilns, 2018 to 2021.");
+      both(GLAZING, "Tin glazing.");
+      both({ do: "fact", kind: "skill", name: "Kiln repair" }, "Kiln repair.");
+      const tie = (name: string) => ({ ...TIE, name }) as Change, [said] = together([SKILL, tie("Tin glazing")], "Raku firing, Tin glazing and Kiln repair as Glaze Maker at Quill Kilns.");
+      await run();
+      choosing((_, choices) => chooseSourceSeen(choices, "document", "public"));
+      const original = piecesOf("Raku firing")[0]!, on = (name: string): string => `sosia:evidence/${rows("SELECT e.id FROM career_evidence e JOIN career_edges g ON e.target = 'edge:' || g.id JOIN career_nodes n ON n.id IN (g.from_id, g.to_id) WHERE n.name = ? AND e.source = ?", name, said!.link)[0]!.id}`;
+      const again = await out(lineOn("Raku firing"));
+      suggest(home, { source: said!.link, change: tie("Kiln repair"), passage: String(rows("SELECT passage FROM suggestions WHERE id = ?", said!.id)[0]!.passage) }, tick());
+      accept(home, [Number(rows("SELECT max(id) AS id FROM suggestions")[0]!.id)], tick());
+      see(on("Kiln repair"), "private");
+      expect(seen(on("Tin glazing")).seen).toBe("private");
+      await again();
+      for (const link of [original, on("Tin glazing"), on("Kiln repair")]) expect(choosing((db, choices) => seenOf(db, choices, link))).toMatchObject({ link: original, seen: "private" });
+    });
+  }
+  it("go on to the copy when the owner's yes to the original is taken back", async () => {
+    const { original, copy, papers } = await tieOfAnother();
+    see(original, "private");
+    const { press } = await undoAuto(home, { line: lineOn("Raku firing") }, { ...tick(), ...OPEN });
+    accept(home, [papers[0]!.id], tick());
+    expect(seen(copy).seen).toBe("private");
+    takeBack(home, papers[0]!.id);
+    expect(seen(copy).seen).toBe("private");
+    await takeAgain(home, press, { ...tick(), ...OPEN });
+    for (const link of [copy, original]) expect(seen(link).seen).toBe("private");
+    expect(choicesKnow(copy)).toBe(0);
+  });
+
+  for (const first of ["the employer's own line", "its job"]) it(`on an employer's piece hold when the yes to ${first} brings it back after all of it was out`, async () => {
+    const said = together([SHOP, ROLE], "Glaze Maker at Quill Kilns, 2018 to 2021.");
+    await run();
+    choosing((_, choices) => chooseSourceSeen(choices, "document", "public"));
+    const own = pieceOn("Quill Kilns", said[0]!);
+    see(own, "private");
+    await undoAuto(home, { line: lineOf("role") }, { ...tick(), ...OPEN });
+    await undoAuto(home, { line: lineOf("employer") }, { ...tick(), ...OPEN });
+    accept(home, [said[first === "its job" ? 1 : 0]!.id], tick());
+    expect(pieceOn("Quill Kilns", said[0]!)).toBe(own);
+    expect(seen(own)).toMatchObject({ seen: "private", from: "piece" });
+  });
+
   it("on evidence of a forgotten paper are forgotten too, and the others wait", async () => {
     const said = together([SKILL, GLAZING], "Raku firing and Tin glazing.");
     await run();

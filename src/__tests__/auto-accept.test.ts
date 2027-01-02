@@ -437,7 +437,7 @@ describe("undo", () => {
     await undoAuto(home, { line: 1 }, OPEN);
     const print = expect.stringMatching(/^[0-9a-f]{64}$/);
     expect(rows("SELECT state FROM auto_accepts")).toEqual([{ state: "undone" }]);
-    expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toEqual(["own", "own", "edge", "employer", "edge", "employer"].map((at) => ({ id: expect.any(Number), at, print, ...(at === "own" ? {} : { of: expect.any(Number) }) })));
+    expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toEqual(["own", "own", "edge", "employer", "edge", "employer"].map((at) => ({ id: expect.any(Number), at, on: expect.stringMatching(/^(node|edge):\d+$/), print, ...(at === "own" ? { alone: true } : { of: expect.any(Number) }) })));
     // Two more papers say it later; then both that the line came from are forgotten.
     both({}, "-later");
     for (const { link } of [one, two]) await forget(home, link);

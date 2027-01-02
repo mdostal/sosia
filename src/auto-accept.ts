@@ -60,6 +60,7 @@ import { bylinedBySomeoneElse, type HardlyShownChoices, readHardlyShown } from "
 import { evidenceHolds, evidenceSetAside, indexEvidence } from "./held.ts";
 import { getMeta, LESSONS_FILE, openTwin, setMeta, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { joinedInto } from "./joined.ts";
+import { idsIn, piecesIn } from "./gone-pieces.ts";
 import { piecesThatGo } from "./own-marks.ts";
 import { alive, BusyError } from "./lock.ts";
 import { stripHiddenHtml } from "./material/suggest.ts";
@@ -1891,8 +1892,12 @@ interface AsWas {
   lent: Readonly<Record<string, readonly number[]>>;
 }
 
-/** As it was, a line keeps the time it was taken in, and what it counted then. */
-const BACK_IN = ({ asWas }: NonNullable<Todo["again"]>): string => `UPDATE auto_accepts SET target = ?, made = ?, added = ?, ${asWas ? "" : "open_dates = ?, sources_count = ?, accepted_at = ?, "}state = 'active' WHERE id = ?`;
+/** A line in use again. As it was, it keeps the time it was taken in, and what it counted then. What it remembers of its pieces stays: one that is held now can come later. */
+function backIn(db: DatabaseSync, { accept, asWas }: NonNullable<Todo["again"]>, [target, made, added, ...counted]: readonly [target: string, made: number, added: readonly number[], openDates: string, sources: number, at: string]): void {
+  const { added: was } = db.prepare("SELECT added FROM auto_accepts WHERE id = ?").get(accept) as { added: string };
+  db.prepare(`UPDATE auto_accepts SET target = ?, made = ?, added = ?, ${asWas ? "" : "open_dates = ?, sources_count = ?, accepted_at = ?, "}state = 'active' WHERE id = ?`)
+    .run(target, made, JSON.stringify([...added, ...piecesIn(was)]), ...(asWas ? [] : counted), accept);
+}
 
 /** Lines of the log that go onto one fact: the same that waits now, whatever the level of their passes, or, as it was, the same fact as then. */
 const oneFactKey = ({ line, again }: Todo): unknown => (!again ? line : again.asWas ? again.was : again.whole.candidate === "fact" ? again.whole.items.map((item) => item.id).join() : again.whole);
@@ -2040,14 +2045,14 @@ function takeOne(
       { now: opts.now, holds: rules.holds, seq: rules.seq++, skipSource },
     );
     rules.noteMade(took);
-    const values = [`edge:${took.edge}`, took.made ? 1 : 0, JSON.stringify(took.added), "[]", said.sources, opts.now];
+    const values = [`edge:${took.edge}`, took.made ? 1 : 0, took.added, "[]", said.sources, opts.now] as const;
     if (again) {
-      db.prepare(BACK_IN(again)).run(...(again.asWas ? values.slice(0, 3) : values), again.accept);
+      backIn(db, again, values);
       clearUndoneForRestored(db, rows, rules.facts);
     } else {
       const { lastInsertRowid } = db
         .prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(...values, opts.pass!, "tie");
+        .run(values[0], values[1], JSON.stringify(values[2]), values[3], values[4], values[5], opts.pass!, "tie");
       for (const row of rows) db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(lastInsertRowid, row.id);
     }
     return took;
@@ -2087,12 +2092,12 @@ function takeOne(
   const asIt = again?.asWas && { number: factOf({ target: again.was }), alone: again.asWas.alone.includes(again.accept) };
   const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change, ...asIt }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource, madeEmployerIds: rules.madeEmployerIds, ...(opts.heldNow ? { heldNow: opts.heldNow } : {}) });
   rules.noteMade(took, said.change);
-  const values = [`node:${took.fact}`, took.made ? 1 : 0, JSON.stringify(took.added), JSON.stringify(said.openDates), said.sources, opts.now];
+  const values = [`node:${took.fact}`, took.made ? 1 : 0, took.added, JSON.stringify(said.openDates), said.sources, opts.now] as const;
   if (again) {
-    db.prepare(BACK_IN(again)).run(...(again.asWas ? values.slice(0, 3) : values), again.accept);
+    backIn(db, again, values);
     clearUndoneForRestored(db, rows, rules.facts);
   } else {
-    const { lastInsertRowid } = db.prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(...values, opts.pass!, line.kind);
+    const { lastInsertRowid } = db.prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(values[0], values[1], JSON.stringify(values[2]), values[3], values[4], values[5], opts.pass!, line.kind);
     for (const row of rows) db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(lastInsertRowid, row.id);
   }
   return took;
@@ -2513,7 +2518,7 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
   const sugRowsForCheck = sugIds
     .map((sid) => c.plan.suggestionRows.get(sid) ?? (c.stmts.getAutoSug.get(sid) as SuggestionRow | undefined))
     .filter((r): r is SuggestionRow => r !== undefined);
-  const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
+  const added = lines.flatMap((line) => idsIn(line.added));
   const took: TookIn = row.target.startsWith("edge:")
     ? { edge: edgeOf(row), made: !!row.made, added }
     : { fact: factOf(row), made: !!row.made, added };
@@ -2523,7 +2528,7 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
     return;
   }
   const undoOf = (sid: number): string | null => (c.plan.suggestionRows.get(sid) ?? (c.stmts.getAutoSug.get(sid) as SuggestionRow | undefined))?.undo ?? null;
-  const piecesOfLines = (some: readonly Logged[]) => some.map((line) => [line.id, piecesThatGo(db, JSON.parse(line.added) as number[], (c.plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id)).map(undoOf))] as const);
+  const piecesOfLines = (some: readonly Logged[]) => some.map((line) => [line.id, piecesThatGo(db, line.added, (c.plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id)).map(undoOf))] as const);
   // If undoing a made fact that still has active auto-accepted ties resting on it, undo those ties first in the same transaction.
   if (!("edge" in took) && took.made) {
     const tieRows = c.getTiesOnNode.all(took.fact, took.fact) as unknown as Logged[];
@@ -2533,7 +2538,7 @@ function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number
       seenEdges.add(tieRow.target);
       const tieLines = tieRow.made ? (c.getByTarget.all(tieRow.target) as unknown as Logged[]) : [tieRow];
       const tieSugIds = tieLines.flatMap((line) => c.plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
-      const tieTook: TookIn = { edge: edgeOf(tieRow), made: !!tieRow.made, added: tieLines.flatMap((line) => JSON.parse(line.added) as number[]) };
+      const tieTook: TookIn = { edge: edgeOf(tieRow), made: !!tieRow.made, added: tieLines.flatMap((line) => idsIn(line.added)) };
       const tieEnds = tieTook.made
         ? (c.getEdgeEnds.get(tieTook.edge) as { from_id: number; to_id: number } | undefined)
         : undefined;
@@ -2906,7 +2911,7 @@ export function keptLines(db: DatabaseSync): LeftLine[] {
     const sugRows = sugIds.length
       ? (db.prepare("SELECT id, undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(sugIds)) as Array<Pick<SuggestionRow, "id" | "undo">>)
       : [];
-    const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
+    const added = lines.flatMap((line) => idsIn(line.added));
     const took: TookIn = row.target.startsWith("edge:")
       ? { edge: edgeOf(row), made: !!row.made, added }
       : { fact: factOf(row), made: !!row.made, added };
@@ -4062,7 +4067,7 @@ function goesWith(db: DatabaseSync, row: Logged, ctx: NameContext): { order: num
   const on = db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`);
   const linesOn = (target: string): Logged[] => on.all(target) as unknown as Logged[];
   const whyStays = (lines: readonly Logged[], skipEdges?: ReadonlySet<number>): string | null => {
-    const made = lines.some((line) => line.made), added = lines.flatMap((line) => JSON.parse(line.added) as number[]), { target } = lines[0]!;
+    const made = lines.some((line) => line.made), added = lines.flatMap((line) => idsIn(line.added)), { target } = lines[0]!;
     const suggestionRows = db.prepare("SELECT id, undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(lines.flatMap((line) => suggestionsOf(db, line.id)))) as Array<Pick<SuggestionRow, "id" | "undo">>;
     return workedOnSince(db, target.startsWith("edge:") ? { edge: edgeOf(lines[0]!), made, added } : { fact: factOf(lines[0]!), made, added }, {
       suggestionRows, allowAutoEdges: true, acceptIds: lines.map((line) => line.id), ...(skipEdges ? { skipEdges } : {}),
